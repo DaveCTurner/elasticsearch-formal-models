@@ -739,64 +739,25 @@ theorem system_step_preserves_generation_invariant:
   assumes "generation_invariant state"
     and "system_step state state'"
   shows "generation_invariant state'"
-proof -
-  from assms(2) show ?thesis
-    unfolding system_step_def
-  proof (elim disjE)
-    assume "start_snapshot state state'"
-    then show ?thesis by (rule start_snapshot_preserves_generation_invariant[OF assms(1)])
-  next
-    assume "start_snapshot_shard state state'"
-    then show ?thesis by (rule start_snapshot_shard_preserves_generation_invariant[OF assms(1)])
-  next
-    assume "read_shard_generation state state'"
-    then show ?thesis by (rule read_shard_generation_preserves_generation_invariant[OF assms(1)])
-  next
-    assume "write_shard_generation_blob state state'"
-    then show ?thesis by (rule write_shard_generation_blob_preserves_generation_invariant[OF assms(1)])
-  next
-    assume "write_data_blob state state'"
-    then show ?thesis by (rule write_data_blob_preserves_generation_invariant[OF assms(1)])
-  next
-    assume "write_shard_snapshot_blob state state'"
-    then show ?thesis by (rule write_shard_snapshot_blob_preserves_generation_invariant[OF assms(1)])
-  next
-    assume "report_shard_generation state state'"
-    then show ?thesis by (rule report_shard_generation_preserves_generation_invariant[OF assms(1)])
-  next
-    assume "start_finalize_snapshot state state'"
-    then show ?thesis by (rule start_finalize_snapshot_preserves_generation_invariant[OF assms(1)])
-  next
-    assume "get_repository_data state state'"
-    then show ?thesis by (rule get_repository_data_preserves_generation_invariant[OF assms(1)])
-  next
-    assume "write_metadata_blob state state'"
-    then show ?thesis by (rule write_metadata_blob_preserves_generation_invariant[OF assms(1)])
-  next
-    assume "start_write_index_gen state state'"
-    then show ?thesis by (rule start_write_index_gen_preserves_generation_invariant[OF assms(1)])
-  next
-    assume "set_pending_generation state state'"
-    then show ?thesis by (rule set_pending_generation_preserves_generation_invariant[OF assms(1)])
-  next
-    assume "ensure_safe_generation_exists state state'"
-    then show ?thesis by (rule ensure_safe_generation_exists_preserves_generation_invariant[OF assms(1)])
-  next
-    assume "mark_repo_corrupted state state'"
-    then show ?thesis by (rule mark_repo_corrupted_preserves_generation_invariant[OF assms(1)])
-  next
-    assume "write_index_blob state state'"
-    then show ?thesis by (rule write_index_blob_preserves_generation_invariant[OF assms(1)])
-  next
-    assume "write_index_latest state state'"
-    then show ?thesis by (rule write_index_latest_preserves_generation_invariant[OF assms(1)])
-  next
-    assume "set_safe_generation state state'"
-    then show ?thesis by (rule set_safe_generation_preserves_generation_invariant[OF assms(1)])
-  next
-    assume "restore_step state state'"
-    then show ?thesis by (rule restore_step_preserves_generation_invariant[OF assms(1)])
-  qed
-qed
+  using assms unfolding system_step_def
+  by (blast intro:
+      start_snapshot_preserves_generation_invariant
+      start_snapshot_shard_preserves_generation_invariant
+      read_shard_generation_preserves_generation_invariant
+      write_shard_generation_blob_preserves_generation_invariant
+      write_data_blob_preserves_generation_invariant
+      write_shard_snapshot_blob_preserves_generation_invariant
+      report_shard_generation_preserves_generation_invariant
+      start_finalize_snapshot_preserves_generation_invariant
+      get_repository_data_preserves_generation_invariant
+      write_metadata_blob_preserves_generation_invariant
+      start_write_index_gen_preserves_generation_invariant
+      set_pending_generation_preserves_generation_invariant
+      ensure_safe_generation_exists_preserves_generation_invariant
+      mark_repo_corrupted_preserves_generation_invariant
+      write_index_blob_preserves_generation_invariant
+      write_index_latest_preserves_generation_invariant
+      set_safe_generation_preserves_generation_invariant
+      restore_step_preserves_generation_invariant)
 
 end

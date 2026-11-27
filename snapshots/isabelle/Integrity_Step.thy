@@ -37,64 +37,25 @@ theorem system_step_preserves_integrity_invariant:
     and "integrity_invariant state"
     and "system_step state state'"
   shows "integrity_invariant state'"
-proof -
-  from assms(3) show ?thesis
-    unfolding system_step_def
-  proof (elim disjE)
-    assume "start_snapshot state state'"
-    then show ?thesis using assms(1,2) by (metis start_snapshot_preserves_integrity_invariant)
-  next
-    assume "start_snapshot_shard state state'"
-    then show ?thesis using assms(1,2) by (metis start_snapshot_shard_preserves_integrity_invariant)
-  next
-    assume "read_shard_generation state state'"
-    then show ?thesis using assms(1,2) by (metis read_shard_generation_preserves_integrity_invariant)
-  next
-    assume "write_shard_generation_blob state state'"
-    then show ?thesis using assms(1,2) by (metis write_shard_generation_blob_preserves_integrity_invariant)
-  next
-    assume "write_data_blob state state'"
-    then show ?thesis using assms(1,2) by (metis write_data_blob_preserves_integrity_invariant)
-  next
-    assume "write_shard_snapshot_blob state state'"
-    then show ?thesis using assms(1,2) by (metis write_shard_snapshot_blob_preserves_integrity_invariant)
-  next
-    assume "report_shard_generation state state'"
-    then show ?thesis using assms(1,2) by (metis report_shard_generation_preserves_integrity_invariant)
-  next
-    assume "start_finalize_snapshot state state'"
-    then show ?thesis using assms(1,2) by (metis start_finalize_snapshot_preserves_integrity_invariant)
-  next
-    assume "get_repository_data state state'"
-    then show ?thesis using assms(1,2) by (metis get_repository_data_preserves_integrity_invariant)
-  next
-    assume "write_metadata_blob state state'"
-    then show ?thesis using assms(1,2) by (metis write_metadata_blob_preserves_integrity_invariant)
-  next
-    assume "start_write_index_gen state state'"
-    then show ?thesis using assms(1,2) by (metis start_write_index_gen_preserves_integrity_invariant)
-  next
-    assume "set_pending_generation state state'"
-    then show ?thesis using assms(1,2) by (metis set_pending_generation_preserves_integrity_invariant)
-  next
-    assume "ensure_safe_generation_exists state state'"
-    then show ?thesis using assms(1,2) by (metis ensure_safe_generation_exists_preserves_integrity_invariant)
-  next
-    assume "mark_repo_corrupted state state'"
-    then show ?thesis using assms(1,2) by (metis mark_repo_corrupted_preserves_integrity_invariant)
-  next
-    assume "write_index_blob state state'"
-    then show ?thesis using assms(1,2) by (metis write_index_blob_preserves_integrity_invariant)
-  next
-    assume "write_index_latest state state'"
-    then show ?thesis using assms(1,2) by (metis write_index_latest_preserves_integrity_invariant)
-  next
-    assume "set_safe_generation state state'"
-    then show ?thesis using assms(1,2) by (metis set_safe_generation_preserves_integrity_invariant)
-  next
-    assume "restore_step state state'"
-    then show ?thesis using assms(2) by (metis restore_step_preserves_integrity_invariant)
-  qed
-qed
+  using assms unfolding system_step_def
+  by (blast intro:
+      start_snapshot_preserves_integrity_invariant
+      start_snapshot_shard_preserves_integrity_invariant
+      read_shard_generation_preserves_integrity_invariant
+      write_shard_generation_blob_preserves_integrity_invariant
+      write_data_blob_preserves_integrity_invariant
+      write_shard_snapshot_blob_preserves_integrity_invariant
+      report_shard_generation_preserves_integrity_invariant
+      start_finalize_snapshot_preserves_integrity_invariant
+      get_repository_data_preserves_integrity_invariant
+      write_metadata_blob_preserves_integrity_invariant
+      start_write_index_gen_preserves_integrity_invariant
+      set_pending_generation_preserves_integrity_invariant
+      ensure_safe_generation_exists_preserves_integrity_invariant
+      mark_repo_corrupted_preserves_integrity_invariant
+      write_index_blob_preserves_integrity_invariant
+      write_index_latest_preserves_integrity_invariant
+      set_safe_generation_preserves_integrity_invariant
+      restore_step_preserves_integrity_invariant)
 
 end
