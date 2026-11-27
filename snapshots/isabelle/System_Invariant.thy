@@ -1,5 +1,5 @@
 theory System_Invariant
-  imports Restore_Invariants
+  imports Restore_Step
 begin
 
 section \<open>The system invariant\<close>

@@ -19,5 +19,7 @@ session Snapshots = HOL +
     "Integrity_Write_Index_Gen"
     "Integrity_Step"
     "Restore_Invariants"
+    "Restore_Finalized_Snapshots"
+    "Restore_Step"
     "System_Invariant"
     "Safety"
