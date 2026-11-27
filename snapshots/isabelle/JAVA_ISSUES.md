@@ -62,13 +62,13 @@ Elasticsearch commit examined: `305a80f1d289cbe341f93bd2719ffbc873b6b5ce` (2026-
 
 ### JAVA-3: Retention of the previous root generation
 
-- Status: candidate
+- Status: not an issue (maintainer's reasoning, to be confirmed by the proof at M3 and M5)
 - Property affected: `repository_never_corrupted` for generations a reader could still use.
-- Java location: stale-blob selection in `BlobStoreRepository` (the TODO near line 1705 about keeping the previous index generation).
-- Trace: none yet. Question: is retaining only the previous generation sufficient when a root write fails ambiguously and a second write follows.
-- Why it matters: cleanup could delete blobs still referenced by a generation another cluster, or a stale master, reads.
-- Proposed fix: none yet. The model will parameterize the retention window and the proof will report the smallest sufficient value.
-- Notes: this may turn out to be a note on the design and not a bug.
+- Java location: stale-blob selection in `BlobStoreRepository` (the TODO about keeping the previous index generation).
+- Question: is retaining only the previous generation sufficient when a root write fails ambiguously and a second write follows.
+- Resolution: it does not need to be sufficient, and the model does not have a retention window. A master reading a stale root can only go on to read a deleted blob if the blob belongs to a deleted snapshot, and we do not require those reads to succeed. Otherwise the stale master is in the middle of a write operation that will ultimately fail because it is no longer the master. Other masters do not touch shard generation blobs, and every other blob stays in place until no snapshot references it. So an old root blob is not needed for safety.
+- Model consequence: no retention parameter. The delete proof (README section 6, M3) must establish exactly this argument: a delete removes only blobs referenced by no snapshot in the latest generation (see DESIGN.md sections 10 and 16). If the proof cannot, this entry reopens.
+- Notes: whether the Java keeps the previous root generation is an implementation detail the model does not need.
 
 ### JAVA-4: Completeness of partially written blobs
 
@@ -80,22 +80,23 @@ Elasticsearch commit examined: `305a80f1d289cbe341f93bd2719ffbc873b6b5ce` (2026-
 - Proposed fix: none yet. The model treats a blob as complete only once its writer has been told the write succeeded.
 - Notes: depends on which repository types can produce partial blobs. Possibly confined to the file-system repository.
 
-### JAVA-5: Non-atomic, overwriting writes of blobs named after the snapshot id
+### JAVA-5: Overwriting writes of blobs named after the snapshot id
 
-- Status: candidate
-- Property affected: `created_snapshot_restorable`, `index_blobs_write_once` (write-once of blobs whose names come from a snapshot id, README section 3).
+- Status: not an issue under assumption A9 (maintainer's decision)
+- Property affected: `created_snapshot_restorable`, content identity for blobs whose names come from a snapshot id (README section 3).
 - Java location: `ChecksumBlobStoreFormat.write` (lines 356-366) passes `failIfAlreadyExists=false, atomic=false`. It writes root `meta-<snapshot uuid>.dat` and `snap-<snapshot uuid>.dat` in `BlobStoreRepository.finalizeSnapshot` (about 2005-2102) and the shard-level `snap-<snapshot uuid>.dat` in `doSnapshotShard` (about 3799). The comment at 1991-1994 relies on tolerating a second finalizer.
-- Trace: an old master (zombie) and the new master both finalize the same snapshot. Each writes `meta-<snapshot uuid>.dat` with the cluster metadata it saw, to the same name, non-atomically. A generation already committed by one of them references the blob, and a reader sees the other's content, or a torn blob if a write is interrupted.
-- Why it matters: a committed snapshot could have a global metadata or `SnapshotInfo` blob whose content differs from what was committed, or a truncated one, so a restore fails.
-- Proposed fix: none yet. The model treats such a blob as complete only after its writer was told the write succeeded, and the proof must show that overwrites of a referenced blob have equal content, or are impossible.
-- Notes: needs the zombie-master machinery of a later milestone. Related to JAVA-4.
+- Trace: an old master (zombie) and the new master both finalize the same snapshot. Each writes `meta-<snapshot uuid>.dat` with the cluster metadata it saw, to the same name. A generation already committed by one of them references the blob, and a reader sees the other's content.
+- Resolution: overwriting writes must be atomic, so a reader sees either the old content or the new, never a torn blob. It is acceptable for a stale write to land: it still captures a valid copy of the index and cluster metadata, because the metadata was captured after the snapshot became ready to finalize. The change can be observable (two restores of the same index may see different metadata). That is accepted.
+- Model consequence: assumption A9 (README section 5). For blobs with names derived from a snapshot id, a referenced blob may be replaced, but only by a valid capture for the same snapshot. The model keeps their content abstract and requires only presence, so `restorable` is unaffected. "Referenced blobs never change content" holds for generated names only (data blobs, shard generation blobs, `index-<generation>`). A9 does not cover JAVA-4 (a partial blob under a freshly generated name) and does not cover the retry hazard of DESIGN.md section 17.
+- Notes: whether every supported repository type gives atomic overwrites is not checked here.
 
-### JAVA-6: Pending generation computed from the repository object's cached metadata
+### JAVA-6: Root generation resolved before writes
 
-- Status: candidate
-- Property affected: each root generation is claimed by at most one actor (DESIGN.md section 6), `index_blobs_write_once`.
-- Java location: `BlobStoreRepository.writeIndexGen` line 3093, `final long nextPendingGen = metadata.pendingGeneration() + 1;` inside a cluster-state task that otherwise reads `meta` from `currentState`.
-- Trace: none yet. Question: can the `metadata` field (updated by `updateState` when a state is applied) lag the `currentState` the task runs on, so that two writers or a new master compute the same `newGen`?
-- Why it matters: two actors could write the same `index-<generation>`. The create-if-absent on the blob and the check in the final step (3228-3240) would then be the only protection.
-- Proposed fix: none yet. The model computes the new pending generation from the cluster state inside the task.
-- Notes: probably safe because tasks are unbatched and applied in sequence and `clusterStateProcessed` runs after application, but the argument is not local to the method.
+- Status: confirmed upstream (https://github.com/elastic/elasticsearch/issues/165731, reproduced there by `BlobStoreRepositoryTests.testWriteAfterIndeterminateRootBlobWriteFailure`)
+- Property affected: `no_lost_updates`, `remote_observed_snapshot_restorable`, each root generation claimed by at most one actor (DESIGN.md section 6), `index_blobs_write_once`.
+- Java location: `BlobStoreRepository.writeIndexGen`. Line 3093, `final long nextPendingGen = metadata.pendingGeneration() + 1;`, reads the repository object's cached metadata inside a task that otherwise reads `currentState`. More importantly the first step only logs when `pendingGeneration > generation` (the "Trying to write new repository data over unfinished write" message) and `ensureSafeGenerationExists` checks only `index-<generation>`, so a later write builds on the safe generation's `RepositoryData` over a possibly existing `index-<generation + 1>`.
+- Trace: a write of `index-<g+1>` reports failure but lands (an ambiguous write, or a master failover part-way through). Safe generation stays `g`, pending is `g+1`. A reader of another cluster observes `index-<g+1>` and its snapshot. The next write builds on `g` and writes `index-<g+2>` without that snapshot, so the snapshot the other cluster saw is lost.
+- Why it matters: another cluster that observed a snapshot can no longer restore it, although it was never deleted.
+- Proposed fix (from the issue): before any write, when `pending > safe`, resolve the root generation. List the root for the set of generations having a blob. Take the greatest, check it lies in `[safe, pending]`, read it and make it the safe generation. While safe < pending, copy the `RepositoryData` for generation `safe` to `safe + 1` with `failIfAlreadyExists`, advancing safe each time, restarting on a conflict. Generations above pending, or other inconsistencies, mean corruption and block writes. Other failures abort the waiting write.
+- Is it necessary for the model? Not for M1 to M4: with a reliable store and no failover, `pending == generation` whenever no operation is in flight, and the model computes the pending generation from cluster state inside the task, so the cached-metadata question does not arise. It is necessary from M5, which introduces ambiguous root writes and zombie masters: without the resolution step `no_lost_updates` and the remote reader theorem are false. The model therefore encodes the fixed behaviour from M5 as a rule that runs before any write when `pending > generation`, in a hypothesis group `fix_java_6` (CONVENTIONS.md section 4). It uses `list_blobs_by_prefix` on the root, so it is a user of the listing guarantee of A8 (DESIGN.md section 11).
+- Notes: the initial reading of this entry (the cached `metadata.pendingGeneration()` at line 3093) is subsumed. The issue is open upstream, so the theorems carry this dependency until it is fixed.
