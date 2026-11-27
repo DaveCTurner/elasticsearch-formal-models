@@ -44,9 +44,11 @@ they point to. Do only your step. Other steps are done by other agents, in order
 - **Proof effort.** If a proof is hard, first ask whether the invariant is wrong (it often is).
   If a proof of a lemma takes more than a few attempts, split the lemma. Do not weaken a headline
   theorem to make it go through: record the obstacle in `steps/<id>-notes.md` instead.
-- **Reformat, build, commit.** Run the formatter and the full build as in CLAUDE.md. Commit
-  whenever the tree is clean after a reformat and build, not only at the end, and always at the
-  end of the step.
+- **Reformat, build, commit, every time.** Run the formatter and the full build as in
+  CLAUDE.md. **Every successful build is followed by a commit** of the files that changed, before
+  you start the next edit. Do not accumulate several edits, theories or lemmas between commits:
+  a build that passes is a checkpoint, and uncommitted work is at risk. A commit is cheap, so
+  err towards more of them. The final commit of the step also contains the report.
 
 ## Commits
 
