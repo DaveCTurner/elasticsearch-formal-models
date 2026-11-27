@@ -22,4 +22,4 @@ milestone is closed. The standing brief is [REVIEW.md](REVIEW.md) and each miles
 `M<n>-R.md` with hints specific to it. The orchestrator tags the milestone (`m<n>`) after reading the
 review report.
 
-M1 is complete: the three M1 theorems, `created_snapshot_restorable` and `restore_reads_succeed` are proved (see [M1-4-report.md](M1-4-report.md)).
+M1's theorems are proved: `repository_never_corrupted`, `index_blobs_write_once`, `created_snapshot_restorable` and `restore_reads_succeed` (see [M1-4-report.md](M1-4-report.md)). M1 is closed, and tagged `m1`, after its review step M1-R.
