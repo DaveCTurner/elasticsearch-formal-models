@@ -5,3 +5,4 @@ session Snapshots = HOL +
     "Transition_System"
     "Blob_Container"
     "Repository_Data"
+    "Cluster_State"

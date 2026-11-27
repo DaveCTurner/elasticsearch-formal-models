@@ -107,6 +107,14 @@ lemma write_blob_frame_exists:
   shows "(blob_store' other \<noteq> None) = (blob_store other \<noteq> None)"
   using write_blob_frame[OF assms] by simp
 
+text \<open>A write never removes a blob.\<close>
+
+lemma write_blob_keeps_present:
+  assumes "(response, blob_store') \<in> write_blob fail_if_already_exists blob_name content blob_store"
+    and "blob_store other \<noteq> None"
+  shows "blob_store' other \<noteq> None"
+  using assms by (cases "other = blob_name") (auto simp: write_blob_def write_blob_effect_def)
+
 text \<open>
   A create-if-absent write of an existing blob leaves the store unchanged and reports
   @{const Already_exists}. It is not a silent success.
