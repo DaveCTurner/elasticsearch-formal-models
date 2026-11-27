@@ -152,7 +152,7 @@ subsection \<open>The reference graph\<close>
 text \<open>The names of the blobs a store holds.\<close>
 
 definition present_blobs :: "('name, 'content) blob_store \<Rightarrow> 'name set"
-  where "present_blobs blob_store = {blob_name. blob_store blob_name \<noteq> None}"
+  where "present_blobs repository_store = {blob_name. repository_store blob_name \<noteq> None}"
 
 text \<open>The stored data blobs of a set of data files, which are the non-virtual ones.\<close>
 
@@ -166,14 +166,14 @@ text \<open>
 \<close>
 
 definition blob_children :: "repository_blob_store \<Rightarrow> blob_name \<Rightarrow> blob_name set"
-  where "blob_children blob_store blob_name =
+  where "blob_children repository_store blob_name =
     (case blob_name of
        Shard_generation_blob index shard uuid \<Rightarrow>
-         (case blob_store blob_name of
+         (case repository_store blob_name of
             Some (Shard_generation_content files) \<Rightarrow> stored_data_blobs index shard files
           | _ \<Rightarrow> {})
      | Shard_snapshot_blob index shard snapshot \<Rightarrow>
-         (case blob_store blob_name of
+         (case repository_store blob_name of
             Some (Shard_snapshot_content files) \<Rightarrow> stored_data_blobs index shard files
           | _ \<Rightarrow> {})
      | _ \<Rightarrow> {})"
@@ -246,7 +246,10 @@ definition referenced_blobs :: "repository_data \<Rightarrow> blob_name set"
 text \<open>A set of blobs together with the data blobs their contents name.\<close>
 
 definition blob_closure :: "repository_blob_store \<Rightarrow> blob_name set \<Rightarrow> blob_name set"
-  where "blob_closure blob_store roots = roots \<union> (\<Union>root \<in> roots. blob_children blob_store root)"
+  where "blob_closure repository_store roots = roots \<union> (\<Union>root \<in> roots.
+                                                                    blob_children
+                                                                    repository_store
+                                                                    root)"
 
 text \<open>
   The blobs a single snapshot references, with the data blobs of its shards. The reference graph
@@ -254,8 +257,8 @@ text \<open>
 \<close>
 
 definition snapshot_blobs :: "repository_blob_store \<Rightarrow> repository_data \<Rightarrow> snapshot_id \<Rightarrow> blob_name set"
-  where "snapshot_blobs blob_store repository_data snapshot =
-    blob_closure blob_store (snapshot_references repository_data snapshot)"
+  where "snapshot_blobs repository_store repository_data snapshot =
+    blob_closure repository_store (snapshot_references repository_data snapshot)"
 
 text \<open>
   The closure of the reference graph from a @{type repository_data}, which depends on the store
@@ -263,13 +266,13 @@ text \<open>
 \<close>
 
 definition reachable_blobs :: "repository_blob_store \<Rightarrow> repository_data \<Rightarrow> blob_name set"
-  where "reachable_blobs blob_store repository_data =
-    blob_closure blob_store (referenced_blobs repository_data)"
+  where "reachable_blobs repository_store repository_data =
+    blob_closure repository_store (referenced_blobs repository_data)"
 
 lemma snapshot_blobs_reachable:
   "snapshot \<in> snapshots repository_data
-    \<Longrightarrow> snapshot_blobs blob_store repository_data snapshot
-        \<subseteq> reachable_blobs blob_store repository_data"
+    \<Longrightarrow> snapshot_blobs repository_store repository_data snapshot
+        \<subseteq> reachable_blobs repository_store repository_data"
   by (auto simp: snapshot_blobs_def reachable_blobs_def blob_closure_def referenced_blobs_def)
 
 text \<open>The empty @{type repository_data}.\<close>
@@ -283,7 +286,7 @@ definition empty_repository_data :: repository_data
       index_meta_data_generations = \<lambda>snapshot index. None
     \<rparr>"
 
-lemma reachable_blobs_empty: "reachable_blobs blob_store empty_repository_data = {}"
+lemma reachable_blobs_empty: "reachable_blobs repository_store empty_repository_data = {}"
   by (simp add: reachable_blobs_def blob_closure_def referenced_blobs_def
       shard_generation_blobs_def empty_repository_data_def)
 
@@ -331,30 +334,30 @@ text \<open>
 
 definition shard_generation_blob_ok ::
   "repository_blob_store \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow> uuid \<Rightarrow> bool"
-  where "shard_generation_blob_ok blob_store index shard uuid =
-    (\<exists>files. blob_store (Shard_generation_blob index shard uuid) = Some (Shard_generation_content files)
-             \<and> stored_data_blobs index shard files \<subseteq> present_blobs blob_store)"
+  where "shard_generation_blob_ok repository_store index shard uuid =
+    (\<exists>files. repository_store (Shard_generation_blob index shard uuid) = Some (Shard_generation_content files)
+             \<and> stored_data_blobs index shard files \<subseteq> present_blobs repository_store)"
 
 text \<open>The shard snapshot blob exists and every stored data blob it lists is present.\<close>
 
 definition shard_snapshot_blob_ok ::
   "repository_blob_store \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow> snapshot_id \<Rightarrow> bool"
-  where "shard_snapshot_blob_ok blob_store index shard snapshot =
-    (\<exists>files. blob_store (Shard_snapshot_blob index shard snapshot) = Some (Shard_snapshot_content files)
-             \<and> stored_data_blobs index shard files \<subseteq> present_blobs blob_store)"
+  where "shard_snapshot_blob_ok repository_store index shard snapshot =
+    (\<exists>files. repository_store (Shard_snapshot_blob index shard snapshot) = Some (Shard_snapshot_content files)
+             \<and> stored_data_blobs index shard files \<subseteq> present_blobs repository_store)"
 
 lemma shard_generation_blob_ok_closure:
-  "shard_generation_blob_ok blob_store index shard uuid
+  "shard_generation_blob_ok repository_store index shard uuid
     \<Longrightarrow> insert (Shard_generation_blob index shard uuid)
-          (blob_children blob_store (Shard_generation_blob index shard uuid))
-        \<subseteq> present_blobs blob_store"
+          (blob_children repository_store (Shard_generation_blob index shard uuid))
+        \<subseteq> present_blobs repository_store"
   by (auto simp: shard_generation_blob_ok_def blob_children_def present_blobs_def)
 
 lemma shard_snapshot_blob_ok_closure:
-  "shard_snapshot_blob_ok blob_store index shard snapshot
+  "shard_snapshot_blob_ok repository_store index shard snapshot
     \<Longrightarrow> insert (Shard_snapshot_blob index shard snapshot)
-          (blob_children blob_store (Shard_snapshot_blob index shard snapshot))
-        \<subseteq> present_blobs blob_store"
+          (blob_children repository_store (Shard_snapshot_blob index shard snapshot))
+        \<subseteq> present_blobs repository_store"
   by (auto simp: shard_snapshot_blob_ok_def blob_children_def present_blobs_def)
 
 text \<open>
@@ -364,29 +367,29 @@ text \<open>
 \<close>
 
 lemma reachable_blobs_add_snapshot:
-  assumes "reachable_blobs blob_store repository_data \<subseteq> present_blobs blob_store"
-    and "snapshot_metadata_blobs snapshot metas \<subseteq> present_blobs blob_store"
+  assumes "reachable_blobs repository_store repository_data \<subseteq> present_blobs repository_store"
+    and "snapshot_metadata_blobs snapshot metas \<subseteq> present_blobs repository_store"
     and "\<And>index shard generation.
            generations (index, shard) = Some generation
-           \<Longrightarrow> shard_snapshot_blob_ok blob_store index shard snapshot
+           \<Longrightarrow> shard_snapshot_blob_ok repository_store index shard snapshot
              \<and> (\<forall>uuid. generation = Shard_generation uuid
-                  \<longrightarrow> shard_generation_blob_ok blob_store index shard uuid)"
-  shows "reachable_blobs blob_store (add_snapshot snapshot generations metas repository_data)
-          \<subseteq> present_blobs blob_store"
+                  \<longrightarrow> shard_generation_blob_ok repository_store index shard uuid)"
+  shows "reachable_blobs repository_store (add_snapshot snapshot generations metas repository_data)
+          \<subseteq> present_blobs repository_store"
 proof
   fix blob_name
-  assume "blob_name \<in> reachable_blobs blob_store
+  assume "blob_name \<in> reachable_blobs repository_store
                          (add_snapshot snapshot generations metas repository_data)"
   then obtain root where
     root: "root \<in> referenced_blobs (add_snapshot snapshot generations metas repository_data)"
-    and name: "blob_name = root \<or> blob_name \<in> blob_children blob_store root"
+    and name: "blob_name = root \<or> blob_name \<in> blob_children repository_store root"
     by (auto simp: reachable_blobs_def blob_closure_def)
   from root referenced_blobs_add_snapshot
   have "root \<in> referenced_blobs repository_data
         \<or> root \<in> snapshot_metadata_blobs snapshot metas
         \<or> root \<in> snapshot_shard_blobs snapshot generations"
     by blast
-  then show "blob_name \<in> present_blobs blob_store"
+  then show "blob_name \<in> present_blobs repository_store"
   proof (elim disjE)
     assume "root \<in> referenced_blobs repository_data"
     then show ?thesis
@@ -407,12 +410,12 @@ proof
     then show ?thesis
     proof cases
       case (1 index shard generation)
-      from assms(3)[OF 1(2)] have "shard_snapshot_blob_ok blob_store index shard snapshot" by blast
+      from assms(3)[OF 1(2)] have "shard_snapshot_blob_ok repository_store index shard snapshot" by blast
       from shard_snapshot_blob_ok_closure[OF this] name 1(1)
       show ?thesis by auto
     next
       case (2 index shard uuid)
-      from assms(3)[OF 2(2)] have "shard_generation_blob_ok blob_store index shard uuid" by blast
+      from assms(3)[OF 2(2)] have "shard_generation_blob_ok repository_store index shard uuid" by blast
       from shard_generation_blob_ok_closure[OF this] name 2(1)
       show ?thesis by auto
     qed
@@ -426,29 +429,29 @@ text \<open>
 \<close>
 
 lemma shard_generation_blob_ok_reachable:
-  assumes "reachable_blobs blob_store repository_data \<subseteq> present_blobs blob_store"
+  assumes "reachable_blobs repository_store repository_data \<subseteq> present_blobs repository_store"
     and "shard_generations repository_data index shard = Some (Shard_generation uuid)"
-    and "\<forall>blob_name content. blob_store blob_name = Some content
+    and "\<forall>blob_name content. repository_store blob_name = Some content
            \<longrightarrow> content_fits blob_name content"
-  shows "shard_generation_blob_ok blob_store index shard uuid"
+  shows "shard_generation_blob_ok repository_store index shard uuid"
 proof -
   have root: "Shard_generation_blob index shard uuid \<in> referenced_blobs repository_data"
     using assms(2) by (auto simp: referenced_blobs_def shard_generation_blobs_def)
-  then have present: "Shard_generation_blob index shard uuid \<in> present_blobs blob_store"
+  then have present: "Shard_generation_blob index shard uuid \<in> present_blobs repository_store"
     using assms(1) by (auto simp: reachable_blobs_def blob_closure_def)
   then obtain content where
-    content: "blob_store (Shard_generation_blob index shard uuid) = Some content"
+    content: "repository_store (Shard_generation_blob index shard uuid) = Some content"
     by (auto simp: present_blobs_def)
   with assms(3) have "content_fits (Shard_generation_blob index shard uuid) content" by blast
   then obtain files where files: "content = Shard_generation_content files"
     by (cases content) (auto simp: content_fits_def)
-  have "stored_data_blobs index shard files \<subseteq> present_blobs blob_store"
+  have "stored_data_blobs index shard files \<subseteq> present_blobs repository_store"
   proof
     fix blob_name
     assume "blob_name \<in> stored_data_blobs index shard files"
-    then have "blob_name \<in> blob_children blob_store (Shard_generation_blob index shard uuid)"
+    then have "blob_name \<in> blob_children repository_store (Shard_generation_blob index shard uuid)"
       using content files by (simp add: blob_children_def)
-    with root assms(1) show "blob_name \<in> present_blobs blob_store"
+    with root assms(1) show "blob_name \<in> present_blobs repository_store"
       by (auto simp: reachable_blobs_def blob_closure_def)
   qed
   with content files show ?thesis by (auto simp: shard_generation_blob_ok_def)
@@ -464,9 +467,9 @@ text \<open>
 \<close>
 
 definition repository_data_at :: "repository_blob_store \<Rightarrow> generation \<Rightarrow> repository_data option"
-  where "repository_data_at blob_store generation =
+  where "repository_data_at repository_store generation =
     (if generation = empty_repo_gen then Some empty_repository_data
-     else case blob_store (Index_generation_blob generation) of
+     else case repository_store (Index_generation_blob generation) of
             Some (Repository_data_blob repository_data) \<Rightarrow> Some repository_data
           | _ \<Rightarrow> None)"
 
@@ -476,10 +479,10 @@ text \<open>
 \<close>
 
 definition intact :: "repository_blob_store \<Rightarrow> generation \<Rightarrow> bool"
-  where "intact blob_store generation =
+  where "intact repository_store generation =
     (\<exists>repository_data.
-       repository_data_at blob_store generation = Some repository_data
-       \<and> reachable_blobs blob_store repository_data \<subseteq> present_blobs blob_store)"
+       repository_data_at repository_store generation = Some repository_data
+       \<and> reachable_blobs repository_store repository_data \<subseteq> present_blobs repository_store)"
 
 subsection \<open>@{text restorable}\<close>
 
@@ -494,11 +497,11 @@ text \<open>
 
 definition restorable_data ::
   "repository_blob_store \<Rightarrow> repository_data \<Rightarrow> snapshot_id \<Rightarrow> bool"
-  where "restorable_data blob_store repository_data snapshot =
+  where "restorable_data repository_store repository_data snapshot =
     (snapshot \<in> snapshots repository_data
-     \<and> snapshot_references repository_data snapshot \<subseteq> present_blobs blob_store
+     \<and> snapshot_references repository_data snapshot \<subseteq> present_blobs repository_store
      \<and> (\<forall>index shard. (index, shard) \<in> snapshot_shards repository_data snapshot
-          \<longrightarrow> shard_snapshot_blob_ok blob_store index shard snapshot))"
+          \<longrightarrow> shard_snapshot_blob_ok repository_store index shard snapshot))"
 
 text \<open>
   A snapshot is restorable at a generation when it is in the data of that generation's root blob and
@@ -510,10 +513,10 @@ text \<open>
 \<close>
 
 definition restorable :: "repository_blob_store \<Rightarrow> generation \<Rightarrow> snapshot_id \<Rightarrow> bool"
-  where "restorable blob_store generation snapshot =
+  where "restorable repository_store generation snapshot =
     (\<exists>repository_data.
-       repository_data_at blob_store generation = Some repository_data
-       \<and> restorable_data blob_store repository_data snapshot)"
+       repository_data_at repository_store generation = Some repository_data
+       \<and> restorable_data repository_store repository_data snapshot)"
 
 text \<open>
   An intact generation makes every snapshot in it restorable, provided every blob holds content of
@@ -522,50 +525,50 @@ text \<open>
 \<close>
 
 lemma intact_restorable:
-  assumes "intact blob_store generation"
-    and "repository_data_at blob_store generation = Some repository_data"
+  assumes "intact repository_store generation"
+    and "repository_data_at repository_store generation = Some repository_data"
     and "snapshot \<in> snapshots repository_data"
-    and "\<forall>blob_name content. blob_store blob_name = Some content
+    and "\<forall>blob_name content. repository_store blob_name = Some content
            \<longrightarrow> content_fits blob_name content"
-  shows "restorable blob_store generation snapshot"
+  shows "restorable repository_store generation snapshot"
 proof -
   from assms(1,2) have reachable:
-    "reachable_blobs blob_store repository_data \<subseteq> present_blobs blob_store"
+    "reachable_blobs repository_store repository_data \<subseteq> present_blobs repository_store"
     by (auto simp: intact_def)
   have references:
-    "snapshot_references repository_data snapshot \<subseteq> reachable_blobs blob_store repository_data"
+    "snapshot_references repository_data snapshot \<subseteq> reachable_blobs repository_store repository_data"
     using assms(3)
     by (auto simp: reachable_blobs_def blob_closure_def referenced_blobs_def)
   have "\<And>index shard. (index, shard) \<in> snapshot_shards repository_data snapshot
-          \<Longrightarrow> shard_snapshot_blob_ok blob_store index shard snapshot"
+          \<Longrightarrow> shard_snapshot_blob_ok repository_store index shard snapshot"
   proof -
     fix index shard
     assume shard: "(index, shard) \<in> snapshot_shards repository_data snapshot"
     then have root: "Shard_snapshot_blob index shard snapshot \<in> snapshot_references repository_data snapshot"
       by (auto simp: snapshot_references_def)
     with references reachable have present:
-      "Shard_snapshot_blob index shard snapshot \<in> present_blobs blob_store" by blast
+      "Shard_snapshot_blob index shard snapshot \<in> present_blobs repository_store" by blast
     then obtain content where
-      content: "blob_store (Shard_snapshot_blob index shard snapshot) = Some content"
+      content: "repository_store (Shard_snapshot_blob index shard snapshot) = Some content"
       by (auto simp: present_blobs_def)
     with assms(4) have "content_fits (Shard_snapshot_blob index shard snapshot) content" by blast
     then obtain files where files: "content = Shard_snapshot_content files"
       by (cases content) (auto simp: content_fits_def)
-    have "stored_data_blobs index shard files \<subseteq> present_blobs blob_store"
+    have "stored_data_blobs index shard files \<subseteq> present_blobs repository_store"
     proof
       fix blob_name
       assume "blob_name \<in> stored_data_blobs index shard files"
-      then have child: "blob_name \<in> blob_children blob_store (Shard_snapshot_blob
-                                                                  index
-                                                                  shard
-                                                                  snapshot)"
+      then have child: "blob_name \<in> blob_children repository_store (Shard_snapshot_blob
+                                                                        index
+                                                                        shard
+                                                                        snapshot)"
         using content files by (simp add: blob_children_def)
       have "Shard_snapshot_blob index shard snapshot \<in> referenced_blobs repository_data"
         using root assms(3) by (auto simp: referenced_blobs_def)
-      with child reachable show "blob_name \<in> present_blobs blob_store"
+      with child reachable show "blob_name \<in> present_blobs repository_store"
         by (auto simp: reachable_blobs_def blob_closure_def)
     qed
-    with content files show "shard_snapshot_blob_ok blob_store index shard snapshot"
+    with content files show "shard_snapshot_blob_ok repository_store index shard snapshot"
       by (auto simp: shard_snapshot_blob_ok_def)
   qed
   with assms(2,3) references reachable show ?thesis
@@ -581,86 +584,86 @@ text \<open>
 \<close>
 
 definition store_extends :: "repository_blob_store \<Rightarrow> repository_blob_store \<Rightarrow> bool"
-  where "store_extends blob_store blob_store' =
-    (\<forall>blob_name. blob_store blob_name \<noteq> None
-       \<longrightarrow> blob_store' blob_name \<noteq> None
-         \<and> (blob_name \<noteq> Index_latest_blob \<longrightarrow> blob_store' blob_name = blob_store blob_name))"
+  where "store_extends repository_store repository_store' =
+    (\<forall>blob_name. repository_store blob_name \<noteq> None
+       \<longrightarrow> repository_store' blob_name \<noteq> None
+         \<and> (blob_name \<noteq> Index_latest_blob \<longrightarrow> repository_store' blob_name = repository_store blob_name))"
 
-lemma store_extends_refl: "store_extends blob_store blob_store"
+lemma store_extends_refl: "store_extends repository_store repository_store"
   by (simp add: store_extends_def)
 
 lemma store_extends_write:
-  "blob_store blob_name = None \<Longrightarrow> store_extends blob_store (blob_store(blob_name \<mapsto> content))"
+  "repository_store blob_name = None \<Longrightarrow> store_extends repository_store (repository_store(blob_name \<mapsto> content))"
   by (auto simp: store_extends_def)
 
 lemma store_extends_write_latest:
-  "store_extends blob_store (blob_store(Index_latest_blob \<mapsto> content))"
+  "store_extends repository_store (repository_store(Index_latest_blob \<mapsto> content))"
   by (auto simp: store_extends_def)
 
 lemma store_extends_present:
-  "store_extends blob_store blob_store' \<Longrightarrow> present_blobs blob_store \<subseteq> present_blobs blob_store'"
+  "store_extends repository_store repository_store' \<Longrightarrow> present_blobs repository_store \<subseteq> present_blobs repository_store'"
   by (auto simp: store_extends_def present_blobs_def)
 
 lemma stored_data_blobs_present_extends:
-  "store_extends blob_store blob_store'
-    \<Longrightarrow> blobs \<subseteq> present_blobs blob_store \<Longrightarrow> blobs \<subseteq> present_blobs blob_store'"
+  "store_extends repository_store repository_store'
+    \<Longrightarrow> blobs \<subseteq> present_blobs repository_store \<Longrightarrow> blobs \<subseteq> present_blobs repository_store'"
   using store_extends_present by blast
 
 lemma shard_generation_blob_ok_extends:
-  assumes "store_extends blob_store blob_store'"
-    and "shard_generation_blob_ok blob_store index shard uuid"
-  shows "shard_generation_blob_ok blob_store' index shard uuid"
+  assumes "store_extends repository_store repository_store'"
+    and "shard_generation_blob_ok repository_store index shard uuid"
+  shows "shard_generation_blob_ok repository_store' index shard uuid"
 proof -
   from assms(2) obtain files where
-    content: "blob_store (Shard_generation_blob index shard uuid) = Some (Shard_generation_content files)"
-    and present: "stored_data_blobs index shard files \<subseteq> present_blobs blob_store"
+    content: "repository_store (Shard_generation_blob index shard uuid) = Some (Shard_generation_content files)"
+    and present: "stored_data_blobs index shard files \<subseteq> present_blobs repository_store"
     by (auto simp: shard_generation_blob_ok_def)
-  from assms(1) content have "blob_store' (Shard_generation_blob index shard uuid)
+  from assms(1) content have "repository_store' (Shard_generation_blob index shard uuid)
                                = Some (Shard_generation_content files)"
     by (simp add: store_extends_def)
   moreover from present store_extends_present[OF assms(1)]
-  have "stored_data_blobs index shard files \<subseteq> present_blobs blob_store'" by blast
+  have "stored_data_blobs index shard files \<subseteq> present_blobs repository_store'" by blast
   ultimately show ?thesis by (auto simp: shard_generation_blob_ok_def)
 qed
 
 lemma shard_snapshot_blob_ok_extends:
-  assumes "store_extends blob_store blob_store'"
-    and "shard_snapshot_blob_ok blob_store index shard snapshot"
-  shows "shard_snapshot_blob_ok blob_store' index shard snapshot"
+  assumes "store_extends repository_store repository_store'"
+    and "shard_snapshot_blob_ok repository_store index shard snapshot"
+  shows "shard_snapshot_blob_ok repository_store' index shard snapshot"
 proof -
   from assms(2) obtain files where
-    content: "blob_store (Shard_snapshot_blob index shard snapshot) = Some (Shard_snapshot_content files)"
-    and present: "stored_data_blobs index shard files \<subseteq> present_blobs blob_store"
+    content: "repository_store (Shard_snapshot_blob index shard snapshot) = Some (Shard_snapshot_content files)"
+    and present: "stored_data_blobs index shard files \<subseteq> present_blobs repository_store"
     by (auto simp: shard_snapshot_blob_ok_def)
-  from assms(1) content have "blob_store' (Shard_snapshot_blob index shard snapshot)
+  from assms(1) content have "repository_store' (Shard_snapshot_blob index shard snapshot)
                                = Some (Shard_snapshot_content files)"
     by (simp add: store_extends_def)
   moreover from present store_extends_present[OF assms(1)]
-  have "stored_data_blobs index shard files \<subseteq> present_blobs blob_store'" by blast
+  have "stored_data_blobs index shard files \<subseteq> present_blobs repository_store'" by blast
   ultimately show ?thesis by (auto simp: shard_snapshot_blob_ok_def)
 qed
 
 lemma restorable_data_extends:
-  assumes "store_extends blob_store blob_store'"
-    and "restorable_data blob_store repository_data snapshot"
-  shows "restorable_data blob_store' repository_data snapshot"
+  assumes "store_extends repository_store repository_store'"
+    and "restorable_data repository_store repository_data snapshot"
+  shows "restorable_data repository_store' repository_data snapshot"
   using assms store_extends_present[OF assms(1)] shard_snapshot_blob_ok_extends[OF assms(1)]
   unfolding restorable_data_def by blast
 
 lemma reachable_blobs_extends:
-  assumes "store_extends blob_store blob_store'"
-    and "referenced_blobs repository_data \<subseteq> present_blobs blob_store"
-  shows "reachable_blobs blob_store' repository_data = reachable_blobs blob_store repository_data"
+  assumes "store_extends repository_store repository_store'"
+    and "referenced_blobs repository_data \<subseteq> present_blobs repository_store"
+  shows "reachable_blobs repository_store' repository_data = reachable_blobs repository_store repository_data"
 proof -
   have "\<And>root. root \<in> referenced_blobs repository_data
-         \<Longrightarrow> blob_children blob_store' root = blob_children blob_store root"
+         \<Longrightarrow> blob_children repository_store' root = blob_children repository_store root"
   proof -
     fix root
     assume "root \<in> referenced_blobs repository_data"
-    with assms(2) have present: "blob_store root \<noteq> None" by (auto simp: present_blobs_def)
-    with assms(1) have "blob_store' root \<noteq> None" "root \<noteq> Index_latest_blob \<longrightarrow> blob_store' root = blob_store root"
+    with assms(2) have present: "repository_store root \<noteq> None" by (auto simp: present_blobs_def)
+    with assms(1) have "repository_store' root \<noteq> None" "root \<noteq> Index_latest_blob \<longrightarrow> repository_store' root = repository_store root"
       by (auto simp: store_extends_def)
-    then show "blob_children blob_store' root = blob_children blob_store root"
+    then show "blob_children repository_store' root = blob_children repository_store root"
       by (cases root) (auto simp: blob_children_def)
   qed
   then show ?thesis
@@ -668,55 +671,55 @@ proof -
 qed
 
 lemma reachable_blobs_present_extends:
-  assumes "store_extends blob_store blob_store'"
-    and "reachable_blobs blob_store repository_data \<subseteq> present_blobs blob_store"
-  shows "reachable_blobs blob_store' repository_data \<subseteq> present_blobs blob_store'"
+  assumes "store_extends repository_store repository_store'"
+    and "reachable_blobs repository_store repository_data \<subseteq> present_blobs repository_store"
+  shows "reachable_blobs repository_store' repository_data \<subseteq> present_blobs repository_store'"
 proof -
-  have "referenced_blobs repository_data \<subseteq> present_blobs blob_store"
+  have "referenced_blobs repository_data \<subseteq> present_blobs repository_store"
     using assms(2) by (auto simp: reachable_blobs_def blob_closure_def)
   from reachable_blobs_extends[OF assms(1) this] store_extends_present[OF assms(1)] assms(2)
   show ?thesis by blast
 qed
 
 lemma repository_data_at_extends:
-  assumes "store_extends blob_store blob_store'"
-    and "repository_data_at blob_store generation = Some repository_data"
-  shows "repository_data_at blob_store' generation = Some repository_data"
+  assumes "store_extends repository_store repository_store'"
+    and "repository_data_at repository_store generation = Some repository_data"
+  shows "repository_data_at repository_store' generation = Some repository_data"
 proof (cases "generation = empty_repo_gen")
   case True
   with assms(2) show ?thesis by (simp add: repository_data_at_def)
 next
   case False
-  with assms(2) have "blob_store (Index_generation_blob generation)
+  with assms(2) have "repository_store (Index_generation_blob generation)
                        = Some (Repository_data_blob repository_data)"
     by (auto simp: repository_data_at_def split: option.splits blob_content.splits)
-  with assms(1) have "blob_store' (Index_generation_blob generation)
+  with assms(1) have "repository_store' (Index_generation_blob generation)
                        = Some (Repository_data_blob repository_data)"
     by (auto simp: store_extends_def)
   with False show ?thesis by (simp add: repository_data_at_def)
 qed
 
 lemma intact_extends:
-  assumes "intact blob_store generation"
-    and "store_extends blob_store blob_store'"
-  shows "intact blob_store' generation"
+  assumes "intact repository_store generation"
+    and "store_extends repository_store repository_store'"
+  shows "intact repository_store' generation"
 proof -
   from assms(1) obtain repository_data where
-    read: "repository_data_at blob_store generation = Some repository_data"
-    and reachable: "reachable_blobs blob_store repository_data \<subseteq> present_blobs blob_store"
+    read: "repository_data_at repository_store generation = Some repository_data"
+    and reachable: "reachable_blobs repository_store repository_data \<subseteq> present_blobs repository_store"
     by (auto simp: intact_def)
-  have referenced: "referenced_blobs repository_data \<subseteq> present_blobs blob_store"
+  have referenced: "referenced_blobs repository_data \<subseteq> present_blobs repository_store"
     using reachable by (auto simp: reachable_blobs_def blob_closure_def)
-  have read': "repository_data_at blob_store' generation = Some repository_data"
+  have read': "repository_data_at repository_store' generation = Some repository_data"
   proof (cases "generation = empty_repo_gen")
     case True
     with read show ?thesis by (simp add: repository_data_at_def)
   next
     case False
-    with read obtain present: "blob_store (Index_generation_blob generation)
+    with read obtain present: "repository_store (Index_generation_blob generation)
                                 = Some (Repository_data_blob repository_data)"
       by (auto simp: repository_data_at_def split: option.splits blob_content.splits)
-    with assms(2) have "blob_store' (Index_generation_blob generation)
+    with assms(2) have "repository_store' (Index_generation_blob generation)
                          = Some (Repository_data_blob repository_data)"
       by (auto simp: store_extends_def)
     with False show ?thesis by (simp add: repository_data_at_def)
@@ -731,7 +734,7 @@ subsection \<open>Sanity checks\<close>
 
 text \<open>A repository with no snapshots and the empty generation is intact.\<close>
 
-lemma intact_empty_repo_gen: "intact blob_store empty_repo_gen"
+lemma intact_empty_repo_gen: "intact repository_store empty_repo_gen"
   by (simp add: intact_def repository_data_at_def reachable_blobs_empty)
 
 lemma intact_empty_repository:
@@ -741,8 +744,8 @@ lemma intact_empty_repository:
 text \<open>A repository with no root blob is not intact.\<close>
 
 lemma not_intact_missing_root:
-  "blob_store (Index_generation_blob generation) = None \<Longrightarrow> generation \<noteq> empty_repo_gen
-    \<Longrightarrow> \<not> intact blob_store generation"
+  "repository_store (Index_generation_blob generation) = None \<Longrightarrow> generation \<noteq> empty_repo_gen
+    \<Longrightarrow> \<not> intact repository_store generation"
   by (simp add: intact_def repository_data_at_def)
 
 lemma not_intact_empty_store: "generation \<noteq> empty_repo_gen \<Longrightarrow> \<not> intact Map.empty generation"
@@ -751,8 +754,8 @@ lemma not_intact_empty_store: "generation \<noteq> empty_repo_gen \<Longrightarr
 text \<open>An intact generation other than the empty one has its root blob present.\<close>
 
 lemma intact_root_present:
-  "intact blob_store generation \<Longrightarrow> generation \<noteq> empty_repo_gen
-    \<Longrightarrow> blob_store (Index_generation_blob generation) \<noteq> None"
+  "intact repository_store generation \<Longrightarrow> generation \<noteq> empty_repo_gen
+    \<Longrightarrow> repository_store (Index_generation_blob generation) \<noteq> None"
   by (auto simp: intact_def repository_data_at_def split: option.splits blob_content.splits)
 
 text \<open>
@@ -762,24 +765,24 @@ text \<open>
 \<close>
 
 lemma not_intact_missing_data_blob:
-  assumes "blob_store (Index_generation_blob generation) = Some (Repository_data_blob repository_data)"
+  assumes "repository_store (Index_generation_blob generation) = Some (Repository_data_blob repository_data)"
     and "generation \<noteq> empty_repo_gen"
     and "snapshot \<in> snapshots repository_data"
     and "(index, shard) \<in> snapshot_shards repository_data snapshot"
-    and "blob_store (Shard_snapshot_blob index shard snapshot) = Some (Shard_snapshot_content files)"
+    and "repository_store (Shard_snapshot_blob index shard snapshot) = Some (Shard_snapshot_content files)"
     and "Stored_file uuid \<in> files"
-    and "blob_store (Data_blob index shard uuid) = None"
-  shows "\<not> intact blob_store generation"
+    and "repository_store (Data_blob index shard uuid) = None"
+  shows "\<not> intact repository_store generation"
 proof
-  assume "intact blob_store generation"
-  with assms(1,2) have "reachable_blobs blob_store repository_data \<subseteq> present_blobs blob_store"
+  assume "intact repository_store generation"
+  with assms(1,2) have "reachable_blobs repository_store repository_data \<subseteq> present_blobs repository_store"
     by (auto simp: intact_def repository_data_at_def)
-  moreover have "Data_blob index shard uuid \<in> reachable_blobs blob_store repository_data"
+  moreover have "Data_blob index shard uuid \<in> reachable_blobs repository_store repository_data"
   proof -
     have root: "Shard_snapshot_blob index shard snapshot \<in> referenced_blobs repository_data"
       using assms(3,4) by (auto simp: referenced_blobs_def snapshot_references_def)
     have "Data_blob index shard uuid
-            \<in> blob_children blob_store (Shard_snapshot_blob index shard snapshot)"
+            \<in> blob_children repository_store (Shard_snapshot_blob index shard snapshot)"
       using assms(5,6) by (auto simp: blob_children_def stored_data_blobs_def)
     with root show ?thesis by (auto simp: reachable_blobs_def blob_closure_def)
   qed
@@ -789,16 +792,16 @@ qed
 text \<open>The same for a missing shard generation blob that the repository data names.\<close>
 
 lemma not_intact_missing_shard_generation_blob:
-  assumes "blob_store (Index_generation_blob generation) = Some (Repository_data_blob repository_data)"
+  assumes "repository_store (Index_generation_blob generation) = Some (Repository_data_blob repository_data)"
     and "generation \<noteq> empty_repo_gen"
     and "shard_generations repository_data index shard = Some (Shard_generation uuid)"
-    and "blob_store (Shard_generation_blob index shard uuid) = None"
-  shows "\<not> intact blob_store generation"
+    and "repository_store (Shard_generation_blob index shard uuid) = None"
+  shows "\<not> intact repository_store generation"
 proof
-  assume "intact blob_store generation"
-  with assms(1,2) have "reachable_blobs blob_store repository_data \<subseteq> present_blobs blob_store"
+  assume "intact repository_store generation"
+  with assms(1,2) have "reachable_blobs repository_store repository_data \<subseteq> present_blobs repository_store"
     by (auto simp: intact_def repository_data_at_def)
-  moreover have "Shard_generation_blob index shard uuid \<in> reachable_blobs blob_store repository_data"
+  moreover have "Shard_generation_blob index shard uuid \<in> reachable_blobs repository_store repository_data"
     using assms(3)
     by (auto simp: reachable_blobs_def blob_closure_def referenced_blobs_def shard_generation_blobs_def)
   ultimately show False using assms(4) by (auto simp: present_blobs_def)
@@ -807,13 +810,13 @@ qed
 text \<open>A root blob written into an empty store is intact: the written store is intact.\<close>
 
 lemma write_blob_root_intact:
-  assumes "(response, blob_store') \<in>
+  assumes "(response, repository_store') \<in>
       write_blob
           True
           (Index_generation_blob generation)
           (Repository_data_blob empty_repository_data)
           Map.empty"
-  shows "intact blob_store' generation"
+  shows "intact repository_store' generation"
   using assms
   by (auto simp: write_blob_def write_blob_effect_def write_blob_response_def intact_def
       repository_data_at_def reachable_blobs_empty split: if_splits)
