@@ -25,8 +25,11 @@ The Java under study is in `server/src/main/java/org/elasticsearch/`:
 | Cluster-state fields | `cluster/SnapshotsInProgress`, `SnapshotDeletionsInProgress`, `RepositoryCleanupInProgress`, `cluster/metadata/RepositoryMetadata` |
 | Restore | `snapshots/RestoreService`, `FileRestoreContext` |
 
-Record the Elasticsearch commit we compare against in this file's header once
-work starts, as `ZenWithTerms/isabelle/README.md` does.
+Elasticsearch commit compared against: `305a80f1d289cbe341f93bd2719ffbc873b6b5ce` (2026-11-27, branch
+`reviews/2026/11/27/lkts/fix_166034`, a merge of `main` into a feature branch). The branch makes no change under
+`server/src/main/java/org/elasticsearch/{snapshots,repositories,cluster}` relative to its merge base with `main`
+(`0fe71f7576f302c7f66259efcbbf91cc71c7f7f0`), so for the snapshot code the pin is plain `main`. Read the Java
+with `git -C /Users/davidturner/src/elasticsearch-main show 305a80f1d28:<path>`.
 
 ## 1. Goals
 

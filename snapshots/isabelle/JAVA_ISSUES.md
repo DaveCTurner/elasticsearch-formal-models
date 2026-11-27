@@ -11,7 +11,7 @@ questions raised while reading the code for the plan. Each is settled when the m
 as confirmed, model artefact, or not an issue, and this file must be updated
 at that point.
 
-Elasticsearch commit examined: to be recorded at M0.
+Elasticsearch commit examined: `305a80f1d289cbe341f93bd2719ffbc873b6b5ce` (2026-11-27, branch `reviews/2026/11/27/lkts/fix_166034`; snapshot code identical to `main` at `0fe71f7576f302c7f66259efcbbf91cc71c7f7f0`).
 
 ## Status values
 
