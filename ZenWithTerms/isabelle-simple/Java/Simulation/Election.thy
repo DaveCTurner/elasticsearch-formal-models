@@ -98,7 +98,8 @@ lemma simulate_handle_start_join:
                                                            voter
                                                            candidate
                                                            new_term))
-                                     next_abstract_state"
+                                     next_abstract_state
+                               \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof (cases "current_term (java_memory state voter) < new_term")
   case False
   then show ?thesis by (intro exI[of _ abstract_state]) (simp add: Let_def java_put_def link)
@@ -267,7 +268,8 @@ lemma simulate_handle_join:
                                                            candidate
                                                            join_term
                                                            voter_position))
-                                     next_abstract_state"
+                                     next_abstract_state
+                               \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof -
   let ?candidate_state = "java_memory state candidate"
   let ?new_votes = "if voter_role = Master_Eligible
@@ -295,7 +297,7 @@ proof -
   proof (cases ?join_guard)
     case False
     then have "java_call state (Java_Handle_Join voter voter_role candidate join_term voter_position) = state"
-      unfolding java_call.simps Let_def java_put_def by (rule if_not_P)
+      unfolding java_call.simps Let_def by (rule java_put_rejected)
     then show ?thesis using link by (intro exI[of _ abstract_state]) simp
   next
     case guard: True
@@ -502,12 +504,17 @@ proof -
       have base: "term_of_tip_of (publications_accepted abstract_state candidate)
           < current_term_of abstract_state candidate"
       proof -
-        have messages_invariant: "abstract_model.messages_ok initial_configuration abstract_state"
-          and leadership_invariant: "abstract_model.leadership_ok initial_configuration abstract_state"
+        have messages_invariant: "single_state.messages_ok initial_configuration abstract_state"
+          and leadership_invariant: "single_state.leadership_ok initial_configuration abstract_state"
           using abstract_model.dynamic_invariants[OF reach] by auto
+        interpret step: win_election_step initial_configuration abstract_state ?next_abstract_state candidate ?new_votes
+          by unfold_locales (rule started none quorums(1) quorums(2) votes refl)+
         show ?thesis
-          by (rule abstract_model.new_election_base[OF messages_invariant leadership_invariant none started
-                quorums(2) votes])
+          by (rule step.new_election_base[OF single_state.messages_ok_accepted_history_published[OF messages_invariant]
+            single_state.messages_ok_accepted_term_current[OF messages_invariant]
+            single_state.messages_ok_join_one_candidate_per_term[OF messages_invariant]
+            single_state.leadership_ok_published_voted_quorum[OF leadership_invariant]
+            single_state.leadership_ok_published_after_election[OF leadership_invariant]])
       qed
       have nothing_published:
         "abstract_model.published_by
@@ -516,7 +523,7 @@ proof -
              (current_term_of abstract_state candidate)
          =
           {}"
-        using abstract_model.leadershipD(8)[OF abstract_model.dynamic_invariants[THEN conjunct2, THEN conjunct2, OF reach]]
+        using single_state.published_after_election[OF single_state.leadership_ok_published_after_election[OF abstract_model.dynamic_invariants[THEN conjunct2, THEN conjunct2, OF reach]]]
           none
         unfolding abstract_model.published_by_def by fastforce
       have next_tip: "abstract_model.last_published_history_of
@@ -543,14 +550,14 @@ proof -
         by simp
       have next_active: "abstract_model.active_leader ?next_abstract_state candidate"
         unfolding abstract_model.active_leader_def by simp
-      have messages_invariant: "abstract_model.messages_ok initial_configuration abstract_state"
+      have messages_invariant: "single_state.messages_ok initial_configuration abstract_state"
         using abstract_model.dynamic_invariants[OF reach] by auto
       have effective: "abstract_model.effective_config
                            initial_configuration
                            (publications_committed ?next_abstract_state)
                            (abstract_model.current_published_history ?next_abstract_state candidate)
                            (last_committed_configuration_of ?next_abstract_state candidate)"
-        using abstract_model.messagesD(3)[OF messages_invariant, of candidate] next_tip by simp
+        using single_state.committed_configuration_effective[OF single_state.messages_ok_committed_configuration_effective[OF messages_invariant], of candidate] next_tip by simp
       have new_candidate_link: "node_link initial_configuration ?next_abstract_state candidate ?new_candidate_state"
       proof -
         have persisted: "persisted_link initial_configuration ?next_abstract_state candidate ?new_candidate_state"
@@ -587,9 +594,9 @@ proof -
           history: "history \<in> publications_sent abstract_state" "owner_of_tip_of history = candidate"
             "position_of_tip_of history = last_published_position ?candidate_state"
           by auto
-        have leadership_invariant: "abstract_model.leadership_ok initial_configuration abstract_state"
+        have leadership_invariant: "single_state.leadership_ok initial_configuration abstract_state"
           using abstract_model.dynamic_invariants[OF reach] by auto
-        from abstract_model.leadershipD(8)[OF leadership_invariant history(1)] history(2,3) none
+        from single_state.published_after_election[OF single_state.leadership_ok_published_after_election[OF leadership_invariant] history(1)] history(2,3) none
           node_linkD(1)[OF candidate_link]
         show False by auto
       qed

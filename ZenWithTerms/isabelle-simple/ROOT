@@ -1,11 +1,15 @@
 session Zen_With_Terms = HOL +
   sessions "HOL-Library"
-  directories "Basics" "Java" "Java/Simulation"
+  directories "Abstract" "Basics" "Java" "Java/Simulation" "Client"
   theories
     "Basics/Quorum"
     "Basics/Position"
     "Basics/Publication"
-    Abstract_Model
+    "Abstract/State"
+    "Abstract/Invariants"
+    "Abstract/Preservation"
+    "Abstract/Commit_Safety"
+    "Abstract/Current_History"
     "Java/Base"
     "Java/Model"
     "Java/Link"
@@ -16,3 +20,8 @@ session Zen_With_Terms = HOL +
     "Java/Simulation/Publish_Response_Commit"
     "Java/Refinement"
     "Java/Safety"
+    "Client/Committed_Chain"
+    "Client/Linearizability"
+    "Client/Values"
+    "Client/Service"
+    "Client/Correctness"

@@ -27,84 +27,86 @@ instantiation position_ext :: (linorder) linorder
 begin
 
 definition less_eq_position_ext :: "'a position_ext \<Rightarrow> 'a position_ext \<Rightarrow> bool" where
-  "a \<le> b \<longleftrightarrow> (position_term a, position_version a, position.more a) \<le> (position_term b, position_version b, position.more b)"
+  "first \<le> second \<longleftrightarrow> (position_term first, position_version first, position.more first) \<le> (position_term second, position_version second, position.more second)"
 
 definition less_position_ext :: "'a position_ext \<Rightarrow> 'a position_ext \<Rightarrow> bool" where
-  "a < b \<longleftrightarrow> (position_term a, position_version a, position.more a) < (position_term b, position_version b, position.more b)"
+  "first < second \<longleftrightarrow> (position_term first, position_version first, position.more first) < (position_term second, position_version second, position.more second)"
 
 instance
 proof
-  fix a b c :: "'a position_ext"
-  show "a < b \<longleftrightarrow> a \<le> b \<and> \<not> b \<le> a"
+  fix first second third :: "'a position_ext"
+  show "first < second \<longleftrightarrow> first \<le> second \<and> \<not> second \<le> first"
     unfolding less_eq_position_ext_def less_position_ext_def by (simp add: less_le_not_le)
-  show "a \<le> a" unfolding less_eq_position_ext_def by simp
-  show "a \<le> b \<Longrightarrow> b \<le> c \<Longrightarrow> a \<le> c"
+  show "first \<le> first" unfolding less_eq_position_ext_def by simp
+  show "first \<le> second \<Longrightarrow> second \<le> third \<Longrightarrow> first \<le> third"
     unfolding less_eq_position_ext_def by (rule order_trans)
-  show "a \<le> b \<Longrightarrow> b \<le> a \<Longrightarrow> a = b"
+  show "first \<le> second \<Longrightarrow> second \<le> first \<Longrightarrow> first = second"
   proof -
-    assume "a \<le> b" "b \<le> a"
-    then have "(position_term a, position_version a, position.more a) = (position_term b, position_version b, position.more b)"
+    assume "first \<le> second" "second \<le> first"
+    then have "(position_term first, position_version first, position.more first) = (position_term second, position_version second, position.more second)"
       unfolding less_eq_position_ext_def by (rule antisym)
-    then show "a = b" by (simp add: position.equality)
+    then show "first = second" by (simp add: position.equality)
   qed
-  show "a \<le> b \<or> b \<le> a"
+  show "first \<le> second \<or> second \<le> first"
     unfolding less_eq_position_ext_def by (rule linear)
 qed
 
 end
 
 lemma position_eta[simp]: "\<lparr>
-  position_term    = position_term (k :: position),
-  position_version = position_version k
-\<rparr> = k"
-  by (cases k) simp
+  position_term    = position_term (some_position :: position),
+  position_version = position_version some_position
+\<rparr> = some_position"
+  by (cases some_position) simp
 
 lemma position_le_iff:
-  fixes a b :: position
-  shows "a \<le> b \<longleftrightarrow> position_term a < position_term b
-                 \<or> position_term a = position_term b \<and> position_version a \<le> position_version b"
+  fixes first second :: position
+  shows "first \<le> second \<longleftrightarrow> position_term first < position_term second
+                          \<or> position_term first = position_term second
+                            \<and> position_version first \<le> position_version second"
   unfolding less_eq_position_ext_def by (auto simp: less_eq_prod_def less_prod_def order_le_less)
 
 lemma position_less_iff:
-  fixes a b :: position
-  shows "a < b \<longleftrightarrow> position_term a < position_term b
-                 \<or> position_term a = position_term b \<and> position_version a < position_version b"
+  fixes first second :: position
+  shows "first < second \<longleftrightarrow> position_term first < position_term second
+                          \<or> position_term first = position_term second
+                            \<and> position_version first < position_version second"
   unfolding less_position_ext_def by (auto simp: less_prod_def order_le_less)
 
-lemma position_term_mono: "(p :: position) \<le> q \<Longrightarrow> position_term p \<le> position_term q"
+lemma position_term_mono: "(position :: position) \<le> other_position \<Longrightarrow> position_term position \<le> position_term other_position"
   by (auto simp: position_le_iff)
 
 lemma position_maximum:
-  fixes f :: "'a \<Rightarrow> 'b::linorder"
-  assumes "finite A" "A \<noteq> {}"
-  obtains x where "x \<in> A" "\<And>y. y \<in> A \<Longrightarrow> f y \<le> f x"
+  fixes rank :: "'a \<Rightarrow> 'b::linorder"
+  assumes "finite elements" "elements \<noteq> {}"
+  obtains selected where "selected \<in> elements" "\<And>other. other \<in> elements \<Longrightarrow> rank other \<le> rank selected"
 proof -
-  have fin: "finite (image f A)" using assms by simp
-  have "Max (image f A) \<in> image f A" using Max_in[OF fin] assms by simp
-  then obtain x where x: "x \<in> A" and eq: "Max (image f A) = f x" by blast
+  have fin: "finite (image rank elements)" using assms by simp
+  have "Max (image rank elements) \<in> image rank elements" using Max_in[OF fin] assms by simp
+  then obtain selected where selected: "selected \<in> elements" and eq: "Max (image rank elements) = rank selected" by blast
   show thesis
-  proof (rule that[OF x])
-    fix y
-    assume "y \<in> A"
-    then have "f y \<le> Max (image f A)" by (intro Max_ge[OF fin]) simp
-    then show "f y \<le> f x" by (simp only: eq)
+  proof (rule that[OF selected])
+    fix other
+    assume "other \<in> elements"
+    then have "rank other \<le> Max (image rank elements)" by (intro Max_ge[OF fin]) simp
+    then show "rank other \<le> rank selected" by (simp only: eq)
   qed
 qed
 
 lemma position_minimum:
-  fixes f :: "'a \<Rightarrow> 'b::linorder"
-  assumes "finite A" "A \<noteq> {}"
-  obtains x where "x \<in> A" "\<And>y. y \<in> A \<Longrightarrow> f x \<le> f y"
+  fixes rank :: "'a \<Rightarrow> 'b::linorder"
+  assumes "finite elements" "elements \<noteq> {}"
+  obtains selected where "selected \<in> elements" "\<And>other. other \<in> elements \<Longrightarrow> rank selected \<le> rank other"
 proof -
-  have fin: "finite (image f A)" using assms by simp
-  have "Min (image f A) \<in> image f A" using Min_in[OF fin] assms by simp
-  then obtain x where x: "x \<in> A" and eq: "Min (image f A) = f x" by blast
+  have fin: "finite (image rank elements)" using assms by simp
+  have "Min (image rank elements) \<in> image rank elements" using Min_in[OF fin] assms by simp
+  then obtain selected where selected: "selected \<in> elements" and eq: "Min (image rank elements) = rank selected" by blast
   show thesis
-  proof (rule that[OF x])
-    fix y
-    assume "y \<in> A"
-    then have "Min (image f A) \<le> f y" by (intro Min_le[OF fin]) simp
-    then show "f x \<le> f y" by (simp only: eq)
+  proof (rule that[OF selected])
+    fix other
+    assume "other \<in> elements"
+    then have "Min (image rank elements) \<le> rank other" by (intro Min_le[OF fin]) simp
+    then show "rank selected \<le> rank other" by (simp only: eq)
   qed
 qed
 

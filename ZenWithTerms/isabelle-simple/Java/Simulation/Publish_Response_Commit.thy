@@ -3,71 +3,14 @@ theory Publish_Response_Commit
 begin
 
 
-(* TODO java_put_rejected and java_put_accepted are not specific to these two calls. Move them into
-   Link and use them in the other simulation theories, which unfold java_put by hand. *)
-
 context simulation
 begin
 
 text \<open>
   Proof aids for the simulation of \<open>handlePublishResponse\<close> and \<open>handleCommit\<close>.
 
-  \<^item> \<open>current_term_publication_prefix\<close>: a publication in the current term of an active leader was
-    published by that leader, and is a prefix of the history that it is currently extending.
-  \<^item> \<open>older_published_history_impossible\<close>: an active leader that has a publication in its
-    current term cannot have an older-term accepted history as its current published history.
-  \<^item> \<open>java_put_rejected\<close> and \<open>java_put_accepted\<close>: \<open>java_put\<close> unfolded for a condition that
-    fails, and one that holds.
   \<^item> \<open>quorum_votes_nonempty\<close>: a quorum of a configuration is not empty.
 \<close>
-
-lemma current_term_publication_prefix:
-  assumes active: "abstract_model.active_leader abstract_state node"
-  assumes pub: "history \<in> publications_sent abstract_state"
-  assumes term_matches: "term_of_tip_of history = current_term_of abstract_state node"
-  shows "owner_of_tip_of history = node" "prefix history (abstract_model.current_published_history abstract_state node)"
-proof -
-  have leadership_ok_fact: "abstract_model.leadership_ok initial_configuration abstract_state" using abstract_model.dynamic_invariants[OF reach] by auto
-  obtain election other_election where votes: "elections_won abstract_state (owner_of_tip_of history,current_term_of abstract_state node) = Some election" "elections_won abstract_state (node,current_term_of abstract_state node) = Some other_election"
-    using abstract_model.leadershipD(8)[OF leadership_ok_fact pub] active term_matches unfolding abstract_model.active_leader_def by auto
-  show "owner_of_tip_of history = node" by (rule abstract_model.dynamic_one_election_candidate_per_term[OF reach votes])
-  with abstract_model.leadershipD(9)[OF leadership_ok_fact pub] term_matches
-  show "prefix history (abstract_model.current_published_history abstract_state node)" by simp
-qed
-
-lemma older_published_history_impossible:
-  assumes active: "abstract_model.active_leader abstract_state node"
-  assumes pub: "history \<in> publications_sent abstract_state"
-  assumes term_matches: "term_of_tip_of history = current_term_of abstract_state node"
-  assumes old: "term_of_tip_of (abstract_model.current_published_history abstract_state node) < current_term_of abstract_state node"
-  assumes base: "abstract_model.current_published_history abstract_state node = publications_accepted abstract_state node"
-  shows False
-proof -
-  have messages_ok_fact: "abstract_model.messages_ok initial_configuration abstract_state" and publications_ok_fact: "abstract_model.publications_ok initial_configuration abstract_state" using abstract_model.dynamic_invariants[OF reach] by auto
-  have mem: "abstract_model.current_published_history abstract_state node \<in> insert [] (publications_sent abstract_state)" using base abstract_model.messagesD(1)[OF messages_ok_fact, of node] by simp
-  have "position_of_tip_of history \<le> position_of_tip_of (abstract_model.current_published_history abstract_state node)"
-    using abstract_model.prefix_of_sent[OF publications_ok_fact mem current_term_publication_prefix(2)[OF active pub term_matches]] by auto
-  from position_term_mono[OF this] old term_matches
-  show False by simp
-qed
-
-lemma java_put_rejected: "\<not> condition \<Longrightarrow> java_put
-                                            state
-                                            node
-                                            condition
-                                            new_node_memory_state
-                                            new_messages
-                                        =
-                                         state"
-  by (simp add: java_put_def)
-
-lemma java_put_accepted:
-  "condition \<Longrightarrow> java_put state node condition new_node_memory_state new_messages = state\<lparr>
-    java_memory   := (java_memory state)(node := new_node_memory_state),
-    java_disk     := (if node_role new_node_memory_state = Master_Eligible then (java_disk state)(node := disk_of new_node_memory_state) else java_disk state),
-    java_messages := java_messages state \<union> new_messages
-  \<rparr>"
-  by (simp add: java_put_def)
 
 lemma quorum_votes_nonempty:
   assumes "quorum configuration votes"
@@ -92,7 +35,8 @@ lemma simulate_handle_publish_response:
                                                            voter_role
                                                            leader
                                                            position))
-                                     next_abstract_state"
+                                     next_abstract_state
+                               \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof -
   let ?leader_state = "java_memory state leader"
   from contract have master: "node_role ?leader_state = Master_Eligible"
@@ -161,7 +105,7 @@ proof -
       have ht: "term_of_tip_of history = current_term_of abstract_state leader" by (simp add: tip_position term_match)
       have tip: "?published_history \<in> publications_sent abstract_state" "position_of_tip_of ?published_history = position" "owner_of_tip_of ?published_history = leader"
         "last_published_configuration ?leader_state = config_of_tip_of initial_configuration ?published_history"
-        using node_linkD(10)[OF nl won] position node_linkD(1)[OF nl] older_published_history_impossible[OF active mem ht]
+        using node_linkD(10)[OF nl won] position node_linkD(1)[OF nl] older_tip_impossible[OF active mem ht]
         unfolding known_tip_def by auto
       have cur: "term_of_tip_of ?published_history = current_term_of abstract_state leader" using tip(2) term_match by simp
       have acks: "\<forall>supporter\<in>?new_votes. (supporter,?published_history) \<in> publish_responses_sent abstract_state"
@@ -170,15 +114,15 @@ proof -
         assume "supporter \<in> ?new_votes"
         from linkedD(3)[OF link replies[rule_format, OF this]]
         obtain acknowledged_history where acknowledged_history: "acknowledged_history \<in> publications_sent abstract_state" "(supporter,acknowledged_history) \<in> publish_responses_sent abstract_state" "position_of_tip_of acknowledged_history = position" by auto
-        have "acknowledged_history = ?published_history" by (rule abstract_model.dynamic_unique_publication[OF reach acknowledged_history(1) tip(1)]) (simp add: acknowledged_history(3) tip(2))
+        have "acknowledged_history = ?published_history" by (rule single_state.dynamic_unique_publication[OF reach acknowledged_history(1) tip(1)]) (simp add: acknowledged_history(3) tip(2))
         with acknowledged_history(2) show "(supporter,?published_history) \<in> publish_responses_sent abstract_state" by simp
       qed
       let ?next_abstract_state = "abstract_state\<lparr>publications_committed := insert ?published_history (publications_committed abstract_state)\<rparr>"
       have joint: "abstract_model.acknowledged_by_joint_quorum initial_configuration abstract_state ?published_history"
       proof (cases "?published_history \<in> publications_committed abstract_state")
         case True
-        have "abstract_model.publications_ok initial_configuration abstract_state" using abstract_model.dynamic_invariants[OF reach] by auto
-        from abstract_model.publicationsD(6)[OF this True]
+        have "single_state.publications_ok initial_configuration abstract_state" using abstract_model.dynamic_invariants[OF reach] by auto
+        from single_state.committed_acknowledged[OF single_state.publications_ok_committed_acknowledged[OF this] True]
         show ?thesis .
       next
         case False
@@ -190,7 +134,7 @@ proof -
                       \<and> quorum (config_of_tip_of initial_configuration ?published_history) votes
                       \<and> (\<forall>supporter\<in>votes. (supporter,?published_history) \<in> publish_responses_sent abstract_state)"
           unfolding java_is_publish_quorum_def has_quorum_eq by (intro exI[of _ ?new_votes]) auto
-        with abstract_model.first_commit_quorums_agree[OF reach node_linkD(14)[OF nl master won] False]
+        with single_state.first_commit_quorums_agree[OF reach node_linkD(14)[OF nl master won] False]
         show ?thesis by simp
       qed
       have step: "abstract_model.transition initial_configuration abstract_state ?next_abstract_state"
@@ -229,7 +173,8 @@ lemma simulate_handle_commit:
                                \<and> linked
                                      initial_configuration
                                      (java_call state (Java_Handle_Commit node leader position))
-                                     next_abstract_state"
+                                     next_abstract_state
+                               \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof -
   let ?node_state = "java_memory state node"
   from contract have sent: "Commit_Msg leader node position \<in> java_messages state"
@@ -299,15 +244,15 @@ proof -
           case real: True
           obtain committed_history where committed: "committed_history \<in> publications_committed abstract_state" and hk: "position_of_tip_of committed_history = position"
             using linkedD(3)[OF link sent] by auto
-          have publications_ok_fact: "abstract_model.publications_ok initial_configuration abstract_state" and messages_ok_fact: "abstract_model.messages_ok initial_configuration abstract_state"
+          have publications_ok_fact: "single_state.publications_ok initial_configuration abstract_state" and messages_ok_fact: "single_state.messages_ok initial_configuration abstract_state"
             using abstract_model.dynamic_invariants[OF reach] by auto
-          have pub: "committed_history \<in> publications_sent abstract_state" by (rule abstract_model.publicationsD(5)[OF publications_ok_fact committed])
-          have pos: "0 < position_term position" using publication_positive[OF publications_ok_fact pub] hk by simp
+          have pub: "committed_history \<in> publications_sent abstract_state" by (rule single_state.committed_published[OF single_state.publications_ok_committed_published[OF publications_ok_fact] committed])
+          have pos: "0 < position_term position" using publication_positive[OF single_state.publications_ok_empty_history_unpublished[OF publications_ok_fact] single_state.publications_ok_published_terms_positive[OF publications_ok_fact] pub] hk by simp
           have term_matches: "position_term position = current_term_of abstract_state node" using t0 node_linkD(1)[OF nl] by simp
           have match: "position_of_tip_of ?accepted_history = position"
             using node_linkD(4)[OF nl] position pos unfolding normalized_def by simp
-          have mem: "?accepted_history \<in> publications_sent abstract_state" using abstract_model.messagesD(1)[OF messages_ok_fact, of node] match pos by auto
-          have same_h: "?accepted_history = committed_history" by (rule abstract_model.dynamic_unique_publication[OF reach mem pub]) (simp add: hk match)
+          have mem: "?accepted_history \<in> publications_sent abstract_state" using single_state.accepted_history_published[OF single_state.messages_ok_accepted_history_published[OF messages_ok_fact], of node] match pos by auto
+          have same_h: "?accepted_history = committed_history" by (rule single_state.dynamic_unique_publication[OF reach mem pub]) (simp add: hk match)
           have ack: "?accepted_history \<in> publications_committed abstract_state" using same_h committed by simp
           have cur: "term_of_tip_of ?accepted_history = current_term_of abstract_state node" using match term_matches by simp
           have own: "election_won ?node_state \<Longrightarrow> ?accepted_history = abstract_model.current_published_history abstract_state node"
@@ -315,7 +260,7 @@ proof -
           have step: "abstract_model.transition initial_configuration abstract_state ?next_abstract_state"
             by (rule abstract_model.transition.apply_commit[OF ack cur])
           have nonempty: "last_accepted_configuration ?node_state \<noteq> {}"
-            using node_linkD(5)[OF nl] mem abstract_model.publicationsD(2)[OF publications_ok_fact] by auto
+            using node_linkD(5)[OF nl] mem single_state.empty_history_unpublished[OF single_state.publications_ok_empty_history_unpublished[OF publications_ok_fact]] by auto
           have cfg: "last_accepted_configuration ?node_state = config_of_tip_of initial_configuration ?accepted_history"
             by (rule node_linkD(6)[OF nl nonempty real])
           have known: "election_won ?node_state \<Longrightarrow> known_tip initial_configuration ?next_abstract_state node (?node_state\<lparr>last_committed_configuration := last_accepted_configuration ?node_state\<rparr>)"

@@ -1,17 +1,13 @@
 theory Publish_Request
-  imports Client_Value
+  imports "../Link"
 begin
-
-
-(* TODO Import the shared helper lemmas (current_publication_prefix, older_tip_impossible) from
-   Link rather than from Client_Value, once they have moved there. *)
 
 context simulation
 begin
 
 text \<open>
   The simulation of \<open>handlePublishRequest\<close>. A master-eligible node's acceptance of a publication
-  is the abstract \<open>receive\<close> transition. On a node that is not master-eligible it only changes the
+  is the abstract \<open>accept\<close> transition. On a node that is not master-eligible it only changes the
   in-memory state, which the abstract model does not track, so it is a stutter step.
 \<close>
 
@@ -32,7 +28,8 @@ lemma publish_request_simulation:
                                                            node
                                                            request
                                                            new_value))
-                                     next_abstract_state"
+                                     next_abstract_state
+                               \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof -
   let ?node_memory = "java_memory state node"
   let ?new_node_memory = "queue_state (?node_memory\<lparr>
@@ -55,7 +52,7 @@ proof -
     case False
     note neg = this
     then have "java_call state (Java_Handle_Publish_Request node request new_value) = state"
-      unfolding java_call.simps Let_def java_put_def by (simp only: neg if_False)
+      unfolding java_call.simps Let_def by (rule java_put_rejected)
     then show ?thesis using link by (intro exI[of _ abstract_state]) simp
   next
     case True
@@ -63,7 +60,7 @@ proof -
       and version_increases: "position_term (publication_position request) = position_term (last_accepted_position ?node_memory) \<Longrightarrow>
         position_version (last_accepted_position ?node_memory) < position_version (publication_position request)"
       by auto
-    obtain base where history_sent: "base @ [request] \<in> publications_sent abstract_state" and nonempty_configs: "publication_config request \<noteq> {}" "publication_previous_config request \<noteq> {}"
+    obtain base where history_sent: "request # base \<in> publications_sent abstract_state" and nonempty_configs: "publication_config request \<noteq> {}" "publication_previous_config request \<noteq> {}"
       using linkedD(3)[OF link sent] by auto
     have role': "node_role ?new_node_memory = node_role ?node_memory" by (simp add: queue_state_def)
     have call_result: "java_call state (Java_Handle_Publish_Request node request new_value) =
@@ -134,17 +131,17 @@ proof -
       have msg_eq: "?msg = ?msg'" using master by simp
       have same_term: "position_term (publication_position request) = current_term_of abstract_state node"
         using term_eq node_linkD(1)[OF old_node_link] by simp
-      let ?new_history = "base @ [request]"
+      let ?new_history = "request # base"
       let ?next_abstract_state = "abstract_state\<lparr>
         publications_accepted           := (publications_accepted abstract_state)(node := ?new_history),
         last_committed_configuration_of := (last_committed_configuration_of abstract_state)(node := previous_config_of_tip_of initial_configuration ?new_history),
         publish_responses_sent          := insert (node,?new_history) (publish_responses_sent abstract_state)
       \<rparr>"
-      have messages_invariant: "abstract_model.messages_ok initial_configuration abstract_state" and publications_invariant: "abstract_model.publications_ok initial_configuration abstract_state"
+      have messages_invariant: "single_state.messages_ok initial_configuration abstract_state" and publications_invariant: "single_state.publications_ok initial_configuration abstract_state"
         using abstract_model.dynamic_invariants[OF reach] by auto
-      have positive_term: "0 < position_term (publication_position request)" using publication_positive[OF publications_invariant history_sent] by simp
+      have positive_term: "0 < position_term (publication_position request)" using publication_positive[OF single_state.publications_ok_empty_history_unpublished[OF publications_invariant] single_state.publications_ok_published_terms_positive[OF publications_invariant] history_sent] by simp
       have term_bound: "position_term (last_accepted_position ?old_memory) \<le> position_term (publication_position request)"
-        using abstract_model.messagesD(2)[OF messages_invariant, of node] node_linkD(4)[OF old_node_link] same_term
+        using single_state.accepted_term_current[OF single_state.messages_ok_accepted_term_current[OF messages_invariant], of node] node_linkD(4)[OF old_node_link] same_term
         by (metis normalized_term)
       obtain accepted_term accepted_version where position: "last_accepted_position ?old_memory = \<lparr>
         position_term    = accepted_term,
@@ -167,7 +164,7 @@ proof -
       then have position_increases: "position_of_tip_of (publications_accepted abstract_state node) < position_of_tip_of ?new_history"
         using node_linkD(4)[OF old_node_link] by simp
       have step: "abstract_model.transition initial_configuration abstract_state ?next_abstract_state"
-        by (rule abstract_model.transition.receive[OF history_sent _ position_increases]) (simp add: same_term)
+        by (rule abstract_model.transition.accept[OF history_sent _ position_increases]) (simp add: same_term)
       have grow: "grows abstract_state ?next_abstract_state" by (rule transition_grows[OF step])
       have new_term_matches: "term_of_tip_of ?new_history = current_term_of abstract_state node" using same_term by simp
       have fresh_join_votes: "abstract_model.fresh_votes ?next_abstract_state node
@@ -181,8 +178,11 @@ proof -
         have "term_of_tip_of (abstract_model.current_published_history abstract_state node) = current_term_of abstract_state node"
           using node_linkD(10)[OF old_node_link won] node_linkD(1)[OF old_node_link] older_tip_impossible[OF active[OF won] history_sent new_term_matches]
           unfolding known_tip_def by auto
-        then show ?thesis using abstract_model.receive_at_current_published_history[OF reach abstract_model.reachable_current_published_history_ok[OF reach]
-            active[OF won] _ history_sent new_term_matches position_increases] by simp
+        then have published: "single_state.has_published_in_current_term abstract_state node"
+          using active[OF won] unfolding single_state.has_published_in_current_term_def by simp
+        then show ?thesis using single_state.accept_at_current_published_history[OF reach
+            single_state.current_published_history_ok_current_published_history_accepted[OF abstract_model.reachable_current_published_history_ok[OF reach]]
+            published history_sent new_term_matches position_increases] by simp
       qed
       have leader: "java_is_election_quorum ?updated_memory (join_votes ?updated_memory)
                     \<and> known_tip initial_configuration ?next_abstract_state node ?updated_memory" if won: "election_won ?old_memory"
@@ -332,8 +332,8 @@ proof -
           and disk_not_behind: "normalized (last_accepted_position ?node_disk_view) \<le> normalized (last_accepted_position ?node_memory)"
           and term_bounded: "position_term (last_accepted_position ?node_memory) \<le> current_term ?node_memory"
           unfolding memory_link_def by auto
-        have publications_invariant: "abstract_model.publications_ok initial_configuration abstract_state" using abstract_model.dynamic_invariants[OF reach] by auto
-        have positive_term: "0 < position_term (publication_position request)" using publication_positive[OF publications_invariant history_sent] by simp
+        have publications_invariant: "single_state.publications_ok initial_configuration abstract_state" using abstract_model.dynamic_invariants[OF reach] by auto
+        have positive_term: "0 < position_term (publication_position request)" using publication_positive[OF single_state.publications_ok_empty_history_unpublished[OF publications_invariant] single_state.publications_ok_published_terms_positive[OF publications_invariant] history_sent] by simp
         have new_greater: "normalized (last_accepted_position ?node_memory) \<le> publication_position request"
         proof (cases "position_term (last_accepted_position ?node_memory) = 0")
           case True
@@ -346,7 +346,7 @@ proof -
           ultimately show ?thesis by simp
         qed
         have published_position: "\<exists>publication_history\<in>publications_sent abstract_state. position_of_tip_of publication_history = publication_position request"
-          using history_sent by (intro bexI[of _ "base @ [request]"]) simp_all
+          using history_sent by (intro bexI[of _ "request # base"]) simp_all
         then show "memory_link abstract_state ?node_disk_view ?new_node_memory"
           using disk_not_behind new_greater term_bounded term_eq positive_term
           unfolding memory_link_def queue_state_def by (auto simp: normalized_def split: if_splits)
@@ -460,7 +460,8 @@ lemma simulate_handle_publish_request:
                                                            node
                                                            request
                                                            new_value))
-                                     next_abstract_state"
+                                     next_abstract_state
+                               \<and> publications_sent next_abstract_state = publications_sent abstract_state"
   by (rule publish_request_simulation[OF assms])
 
 end

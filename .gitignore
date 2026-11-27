@@ -13,3 +13,4 @@
 **/*~
 cluster/isabelle/output
 **/__pycache__/*
+**/*.bak

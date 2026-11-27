@@ -23,8 +23,8 @@ text \<open>
   only if the sender is master-eligible (\<open>VoteCollection.addVote\<close>), so a vote carries the role of
   the incarnation that sent it, as the \<open>DiscoveryNode\<close> of the sender does.
 
-  \<^item> \<open>Join_Msg voter voter_role candidate term position\<close> is a vote by \<open>voter\<close> for
-    \<open>candidate\<close> in \<open>term\<close>, from last accepted position \<open>position\<close>.
+  \<^item> \<open>Join_Msg voter voter_role candidate join_term voter_position\<close> is a vote by \<open>voter\<close> for
+    \<open>candidate\<close> in \<open>join_term\<close>, from last accepted position \<open>voter_position\<close>.
   \<^item> \<open>Publish_Msg destination request new_value\<close> is for node \<open>destination\<close>.
   \<^item> \<open>Response_Msg voter voter_role leader position\<close> is the response of \<open>voter\<close> to \<open>leader\<close>.
   \<^item> \<open>Commit_Msg leader destination position\<close> is the commit of \<open>leader\<close> for node

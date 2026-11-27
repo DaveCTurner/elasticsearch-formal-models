@@ -1,16 +1,12 @@
 theory Link
-  imports Model "../Abstract_Model"
+  imports Model "../Abstract/Current_History"
 begin
 
-
-(* TODO Base, Model, Abstract_Model and Basics/* predate the naming conventions in CLAUDE.md and
-   still use single-character variables. Rename them, and check that the proofs in this theory and in
-   Simulation/* that refer to variables by name (with `where`) still work. *)
 
 section \<open>Relating the Java transcription to the abstract model\<close>
 
 text \<open>
-  The Java transcription of \<open>Model\<close> refines the dynamic model of \<open>Abstract_Model\<close>.
+  The Java transcription of \<open>Model\<close> refines the dynamic model of the abstract theories (\<open>State\<close> and the theories that import it).
   The relation \<open>linked initial_configuration state abstract_state\<close> holds between a Java state
   \<open>state\<close> and an abstract state \<open>abstract_state\<close> when each node's state on disk (\<open>node_link\<close>), the
   in-memory state of each node that is not master-eligible (\<open>memory_link\<close>) and each message
@@ -248,11 +244,12 @@ lemma normalized_term[simp]: "position_term (normalized position) = position_ter
 text \<open>A published history has a positive term: no publication is made at term zero.\<close>
 
 lemma publication_positive:
-  assumes "abstract_model.publications_ok initial_configuration abstract_state"
+  assumes "single_state.empty_history_unpublished abstract_state"
+    "single_state.published_terms_positive abstract_state"
     "publication_history \<in> publications_sent abstract_state"
   shows "0 < term_of_tip_of publication_history"
-  using abstract_model.publicationsD(2,4)[OF assms(1)] assms(2)
-  by (cases publication_history rule: rev_cases) (auto simp: abstract_model.valid_edge_def)
+  using single_state.empty_history_unpublished[OF assms(1)] single_state.published_terms_positive[OF assms(2)] assms(3)
+  by (cases publication_history) (auto simp: abstract_model.edge_term_positive_def)
 
 text \<open>
   A node that has accepted a publication has the position of its tip, not the normalized position.
@@ -264,13 +261,14 @@ lemma durable_position:
     "abstract_model.dynamic_reachable initial_configuration abstract_state"
   shows "last_accepted_position node_memory_state = position_of_tip_of (publications_accepted abstract_state node)"
 proof -
-  have publications_ok: "abstract_model.publications_ok initial_configuration abstract_state"
-    and messages_ok: "abstract_model.messages_ok initial_configuration abstract_state"
+  have publications_ok: "single_state.publications_ok initial_configuration abstract_state"
+    and messages_ok: "single_state.messages_ok initial_configuration abstract_state"
     using abstract_model.dynamic_invariants[OF assms(3)] by auto
   have sent: "publications_accepted abstract_state node \<in> publications_sent abstract_state"
-    using abstract_model.messagesD(1)[OF messages_ok, of node] assms(2) by simp
+    using single_state.accepted_history_published[OF single_state.messages_ok_accepted_history_published[OF messages_ok], of node] assms(2) by simp
   have positive: "0 < term_of_tip_of (publications_accepted abstract_state node)"
-    by (rule publication_positive[OF publications_ok sent])
+    by (rule publication_positive[OF single_state.publications_ok_empty_history_unpublished[OF publications_ok]
+          single_state.publications_ok_published_terms_positive[OF publications_ok] sent])
   with node_linkD(4)[OF assms(1)] show ?thesis by (auto simp: normalized_def split: if_splits)
 qed
 
@@ -308,7 +306,7 @@ fun wire_link :: "abstract_state \<Rightarrow> 'v message \<Rightarrow> bool" wh
 | "wire_link abstract_state (Publish_Msg destination request new_value) =
     (publication_config request \<noteq> {}
      \<and> publication_previous_config request \<noteq> {}
-     \<and> (\<exists>parent. parent @ [request] \<in> publications_sent abstract_state))"
+     \<and> (\<exists>parent. request # parent \<in> publications_sent abstract_state))"
 | "wire_link abstract_state (Response_Msg voter voter_role leader position) =
     (voter_role = Master_Eligible \<longrightarrow>
       (\<exists>publication_history\<in>publications_sent abstract_state. (voter, publication_history) \<in> publish_responses_sent abstract_state
@@ -606,8 +604,8 @@ lemma certificate_future:
 proof (rule ccontr)
   assume "elections_won abstract_state (node, vote_term) \<noteq> None"
   then have "vote_term \<le> current_term_of abstract_state node"
-    using abstract_model.reachable_current_published_history_ok[OF reaches]
-    unfolding abstract_model.current_published_history_ok_def by blast
+    using single_state.elections_term_bounded[OF single_state.current_published_history_ok_elections_term_bounded[OF
+        abstract_model.reachable_current_published_history_ok[OF reaches]]] by blast
   with newer show False by simp
 qed
 
@@ -726,6 +724,28 @@ lemma linked_initial:
   unfolding linked_def node_link_defs wire_unique_def abstract_model.fresh_votes_def abstract_model.active_leader_def
   by (simp add: java_initial_def disk_view_def disk_of_def abstract_model.bootstrapped_def normalized_def memory_link_def)
 
+text \<open>
+  \<open>java_put\<close> unfolded for a condition that fails, and one that holds.
+\<close>
+
+lemma java_put_rejected: "\<not> condition \<Longrightarrow> java_put
+                                            state
+                                            node
+                                            condition
+                                            new_node_memory_state
+                                            new_messages
+                                        =
+                                         state"
+  by (simp add: java_put_def)
+
+lemma java_put_accepted:
+  "condition \<Longrightarrow> java_put state node condition new_node_memory_state new_messages = state\<lparr>
+    java_memory   := (java_memory state)(node := new_node_memory_state),
+    java_disk     := (if node_role new_node_memory_state = Master_Eligible then (java_disk state)(node := disk_of new_node_memory_state) else java_disk state),
+    java_messages := java_messages state \<union> new_messages
+  \<rparr>"
+  by (simp add: java_put_def)
+
 section \<open>Simulation of each call\<close>
 
 text \<open>
@@ -740,5 +760,65 @@ locale simulation =
   assumes boot: "initial_configuration \<noteq> {}"
   assumes reach: "abstract_model.dynamic_reachable initial_configuration abstract_state"
   assumes link: "linked initial_configuration state abstract_state"
+
+context simulation
+begin
+
+text \<open>
+  A publication history that was published in the current term of an active leader was published
+  by that leader, and is an ancestor of the history that the leader is currently extending.
+\<close>
+
+lemma current_publication_ancestor:
+  assumes active: "abstract_model.active_leader abstract_state node"
+  assumes published: "history \<in> publications_sent abstract_state"
+  assumes same_term: "term_of_tip_of history = current_term_of abstract_state node"
+  shows "owner_of_tip_of history = node"
+    "ancestor_of history (abstract_model.current_published_history abstract_state node)"
+proof -
+  have leadership: "single_state.leadership_ok initial_configuration abstract_state"
+    using abstract_model.dynamic_invariants[OF reach] by auto
+  obtain owner_election leader_election where votes:
+    "elections_won abstract_state (owner_of_tip_of history, current_term_of abstract_state node) = Some owner_election"
+    "elections_won abstract_state (node, current_term_of abstract_state node) = Some leader_election"
+    using single_state.published_after_election[OF single_state.leadership_ok_published_after_election[OF leadership] published] active same_term
+    unfolding abstract_model.active_leader_def by auto
+  show "owner_of_tip_of history = node"
+    by (rule single_state.dynamic_one_election_candidate_per_term[OF reach votes])
+  with single_state.published_ancestor_of_last_published[OF single_state.leadership_ok_finite_publications[OF leadership] single_state.leadership_ok_published_chain[OF leadership] single_state.leadership_ok_published_after_election[OF leadership] published] same_term
+  show "ancestor_of history (abstract_model.current_published_history abstract_state node)" by simp
+qed
+
+text \<open>
+  A leader that is still extending the history that it accepted before it won its election, which
+  ends in an earlier term, has published nothing in its current term.
+\<close>
+
+lemma older_tip_impossible:
+  assumes active: "abstract_model.active_leader abstract_state node"
+  assumes published: "history \<in> publications_sent abstract_state"
+  assumes same_term: "term_of_tip_of history = current_term_of abstract_state node"
+  assumes older: "term_of_tip_of (abstract_model.current_published_history abstract_state node)
+                  < current_term_of abstract_state node"
+  assumes base: "abstract_model.current_published_history abstract_state node
+                 = publications_accepted abstract_state node"
+  shows False
+proof -
+  have messages: "single_state.messages_ok initial_configuration abstract_state"
+    and publications: "single_state.publications_ok initial_configuration abstract_state"
+    using abstract_model.dynamic_invariants[OF reach] by auto
+  have member: "abstract_model.current_published_history abstract_state node
+                \<in> insert [] (publications_sent abstract_state)"
+    using base single_state.accepted_history_published[OF single_state.messages_ok_accepted_history_published[OF messages], of node] by simp
+  have "position_of_tip_of history
+        \<le> position_of_tip_of (abstract_model.current_published_history abstract_state node)"
+    using single_state.ancestor_of_sent[OF single_state.publications_ok_publications_parent_closed[OF publications]
+        single_state.publications_ok_published_positions_advance[OF publications] member
+        current_publication_ancestor(2)[OF active published same_term]] by auto
+  from position_term_mono[OF this] older same_term
+  show False by simp
+qed
+
+end
 
 end

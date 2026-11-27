@@ -20,7 +20,17 @@ theorem simulate_call:
   shows "\<exists>next_abstract_state.
            (next_abstract_state = abstract_state
             \<or> abstract_model.transition initial_configuration abstract_state next_abstract_state)
-           \<and> linked initial_configuration (java_call state action) next_abstract_state"
+           \<and> linked initial_configuration (java_call state action) next_abstract_state
+           \<and> ((\<forall>leader new_term version new_value new_config previous_config.
+                 action = Java_Handle_Client_Value
+                              leader
+                              new_term
+                              version
+                              new_value
+                              new_config
+                              previous_config \<longrightarrow>
+                 java_call state action = state) \<longrightarrow>
+               publications_sent next_abstract_state = publications_sent abstract_state)"
 proof (cases action)
   case (Java_Set_Initial_State node initial_position new_value initial_accepted_config initial_committed_config)
   then have contract_for_case:
@@ -65,7 +75,49 @@ next
          state
          (Java_Handle_Client_Value leader new_term version new_value new_config previous_config)"
     using contract by simp
-  then show ?thesis using simulate_handle_client_value[OF contract_for_case] Java_Handle_Client_Value by simp
+  from simulate_handle_client_value[OF contract_for_case]
+  obtain next_abstract_state where
+    all: "(next_abstract_state = abstract_state
+           \<or> abstract_model.transition initial_configuration abstract_state next_abstract_state)
+          \<and> linked
+                initial_configuration
+                (java_call state (Java_Handle_Client_Value
+                                      leader
+                                      new_term
+                                      version
+                                      new_value
+                                      new_config
+                                      previous_config))
+                next_abstract_state
+          \<and> (java_call state (Java_Handle_Client_Value
+                                  leader
+                                  new_term
+                                  version
+                                  new_value
+                                  new_config
+                                  previous_config)
+               \<noteq> state \<longrightarrow>
+              (\<exists>new_history. new_history \<notin> publications_sent abstract_state
+                             \<and> publications_sent next_abstract_state = insert new_history (publications_sent abstract_state)
+                             \<and> position_of_tip_of new_history = \<lparr>
+                               position_term    = new_term,
+                               position_version = version
+                             \<rparr>
+                             \<and> tl new_history = publications_accepted abstract_state leader))
+          \<and> (java_call state (Java_Handle_Client_Value
+                                  leader
+                                  new_term
+                                  version
+                                  new_value
+                                  new_config
+                                  previous_config)
+             =
+              state \<longrightarrow>
+              publications_sent next_abstract_state = publications_sent abstract_state)"
+    by (rule exE)
+  show ?thesis
+    by (rule exI[of _ next_abstract_state])
+       (use all Java_Handle_Client_Value in \<open>simp only: Java_Handle_Client_Value; blast\<close>)
 next
   case (Java_Handle_Publish_Request node request new_value)
   then have contract_for_case:

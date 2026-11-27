@@ -1,12 +1,13 @@
 theory Publication
-  imports Position
+  imports Position "HOL-Library.Sublist"
 begin
 
 section \<open>Publications and publication histories\<close>
 
 text \<open>
   A publication is the metadata of a published state, and a publication history is the chain of publications
-  that led to a state, oldest first.
+  that led to a state, newest first. Its tip is its first publication, and the rest of the list is the history
+  that the tip was published on top of.
 \<close>
 
 record publication =
@@ -19,11 +20,17 @@ type_synonym publication_history = "publication list"
 
 fun at_tip :: "'a \<Rightarrow> (publication \<Rightarrow> 'a) \<Rightarrow> publication_history \<Rightarrow> 'a" where
   "at_tip empty_value project [] = empty_value"
-| "at_tip empty_value project (request # requests) =
-    (if requests = [] then project request else at_tip empty_value project requests)"
+| "at_tip empty_value project (request # requests) = project request"
 
-lemma at_tip_snoc[simp]: "at_tip empty_value project (publication_history @ [request]) = project request"
-  by (induction publication_history) auto
+text \<open>
+  \<open>ancestor_of earlier later\<close>: the history \<open>earlier\<close> is \<open>later\<close> or one of its ancestors. A history is built by
+  publishing on top of its parent, so its ancestors are the histories that it was published on top of, and the history
+  \<open>later\<close> is \<open>earlier\<close> with more publications on top of it. Since the newest publication comes first in the list,
+  \<open>earlier\<close> is a suffix of \<open>later\<close>. It is reflexive, and we use the suffix lemmas of the \<open>Sublist\<close> library for it.
+\<close>
+
+abbreviation ancestor_of :: "publication_history \<Rightarrow> publication_history \<Rightarrow> bool" where
+  "ancestor_of earlier later \<equiv> suffix earlier later"
 
 abbreviation position_of_tip_of :: "publication_history \<Rightarrow> position" where
   "position_of_tip_of \<equiv> at_tip position_zero
@@ -39,12 +46,6 @@ abbreviation previous_config_of_tip_of :: "config \<Rightarrow> publication_hist
   "previous_config_of_tip_of initial_configuration \<equiv> at_tip initial_configuration publication_previous_config"
 
 abbreviation owner_of_tip_of :: "publication_history \<Rightarrow> node" where
-  "owner_of_tip_of \<equiv> at_tip (SOME n. True) publication_owner"
-
-text \<open>
-  The publication that \<open>handleClientValue\<close> returns, for a state with the given position (term and
-  version), last accepted configuration and last committed configuration. It is built by a record
-  construction at each call site, rather than by a constructor function.
-\<close>
+  "owner_of_tip_of \<equiv> at_tip (SOME node. True) publication_owner"
 
 end

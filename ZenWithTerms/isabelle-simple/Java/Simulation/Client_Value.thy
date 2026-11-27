@@ -5,69 +5,11 @@ begin
 section \<open>Simulating \<open>handleClientValue\<close>\<close>
 
 text \<open>
-  A leader that publishes a client value makes the abstract \<open>publish\<close> transition. The helper lemmas
-  describe what a leader that is active in the abstract model has published in its current term.
+  A leader that publishes a client value makes the abstract \<open>publish\<close> transition.
 \<close>
 
 context simulation
 begin
-
-(* TODO Move current_publication_prefix and older_tip_impossible into Link, so that Publish_Request
-   and Publish_Response_Commit can use them without Publish_Request importing this theory. *)
-
-text \<open>
-  A publication history that was published in the current term of an active leader was published
-  by that leader, and is a prefix of the history that the leader is currently extending.
-\<close>
-
-lemma current_publication_prefix:
-  assumes active: "abstract_model.active_leader abstract_state node"
-  assumes published: "history \<in> publications_sent abstract_state"
-  assumes same_term: "term_of_tip_of history = current_term_of abstract_state node"
-  shows "owner_of_tip_of history = node"
-    "prefix history (abstract_model.current_published_history abstract_state node)"
-proof -
-  have leadership: "abstract_model.leadership_ok initial_configuration abstract_state"
-    using abstract_model.dynamic_invariants[OF reach] by auto
-  obtain owner_election leader_election where votes:
-    "elections_won abstract_state (owner_of_tip_of history, current_term_of abstract_state node) = Some owner_election"
-    "elections_won abstract_state (node, current_term_of abstract_state node) = Some leader_election"
-    using abstract_model.leadershipD(8)[OF leadership published] active same_term
-    unfolding abstract_model.active_leader_def by auto
-  show "owner_of_tip_of history = node"
-    by (rule abstract_model.dynamic_one_election_candidate_per_term[OF reach votes])
-  with abstract_model.leadershipD(9)[OF leadership published] same_term
-  show "prefix history (abstract_model.current_published_history abstract_state node)" by simp
-qed
-
-text \<open>
-  A leader that is still extending the history that it accepted before it won its election, which
-  ends in an earlier term, has published nothing in its current term.
-\<close>
-
-lemma older_tip_impossible:
-  assumes active: "abstract_model.active_leader abstract_state node"
-  assumes published: "history \<in> publications_sent abstract_state"
-  assumes same_term: "term_of_tip_of history = current_term_of abstract_state node"
-  assumes older: "term_of_tip_of (abstract_model.current_published_history abstract_state node)
-                  < current_term_of abstract_state node"
-  assumes base: "abstract_model.current_published_history abstract_state node
-                 = publications_accepted abstract_state node"
-  shows False
-proof -
-  have messages: "abstract_model.messages_ok initial_configuration abstract_state"
-    and publications: "abstract_model.publications_ok initial_configuration abstract_state"
-    using abstract_model.dynamic_invariants[OF reach] by auto
-  have member: "abstract_model.current_published_history abstract_state node
-                \<in> insert [] (publications_sent abstract_state)"
-    using base abstract_model.messagesD(1)[OF messages, of node] by simp
-  have "position_of_tip_of history
-        \<le> position_of_tip_of (abstract_model.current_published_history abstract_state node)"
-    using abstract_model.prefix_of_sent[OF publications member
-        current_publication_prefix(2)[OF active published same_term]] by auto
-  from position_term_mono[OF this] older same_term
-  show False by simp
-qed
 
 lemma simulate_handle_client_value:
   assumes contract: "caller_contract
@@ -95,7 +37,33 @@ lemma simulate_handle_client_value:
                                                            new_value
                                                            new_config
                                                            previous_config))
-                                     next_abstract_state"
+                                     next_abstract_state
+                               \<and> (java_call state (Java_Handle_Client_Value
+                                                       leader
+                                                       new_term
+                                                       version
+                                                       new_value
+                                                       new_config
+                                                       previous_config) \<noteq> state \<longrightarrow>
+                                   (\<exists>new_history. new_history \<notin> publications_sent abstract_state
+                                                  \<and> publications_sent next_abstract_state
+                                                      = insert new_history (publications_sent abstract_state)
+                                                  \<and> position_of_tip_of new_history
+                                                      = \<lparr>
+                                                        position_term    = new_term,
+                                                        position_version = version
+                                                      \<rparr>
+                                                  \<and> tl new_history = publications_accepted abstract_state leader))
+                               \<and> (java_call state (Java_Handle_Client_Value
+                                                       leader
+                                                       new_term
+                                                       version
+                                                       new_value
+                                                       new_config
+                                                       previous_config)
+                                  =
+                                   state \<longrightarrow>
+                                   publications_sent next_abstract_state = publications_sent abstract_state)"
 proof (cases "java_call state (Java_Handle_Client_Value
                                    leader
                                    new_term
@@ -124,7 +92,7 @@ next
     publication_config          = new_config,
     publication_previous_config = last_committed_configuration ?leader_state
   \<rparr>"
-  let ?new_history = "?accepted_history @ [?request]"
+  let ?new_history = "?request # ?accepted_history"
   let ?next_abstract_state = "abstract_state\<lparr>publications_sent := insert ?new_history (publications_sent abstract_state)\<rparr>"
   let ?next_leader_state = "?leader_state\<lparr>
     last_published_version       := version,
@@ -178,7 +146,7 @@ next
        (use config_change_allowed accepted_config committed_config abstract_term_matches in \<open>auto\<close>)
   have after: "abstract_model.dynamic_reachable initial_configuration ?next_abstract_state"
     by (rule abstract_model.dynamic_reachable.advance[OF reach step])
-  have leadership: "abstract_model.leadership_ok initial_configuration abstract_state"
+  have leadership: "single_state.leadership_ok initial_configuration abstract_state"
     using abstract_model.dynamic_invariants[OF reach] by auto
   have new_position: "position_of_tip_of ?new_history = \<lparr>
     position_term    = new_term,
@@ -189,30 +157,30 @@ next
   have new: "?new_history \<notin> publications_sent abstract_state"
   proof
     assume "?new_history \<in> publications_sent abstract_state"
-    from abstract_model.leadershipD(9)[OF leadership this] new_position new_owner abstract_term_matches current_history
-    show False by simp
+    from single_state.published_ancestor_of_last_published[OF single_state.leadership_ok_finite_publications[OF leadership] single_state.leadership_ok_published_chain[OF leadership] single_state.leadership_ok_published_after_election[OF leadership] this] new_position new_owner abstract_term_matches current_history
+    show False by (auto dest: suffix_length_le)
   qed
   have no_collision: "publication_position prior_request \<noteq> publication_position ?request"
     if prior: "Publish_Msg destination prior_request prior_value \<in> java_messages state"
     for destination prior_request prior_value
   proof
     assume positions: "publication_position prior_request = publication_position ?request"
-    obtain parent where prior_history: "parent @ [prior_request] \<in> publications_sent abstract_state"
+    obtain parent where prior_history: "prior_request # parent \<in> publications_sent abstract_state"
       using linkedD(3)[OF link prior] by auto
-    have "parent @ [prior_request] = ?new_history"
-      by (rule abstract_model.dynamic_unique_publication[OF after]) (simp_all add: prior_history positions)
+    have "prior_request # parent = ?new_history"
+      by (rule single_state.dynamic_unique_publication[OF after]) (simp_all add: prior_history positions)
     with prior_history new show False by simp
   qed
-  have next_leadership: "abstract_model.leadership_ok initial_configuration ?next_abstract_state"
+  have next_leadership: "single_state.leadership_ok initial_configuration ?next_abstract_state"
     using abstract_model.dynamic_invariants[OF after] by auto
   have current_history_of_term:
     "abstract_model.last_published_history_of abstract_state (leader, new_term) = ?accepted_history"
     using current_history abstract_term_matches by simp
   have next_history_of_term:
     "abstract_model.last_published_history_of ?next_abstract_state (leader, new_term) = ?new_history"
-    by (rule abstract_model.last_published_history_publish_new[where candidate=leader and vote_term=new_term
+    by (rule single_state.last_published_history_publish_new[where candidate=leader and vote_term=new_term
           and parent="?accepted_history" and publication="?request",
-          OF leadership next_leadership _ _ refl current_history_of_term])
+          OF single_state.leadership_ok_finite_publications[OF leadership] single_state.leadership_ok_published_chain[OF leadership] single_state.leadership_ok_published_after_election[OF leadership] single_state.leadership_ok_finite_publications[OF next_leadership] single_state.leadership_ok_published_chain[OF next_leadership] single_state.leadership_ok_published_after_election[OF next_leadership] _ _ refl current_history_of_term])
        simp_all
   have next_history: "abstract_model.last_published_history_of ?next_abstract_state
                         (leader, current_term_of abstract_state leader) = ?new_history"
@@ -294,7 +262,16 @@ next
     show "wire_unique (java_messages ?next_state)"
       using no_wire_collision[OF linkedD(4)[OF link] no_collision] by simp
   qed
-  with step result show ?thesis by (intro exI[of _ ?next_abstract_state]) simp
+  note next_linked = this
+  have extra: "\<exists>new_history. new_history \<notin> publications_sent abstract_state
+                             \<and> publications_sent ?next_abstract_state = insert new_history (publications_sent abstract_state)
+                             \<and> position_of_tip_of new_history = \<lparr>
+                               position_term    = new_term,
+                               position_version = version
+                             \<rparr>
+                             \<and> tl new_history = publications_accepted abstract_state leader"
+    using new new_position by (intro exI[of _ ?new_history]) simp
+  show ?thesis using next_linked step result extra changes by (intro exI[of _ ?next_abstract_state]) simp
 qed
 
 end

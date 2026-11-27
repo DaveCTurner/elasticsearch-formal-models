@@ -29,7 +29,8 @@ lemma simulate_set_initial_state:
                                                            new_value
                                                            initial_accepted_config
                                                            initial_committed_config))
-                                     next_abstract_state"
+                                     next_abstract_state
+                               \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof (cases "last_accepted_configuration (java_memory state node) = {}")
   case False
   then have "java_call state (Java_Set_Initial_State
@@ -133,7 +134,8 @@ lemma simulate_restart_node:
                                \<and> linked
                                      initial_configuration
                                      (java_call state (Java_Restart node new_role new_value))
-                                     next_abstract_state"
+                                     next_abstract_state
+                               \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof -
   let ?node_state = "disk_view state node"
   let ?new_disk = "if disk_term (java_disk state node) = 0 \<and> new_role = Coordinating_Only
@@ -158,8 +160,8 @@ proof -
     using call_result new_state_def by simp
   have nl: "node_link initial_configuration abstract_state node ?node_state" by (rule linkedD(1)[OF link])
   have disk_of_node_state: "disk_of ?node_state = java_disk state node" by (rule linked_disk_view_disk[OF link])
-  have publications_ok_fact: "abstract_model.publications_ok initial_configuration abstract_state"
-    and messages_ok_fact: "abstract_model.messages_ok initial_configuration abstract_state"
+  have publications_ok_fact: "single_state.publications_ok initial_configuration abstract_state"
+    and messages_ok_fact: "single_state.messages_ok initial_configuration abstract_state"
     using abstract_model.dynamic_invariants[OF reach] by auto
   have disk: "node_link initial_configuration abstract_state node ?disk_node_state"
   proof (cases "disk_term (java_disk state node) = 0 \<and> new_role = Coordinating_Only")
@@ -169,12 +171,12 @@ proof -
     have empty: "publications_accepted abstract_state node = []"
     proof (rule ccontr)
       assume "publications_accepted abstract_state node \<noteq> []"
-      then have "publications_accepted abstract_state node \<in> publications_sent abstract_state" using abstract_model.messagesD(1)[OF messages_ok_fact, of node] by simp
-      from publication_positive[OF publications_ok_fact this] abstract_model.messagesD(2)[OF messages_ok_fact, of node] term0
+      then have "publications_accepted abstract_state node \<in> publications_sent abstract_state" using single_state.accepted_history_published[OF single_state.messages_ok_accepted_history_published[OF messages_ok_fact], of node] by simp
+      from publication_positive[OF single_state.publications_ok_empty_history_unpublished[OF publications_ok_fact] single_state.publications_ok_published_terms_positive[OF publications_ok_fact] this] single_state.accepted_term_current[OF single_state.messages_ok_accepted_term_current[OF messages_ok_fact], of node] term0
       show False by simp
     qed
     have committed: "last_committed_configuration_of abstract_state node = initial_configuration"
-      using abstract_model.messagesD(3)[OF messages_ok_fact, of node] empty by (auto simp: abstract_model.effective_config_def)
+      using single_state.committed_configuration_effective[OF single_state.messages_ok_committed_configuration_effective[OF messages_ok_fact], of node] empty by (auto simp: abstract_model.effective_config_def)
     show ?thesis
       using True term0 empty committed
       unfolding node_link_defs memory_of_disk_def empty_disk_def abstract_model.active_leader_def
@@ -217,14 +219,14 @@ proof -
       with key have "position_of_tip_of (publications_accepted abstract_state node) = last_accepted_position ?disk_node_state" by simp
       moreover have "publications_accepted abstract_state node \<noteq> []"
         using False key by (auto simp: normalized_def split: if_splits)
-      ultimately show ?thesis using abstract_model.messagesD(1)[OF messages_ok_fact, of node] by auto
+      ultimately show ?thesis using single_state.accepted_history_published[OF single_state.messages_ok_accepted_history_published[OF messages_ok_fact], of node] by auto
     qed
     moreover have "position_term (last_accepted_position ?disk_node_state) \<le> current_term ?disk_node_state"
     proof -
       have "position_term (last_accepted_position ?disk_node_state) = term_of_tip_of (publications_accepted abstract_state node)"
         using arg_cong[where f = position_term, OF key] by simp
       then show ?thesis
-        using abstract_model.messagesD(2)[OF messages_ok_fact, of node] node_linkD(1)[OF disk] by auto
+        using single_state.accepted_term_current[OF single_state.messages_ok_accepted_term_current[OF messages_ok_fact], of node] node_linkD(1)[OF disk] by auto
     qed
     ultimately show "memory_link abstract_state ?disk_node_state ?new_memory" using same_memory unfolding memory_link_def by simp
   qed
@@ -278,7 +280,8 @@ lemma simulate_persist_term:
                                \<and> linked
                                      initial_configuration
                                      (java_call state (Java_Persist_Term node))
-                                     next_abstract_state"
+                                     next_abstract_state
+                               \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof (cases "node_role (java_memory state node) = Data_Only
               \<and> term_queued (java_memory state node)
               \<and> disk_term (java_disk state node) < current_term (java_memory state node)")
@@ -374,7 +377,8 @@ lemma simulate_persist_state:
                                \<and> linked
                                      initial_configuration
                                      (java_call state (Java_Persist_State node))
-                                     next_abstract_state"
+                                     next_abstract_state
+                               \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof (cases "node_role (java_memory state node) = Data_Only
               \<and> state_queued (java_memory state node)
               \<and> disk_term (java_disk state node) = position_term (last_accepted_position (java_memory state node))")
@@ -502,7 +506,7 @@ next
       last_committed_configuration_of := (last_committed_configuration_of abstract_state)(node := previous_config_of_tip_of initial_configuration publication_history),
       publish_responses_sent          := insert (node,publication_history) (publish_responses_sent abstract_state)
     \<rparr>"
-    have step: "abstract_model.transition initial_configuration abstract_state ?next_abstract_state" by (rule abstract_model.transition.receive[OF pub term_h inc])
+    have step: "abstract_model.transition initial_configuration abstract_state ?next_abstract_state" by (rule abstract_model.transition.accept[OF pub term_h inc])
     have grow: "grows abstract_state ?next_abstract_state" by (rule transition_grows[OF step])
     have new_link: "node_link initial_configuration ?next_abstract_state node ?new_node_state"
       using nl not_won no_votes data norm_m hpos disk_view_as_memory_of_disk

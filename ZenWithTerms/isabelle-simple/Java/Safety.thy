@@ -78,7 +78,7 @@ definition is_Published :: "publication \<Rightarrow> 'v \<Rightarrow> bool" whe
 text \<open>
   A proof aid with no counterpart in Java: the positions of published states, related to the
   positions of the states that they were published on top of, and the positions of those states'
-  ancestors. A pair is in the relation when the first position is that of a proper prefix of the
+  ancestors. A pair is in the relation when the first position is that of a proper ancestor of the
   history that ends at the second position, in the linked abstract state. It plays the part of the
   \<open>descendant\<close> history variable of the TLA+ specification.
 \<close>
@@ -89,7 +89,7 @@ definition descends :: "(position \<times> position) set" where
       ancestor_history descendant_history.
       ancestor_history \<in> publications_sent linked_abstract_state
       \<and> descendant_history \<in> publications_sent linked_abstract_state
-      \<and> prefix ancestor_history descendant_history
+      \<and> ancestor_of ancestor_history descendant_history
       \<and> ancestor_history \<noteq> descendant_history}"
 
 theorem one_leader_per_term:
@@ -124,7 +124,7 @@ proof -
     "elections_won linked_abstract_state (node_2, current_term node_state_1) = Some election_2"
     using first second by blast
   then show ?thesis
-    by (rule abstract_model.dynamic_one_election_candidate_per_term[OF linked_abstract_state(1)])
+    by (rule single_state.dynamic_one_election_candidate_per_term[OF linked_abstract_state(1)])
 qed
 
 theorem one_publisher_per_term:
@@ -138,18 +138,18 @@ proof -
   obtain destination_2 value_2 where message_2: "Publish_Msg destination_2 publication_2 value_2 \<in> java_messages state"
     using published_2 unfolding is_Published_def by blast
   obtain parent_1 parent_2 where
-    histories: "parent_1 @ [publication_1] \<in> publications_sent linked_abstract_state"
-    "parent_2 @ [publication_2] \<in> publications_sent linked_abstract_state"
+    histories: "publication_1 # parent_1 \<in> publications_sent linked_abstract_state"
+    "publication_2 # parent_2 \<in> publications_sent linked_abstract_state"
     using linkedD(3)[OF linked_abstract_state(2) message_1] linkedD(3)[OF linked_abstract_state(2) message_2] by auto
-  have leadership: "abstract_model.leadership_ok initial_configuration linked_abstract_state"
+  have leadership: "single_state.leadership_ok initial_configuration linked_abstract_state"
     using abstract_model.dynamic_invariants[OF linked_abstract_state(1)] by auto
   obtain election_1 election_2 where
     "elections_won linked_abstract_state (publication_owner publication_1, position_term (publication_position publication_1)) = Some election_1"
     "elections_won linked_abstract_state (publication_owner publication_2, position_term (publication_position publication_1)) = Some election_2"
-    using abstract_model.leadershipD(8)[OF leadership histories(1)]
-      abstract_model.leadershipD(8)[OF leadership histories(2)] same_term by auto
+    using single_state.published_after_election[OF single_state.leadership_ok_published_after_election[OF leadership] histories(1)]
+      single_state.published_after_election[OF single_state.leadership_ok_published_after_election[OF leadership] histories(2)] same_term by auto
   then show ?thesis
-    by (rule abstract_model.dynamic_one_election_candidate_per_term[OF linked_abstract_state(1)])
+    by (rule single_state.dynamic_one_election_candidate_per_term[OF linked_abstract_state(1)])
 qed
 
 theorem publications_agree:
@@ -179,7 +179,7 @@ lemma committed_request_link:
 proof -
   obtain destination where publish_message: "Publish_Msg destination request value \<in> java_messages state"
     using published unfolding is_Published_def by blast
-  obtain parent where parent_history: "parent @ [request] \<in> publications_sent linked_abstract_state"
+  obtain parent where parent_history: "request # parent \<in> publications_sent linked_abstract_state"
     using linkedD(3)[OF linked_abstract_state(2) publish_message] by auto
   obtain leader commit_destination where
     "Commit_Msg leader commit_destination (publication_position request) \<in> java_messages state"
@@ -187,14 +187,14 @@ proof -
   from linkedD(3)[OF linked_abstract_state(2) this]
   obtain committed_history where committed_history: "committed_history \<in> publications_committed linked_abstract_state"
     and committed_position: "position_of_tip_of committed_history = publication_position request" by auto
-  have publications_ok: "abstract_model.publications_ok initial_configuration linked_abstract_state"
+  have publications_ok: "single_state.publications_ok initial_configuration linked_abstract_state"
     using abstract_model.dynamic_invariants[OF linked_abstract_state(1)] by auto
   have sent: "committed_history \<in> publications_sent linked_abstract_state"
-    by (rule abstract_model.publicationsD(5)[OF publications_ok committed_history])
-  have "committed_history = parent @ [request]"
-    by (rule abstract_model.dynamic_unique_publication[OF linked_abstract_state(1) sent parent_history])
+    by (rule single_state.committed_published[OF single_state.publications_ok_committed_published[OF publications_ok] committed_history])
+  have "committed_history = request # parent"
+    by (rule single_state.dynamic_unique_publication[OF linked_abstract_state(1) sent parent_history])
        (simp add: committed_position)
-  with committed_history have "parent @ [request] \<in> publications_committed linked_abstract_state" by simp
+  with committed_history have "request # parent \<in> publications_committed linked_abstract_state" by simp
   from this parent_history show thesis by (rule that) simp
 qed
 
@@ -218,22 +218,22 @@ next
     "history_2 \<in> publications_sent linked_abstract_state"
     "position_of_tip_of history_2 = publication_position publication_2"
     using committed_request_link[of publication_2] published_2 committed_2 by blast
-  have prefixes: "prefix history_1 history_2 \<or> prefix history_2 history_1"
-    by (rule abstract_model.dynamic_committed_states_form_chain
+  have comparable: "ancestor_of history_1 history_2 \<or> ancestor_of history_2 history_1"
+    by (rule single_state.dynamic_committed_states_form_chain
         [OF linked_abstract_state(1) history_1(1) history_2(1)])
   have different: "history_1 \<noteq> history_2" "history_2 \<noteq> history_1"
     using False history_1(3) history_2(3) by auto
-  from prefixes show ?thesis
+  from comparable show ?thesis
   proof
-    assume "prefix history_1 history_2"
+    assume "ancestor_of history_1 history_2"
     then have "(publication_position publication_1, publication_position publication_2) \<in> descends"
-      unfolding descends_def using history_1 history_2 different(1) \<open>prefix history_1 history_2\<close>
+      unfolding descends_def using history_1 history_2 different(1) \<open>ancestor_of history_1 history_2\<close>
       by (intro CollectI exI[of _ history_1] exI[of _ history_2]) (simp add: history_1(3) history_2(3))
     then show ?thesis by blast
   next
-    assume "prefix history_2 history_1"
+    assume "ancestor_of history_2 history_1"
     then have "(publication_position publication_2, publication_position publication_1) \<in> descends"
-      unfolding descends_def using history_1 history_2 different(2) \<open>prefix history_2 history_1\<close>
+      unfolding descends_def using history_1 history_2 different(2) \<open>ancestor_of history_2 history_1\<close>
       by (intro CollectI exI[of _ history_2] exI[of _ history_1]) (simp add: history_1(3) history_2(3))
     then show ?thesis by blast
   qed
