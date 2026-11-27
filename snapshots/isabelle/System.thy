@@ -53,29 +53,10 @@ lemma restore_step_records_only_aux:
     restore_snapshots_in_flight := restore_snapshots_in_flight state',
     restore_shards_in_flight    := restore_shards_in_flight state'
   \<rparr>"
-  using assms unfolding restore_step_def
-proof (elim disjE)
-  assume "start_restore state state'"
-  then show ?thesis unfolding start_restore_def by auto
-next
-  assume "read_snapshot_info state state'"
-  then show ?thesis unfolding read_snapshot_info_def by auto
-next
-  assume "read_global_metadata state state'"
-  then show ?thesis unfolding read_global_metadata_def by auto
-next
-  assume "read_index_metadata state state'"
-  then show ?thesis unfolding read_index_metadata_def by auto
-next
-  assume "start_restore_shards state state'"
-  then show ?thesis unfolding start_restore_shards_def by auto
-next
-  assume "read_shard_snapshot state state'"
-  then show ?thesis unfolding read_shard_snapshot_def by auto
-next
-  assume "read_data_blob state state'"
-  then show ?thesis unfolding read_data_blob_def by auto
-qed
+  using assms
+  unfolding restore_step_def start_restore_def read_snapshot_info_def read_global_metadata_def
+    read_index_metadata_def start_restore_shards_def read_shard_snapshot_def read_data_blob_def
+  by auto
 
 lemma restore_step_records_only:
   assumes "restore_step state state'"
