@@ -279,6 +279,10 @@ on ends with:
 - the headline theorems of section 4 (those whose rules exist so far) proved
   over the current model, `isabelle build` clean, no `sorry`;
 - the traceability table extended with the new rules;
+- a review-and-refactor step by a fresh agent (`steps/REVIEW.md`), just before the milestone is
+  closed: split big theories, remove duplication, improve naming and documentation, bring the
+  traceability table up to date, all without changing the meaning of any definition or headline
+  statement;
 - a short update to this README.
 
 Growing the model means adding rules and fault modes and strengthening the

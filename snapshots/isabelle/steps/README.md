@@ -13,5 +13,11 @@ names and invariants earlier ones chose.
 | M1.2 | [M1-2.md](M1-2.md) | Root protocol alone, `repository_never_corrupted` for an empty repository | done (4a0acd6) |
 | M1.3 | [M1-3.md](M1-3.md) | Shard snapshot and finalize as in-flight records | done (e0fb811) |
 | M1.4 | [M1-4.md](M1-4.md) | Restore, `restorable`, the three M1 theorems | todo |
+| M1-R | [M1-R.md](M1-R.md) | Review and refactor M1 (fresh agent, before M1 is closed) | todo |
 
 Status values: todo, running, done (with commit hash), blocked (see `<id>-notes.md`).
+
+Every milestone ends with a review-and-refactor step, `M<n>-R`, run by a fresh agent just before the
+milestone is closed. The standing brief is [REVIEW.md](REVIEW.md) and each milestone has a short
+`M<n>-R.md` with hints specific to it. The orchestrator tags the milestone (`m<n>`) after reading the
+review report.
