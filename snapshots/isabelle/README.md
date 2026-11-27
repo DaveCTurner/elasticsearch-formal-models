@@ -240,6 +240,20 @@ Every statement of the restorability theorems carries the scope caveat in
 section 3. The properties behind these, the supporting invariants, and the
 argument for the remote reader are in DESIGN.md section 15 and DESIGN.md section 16.
 
+**The headline theorems depend on Java changes.** They are claims about the
+system with these fixes in place, so the list is part of every statement of the
+results (CONVENTIONS.md section 4):
+
+- JAVA-6 (upstream issue #165731): resolve the root generation before any write
+  when `pending > generation`. Needed from M5.
+- JAVA-7: an **atomic read** for every read of a small overwritable blob, by
+  restarting the read from scratch if it fails part-way, while large blobs keep
+  resumed reads and are never overwritten. Needed from M1.4 (restore) and
+  highlighted in DESIGN.md section 4.
+
+The reasoning for JAVA-3 and the assumption for JAVA-5 (A9) are not Java
+changes. See JAVA_ISSUES.md.
+
 ## 5. Assumptions (the explicit list)
 
 Each one is a hypothesis in a locale, so the theorems are only as strong as
@@ -255,7 +269,7 @@ this list. Keep it short, and add to it only when a proof demands it.
 | A6 | A data node either uploads bytes faithfully from the Lucene commit or fails the shard snapshot. Local corruption is detected, not uploaded as success. | Checksum verification on upload. The correctness of the commit itself is out of scope. See DESIGN.md section 8. |
 | A7 | Distinct repositories, in the same or different projects, have disjoint blob namespaces. Becomes a hypothesis at M11 (DESIGN.md section 13), when isolation is proved. | Required for repositories to be independent. Violating it is a form of A4. |
 | A8 | Cluster state may be lost (full restart, repository re-registered). When it is, the generation is recovered from the blob container, which must then give a consistent view of `index-<generation>` blobs. See DESIGN.md section 11. | Needed only for that recovery path. Everywhere else the store's list may be stale. |
-| A9 | An overwriting write (`failIfAlreadyExists=false`) of a metadata blob is atomic: a reader sees the old content or the new, never a torn blob. A stale writer's overwrite may land, and replaces the blob with another valid capture of the same snapshot's metadata. | Maintainer's decision (JAVA-5). The metadata is captured after the snapshot is ready to finalize, so any version is valid. Two restores may see different metadata, which is accepted. |
+| A9 | An overwriting write (`failIfAlreadyExists=false`) of a metadata blob is atomic, and a single read operation sees one version, never a mixture. A stale writer's overwrite may land, and replaces the blob with another valid capture of the same snapshot's metadata. Reads of such blobs are atomic reads (restarted from scratch if they fail part-way, JAVA-7). Large blobs are read with resumption and never overwritten. | Maintainer's decision (JAVA-5). The metadata is captured after the snapshot is ready to finalize, so any version is valid. Two restores may see different metadata, which is accepted. |
 
 A4 is worth challenging in a later phase: a model with two writer clusters
 would show what the system does when it is violated.
