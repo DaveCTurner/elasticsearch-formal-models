@@ -175,6 +175,9 @@ stores with weak guarantees. Initially:
   the comment above `writeIndexGen` says.
 - `delete_blobs_ignoring_if_not_exists` can **apply a subset of the deletes**
   before failing.
+- An **overwriting write** of an existing blob is atomic (assumption A9): a
+  reader sees the old content or the new. A write that creates a new blob can
+  leave a partial blob under its final name if it fails (JAVA-4).
 - **No external modification and no bit rot.** This is an explicit assumption
   (A1 below). Violating it is the only way the model may reach the corrupted
   state.
@@ -245,6 +248,26 @@ It is read from the Java at the pinned commit (steps/M0-java-notes.md section 3)
    caller's state filter (for a finalize, this completes the snapshot in
    `snapshots_in_progress`), and re-base the expected generation of other
    in-flight operations. The `finalized` ghost predicate is set in this step.
+
+**Resolving an indeterminate root generation (JAVA-6, issue #165731).** A write
+of `index-<new_generation>` that reports failure may have landed, and a master
+failover can also leave `generation < pending_generation`. A later write must not
+build on the safe generation's `repository_data` in that state. The fixed
+behaviour, modelled from M5 and not before, runs before any write whenever
+`pending_generation > generation`:
+
+1. List the root for the set of generations having an existing blob, take the
+   greatest, check it lies in `[generation, pending_generation]`, read it, and
+   set `generation` to it. (An empty set means the virtual empty
+   `repository_data` of `empty_repo_gen`.)
+2. While `generation < pending_generation`, copy the `repository_data` for
+   `generation` to `generation + 1` with create-if-absent, advancing `generation`
+   each time, and restart from step 1 on a conflict.
+3. A generation above `pending_generation`, or any other inconsistency, is
+   corruption and blocks writes. Other failures abort the waiting write.
+
+Until M5 the store is reliable, so `pending_generation == generation` whenever no
+operation is in flight and the step is not needed.
 
 **Key invariants to prove:**
 
@@ -412,14 +435,17 @@ snapshot and delete rules are built early (M4, before any fault model) and get
 the most time. Clone and cleanup follow at M8.
 
 - **Delete** (`deleteSnapshots`). Compute a new `repository_data` without the
-  snapshot, write new shard generation blobs, write the root via 6, and only
-  then delete unreferenced blobs. Prove that the blob set it deletes is
-  unreachable from every generation a reader or a stale master could still
-  use. That includes the previous generation, which the code deliberately
-  keeps (see the TODO about keeping the previous generation in the stale-blob
-  selection of `BlobStoreRepository`). The proof
-  will tell us exactly why that retention is needed and whether it is
-  sufficient.
+  snapshot, write new shard generation blobs, write the root via the protocol of
+  section 6, and only then delete unreferenced blobs. Prove that the blob set it
+  deletes is referenced by no snapshot in the latest generation. This is the
+  maintainer's argument for JAVA-3, and it is what the proof must establish: a
+  master reading a stale root can only go on to read a deleted blob if it
+  belongs to a deleted snapshot, and those reads are not required to succeed.
+  Otherwise it is in the middle of a write that will fail because it is no
+  longer the master. Other masters never touch shard generation blobs, and all
+  other blobs stay in place until no snapshot references them. The model has no
+  retention window for old root generations. If the proof cannot be completed
+  without one, JAVA-3 reopens.
 - **Failure of the root write.** A failed `write_index_gen` may have
   succeeded. The code therefore defers cleanup to after the next successful
   root write. Model it that way.
@@ -672,9 +698,12 @@ returns wrong data, which is a corollary of write-once blobs and
 content identity (README.md section 3). A remote read of a generation that has already
 been cleaned up is likewise a clean failure.
 
-This theorem is why the retention rule for the previous generation matters
-(JAVA-3), and the proof should report how far back a remote's stale view can
-safely reach.
+No retention rule for old root generations is needed for this theorem
+(JAVA-3): a stale generation's snapshot that is not being deleted has all its
+blobs in place, because a delete removes only blobs no snapshot references. If
+the stale generation's own root blob has been removed, the remote's read of it
+fails cleanly, which is permitted. The proof should confirm this, and report
+whether the remote's view has any limit.
 
 ## 17. Modelling requirements from known failure shapes
 
