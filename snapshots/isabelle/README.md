@@ -262,6 +262,56 @@ The composition style touches every rule, so it is fixed at M1 in its minimal
 form (one shared-object interface, one in-flight record) and then extended in
 place.
 
+#### Step granularity
+
+Step size affects both fidelity and cost, so it is decided by a rule and
+recorded, not by taste.
+
+**The test.** An action needs its own step only if another actor's step can
+land just before it, or just after it, and change what it observes or depends
+on. Purely local computation (diffing files, computing the new
+`repository_data`) cannot be interfered with and merges into the neighbouring
+effect. The default is therefore **one shared-object effect per step**: the
+finest granularity that adds no purely local steps.
+
+**Why not coarser.** Merging steps hides bugs. The retry hazard of 8.2 exists
+only because a cleanup computes its list in one step and deletes in a later
+one. A coarser model would prove its theorems and make that bug
+unrepresentable.
+
+**Why not finer.** Extra steps add interleavings the Java cannot produce, and
+cost proof effort and Nitpick time.
+
+**Decisions:**
+
+1. **Cluster-state tasks are atomic, and nothing around them is.** A task
+   submitted to the master service runs `execute(currentState)` atomically, so
+   it is one step: read, compute and write. When the Java reads
+   `clusterService.state()` and later submits a task that assumes what it saw,
+   that is two steps with a possibly stale value in between. The boundary
+   comes from the Java's real atomicity, not from the model.
+2. **Blob reads are effects.** A read can fail or find the blob gone, and it
+   does not commute with a delete. Reads of write-once blobs commute with
+   writes, but not with deletes.
+3. **Bulk operations are per-blob steps.** A bulk delete is a sequence of
+   single-blob deletes in arbitrary order that may stop part-way. Parallel
+   sub-tasks (the delete cleanup, per-shard writes) each take one step.
+4. **A partial write is one step with an outcome** (complete, failed with no
+   effect, or a partial blob left behind) until a scenario needs a reader to
+   see a write in progress, at which point it is split into begin and finish.
+   In the protocol a blob is referenced only after its write completes, so one
+   step should suffice at first.
+5. **Below the effect level, nothing is modelled.** Thread-pool scheduling,
+   reference counting and other implementation machinery are assumed to work.
+
+**Record and revisit.** The traceability table (section 8) carries one line
+per step giving the Java reason for its atomicity ("master-service task",
+"separate thread-pool task", "local, merged into the following write"). If
+proofs get heavy, add commutation lemmas (a fresh-name write commutes with any
+other actor's step) to justify merging steps, and only then. A step decision
+that a proof or a failure shape (8.2) contradicts is changed in place, like any
+other refinement.
+
 ### 4.1 Blob container (`Blob_Container.thy`)
 
 A map from blob path to content, with the operations of `BlobContainer`:
@@ -1008,7 +1058,8 @@ but not Elasticsearch. Mitigations:
 
 - **Traceability table** per layer, as in `ZenWithTerms/isabelle/README.md`:
   one row per model rule giving the Java method and the line range it
-  abstracts, and noting any deliberate name deviation (see Naming
+  abstracts, the Java reason for the rule's step atomicity (see Step
+  granularity in 4.0.1), and noting any deliberate name deviation (see Naming
   conventions). Updated at every milestone. Rows whose abstraction we cannot
   defend are listed as open questions.
 - **Faithful ordering.** The thing that matters is the *order* of blob-store
