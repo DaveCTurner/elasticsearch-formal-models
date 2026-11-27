@@ -61,4 +61,14 @@ lemma fresh_uuid_exists: "finite (used :: uuid set) \<Longrightarrow> \<exists>u
   show False using \<open>finite used\<close> \<open>used = UNIV\<close> uuid_infinite by metis
 qed
 
+subsection \<open>Shard generation\<close>
+
+text \<open>
+  The generation of a shard's @{text "index-<shard generation>"} blob (@{text ShardGeneration.java}).
+  It is a random UUID chosen by the data node. @{text New_shard_generation} is the Java's
+  @{text "_new"}: the shard has no previous generation, so there is nothing to read.
+\<close>
+
+datatype shard_generation = New_shard_generation | Shard_generation uuid
+
 end

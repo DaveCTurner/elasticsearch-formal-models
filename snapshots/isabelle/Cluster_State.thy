@@ -67,4 +67,81 @@ definition set_safe_generation_task ::
      then (True, \<lparr>generation = new_generation, pending_generation = new_generation\<rparr>)
      else (False, metadata))"
 
+subsection \<open>@{text SnapshotsInProgress}\<close>
+
+text \<open>
+  The status of one shard's snapshot in cluster state (@{text SnapshotsInProgress.ShardSnapshotStatus}).
+  @{text Shard_init} is the Java's @{text INIT} state: the master has assigned the shard to a data
+  node, together with the shard generation to build on, which is the generation recorded in the
+  repository data or @{const New_shard_generation}. @{text Shard_success} is @{text SUCCESS}: the
+  data node reported the new shard generation it wrote. The states for failed, aborted and
+  paused shards are not modelled.
+\<close>
+
+datatype shard_snapshot_status = Shard_init shard_generation | Shard_success shard_generation
+
+text \<open>The statuses of the shards of one snapshot, keyed by index and shard.\<close>
+
+type_synonym shard_statuses = "index_id \<times> shard_id \<Rightarrow> shard_snapshot_status option"
+
+text \<open>
+  The snapshots in progress: each snapshot's shard statuses, absent for a snapshot that is not in
+  progress. The Java keeps a list of entries, each with a state, the indices, the failure
+  information and more. Only the shard statuses are modelled, since the other fields do not
+  affect the repository's blobs.
+\<close>
+
+type_synonym snapshots_in_progress = "snapshot_id \<Rightarrow> shard_statuses option"
+
+text \<open>The shard generations a snapshot's shards have reported (the successful shards only).\<close>
+
+definition success_generations :: "shard_statuses \<Rightarrow> index_id \<times> shard_id \<Rightarrow> shard_generation option"
+  where "success_generations statuses key =
+    (case statuses key of Some (Shard_success reported) \<Rightarrow> Some reported | _ \<Rightarrow> None)"
+
+text \<open>Every shard of the snapshot has reported success.\<close>
+
+definition all_shards_succeeded :: "shard_statuses \<Rightarrow> bool"
+  where "all_shards_succeeded statuses =
+    (\<forall>key status. statuses key = Some status \<longrightarrow> (\<exists>reported. status = Shard_success reported))"
+
+text \<open>
+  @{text SnapshotsService.createSnapshot}, a master-service task: add the snapshot's entry. The
+  task fails if the snapshot is already in progress. Only the one entry the model needs is
+  created, with one shard.
+\<close>
+
+definition create_snapshot_task ::
+  "snapshot_id \<Rightarrow> shard_statuses \<Rightarrow> snapshots_in_progress \<Rightarrow> bool \<times> snapshots_in_progress"
+  where "create_snapshot_task snapshot statuses in_progress =
+    (if in_progress snapshot = None
+     then (True, in_progress(snapshot \<mapsto> statuses))
+     else (False, in_progress))"
+
+text \<open>
+  @{text SnapshotsService.ShardSnapshotUpdate} (@{text "SnapshotsService.java:1958"}), a
+  master-service task: a data node's success report. The task changes the shard's status only if
+  the snapshot is in progress and the shard has not yet completed.
+\<close>
+
+definition report_shard_success_task ::
+  "snapshot_id \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow> shard_generation \<Rightarrow> snapshots_in_progress
+    \<Rightarrow> bool \<times> snapshots_in_progress"
+  where "report_shard_success_task snapshot index shard reported in_progress =
+    (case in_progress snapshot of
+       Some statuses \<Rightarrow>
+         (case statuses (index, shard) of
+            Some (Shard_init previous) \<Rightarrow>
+              (True, in_progress(snapshot \<mapsto> statuses((index, shard) \<mapsto> Shard_success reported)))
+          | _ \<Rightarrow> (False, in_progress))
+     | None \<Rightarrow> (False, in_progress))"
+
+text \<open>
+  The state filter of @{text writeIndexGen} for a finalize: the snapshot is complete and leaves
+  @{text SnapshotsInProgress}.
+\<close>
+
+definition complete_snapshot_task :: "snapshot_id \<Rightarrow> snapshots_in_progress \<Rightarrow> snapshots_in_progress"
+  where "complete_snapshot_task snapshot in_progress = in_progress(snapshot := None)"
+
 end
