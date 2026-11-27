@@ -58,7 +58,13 @@ snapshots/isabelle/
                           show where the real boundaries are.
                           Restore_Invariants holds the clauses about restores in flight and
                           the clauses that say finalized snapshots stay in the safe generation's
-                          data. They are kept apart from Integrity_Invariants, which is already about 2800 lines.
+                          data. The integrity family is large, so it is split into a chain
+                          of theories: Integrity_Invariants (the clauses and helper lemmas),
+                          Integrity_Snapshot_Shard (start of a snapshot, helpers on the blobs an
+                          operation has still to write), Integrity_Data_Node_Writes (the data
+                          node's writes), Integrity_Finalize (the master's finalize),
+                          Integrity_Write_Index_Gen (the root-blob protocol) and Integrity_Step
+                          (the preservation lemma for every step).
   System_Invariant.thy    the conjunction of the families and its preservation by every step
   Safety.thy              the headline theorems of README.md section 4, derived from System_Invariant
 ```

@@ -1,5 +1,5 @@
 theory Restore_Invariants
-  imports Integrity_Invariants
+  imports Integrity_Step
 begin
 
 section \<open>Restore invariants\<close>
