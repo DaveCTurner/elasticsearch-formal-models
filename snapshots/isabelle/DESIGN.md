@@ -178,6 +178,31 @@ stores with weak guarantees. Initially:
 - An **overwriting write** of an existing blob is atomic (assumption A9): a
   reader sees the old content or the new. A write that creates a new blob can
   leave a partial blob under its final name if it fails (JAVA-4).
+
+**Two read operations (JAVA-7).** A single read does not see the effect of an
+overwrite, but the Java resumes some reads that fail part-way, and a resumed read
+of a blob that changed in between is torn. So the container offers two reads:
+
+- `read_blob_atomic` returns the whole content of one version, or fails. The
+  Java implements it by restarting the read from scratch if it fails part-way.
+  This is only acceptable for small blobs. It is the only read the model may
+  apply to an **overwritable** blob, meaning one whose name is derived from a
+  snapshot id: the root `snap-` and `meta-`, the shard-level `snap-`, and any
+  per-index `meta-` blob named after a snapshot id.
+- `read_blob_resumable` resumes after a partial failure. It is used for large
+  blobs, the data blobs `__<uuid>`, which are never overwritten. It can fail
+  cleanly if a concurrent delete removes the blob while it is being read.
+
+**The need for the atomic read is a requirement on the Java** (JAVA-7), not
+something the model can establish. At the pinned commit the retrying streams
+fail a resume on a version mismatch where the repository type provides versions
+(`RetryingInputStream`, `BlobVersionMismatchException`), but the model needs a read
+that restarts, and coverage across repository types is unchecked. The model
+proves two things about its own rules: every read of an overwritable blob is
+`read_blob_atomic`, and every blob read by `read_blob_resumable` is never
+overwritten (an invariant, because generated names are write-once). Each step is
+one effect, so a model read of either kind is a single step returning one
+version, and the distinction records the obligation, not an interleaving.
 - **No external modification and no bit rot.** This is an explicit assumption
   (A1 below). Violating it is the only way the model may reach the corrupted
   state.
