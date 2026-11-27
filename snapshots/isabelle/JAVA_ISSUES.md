@@ -69,6 +69,7 @@ Elasticsearch commit examined: `305a80f1d289cbe341f93bd2719ffbc873b6b5ce` (2026-
 - Resolution: it does not need to be sufficient, and the model does not have a retention window. A master reading a stale root can only go on to read a deleted blob if the blob belongs to a deleted snapshot, and we do not require those reads to succeed. Otherwise the stale master is in the middle of a write operation that will ultimately fail because it is no longer the master. Other masters do not touch shard generation blobs, and every other blob stays in place until no snapshot references it. So an old root blob is not needed for safety.
 - Model consequence: no retention parameter. The delete proof (README section 6, M3) must establish exactly this argument: a delete removes only blobs referenced by no snapshot in the latest generation (see DESIGN.md sections 10 and 16). If the proof cannot, this entry reopens.
 - Notes: whether the Java keeps the previous root generation is an implementation detail the model does not need.
+- Note: finalize itself removes the obsolete shard generation blobs, and the previous root generation, after the new root is written. Those blobs are unreferenced by every snapshot in the latest generation, so this is consistent with the argument, and the proof must cover this removal as well as a delete's.
 
 ### JAVA-4: Completeness of partially written blobs
 

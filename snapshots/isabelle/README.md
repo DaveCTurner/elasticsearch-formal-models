@@ -349,6 +349,17 @@ the model teaches us where the real joints are.
    (`index_meta_data_generations`). Adds `no_lost_updates`,
    `generation_monotonic`, snapshot immutability, internal consistency of
    `repository_data`, and the *sound* shard generation invariant (DESIGN.md section 15).
+   **Finalize's own cleanup is part of this milestone, so the store stops only
+   growing here, not at M3.** After a successful finalize the Java reports the
+   snapshot finished and then deletes the obsolete shard generation blobs (the
+   shard `index-<uuid>` blobs that the old `repository_data` referenced and the
+   new one does not, which a second snapshot of the same shard produces) and the
+   previous root generation, in a separate bulk delete that only logs failure.
+   M2 therefore adds `delete_blobs_ignoring_if_not_exists` to the blob
+   container, and the M1 proofs that rely on the store only growing
+   (`system_step_store_extends`, `restore_shard_integrity`) are replaced by a
+   protection clause: only blobs that no snapshot in the latest generation
+   references are removed.
 4. **M3, delete.** Sequential `delete_snapshots`: write the new root, report
    completion, then remove unreferenced blobs from the fixed list computed
    earlier (DESIGN.md section 17, requirements 1 and 2), with reference counting

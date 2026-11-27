@@ -423,8 +423,10 @@ all of these does it run the root-blob protocol of section 6 with the new
 `addSnapshot` leaves the data unchanged if the snapshot id is already present.
 
 After success the Java reports the finalization done and then deletes the
-previous root generation and obsolete shard generations. That cleanup is not
-part of the model until delete is (README section 6, M3).
+previous root generation and obsolete shard generations. That cleanup is part
+of the model from the second snapshot of a shard (README section 6, M2), so the
+store does not only grow from then on: the obsolete shard generation blobs are
+deleted by snapshot creation, not only by a delete.
 
 Failure of any of these writes fails the finalize with no cleanup. Failure of
 the root protocol does not imply the root blob was not written.
