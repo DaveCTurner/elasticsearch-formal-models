@@ -269,12 +269,6 @@ definition reachable_blobs :: "repository_blob_store \<Rightarrow> repository_da
   where "reachable_blobs repository_store repository_data =
     blob_closure repository_store (referenced_blobs repository_data)"
 
-lemma snapshot_blobs_reachable:
-  "snapshot \<in> snapshots repository_data
-    \<Longrightarrow> snapshot_blobs repository_store repository_data snapshot
-        \<subseteq> reachable_blobs repository_store repository_data"
-  by (auto simp: snapshot_blobs_def reachable_blobs_def blob_closure_def referenced_blobs_def)
-
 text \<open>The empty @{type repository_data}.\<close>
 
 definition empty_repository_data :: repository_data
@@ -603,11 +597,6 @@ lemma store_extends_write_latest:
 lemma store_extends_present:
   "store_extends repository_store repository_store' \<Longrightarrow> present_blobs repository_store \<subseteq> present_blobs repository_store'"
   by (auto simp: store_extends_def present_blobs_def)
-
-lemma stored_data_blobs_present_extends:
-  "store_extends repository_store repository_store'
-    \<Longrightarrow> blobs \<subseteq> present_blobs repository_store \<Longrightarrow> blobs \<subseteq> present_blobs repository_store'"
-  using store_extends_present by blast
 
 lemma shard_generation_blob_ok_extends:
   assumes "store_extends repository_store repository_store'"
