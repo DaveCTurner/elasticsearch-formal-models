@@ -1,13 +1,13 @@
 # Java issues found or suspected while modelling
 
 Entries here are places where the Elasticsearch snapshot code may break a
-safety property the Isabelle proofs target. The workflow is in section 8.1 of
-[README.md](README.md). The proofs assume every entry below is fixed. The
+safety property the Isabelle proofs target. The workflow is in section 4 of
+[CONVENTIONS.md](CONVENTIONS.md). The proofs assume every entry below is fixed. The
 model encodes the fixed behaviour. The unfixed behaviour is described by
 the entry's trace and is not kept as a separate model.
 
 Nothing below is a confirmed bug yet. The entries marked *candidate* are
-questions raised while reading the code for the plan. Each is settled when the milestone that exercises it arrives (README section 7)
+questions raised while reading the code for the plan. Each is settled when the milestone that exercises it arrives (README section 6)
 as confirmed, model artefact, or not an issue, and this file must be updated
 at that point.
 
@@ -43,7 +43,7 @@ Elasticsearch commit examined: to be recorded at M0.
 ### JAVA-1: Shard generation recorded after a failed shard snapshot
 
 - Status: candidate
-- Property affected: README 4.4.1 property 2 (a failure during one snapshot must not break another snapshot).
+- Property affected: DESIGN.md section 8, property 2 (a failure during one snapshot must not break another snapshot).
 - Java location: `SnapshotsServiceUtils` failure paths ("node left the cluster during snapshot", "shard is unassigned") build a `FAILED` `ShardSnapshotStatus` with `shardStatus.generation()`, and `SnapshotShardsService.notifyUnsuccessfulSnapshotShard`.
 - Trace: a data node writes a new shard `index-<shard generation>` blob, then is disconnected before reporting. The master records `FAILED` carrying the previous generation. The question is whether any path can instead record the unacknowledged generation, or fail to carry the previous one forward into the next snapshot of that shard.
 - Why it matters: a later snapshot would build on a shard generation that does not match what the repository root references.
@@ -53,7 +53,7 @@ Elasticsearch commit examined: to be recorded at M0.
 ### JAVA-2: Late status from a replaced or disconnected data node
 
 - Status: candidate
-- Property affected: README 4.4.1 property 3.
+- Property affected: DESIGN.md section 8, property 3.
 - Java location: update processing in `SnapshotsService` around the "out-of-order status update" handling (about line 1790).
 - Trace: a shard goes `PAUSED_FOR_NODE_REMOVAL`, is resumed on a second node, and a delayed success report arrives from the first node while the second is active.
 - Why it matters: the master could accept a result for a shard snapshot that the cluster state says another node owns.
@@ -73,7 +73,7 @@ Elasticsearch commit examined: to be recorded at M0.
 ### JAVA-4: Completeness of partially written blobs
 
 - Status: candidate
-- Property affected: write-before-reference ordering (README 4.3, 4.4.1).
+- Property affected: write-before-reference ordering (DESIGN.md sections 6 and 8).
 - Java location: data blob uploads in `BlobStoreRepository.snapshotShard` and the blob-container implementations used by each repository type.
 - Trace: a `write_blob` fails part-way and leaves a partial blob under its final name. A retry or a later snapshot that deduplicates by name treats it as complete.
 - Why it matters: a snapshot could reference a truncated data blob and fail on restore.
