@@ -100,10 +100,10 @@ of a concurrent program with explicit program counters.
   updates from data nodes to the master, and re-delivered create requests, can
   be delayed, duplicated or lost. They are modelled as a set of pending
   messages that the receiving rule consumes, which is what the late-report
-  rules of 8 and the retry of 17 need.
+  rules of section 8 and the retry of section 17 need.
 - **Invariants.** Local invariants of an actor are proved against its own
   steps, relying on the shared-object interfaces. Only clauses that span
-  components (the protection invariant of 10, the scheduling exclusions) need
+  components (the protection invariant of section 10, the scheduling exclusions) need
   the whole system. They quantify over all in-flight records, including those
   of dead sessions.
 - **Multiple repositories** (13) key the shared objects and records by
@@ -125,7 +125,7 @@ on. Purely local computation (diffing files, computing the new
 effect. The default is therefore **one shared-object effect per step**: the
 finest granularity that adds no purely local steps.
 
-**Why not coarser.** Merging steps hides bugs. The retry hazard of 17 exists
+**Why not coarser.** Merging steps hides bugs. The retry hazard of section 17 exists
 only because a cleanup computes its list in one step and deletes in a later
 one. A coarser model would prove its theorems and make that bug
 unrepresentable.
@@ -224,7 +224,7 @@ The master's blob-store work races with other masters, so model:
   that outlives the master's interest in it (for example after an abort, or
   because it was disconnected or its shard was reassigned). Nodes can join,
   leave, crash and be disconnected, and the master reacts to node membership
-  through cluster-state updates. The failure rules are in 8.
+  through cluster-state updates. The failure rules are in section 8.
 ## 6. Root-blob protocol (`Blob_Store_Repository.thy`)
 
 The `writeIndexGen` protocol, abstracted over what `repository_data` contains.
@@ -330,7 +330,7 @@ concurrency), and every headline theorem must hold with them enabled.
 **Failure sources to model:**
 
 - **Shard-level failure.** A data node can fail a shard snapshot at *any*
-  point of the six steps in 7, for example because it finds a corrupted
+  point of the six steps in section 7, for example because it finds a corrupted
   segment file or hits an I/O error. The shard goes to `FAILED`
   (`notifyUnsuccessfulSnapshotShard`, with a `snapshot_shard_failure` reason).
   Failure after some writes leaves orphan blobs: some `__<uuid>` data blobs,
@@ -353,7 +353,7 @@ concurrency), and every headline theorem must hold with them enabled.
   matches the code today: the failure is terminal for that snapshot.
 - **Node disconnect.** The node is alive but cut off from the master, so the
   master treats it as departed while it keeps writing blobs. To the repository
-  this is a zombie data node, the data-node analogue of a zombie master in 5. It
+  this is a zombie data node, the data-node analogue of a zombie master in section 5. It
   can write data blobs and a shard generation blob for a shard the master has
   already marked `FAILED`, and can later try to report success. It can also
   rejoin. The status update from such a node must be rejected (the Java drops
@@ -643,7 +643,7 @@ Supporting invariants (needed by the proofs anyway, so named and proved):
 - **Shard generation blobs are *sound*, not exact.** A shard generation blob
   may list *more* shard snapshots than `repository_data` does. This is the
   normal case, not an anomaly: the shard generation blob is written in step 5
-  of 7 before the snapshot is finalized, and orphans or pending-deletion
+  of section 7 before the snapshot is finalized, and orphans or pending-deletion
   entries can remain after failures and ambiguous writes. So the invariant is
   weaker than equality:
   1. it lists every shard snapshot that `repository_data` records for that
