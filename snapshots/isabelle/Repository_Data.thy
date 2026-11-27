@@ -472,6 +472,97 @@ definition intact :: "repository_blob_store \<Rightarrow> generation \<Rightarro
        repository_data_at blob_store generation = Some repository_data
        \<and> reachable_blobs blob_store repository_data \<subseteq> present_blobs blob_store)"
 
+subsection \<open>@{text restorable}\<close>
+
+text \<open>
+  The blobs a restore of one snapshot reads are present, given the @{type repository_data} the
+  restore resolved the snapshot in. The snapshot is in the data, the blobs it references directly
+  are present (the root @{text "snap-"} and @{text "meta-"} blobs, the index metadata blobs found
+  through @{const index_meta_data_generations}), and for each of its shards the shard-level
+  @{text "snap-"} blob is present and every stored data blob it names is present. Virtual data
+  files have no blob. The shard generation blob is not read by a restore, so it is not required.
+\<close>
+
+definition restorable_data ::
+  "repository_blob_store \<Rightarrow> repository_data \<Rightarrow> snapshot_id \<Rightarrow> bool"
+  where "restorable_data blob_store repository_data snapshot =
+    (snapshot \<in> snapshots repository_data
+     \<and> snapshot_references repository_data snapshot \<subseteq> present_blobs blob_store
+     \<and> (\<forall>index shard. (index, shard) \<in> snapshot_shards repository_data snapshot
+          \<longrightarrow> shard_snapshot_blob_ok blob_store index shard snapshot))"
+
+text \<open>
+  A snapshot is restorable at a generation when it is in the data of that generation's root blob and
+  a restore resolving it there finds every blob it reads. This is a statement about the blobs: it
+  does not say that a restore succeeds (version compatibility, snapshots marked incompatible,
+  metadata transformation and the allocation of the restored shards are outside it). It differs
+  from @{const intact}, which requires the whole reference graph of the generation, including the
+  shard generation blobs and the other snapshots' blobs, to be present.
+\<close>
+
+definition restorable :: "repository_blob_store \<Rightarrow> generation \<Rightarrow> snapshot_id \<Rightarrow> bool"
+  where "restorable blob_store generation snapshot =
+    (\<exists>repository_data.
+       repository_data_at blob_store generation = Some repository_data
+       \<and> restorable_data blob_store repository_data snapshot)"
+
+text \<open>
+  An intact generation makes every snapshot in it restorable, provided every blob holds content of
+  the kind its name says, which is what lets the shard snapshot's content be read as a list of data
+  files.
+\<close>
+
+lemma intact_restorable:
+  assumes "intact blob_store generation"
+    and "repository_data_at blob_store generation = Some repository_data"
+    and "snapshot \<in> snapshots repository_data"
+    and "\<forall>blob_name content. blob_store blob_name = Some content
+           \<longrightarrow> content_fits blob_name content"
+  shows "restorable blob_store generation snapshot"
+proof -
+  from assms(1,2) have reachable:
+    "reachable_blobs blob_store repository_data \<subseteq> present_blobs blob_store"
+    by (auto simp: intact_def)
+  have references:
+    "snapshot_references repository_data snapshot \<subseteq> reachable_blobs blob_store repository_data"
+    using assms(3)
+    by (auto simp: reachable_blobs_def blob_closure_def referenced_blobs_def)
+  have "\<And>index shard. (index, shard) \<in> snapshot_shards repository_data snapshot
+          \<Longrightarrow> shard_snapshot_blob_ok blob_store index shard snapshot"
+  proof -
+    fix index shard
+    assume shard: "(index, shard) \<in> snapshot_shards repository_data snapshot"
+    then have root: "Shard_snapshot_blob index shard snapshot \<in> snapshot_references repository_data snapshot"
+      by (auto simp: snapshot_references_def)
+    with references reachable have present:
+      "Shard_snapshot_blob index shard snapshot \<in> present_blobs blob_store" by blast
+    then obtain content where
+      content: "blob_store (Shard_snapshot_blob index shard snapshot) = Some content"
+      by (auto simp: present_blobs_def)
+    with assms(4) have "content_fits (Shard_snapshot_blob index shard snapshot) content" by blast
+    then obtain files where files: "content = Shard_snapshot_content files"
+      by (cases content) (auto simp: content_fits_def)
+    have "stored_data_blobs index shard files \<subseteq> present_blobs blob_store"
+    proof
+      fix blob_name
+      assume "blob_name \<in> stored_data_blobs index shard files"
+      then have child: "blob_name \<in> blob_children blob_store (Shard_snapshot_blob
+                                                                  index
+                                                                  shard
+                                                                  snapshot)"
+        using content files by (simp add: blob_children_def)
+      have "Shard_snapshot_blob index shard snapshot \<in> referenced_blobs repository_data"
+        using root assms(3) by (auto simp: referenced_blobs_def)
+      with child reachable show "blob_name \<in> present_blobs blob_store"
+        by (auto simp: reachable_blobs_def blob_closure_def)
+    qed
+    with content files show "shard_snapshot_blob_ok blob_store index shard snapshot"
+      by (auto simp: shard_snapshot_blob_ok_def)
+  qed
+  with assms(2,3) references reachable show ?thesis
+    by (auto simp: restorable_def restorable_data_def)
+qed
+
 subsection \<open>Stores that only grow\<close>
 
 text \<open>
@@ -539,6 +630,13 @@ proof -
   have "stored_data_blobs index shard files \<subseteq> present_blobs blob_store'" by blast
   ultimately show ?thesis by (auto simp: shard_snapshot_blob_ok_def)
 qed
+
+lemma restorable_data_extends:
+  assumes "store_extends blob_store blob_store'"
+    and "restorable_data blob_store repository_data snapshot"
+  shows "restorable_data blob_store' repository_data snapshot"
+  using assms store_extends_present[OF assms(1)] shard_snapshot_blob_ok_extends[OF assms(1)]
+  unfolding restorable_data_def by blast
 
 lemma reachable_blobs_extends:
   assumes "store_extends blob_store blob_store'"
