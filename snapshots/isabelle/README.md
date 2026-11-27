@@ -356,10 +356,17 @@ the model teaches us where the real joints are.
    new one does not, which a second snapshot of the same shard produces) and the
    previous root generation, in a separate bulk delete that only logs failure.
    M2 therefore adds `delete_blobs_ignoring_if_not_exists` to the blob
-   container, and the M1 proofs that rely on the store only growing
-   (`system_step_store_extends`, `restore_shard_integrity`) are replaced by a
-   protection clause: only blobs that no snapshot in the latest generation
-   references are removed.
+   container. The M1 restore proofs that rely on the store only growing
+   (`system_step_store_extends`, `restore_shard_integrity`) carry over with a
+   weaker fact and need no general protection clause here: the blobs finalize
+   removes are of kinds a restore never reads (obsolete shard generation blobs
+   and old root generations), because a restore reads the root `snap-` and
+   `meta-`, the index metadata blob, the shard-level `snap-` and the data blobs,
+   and the master reads only the safe generation. State that fact as a lemma
+   about the removed set and the restore read set. The general protection
+   clause (only blobs no snapshot in the latest generation references are
+   removed) is needed for a delete at M3, and for a concurrent shard snapshot's
+   read of a shard generation blob at M4.
 4. **M3, delete.** Sequential `delete_snapshots`: write the new root, report
    completion, then remove unreferenced blobs from the fixed list computed
    earlier (DESIGN.md section 17, requirements 1 and 2), with reference counting
