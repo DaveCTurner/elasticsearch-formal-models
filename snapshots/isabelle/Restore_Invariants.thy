@@ -152,11 +152,11 @@ text \<open>
 
 definition restore_snapshot_integrity :: "system_state \<Rightarrow> bool"
   where "restore_snapshot_integrity state =
-    (\<forall>record \<in> restore_snapshots_in_flight state.
+    (\<forall>restore_record \<in> restore_snapshots_in_flight state.
        restorable_data
            (blob_store state)
-           (snd (restore_snapshot_target record))
-           (fst (restore_snapshot_target record)))"
+           (snd (restore_snapshot_target restore_record))
+           (fst (restore_snapshot_target restore_record)))"
 
 text \<open>
   A data node's restore record at each position. Before the shard-level @{text "snap-"} blob is
@@ -175,7 +175,7 @@ primrec restore_shard_integrity_at :: "system_state \<Rightarrow> restore_shard 
 
 definition restore_shard_integrity :: "system_state \<Rightarrow> bool"
   where "restore_shard_integrity state =
-    (\<forall>record \<in> restore_shards_in_flight state. restore_shard_integrity_at state record)"
+    (\<forall>restore_record \<in> restore_shards_in_flight state. restore_shard_integrity_at state restore_record)"
 
 text \<open>
   A finalized snapshot is in the repository data of the safe generation. This is what makes a
@@ -235,5 +235,399 @@ definition restore_invariant :: "system_state \<Rightarrow> bool"
 lemma restore_invariant_initial: "initial_state state \<Longrightarrow> restore_invariant state"
   by (simp add: initial_state_def restore_invariant_def restore_snapshot_integrity_def
       restore_shard_integrity_def finalized_in_repository_def finalize_extends_repository_def)
+
+subsection \<open>Preservation by each rule\<close>
+
+text \<open>The rules other than the restore rules leave the restore records alone.\<close>
+
+lemma system_step_restore_records:
+  assumes "system_step state state'"
+    and "\<not> restore_step state state'"
+  shows "restore_snapshots_in_flight state' = restore_snapshots_in_flight state"
+    and "restore_shards_in_flight state' = restore_shards_in_flight state"
+  using assms unfolding system_step_def
+  by (auto simp: start_snapshot_def start_snapshot_shard_def read_shard_generation_def
+      write_shard_generation_blob_def write_data_blob_def write_shard_snapshot_blob_def
+      report_shard_generation_def start_finalize_snapshot_def get_repository_data_def
+      write_metadata_blob_def start_write_index_gen_def set_pending_generation_def
+      ensure_safe_generation_exists_def mark_repo_corrupted_def write_index_blob_def
+      write_index_latest_def set_safe_generation_def split: if_splits)
+
+text \<open>
+  The clauses about the restore records are preserved by a step that leaves the records alone and
+  extends the store, because everything they state is monotone in the store.
+\<close>
+
+text \<open>A data node's restore_record is judged by the blob store alone.\<close>
+
+lemma restore_shard_integrity_at_cong:
+  "blob_store state' = blob_store state
+    \<Longrightarrow> restore_shard_integrity_at state' restore_record = restore_shard_integrity_at state restore_record"
+  by (cases "restore_record") simp_all
+
+lemma restore_shard_integrity_at_extends:
+  assumes "store_extends (blob_store state) (blob_store state')"
+    and "restore_shard_integrity_at state restore_record"
+  shows "restore_shard_integrity_at state' restore_record"
+proof (cases "restore_record")
+  case (Load_shard_snapshot snapshot index shard)
+  with assms show ?thesis
+    using shard_snapshot_blob_ok_extends by auto
+next
+  case (Restore_files snapshot index shard outstanding)
+  with assms obtain files where
+    content: "blob_store state (Shard_snapshot_blob index shard snapshot)
+              = Some (Shard_snapshot_content files)"
+    and present: "stored_data_blobs index shard files \<subseteq> present_blobs (blob_store state)"
+    and listed: "\<forall>uuid \<in> outstanding. Stored_file uuid \<in> files"
+    by auto
+  from assms(1) content have "blob_store state' (Shard_snapshot_blob index shard snapshot)
+                               = Some (Shard_snapshot_content files)"
+    by (simp add: store_extends_def)
+  moreover from present store_extends_present[OF assms(1)]
+  have "stored_data_blobs index shard files \<subseteq> present_blobs (blob_store state')" by blast
+  ultimately show ?thesis using Restore_files listed by auto
+qed
+
+lemma restore_records_integrity_extends:
+  assumes "restore_snapshot_integrity state"
+    and "restore_shard_integrity state"
+    and "store_extends (blob_store state) (blob_store state')"
+    and "restore_snapshots_in_flight state' = restore_snapshots_in_flight state"
+    and "restore_shards_in_flight state' = restore_shards_in_flight state"
+  shows "restore_snapshot_integrity state' \<and> restore_shard_integrity state'"
+  using assms restorable_data_extends restore_shard_integrity_at_extends
+  unfolding restore_snapshot_integrity_def restore_shard_integrity_def by metis
+
+text \<open>
+  The two clauses after a restore step that leaves the store alone: the new records are among the
+  old ones and a few new ones that satisfy the clause.
+\<close>
+
+lemma restore_snapshot_integrity_subset:
+  assumes "restore_snapshot_integrity state"
+    and "blob_store state' = blob_store state"
+    and "restore_snapshots_in_flight state' \<subseteq> restore_snapshots_in_flight state \<union> new_records"
+    and "\<forall>new \<in> new_records.
+           restorable_data
+               (blob_store state)
+               (snd (restore_snapshot_target new))
+               (fst (restore_snapshot_target new))"
+  shows "restore_snapshot_integrity state'"
+  unfolding restore_snapshot_integrity_def
+proof (intro ballI)
+  fix restore_record
+  assume "restore_record \<in> restore_snapshots_in_flight state'"
+  with assms(3) have "restore_record \<in> restore_snapshots_in_flight state \<union> new_records" by blast
+  then show "restorable_data
+                 (blob_store state')
+                 (snd (restore_snapshot_target restore_record))
+                 (fst (restore_snapshot_target restore_record))"
+    using assms(1,2,4) by (auto simp: restore_snapshot_integrity_def)
+qed
+
+lemma restore_shard_integrity_subset:
+  assumes "restore_shard_integrity state"
+    and "blob_store state' = blob_store state"
+    and "restore_shards_in_flight state' \<subseteq> restore_shards_in_flight state \<union> new_records"
+    and "\<forall>new \<in> new_records. restore_shard_integrity_at state new"
+  shows "restore_shard_integrity state'"
+  unfolding restore_shard_integrity_def
+proof (intro ballI)
+  fix restore_record
+  assume "restore_record \<in> restore_shards_in_flight state'"
+  with assms(3) have "restore_record \<in> restore_shards_in_flight state \<union> new_records" by blast
+  then have "restore_shard_integrity_at state restore_record"
+    using assms(1,4) by (auto simp: restore_shard_integrity_def)
+  then show "restore_shard_integrity_at state' restore_record"
+    by (simp add: restore_shard_integrity_at_cong[OF assms(2)])
+qed
+
+text \<open>
+  A restore that starts resolves a snapshot in the data of the intact safe generation. The
+  snapshot is restorable there, because the generation is intact and every blob has the kind of
+  content its name says.
+\<close>
+
+lemma start_restore_preserves_restore_records_integrity:
+  assumes "integrity_invariant state"
+    and "restore_snapshot_integrity state"
+    and "restore_shard_integrity state"
+    and "start_restore state state'"
+  shows "restore_snapshot_integrity state' \<and> restore_shard_integrity state'"
+proof -
+  from assms(4) obtain snapshot repository_data include_global_state indices where
+    read: "repository_data_at (blob_store state) (generation (repository_metadata state))
+           = Some repository_data"
+    and member: "snapshot \<in> snapshots repository_data"
+    and state': "state' = state\<lparr>
+       restore_snapshots_in_flight :=
+         insert (Get_snapshot_info snapshot repository_data include_global_state indices)
+                (restore_snapshots_in_flight state)
+     \<rparr>"
+    by (auto simp: start_restore_def)
+  from assms(1) have "intact (blob_store state) (generation (repository_metadata state))"
+    and typed: "\<forall>blob_name content. blob_store state blob_name = Some content
+                  \<longrightarrow> content_fits blob_name content"
+    by (auto simp: integrity_invariant_def safe_generation_intact_def blobs_typed_def)
+  from intact_restorable[OF this(1) read member typed] read
+  have restorable: "restorable_data (blob_store state) repository_data snapshot"
+    by (auto simp: restorable_def)
+  have store: "blob_store state' = blob_store state" using state' by simp
+  show ?thesis
+  proof (intro conjI)
+    show "restore_snapshot_integrity state'"
+      using restore_snapshot_integrity_subset[OF assms(2) store, of
+          "{Get_snapshot_info snapshot repository_data include_global_state indices}"]
+        state' restorable
+      by simp
+    show "restore_shard_integrity state'"
+      using restore_shard_integrity_subset[OF assms(3) store, of "{}"] state' by simp
+  qed
+qed
+
+lemma read_snapshot_info_preserves_restore_records_integrity:
+  assumes "restore_snapshot_integrity state"
+    and "restore_shard_integrity state"
+    and "read_snapshot_info state state'"
+  shows "restore_snapshot_integrity state' \<and> restore_shard_integrity state'"
+proof -
+  from assms(3) obtain snapshot repository_data include_global_state indices where
+    old: "Get_snapshot_info snapshot repository_data include_global_state indices
+            \<in> restore_snapshots_in_flight state"
+    and state': "state' = state\<lparr>
+       restore_snapshots_in_flight :=
+         insert
+           (if include_global_state
+            then Get_global_metadata snapshot repository_data indices
+            else Get_index_metadata snapshot repository_data indices indices)
+           (restore_snapshots_in_flight state
+            - {Get_snapshot_info snapshot repository_data include_global_state indices})
+     \<rparr>"
+    by (auto simp: read_snapshot_info_def dest: read_blob_store)
+  from assms(1) old have restorable: "restorable_data (blob_store state) repository_data snapshot"
+    by (auto simp: restore_snapshot_integrity_def)
+  have store: "blob_store state' = blob_store state" using state' by simp
+  show ?thesis
+  proof (intro conjI)
+    show "restore_snapshot_integrity state'"
+      using restore_snapshot_integrity_subset[OF assms(1) store, of
+          "{Get_global_metadata snapshot repository_data indices,
+            Get_index_metadata snapshot repository_data indices indices}"]
+        state' restorable
+      by (auto split: if_splits)
+    show "restore_shard_integrity state'"
+      using restore_shard_integrity_subset[OF assms(2) store, of "{}"] state' by simp
+  qed
+qed
+
+lemma read_global_metadata_preserves_restore_records_integrity:
+  assumes "restore_snapshot_integrity state"
+    and "restore_shard_integrity state"
+    and "read_global_metadata state state'"
+  shows "restore_snapshot_integrity state' \<and> restore_shard_integrity state'"
+proof -
+  from assms(3) obtain snapshot repository_data indices where
+    old: "Get_global_metadata snapshot repository_data indices \<in> restore_snapshots_in_flight state"
+    and state': "state' = state\<lparr>
+       restore_snapshots_in_flight :=
+         insert
+           (Get_index_metadata snapshot repository_data indices indices)
+           (restore_snapshots_in_flight state - {Get_global_metadata
+                                                     snapshot
+                                                     repository_data
+                                                     indices})
+     \<rparr>"
+    by (auto simp: read_global_metadata_def dest: read_blob_store)
+  from assms(1) old have restorable: "restorable_data (blob_store state) repository_data snapshot"
+    by (auto simp: restore_snapshot_integrity_def)
+  have store: "blob_store state' = blob_store state" using state' by simp
+  show ?thesis
+  proof (intro conjI)
+    show "restore_snapshot_integrity state'"
+      using restore_snapshot_integrity_subset[OF assms(1) store, of
+          "{Get_index_metadata snapshot repository_data indices indices}"]
+        state' restorable
+      by auto
+    show "restore_shard_integrity state'"
+      using restore_shard_integrity_subset[OF assms(2) store, of "{}"] state' by simp
+  qed
+qed
+
+lemma read_index_metadata_preserves_restore_records_integrity:
+  assumes "restore_snapshot_integrity state"
+    and "restore_shard_integrity state"
+    and "read_index_metadata state state'"
+  shows "restore_snapshot_integrity state' \<and> restore_shard_integrity state'"
+proof -
+  from assms(3) obtain snapshot repository_data indices outstanding index where
+    old: "Get_index_metadata snapshot repository_data indices outstanding
+            \<in> restore_snapshots_in_flight state"
+    and state': "state' = state\<lparr>
+       restore_snapshots_in_flight :=
+         insert
+           (Get_index_metadata snapshot repository_data indices (outstanding - {index}))
+           (restore_snapshots_in_flight state
+            - {Get_index_metadata snapshot repository_data indices outstanding})
+     \<rparr>"
+    by (auto simp: read_index_metadata_def dest: read_blob_store)
+  from assms(1) old have restorable: "restorable_data (blob_store state) repository_data snapshot"
+    by (auto simp: restore_snapshot_integrity_def)
+  have store: "blob_store state' = blob_store state" using state' by simp
+  show ?thesis
+  proof (intro conjI)
+    show "restore_snapshot_integrity state'"
+      using restore_snapshot_integrity_subset[OF assms(1) store, of
+          "{Get_index_metadata snapshot repository_data indices (outstanding - {index})}"]
+        state' restorable
+      by auto
+    show "restore_shard_integrity state'"
+      using restore_shard_integrity_subset[OF assms(2) store, of "{}"] state' by simp
+  qed
+qed
+
+text \<open>
+  The data nodes' records for the shards of the requested indices start with their shard-level
+  blob present, because the master's restore_record was restorable.
+\<close>
+
+lemma start_restore_shards_preserves_restore_records_integrity:
+  assumes "restore_snapshot_integrity state"
+    and "restore_shard_integrity state"
+    and "start_restore_shards state state'"
+  shows "restore_snapshot_integrity state' \<and> restore_shard_integrity state'"
+proof -
+  from assms(3) obtain snapshot repository_data indices where
+    old: "Get_index_metadata snapshot repository_data indices {} \<in> restore_snapshots_in_flight state"
+    and state': "state' = state\<lparr>
+      restore_snapshots_in_flight := restore_snapshots_in_flight state - {Get_index_metadata
+                                                                              snapshot
+                                                                              repository_data
+                                                                              indices
+                                                                              {}},
+      restore_shards_in_flight    := restore_shards_in_flight state
+                                     \<union> {Load_shard_snapshot snapshot index shard
+                                        | index shard.
+                                          (index, shard) \<in> snapshot_shards repository_data snapshot
+                                          \<and> index \<in> indices}
+    \<rparr>"
+    by (auto simp: start_restore_shards_def)
+  from assms(1) old have restorable: "restorable_data (blob_store state) repository_data snapshot"
+    by (auto simp: restore_snapshot_integrity_def)
+  have store: "blob_store state' = blob_store state" using state' by simp
+  show ?thesis
+  proof (intro conjI)
+    show "restore_snapshot_integrity state'"
+      using restore_snapshot_integrity_subset[OF assms(1) store, of "{}"] state' by simp
+    have new_ok: "\<forall>new \<in> {Load_shard_snapshot snapshot index shard
+                          | index shard. (index, shard) \<in> snapshot_shards repository_data snapshot}.
+                    restore_shard_integrity_at state new"
+      using restorable by (auto simp: restorable_data_def)
+    have within: "restore_shards_in_flight state'
+                  \<subseteq> restore_shards_in_flight state
+                    \<union> {Load_shard_snapshot snapshot index shard
+                       | index shard. (index, shard) \<in> snapshot_shards repository_data snapshot}"
+      using state' by auto
+    show "restore_shard_integrity state'"
+      by (rule restore_shard_integrity_subset[OF assms(2) store within new_ok])
+  qed
+qed
+
+lemma read_shard_snapshot_preserves_restore_records_integrity:
+  assumes "restore_snapshot_integrity state"
+    and "restore_shard_integrity state"
+    and "read_shard_snapshot state state'"
+  shows "restore_snapshot_integrity state' \<and> restore_shard_integrity state'"
+proof -
+  from assms(3) obtain snapshot index shard files read_store where
+    old: "Load_shard_snapshot snapshot index shard \<in> restore_shards_in_flight state"
+    and response: "(Blob_content (Shard_snapshot_content files), read_store)
+                   \<in> read_blob (Shard_snapshot_blob index shard snapshot) (blob_store state)"
+    and state': "state' = state\<lparr>
+       restore_shards_in_flight :=
+         insert
+           (Restore_files snapshot index shard {uuid. Stored_file uuid \<in> files})
+           (restore_shards_in_flight state - {Load_shard_snapshot snapshot index shard})
+     \<rparr>"
+    by (auto simp: read_shard_snapshot_def)
+  have read: "blob_store state (Shard_snapshot_blob index shard snapshot)
+              = Some (Shard_snapshot_content files)"
+    using read_blob_response(1)[OF response, of "Shard_snapshot_content files"] by simp
+  from assms(2) old
+  have "shard_snapshot_blob_ok (blob_store state) index shard snapshot"
+    by (auto simp: restore_shard_integrity_def)
+  with read have present: "stored_data_blobs index shard files \<subseteq> present_blobs (blob_store state)"
+    by (auto simp: shard_snapshot_blob_ok_def)
+  have store: "blob_store state' = blob_store state" using state' by simp
+  show ?thesis
+  proof (intro conjI)
+    show "restore_snapshot_integrity state'"
+      using restore_snapshot_integrity_subset[OF assms(1) store, of "{}"] state' by simp
+    show "restore_shard_integrity state'"
+      using restore_shard_integrity_subset[OF assms(2) store, of
+          "{Restore_files snapshot index shard {uuid. Stored_file uuid \<in> files}}"]
+        state' read present
+      by auto
+  qed
+qed
+
+lemma read_data_blob_preserves_restore_records_integrity:
+  assumes "restore_snapshot_integrity state"
+    and "restore_shard_integrity state"
+    and "read_data_blob state state'"
+  shows "restore_snapshot_integrity state' \<and> restore_shard_integrity state'"
+proof -
+  from assms(3) obtain snapshot index shard outstanding uuid where
+    old: "Restore_files snapshot index shard outstanding \<in> restore_shards_in_flight state"
+    and state': "state' = state\<lparr>
+       restore_shards_in_flight :=
+         insert
+           (Restore_files snapshot index shard (outstanding - {uuid}))
+           (restore_shards_in_flight state - {Restore_files snapshot index shard outstanding})
+     \<rparr>"
+    by (auto simp: read_data_blob_def dest: read_blob_store)
+  from assms(2) old
+  have "restore_shard_integrity_at state (Restore_files snapshot index shard outstanding)"
+    by (auto simp: restore_shard_integrity_def)
+  then have next_ok:
+    "restore_shard_integrity_at state (Restore_files snapshot index shard (outstanding - {uuid}))"
+    by auto
+  have store: "blob_store state' = blob_store state" using state' by simp
+  show ?thesis
+  proof (intro conjI)
+    show "restore_snapshot_integrity state'"
+      using restore_snapshot_integrity_subset[OF assms(1) store, of "{}"] state' by simp
+    show "restore_shard_integrity state'"
+      using restore_shard_integrity_subset[OF assms(2) store, of
+          "{Restore_files snapshot index shard (outstanding - {uuid})}"]
+        state' next_ok
+      by auto
+  qed
+qed
+
+lemma system_step_preserves_restore_records_integrity:
+  assumes "integrity_invariant state"
+    and "restore_snapshot_integrity state"
+    and "restore_shard_integrity state"
+    and "system_step state state'"
+    and "\<not> blob_overwritten state'"
+  shows "restore_snapshot_integrity state' \<and> restore_shard_integrity state'"
+proof (cases "restore_step state state'")
+  case True
+  then show ?thesis
+    using assms start_restore_preserves_restore_records_integrity
+      read_snapshot_info_preserves_restore_records_integrity
+      read_global_metadata_preserves_restore_records_integrity
+      read_index_metadata_preserves_restore_records_integrity
+      start_restore_shards_preserves_restore_records_integrity
+      read_shard_snapshot_preserves_restore_records_integrity
+      read_data_blob_preserves_restore_records_integrity
+    unfolding restore_step_def by metis
+next
+  case False
+  from system_step_store_extends[OF assms(4,5)] system_step_restore_records[OF assms(4) False]
+    restore_records_integrity_extends[OF assms(2,3)]
+  show ?thesis by blast
+qed
 
 end
