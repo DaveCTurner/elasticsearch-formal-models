@@ -8,7 +8,7 @@ names and invariants earlier ones chose.
 
 | Step | Brief | What | Status |
 | --- | --- | --- | --- |
-| M0 | [M0.md](M0.md) | Setup: pinned commit, `ROOT`, first Java reading | todo |
+| M0 | [M0.md](M0.md) | Setup: pinned commit, `ROOT`, first Java reading | done (HASH) |
 | M1.1 | [M1-1.md](M1-1.md) | Identifiers, transition system, blob container, `intact` | todo |
 | M1.2 | [M1-2.md](M1-2.md) | Root protocol alone, `repository_never_corrupted` for an empty repository | todo |
 | M1.3 | [M1-3.md](M1-3.md) | Shard snapshot and finalize as in-flight records | todo |

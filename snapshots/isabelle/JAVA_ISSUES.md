@@ -79,3 +79,23 @@ Elasticsearch commit examined: `305a80f1d289cbe341f93bd2719ffbc873b6b5ce` (2026-
 - Why it matters: a snapshot could reference a truncated data blob and fail on restore.
 - Proposed fix: none yet. The model treats a blob as complete only once its writer has been told the write succeeded.
 - Notes: depends on which repository types can produce partial blobs. Possibly confined to the file-system repository.
+
+### JAVA-5: Non-atomic, overwriting writes of blobs named after the snapshot id
+
+- Status: candidate
+- Property affected: `created_snapshot_restorable`, `index_blobs_write_once` (write-once of blobs whose names come from a snapshot id, README section 3).
+- Java location: `ChecksumBlobStoreFormat.write` (lines 356-366) passes `failIfAlreadyExists=false, atomic=false`. It writes root `meta-<snapshot uuid>.dat` and `snap-<snapshot uuid>.dat` in `BlobStoreRepository.finalizeSnapshot` (about 2005-2102) and the shard-level `snap-<snapshot uuid>.dat` in `doSnapshotShard` (about 3799). The comment at 1991-1994 relies on tolerating a second finalizer.
+- Trace: an old master (zombie) and the new master both finalize the same snapshot. Each writes `meta-<snapshot uuid>.dat` with the cluster metadata it saw, to the same name, non-atomically. A generation already committed by one of them references the blob, and a reader sees the other's content, or a torn blob if a write is interrupted.
+- Why it matters: a committed snapshot could have a global metadata or `SnapshotInfo` blob whose content differs from what was committed, or a truncated one, so a restore fails.
+- Proposed fix: none yet. The model treats such a blob as complete only after its writer was told the write succeeded, and the proof must show that overwrites of a referenced blob have equal content, or are impossible.
+- Notes: needs the zombie-master machinery of a later milestone. Related to JAVA-4.
+
+### JAVA-6: Pending generation computed from the repository object's cached metadata
+
+- Status: candidate
+- Property affected: each root generation is claimed by at most one actor (DESIGN.md section 6), `index_blobs_write_once`.
+- Java location: `BlobStoreRepository.writeIndexGen` line 3093, `final long nextPendingGen = metadata.pendingGeneration() + 1;` inside a cluster-state task that otherwise reads `meta` from `currentState`.
+- Trace: none yet. Question: can the `metadata` field (updated by `updateState` when a state is applied) lag the `currentState` the task runs on, so that two writers or a new master compute the same `newGen`?
+- Why it matters: two actors could write the same `index-<generation>`. The create-if-absent on the blob and the check in the final step (3228-3240) would then be the only protection.
+- Proposed fix: none yet. The model computes the new pending generation from the cluster state inside the task.
+- Notes: probably safe because tasks are unbatched and applied in sequence and `clusterStateProcessed` runs after application, but the argument is not local to the method.
