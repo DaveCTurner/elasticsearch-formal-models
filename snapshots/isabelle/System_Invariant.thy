@@ -1,0 +1,25 @@
+theory System_Invariant
+  imports Integrity_Invariants
+begin
+
+section \<open>The system invariant\<close>
+
+text \<open>The conjunction of the invariant families, and its preservation by every step.\<close>
+
+definition system_invariant :: "system_state \<Rightarrow> bool"
+  where "system_invariant state = (generation_invariant state \<and> integrity_invariant state)"
+
+lemma system_invariant_initial: "initial_state state \<Longrightarrow> system_invariant state"
+  by (simp add: system_invariant_def generation_invariant_initial integrity_invariant_initial)
+
+lemma system_invariant_preserved:
+  assumes "system_invariant state"
+    and "system_step state state'"
+  shows "system_invariant state'"
+  using assms system_step_preserves_generation_invariant system_step_preserves_integrity_invariant
+  unfolding system_invariant_def by blast
+
+theorem reachable_system_invariant: "system.reachable state \<Longrightarrow> system_invariant state"
+  by (rule system.invariant_rule[OF system_invariant_initial system_invariant_preserved])
+
+end

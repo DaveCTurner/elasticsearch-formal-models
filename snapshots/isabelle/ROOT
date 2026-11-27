@@ -9,3 +9,6 @@ session Snapshots = HOL +
     "Blob_Store_Repository"
     "System"
     "Generation_Invariants"
+    "Integrity_Invariants"
+    "System_Invariant"
+    "Safety"
