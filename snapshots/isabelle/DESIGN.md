@@ -80,7 +80,7 @@ of a concurrent program with explicit program counters.
 - **Actors.** Masters (as sessions), data nodes and remote readers each have
   local state. The relevant local state is a set of **in-flight operation
   records**, each with a position in the operation's sequence of effects (see
-  2, decision 2). Operations that the Java runs in parallel, such as a
+  section 2, decision 2). Operations that the Java runs in parallel, such as a
   delete's root and index cleanup alongside its shard-level cleanup, hold a
   set of outstanding sub-tasks and each step consumes one of them in any
   order.
@@ -491,7 +491,7 @@ We expect this layer to need ghost state. For example, each in-flight actor
 carries `blobs_still_referenceable`, the set of blobs it may still reference.
 ## 11. New-master takeover and generation recovery (`Snapshots_Service.thy`, `Blob_Store_Repository.thy`)
 
-Zombie masters (5, M5) are the old master still acting. This section is the
+Zombie masters (section 5, M5) are the old master still acting. This section is the
 other half, and is deliberately a later milestone (M9): the *new* master picking
 up what the old one left in cluster state, and the repository coming up when
 cluster state does not know its generation.
