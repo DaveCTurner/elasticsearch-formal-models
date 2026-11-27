@@ -68,3 +68,10 @@ Never pass `-o quick_and_dirty` or `-o skip_proofs`, and never commit a `sorry`.
 - `term` is an Isabelle keyword. Don't use it as a bound variable outside quotes.
 - When adding an item to a conjunctive invariant, append it at the end, since existing proofs may
   refer to conjuncts by position. Prefer named conjuncts (separate definitions) where possible.
+
+## Never rebuild the HOL heaps with a timeout
+
+Do not run `isabelle build -f` (force) together with `-o timeout=60`. It rebuilds HOL, the timeout
+kills that, and the HOL heaps are lost, which then takes several minutes to rebuild. To force a
+recheck of the `Snapshots` session only, change a theory or delete that session's heap
+(`~/.isabelle/Isabelle2025-2/heaps/*/Snapshots`), never force the whole tree.

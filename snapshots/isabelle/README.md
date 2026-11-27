@@ -168,8 +168,10 @@ stated at M1 and keep their shape afterwards (DESIGN.md section 1, rule 3).
 
 `finalized` and `delete_started` are ghost predicates over the execution
 history. `finalized` records that the creating master saw `finalize_snapshot`
-complete. `readable_generations` is the safe generation plus any written
-pending one.
+complete. `readable_generations` is the safe generation, which is all the
+elected master reads. The written but uncommitted pending generation is added
+when readers other than the master are modelled (the remote reader, M6,
+DESIGN.md section 16).
 
 ```
 theorem repository_never_corrupted:
