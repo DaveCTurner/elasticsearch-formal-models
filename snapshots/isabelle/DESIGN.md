@@ -178,7 +178,9 @@ stores with weak guarantees. Initially:
 - An **overwriting write** of an existing blob is atomic, and **reads are
   atomic** (assumption A9): a read returns the content of one version, never a
   mixture, even if the Java resumes it after a partial failure. Torn reads are
-  not modelled. A write that creates a new blob can leave a partial blob under
+  not modelled, and neither is the `BlobVersionMismatchException` case in which a
+  resumed read finds the blob changed and fails: only atomic reads are
+  considered. A write that creates a new blob can leave a partial blob under
   its final name if it fails (JAVA-4).
 - **No external modification and no bit rot.** This is an explicit assumption
   (A1 below). Violating it is the only way the model may reach the corrupted
