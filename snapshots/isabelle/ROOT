@@ -13,5 +13,6 @@ session Snapshots = HOL +
     "System"
     "Generation_Invariants"
     "Integrity_Invariants"
+    "Restore_Invariants"
     "System_Invariant"
     "Safety"
