@@ -2,9 +2,9 @@ theory Blob_Store_Repository
   imports Repository_Data Cluster_State
 begin
 
-section \<open>The root-blob protocol of @{text BlobStoreRepository}\<close>
+section \<open>@{text BlobStoreRepository}\<close>
 
-subsection \<open>The in-flight operation\<close>
+subsection \<open>The root-blob protocol in flight\<close>
 
 text \<open>
   A running @{text writeIndexGen} (@{text "BlobStoreRepository.java:3025-3265"}) is a record with
@@ -84,50 +84,426 @@ primrec index_blob_written :: "write_index_gen \<Rightarrow> bool"
   | "index_blob_written (Write_index_latest repository_data expected new) = True"
   | "index_blob_written (Set_safe_generation repository_data expected new) = True"
 
+subsection \<open>The finalize in flight\<close>
+
+text \<open>
+  A running @{text finalizeSnapshot} (@{text "BlobStoreRepository.java:1942-2133"}), on the master.
+  The positions are the phases of the method. @{text expected} is the root generation the master
+  believes current (@{text repositoryStateId}), and @{text generations} is the context's updated
+  shard generations, taken from the snapshot's shard statuses when finalize starts.
+
+  \<^item> @{text Get_repository_data}: about to obtain the existing @{type repository_data}, and
+    to choose the names of the index metadata blobs;
+  \<^item> @{text Write_metadata_blobs}: the root @{text "meta-"}, the index @{text "meta-"} and the
+    root @{text "snap-"} blobs are written concurrently in any order. The record holds the set of
+    names not yet written, and each step writes one. When it is empty the master computes the new
+    @{type repository_data} and calls @{text writeIndexGen};
+  \<^item> @{text Write_index_gen}: the root-blob protocol of the previous section is running for this
+    snapshot. The protocol's positions are a field, because @{text writeIndexGen} is shared by
+    every operation that changes the root blob, and the state filter at its last step needs to
+    know which snapshot is completing.
+\<close>
+
+datatype finalize_snapshot =
+    Get_repository_data snapshot_id "index_id \<times> shard_id \<Rightarrow> shard_generation option" generation
+  | Write_metadata_blobs snapshot_id "index_id \<times> shard_id \<Rightarrow> shard_generation option" generation
+      repository_data "index_id \<Rightarrow> uuid option" "blob_name set"
+  | Write_index_gen snapshot_id write_index_gen
+
+text \<open>The snapshot being finalized.\<close>
+
+primrec finalizing_snapshot :: "finalize_snapshot \<Rightarrow> snapshot_id"
+  where "finalizing_snapshot (Get_repository_data snapshot generations expected) = snapshot"
+  | "finalizing_snapshot (Write_metadata_blobs
+                              snapshot
+                              generations
+                              expected
+                              existing
+                              metas
+                              outstanding)
+     =
+      snapshot"
+  | "finalizing_snapshot (Write_index_gen snapshot protocol) = snapshot"
+
+text \<open>The root generation the finalize builds on.\<close>
+
+primrec finalize_expected_generation :: "finalize_snapshot \<Rightarrow> generation"
+  where "finalize_expected_generation (Get_repository_data snapshot generations expected) = expected"
+  | "finalize_expected_generation (Write_metadata_blobs
+                                       snapshot
+                                       generations
+                                       expected
+                                       existing
+                                       metas
+                                       outstanding)
+     =
+      expected"
+  | "finalize_expected_generation (Write_index_gen snapshot protocol) = expected_generation protocol"
+
+text \<open>The position of the root-blob protocol, when the finalize has reached it.\<close>
+
+primrec protocol_position :: "finalize_snapshot \<Rightarrow> write_index_gen option"
+  where "protocol_position (Get_repository_data snapshot generations expected) = None"
+  | "protocol_position (Write_metadata_blobs
+                            snapshot
+                            generations
+                            expected
+                            existing
+                            metas
+                            outstanding)
+     =
+      None"
+  | "protocol_position (Write_index_gen snapshot protocol) = Some protocol"
+
+subsection \<open>The shard snapshot in flight\<close>
+
+text \<open>
+  A running @{text snapshotShard} (@{text "BlobStoreRepository.java:3546-3836"}), on a data node.
+  The positions are its phases, and the constructors carry the snapshot, index and shard and the
+  local variables live there.
+
+  \<^item> @{text Read_shard_generation}: about to read the previous shard generation blob, whose
+    generation the master supplied. A first snapshot of the shard has the generation
+    @{const New_shard_generation} and starts at the next position, because nothing is read;
+  \<^item> @{text Write_shard_generation_blob}: the data files of the previous generation are known (the
+    history). The diff against the shard's files is local. It chooses the new data files and the
+    new generation, and the position is left by writing the new shard generation blob, which the
+    Java writes before any data blob;
+  \<^item> @{text Write_data_blobs}: the new generation, the new data files, and the UUIDs of the data
+    blobs not yet written. The uploads run concurrently, and each step writes one. When none is
+    left the shard-level @{text "snap-"} blob is written;
+  \<^item> @{text Report_shard_generation}: the new generation is known and every blob is written. The
+    data node reports it to the master.
+\<close>
+
+datatype snapshot_shard =
+    Read_shard_generation snapshot_id index_id shard_id uuid
+  | Write_shard_generation_blob snapshot_id index_id shard_id "data_file set"
+  | Write_data_blobs snapshot_id index_id shard_id uuid "data_file set" "uuid set"
+  | Report_shard_generation snapshot_id index_id shard_id uuid
+
+text \<open>The snapshot, index and shard of a shard snapshot.\<close>
+
+primrec shard_snapshot_target :: "snapshot_shard \<Rightarrow> snapshot_id \<times> index_id \<times> shard_id"
+  where "shard_snapshot_target (Read_shard_generation snapshot index shard previous) =
+    (snapshot, index, shard)"
+  | "shard_snapshot_target (Write_shard_generation_blob snapshot index shard history) =
+    (snapshot, index, shard)"
+  | "shard_snapshot_target (Write_data_blobs snapshot index shard new files outstanding) =
+    (snapshot, index, shard)"
+  | "shard_snapshot_target (Report_shard_generation snapshot index shard new) =
+    (snapshot, index, shard)"
+
+text \<open>Positions after the shard-level @{text "snap-"} blob has been written.\<close>
+
+primrec shard_snapshot_written :: "snapshot_shard \<Rightarrow> bool"
+  where "shard_snapshot_written (Read_shard_generation snapshot index shard previous) = False"
+  | "shard_snapshot_written (Write_shard_generation_blob snapshot index shard history) = False"
+  | "shard_snapshot_written (Write_data_blobs snapshot index shard new files outstanding) = False"
+  | "shard_snapshot_written (Report_shard_generation snapshot index shard new) = True"
+
+text \<open>
+  The position at which @{text snapshotShard} begins, given the generation the master supplied. A
+  shard with no previous generation reads nothing, so it begins at the write of the new generation
+  blob with an empty history.
+\<close>
+
+primrec initial_shard_position ::
+  "snapshot_id \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow> shard_generation \<Rightarrow> snapshot_shard"
+  where "initial_shard_position snapshot index shard New_shard_generation
+         = Write_shard_generation_blob snapshot index shard {}"
+  | "initial_shard_position snapshot index shard (Shard_generation uuid)
+     = Read_shard_generation snapshot index shard uuid"
+
+text \<open>The UUIDs the data node has chosen and not yet written a blob for, or still names.\<close>
+
+primrec shard_chosen_uuids :: "snapshot_shard \<Rightarrow> uuid set"
+  where "shard_chosen_uuids (Read_shard_generation snapshot index shard previous) = {}"
+  | "shard_chosen_uuids (Write_shard_generation_blob snapshot index shard history) = {}"
+  | "shard_chosen_uuids (Write_data_blobs snapshot index shard new files outstanding) =
+    insert new outstanding"
+  | "shard_chosen_uuids (Report_shard_generation snapshot index shard new) = {new}"
+
+text \<open>
+  The metadata blobs not yet written are among the snapshot's own metadata blobs: the root
+  @{text "meta-"} and @{text "snap-"} blobs and the index @{text "meta-"} blobs, never a root
+  @{text "index-<generation>"} blob.
+\<close>
+
+primrec outstanding_confined :: "finalize_snapshot \<Rightarrow> bool"
+  where "outstanding_confined (Get_repository_data snapshot generations expected) = True"
+  | "outstanding_confined (Write_metadata_blobs
+                               snapshot
+                               generations
+                               expected
+                               existing
+                               metas
+                               outstanding)
+     =
+      (outstanding \<subseteq> snapshot_metadata_blobs snapshot metas)"
+  | "outstanding_confined (Write_index_gen snapshot protocol) = True"
+
+text \<open>The UUIDs of the index metadata blobs the master has chosen and not yet written.\<close>
+
+primrec finalize_chosen_uuids :: "finalize_snapshot \<Rightarrow> uuid set"
+  where "finalize_chosen_uuids (Get_repository_data snapshot generations expected) = {}"
+  | "finalize_chosen_uuids (Write_metadata_blobs
+                                snapshot
+                                generations
+                                expected
+                                existing
+                                metas
+                                outstanding)
+     =
+      {uuid. \<exists>blob_name \<in> outstanding. blob_uuid blob_name = Some uuid}"
+  | "finalize_chosen_uuids (Write_index_gen snapshot protocol) = {}"
+
 subsection \<open>The repository state\<close>
 
 text \<open>
-  The shared objects the protocol touches and the master's operation. @{text in_flight} is the
-  master's single optional operation. @{text finalized} is a ghost flag, set when step 3 commits.
-  @{text index_blob_written_twice} is a ghost flag, set when a create-if-absent write of a root
-  blob found the blob already present.
+  The shared objects and the actors' records. The blob store and the repository metadata are the
+  shared objects. @{text snapshots_in_progress} is the cluster state of the snapshots, shared by
+  the master and the data nodes. @{text shard_in_flight} is the data node's shard snapshot and
+  @{text in_flight} is the master's finalize: each actor has at most one operation, since one
+  snapshot of one shard runs at a time.
+
+  The remaining fields are ghosts. @{text finalized} holds the snapshots whose finalize completed.
+  @{text index_blob_written_twice} is set when a create-if-absent write of a root blob found the
+  blob already present. @{text blob_overwritten} is set when a write that may overwrite found its
+  target present. @{text used_uuids} contains every UUID that was ever chosen, so that a UUID
+  chosen outside it is fresh. The ghost is global because the data node and the master both draw
+  from the same supply of UUIDs.
 \<close>
 
 record repository_state =
   blob_store :: repository_blob_store
   repository_metadata :: repository_metadata
-  in_flight :: "write_index_gen option"
-  finalized :: bool
+  snapshots_in_progress :: "snapshot_id \<Rightarrow> shard_statuses option"
+  shard_in_flight :: "snapshot_shard option"
+  in_flight :: "finalize_snapshot option"
+  finalized :: "snapshot_id set"
   index_blob_written_twice :: bool
+  blob_overwritten :: bool
+  used_uuids :: "uuid set"
 
-subsection \<open>Rules\<close>
+subsection \<open>Rules of @{text snapshotShard}\<close>
 
 text \<open>
   Each rule is one step with the atomicity of one effect on a shared object: a cluster-state task
   is one step, a blob-store call is one step, and local computation merges into the neighbouring
-  effect. The repository's failure outcomes are in the rules: an operation that fails is removed
-  from @{const in_flight}.
+  effect. The blob writes of the data node and of the master that may replace an existing blob
+  (the Java passes @{text failIfAlreadyExists} false for them) set @{const blob_overwritten} if
+  they find the blob present. The failure of any blob effect is not modelled.
 \<close>
 
 text \<open>
-  Start of @{text writeIndexGen}, including its local check @{text "genId == expectedGen"}
-  (@{text "BlobStoreRepository.java:3036-3048"}). The master chooses a @{type repository_data}
-  and takes the safe generation in cluster state as the one it builds on, so the check holds by
-  construction. The Java reads the existing data through @{text getRepositoryData}, which fails
-  on a corrupted repository, so starting requires a generation that is not a sentinel below
-  @{const empty_repo_gen}. The caller's obligation that every blob the @{type repository_data}
-  references is present is a precondition of starting: @{text finalizeSnapshot} writes those blobs
-  before it calls @{text writeIndexGen}.
+  @{text buildBlobStoreIndexShardSnapshots} (@{text "BlobStoreRepository.java:4250-4358"}): a
+  @{const read_blob} of the previous shard generation blob. It yields the data files of the
+  previous snapshots, the history. The Java's recovery path for a missing blob is not modelled:
+  a read that does not find the blob has no step.
 \<close>
 
-definition start_write_index_gen ::
-  "repository_data \<Rightarrow> repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
-  where "start_write_index_gen repository_data state state' =
-    (in_flight state = None
-     \<and> empty_repo_gen \<le> generation (repository_metadata state)
-     \<and> reachable_blobs repository_data \<subseteq> present_blobs (blob_store state)
-     \<and> state' = state\<lparr>in_flight := Some (Set_pending_generation repository_data
-                                              (generation (repository_metadata state)))\<rparr>)"
+definition read_shard_generation :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
+  where "read_shard_generation state state' =
+    (\<exists>snapshot index shard previous history blob_store'.
+       shard_in_flight state = Some (Read_shard_generation snapshot index shard previous)
+       \<and> (Blob_content (Shard_generation_content history), blob_store') \<in>
+           read_blob (Shard_generation_blob index shard previous) (blob_store state)
+       \<and> state' = state\<lparr>
+         blob_store      := blob_store',
+         shard_in_flight := Some (Write_shard_generation_blob snapshot index shard history)
+       \<rparr>)"
+
+text \<open>
+  The new @{text "index-<new generation>"} blob (@{text "BlobStoreRepository.java:3687-3716"}),
+  written before any data blob. The diff of the shard's files against the history is local and
+  merges into this step: it chooses the new data files, stored or virtual, and the data node
+  chooses the new generation. Their UUIDs are fresh. The blob lists the history and the new files,
+  as the generation blob lists the files of every snapshot of the shard.
+\<close>
+
+definition write_shard_generation_blob :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
+  where "write_shard_generation_blob state state' =
+    (\<exists>snapshot index shard history new_generation files response blob_store'.
+       shard_in_flight state = Some (Write_shard_generation_blob snapshot index shard history)
+       \<and> new_generation \<notin> used_uuids state
+       \<and> data_file_uuid ` files \<inter> used_uuids state = {}
+       \<and> new_generation \<notin> data_file_uuid ` files
+       \<and> (response, blob_store') \<in>
+           write_blob
+               False
+               (Shard_generation_blob index shard new_generation)
+               (Shard_generation_content (history \<union> files))
+               (blob_store state)
+       \<and> state' = state\<lparr>
+         blob_store       := blob_store',
+         shard_in_flight  := Some (Write_data_blobs
+                                       snapshot
+                                       index
+                                       shard
+                                       new_generation
+                                       files
+                                       {uuid. Stored_file uuid \<in> files}),
+         blob_overwritten := (blob_overwritten state
+                              \<or> blob_store state (Shard_generation_blob index shard new_generation)
+                                \<noteq> None),
+         used_uuids       := used_uuids state \<union> insert new_generation (data_file_uuid ` files)
+       \<rparr>)"
+
+text \<open>
+  @{text snapshotFile} (@{text "BlobStoreRepository.java:4399-4468"}): the upload of one data blob
+  @{text "__<uuid>"}, with @{text "writeBlob(..., false)"} (@{text "line 4445"}). The uploads run
+  concurrently in any order, so each step writes one blob of the outstanding set.
+\<close>
+
+definition write_data_blob :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
+  where "write_data_blob state state' =
+    (\<exists>snapshot index shard new_generation files outstanding uuid response blob_store'.
+       shard_in_flight state = Some (Write_data_blobs
+                                         snapshot
+                                         index
+                                         shard
+                                         new_generation
+                                         files
+                                         outstanding)
+       \<and> uuid \<in> outstanding
+       \<and> (response, blob_store') \<in>
+           write_blob False (Data_blob index shard uuid) Data_content (blob_store state)
+       \<and> state' = state\<lparr>
+         blob_store       := blob_store',
+         shard_in_flight  := Some (Write_data_blobs
+                                       snapshot
+                                       index
+                                       shard
+                                       new_generation
+                                       files
+                                       (outstanding - {uuid})),
+         blob_overwritten := (blob_overwritten state
+                              \<or> blob_store state (Data_blob index shard uuid) \<noteq> None)
+       \<rparr>)"
+
+text \<open>
+  The shard-level @{text "snap-<snapshot uuid>.dat"} blob (@{text "BlobStoreRepository.java:3799"}),
+  written on the thread that finished the last upload, so once every data blob is written. It
+  lists the new data files of this snapshot. The model has no deduplication, so every data file
+  of the snapshot is new.
+\<close>
+
+definition write_shard_snapshot_blob :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
+  where "write_shard_snapshot_blob state state' =
+    (\<exists>snapshot index shard new_generation files response blob_store'.
+       shard_in_flight state = Some (Write_data_blobs snapshot index shard new_generation files {})
+       \<and> (response, blob_store') \<in>
+           write_blob
+               False
+               (Shard_snapshot_blob index shard snapshot)
+               (Shard_snapshot_content files)
+               (blob_store state)
+       \<and> state' = state\<lparr>
+         blob_store       := blob_store',
+         shard_in_flight  := Some (Report_shard_generation snapshot index shard new_generation),
+         blob_overwritten := (blob_overwritten state
+                              \<or> blob_store state (Shard_snapshot_blob index shard snapshot)
+                                \<noteq> None)
+       \<rparr>)"
+
+subsection \<open>Rules of @{text finalizeSnapshot}\<close>
+
+text \<open>
+  Step 1 of @{text finalizeSnapshot} (@{text "BlobStoreRepository.java:1974"}):
+  @{text getRepositoryData}, which returns the existing @{type repository_data}, normally the
+  cached copy. The model reads the blob @{text "index-<expected>"}, or takes the empty data for
+  the empty generation, which has no blob. The Java reads the cache, so the model is a
+  deliberate over-approximation: it lets the data be as fresh as the read.
+
+  The index metadata blobs of the snapshot (@{text "lines 2067-2077"}) get fresh UUIDs, chosen
+  here because the choice is local. One blob per index of the snapshot. The Java skips the write
+  of an index metadata blob that the existing data already maps (deduplication); the model always
+  writes a new one, but @{type repository_data} can already map two snapshots to one blob.
+\<close>
+
+definition get_repository_data :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
+  where "get_repository_data state state' =
+    (\<exists>snapshot generations expected existing metas blob_store'.
+       in_flight state = Some (Get_repository_data snapshot generations expected)
+       \<and> (if expected = empty_repo_gen
+          then existing = empty_repository_data \<and> blob_store' = blob_store state
+          else (Blob_content (Repository_data_blob existing), blob_store') \<in>
+                 read_blob (Index_generation_blob expected) (blob_store state))
+       \<and> (\<forall>index. (metas index \<noteq> None) = (\<exists>shard. generations (index, shard) \<noteq> None))
+       \<and> (\<forall>index uuid. metas index = Some uuid \<longrightarrow> uuid \<notin> used_uuids state)
+       \<and> state' = state\<lparr>
+         blob_store := blob_store',
+         in_flight  := Some (Write_metadata_blobs
+                                 snapshot
+                                 generations
+                                 expected
+                                 existing
+                                 metas
+                                 (snapshot_metadata_blobs snapshot metas)),
+         used_uuids := used_uuids state \<union> {uuid. \<exists>index. metas index = Some uuid}
+       \<rparr>)"
+
+text \<open>
+  The concurrent writes of step 3 (@{text "BlobStoreRepository.java:1996-2102"}): the root
+  @{text "meta-<snapshot uuid>.dat"}, the index @{text "meta-<uuid>.dat"} and the root
+  @{text "snap-<snapshot uuid>.dat"}. They are format writes, with @{text failIfAlreadyExists}
+  false, and in any order, so each step writes one blob of the outstanding set.
+\<close>
+
+definition write_metadata_blob :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
+  where "write_metadata_blob state state' =
+    (\<exists>snapshot generations expected existing metas outstanding blob_name response blob_store'.
+       in_flight state = Some (Write_metadata_blobs
+                                   snapshot
+                                   generations
+                                   expected
+                                   existing
+                                   metas
+                                   outstanding)
+       \<and> blob_name \<in> outstanding
+       \<and> (response, blob_store') \<in>
+           write_blob False blob_name (metadata_blob_content blob_name) (blob_store state)
+       \<and> state' = state\<lparr>
+         blob_store       := blob_store',
+         in_flight        := Some (Write_metadata_blobs
+                                       snapshot
+                                       generations
+                                       expected
+                                       existing
+                                       metas
+                                       (outstanding - {blob_name})),
+         blob_overwritten := (blob_overwritten state \<or> blob_store state blob_name \<noteq> None)
+       \<rparr>)"
+
+subsection \<open>Rules of @{text writeIndexGen}\<close>
+
+text \<open>
+  Each rule of the root-blob protocol is one step with the atomicity of one effect on a shared
+  object. The repository's failure outcomes are in the rules: an operation that fails is removed
+  from @{const in_flight}, and its snapshot stays in progress.
+\<close>
+
+text \<open>
+  End of step 3 of @{text finalizeSnapshot} and start of @{text writeIndexGen}, including its
+  local check @{text "genId == expectedGen"} (@{text "BlobStoreRepository.java:2109-2133"},
+  @{text "3036-3048"}). The new @{type repository_data} is computed locally from the existing data
+  with the snapshot added. The existing data was read at the expected generation, so the check
+  holds by construction. Every blob the new data references is present because the finalize wrote
+  its own blobs first and the shards wrote theirs before reporting. The model does not check it
+  when it starts: the invariant of the finalize record establishes it.
+\<close>
+
+definition start_write_index_gen :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
+  where "start_write_index_gen state state' =
+    (\<exists>snapshot generations expected existing metas.
+       in_flight state = Some (Write_metadata_blobs snapshot generations expected existing metas {})
+       \<and> state' = state\<lparr>
+         in_flight := Some (Write_index_gen snapshot
+                              (Set_pending_generation
+                                 (add_snapshot snapshot generations metas existing)
+                                 expected))
+       \<rparr>)"
 
 text \<open>
   Step 1 of @{text writeIndexGen} (@{text "BlobStoreRepository.java:3051-3135"}), a master-service
@@ -137,12 +513,14 @@ text \<open>
 
 definition set_pending_generation :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "set_pending_generation state state' =
-    (\<exists>repository_data expected new metadata'.
-       in_flight state = Some (Set_pending_generation repository_data expected)
+    (\<exists>snapshot repository_data expected new metadata'.
+       in_flight state = Some (Write_index_gen snapshot
+                                 (Set_pending_generation repository_data expected))
        \<and> (new, metadata') = set_pending_generation_task (repository_metadata state)
        \<and> state' = state\<lparr>
          repository_metadata := metadata',
-         in_flight           := Some (Ensure_safe_generation_exists repository_data expected new)
+         in_flight           := Some (Write_index_gen snapshot
+                                        (Ensure_safe_generation_exists repository_data expected new))
        \<rparr>)"
 
 text \<open>
@@ -154,17 +532,22 @@ text \<open>
 
 definition ensure_safe_generation_exists :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "ensure_safe_generation_exists state state' =
-    (\<exists>repository_data expected new.
-       in_flight state = Some (Ensure_safe_generation_exists repository_data expected new)
+    (\<exists>snapshot repository_data expected new.
+       in_flight state = Some (Write_index_gen snapshot
+                                 (Ensure_safe_generation_exists repository_data expected new))
        \<and> (if expected = empty_repo_gen
-          then state' = state\<lparr>in_flight := Some (Write_index_blob repository_data expected new)\<rparr>
+          then state' = state\<lparr>
+                 in_flight := Some (Write_index_gen snapshot
+                                      (Write_index_blob repository_data expected new))
+               \<rparr>
           else \<exists>exists blob_store'.
                  (exists, blob_store') \<in> blob_exists (Index_generation_blob expected) (blob_store state)
                  \<and> state' = state\<lparr>
                    blob_store := blob_store',
-                   in_flight  := Some (if exists
-                                       then Write_index_blob repository_data expected new
-                                       else Mark_repo_corrupted expected)
+                   in_flight  := Some (Write_index_gen snapshot
+                                         (if exists
+                                          then Write_index_blob repository_data expected new
+                                          else Mark_repo_corrupted expected))
                  \<rparr>))"
 
 text \<open>
@@ -175,8 +558,8 @@ text \<open>
 
 definition mark_repo_corrupted :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "mark_repo_corrupted state state' =
-    (\<exists>expected succeeded metadata'.
-       in_flight state = Some (Mark_repo_corrupted expected)
+    (\<exists>snapshot expected succeeded metadata'.
+       in_flight state = Some (Write_index_gen snapshot (Mark_repo_corrupted expected))
        \<and> (succeeded, metadata') = mark_repo_corrupted_task expected (repository_metadata state)
        \<and> state' = state\<lparr>repository_metadata := metadata', in_flight := None\<rparr>)"
 
@@ -188,8 +571,9 @@ text \<open>
 
 definition write_index_blob :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "write_index_blob state state' =
-    (\<exists>repository_data expected new response blob_store'.
-       in_flight state = Some (Write_index_blob repository_data expected new)
+    (\<exists>snapshot repository_data expected new response blob_store'.
+       in_flight state = Some (Write_index_gen snapshot
+                                 (Write_index_blob repository_data expected new))
        \<and> (response, blob_store') \<in> write_blob
                                        True
                                        (Index_generation_blob new)
@@ -199,7 +583,8 @@ definition write_index_blob :: "repository_state \<Rightarrow> repository_state 
          blob_store               := blob_store',
          in_flight                := (case response of
                                         Write_succeeded \<Rightarrow>
-                                          Some (Write_index_latest repository_data expected new)
+                                          Some (Write_index_gen snapshot
+                                                  (Write_index_latest repository_data expected new))
                                       | Already_exists \<Rightarrow> None),
          index_blob_written_twice := (index_blob_written_twice state
                                       \<or> response = Already_exists)
@@ -214,8 +599,9 @@ text \<open>
 
 definition write_index_latest :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "write_index_latest state state' =
-    (\<exists>repository_data expected new response blob_store'.
-       in_flight state = Some (Write_index_latest repository_data expected new)
+    (\<exists>snapshot repository_data expected new response blob_store'.
+       in_flight state = Some (Write_index_gen snapshot
+                                 (Write_index_latest repository_data expected new))
        \<and> (response, blob_store') \<in> write_blob
                                        False
                                        Index_latest_blob
@@ -223,7 +609,10 @@ definition write_index_latest :: "repository_state \<Rightarrow> repository_stat
                                        (blob_store state)
        \<and> state' = state\<lparr>
          blob_store := blob_store',
-         in_flight  := Some (Set_safe_generation repository_data expected new)
+         in_flight  := Some (Write_index_gen snapshot (Set_safe_generation
+                                                           repository_data
+                                                           expected
+                                                           new))
        \<rparr>)"
 
 text \<open>
@@ -233,22 +622,29 @@ text \<open>
   finds that a newer writer has moved the cluster state, so one of the two equalities fails, the
   task changes nothing, and the operation fails even though its blob was written.
 
-  The same Java task applies the caller's state filter and re-bases the
+  The same Java task applies the caller's state filter, and re-bases the
   @{text repositoryStateId} of other operations on the repository
-  (@{text "updateRepositoryGenerationsIfNecessary"}, @{text "lines 3246-3251"}). Both belong in
-  this step, in the successful case, and are not modelled yet. @{text finalized} is set in this
-  step because the reply to the caller follows the task's @{text clusterStateProcessed}.
+  (@{text "updateRepositoryGenerationsIfNecessary"}, @{text "lines 3246-3251"}). In the successful
+  case the state filter of a finalize completes the snapshot in @{const snapshots_in_progress},
+  and the snapshot is finalized because the reply to the caller follows the task's
+  @{text clusterStateProcessed}. Re-basing the other operations is not modelled: there is at most
+  one operation. Its place is here, in the successful case.
 \<close>
 
 definition set_safe_generation :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "set_safe_generation state state' =
-    (\<exists>repository_data expected new succeeded metadata'.
-       in_flight state = Some (Set_safe_generation repository_data expected new)
+    (\<exists>snapshot repository_data expected new succeeded metadata'.
+       in_flight state = Some (Write_index_gen snapshot
+                                 (Set_safe_generation repository_data expected new))
        \<and> (succeeded, metadata') = set_safe_generation_task expected new (repository_metadata state)
        \<and> state' = state\<lparr>
-         repository_metadata := metadata',
-         in_flight           := None,
-         finalized           := (finalized state \<or> succeeded)
+         repository_metadata   := metadata',
+         in_flight             := None,
+         snapshots_in_progress := (if succeeded
+                                   then complete_snapshot_task snapshot (snapshots_in_progress state)
+                                   else snapshots_in_progress state),
+         finalized             := (if succeeded then insert snapshot (finalized state)
+                                   else finalized state)
        \<rparr>)"
 
 end

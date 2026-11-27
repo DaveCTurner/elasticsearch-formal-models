@@ -7,6 +7,8 @@ session Snapshots = HOL +
     "Repository_Data"
     "Cluster_State"
     "Blob_Store_Repository"
+    "Snapshot_Shards_Service"
+    "Snapshots_Service"
     "System"
     "Generation_Invariants"
     "Integrity_Invariants"

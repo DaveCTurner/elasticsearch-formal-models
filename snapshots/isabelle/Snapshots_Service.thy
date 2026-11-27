@@ -1,0 +1,58 @@
+theory Snapshots_Service
+  imports Blob_Store_Repository
+begin
+
+section \<open>@{text SnapshotsService}: the master\<close>
+
+text \<open>
+  The master's part of a snapshot: it starts the snapshot in the cluster state, and when every
+  shard has reported it finalizes the snapshot on the repository.
+\<close>
+
+text \<open>
+  @{text SnapshotsService.createSnapshot} (@{text "SnapshotsService.java:324"}), a master-service
+  task. The snapshot has a fresh id, which the model takes as a snapshot that is neither in
+  progress nor finalized. The shard of the snapshot is assigned the shard generation that the
+  repository data of the safe generation records, or @{const New_shard_generation} if it has
+  none. The Java reads the repository data before it submits the task and the task checks that
+  the generation it read is still the current one, so the model reads the safe generation's data
+  in the same step. Only one snapshot is in progress at a time, and it has one shard.
+\<close>
+
+definition start_snapshot :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
+  where "start_snapshot state state' =
+    (\<exists>snapshot index shard repository_data in_progress'.
+       (\<forall>other. snapshots_in_progress state other = None)
+       \<and> snapshot \<notin> finalized state
+       \<and> repository_data_at (blob_store state) (generation (repository_metadata state))
+         = Some repository_data
+       \<and> (True, in_progress') =
+           create_snapshot_task
+               snapshot
+               (Map.empty((index, shard) \<mapsto>
+                  Shard_init (case shard_generations repository_data index shard of
+                                Some previous \<Rightarrow> previous
+                              | None \<Rightarrow> New_shard_generation)))
+               (snapshots_in_progress state)
+       \<and> state' = state\<lparr>snapshots_in_progress := in_progress'\<rparr>)"
+
+text \<open>
+  @{text SnapshotsService.endSnapshot} (@{text "SnapshotsService.java:2320"}): once every shard
+  of the snapshot has completed, the master calls @{text finalizeSnapshot} on the repository with
+  the shard generations the shards reported and the root generation it believes current.
+\<close>
+
+definition start_finalize_snapshot :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
+  where "start_finalize_snapshot state state' =
+    (\<exists>snapshot statuses.
+       in_flight state = None
+       \<and> snapshots_in_progress state snapshot = Some statuses
+       \<and> all_shards_succeeded statuses
+       \<and> state' = state\<lparr>
+         in_flight := Some (Get_repository_data
+                                snapshot
+                                (success_generations statuses)
+                                (generation (repository_metadata state)))
+       \<rparr>)"
+
+end

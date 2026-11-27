@@ -38,6 +38,18 @@ theorem index_blobs_write_once:
   using reachable_system_invariant[OF assms]
   by (simp add: system_invariant_def generation_invariant_def no_index_blob_overwrite_def)
 
+text \<open>
+  No blob is ever replaced: every write of a data node or of the master that may overwrite finds
+  its target absent, so a blob that a readable generation references keeps the content it was written
+  with. The one blob overwritten in place, @{text "index.latest"}, is never referenced.
+\<close>
+
+theorem blobs_never_overwritten:
+  assumes "system.reachable state"
+  shows "\<not> blob_overwritten state"
+  using reachable_system_invariant[OF assms]
+  by (simp add: system_invariant_def integrity_invariant_def no_blob_overwrite_def)
+
 text \<open>The pending generation never falls below the safe one.\<close>
 
 theorem pending_generation_at_least_generation:
