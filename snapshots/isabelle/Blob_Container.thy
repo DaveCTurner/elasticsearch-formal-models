@@ -40,7 +40,8 @@ text \<open>
   @{text write_blob} (@{text BlobContainer.writeBlob}, @{text writeMetadataBlob}). With
   @{text fail_if_already_exists} the write leaves an existing blob untouched and reports
   @{const Already_exists}. Without it, the write replaces any existing blob. The atomic variant
-  @{text write_blob_atomic} is not distinguished yet, since it differs only under partial writes.
+  @{text write_blob_atomic} is not modelled separately, since it differs only under partial writes,
+  which the model does not have.
 \<close>
 
 definition write_blob_effect ::

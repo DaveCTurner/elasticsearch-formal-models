@@ -4,6 +4,23 @@ begin
 
 section \<open>@{text BlobStoreRepository}\<close>
 
+text \<open>
+  The repository's operations as in-flight records and rules: the root-blob protocol
+  (@{text writeIndexGen}), @{text finalizeSnapshot}, @{text snapshotShard} and the reads of a
+  restore. Each Java method is a record whose constructors are the positions in the method, and
+  each effect of the method is one rule that moves a record to its next position (DESIGN.md
+  section 3). The state they act on, @{text repository_state}, is defined here with the rules.
+
+  Naming of variables. The record fields @{text blob_store}, @{text repository_metadata},
+  @{text generation}, @{text pending_generation}, @{text snapshots},
+  @{text shard_generations}, @{text snapshots_in_progress} and @{text in_flight} are selector
+  functions, so a bound variable of the same name would hide the selector. Theories therefore
+  call a blob store value @{text repository_store}, a generation read from the cluster state
+  @{text root_generation}, and a value of type @{type repository_data} @{text repository_data}
+  (its fields are read with @{text "snapshots repository_data"}). Every other variable is named for
+  its type or role.
+\<close>
+
 subsection \<open>The root-blob protocol in flight\<close>
 
 text \<open>
@@ -310,9 +327,9 @@ text \<open>
   restore only reads.
 
   The remaining fields are ghosts. @{text finalized} holds the snapshots whose finalize completed.
-  @{text delete_started} holds the snapshots for which a delete has started, which no rule sets yet.
-  The start of a delete will add the snapshots it deletes, so that the theorems about snapshots
-  that have been created and not deleted have their final form.
+  @{text delete_started} holds the snapshots for which a delete has started. Deletes are not
+  modelled, so no rule adds to it and the premise "not deleted" of the restorability theorem
+  is vacuous.
   @{text index_blob_written_twice} is set when a create-if-absent write of a root blob found the
   blob already present. @{text blob_overwritten} is set when a write that may overwrite found its
   target present. @{text used_uuids} contains every UUID that was ever chosen, so that a UUID
@@ -700,9 +717,9 @@ subsection \<open>Rules of the restore reads\<close>
 text \<open>
   Every read is one atomic step (assumption A9) and changes nothing in the store, the cluster state
   or any other operation's record. A read of a blob that is absent has no step, because the model
-  has no faults and no deletes yet. Once they exist, such a read fails the restore
-  (@{text NoSuchFileException} becomes @{text SnapshotMissingException}), and the restore record
-  is dropped. A record moves to its next position by replacing itself in the set of records.
+  has no blob store faults and no deletes. In the Java such a read fails the restore
+  (@{text NoSuchFileException} becomes @{text SnapshotMissingException}); the model does not
+  represent that failure. A record moves to its next position by replacing itself in the set of records.
 \<close>
 
 text \<open>

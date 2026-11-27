@@ -63,7 +63,7 @@ text \<open>
   starts: it is in the data of the safe generation, which is intact, so every blob a restore of it
   reads is present. The statement is about the blobs. It does not say that a restore succeeds:
   version compatibility, metadata transformation and the allocation of the restored shards are
-  outside it. @{const delete_started} is empty until the rules of delete exist.
+  outside it. @{const delete_started} is always empty, because deletes are not modelled.
 \<close>
 
 theorem created_snapshot_restorable:

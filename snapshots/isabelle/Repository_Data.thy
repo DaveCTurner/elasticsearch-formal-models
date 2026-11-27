@@ -4,6 +4,15 @@ begin
 
 section \<open>Repository data and the blob layout\<close>
 
+text \<open>
+  The contents of a repository as a blob store: the names of the blobs, the parsed value of a root
+  blob (@{text RepositoryData}), and the reference graph from that value to the blobs it needs.
+  On top of the graph the theory defines @{text intact} (every blob reachable from a root blob
+  is present) and @{text restorable} (every blob a restore of a snapshot reads is present),
+  which the safety theorems are about, and the lemmas that say they survive a store that only
+  grows.
+\<close>
+
 subsection \<open>Blob names\<close>
 
 text \<open>

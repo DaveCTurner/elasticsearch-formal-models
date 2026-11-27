@@ -4,6 +4,15 @@ begin
 
 section \<open>Cluster state\<close>
 
+text \<open>
+  The parts of the Elasticsearch cluster state that the snapshot code reads and writes for one
+  repository: @{text RepositoryMetadata} (the safe and the pending generation) and
+  @{text SnapshotsInProgress} (the state of each shard of each snapshot in progress). Each
+  update is a task of the master service, which runs atomically on the current state, so a task
+  is a function from the old value to the new one. The restore, delete and cleanup entries of the
+  cluster state are not modelled.
+\<close>
+
 subsection \<open>@{text RepositoryMetadata}\<close>
 
 text \<open>
