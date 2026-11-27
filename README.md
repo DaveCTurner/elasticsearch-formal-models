@@ -42,6 +42,15 @@ The alternative cluster consensus Isabelle model consists of the following theor
 - [The proof that each slot is consistent, based on Lamport's Synod algorithm](cluster/isabelle/OneSlot.thy)
 - [The proof that the implementation ensures consistency](cluster/isabelle/Zen.thy)
 
+### Snapshots
+
+A planned Isabelle/HOL model of the snapshot state machine, with proofs of safety
+properties such as repository integrity and snapshot restorability. No theories exist
+yet; the directory currently holds the plan.
+
+- [Plan](snapshots/isabelle/README.md)
+- [Suspected Java issues found while modelling](snapshots/isabelle/JAVA_ISSUES.md)
+
 ## How to edit/run TLA+:
 
 - Install the [TLA Toolbox](http://research.microsoft.com/en-us/um/people/lamport/tla/toolbox.html)
