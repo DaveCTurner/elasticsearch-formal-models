@@ -224,13 +224,27 @@ The master's blob-store work races with other masters, so model:
   through cluster-state updates. The failure rules are in 8.
 ## 6. Root-blob protocol (`Blob_Store_Repository.thy`)
 
-The `writeIndexGen` protocol, abstracted over what `repository_data` contains:
+The `writeIndexGen` protocol, abstracted over what `repository_data` contains.
+It is read from the Java at the pinned commit (steps/M0-java-notes.md section 3):
 
-1. Update the cluster state: `pending_generation := pending_generation + 1`.
-   Call the result `new_generation`.
-2. `write_blob` `index-<new_generation>`.
-3. Best-effort `write_blob` of `index.latest`.
-4. Update the cluster state: `generation := new_generation`.
+0. Local check: the `repository_data` being built on has generation equal to
+   `expected_generation`, else fail with no effect.
+1. Cluster-state task: `pending_generation := pending_generation + 1`. Call the
+   result `new_generation`. The task also fails if the repository is read-only,
+   and in the special cases of an unknown or empty generation it also resets
+   `generation` (section 11).
+2. On a snapshot thread, in order: `ensure_safe_generation_exists`, a
+   `blob_exists` check of `index-<expected_generation>` that, if the blob is
+   missing, marks the repository corrupted (the fault detector of README section
+   3) and fails. Then `write_blob` of `index-<new_generation>`, create-if-absent.
+   Then a best-effort `write_blob` of `index.latest`, which overwrites in place
+   and whose failure is ignored.
+3. Cluster-state task, atomically: require `generation == expected_generation`
+   and `pending_generation == new_generation` (else fail, which is how a late
+   zombie master is rejected), then `generation := new_generation`, apply the
+   caller's state filter (for a finalize, this completes the snapshot in
+   `snapshots_in_progress`), and re-base the expected generation of other
+   in-flight operations. The `finalized` ghost predicate is set in this step.
 
 **Key invariants to prove:**
 
@@ -240,31 +254,48 @@ The `writeIndexGen` protocol, abstracted over what `repository_data` contains:
   the pending generation.
 - `index-<new_generation>` is only written after every blob it references is
   present (write-before-reference ordering). This is the root of integrity.
-- Reader correctness: the highest `index-<generation>` that
-  `list_blobs_by_prefix` finds, or the one named in `index.latest` for a
-  read-only repository, is an `intact` generation. The proof must handle a
-  written but not yet committed `index-<generation>`.
+- Reader correctness, for two kinds of reader. (a) The elected master in normal
+  (consistent) mode reads exactly the safe `generation` from cluster state. It
+  never lists blobs and never reads `index.latest`, and that generation is
+  `intact`. (b) Readers outside the cluster, and the master in best-effort mode,
+  take the highest listed `index-<generation>`, or the one named in
+  `index.latest` for a read-only repository. Their generation is `intact`
+  too, which must handle a written but not yet committed `index-<generation>`.
+  (b) is proved with the remote reader (section 16).
 
-This protocol is small and is proved first (README.md section 6, M1 step 2). It
+This protocol is small and is proved first (README.md section 6, M1 step 2,
+for reader (a)). It
 validates the whole approach and, from M5, exercises the zombie-master
 machinery on the simplest protocol.
 ## 7. Shard snapshot (`Blob_Store_Repository.thy`, `Snapshot_Shards_Service.thy`)
 
-The data-node steps of `BlobStoreRepository.snapshotShard`, from the package
-documentation:
+The data-node steps of `BlobStoreRepository.snapshotShard`, in the order the
+code performs them (steps/M0-java-notes.md section 1). This differs from the
+order in the package documentation:
 
-1. Read the current shard generation blob.
-2. Diff the commit's files against it.
-3. Write new `__<uuid>` data blobs.
-4. Write the shard-level `snap-<snapshot uuid>.dat`.
-5. Write a new shard `index-<shard generation>` blob. This is the new
-   `shard_generation`.
-6. Report the new shard generation to the master
-   (`shard_snapshot_result`).
+1. Read the previous shard generation blob `index-<generation>`, where
+   `generation` was supplied by the master. A first snapshot of a shard has the
+   `_new` generation and reads nothing. (A null generation means a listing
+   instead. The recovery path for a missing blob is not modelled.)
+2. Diff the commit's files against it (local). New files get a fresh `__<uuid>`
+   name. Virtual `v__<uuid>` files carry their content in the metadata and are
+   never stored.
+3. Write the new shard `index-<new shard generation>` blob, listing the history
+   plus this snapshot. The data node picks the new generation, a random UUID.
+   **This is written before any data blob.** It is simply unreferenced if
+   anything later fails.
+4. Write the new `__<uuid>` data blobs, concurrently and in any order.
+5. Write the shard-level `snap-<snapshot uuid>.dat`.
+6. Report the new shard generation to the master (`shard_snapshot_result`).
+
+If steps 4 or 5 fail, the data node deletes the data blobs it uploaded in this
+shard snapshot, ignoring failure of that delete. The new `index-` blob of step 3
+is left behind as an orphan.
 
 Properties: only fresh names are written, and nothing already referenced is
-modified. A shard generation blob only lists data blobs that exist.
-Deduplication (reusing a data blob named by the previous generation) is
+modified. A *referenced* shard generation blob lists only data blobs that exist.
+It is not true of every shard generation blob in the store, because step 3 puts
+the blob in place before the data blobs it lists. Deduplication (reusing a data blob named by the previous generation) is
 modelled explicitly. It is the main hazard in section 10.
 ## 8. Shard failure, node failure, disconnects and reassignment (`Snapshot_Shards_Service.thy`, `Snapshots_Service.thy`)
 
@@ -354,10 +385,22 @@ uploads corrupt bytes and reports success is explicitly outside the
 guarantee, and the README must say so next to the theorem.
 ## 9. Snapshot finalization (`Blob_Store_Repository.thy`)
 
-Master-side `finalizeSnapshot`: write root `meta-<snapshot uuid>.dat`, the
-per-index `meta-` blobs, root `snap-<snapshot uuid>.dat`, then run the 6
-protocol with the new `repository_data` containing the snapshot and the
-updated `shard_generations`.
+Master-side `finalizeSnapshot` (steps/M0-java-notes.md section 2). It first
+obtains the existing `repository_data`. Then, concurrently and in any order, it
+writes root `meta-<snapshot uuid>.dat`, the per-index `meta-` blobs, and root
+`snap-<snapshot uuid>.dat`. An index metadata blob is deduplicated: if the
+existing `repository_data` already maps its identifier to a blob, nothing is
+written and the new snapshot references the earlier snapshot's blob. Only after
+all of these does it run the root-blob protocol of section 6 with the new
+`repository_data` containing the snapshot and the updated `shard_generations`.
+`addSnapshot` leaves the data unchanged if the snapshot id is already present.
+
+After success the Java reports the finalization done and then deletes the
+previous root generation and obsolete shard generations. That cleanup is not
+part of the model until delete is (README section 6, M3).
+
+Failure of any of these writes fails the finalize with no cleanup. Failure of
+the root protocol does not imply the root blob was not written.
 
 The first headline theorem lands here: with a single sequential operation and
 masters that can fail over, the repository is intact at every step, and a
@@ -464,7 +507,16 @@ deleted. The mount case is the same protection with a longer lifetime, and is
 modelled only as "this snapshot is in use". The searchable-snapshot read path
 itself is not modelled. Remote restore reads (from another cluster's repository)
 will need `index.latest`. The remote read-only case is modelled as its own actor
-and proved in 16.
+and proved in section 16.
+The reads a restore performs, in the order of the Java (steps/M0-java-notes.md
+section 5), define what `restorable` must guarantee. The master reads the safe
+generation's `repository_data`, picks the snapshot, and reads the root
+`snap-<snapshot uuid>.dat`, optionally the root `meta-<snapshot uuid>.dat`, and
+for each requested index the `indices/<index id>/meta-<blob id>.dat` found
+through `index_meta_data_generations`. Each data node then reads the shard-level
+`snap-<snapshot uuid>.dat` and the non-virtual data blobs it names. It does
+**not** read the shard generation blob. Virtual data blobs are never stored.
+
 ## 13. Multiple repositories and projects (all theories; `Repositories_Service.thy`)
 
 A cluster can hold many repositories, and with multiple projects each project

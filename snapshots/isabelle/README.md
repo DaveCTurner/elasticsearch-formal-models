@@ -112,7 +112,9 @@ The graph then continues:
   snapshots and their data blobs.
 - The shard-level `snap-<snapshot uuid>.dat` (`BlobStoreIndexShardSnapshot`)
   lists data blobs.
-- The root `snap-` and `meta-` blobs hang off the snapshot id.
+- The root `snap-` and `meta-` blobs hang off the snapshot id. The per-index
+  `meta-` blobs do not: they are shared by the snapshots whose index metadata is
+  identical, found through `index_meta_data_generations`.
 
 `reachable_blobs repository_data` is the closure of this graph.
 
@@ -123,9 +125,11 @@ The graph then continues:
   `blob_store`.
 - `restorable blob_store generation snapshot_id` holds when `snapshot_id` is in
   the `repository_data` of `index-<generation>`, and for each of its indices
-  and shards that completed successfully, the shard generation, the shard
-  `snap-` blob and every referenced data blob are present. The metadata blobs
-  for the snapshot are present too. A `PARTIAL` snapshot is restorable for its
+  and shards that completed successfully, the shard-level `snap-` blob and every
+  non-virtual data blob it names are present. The shard generation blob is part
+  of `intact` but is not read by restore, so `restorable` does not require it.
+  Virtual `v__` data blobs are never stored and are excluded. The metadata blobs
+  for the snapshot, including its index metadata blobs, are present too. A `PARTIAL` snapshot is restorable for its
   successful shards only. Failed shards are recorded as failed
   (`snapshot_shard_failure`) and are never claimed restorable.
 - **Corrupted** means that some `intact` obligation fails for a generation a
@@ -312,9 +316,9 @@ the model teaches us where the real joints are.
       Prove the interface-level lemmas (a blob is never changed except through
       an operation, written blobs keep their content) before any actor uses
       the container.
-   2. The root protocol alone (`write_index_gen`, a reader finding the latest
-      generation), with `repository_never_corrupted` for a repository that
-      has no snapshot contents.
+   2. The root protocol alone (`write_index_gen`, and the master reading the
+      safe generation from cluster state), with `repository_never_corrupted`
+      for a repository that has no snapshot contents.
    3. Shard blobs and `finalize_snapshot` as one in-flight operation record
       whose positions are the effects of the Java method in order, with
       write-before-reference ordering. This is the first test of the
