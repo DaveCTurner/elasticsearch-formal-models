@@ -2,3 +2,6 @@ session Snapshots = HOL +
   sessions "HOL-Library"
   theories
     "Identifiers"
+    "Transition_System"
+    "Blob_Container"
+    "Repository_Data"

@@ -1,0 +1,196 @@
+theory Blob_Container
+  imports Main
+begin
+
+section \<open>Blob container\<close>
+
+text \<open>
+  The operations of the Java @{text BlobContainer}. A blob store maps a blob name to its content,
+  and a missing blob is @{const None}. Blob names and contents are type parameters: their
+  definitions live in @{text Repository_Data}.
+
+  Every operation returns the set of its possible outcomes, each a pair of a response and the
+  store after the operation. The store is reliable here, so each set is a singleton. A fault mode
+  (took effect but reported failure, failed without effect, partial) is a further element of the
+  set, so adding one extends the definition of the operation and no use of it is rewritten. Each
+  interface lemma is stated for an arbitrary element of the set. The lemmas that hold under every
+  fault mode (for instance that only the named blob can change) stay as they are, and those that
+  hold only for a reliable store (for instance that a write succeeds) are the ones to restate
+  with the response as a premise.
+\<close>
+
+type_synonym ('name, 'content) blob_store = "'name \<Rightarrow> 'content option"
+
+subsection \<open>Responses\<close>
+
+text \<open>
+  The response of a write. @{text Already_exists} is the Java @{text FileAlreadyExistsException}
+  of a create-if-absent write (@{text failIfAlreadyExists} is true) of an existing blob.
+\<close>
+
+datatype write_response = Write_succeeded | Already_exists
+
+text \<open>The response of a read: the content, or the Java @{text NoSuchFileException}.\<close>
+
+datatype 'content read_response = Blob_content 'content | No_such_blob
+
+subsection \<open>Operations\<close>
+
+text \<open>
+  @{text write_blob} (@{text BlobContainer.writeBlob}, @{text writeMetadataBlob}). With
+  @{text fail_if_already_exists} the write leaves an existing blob untouched and reports
+  @{const Already_exists}. Without it, the write replaces any existing blob. The atomic variant
+  @{text write_blob_atomic} is not distinguished yet, since it differs only under partial writes.
+\<close>
+
+definition write_blob_effect ::
+  "bool \<Rightarrow> 'name \<Rightarrow> 'content \<Rightarrow> ('name, 'content) blob_store \<Rightarrow> ('name, 'content) blob_store"
+  where "write_blob_effect fail_if_already_exists blob_name content blob_store =
+    (if fail_if_already_exists \<and> blob_store blob_name \<noteq> None then blob_store
+     else blob_store(blob_name \<mapsto> content))"
+
+definition write_blob_response ::
+  "bool \<Rightarrow> 'name \<Rightarrow> ('name, 'content) blob_store \<Rightarrow> write_response"
+  where "write_blob_response fail_if_already_exists blob_name blob_store =
+    (if fail_if_already_exists \<and> blob_store blob_name \<noteq> None then Already_exists
+     else Write_succeeded)"
+
+definition write_blob ::
+  "bool \<Rightarrow> 'name \<Rightarrow> 'content \<Rightarrow> ('name, 'content) blob_store
+    \<Rightarrow> (write_response \<times> ('name, 'content) blob_store) set"
+  where "write_blob fail_if_already_exists blob_name content blob_store =
+    {(write_blob_response fail_if_already_exists blob_name blob_store,
+      write_blob_effect fail_if_already_exists blob_name content blob_store)}"
+
+text \<open>@{text read_blob} (@{text BlobContainer.readBlob}). It does not change the store.\<close>
+
+definition read_blob ::
+  "'name \<Rightarrow> ('name, 'content) blob_store
+    \<Rightarrow> ('content read_response \<times> ('name, 'content) blob_store) set"
+  where "read_blob blob_name blob_store =
+    {(case blob_store blob_name of None \<Rightarrow> No_such_blob | Some content \<Rightarrow> Blob_content content,
+      blob_store)}"
+
+text \<open>@{text blob_exists} (@{text BlobContainer.blobExists}).\<close>
+
+definition blob_exists ::
+  "'name \<Rightarrow> ('name, 'content) blob_store \<Rightarrow> (bool \<times> ('name, 'content) blob_store) set"
+  where "blob_exists blob_name blob_store = {(blob_store blob_name \<noteq> None, blob_store)}"
+
+text \<open>
+  @{text list_blobs_by_prefix} (@{text BlobContainer.listBlobsByPrefix}). The result is the set
+  of names. Prefixes are a parameter, @{text has_prefix}, because the blob names of the model are
+  structured and are given their string form only in @{text Repository_Data}.
+\<close>
+
+definition list_blobs_by_prefix ::
+  "('name \<Rightarrow> 'prefix \<Rightarrow> bool) \<Rightarrow> 'prefix \<Rightarrow> ('name, 'content) blob_store
+    \<Rightarrow> ('name set \<times> ('name, 'content) blob_store) set"
+  where "list_blobs_by_prefix has_prefix prefix blob_store =
+    {({blob_name. blob_store blob_name \<noteq> None \<and> has_prefix blob_name prefix}, blob_store)}"
+
+subsection \<open>Interface lemmas\<close>
+
+text \<open>A write changes the store only at the blob it names.\<close>
+
+lemma write_blob_frame:
+  assumes "(response, blob_store') \<in> write_blob fail_if_already_exists blob_name content blob_store"
+    and "other \<noteq> blob_name"
+  shows "blob_store' other = blob_store other"
+  using assms by (simp add: write_blob_def write_blob_effect_def)
+
+text \<open>Hence the content and the existence of every other blob are unchanged.\<close>
+
+lemma write_blob_frame_exists:
+  assumes "(response, blob_store') \<in> write_blob fail_if_already_exists blob_name content blob_store"
+    and "other \<noteq> blob_name"
+  shows "(blob_store' other \<noteq> None) = (blob_store other \<noteq> None)"
+  using write_blob_frame[OF assms] by simp
+
+text \<open>
+  A create-if-absent write of an existing blob leaves the store unchanged and reports
+  @{const Already_exists}. It is not a silent success.
+\<close>
+
+lemma write_blob_create_if_absent_exists:
+  assumes "(response, blob_store') \<in> write_blob True blob_name content blob_store"
+    and "blob_store blob_name = Some existing"
+  shows "response = Already_exists \<and> blob_store' = blob_store"
+  using assms by (simp add: write_blob_def write_blob_effect_def write_blob_response_def)
+
+lemma write_blob_create_if_absent_missing:
+  assumes "(response, blob_store') \<in> write_blob True blob_name content blob_store"
+    and "blob_store blob_name = None"
+  shows "response = Write_succeeded \<and> blob_store' = blob_store(blob_name \<mapsto> content)"
+  using assms by (simp add: write_blob_def write_blob_effect_def write_blob_response_def)
+
+text \<open>A create-if-absent write never changes an existing blob's content.\<close>
+
+lemma write_blob_create_if_absent_keeps_content:
+  assumes "(response, blob_store') \<in> write_blob True blob_name content blob_store"
+    and "blob_store blob_name = Some existing"
+  shows "blob_store' blob_name = Some existing"
+  using write_blob_create_if_absent_exists[OF assms] assms(2) by simp
+
+text \<open>A write without the flag replaces the blob.\<close>
+
+lemma write_blob_overwrite:
+  assumes "(response, blob_store') \<in> write_blob False blob_name content blob_store"
+  shows "response = Write_succeeded \<and> blob_store' = blob_store(blob_name \<mapsto> content)"
+  using assms by (simp add: write_blob_def write_blob_effect_def write_blob_response_def)
+
+text \<open>A write that reports success leaves the blob holding the written content.\<close>
+
+lemma write_blob_succeeded:
+  assumes "(response, blob_store') \<in> write_blob fail_if_already_exists blob_name content blob_store"
+    and "response = Write_succeeded"
+  shows "blob_store' blob_name = Some content"
+  using assms
+  by (auto simp: write_blob_def write_blob_effect_def write_blob_response_def split: if_splits)
+
+text \<open>Reading and probing do not change the store.\<close>
+
+lemma read_blob_store: "(response, blob_store') \<in> read_blob blob_name blob_store \<Longrightarrow> blob_store' = blob_store"
+  by (simp add: read_blob_def)
+
+lemma blob_exists_store:
+  "(response, blob_store') \<in> blob_exists blob_name blob_store \<Longrightarrow> blob_store' = blob_store"
+  by (simp add: blob_exists_def)
+
+lemma list_blobs_by_prefix_store:
+  "(response, blob_store') \<in> list_blobs_by_prefix has_prefix prefix blob_store
+    \<Longrightarrow> blob_store' = blob_store"
+  by (simp add: list_blobs_by_prefix_def)
+
+text \<open>A read directly after a write that reported success returns the written content.\<close>
+
+lemma read_blob_after_write_blob:
+  assumes "(write_result, blob_store') \<in> write_blob
+                                             fail_if_already_exists
+                                             blob_name
+                                             content
+                                             blob_store"
+    and "write_result = Write_succeeded"
+    and "(read_result, blob_store'') \<in> read_blob blob_name blob_store'"
+  shows "read_result = Blob_content content"
+  using assms write_blob_succeeded[OF assms(1,2)] by (simp add: read_blob_def)
+
+lemma read_blob_response:
+  assumes "(response, blob_store') \<in> read_blob blob_name blob_store"
+  shows "(response = Blob_content content) = (blob_store blob_name = Some content)"
+    and "(response = No_such_blob) = (blob_store blob_name = None)"
+  using assms by (auto simp: read_blob_def split: option.splits)
+
+lemma blob_exists_response:
+  assumes "(response, blob_store') \<in> blob_exists blob_name blob_store"
+  shows "response = (blob_store blob_name \<noteq> None)"
+  using assms by (simp add: blob_exists_def)
+
+text \<open>Listing returns exactly the present blobs whose names have the prefix.\<close>
+
+lemma list_blobs_by_prefix_response:
+  assumes "(names, blob_store') \<in> list_blobs_by_prefix has_prefix prefix blob_store"
+  shows "(blob_name \<in> names) = (blob_store blob_name \<noteq> None \<and> has_prefix blob_name prefix)"
+  using assms by (simp add: list_blobs_by_prefix_def)
+
+end
