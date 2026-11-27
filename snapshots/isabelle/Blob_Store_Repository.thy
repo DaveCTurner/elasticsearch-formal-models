@@ -258,6 +258,43 @@ primrec finalize_chosen_uuids :: "finalize_snapshot \<Rightarrow> uuid set"
       {uuid. \<exists>blob_name \<in> outstanding. blob_uuid blob_name = Some uuid}"
   | "finalize_chosen_uuids (Write_index_gen snapshot protocol) = {}"
 
+subsection \<open>The restore in flight\<close>
+
+text \<open>
+  A running restore reads blobs only, so its records have positions and no effect on the store.
+  The master's part (@{text RestoreService.restoreSnapshot}, @{text "RestoreService.java:354-640"})
+  calls @{text getSnapshotInfo}, @{text getSnapshotGlobalMetadata} and
+  @{text getSnapshotIndexMetaData} of the repository, in this order. Each record carries the
+  @{type repository_data} the master resolved the snapshot in and the indices requested.
+
+  \<^item> @{text Get_snapshot_info}: about to read the root @{text "snap-<snapshot uuid>.dat"}. The
+    flag says whether the restore includes the global state, which is chosen when the restore
+    starts;
+  \<^item> @{text Get_global_metadata}: about to read the root @{text "meta-<snapshot uuid>.dat"}. A
+    restore that does not include the global state skips this position;
+  \<^item> @{text Get_index_metadata}: the indices whose metadata blob has not been read yet. They are
+    read in any order, which over-approximates the Java's loop.
+\<close>
+
+datatype restore_snapshot =
+    Get_snapshot_info snapshot_id repository_data bool "index_id set"
+  | Get_global_metadata snapshot_id repository_data "index_id set"
+  | Get_index_metadata snapshot_id repository_data "index_id set" "index_id set"
+
+text \<open>
+  The data node's part of a restore, per shard (@{text BlobStoreRepository.restoreShard},
+  @{text "BlobStoreRepository.java:3889-4010"}).
+
+  \<^item> @{text Load_shard_snapshot}: about to read the shard-level @{text "snap-<snapshot uuid>.dat"}.
+    The shard generation blob is not read;
+  \<^item> @{text Restore_files}: the data blobs listed in that blob that have not been read yet. Virtual
+    files have no blob. The reads run concurrently, so they take place in any order.
+\<close>
+
+datatype restore_shard =
+    Load_shard_snapshot snapshot_id index_id shard_id
+  | Restore_files snapshot_id index_id shard_id "uuid set"
+
 subsection \<open>The repository state\<close>
 
 text \<open>
@@ -267,7 +304,15 @@ text \<open>
   @{text in_flight} is the master's finalize: each actor has at most one operation, since one
   snapshot of one shard runs at a time.
 
+  @{text restore_snapshots_in_flight} and @{text restore_shards_in_flight} are the records of the
+  restores, on the master and on the data nodes. Any number of restores may run at once. They are
+  sets: two restores whose records are equal are not told apart, which loses nothing because a
+  restore only reads.
+
   The remaining fields are ghosts. @{text finalized} holds the snapshots whose finalize completed.
+  @{text delete_started} holds the snapshots for which a delete has started, which no rule sets yet.
+  The start of a delete will add the snapshots it deletes, so that the theorems about snapshots
+  that have been created and not deleted have their final form.
   @{text index_blob_written_twice} is set when a create-if-absent write of a root blob found the
   blob already present. @{text blob_overwritten} is set when a write that may overwrite found its
   target present. @{text used_uuids} contains every UUID that was ever chosen, so that a UUID
@@ -282,6 +327,9 @@ record repository_state =
   shard_in_flight :: "snapshot_shard option"
   in_flight :: "finalize_snapshot option"
   finalized :: "snapshot_id set"
+  restore_snapshots_in_flight :: "restore_snapshot set"
+  restore_shards_in_flight :: "restore_shard set"
+  delete_started :: "snapshot_id set"
   index_blob_written_twice :: bool
   blob_overwritten :: bool
   used_uuids :: "uuid set"

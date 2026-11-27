@@ -24,7 +24,10 @@ definition initial_state :: "system_state \<Rightarrow> bool"
      \<and> snapshots_in_progress state = Map.empty
      \<and> shard_in_flight state = None
      \<and> in_flight state = None
+     \<and> restore_snapshots_in_flight state = {}
+     \<and> restore_shards_in_flight state = {}
      \<and> finalized state = {}
+     \<and> delete_started state = {}
      \<and> \<not> index_blob_written_twice state
      \<and> \<not> blob_overwritten state
      \<and> used_uuids state = {})"
@@ -56,15 +59,18 @@ interpretation system: transition_system initial_state system_step .
 lemma initial_state_exists:
   "initial_state
     \<lparr>
-      blob_store               = Map.empty,
-      repository_metadata      = initial_repository_metadata,
-      snapshots_in_progress    = Map.empty,
-      shard_in_flight          = None,
-      in_flight                = None,
-      finalized                = {},
-      index_blob_written_twice = False,
-      blob_overwritten         = False,
-      used_uuids               = {}
+      blob_store                  = Map.empty,
+      repository_metadata         = initial_repository_metadata,
+      snapshots_in_progress       = Map.empty,
+      shard_in_flight             = None,
+      in_flight                   = None,
+      finalized                   = {},
+      restore_snapshots_in_flight = {},
+      restore_shards_in_flight    = {},
+      delete_started              = {},
+      index_blob_written_twice    = False,
+      blob_overwritten            = False,
+      used_uuids                  = {}
     \<rparr>"
   by (simp add: initial_state_def)
 
