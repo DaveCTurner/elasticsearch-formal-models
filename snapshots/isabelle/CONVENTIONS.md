@@ -51,11 +51,14 @@ snapshots/isabelle/
   Repositories_Service.thy    RepositoriesService: register, update, unregister (introduced at M11)
   System.thy              global state, actors (masters, data nodes, remote readers), environment
                           steps, the per-repository step lifted to the whole system
-  Generation_Invariants.thy, Integrity_Invariants.thy, Shard_Generation_Invariants.thy,
-  Scheduling_Invariants.thy, Protection_Invariants.thy
+  Generation_Invariants.thy, Integrity_Invariants.thy, Restore_Invariants.thy,
+  Shard_Generation_Invariants.thy, Scheduling_Invariants.thy, Protection_Invariants.thy
                           the invariant, factored by property family (see below). This
                           family list is a first guess, and is revised when M3 and M4
                           show where the real boundaries are.
+                          Restore_Invariants holds the clauses about restores in flight and
+                          the clauses that say finalized snapshots stay in the safe generation's
+                          data. They are kept apart from Integrity_Invariants, which is already about 2800 lines.
   System_Invariant.thy    the conjunction of the families and its preservation by every step
   Safety.thy              the headline theorems of README.md section 4, derived from System_Invariant
 ```
