@@ -630,4 +630,574 @@ next
   show ?thesis by blast
 qed
 
+subsection \<open>The finalize in flight never loses a snapshot\<close>
+
+text \<open>The data a protocol position writes stays above the data it was built on, whatever is added to the store.\<close>
+
+lemma protocol_extends_data_move:
+  assumes "protocol_extends_data state snapshot position"
+    and "store_extends (blob_store state) (blob_store state')"
+    and "operation_repository_data position' = operation_repository_data position"
+    and "expected_generation position' = expected_generation position"
+    and "claimed_generation position' = claimed_generation position"
+  shows "protocol_extends_data state' snapshot position'"
+proof -
+  have "\<And>repository_data. operation_repository_data position = Some repository_data
+          \<Longrightarrow> snapshot \<in> snapshots repository_data
+            \<and> (\<exists>existing. repository_data_at (blob_store state') (expected_generation position)
+                           = Some existing
+                          \<and> snapshots existing \<subseteq> snapshots repository_data)"
+  proof -
+    fix repository_data
+    assume "operation_repository_data position = Some repository_data"
+    with assms(1) obtain existing where
+      "snapshot \<in> snapshots repository_data"
+      "repository_data_at (blob_store state) (expected_generation position) = Some existing"
+      "snapshots existing \<subseteq> snapshots repository_data"
+      by (auto simp: protocol_extends_data_def)
+    with repository_data_at_extends[OF assms(2)] show
+      "snapshot \<in> snapshots repository_data
+       \<and> (\<exists>existing. repository_data_at (blob_store state') (expected_generation position)
+                      = Some existing
+                     \<and> snapshots existing \<subseteq> snapshots repository_data)"
+      by blast
+  qed
+  moreover from assms(1,5) have "\<forall>new. claimed_generation position' = Some new \<longrightarrow> empty_repo_gen < new"
+    by (simp add: protocol_extends_data_def)
+  ultimately show ?thesis
+    using assms(3,4) by (simp add: protocol_extends_data_def)
+qed
+
+lemma finalize_data_extends_extends:
+  assumes "finalize_data_extends state operation"
+    and "store_extends (blob_store state) (blob_store state')"
+  shows "finalize_data_extends state' operation"
+proof (cases operation)
+  case (Write_index_gen snapshot protocol)
+  with assms show ?thesis
+    using protocol_extends_data_move[OF _ assms(2)] by simp
+qed simp_all
+
+text \<open>
+  A step that leaves the master's record alone and extends the store preserves the clause. Every
+  rule of a data node and every restore rule is such a step.
+\<close>
+
+lemma finalize_extends_repository_extends:
+  assumes "finalize_extends_repository state"
+    and "store_extends (blob_store state) (blob_store state')"
+    and "in_flight state' = in_flight state"
+  shows "finalize_extends_repository state'"
+  using assms finalize_data_extends_extends
+  unfolding finalize_extends_repository_def by metis
+
+lemma start_finalize_snapshot_preserves_finalize_extends_repository:
+  assumes "start_finalize_snapshot state state'"
+  shows "finalize_extends_repository state'"
+  using assms
+  by (auto simp: start_finalize_snapshot_def finalize_extends_repository_def)
+
+lemma get_repository_data_preserves_finalize_extends_repository:
+  assumes "get_repository_data state state'"
+  shows "finalize_extends_repository state'"
+  using assms
+  by (auto simp: get_repository_data_def finalize_extends_repository_def)
+
+lemma write_metadata_blob_preserves_finalize_extends_repository:
+  assumes "write_metadata_blob state state'"
+  shows "finalize_extends_repository state'"
+  using assms
+  by (auto simp: write_metadata_blob_def finalize_extends_repository_def)
+
+lemma mark_repo_corrupted_preserves_finalize_extends_repository:
+  assumes "mark_repo_corrupted state state'"
+  shows "finalize_extends_repository state'"
+  using assms by (auto simp: mark_repo_corrupted_def finalize_extends_repository_def)
+
+lemma set_safe_generation_preserves_finalize_extends_repository:
+  assumes "set_safe_generation state state'"
+  shows "finalize_extends_repository state'"
+  using assms by (auto simp: set_safe_generation_def finalize_extends_repository_def)
+
+text \<open>
+  Once the finalize has its @{type repository_data}, it is the existing data of the expected
+  generation with the snapshot added, so it holds the snapshot and everything the existing data
+  held.
+\<close>
+
+lemma start_write_index_gen_preserves_finalize_extends_repository:
+  assumes "integrity_invariant state"
+    and "start_write_index_gen state state'"
+  shows "finalize_extends_repository state'"
+proof -
+  from assms(2) obtain snapshot generations expected existing metas where
+    in_flight: "in_flight state = Some (Write_metadata_blobs
+                                            snapshot
+                                            generations
+                                            expected
+                                            existing
+                                            metas
+                                            {})"
+    and state': "state' = state\<lparr>
+       in_flight := Some (Write_index_gen snapshot
+                            (Set_pending_generation
+                               (add_snapshot snapshot generations metas existing)
+                               expected))
+     \<rparr>"
+    by (auto simp: start_write_index_gen_def)
+  from assms(1) in_flight
+  have "repository_data_at (blob_store state) expected = Some existing"
+    by (auto simp: integrity_invariant_def operation_integrity_def)
+  then show ?thesis
+    using state'
+    by (auto simp: finalize_extends_repository_def protocol_extends_data_def add_snapshot_def)
+qed
+
+lemma set_pending_generation_preserves_finalize_extends_repository:
+  assumes "generation_invariant state"
+    and "finalize_extends_repository state"
+    and "set_pending_generation state state'"
+  shows "finalize_extends_repository state'"
+proof -
+  from assms(3) obtain snapshot repository_data expected new metadata' where
+    in_flight: "in_flight state = Some (Write_index_gen snapshot
+                                          (Set_pending_generation repository_data expected))"
+    and task: "(new, metadata') = set_pending_generation_task (repository_metadata state)"
+    and state': "state' = state\<lparr>
+      repository_metadata := metadata',
+      in_flight           := Some (Write_index_gen snapshot
+                                     (Ensure_safe_generation_exists repository_data expected new))
+    \<rparr>"
+    by (auto simp: set_pending_generation_def)
+  from assms(1) task have "empty_repo_gen < new"
+    by (auto simp: generation_invariant_def pending_at_least_empty_def set_pending_generation_task_def)
+  with assms(2) in_flight state' show ?thesis
+    by (auto simp: finalize_extends_repository_def protocol_extends_data_def)
+qed
+
+lemma ensure_safe_generation_exists_preserves_finalize_extends_repository:
+  assumes "finalize_extends_repository state"
+    and "ensure_safe_generation_exists state state'"
+  shows "finalize_extends_repository state'"
+proof -
+  from assms(2) obtain snapshot repository_data expected new where
+    in_flight: "in_flight state = Some (Write_index_gen snapshot
+                                          (Ensure_safe_generation_exists
+                                               repository_data
+                                               expected
+                                               new))"
+    and store: "blob_store state' = blob_store state"
+    and state': "state' = state\<lparr>
+       in_flight := Some (Write_index_gen snapshot
+                            (if expected = empty_repo_gen
+                                \<or> blob_store state (Index_generation_blob expected) \<noteq> None
+                             then Write_index_blob repository_data expected new
+                             else Mark_repo_corrupted expected))
+     \<rparr>"
+    by (auto simp: ensure_safe_generation_exists_def blob_exists_def split: if_splits)
+  from assms(1) in_flight
+  have old: "protocol_extends_data
+                 state
+                 snapshot
+                 (Ensure_safe_generation_exists repository_data expected new)"
+    by (auto simp: finalize_extends_repository_def)
+  have extends: "store_extends (blob_store state) (blob_store state')"
+    using store by (simp add: store_extends_refl)
+  have "protocol_extends_data
+            state'
+            snapshot
+            (if expected = empty_repo_gen \<or> blob_store state (Index_generation_blob expected) \<noteq> None
+             then Write_index_blob repository_data expected new
+             else Mark_repo_corrupted expected)"
+  proof (cases "expected = empty_repo_gen \<or> blob_store state (Index_generation_blob expected) \<noteq> None")
+    case True
+    from protocol_extends_data_move[OF old extends, of "Write_index_blob
+                                                            repository_data
+                                                            expected
+                                                            new"]
+    show ?thesis using True by simp
+  next
+    case False
+    then show ?thesis by (simp add: protocol_extends_data_def)
+  qed
+  with state' show ?thesis by (simp add: finalize_extends_repository_def)
+qed
+
+lemma write_index_blob_preserves_finalize_extends_repository:
+  assumes "finalize_extends_repository state"
+    and "write_index_blob state state'"
+  shows "finalize_extends_repository state'"
+proof -
+  from assms(2) obtain snapshot repository_data expected new response written_store where
+    in_flight: "in_flight state = Some (Write_index_gen snapshot
+                                          (Write_index_blob repository_data expected new))"
+    and write_result: "(response, written_store) \<in> write_blob
+                                                       True
+                                                       (Index_generation_blob new)
+                                                       (Repository_data_blob repository_data)
+                                                       (blob_store state)"
+    and state': "state' = state\<lparr>
+      blob_store               := written_store,
+      in_flight                := (case response of
+                                     Write_succeeded \<Rightarrow>
+                                       Some (Write_index_gen snapshot
+                                               (Write_index_latest repository_data expected new))
+                                   | Already_exists \<Rightarrow> None),
+      index_blob_written_twice := (index_blob_written_twice state \<or> response = Already_exists)
+    \<rparr>"
+    by (auto simp: write_index_blob_def)
+  have extends: "store_extends (blob_store state) (blob_store state')"
+    using write_blob_store_extends[OF write_result] state' by simp
+  from assms(1) in_flight
+  have old: "protocol_extends_data state snapshot (Write_index_blob repository_data expected new)"
+    by (auto simp: finalize_extends_repository_def)
+  show ?thesis
+    unfolding finalize_extends_repository_def
+  proof (intro allI impI)
+    fix operation
+    assume "in_flight state' = Some operation"
+    with state' have operation_is:
+      "operation = Write_index_gen snapshot (Write_index_latest repository_data expected new)"
+      by (auto split: write_response.splits)
+    from protocol_extends_data_move[OF old extends, of "Write_index_latest
+                                                            repository_data
+                                                            expected
+                                                            new"]
+    show "finalize_data_extends state' operation"
+      using operation_is by simp
+  qed
+qed
+
+lemma write_index_latest_preserves_finalize_extends_repository:
+  assumes "finalize_extends_repository state"
+    and "write_index_latest state state'"
+  shows "finalize_extends_repository state'"
+proof -
+  from assms(2) obtain snapshot repository_data expected new response written_store where
+    in_flight: "in_flight state = Some (Write_index_gen snapshot
+                                          (Write_index_latest repository_data expected new))"
+    and write_result: "(response, written_store) \<in> write_blob
+                                                       False
+                                                       Index_latest_blob
+                                                       (Index_latest_generation new)
+                                                       (blob_store state)"
+    and state': "state' = state\<lparr>
+      blob_store := written_store,
+      in_flight  := Some (Write_index_gen snapshot
+                            (Set_safe_generation repository_data expected new))
+    \<rparr>"
+    by (auto simp: write_index_latest_def)
+  have extends: "store_extends (blob_store state) (blob_store state')"
+    using write_blob_store_extends[OF write_result] state' by simp
+  from assms(1) in_flight
+  have old: "protocol_extends_data state snapshot (Write_index_latest repository_data expected new)"
+    by (auto simp: finalize_extends_repository_def)
+  from protocol_extends_data_move[OF old extends, of "Set_safe_generation
+                                                          repository_data
+                                                          expected
+                                                          new"]
+  show ?thesis using state' by (auto simp: finalize_extends_repository_def)
+qed
+
+subsection \<open>Finalized snapshots stay in the repository\<close>
+
+text \<open>
+  Only two rules change the safe generation or the set of finalized snapshots: the last step of
+  @{text writeIndexGen} and the corruption detector.
+\<close>
+
+lemma system_step_generation_finalized:
+  assumes "system_step state state'"
+    and "\<not> set_safe_generation state state'"
+    and "\<not> mark_repo_corrupted state state'"
+  shows "generation (repository_metadata state') = generation (repository_metadata state)"
+    and "finalized state' = finalized state"
+  using assms unfolding system_step_def
+  by (auto simp: start_snapshot_def start_snapshot_shard_def read_shard_generation_def
+      write_shard_generation_blob_def write_data_blob_def write_shard_snapshot_blob_def
+      report_shard_generation_def start_finalize_snapshot_def get_repository_data_def
+      write_metadata_blob_def start_write_index_gen_def set_pending_generation_def
+      set_pending_generation_task_def ensure_safe_generation_exists_def write_index_blob_def
+      write_index_latest_def restore_step_def start_restore_def read_snapshot_info_def
+      read_global_metadata_def read_index_metadata_def start_restore_shards_def
+      read_shard_snapshot_def read_data_blob_def split: if_splits)
+
+lemma finalized_in_repository_extends:
+  assumes "finalized_in_repository state"
+    and "store_extends (blob_store state) (blob_store state')"
+    and "generation (repository_metadata state') = generation (repository_metadata state)"
+    and "finalized state' = finalized state"
+  shows "finalized_in_repository state'"
+  using assms repository_data_at_extends unfolding finalized_in_repository_def by metis
+
+text \<open>
+  The corruption detector cannot fire: its position records the safe generation's blob missing,
+  while the safe generation is intact.
+\<close>
+
+lemma mark_repo_corrupted_impossible:
+  assumes "generation_invariant state"
+    and "integrity_invariant state"
+    and "mark_repo_corrupted state state'"
+  shows False
+proof -
+  from assms(3) obtain snapshot expected where
+    in_flight: "in_flight state = Some (Write_index_gen snapshot (Mark_repo_corrupted expected))"
+    by (auto simp: mark_repo_corrupted_def)
+  from generation_invariant_operation[OF assms(1) in_flight]
+  have generation: "generation (repository_metadata state) = expected" by simp
+  from assms(2) in_flight have missing: "expected \<noteq> empty_repo_gen
+                                         \<and> blob_store state (Index_generation_blob expected) = None"
+    by (auto simp: integrity_invariant_def operation_integrity_def protocol_integrity_def)
+  from assms(2) generation missing have "blob_store state (Index_generation_blob expected) \<noteq> None"
+    by (metis integrity_invariantE intact_root_present safe_generation_intact_def)
+  with missing show False by simp
+qed
+
+text \<open>
+  The new safe generation holds the data the finalize wrote, which holds the finalized snapshot
+  and every snapshot of the generation it replaces.
+\<close>
+
+lemma set_safe_generation_preserves_finalized_in_repository:
+  assumes "integrity_invariant state"
+    and "finalized_in_repository state"
+    and "finalize_extends_repository state"
+    and "set_safe_generation state state'"
+  shows "finalized_in_repository state'"
+proof -
+  from assms(4) obtain snapshot repository_data expected new succeeded metadata' where
+    in_flight: "in_flight state = Some (Write_index_gen snapshot
+                                          (Set_safe_generation repository_data expected new))"
+    and task: "(succeeded, metadata')
+               = set_safe_generation_task expected new (repository_metadata state)"
+    and state': "state' = state\<lparr>
+      repository_metadata   := metadata',
+      in_flight             := None,
+      snapshots_in_progress := (if succeeded
+                                then complete_snapshot_task snapshot (snapshots_in_progress state)
+                                else snapshots_in_progress state),
+      finalized             := (if succeeded then insert snapshot (finalized state)
+                                else finalized state)
+    \<rparr>"
+    by (auto simp: set_safe_generation_def)
+  have store: "blob_store state' = blob_store state" using state' by simp
+  show ?thesis
+  proof (cases succeeded)
+    case False
+    with task have "metadata' = repository_metadata state"
+      by (auto simp: set_safe_generation_task_def split: if_splits)
+    with False state' show ?thesis
+      using assms(2) by (simp add: finalized_in_repository_def)
+  next
+    case True
+    with task have unchanged: "generation (repository_metadata state) = expected"
+      and metadata: "metadata' = \<lparr>generation = new, pending_generation = new\<rparr>"
+      by (auto simp: set_safe_generation_task_def split: if_splits)
+    from assms(1) in_flight obtain data_written new_written where
+      data: "operation_repository_data (Set_safe_generation repository_data expected new) = Some data_written"
+      and claimed: "claimed_generation (Set_safe_generation repository_data expected new) = Some new_written"
+      and written: "blob_store state (Index_generation_blob new_written)
+                    = Some (Repository_data_blob data_written)"
+      by (auto simp: integrity_invariant_def operation_integrity_def protocol_integrity_def)
+    from data claimed have same: "data_written = repository_data" "new_written = new" by auto
+    from assms(3) in_flight data claimed obtain existing where
+      member: "snapshot \<in> snapshots repository_data"
+      and existing: "repository_data_at (blob_store state) expected = Some existing"
+      and covers: "snapshots existing \<subseteq> snapshots repository_data"
+      and not_empty: "empty_repo_gen < new"
+      by (auto simp: finalize_extends_repository_def protocol_extends_data_def)
+    from written same not_empty
+    have read: "repository_data_at (blob_store state) new = Some repository_data"
+      by (auto simp: repository_data_at_def)
+    show ?thesis
+      unfolding finalized_in_repository_def
+    proof
+      fix other
+      assume "other \<in> finalized state'"
+      with True state' have "other = snapshot \<or> other \<in> finalized state" by simp
+      then show "\<exists>data. repository_data_at (blob_store state') (generation (repository_metadata state')) = Some data
+                        \<and> other \<in> snapshots data"
+      proof
+        assume "other = snapshot"
+        with state' metadata store read member show ?thesis by auto
+      next
+        assume "other \<in> finalized state"
+        with assms(2) unchanged existing obtain old where
+          "repository_data_at (blob_store state) expected = Some old" "other \<in> snapshots old"
+          by (auto simp: finalized_in_repository_def)
+        with existing covers have "other \<in> snapshots repository_data" by auto
+        with state' metadata store read show ?thesis by auto
+      qed
+    qed
+  qed
+qed
+
+lemma system_step_preserves_finalized_in_repository:
+  assumes "generation_invariant state"
+    and "integrity_invariant state"
+    and "finalized_in_repository state"
+    and "finalize_extends_repository state"
+    and "system_step state state'"
+    and "\<not> blob_overwritten state'"
+  shows "finalized_in_repository state'"
+proof (cases "set_safe_generation state state'")
+  case True
+  with assms(2,3,4) show ?thesis
+    using set_safe_generation_preserves_finalized_in_repository by blast
+next
+  case False
+  note not_set = False
+  show ?thesis
+  proof (cases "mark_repo_corrupted state state'")
+    case True
+    with assms(1,2) show ?thesis using mark_repo_corrupted_impossible by blast
+  next
+    case False
+    from system_step_store_extends[OF assms(5,6)]
+      system_step_generation_finalized[OF assms(5) not_set False]
+    show ?thesis
+      using finalized_in_repository_extends[OF assms(3)] by blast
+  qed
+qed
+
+subsection \<open>The restore invariant\<close>
+
+lemma system_step_preserves_finalize_extends_repository:
+  assumes "generation_invariant state"
+    and "integrity_invariant state"
+    and "finalize_extends_repository state"
+    and "system_step state state'"
+    and "\<not> blob_overwritten state'"
+  shows "finalize_extends_repository state'"
+proof -
+  note extends = system_step_store_extends[OF assms(4,5)]
+  from assms(4) show ?thesis
+    unfolding system_step_def
+  proof (elim disjE)
+    assume "start_snapshot state state'"
+    then have "in_flight state' = in_flight state" by (auto simp: start_snapshot_def)
+    then show ?thesis by (rule finalize_extends_repository_extends[OF assms(3) extends])
+  next
+    assume "start_snapshot_shard state state'"
+    then have "in_flight state' = in_flight state" by (auto simp: start_snapshot_shard_def)
+    then show ?thesis by (rule finalize_extends_repository_extends[OF assms(3) extends])
+  next
+    assume "read_shard_generation state state'"
+    then have "in_flight state' = in_flight state" by (auto simp: read_shard_generation_def)
+    then show ?thesis by (rule finalize_extends_repository_extends[OF assms(3) extends])
+  next
+    assume "write_shard_generation_blob state state'"
+    then have "in_flight state' = in_flight state" by (auto simp: write_shard_generation_blob_def)
+    then show ?thesis by (rule finalize_extends_repository_extends[OF assms(3) extends])
+  next
+    assume "write_data_blob state state'"
+    then have "in_flight state' = in_flight state" by (auto simp: write_data_blob_def)
+    then show ?thesis by (rule finalize_extends_repository_extends[OF assms(3) extends])
+  next
+    assume "write_shard_snapshot_blob state state'"
+    then have "in_flight state' = in_flight state" by (auto simp: write_shard_snapshot_blob_def)
+    then show ?thesis by (rule finalize_extends_repository_extends[OF assms(3) extends])
+  next
+    assume "report_shard_generation state state'"
+    then have "in_flight state' = in_flight state" by (auto simp: report_shard_generation_def)
+    then show ?thesis by (rule finalize_extends_repository_extends[OF assms(3) extends])
+  next
+    assume "start_finalize_snapshot state state'"
+    then show ?thesis by (rule start_finalize_snapshot_preserves_finalize_extends_repository)
+  next
+    assume "get_repository_data state state'"
+    then show ?thesis by (rule get_repository_data_preserves_finalize_extends_repository)
+  next
+    assume "write_metadata_blob state state'"
+    then show ?thesis by (rule write_metadata_blob_preserves_finalize_extends_repository)
+  next
+    assume "start_write_index_gen state state'"
+    then show ?thesis
+      by (rule start_write_index_gen_preserves_finalize_extends_repository[OF assms(2)])
+  next
+    assume "set_pending_generation state state'"
+    then show ?thesis
+      by (rule set_pending_generation_preserves_finalize_extends_repository[OF assms(1,3)])
+  next
+    assume "ensure_safe_generation_exists state state'"
+    then show ?thesis
+      by (rule ensure_safe_generation_exists_preserves_finalize_extends_repository[OF assms(3)])
+  next
+    assume "mark_repo_corrupted state state'"
+    then show ?thesis by (rule mark_repo_corrupted_preserves_finalize_extends_repository)
+  next
+    assume "write_index_blob state state'"
+    then show ?thesis
+      by (rule write_index_blob_preserves_finalize_extends_repository[OF assms(3)])
+  next
+    assume "write_index_latest state state'"
+    then show ?thesis
+      by (rule write_index_latest_preserves_finalize_extends_repository[OF assms(3)])
+  next
+    assume "set_safe_generation state state'"
+    then show ?thesis by (rule set_safe_generation_preserves_finalize_extends_repository)
+  next
+    assume "restore_step state state'"
+    then have "in_flight state' = in_flight state" by (rule restore_step_fields)
+    then show ?thesis by (rule finalize_extends_repository_extends[OF assms(3) extends])
+  qed
+qed
+
+theorem system_step_preserves_restore_invariant:
+  assumes "generation_invariant state"
+    and "integrity_invariant state"
+    and "restore_invariant state"
+    and "system_step state state'"
+  shows "restore_invariant state'"
+proof -
+  have "integrity_invariant state'"
+    using system_step_preserves_integrity_invariant[OF assms(1,2,4)] .
+  then have no_overwrite: "\<not> blob_overwritten state'"
+    by (simp add: integrity_invariant_def no_blob_overwrite_def)
+  from assms(3) have
+    records: "restore_snapshot_integrity state" "restore_shard_integrity state"
+    and finalized: "finalized_in_repository state"
+    and extends: "finalize_extends_repository state"
+    by (simp_all add: restore_invariant_def)
+  show ?thesis
+    using system_step_preserves_restore_records_integrity[OF assms(2) records assms(4) no_overwrite]
+      system_step_preserves_finalized_in_repository[OF assms(1,2) finalized extends assms(4) no_overwrite]
+      system_step_preserves_finalize_extends_repository[OF assms(1,2) extends assms(4) no_overwrite]
+    by (simp add: restore_invariant_def)
+qed
+
+subsection \<open>Every read of a restore finds its blob\<close>
+
+text \<open>
+  The blob the next step of a restore reads is present. The clauses say that the blobs a restore
+  will read stay present, which is this statement for every position.
+\<close>
+
+lemma restore_snapshot_next_reads_present:
+  assumes "restore_snapshot_integrity state"
+    and "restore_record \<in> restore_snapshots_in_flight state"
+  shows "restore_snapshot_next_reads restore_record \<subseteq> present_blobs (blob_store state)"
+proof -
+  from assms have "restorable_data
+                       (blob_store state)
+                       (snd (restore_snapshot_target restore_record))
+                       (fst (restore_snapshot_target restore_record))"
+    by (auto simp: restore_snapshot_integrity_def)
+  then show ?thesis
+    by (cases restore_record) (auto simp: restorable_data_def snapshot_references_def)
+qed
+
+lemma restore_shard_next_reads_present:
+  assumes "restore_shard_integrity state"
+    and "restore_record \<in> restore_shards_in_flight state"
+  shows "restore_shard_next_reads restore_record \<subseteq> present_blobs (blob_store state)"
+proof -
+  from assms have "restore_shard_integrity_at state restore_record"
+    by (auto simp: restore_shard_integrity_def)
+  then show ?thesis
+    by (cases restore_record)
+       (auto simp: shard_snapshot_blob_ok_def present_blobs_def stored_data_blobs_def)
+qed
+
 end
