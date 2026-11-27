@@ -21,7 +21,7 @@ lemma write_shard_generation_blob_preserves_integrity_invariant:
     and "write_shard_generation_blob state state'"
   shows "integrity_invariant state'"
 proof -
-  from assms(3) obtain snapshot index shard history new files response blob_store' where
+  from assms(3) obtain snapshot index shard history new files response repository_store' where
     in_flight: "shard_in_flight state = Some (Write_shard_generation_blob
                                                   snapshot
                                                   index
@@ -29,14 +29,14 @@ proof -
                                                   history)"
     and fresh: "new \<notin> used_uuids state"
     and fresh_files: "data_file_uuid ` files \<inter> used_uuids state = {}"
-    and written: "(response, blob_store') \<in>
+    and written: "(response, repository_store') \<in>
         write_blob
             False
             (Shard_generation_blob index shard new)
             (Shard_generation_content (history \<union> files))
             (blob_store state)"
     and state': "state' = state\<lparr>
-      blob_store       := blob_store',
+      blob_store       := repository_store',
       shard_in_flight  := Some (Write_data_blobs
                                     snapshot
                                     index
@@ -50,7 +50,7 @@ proof -
     \<rparr>"
     by (auto simp: write_shard_generation_blob_def)
   from write_blob_overwrite[OF written]
-  have store: "blob_store' = (blob_store state)
+  have store: "repository_store' = (blob_store state)
                   (Shard_generation_blob index shard new \<mapsto> Shard_generation_content (history \<union> files))"
     by simp
   have absent: "blob_store state (Shard_generation_blob index shard new) = None"
@@ -144,7 +144,7 @@ lemma write_data_blob_preserves_integrity_invariant:
     and "write_data_blob state state'"
   shows "integrity_invariant state'"
 proof -
-  from assms(3) obtain snapshot index shard new files outstanding uuid response blob_store' where
+  from assms(3) obtain snapshot index shard new files outstanding uuid response repository_store' where
     in_flight: "shard_in_flight state = Some (Write_data_blobs
                                                   snapshot
                                                   index
@@ -153,10 +153,10 @@ proof -
                                                   files
                                                   outstanding)"
     and member: "uuid \<in> outstanding"
-    and written: "(response, blob_store') \<in>
+    and written: "(response, repository_store') \<in>
         write_blob False (Data_blob index shard uuid) Data_content (blob_store state)"
     and state': "state' = state\<lparr>
-      blob_store       := blob_store',
+      blob_store       := repository_store',
       shard_in_flight  := Some (Write_data_blobs
                                     snapshot
                                     index
@@ -169,7 +169,7 @@ proof -
     \<rparr>"
     by (auto simp: write_data_blob_def)
   from write_blob_overwrite[OF written]
-  have store: "blob_store' = (blob_store state)(Data_blob index shard uuid \<mapsto> Data_content)"
+  have store: "repository_store' = (blob_store state)(Data_blob index shard uuid \<mapsto> Data_content)"
     by simp
   from assms(2) obtain
     shard0: "shard_snapshot_integrity state"
@@ -282,23 +282,23 @@ lemma write_shard_snapshot_blob_preserves_integrity_invariant:
     and "write_shard_snapshot_blob state state'"
   shows "integrity_invariant state'"
 proof -
-  from assms(3) obtain snapshot index shard new files response blob_store' where
+  from assms(3) obtain snapshot index shard new files response repository_store' where
     in_flight: "shard_in_flight state = Some (Write_data_blobs snapshot index shard new files {})"
-    and written: "(response, blob_store') \<in>
+    and written: "(response, repository_store') \<in>
         write_blob
             False
             (Shard_snapshot_blob index shard snapshot)
             (Shard_snapshot_content files)
             (blob_store state)"
     and state': "state' = state\<lparr>
-      blob_store       := blob_store',
+      blob_store       := repository_store',
       shard_in_flight  := Some (Report_shard_generation snapshot index shard new),
       blob_overwritten := (blob_overwritten state
                            \<or> blob_store state (Shard_snapshot_blob index shard snapshot) \<noteq> None)
     \<rparr>"
     by (auto simp: write_shard_snapshot_blob_def)
   from write_blob_overwrite[OF written]
-  have store: "blob_store' = (blob_store state)
+  have store: "repository_store' = (blob_store state)
                   (Shard_snapshot_blob index shard snapshot \<mapsto> Shard_snapshot_content files)"
     by simp
   from assms(2) obtain

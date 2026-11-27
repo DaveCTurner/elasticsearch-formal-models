@@ -370,12 +370,12 @@ text \<open>
 
 definition read_shard_generation :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "read_shard_generation state state' =
-    (\<exists>snapshot index shard previous history blob_store'.
+    (\<exists>snapshot index shard previous history repository_store'.
        shard_in_flight state = Some (Read_shard_generation snapshot index shard previous)
-       \<and> (Blob_content (Shard_generation_content history), blob_store') \<in>
+       \<and> (Blob_content (Shard_generation_content history), repository_store') \<in>
            read_blob (Shard_generation_blob index shard previous) (blob_store state)
        \<and> state' = state\<lparr>
-         blob_store      := blob_store',
+         blob_store      := repository_store',
          shard_in_flight := Some (Write_shard_generation_blob snapshot index shard history)
        \<rparr>)"
 
@@ -389,19 +389,19 @@ text \<open>
 
 definition write_shard_generation_blob :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "write_shard_generation_blob state state' =
-    (\<exists>snapshot index shard history new_generation files response blob_store'.
+    (\<exists>snapshot index shard history new_generation files response repository_store'.
        shard_in_flight state = Some (Write_shard_generation_blob snapshot index shard history)
        \<and> new_generation \<notin> used_uuids state
        \<and> data_file_uuid ` files \<inter> used_uuids state = {}
        \<and> new_generation \<notin> data_file_uuid ` files
-       \<and> (response, blob_store') \<in>
+       \<and> (response, repository_store') \<in>
            write_blob
                False
                (Shard_generation_blob index shard new_generation)
                (Shard_generation_content (history \<union> files))
                (blob_store state)
        \<and> state' = state\<lparr>
-         blob_store       := blob_store',
+         blob_store       := repository_store',
          shard_in_flight  := Some (Write_data_blobs
                                        snapshot
                                        index
@@ -423,7 +423,7 @@ text \<open>
 
 definition write_data_blob :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "write_data_blob state state' =
-    (\<exists>snapshot index shard new_generation files outstanding uuid response blob_store'.
+    (\<exists>snapshot index shard new_generation files outstanding uuid response repository_store'.
        shard_in_flight state = Some (Write_data_blobs
                                          snapshot
                                          index
@@ -432,10 +432,10 @@ definition write_data_blob :: "repository_state \<Rightarrow> repository_state \
                                          files
                                          outstanding)
        \<and> uuid \<in> outstanding
-       \<and> (response, blob_store') \<in>
+       \<and> (response, repository_store') \<in>
            write_blob False (Data_blob index shard uuid) Data_content (blob_store state)
        \<and> state' = state\<lparr>
-         blob_store       := blob_store',
+         blob_store       := repository_store',
          shard_in_flight  := Some (Write_data_blobs
                                        snapshot
                                        index
@@ -456,16 +456,16 @@ text \<open>
 
 definition write_shard_snapshot_blob :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "write_shard_snapshot_blob state state' =
-    (\<exists>snapshot index shard new_generation files response blob_store'.
+    (\<exists>snapshot index shard new_generation files response repository_store'.
        shard_in_flight state = Some (Write_data_blobs snapshot index shard new_generation files {})
-       \<and> (response, blob_store') \<in>
+       \<and> (response, repository_store') \<in>
            write_blob
                False
                (Shard_snapshot_blob index shard snapshot)
                (Shard_snapshot_content files)
                (blob_store state)
        \<and> state' = state\<lparr>
-         blob_store       := blob_store',
+         blob_store       := repository_store',
          shard_in_flight  := Some (Report_shard_generation snapshot index shard new_generation),
          blob_overwritten := (blob_overwritten state
                               \<or> blob_store state (Shard_snapshot_blob index shard snapshot)
@@ -489,16 +489,16 @@ text \<open>
 
 definition get_repository_data :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "get_repository_data state state' =
-    (\<exists>snapshot generations expected existing metas blob_store'.
+    (\<exists>snapshot generations expected existing metas repository_store'.
        in_flight state = Some (Get_repository_data snapshot generations expected)
        \<and> (if expected = empty_repo_gen
-          then existing = empty_repository_data \<and> blob_store' = blob_store state
-          else (Blob_content (Repository_data_blob existing), blob_store') \<in>
+          then existing = empty_repository_data \<and> repository_store' = blob_store state
+          else (Blob_content (Repository_data_blob existing), repository_store') \<in>
                  read_blob (Index_generation_blob expected) (blob_store state))
        \<and> (\<forall>index. (metas index \<noteq> None) = (\<exists>shard. generations (index, shard) \<noteq> None))
        \<and> (\<forall>index uuid. metas index = Some uuid \<longrightarrow> uuid \<notin> used_uuids state)
        \<and> state' = state\<lparr>
-         blob_store := blob_store',
+         blob_store := repository_store',
          in_flight  := Some (Write_metadata_blobs
                                  snapshot
                                  generations
@@ -518,7 +518,7 @@ text \<open>
 
 definition write_metadata_blob :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "write_metadata_blob state state' =
-    (\<exists>snapshot generations expected existing metas outstanding blob_name response blob_store'.
+    (\<exists>snapshot generations expected existing metas outstanding blob_name response repository_store'.
        in_flight state = Some (Write_metadata_blobs
                                    snapshot
                                    generations
@@ -527,10 +527,10 @@ definition write_metadata_blob :: "repository_state \<Rightarrow> repository_sta
                                    metas
                                    outstanding)
        \<and> blob_name \<in> outstanding
-       \<and> (response, blob_store') \<in>
+       \<and> (response, repository_store') \<in>
            write_blob False blob_name (metadata_blob_content blob_name) (blob_store state)
        \<and> state' = state\<lparr>
-         blob_store       := blob_store',
+         blob_store       := repository_store',
          in_flight        := Some (Write_metadata_blobs
                                        snapshot
                                        generations
@@ -605,10 +605,10 @@ definition ensure_safe_generation_exists :: "repository_state \<Rightarrow> repo
                  in_flight := Some (Write_index_gen snapshot
                                       (Write_index_blob repository_data expected new))
                \<rparr>
-          else \<exists>exists blob_store'.
-                 (exists, blob_store') \<in> blob_exists (Index_generation_blob expected) (blob_store state)
+          else \<exists>exists repository_store'.
+                 (exists, repository_store') \<in> blob_exists (Index_generation_blob expected) (blob_store state)
                  \<and> state' = state\<lparr>
-                   blob_store := blob_store',
+                   blob_store := repository_store',
                    in_flight  := Some (Write_index_gen snapshot
                                          (if exists
                                           then Write_index_blob repository_data expected new
@@ -636,16 +636,16 @@ text \<open>
 
 definition write_index_blob :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "write_index_blob state state' =
-    (\<exists>snapshot repository_data expected new response blob_store'.
+    (\<exists>snapshot repository_data expected new response repository_store'.
        in_flight state = Some (Write_index_gen snapshot
                                  (Write_index_blob repository_data expected new))
-       \<and> (response, blob_store') \<in> write_blob
-                                       True
-                                       (Index_generation_blob new)
-                                       (Repository_data_blob repository_data)
-                                       (blob_store state)
+       \<and> (response, repository_store') \<in> write_blob
+                                             True
+                                             (Index_generation_blob new)
+                                             (Repository_data_blob repository_data)
+                                             (blob_store state)
        \<and> state' = state\<lparr>
-         blob_store               := blob_store',
+         blob_store               := repository_store',
          in_flight                := (case response of
                                         Write_succeeded \<Rightarrow>
                                           Some (Write_index_gen snapshot
@@ -664,16 +664,16 @@ text \<open>
 
 definition write_index_latest :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "write_index_latest state state' =
-    (\<exists>snapshot repository_data expected new response blob_store'.
+    (\<exists>snapshot repository_data expected new response repository_store'.
        in_flight state = Some (Write_index_gen snapshot
                                  (Write_index_latest repository_data expected new))
-       \<and> (response, blob_store') \<in> write_blob
-                                       False
-                                       Index_latest_blob
-                                       (Index_latest_generation new)
-                                       (blob_store state)
+       \<and> (response, repository_store') \<in> write_blob
+                                             False
+                                             Index_latest_blob
+                                             (Index_latest_generation new)
+                                             (blob_store state)
        \<and> state' = state\<lparr>
-         blob_store := blob_store',
+         blob_store := repository_store',
          in_flight  := Some (Write_index_gen snapshot (Set_safe_generation
                                                            repository_data
                                                            expected
@@ -730,10 +730,10 @@ text \<open>
 
 definition read_snapshot_info :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "read_snapshot_info state state' =
-    (\<exists>snapshot repository_data include_global_state indices content blob_store'.
+    (\<exists>snapshot repository_data include_global_state indices content repository_store'.
        Get_snapshot_info snapshot repository_data include_global_state indices
          \<in> restore_snapshots_in_flight state
-       \<and> (Blob_content content, blob_store') \<in>
+       \<and> (Blob_content content, repository_store') \<in>
            read_blob (Snapshot_info_blob snapshot) (blob_store state)
        \<and> state' = state\<lparr>
          restore_snapshots_in_flight := insert
@@ -759,9 +759,9 @@ text \<open>
 
 definition read_global_metadata :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "read_global_metadata state state' =
-    (\<exists>snapshot repository_data indices content blob_store'.
+    (\<exists>snapshot repository_data indices content repository_store'.
        Get_global_metadata snapshot repository_data indices \<in> restore_snapshots_in_flight state
-       \<and> (Blob_content content, blob_store') \<in>
+       \<and> (Blob_content content, repository_store') \<in>
            read_blob (Global_metadata_blob snapshot) (blob_store state)
        \<and> state' = state\<lparr>
          restore_snapshots_in_flight := insert
@@ -783,12 +783,12 @@ text \<open>
 
 definition read_index_metadata :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "read_index_metadata state state' =
-    (\<exists>snapshot repository_data indices outstanding index uuid content blob_store'.
+    (\<exists>snapshot repository_data indices outstanding index uuid content repository_store'.
        Get_index_metadata snapshot repository_data indices outstanding
          \<in> restore_snapshots_in_flight state
        \<and> index \<in> outstanding
        \<and> index_meta_data_generations repository_data snapshot index = Some uuid
-       \<and> (Blob_content content, blob_store') \<in>
+       \<and> (Blob_content content, repository_store') \<in>
            read_blob (Index_metadata_blob index uuid) (blob_store state)
        \<and> state' = state\<lparr>
          restore_snapshots_in_flight := insert
@@ -815,9 +815,9 @@ text \<open>
 
 definition read_shard_snapshot :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "read_shard_snapshot state state' =
-    (\<exists>snapshot index shard files blob_store'.
+    (\<exists>snapshot index shard files repository_store'.
        Load_shard_snapshot snapshot index shard \<in> restore_shards_in_flight state
-       \<and> (Blob_content (Shard_snapshot_content files), blob_store') \<in>
+       \<and> (Blob_content (Shard_snapshot_content files), repository_store') \<in>
            read_blob (Shard_snapshot_blob index shard snapshot) (blob_store state)
        \<and> state' = state\<lparr>
          restore_shards_in_flight := insert
@@ -840,10 +840,10 @@ text \<open>
 
 definition read_data_blob :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "read_data_blob state state' =
-    (\<exists>snapshot index shard outstanding uuid content blob_store'.
+    (\<exists>snapshot index shard outstanding uuid content repository_store'.
        Restore_files snapshot index shard outstanding \<in> restore_shards_in_flight state
        \<and> uuid \<in> outstanding
-       \<and> (Blob_content content, blob_store') \<in>
+       \<and> (Blob_content content, repository_store') \<in>
            read_blob (Data_blob index shard uuid) (blob_store state)
        \<and> state' = state\<lparr>
          restore_shards_in_flight := insert

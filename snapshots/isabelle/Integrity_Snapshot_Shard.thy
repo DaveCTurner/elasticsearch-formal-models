@@ -246,16 +246,16 @@ lemma read_shard_generation_preserves_integrity_invariant:
     and "read_shard_generation state state'"
   shows "integrity_invariant state'"
 proof -
-  from assms(2) obtain snapshot index shard previous history blob_store' where
+  from assms(2) obtain snapshot index shard previous history repository_store' where
     in_flight: "shard_in_flight state = Some (Read_shard_generation snapshot index shard previous)"
-    and read: "(Blob_content (Shard_generation_content history), blob_store') \<in>
+    and read: "(Blob_content (Shard_generation_content history), repository_store') \<in>
         read_blob (Shard_generation_blob index shard previous) (blob_store state)"
     and state': "state' = state\<lparr>
-      blob_store      := blob_store',
+      blob_store      := repository_store',
       shard_in_flight := Some (Write_shard_generation_blob snapshot index shard history)
     \<rparr>"
     by (auto simp: read_shard_generation_def)
-  from read_blob_store[OF read] have store: "blob_store' = blob_store state" .
+  from read_blob_store[OF read] have store: "repository_store' = blob_store state" .
   from read have content: "blob_store state (Shard_generation_blob index shard previous)
                            = Some (Shard_generation_content history)"
     by (simp add: read_blob_def split: option.splits)

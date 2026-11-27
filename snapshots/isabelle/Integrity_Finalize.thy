@@ -212,15 +212,15 @@ lemma get_repository_data_preserves_integrity_invariant:
     and "get_repository_data state state'"
   shows "integrity_invariant state'"
 proof -
-  from assms(3) obtain snapshot generations expected existing metas blob_store' where
+  from assms(3) obtain snapshot generations expected existing metas repository_store' where
     in_flight: "in_flight state = Some (Get_repository_data snapshot generations expected)"
     and read: "if expected = empty_repo_gen
-               then existing = empty_repository_data \<and> blob_store' = blob_store state
-               else (Blob_content (Repository_data_blob existing), blob_store') \<in>
+               then existing = empty_repository_data \<and> repository_store' = blob_store state
+               else (Blob_content (Repository_data_blob existing), repository_store') \<in>
                       read_blob (Index_generation_blob expected) (blob_store state)"
     and fresh: "\<forall>index uuid. metas index = Some uuid \<longrightarrow> uuid \<notin> used_uuids state"
     and state': "state' = state\<lparr>
-      blob_store := blob_store',
+      blob_store := repository_store',
       in_flight  := Some (Write_metadata_blobs
                               snapshot
                               generations
@@ -231,7 +231,7 @@ proof -
       used_uuids := used_uuids state \<union> {uuid. \<exists>index. metas index = Some uuid}
     \<rparr>"
     by (auto simp: get_repository_data_def)
-  from read read_blob_store have store: "blob_store' = blob_store state"
+  from read read_blob_store have store: "repository_store' = blob_store state"
     by (auto split: if_splits)
   have data: "repository_data_at (blob_store state) expected = Some existing"
   proof (cases "expected = empty_repo_gen")
@@ -239,7 +239,7 @@ proof -
     with read show ?thesis by (simp add: repository_data_at_def)
   next
     case False
-    with read have "(Blob_content (Repository_data_blob existing), blob_store') \<in>
+    with read have "(Blob_content (Repository_data_blob existing), repository_store') \<in>
         read_blob (Index_generation_blob expected) (blob_store state)" by simp
     then have "blob_store state (Index_generation_blob expected)
                = Some (Repository_data_blob existing)"
@@ -319,7 +319,7 @@ lemma write_metadata_blob_preserves_integrity_invariant:
   shows "integrity_invariant state'"
 proof -
   from assms(3) obtain snapshot generations expected existing metas outstanding blob_name response
-      blob_store' where
+      repository_store' where
     in_flight: "in_flight state = Some (Write_metadata_blobs
                                             snapshot
                                             generations
@@ -328,10 +328,10 @@ proof -
                                             metas
                                             outstanding)"
     and member: "blob_name \<in> outstanding"
-    and written: "(response, blob_store') \<in>
+    and written: "(response, repository_store') \<in>
         write_blob False blob_name (metadata_blob_content blob_name) (blob_store state)"
     and state': "state' = state\<lparr>
-      blob_store       := blob_store',
+      blob_store       := repository_store',
       in_flight        := Some (Write_metadata_blobs
                                     snapshot
                                     generations
@@ -343,7 +343,7 @@ proof -
     \<rparr>"
     by (auto simp: write_metadata_blob_def)
   from write_blob_overwrite[OF written]
-  have store: "blob_store' = (blob_store state)(blob_name \<mapsto> metadata_blob_content blob_name)"
+  have store: "repository_store' = (blob_store state)(blob_name \<mapsto> metadata_blob_content blob_name)"
     by simp
   from generation_invariant_confined[OF assms(1) in_flight]
   have confined: "outstanding \<subseteq> snapshot_metadata_blobs snapshot metas" by simp

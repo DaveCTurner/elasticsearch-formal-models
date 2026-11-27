@@ -43,16 +43,16 @@ lemma read_shard_generation_preserves_generation_invariant:
     and "read_shard_generation state state'"
   shows "generation_invariant state'"
 proof -
-  from assms(2) obtain snapshot index shard previous history blob_store' where
+  from assms(2) obtain snapshot index shard previous history repository_store' where
     in_flight: "shard_in_flight state = Some (Read_shard_generation snapshot index shard previous)"
-    and read: "(Blob_content (Shard_generation_content history), blob_store') \<in>
+    and read: "(Blob_content (Shard_generation_content history), repository_store') \<in>
         read_blob (Shard_generation_blob index shard previous) (blob_store state)"
     and state': "state' = state\<lparr>
-      blob_store      := blob_store',
+      blob_store      := repository_store',
       shard_in_flight := Some (Write_shard_generation_blob snapshot index shard history)
     \<rparr>"
     by (auto simp: read_shard_generation_def)
-  from read_blob_store[OF read] have "blob_store' = blob_store state" .
+  from read_blob_store[OF read] have "repository_store' = blob_store state" .
   then show ?thesis
     by (intro generation_invariant_data_node_step[OF assms(1)])
       (use state' generation_invariant_stored_uuids[OF assms(1)] in auto)
@@ -64,7 +64,7 @@ lemma write_data_blob_preserves_generation_invariant:
   shows "generation_invariant state'"
 proof -
   from assms(2) obtain snapshot index shard new_generation files outstanding uuid response
-      blob_store' where
+      repository_store' where
     in_flight: "shard_in_flight state = Some (Write_data_blobs
                                                   snapshot
                                                   index
@@ -73,10 +73,10 @@ proof -
                                                   files
                                                   outstanding)"
     and member: "uuid \<in> outstanding"
-    and written: "(response, blob_store') \<in>
+    and written: "(response, repository_store') \<in>
         write_blob False (Data_blob index shard uuid) Data_content (blob_store state)"
     and state': "state' = state\<lparr>
-      blob_store       := blob_store',
+      blob_store       := repository_store',
       shard_in_flight  := Some (Write_data_blobs
                                     snapshot
                                     index
@@ -89,9 +89,9 @@ proof -
     \<rparr>"
     by (auto simp: write_data_blob_def)
   from write_blob_overwrite[OF written]
-  have store: "blob_store' = (blob_store state)(Data_blob index shard uuid \<mapsto> Data_content)"
+  have store: "repository_store' = (blob_store state)(Data_blob index shard uuid \<mapsto> Data_content)"
     by simp
-  have "stored_uuids blob_store' \<subseteq> stored_uuids (blob_store state)
+  have "stored_uuids repository_store' \<subseteq> stored_uuids (blob_store state)
           \<union> set_option (blob_uuid (Data_blob index shard uuid))"
     unfolding store by (rule stored_uuids_write)
   moreover have "shard_chosen_uuids (Write_data_blobs
@@ -113,7 +113,7 @@ lemma write_shard_snapshot_blob_preserves_generation_invariant:
     and "write_shard_snapshot_blob state state'"
   shows "generation_invariant state'"
 proof -
-  from assms(2) obtain snapshot index shard new_generation files response blob_store' where
+  from assms(2) obtain snapshot index shard new_generation files response repository_store' where
     in_flight: "shard_in_flight state = Some (Write_data_blobs
                                                   snapshot
                                                   index
@@ -121,24 +121,24 @@ proof -
                                                   new_generation
                                                   files
                                                   {})"
-    and written: "(response, blob_store') \<in>
+    and written: "(response, repository_store') \<in>
         write_blob
             False
             (Shard_snapshot_blob index shard snapshot)
             (Shard_snapshot_content files)
             (blob_store state)"
     and state': "state' = state\<lparr>
-      blob_store       := blob_store',
+      blob_store       := repository_store',
       shard_in_flight  := Some (Report_shard_generation snapshot index shard new_generation),
       blob_overwritten := (blob_overwritten state
                            \<or> blob_store state (Shard_snapshot_blob index shard snapshot) \<noteq> None)
     \<rparr>"
     by (auto simp: write_shard_snapshot_blob_def)
   from write_blob_overwrite[OF written]
-  have store: "blob_store' = (blob_store state)
+  have store: "repository_store' = (blob_store state)
                 (Shard_snapshot_blob index shard snapshot \<mapsto> Shard_snapshot_content files)"
     by simp
-  have "stored_uuids blob_store' \<subseteq> stored_uuids (blob_store state)
+  have "stored_uuids repository_store' \<subseteq> stored_uuids (blob_store state)
           \<union> set_option (blob_uuid (Shard_snapshot_blob index shard snapshot))"
     unfolding store by (rule stored_uuids_write)
   moreover have "shard_chosen_uuids (Write_data_blobs snapshot index shard new_generation files {})
@@ -168,20 +168,20 @@ lemma write_shard_generation_blob_preserves_generation_invariant:
     and "write_shard_generation_blob state state'"
   shows "generation_invariant state'"
 proof -
-  from assms(2) obtain snapshot index shard history new_generation files response blob_store' where
+  from assms(2) obtain snapshot index shard history new_generation files response repository_store' where
     in_flight: "shard_in_flight state = Some (Write_shard_generation_blob
                                                   snapshot
                                                   index
                                                   shard
                                                   history)"
-    and written: "(response, blob_store') \<in>
+    and written: "(response, repository_store') \<in>
         write_blob
             False
             (Shard_generation_blob index shard new_generation)
             (Shard_generation_content (history \<union> files))
             (blob_store state)"
     and state': "state' = state\<lparr>
-      blob_store       := blob_store',
+      blob_store       := repository_store',
       shard_in_flight  := Some (Write_data_blobs
                                     snapshot
                                     index
@@ -196,11 +196,11 @@ proof -
     \<rparr>"
     by (auto simp: write_shard_generation_blob_def)
   from write_blob_overwrite[OF written]
-  have store: "blob_store' = (blob_store state)
+  have store: "repository_store' = (blob_store state)
                   (Shard_generation_blob index shard new_generation \<mapsto>
                      Shard_generation_content (history \<union> files))"
     by simp
-  have "stored_uuids blob_store' \<subseteq> stored_uuids (blob_store state)
+  have "stored_uuids repository_store' \<subseteq> stored_uuids (blob_store state)
           \<union> set_option (blob_uuid (Shard_generation_blob index shard new_generation))"
     unfolding store by (rule stored_uuids_write)
   moreover have "{uuid. Stored_file uuid \<in> files} \<subseteq> data_file_uuid ` files"
@@ -223,14 +223,14 @@ lemma get_repository_data_preserves_generation_invariant:
     and "get_repository_data state state'"
   shows "generation_invariant state'"
 proof -
-  from assms(2) obtain snapshot generations expected existing metas blob_store' where
+  from assms(2) obtain snapshot generations expected existing metas repository_store' where
     in_flight: "in_flight state = Some (Get_repository_data snapshot generations expected)"
     and read: "if expected = empty_repo_gen
-               then existing = empty_repository_data \<and> blob_store' = blob_store state
-               else (Blob_content (Repository_data_blob existing), blob_store') \<in>
+               then existing = empty_repository_data \<and> repository_store' = blob_store state
+               else (Blob_content (Repository_data_blob existing), repository_store') \<in>
                       read_blob (Index_generation_blob expected) (blob_store state)"
     and state': "state' = state\<lparr>
-      blob_store := blob_store',
+      blob_store := repository_store',
       in_flight  := Some (Write_metadata_blobs
                               snapshot
                               generations
@@ -241,7 +241,7 @@ proof -
       used_uuids := used_uuids state \<union> {uuid. \<exists>index. metas index = Some uuid}
     \<rparr>"
     by (auto simp: get_repository_data_def)
-  from read read_blob_store have store: "blob_store' = blob_store state"
+  from read read_blob_store have store: "repository_store' = blob_store state"
     by (auto split: if_splits)
   have chosen: "{uuid. \<exists>blob_name \<in> snapshot_metadata_blobs snapshot metas.
                           blob_uuid blob_name = Some uuid}
@@ -260,7 +260,7 @@ lemma write_metadata_blob_preserves_generation_invariant:
   shows "generation_invariant state'"
 proof -
   from assms(2) obtain snapshot generations expected existing metas outstanding blob_name response
-      blob_store' where
+      repository_store' where
     in_flight: "in_flight state = Some (Write_metadata_blobs
                                             snapshot
                                             generations
@@ -269,10 +269,10 @@ proof -
                                             metas
                                             outstanding)"
     and member: "blob_name \<in> outstanding"
-    and written: "(response, blob_store') \<in>
+    and written: "(response, repository_store') \<in>
         write_blob False blob_name (metadata_blob_content blob_name) (blob_store state)"
     and state': "state' = state\<lparr>
-      blob_store       := blob_store',
+      blob_store       := repository_store',
       in_flight        := Some (Write_metadata_blobs
                                     snapshot
                                     generations
@@ -284,13 +284,13 @@ proof -
     \<rparr>"
     by (auto simp: write_metadata_blob_def)
   from write_blob_overwrite[OF written]
-  have store: "blob_store' = (blob_store state)(blob_name \<mapsto> metadata_blob_content blob_name)"
+  have store: "repository_store' = (blob_store state)(blob_name \<mapsto> metadata_blob_content blob_name)"
     by simp
   from generation_invariant_confined[OF assms(1) in_flight]
   have confined: "outstanding \<subseteq> snapshot_metadata_blobs snapshot metas" by simp
   have not_root: "\<forall>blob_generation. blob_name \<noteq> Index_generation_blob blob_generation"
     using snapshot_metadata_blobs_not_root member confined by blast
-  have "stored_uuids blob_store' \<subseteq> stored_uuids (blob_store state)
+  have "stored_uuids repository_store' \<subseteq> stored_uuids (blob_store state)
           \<union> set_option (blob_uuid blob_name)"
     unfolding store by (rule stored_uuids_write)
   moreover have chosen: "finalize_chosen_uuids (Write_metadata_blobs
@@ -302,7 +302,7 @@ proof -
                                                     outstanding)
                            \<subseteq> used_uuids state"
     by (rule generation_invariant_finalize_chosen_uuids[OF assms(1) in_flight])
-  ultimately have uuids: "stored_uuids blob_store' \<subseteq> used_uuids state"
+  ultimately have uuids: "stored_uuids repository_store' \<subseteq> used_uuids state"
     using member generation_invariant_stored_uuids[OF assms(1)]
     by (auto simp: subset_iff split: option.splits)
   show ?thesis
@@ -551,16 +551,16 @@ lemma write_index_blob_preserves_generation_invariant:
     and "write_index_blob state state'"
   shows "generation_invariant state'"
 proof -
-  from assms(2) obtain snapshot repository_data expected new response blob_store' where
+  from assms(2) obtain snapshot repository_data expected new response repository_store' where
     in_flight: "in_flight state = Some (Write_index_gen snapshot
                                           (Write_index_blob repository_data expected new))"
-    and written: "(response, blob_store') \<in> write_blob
-                                                True
-                                                (Index_generation_blob new)
-                                                (Repository_data_blob repository_data)
-                                                (blob_store state)"
+    and written: "(response, repository_store') \<in> write_blob
+                                                      True
+                                                      (Index_generation_blob new)
+                                                      (Repository_data_blob repository_data)
+                                                      (blob_store state)"
     and state': "state' = state\<lparr>
-      blob_store               := blob_store',
+      blob_store               := repository_store',
       in_flight                := (case response of
                        Write_succeeded \<Rightarrow>
                          Some (Write_index_gen snapshot (Write_index_latest
@@ -584,7 +584,7 @@ proof -
   then have absent: "blob_store state (Index_generation_blob new) = None" by blast
   from write_blob_create_if_absent_missing[OF written absent]
   have response: "response = Write_succeeded"
-    and store: "blob_store' = (blob_store state)(Index_generation_blob new \<mapsto>
+    and store: "repository_store' = (blob_store state)(Index_generation_blob new \<mapsto>
       Repository_data_blob repository_data)"
     by simp_all
   from assms(1) have
@@ -621,21 +621,21 @@ lemma write_index_latest_preserves_generation_invariant:
     and "write_index_latest state state'"
   shows "generation_invariant state'"
 proof -
-  from assms(2) obtain snapshot repository_data expected new response blob_store' where
+  from assms(2) obtain snapshot repository_data expected new response repository_store' where
     in_flight: "in_flight state = Some (Write_index_gen snapshot
                                           (Write_index_latest repository_data expected new))"
-    and written: "(response, blob_store') \<in> write_blob
-                                                False
-                                                Index_latest_blob
-                                                (Index_latest_generation new)
-                                                (blob_store state)"
+    and written: "(response, repository_store') \<in> write_blob
+                                                      False
+                                                      Index_latest_blob
+                                                      (Index_latest_generation new)
+                                                      (blob_store state)"
     and state': "state' = state\<lparr>
-      blob_store := blob_store',
+      blob_store := repository_store',
       in_flight  := Some (Write_index_gen snapshot (Set_safe_generation repository_data expected new))
     \<rparr>"
     by (auto simp: write_index_latest_def)
   from write_blob_overwrite[OF written]
-  have store: "blob_store' = (blob_store state)(Index_latest_blob \<mapsto> Index_latest_generation new)"
+  have store: "repository_store' = (blob_store state)(Index_latest_blob \<mapsto> Index_latest_generation new)"
     by simp
   from generation_invariant_operation[OF assms(1) in_flight]
     generation_invariant_claim[OF assms(1) in_flight, of new]
