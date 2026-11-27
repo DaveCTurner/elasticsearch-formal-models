@@ -1,0 +1,4 @@
+session Snapshots = HOL +
+  sessions "HOL-Library"
+  theories
+    "Identifiers"
