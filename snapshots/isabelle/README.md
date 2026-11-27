@@ -146,8 +146,10 @@ The graph then continues:
   once": no live blob is ever rewritten with different content. This is what
   lets "the blob exists" stand for "the restored bytes are the snapshotted
   bytes". Names derived from a `snapshot_id` are *not* fresh, because an id can
-  in principle be reused (assumption A3, section DESIGN.md section 17), so for
-  those blobs write-once is a property to prove, not something to assume.
+  in principle be reused (assumption A3, DESIGN.md section 17), so for those
+  blobs write-once is not assumed. They can be overwritten, atomically (A9), by
+  another valid capture for the same snapshot (JAVA-5): the model keeps their
+  content abstract and requires only that they are present.
 - **Scope of "restorable".** It is a statement about the repository's blobs:
   everything a restore must read is present and was written by the snapshot.
   It does not say that a restore *succeeds*. Version compatibility,
@@ -253,6 +255,7 @@ this list. Keep it short, and add to it only when a proof demands it.
 | A6 | A data node either uploads bytes faithfully from the Lucene commit or fails the shard snapshot. Local corruption is detected, not uploaded as success. | Checksum verification on upload. The correctness of the commit itself is out of scope. See DESIGN.md section 8. |
 | A7 | Distinct repositories, in the same or different projects, have disjoint blob namespaces. Becomes a hypothesis at M11 (DESIGN.md section 13), when isolation is proved. | Required for repositories to be independent. Violating it is a form of A4. |
 | A8 | Cluster state may be lost (full restart, repository re-registered). When it is, the generation is recovered from the blob container, which must then give a consistent view of `index-<generation>` blobs. See DESIGN.md section 11. | Needed only for that recovery path. Everywhere else the store's list may be stale. |
+| A9 | An overwriting write (`failIfAlreadyExists=false`) of a metadata blob is atomic: a reader sees the old content or the new, never a torn blob. A stale writer's overwrite may land, and replaces the blob with another valid capture of the same snapshot's metadata. | Maintainer's decision (JAVA-5). The metadata is captured after the snapshot is ready to finalize, so any version is valid. Two restores may see different metadata, which is accepted. |
 
 A4 is worth challenging in a later phase: a model with two writer clusters
 would show what the system does when it is violated.
@@ -336,7 +339,7 @@ the model teaches us where the real joints are.
    completion, then remove unreferenced blobs from the fixed list computed
    earlier (DESIGN.md section 17, requirements 1 and 2), with reference counting
    for shared metadata and data blobs. Adds `delete_is_all_or_nothing` and the
-   stale-blob rules (retention of the previous generation, JAVA-3).
+   stale-blob rules. There is no retention window (JAVA-3): the proof shows a delete removes only blobs no snapshot in the latest generation references.
 5. **M4, concurrent snapshots and deletes (no faults).** The hard core of the
    protocol, proved on a reliable store with one master before any fault
    model exists. Several snapshots and deletes in flight on one repository:
@@ -380,7 +383,8 @@ the model teaches us where the real joints are.
    late, which the M4 abort case has already modelled in miniature.
 
    Steps: (1) an ambiguous `write_blob` (success reported as failure) with
-   deferred cleanup; (2) a partial `delete_blobs_ignoring_if_not_exists`; (3) a
+   deferred cleanup, followed by the resolution of the root generation before
+   the next write (JAVA-6, issue #165731); (2) a partial `delete_blobs_ignoring_if_not_exists`; (3) a
    partial blob under its final name; (4) the compare-and-set register and a
    zombie master whose blob writes land late; (5) a cluster-state update whose
    response says it failed although it took effect, which ends the submitting
@@ -405,7 +409,7 @@ section 18, and is revised as the earlier milestones teach us more.
   overlapping-namespace model for A7.
 
 Candidate Java issues in `JAVA_ISSUES.md` are resolved when their milestone
-arrives, not before: JAVA-3 at M3 and M5, JAVA-4 at M5, JAVA-1 and JAVA-2 at M7.
+arrives, not before: JAVA-3 at M3 (reasoned not an issue, confirmed by the delete proof), JAVA-6 and JAVA-4 at M5, JAVA-1 and JAVA-2 at M7.
 
 If M1 to M3 turn out painful, change the abstraction before continuing. They
 are the cheapest place to discover that it is wrong.
