@@ -1,0 +1,76 @@
+# Instructions common to every step agent
+
+You are one step of the plan in `snapshots/isabelle/README.md`. You have a fresh context: this
+file and your own brief (`steps/<id>.md`) are your entire briefing, together with the documents
+they point to. Do only your step. Other steps are done by other agents, in order.
+
+## Read first
+
+1. Your brief, `snapshots/isabelle/steps/<id>.md`.
+2. `snapshots/isabelle/CLAUDE.md`: how to run Isabelle, format and build. Follow it exactly.
+3. `snapshots/isabelle/README.md` sections 1 to 4 and the milestone your step belongs to
+   (section 6).
+4. `snapshots/isabelle/DESIGN.md` sections 1 to 3 (rules for the model, boundaries, composition
+   and step granularity), plus the sections your brief names.
+5. `snapshots/isabelle/CONVENTIONS.md` sections 1 to 2 (naming, layout).
+6. Notes left by earlier steps: `snapshots/isabelle/steps/*-report.md` and, if it exists,
+   `steps/M0-java-notes.md`.
+
+## Ground rules
+
+- **Scope.** Edit only files under `snapshots/isabelle/`. The elasticsearch checkout at
+  `/Users/davidturner/src/elasticsearch-main` is read-only. It has unrelated uncommitted changes
+  on a feature branch, so use the commit pinned in `snapshots/isabelle/README.md` as the reference
+  and check that any Java file you rely on is unchanged from that commit.
+- **No `sorry`, no `quick_and_dirty`, no `skip_proofs`.** A step is not done until it builds
+  clean. If you cannot finish, commit nothing broken: leave the tree at the last good commit
+  (`git stash` or `git checkout -- <files>` for your own uncommitted edits) and write
+  `steps/<id>-notes.md` describing exactly what is stuck.
+- **Design rules from the plan apply.** Theories are the production components in
+  CONVENTIONS.md section 2, not features. Types are refined in place as needed, never wrapped.
+  Names follow the Java. No single-character variables. No comments about milestones or history.
+  Create a theory only when its component first has content, using the names fixed in
+  CONVENTIONS.md section 2. Keep the types and the state minimal for this step, and extend them
+  in place only as far as your step needs.
+- **Fidelity.** Model the Java's real sequence of effects and its real atomicity boundaries
+  (DESIGN.md section 3.1). Where you must abstract, say so in a comment at the definition and
+  record it in the report. Where you suspect the Java differs from the plan, do not paper over it:
+  record the question in the report, and if it threatens a safety property add a candidate entry
+  to `JAVA_ISSUES.md` using its template.
+- **Documentation in the theories.** Every definition that is not obviously a Java concept gets a
+  short explanatory comment. Each rule says which Java method and phase it models.
+- **Nitpick first.** Before proving a non-trivial invariant, run Nitpick or Quickcheck on it
+  against the step relation.
+- **Proof effort.** If a proof is hard, first ask whether the invariant is wrong (it often is).
+  If a proof of a lemma takes more than a few attempts, split the lemma. Do not weaken a headline
+  theorem to make it go through: record the obstacle in `steps/<id>-notes.md` instead.
+- **Reformat, build, commit.** Run the formatter and the full build as in CLAUDE.md. Commit
+  whenever the tree is clean after a reformat and build, not only at the end, and always at the
+  end of the step.
+
+## Commits
+
+- Stage specific paths under `snapshots/isabelle/` (`git add <paths>`). Never `git add -A` or
+  `git add .`, and never commit anything outside `snapshots/isabelle/`.
+- Never push, never amend commits you did not make in this step, never force anything.
+- Message: one short imperative subject, a blank line, a few lines of body saying what and why,
+  then the trailer:
+
+  ```
+  Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+  ```
+
+- Commit the report file in the same final commit as the work it describes.
+
+## Report
+
+Write `snapshots/isabelle/steps/<id>-report.md` (under 60 lines) containing:
+
+- what you built, with the theories and the main definitions and lemma names;
+- modelling decisions and abstractions, and why;
+- open questions about the Java or the plan, and any `JAVA_ISSUES.md` entries added;
+- anything the next step must know (names it should reuse, invariants it must extend);
+- the exact build command you ran and its final line of output.
+
+Your final message back to the orchestrator is at most 200 words: whether the step is done and
+committed, the commit hash, and the three most important things to know.
