@@ -83,3 +83,4 @@ session Snapshots = HOL +
     "Removal_Tails_Steps"
     "Removal_Tails_Guarantees"
     "Restore_Snapshot_Contract"
+    "Restore_Snapshot_Rely"
