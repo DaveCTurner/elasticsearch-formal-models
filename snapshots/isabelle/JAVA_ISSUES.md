@@ -70,6 +70,7 @@ Elasticsearch commit examined: `305a80f1d289cbe341f93bd2719ffbc873b6b5ce` (2026-
 - Model consequence: no retention parameter. The delete proof (README section 6, M3) must establish exactly this argument: a delete removes only blobs referenced by no snapshot in the latest generation (see DESIGN.md sections 10 and 16). If the proof cannot, this entry reopens.
 - Notes: whether the Java keeps the previous root generation is an implementation detail the model does not need.
 - Note: finalize itself removes the obsolete shard generation blobs, and the previous root generation, after the new root is written. Those blobs are unreferenced by every snapshot in the latest generation, so this is consistent with the argument, and the proof must cover this removal as well as a delete's.
+- Checked at the finalize cleanup: `Protection_Invariants.thy` proves that no blob of a pending cleanup (previous root generations, obsolete shard generation blobs) is the safe generation's root, referenced by the data of the safe generation or by the data a finalize is writing, or named by a shard snapshot record or a snapshot in progress. No retention window was needed, and nothing in the proof needed more than the maintainer's argument. The proof relies on shard generation UUIDs being fresh (a new snapshot's generation differs from every UUID a cleanup lists) and on the safe generation only growing.
 
 ### JAVA-4: Completeness of partially written blobs
 

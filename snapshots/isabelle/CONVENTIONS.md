@@ -69,8 +69,10 @@ snapshots/isabelle/
                           Integrity_Data_Node_Writes (the data node's blob writes),
                           Integrity_Data_Node_Report (the data node's report to the master),
                           Integrity_Finalize (the master's finalize),
-                          Integrity_Write_Index_Gen (the root-blob protocol) and Integrity_Step
-                          (the preservation lemma for every step).
+                          Integrity_Write_Index_Gen (the root-blob protocol), Protection_Invariants
+                          (the clauses that no pending cleanup lists a blob that a readable
+                          generation or an operation in flight needs, with their preservation
+                          lemmas) and Integrity_Step (the preservation lemma for every step).
   System_Invariant.thy    the conjunction of the families and its preservation by every step
   Safety.thy              the headline theorems of README.md section 4, derived from System_Invariant
 ```

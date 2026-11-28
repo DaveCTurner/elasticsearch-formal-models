@@ -6,7 +6,7 @@ section \<open>Restore invariants\<close>
 
 text \<open>
   The clauses about restores in flight (every blob the next read of a restore names is present,
-  and stays present while the store only grows) and the preservation of those clauses by each
+  and stays present: the cleanup removes only blobs a restore never reads) and the preservation of those clauses by each
   rule. The clauses about finalized snapshots, which are part of the same invariant, are in
   @{text Restore_Finalized_Snapshots}, and their conjunction is assembled in @{text Restore_Step}.
 \<close>
@@ -201,8 +201,8 @@ primrec restore_shard_next_reads :: "restore_shard \<Rightarrow> blob_name set"
 
 text \<open>
   Every master's restore record resolved a snapshot that is @{const restorable_data} in the
-  repository data it holds. The restore only reads, and nothing is deleted, so the blobs it will
-  read stay present.
+  repository data it holds. The restore only reads, and the cleanup deletes only blobs of kinds a restore never
+  reads, so the blobs it will read stay present.
 \<close>
 
 definition restore_snapshot_integrity :: "system_state \<Rightarrow> bool"

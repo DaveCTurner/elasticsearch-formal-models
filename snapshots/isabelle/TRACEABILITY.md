@@ -45,7 +45,7 @@ section "Tasks and records" at the end.
 | Rule | Java | Atomicity | Abstraction | Name |
 | --- | --- | --- | --- | --- |
 | `get_repository_data` | BSR 1974 (`getRepositoryData`, 2557-2597) | one blob read of `index-<safe generation>` | The Java normally returns the cached copy: the model is as fresh as the read, a stronger assumption. Chooses the fresh index-metadata UUIDs here (local): one per index of the snapshot, however many shards the index has. Always writes a fresh index metadata blob (no identifier deduplication, 2067-2077). | none |
-| `write_metadata_blob` | BSR 1996-2102 | one blob write per blob; the three kinds are concurrent | Root `meta-`, index `meta-` and root `snap-` writes are one rule over an outstanding set. Names derived from the snapshot id are written non-atomically (JAVA-5). `maxSnapshotCount` (1977) and the cleanup after the response (2135-2288) are not modelled. | none |
+| `write_metadata_blob` | BSR 1996-2102 | one blob write per blob; the three kinds are concurrent | Root `meta-`, index `meta-` and root `snap-` writes are one rule over an outstanding set. Names derived from the snapshot id are written non-atomically (JAVA-5). `maxSnapshotCount` (1977) is not modelled. The cleanup after the response is `set_safe_generation` (list fixed) and `delete_old_metadata_blob` (deletes). | none |
 
 ## `Blob_Store_Repository.thy`: `writeIndexGen`
 
@@ -57,7 +57,13 @@ section "Tasks and records" at the end.
 | `mark_repo_corrupted` | BSR 2900-2950 | one master-service task | The operation always fails afterwards. Proved unreachable. | none |
 | `write_index_blob` | BSR 3196-3202 (`writeAtomic`, `failIfAlreadyExists=true`) | one conditional create | An ambiguous write (took effect, reported failure) is not modelled. | none |
 | `write_index_latest` | BSR 3301-3322 (`maybeWriteIndexLatest`) | one atomic overwrite; failures ignored | Always written, where the Java writes only if `SUPPORT_URL_REPO` (default true). The model never reads `index.latest`: the master in consistent mode does not. | none |
-| `set_safe_generation` | BSR 3221-3263 (step 3) | one master-service task | Applies the finalize state filter (3246-3250) and sets `finalized`. The re-basing of other operations' `repositoryStateId` (3395-3425) is not modelled, because no other operation exists. **open**: the repository UUID update (3241-3245) is ignored. | none |
+| `set_safe_generation` | BSR 3221-3263 (step 3); the cleanup list is BSR 2224-2262 (`cleanupOldMetadata`, list computed at 2231-2262) | one master-service task; the list is local computation after the reply to the caller and merges into this step (DESIGN.md section 3.1) | Applies the finalize state filter (3246-3250), sets `finalized` and, on success, creates the cleanup record with the list fixed from the old data (read from the blob at the expected generation, which is the Java's local `existingRepositoryData`, immutable) and the new data (`cleanup_old_metadata_blobs`). The root range is `max(max(expected-1,0), new-1000)` up to `new-1` as in the Java. The finalize context's obsolete generations (`FinalizeSnapshotContext.obsoleteShardGenerations`, from clones and replaced statuses) are always empty here. An empty list makes no record, as the Java starts no task. The re-basing of other operations' `repositoryStateId` (3395-3425) is not modelled, because no other operation exists. **open**: the repository UUID update (3241-3245) is ignored. | none |
+
+## `Blob_Store_Repository.thy`: cleanup after finalize
+
+| Rule | Java | Atomicity | Abstraction | Name |
+| --- | --- | --- | --- | --- |
+| `delete_old_metadata_blob` | BSR 2263-2285 (`threadPool.executor(SNAPSHOT).execute`, `deleteFromContainer` at 2386-2406, bulk `deleteBlobsIgnoringIfNotExists`) | the delete runs in a separate snapshot-pool task after the finalize replied, so the next snapshot may start meanwhile (`cleanup_in_flight` is separate from `in_flight`); the bulk delete is one blob per step in any order (DESIGN.md section 3.1, decision 3) | Reliable store: no failed or partial delete, no failure log path. A blob of the list that is already absent is not an error. `onDone` (2279) has no effect in the model. | `Delete_old_metadata_blobs`, `cleanup_in_flight` |
 
 ## `Blob_Store_Repository.thy` and `Restore_Service.thy`: restore
 
@@ -77,6 +83,7 @@ section "Tasks and records" at the end.
 | --- | --- | --- |
 | `set_pending_generation_task`, `set_safe_generation_task`, `mark_repo_corrupted_task` (`Cluster_State.thy`) | the master-service tasks of `writeIndexGen` and `markRepoCorrupted` | A task returns whether it took effect and the new metadata. |
 | `create_snapshot_task`, `report_shard_success_task`, `complete_snapshot_task` | `SnapshotsService` cluster-state updates for create, shard report and end | `SnapshotsInProgress` is reduced to a map from snapshot to shard statuses (`Shard_init`, `Shard_success`), one entry per (index, shard) of the snapshot. |
+| `cleanup_old_metadata` (`Blob_Store_Repository.thy`), `cleanup_old_metadata_blobs` (`Repository_Data.thy`) | `BlobStoreRepository.cleanupOldMetadata` (2224-2288) | The record holds the blobs of the list fixed at `set_safe_generation` not yet deleted; any number of records may be pending. Clauses `cleanup_blobs_removable` and `cleanup_blobs_superseded` (`Protection_Invariants.thy`) say no listed blob is protected. |
 | `write_index_gen`, `finalize_snapshot`, `snapshot_shard`, `restore_snapshot`, `restore_shard` (`Blob_Store_Repository.thy`) | the running methods | In-flight records whose constructors are positions in the method (DESIGN.md section 2). The data node's `snapshot_shard` records are held in `shard_in_flight`, a map keyed by (index, shard); each names only blobs of its own shard's container (`shard_record_blobs`, clause `shard_record_own_shard`). |
 | `Repository_Data.thy`: `repository_data`, `reachable_blobs`, `intact`, `restorable` | `RepositoryData`, the reference graph of README.md section 3 | `repository_data` omits `uuid`, `clusterUUID`, snapshot details and `genId` (the blob name carries it). `index_meta_data_generations` maps a snapshot and an index straight to the blob UUID, without the identifier. |
 

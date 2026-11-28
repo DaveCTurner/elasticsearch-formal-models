@@ -853,7 +853,7 @@ subsection \<open>Rules of the restore reads\<close>
 text \<open>
   Every read is one atomic step (assumption A9) and changes nothing in the store, the cluster state
   or any other operation's record. A read of a blob that is absent has no step, because the model
-  has no blob store faults and no deletes. In the Java such a read fails the restore
+  has no blob store faults, and the cleanup deletes only blobs a restore never reads. In the Java such a read fails the restore
   (@{text NoSuchFileException} becomes @{text SnapshotMissingException}); the model does not
   represent that failure. A record moves to its next position by replacing itself in the set of records.
 \<close>
