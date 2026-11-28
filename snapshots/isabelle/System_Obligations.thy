@@ -32,7 +32,10 @@ locale system_obligations =
            (shard_view (system_common sys'))"
     and obligation_shard_confined:
     "others_step Shard_component sys sys' \<Longrightarrow>
-       rely_shard_confined (shard_view (system_common sys)) (shard_view (system_common sys'))"
+       rely_shard_confined
+           (system_shard sys)
+           (shard_view (system_common sys))
+           (shard_view (system_common sys'))"
     and obligation_shard_markers:
     "others_step Shard_component sys sys' \<Longrightarrow>
        rely_shard_markers

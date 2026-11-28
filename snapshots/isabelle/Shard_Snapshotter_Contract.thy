@@ -359,17 +359,40 @@ definition rely_shard_history_stays :: "shard_records \<Rightarrow> shard_shared
           shard_store shared blob_name \<noteq> None \<longrightarrow> shard_store shared' blob_name \<noteq> None))"
 
 text \<open>
-  SH-R3 for the blobs, and SH-G2 and SH-G4 seen from outside: the environment never writes inside
-  a shard container. It may remove a blob there (a cleanup of old shard generation blobs), and what
-  stays has its content. The shard snapshots of every shard are the data node's records, so the
-  writes of other shard snapshots are local steps and not the environment's.
+  The blobs of a record whose content the footprint reads: the shard generation blob and the shard
+  snapshot blob the record relies on, from which the data blobs it lists are found.
 \<close>
 
-definition rely_shard_confined :: "shard_shared \<Rightarrow> shard_shared \<Rightarrow> bool"
-  where "rely_shard_confined shared shared' =
+primrec record_read_blobs :: "shard_snapshot \<Rightarrow> blob_name set"
+  where "record_read_blobs (Read_history snapshot index shard previous) =
+    {Shard_generation_blob index shard previous}"
+  | "record_read_blobs (Write_generation snapshot index shard history) = {}"
+  | "record_read_blobs (Upload_data snapshot index shard new files outstanding) =
+    {Shard_generation_blob index shard new}"
+  | "record_read_blobs (Report_result snapshot index shard new) =
+    {Shard_generation_blob index shard new, Shard_snapshot_blob index shard snapshot}"
+
+text \<open>
+  SH-R3 for the blobs, and SH-G2 and SH-G4 seen from outside: the environment does not write a
+  snapshot blob or a data blob inside a shard container, and does not write over any blob there.
+  It may remove a blob (a cleanup of old shard generation blobs), and what stays has its content.
+  The one thing it may add is a shard generation blob of a fresh UUID (the delete rewrites the
+  generation of a shard it removes snapshots from), never a blob that a record reads, and the UUID
+  is then used. The shard snapshots of every shard are the data node's records, so the writes of
+  other shard snapshots are local steps and not the environment's.
+\<close>
+
+definition rely_shard_confined ::
+  "shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_shared \<Rightarrow> bool"
+  where "rely_shard_confined records shared shared' =
     (\<forall>blob_name. blob_shard blob_name \<noteq> None \<longrightarrow>
        shard_store shared' blob_name = shard_store shared blob_name
-       \<or> shard_store shared' blob_name = None)"
+       \<or> shard_store shared' blob_name = None
+       \<or> (shard_store shared blob_name = None
+          \<and> (\<exists>index shard uuid. blob_name = Shard_generation_blob index shard uuid
+                                \<and> uuid \<in> chosen_uuids shared')
+          \<and> (\<forall>key operation. records key = Some operation
+               \<longrightarrow> blob_name \<notin> record_read_blobs operation)))"
 
 text \<open>
   What the environment does to the markers (SH-R2, SH-R3 and the hand-over of SIP-G2). A marker
@@ -405,7 +428,7 @@ definition rely_shard_fresh :: "shard_shared \<Rightarrow> shard_shared \<Righta
 definition shard_rely :: "shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_shared \<Rightarrow> bool"
   where "shard_rely records shared shared' =
     (rely_shard_history_stays records shared shared'
-     \<and> rely_shard_confined shared shared'
+     \<and> rely_shard_confined records shared shared'
      \<and> rely_shard_markers records shared shared'
      \<and> rely_shard_fresh shared shared')"
 

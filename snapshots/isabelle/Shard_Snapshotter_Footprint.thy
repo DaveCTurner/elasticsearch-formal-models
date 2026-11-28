@@ -50,15 +50,6 @@ text \<open>
   the record relies on, to find the data blobs they list. A write elsewhere does not change it.
 \<close>
 
-primrec record_read_blobs :: "shard_snapshot \<Rightarrow> blob_name set"
-  where "record_read_blobs (Read_history snapshot index shard previous) =
-    {Shard_generation_blob index shard previous}"
-  | "record_read_blobs (Write_generation snapshot index shard history) = {}"
-  | "record_read_blobs (Upload_data snapshot index shard new files outstanding) =
-    {Shard_generation_blob index shard new}"
-  | "record_read_blobs (Report_result snapshot index shard new) =
-    {Shard_generation_blob index shard new, Shard_snapshot_blob index shard snapshot}"
-
 lemma record_read_blobs_relied:
   "record_read_blobs operation \<subseteq> record_relied_blobs store operation"
   by (cases operation) auto
@@ -595,7 +586,7 @@ lemma shard_protects_stable_after_rely:
   shows "shard_protects records shared' = shard_protects records shared"
 proof -
   from assms have stays: "rely_shard_history_stays records shared shared'"
-    and confined: "rely_shard_confined shared shared'"
+    and confined: "rely_shard_confined records shared shared'"
     by (simp_all add: shard_rely_def)
   have "\<And>key. (case records key of
                  None \<Rightarrow> {}
@@ -627,10 +618,10 @@ proof -
         show "shard_store shared' blob_name = shard_store shared blob_name"
         proof (cases "shard_store shared blob_name = None")
           case True
-          from confined shard
+          from confined shard True Some read
           have "shard_store shared' blob_name = shard_store shared blob_name
                 \<or> shard_store shared' blob_name = None"
-            by (simp add: rely_shard_confined_def)
+            unfolding rely_shard_confined_def by metis
           with True show ?thesis by auto
         next
           case False
@@ -638,7 +629,8 @@ proof -
               shard_store shared blob_name \<noteq> None \<longrightarrow> shard_store shared' blob_name \<noteq> None"
             unfolding rely_shard_history_stays_def by blast
           with relied False have "shard_store shared' blob_name \<noteq> None" by blast
-          from rely_kept[OF confined shard this] show ?thesis .
+          from rely_kept[OF confined shard False this]
+          show ?thesis .
         qed
       qed
       from record_relied_blobs_same[OF this] Some show ?thesis by simp

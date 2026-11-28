@@ -7,8 +7,8 @@ section \<open>The environment keeps the guarantee\<close>
 text \<open>
   The environment obligation of the framework: any step that satisfies the rely keeps the
   guarantee, whether or not the state is reachable (@{text shard_guarantee_after_rely}). The
-  rely says what survives: the blobs a record relies on are not removed, nothing is written in a
-  shard container, a marker of a recorded shard stays until its report, and used UUIDs stay used.
+  rely says what survives: the blobs a record relies on are not removed, no snapshot or data
+  blob and no existing blob is written in a shard container, a marker of a recorded shard stays until its report, and used UUIDs stay used.
   The lemmas below first turn that into statements about single blobs.
 \<close>
 
@@ -20,7 +20,7 @@ text \<open>
 
 lemma generation_ok_after_rely:
   assumes "shard_generation_blob_ok store index shard uuid"
-    and "\<forall>blob_name. blob_shard blob_name \<noteq> None \<longrightarrow>
+    and "\<forall>blob_name. blob_shard blob_name \<noteq> None \<longrightarrow> store blob_name \<noteq> None \<longrightarrow>
            store' blob_name = store blob_name \<or> store' blob_name = None"
     and "\<forall>blob_name \<in> insert (Shard_generation_blob index shard uuid)
                               (blob_children store (Shard_generation_blob index shard uuid)).
@@ -42,7 +42,7 @@ proof -
                                                                        shard
                                                                        uuid)
           \<or> store' (Shard_generation_blob index shard uuid) = None"
-      using assms(2) by simp
+      using assms(2)[rule_format, of "Shard_generation_blob index shard uuid"] content by simp
     moreover have "store' (Shard_generation_blob index shard uuid) \<noteq> None"
       using assms(3) content by simp
     ultimately show ?thesis by simp
@@ -60,7 +60,7 @@ qed
 
 lemma snapshot_ok_after_rely:
   assumes "shard_snapshot_blob_ok store index shard snapshot"
-    and "\<forall>blob_name. blob_shard blob_name \<noteq> None \<longrightarrow>
+    and "\<forall>blob_name. blob_shard blob_name \<noteq> None \<longrightarrow> store blob_name \<noteq> None \<longrightarrow>
            store' blob_name = store blob_name \<or> store' blob_name = None"
     and "\<forall>blob_name \<in> insert (Shard_snapshot_blob index shard snapshot)
                               (blob_children store (Shard_snapshot_blob index shard snapshot)).
@@ -82,7 +82,7 @@ proof -
                                                                          shard
                                                                          snapshot)
           \<or> store' (Shard_snapshot_blob index shard snapshot) = None"
-      using assms(2) by simp
+      using assms(2)[rule_format, of "Shard_snapshot_blob index shard snapshot"] content by simp
     moreover have "store' (Shard_snapshot_blob index shard snapshot) \<noteq> None"
       using assms(3) content by simp
     ultimately show ?thesis by simp
@@ -99,7 +99,16 @@ proof -
 qed
 
 lemma rely_kept:
-  assumes "rely_shard_confined shared shared'" and "blob_shard blob_name \<noteq> None"
+  assumes "rely_shard_confined records shared shared'" and "blob_shard blob_name \<noteq> None"
+    and "shard_store shared blob_name \<noteq> None" and "shard_store shared' blob_name \<noteq> None"
+  shows "shard_store shared' blob_name = shard_store shared blob_name"
+  using assms unfolding rely_shard_confined_def by metis
+
+text \<open>A blob that is not a shard generation blob is never new after a rely step.\<close>
+
+lemma rely_kept_not_generation:
+  assumes "rely_shard_confined records shared shared'" and "blob_shard blob_name \<noteq> None"
+    and "\<forall>index shard uuid. blob_name \<noteq> Shard_generation_blob index shard uuid"
     and "shard_store shared' blob_name \<noteq> None"
   shows "shard_store shared' blob_name = shard_store shared blob_name"
   using assms unfolding rely_shard_confined_def by metis
@@ -111,15 +120,17 @@ text \<open>
 
 lemma position_after_rely:
   assumes "shard_position_ok shared operation"
-    and "rely_shard_history_stays records shared shared'" and "rely_shard_confined shared shared'"
+    and "rely_shard_history_stays records shared shared'"
+    and "rely_shard_confined records shared shared'"
     and "rely_shard_markers records shared shared'"
     and "records key = Some operation"
   shows "shard_position_ok shared' operation"
 proof -
   have conf: "\<forall>blob_name. blob_shard blob_name \<noteq> None \<longrightarrow>
+      shard_store shared blob_name \<noteq> None \<longrightarrow>
       shard_store shared' blob_name = shard_store shared blob_name
       \<or> shard_store shared' blob_name = None"
-    using assms(3) by (simp add: rely_shard_confined_def)
+    using assms(3) unfolding rely_shard_confined_def by metis
   have stays: "\<forall>blob_name \<in> record_relied_blobs (shard_store shared) operation.
       shard_store shared blob_name \<noteq> None \<longrightarrow> shard_store shared' blob_name \<noteq> None"
     using assms(2,5) unfolding rely_shard_history_stays_def by blast
@@ -165,7 +176,7 @@ proof -
       have "shard_store shared' (Shard_generation_blob index shard new)
             = shard_store shared (Shard_generation_blob index shard new)
             \<or> shard_store shared' (Shard_generation_blob index shard new) = None"
-        using conf by simp
+        using conf[rule_format, of "Shard_generation_blob index shard new"] content by simp
       moreover have "shard_store shared' (Shard_generation_blob index shard new) \<noteq> None"
         using stays content Upload_data by simp
       ultimately show ?thesis by simp
@@ -189,8 +200,14 @@ proof -
       fix uuid
       assume "uuid \<in> outstanding"
       with absent have "shard_store shared (Data_blob index shard uuid) = None" by blast
-      with conf[rule_format, of "Data_blob index shard uuid"]
-      show "shard_store shared' (Data_blob index shard uuid) = None" by simp
+      show "shard_store shared' (Data_blob index shard uuid) = None"
+      proof (rule ccontr)
+        assume present: "shard_store shared' (Data_blob index shard uuid) \<noteq> None"
+        from rely_kept_not_generation[OF assms(3) _ _ present] \<open>shard_store shared (Data_blob index
+                                                                         shard
+                                                                         uuid) = None\<close>
+        show False using present by simp
+      qed
     qed
     from assigned[OF _ pend] Upload_data have "shard_assigned shared' snapshot index shard" by simp
     with Upload_data kept content files covered' absent'
@@ -211,7 +228,8 @@ qed
 
 lemma entries_agree_after_rely:
   assumes "record_entries_agree (shard_store shared) operation"
-    and "rely_shard_history_stays records shared shared'" and "rely_shard_confined shared shared'"
+    and "rely_shard_history_stays records shared shared'"
+    and "rely_shard_confined records shared shared'"
     and "records key = Some operation"
   shows "record_entries_agree (shard_store shared') operation"
 proof -
@@ -227,7 +245,7 @@ proof -
       and entry: "entries (snapshot_name_of snapshot) = Some files" by auto
     from stays Upload_data content
     have "shard_store shared' (Shard_generation_blob index shard new) \<noteq> None" by simp
-    from rely_kept[OF assms(3) _ this] content entry Upload_data
+    from rely_kept[OF assms(3) _ _ this] content entry Upload_data
     show ?thesis by auto
   next
     case (Report_result snapshot index shard new)
@@ -241,7 +259,7 @@ proof -
     have gen_present: "shard_store shared' (Shard_generation_blob index shard new) \<noteq> None"
       and written_present: "shard_store shared' (Shard_snapshot_blob index shard snapshot) \<noteq> None"
       by simp_all
-    from rely_kept[OF assms(3) _ gen_present] rely_kept[OF assms(3) _ written_present]
+    from rely_kept[OF assms(3) _ _ gen_present] rely_kept[OF assms(3) _ _ written_present]
       content written entry Report_result show ?thesis by auto
   qed simp_all
 qed
@@ -263,7 +281,7 @@ proof -
     and no_overwrite: "\<not> overwrote_blob shared"
     by (simp_all add: shard_guarantee_def)
   from assms(2) have history: "rely_shard_history_stays records shared shared'"
-    and confined: "rely_shard_confined shared shared'"
+    and confined: "rely_shard_confined records shared shared'"
     and markers: "rely_shard_markers records shared shared'"
     and fresh: "rely_shard_fresh shared shared'"
     by (simp_all add: shard_rely_def)
@@ -294,7 +312,7 @@ proof -
                       \<and> shard_position_written operation"
     proof (cases "Init_marker snapshot index shard previous \<in> shard_markers shared")
       case True
-      moreover from rely_kept[OF confined _ present'] present'
+      moreover from rely_kept_not_generation[OF confined _ _ present'] present'
       have "shard_store shared (Shard_snapshot_blob index shard snapshot) \<noteq> None" by simp
       ultimately show ?thesis
         using owned unfolding pending_snapshot_blobs_owned_def by blast
@@ -313,11 +331,19 @@ proof -
     fix blob_name uuid
     assume present': "shard_store shared' blob_name \<noteq> None"
       and shard: "blob_shard blob_name \<noteq> None" and named: "blob_uuid blob_name = Some uuid"
-    from rely_kept[OF confined shard present'] present'
-    have "shard_store shared blob_name \<noteq> None" by simp
-    with uuids shard named have "uuid \<in> chosen_uuids shared"
-      by (auto simp: shard_blobs_uuids_used_def)
-    with fresh show "uuid \<in> chosen_uuids shared'" by (auto simp: rely_shard_fresh_def)
+    show "uuid \<in> chosen_uuids shared'"
+    proof (cases "shard_store shared blob_name = None")
+      case True
+      with confined shard present' obtain index shard_id uuid' where
+        "blob_name = Shard_generation_blob index shard_id uuid'" "uuid' \<in> chosen_uuids shared'"
+        unfolding rely_shard_confined_def by metis
+      with named show ?thesis by simp
+    next
+      case False
+      with uuids shard named have "uuid \<in> chosen_uuids shared"
+        by (auto simp: shard_blobs_uuids_used_def)
+      with fresh show ?thesis by (auto simp: rely_shard_fresh_def)
+    qed
   qed
   from fresh no_overwrite have "\<not> overwrote_blob shared'" by (auto simp: rely_shard_fresh_def)
   with sound' owned' generations' uuids' show ?thesis by (auto simp: shard_guarantee_def)
