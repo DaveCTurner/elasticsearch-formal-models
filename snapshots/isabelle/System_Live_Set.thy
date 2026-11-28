@@ -49,10 +49,6 @@ definition removal_record_blobs :: "removal_record \<Rightarrow> blob_name set"
 
 text \<open>The indices of the shards of the entries of the master.\<close>
 
-definition entry_indices :: "sip_state \<Rightarrow> index_id set"
-  where "entry_indices state =
-    {index. \<exists>entry \<in> set (entries state). \<exists>shard. shards entry (index, shard) \<noteq> None}"
-
 text \<open>The indices of the shard snapshots of the data node.\<close>
 
 definition shard_record_indices :: "shard_records \<Rightarrow> index_id set"

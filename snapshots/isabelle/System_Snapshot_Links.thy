@@ -110,6 +110,12 @@ next
     by (auto simp: live_entries_created_def event_snapshots_def split: option.splits sip_event.splits)
 qed
 
+text \<open>The indices of the shards of the entries of the master.\<close>
+
+definition entry_indices :: "sip_state \<Rightarrow> index_id set"
+  where "entry_indices state =
+    {index. \<exists>entry \<in> set (entries state). \<exists>shard. shards entry (index, shard) \<noteq> None}"
+
 subsection \<open>A shard that has started stays started\<close>
 
 text \<open>
@@ -123,7 +129,9 @@ definition nonqueued :: "snapshot_entry \<Rightarrow> shard_key \<Rightarrow> bo
 
 definition entry_grows :: "snapshot_entry \<Rightarrow> snapshot_entry \<Rightarrow> bool"
   where "entry_grows entry entry' =
-    (snapshot entry' = snapshot entry \<and> (\<forall>key. nonqueued entry key \<longrightarrow> nonqueued entry' key))"
+    (snapshot entry' = snapshot entry
+     \<and> (\<forall>key. nonqueued entry key \<longrightarrow> nonqueued entry' key)
+     \<and> (\<forall>key. shards entry' key \<noteq> None \<longrightarrow> shards entry key \<noteq> None))"
 
 lemma entry_grows_refl: "entry_grows entry entry"
   by (simp add: entry_grows_def)
@@ -199,20 +207,28 @@ lemma rebase_entries_grows:
 
 lemma rewrite_generations_grows: "entry_grows entry (rewrite_generations finished entry)"
 proof -
-  have "\<And>key. nonqueued entry key \<Longrightarrow> nonqueued (rewrite_generations finished entry) key"
+  have nonq: "\<And>key. nonqueued entry key \<Longrightarrow> nonqueued (rewrite_generations finished entry) key"
     by (auto simp: nonqueued_def rewrite_generations_def split: option.splits shard_status.splits)
-  then show ?thesis by (simp add: entry_grows_def rewrite_generations_def)
+  have dom: "\<And>key. shards (rewrite_generations finished entry) key \<noteq> None \<Longrightarrow> shards entry key \<noteq> None"
+  proof -
+    fix key
+    assume "shards (rewrite_generations finished entry) key \<noteq> None"
+    then show "shards entry key \<noteq> None"
+      by (cases "shards entry key") (auto simp: rewrite_generations_def split: option.splits shard_status.splits)
+  qed
+  from nonq dom show ?thesis by (simp add: entry_grows_def rewrite_generations_def)
 qed
 
 lemma sip_step_entries_grow:
   assumes "sip_step state event state'" and "entry' \<in> set (entries state')"
   shows "(\<exists>entry \<in> set (entries state). entry_grows entry entry')
          \<or> (\<exists>snapshot_id keys. event = Some (Create_snapshot snapshot_id keys)
-                               \<and> snapshot entry' = snapshot_id)"
+                               \<and> snapshot entry' = snapshot_id
+                               \<and> (\<forall>key. shards entry' key \<noteq> None \<longrightarrow> key \<in> keys))"
   using assms(1)
 proof (cases rule: sip_step.cases)
   case (create_snapshot snapshot_id keys)
-  with assms(2) show ?thesis by (auto dest: entry_grows_in)
+  with assms(2) show ?thesis by (auto dest: entry_grows_in split: if_splits)
 next
   case (update_shard_snapshot_status snapshot_id index shard generation before entry after previous)
   with assms(2) have "entry' \<in> set before
@@ -1173,7 +1189,8 @@ proof -
           with started named show ?thesis by (auto simp: entry_grows_def)
         next
           assume "\<exists>new_snapshot keys. event = Some (Create_snapshot new_snapshot keys)
-                                      \<and> snapshot entry' = new_snapshot"
+                                      \<and> snapshot entry' = new_snapshot
+                                      \<and> (\<forall>key. shards entry' key \<noteq> None \<longrightarrow> key \<in> keys)"
           with fresh named created show ?thesis by (auto simp: event_snapshots_def)
         qed
       qed
@@ -1313,7 +1330,8 @@ proof -
         with carry show ?thesis by blast
       next
         assume "\<exists>new_snapshot keys. event = Some (Create_snapshot new_snapshot keys)
-                                    \<and> snapshot entry' = new_snapshot"
+                                    \<and> snapshot entry' = new_snapshot
+                                    \<and> (\<forall>key. shards entry' key \<noteq> None \<longrightarrow> key \<in> keys)"
         with fresh named assms(1) show ?thesis by (auto simp: event_snapshots_def)
       qed
     qed
@@ -2216,6 +2234,35 @@ proof -
     qed
     from inherit[OF before] show "snapshot_id \<in> system_created sys'
                                   \<and> snapshot_id \<notin> entry_snapshots (system_sip sys')" .
+  qed
+qed
+
+lemma sip_step_entry_indices:
+  assumes "sip_step state event state'"
+  shows "entry_indices state' \<subseteq> entry_indices state \<union> event_indices event"
+proof
+  fix index
+  assume "index \<in> entry_indices state'"
+  then obtain entry' shard where member: "entry' \<in> set (entries state')"
+    and named: "shards entry' (index, shard) \<noteq> None" by (auto simp: entry_indices_def)
+  from sip_step_entries_grow[OF assms member] show "index \<in> entry_indices state \<union> event_indices event"
+  proof
+    assume "\<exists>entry \<in> set (entries state). entry_grows entry entry'"
+    then obtain entry where old_member: "entry \<in> set (entries state)" and grows: "entry_grows entry entry'"
+      by blast
+    from grows have dom: "\<forall>key. shards entry' key \<noteq> None \<longrightarrow> shards entry key \<noteq> None"
+      by (simp add: entry_grows_def)
+    from dom named have "shards entry (index, shard) \<noteq> None" by blast
+    with old_member show ?thesis unfolding entry_indices_def by blast
+  next
+    assume "\<exists>snapshot_id keys. event = Some (Create_snapshot snapshot_id keys)
+                               \<and> snapshot entry' = snapshot_id
+                               \<and> (\<forall>key. shards entry' key \<noteq> None \<longrightarrow> key \<in> keys)"
+    then obtain snapshot_id keys where event: "event = Some (Create_snapshot snapshot_id keys)"
+      and keyed: "\<forall>key. shards entry' key \<noteq> None \<longrightarrow> key \<in> keys" by blast
+    from keyed named have "(index, shard) \<in> keys" by blast
+    then have "index \<in> fst ` keys" by (auto intro: image_eqI[of index fst "(index, shard)"])
+    with event show ?thesis by (simp add: event_indices_def)
   qed
 qed
 
