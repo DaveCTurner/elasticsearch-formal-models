@@ -1,0 +1,96 @@
+# Shard snapshotter (SH)
+
+Status: draft. Subsystem layer.
+
+## Java
+
+`BlobStoreRepository.snapshotShard` / `doSnapshotShard` (the data-node blob work) and
+`SnapshotShardsService` (reacting to markers and reporting). Notes: `steps/M0-java-notes.md` section 1.
+
+## Owns
+
+Nothing in shared state except the blobs it writes in its own shard container
+`indices/<index id>/<shard id>/`, and its local record of one shard snapshot in flight.
+
+## The view from outside
+
+From the master's point of view a shard snapshot is **an `INIT` marker followed later by a completion
+message**. Everything between (reading the history, choosing and uploading files, writing the generation
+blob) is internal. The contract below states the effect of the whole thing at that boundary.
+
+## Events in
+
+- **`INIT` marker(snapshot, index, shard, generation)** assigned to this node. `generation` is the
+  previous shard generation or `_new` (SIP-G2).
+- Abort or node-removal pause for that marker.
+
+## Events out
+
+- **`shard_snapshot_result(snapshot, shard, success(new generation) | failure)`**, sent to the master.
+  The new generation is chosen by the data node (a fresh UUID, the master has no claim step).
+
+## Internal steps (not part of the interface)
+
+In the order of the Java: read `index-<generation>` (unless `_new`); diff the files (local); write the new
+`index-<new generation>` blob, **before any data blob**; write the new `__<uuid>` data blobs concurrently,
+in any order; write the shard-level `snap-<snapshot uuid>.dat`; report. On failure of the upload or the
+`snap-` write, delete the data blobs this shard snapshot uploaded, ignoring failure of that delete, and leave
+the new `index-` blob as an orphan.
+
+## Guarantees
+
+- **SH-G1 (success).** If it reports success with generation `g'` for snapshot `S`, shard `k`, started with
+  generation `g`: the blob `index-g'` is present and lists the history of `g` plus `S`'s files; every stored
+  file of `S` is present, whether reused from the history or uploaded; the shard-level `snap-S` blob is
+  present and names those files; and every history file it lists is present.
+- **SH-G2 (confinement).** It writes only inside the container of shard `k`. Every blob it writes has a
+  fresh UUID name, except `snap-S`, whose name is derived from `S` (BC name classes). It never writes to a
+  blob named in the history, and never overwrites any blob. Its only deletes are of data blobs it uploaded
+  itself in this shard snapshot.
+- **SH-G3 (failure).** If it fails, the only blobs it leaves are unreferenced: new data blobs it did not
+  delete, a new `index-g'` blob, perhaps `snap-S`. None is in the data of any generation, so none can make
+  the repository corrupt. The failure reports the generation the master gave (`g`), not `g'`.
+- **SH-G4 (independence).** Instances for different shards touch disjoint containers. Instances that touch
+  the same container (two snapshots of one shard, or a zombie and its replacement) write disjoint fresh
+  names, except possibly `snap-S` for the *same* snapshot, which A9 covers.
+- **SH-G5 (no reads of others).** It reads only `index-g` (history) and nothing else in the repository.
+
+## Rely conditions
+
+- **SH-R1 (history stays).** From the start until the master accepts its result, the blob `index-g` and every
+  data blob that the history lists are present: nothing removes them. Discharged by: SIP-G3 (no delete runs
+  while a shard snapshot runs) and DC-G2 (a cleanup removes only unreferenced blobs, and these are referenced
+  by the data of the safe generation that gave `g`).
+- **SH-R2 (serial per shard).** No other shard snapshot of the same shard starts from the same generation
+  `g` until this one completes. Discharged by: SIP-G1, SIP-G2.
+- **SH-R3 (snapshot id not reused).** The id `S` is not being created, finalized or deleted concurrently by
+  another actor, so `snap-S` is written only by this shard snapshot. Discharged by: SIP-G9, FN-R3.
+- **SH-R4 (atomic reads).** A9. Discharged by: BC-G2.
+- **SH-R5 (UUID freshness).** A3.
+
+## Independence
+
+By SH-G2 and SH-G4 any two shard snapshots, in any interleaving, commute with respect to the blobs the
+other relies on. A delete or cleanup does not commute with a shard snapshot that reuses a history blob:
+SH-R1 and SIP-G3 are what separate them.
+
+## Faults and zombies
+
+A **zombie data node** (disconnected, replaced, aborted) goes on running and writes only what SH-G2 allows. Its
+completion is rejected (SIP-G6), so what it wrote is an unreferenced orphan (SH-G3). An ambiguous blob write
+makes the shard snapshot fail or succeed as if the write had landed. Partial new blobs (JAVA-4) are
+unreferenced until the `snap-` blob names them, and the `snap-` blob is written after they are complete.
+
+## Existing model
+
+`Blob_Store_Repository.thy` (the in-flight record and the rules `read_shard_generation`,
+`write_shard_generation_blob`, `write_data_blob`, `write_shard_snapshot_blob`), `Snapshot_Shards_Service.thy`
+(`start_snapshot_shard`, `report_shard_generation`), and the integrity clauses `shard_snapshot_integrity`
+and `shard_record_own_shard`. These are the implementation model: proving SH-G1 to SH-G5 from them under
+SH-R1 to SH-R5 is a refinement of this contract, and is mostly the existing local invariants.
+
+## Open questions
+
+- The Java's recovery path when the history blob is missing (not modelled; SH-R1 says it cannot happen).
+- Multi-part files and the verification read after upload (not modelled).
+- Whether `snap-S` can be written by a zombie *after* the master has deleted `S` (SH-R3, JAVA-5, DC).
