@@ -64,12 +64,11 @@ they point to. Do only your step. Other steps are done by other agents, in order
 - Stage specific paths under `snapshots/isabelle/` (`git add <paths>`). Never `git add -A` or
   `git add .`, and never commit anything outside `snapshots/isabelle/`.
 - Never push, never amend commits you did not make in this step, never force anything.
-- Message: one short imperative subject, a blank line, a few lines of body saying what and why,
-  then the trailer:
-
-  ```
-  Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
-  ```
+- Message: a short imperative subject that **starts with the step id when the commit belongs to a step**
+  (`M3.1: Key the shard generation blob by snapshot name`, `M2-R: Split Protection_Invariants`,
+  `M4-C: Review the SH contract`), a blank line, then a few lines of body saying what and why. Commits that
+  belong to no step (housekeeping, plan documents) have a plain subject. **No `Co-Authored-By` trailer and no other
+  attribution line.**
 
 - Commit the report file in the same final commit as the work it describes.
 
