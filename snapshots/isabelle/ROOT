@@ -96,5 +96,6 @@ session Snapshots = HOL +
     "System_Steps"
     "System_Frame"
     "System_Writers"
+    "System_Discharge"
     "System_Obligations"
     "System_Closure"
