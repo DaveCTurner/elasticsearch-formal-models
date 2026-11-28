@@ -73,7 +73,17 @@ record system =
   system_delete :: delete_local
   system_removal :: removal_local
   system_restore :: restore_local
+  system_created :: "snapshot_id set"
   system_common :: system_shared
+
+text \<open>
+  @{text system_created} is a ghost of the proofs, not Java state: the snapshot ids that a create
+  has ever used. It is the model of assumption A3 for snapshot ids (JAVA-8): the create task
+  generates the snapshot UUID afresh each time it executes, so a snapshot id is never used twice,
+  and the names derived from it (@{text "snap-<uuid>.dat"}, @{text "meta-<uuid>.dat"}) are never
+  written again after the snapshot has gone. The create rule of the system chooses an id outside
+  this set (@{text System_Steps}). It is not in the shared part, since no component reads it.
+\<close>
 
 subsection \<open>The view the protected set reads\<close>
 

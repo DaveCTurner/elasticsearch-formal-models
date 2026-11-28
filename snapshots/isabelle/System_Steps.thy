@@ -73,7 +73,8 @@ definition system_initial :: "system \<Rightarrow> bool"
     \<and> delete_initial (system_delete sys) (delete_view (system_common sys))
     \<and> system_removal.removal_initial (system_removal sys) (removal_shared_of sys)
     \<and> restore_initial (system_restore sys) (restore_view (system_common sys))
-    \<and> system_results (system_common sys) = (\<lambda>snapshot_id index_shard. None)"
+    \<and> system_results (system_common sys) = (\<lambda>snapshot_id index_shard. None)
+    \<and> system_created sys = {}"
 
 text \<open>
   The guarantee of the system is the conjunction of the guarantees of the components, each on its
@@ -111,6 +112,21 @@ definition sip_local_event :: "sip_state \<Rightarrow> sip_event option \<Righta
      | Some _ \<Rightarrow> False)"
 
 text \<open>
+  The snapshot id that an event of the master introduces: the id of a create. A3 for snapshot ids
+  (JAVA-8, @{text system_created}): the create task generates the snapshot UUID afresh each time it
+  executes, so the id of a create is not one that any create has used, and the rule
+  @{text sip_alone} requires the id of a create to be outside @{text system_created}. A retried
+  create gets a new id. The fix is a change to the Java; at the pinned commit the id comes from the
+  request, so a retry reuses it.
+\<close>
+
+definition event_snapshots :: "sip_event option \<Rightarrow> snapshot_id set"
+  where "event_snapshots event =
+    (case event of
+       Some (Create_snapshot snapshot_id _) \<Rightarrow> {snapshot_id}
+     | _ \<Rightarrow> {})"
+
+text \<open>
   The result that the master records when it accepts a shard's report: the generation the shard
   reported, for the snapshot and the shard.
 \<close>
@@ -134,7 +150,11 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
     sip_alone:
       "\<lbrakk> sip_step (system_sip sys) event sip_after;
          sip_local_event (system_sip sys) event;
-         sys' = sys\<lparr>system_sip := sip_after\<rparr> \<rbrakk> \<Longrightarrow>
+         event_snapshots event \<inter> system_created sys = {};
+         sys' = sys\<lparr>
+           system_sip     := sip_after,
+           system_created := system_created sys \<union> event_snapshots event
+         \<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Sip_component} sys sys'"
   | publish_markers:
       "\<lbrakk> marker_entry \<in> set (entries (system_sip sys));
