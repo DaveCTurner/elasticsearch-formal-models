@@ -24,6 +24,7 @@ definition initial_state :: "system_state \<Rightarrow> bool"
      \<and> snapshots_in_progress state = Map.empty
      \<and> shard_in_flight state = Map.empty
      \<and> in_flight state = None
+     \<and> cleanup_in_flight state = {}
      \<and> restore_snapshots_in_flight state = {}
      \<and> restore_shards_in_flight state = {}
      \<and> finalized state = {}
@@ -290,6 +291,7 @@ lemma initial_state_exists:
       snapshots_in_progress       = Map.empty,
       shard_in_flight             = Map.empty,
       in_flight                   = None,
+      cleanup_in_flight           = {},
       finalized                   = {},
       restore_snapshots_in_flight = {},
       restore_shards_in_flight    = {},

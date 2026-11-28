@@ -354,7 +354,7 @@ lemma set_safe_generation_preserves_finalized_in_repository:
     and "set_safe_generation state state'"
   shows "finalized_in_repository state'"
 proof -
-  from assms(4) obtain snapshot repository_data expected new succeeded metadata' where
+  from assms(4) obtain snapshot repository_data expected new succeeded metadata' cleanups where
     in_flight: "in_flight state = Some (Write_index_gen snapshot
                                           (Set_safe_generation repository_data expected new))"
     and task: "(succeeded, metadata')
@@ -366,7 +366,8 @@ proof -
                                 then complete_snapshot_task snapshot (snapshots_in_progress state)
                                 else snapshots_in_progress state),
       finalized             := (if succeeded then insert snapshot (finalized state)
-                                else finalized state)
+                                else finalized state),
+      cleanup_in_flight     := cleanups
     \<rparr>"
     by (auto simp: set_safe_generation_def)
   have store: "blob_store state' = blob_store state" using state' by simp
@@ -559,7 +560,7 @@ lemma set_safe_generation_preserves_in_progress_not_in_repository:
     and "set_safe_generation state state'"
   shows "in_progress_not_in_repository state'"
 proof -
-  from assms(3) obtain snapshot repository_data expected new succeeded metadata' where
+  from assms(3) obtain snapshot repository_data expected new succeeded metadata' cleanups where
     in_flight: "in_flight state = Some (Write_index_gen snapshot
                                           (Set_safe_generation repository_data expected new))"
     and task: "(succeeded, metadata')
@@ -571,7 +572,8 @@ proof -
                                 then complete_snapshot_task snapshot (snapshots_in_progress state)
                                 else snapshots_in_progress state),
       finalized             := (if succeeded then insert snapshot (finalized state)
-                                else finalized state)
+                                else finalized state),
+      cleanup_in_flight     := cleanups
     \<rparr>"
     by (auto simp: set_safe_generation_def)
   from assms(1) have single: "\<And>one other. snapshots_in_progress state one \<noteq> None

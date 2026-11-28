@@ -335,6 +335,34 @@ datatype restore_shard =
     Load_shard_snapshot snapshot_id index_id shard_id
   | Restore_files snapshot_id index_id shard_id "uuid set"
 
+subsection \<open>The cleanup in flight\<close>
+
+text \<open>
+  The cleanup that follows a finalize (@{text "BlobStoreRepository.cleanupOldMetadata"},
+  @{text "BlobStoreRepository.java:2224-2288"}). The Java reports the finalize done first, then
+  fixes the list of blobs to delete from the old and the new repository data, and deletes them
+  with one bulk @{text deleteBlobsIgnoringIfNotExists} in a separate task on a snapshot thread.
+  The record holds the blobs of that list not yet deleted. It is separate from the finalize
+  record: the finalize ends at the safe generation, and the next snapshot may start while a
+  cleanup is pending, as it does in the Java.
+\<close>
+
+datatype cleanup_old_metadata = Delete_old_metadata_blobs "blob_name set"
+
+text \<open>The blobs of the list a cleanup has still to delete.\<close>
+
+primrec cleanup_outstanding :: "cleanup_old_metadata \<Rightarrow> blob_name set"
+  where "cleanup_outstanding (Delete_old_metadata_blobs outstanding) = outstanding"
+
+text \<open>
+  The cleanups after one has been added or has lost a blob. A list with nothing to delete starts
+  no task in the Java (@{text "BlobStoreRepository.java:2262"}), so it leaves no record.
+\<close>
+
+definition add_cleanup :: "blob_name set \<Rightarrow> cleanup_old_metadata set \<Rightarrow> cleanup_old_metadata set"
+  where "add_cleanup outstanding cleanups =
+    (if outstanding = {} then cleanups else insert (Delete_old_metadata_blobs outstanding) cleanups)"
+
 subsection \<open>The repository state\<close>
 
 text \<open>
@@ -344,7 +372,8 @@ text \<open>
   one record per shard of the snapshot in progress, keyed by index and shard: the shard snapshots
   of one snapshot run concurrently on the data node, each one a @{text snapshotShard} call.
   @{text in_flight} is the master's finalize, of which there is at most one, since snapshots run
-  one at a time.
+  one at a time. @{text cleanup_in_flight} holds the cleanups that follow finalizes, a set because
+  a cleanup may still be pending when the next snapshot has finalized and started its own.
 
   @{text restore_snapshots_in_flight} and @{text restore_shards_in_flight} are the records of the
   restores, on the master and on the data nodes. Any number of restores may run at once. They are
@@ -368,6 +397,7 @@ record repository_state =
   snapshots_in_progress :: "snapshot_id \<Rightarrow> shard_statuses option"
   shard_in_flight :: "index_id \<times> shard_id \<Rightarrow> snapshot_shard option"
   in_flight :: "finalize_snapshot option"
+  cleanup_in_flight :: "cleanup_old_metadata set"
   finalized :: "snapshot_id set"
   restore_snapshots_in_flight :: "restore_snapshot set"
   restore_shards_in_flight :: "restore_shard set"
@@ -751,7 +781,21 @@ text \<open>
   and the snapshot is finalized because the reply to the caller follows the task's
   @{text clusterStateProcessed}. Re-basing the other operations is not modelled: there is at most
   one operation. Its place is here, in the successful case.
+
+  The same step creates the cleanup record (@{text cleanupOldMetadata},
+  @{text "BlobStoreRepository.java:2224-2288"}). The Java reports the finalize done and then, in
+  local computation that nothing can interfere with, fixes the list of blobs to delete from the
+  existing data and the new data, so the computation merges into this step (DESIGN.md section 3.1).
+  The existing data is a local variable of the Java's @{text finalizeSnapshot}. The model reads the
+  root blob at the expected generation, which holds the same value because root blobs are written
+  once and the expected generation is the safe generation, which the cleanup never removes.
 \<close>
+
+definition existing_repository_data :: "repository_blob_store \<Rightarrow> generation \<Rightarrow> repository_data"
+  where "existing_repository_data repository_store root_generation =
+    (case repository_data_at repository_store root_generation of
+       Some repository_data \<Rightarrow> repository_data
+     | None \<Rightarrow> empty_repository_data)"
 
 definition set_safe_generation :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "set_safe_generation state state' =
@@ -766,7 +810,42 @@ definition set_safe_generation :: "repository_state \<Rightarrow> repository_sta
                                    then complete_snapshot_task snapshot (snapshots_in_progress state)
                                    else snapshots_in_progress state),
          finalized             := (if succeeded then insert snapshot (finalized state)
-                                   else finalized state)
+                                   else finalized state),
+         cleanup_in_flight     := (if succeeded
+                                   then add_cleanup
+                                          (cleanup_old_metadata_blobs
+                                               expected
+                                               new
+                                               (existing_repository_data (blob_store state) expected)
+                                               repository_data)
+                                          (cleanup_in_flight state)
+                                   else cleanup_in_flight state)
+       \<rparr>)"
+
+subsection \<open>Rules of the cleanup\<close>
+
+text \<open>
+  One blob of a cleanup's list is deleted (@{text "BlobStoreRepository.java:2263-2285"}, the bulk
+  @{text deleteBlobsIgnoringIfNotExists} on a snapshot thread). The Java deletes the whole list
+  in one call that only logs a failure, and the model deletes its blobs one per step, in any
+  order, by the container's delete (DESIGN.md section 3.1, decision 3). Deleting a blob that is
+  already absent is not an error. The store is reliable, so there is no failed or partial delete.
+\<close>
+
+definition delete_old_metadata_blob :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
+  where "delete_old_metadata_blob state state' =
+    (\<exists>outstanding blob_name response repository_store'.
+       Delete_old_metadata_blobs outstanding \<in> cleanup_in_flight state
+       \<and> blob_name \<in> outstanding
+       \<and> (response, repository_store') \<in> delete_blobs_ignoring_if_not_exists
+                                             {blob_name}
+                                             (blob_store state)
+       \<and> state' = state\<lparr>
+         blob_store        := repository_store',
+         cleanup_in_flight := add_cleanup
+                                (outstanding - {blob_name})
+                                (cleanup_in_flight state
+                                 - {Delete_old_metadata_blobs outstanding})
        \<rparr>)"
 
 subsection \<open>Rules of the restore reads\<close>
