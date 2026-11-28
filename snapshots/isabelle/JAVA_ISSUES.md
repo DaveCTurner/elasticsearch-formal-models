@@ -124,3 +124,14 @@ Elasticsearch commit examined: `305a80f1d289cbe341f93bd2719ffbc873b6b5ce` (2026-
 - Proposed fix (the maintainer's): generate the UUID when the `CreateSnapshotTask` runs, not up front, so a retry gets a new id. The cost is the one #110216 addressed: a retry after an ambiguous commit can meet the name-in-use check against the entry the earlier execution left, and fail with a name conflict. That is not a safety problem and is accepted.
 - Model consequence: a snapshot id is fresh at each execution of the create task (hypothesis group `fix_java_8`). A retried create gets a new id and does not reuse the derived-name blobs of an earlier one, so the derived names `snap-<uuid>.dat` and `meta-<uuid>.dat` are collision-free (A3). The retry may still fail on the snapshot *name*, which the model does not represent. Contracts FN-R3, DC-R4, SH-R3 and MT-G4 are discharged by this assumption.
 - Notes: this is a Java change the theorems depend on, alongside JAVA-6.
+
+### JAVA-9: A restore can fail when a delete races its reads
+
+- Status: observation, not a safety issue (found by M5.3; decision D17)
+- Property affected: RS-G2 (reads succeed) as stated for an in-use snapshot; no safety property.
+- Java location: `RestoreService.restoreSnapshot` reads the repository data and the snapshot's blobs on the master before `RestoreInProgress` is set in cluster state. The in-use marker therefore does not cover the master's reads (see `steps/M5-3-report.md`).
+- Trace: a restore of snapshot `S` starts and the master reads. A delete of `S` is started before `RestoreInProgress` is set (a delete only checks the marker), publishes a new root without `S`, and its tail removes `S`'s blobs. The restore's later reads find a blob missing and the restore fails.
+- Why it matters: the restore fails with an error, and nothing is corrupted. The failure is the permitted outcome of "restorable until a delete of it starts" (README section 4). It is a usability matter: a restore requested before a delete may fail.
+- Proposed fix: none needed for safety. Setting the marker before the reads would close the window.
+- Model consequence: the restore component sets the in-use marker at its start (as the contract says), so it does not model this window. A phase-F step could model the failure outcome.
+- Notes: not investigated beyond reading.
