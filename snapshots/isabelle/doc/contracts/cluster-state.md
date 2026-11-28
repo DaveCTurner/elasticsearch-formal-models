@@ -78,8 +78,8 @@ messages (see SIP) that the master may accept or reject.
 
 `Cluster_State.thy`: `repository_metadata`, the tasks `set_pending_generation_task`, `set_safe_generation_task`,
 `mark_repo_corrupted_task`, `create_snapshot_task`, `report_shard_success_task`, `complete_snapshot_task` as functions that
-report whether they applied. CS-G1 is how the rules use them (one task, one step). Master sessions, ambiguity (M5) and
-views (M5, M7) are not modelled: the data node reads the state directly. The model's cluster state is a record of
+report whether they applied. CS-G1 is how the rules use them (one task, one step). Master sessions, ambiguity (M7) and
+views (M7, M9) are not modelled: the data node reads the state directly. The model's cluster state is a record of
 `RepositoryMetadata` and a map for `SnapshotsInProgress`; the other three collections do not exist yet.
 
 ## Open questions
