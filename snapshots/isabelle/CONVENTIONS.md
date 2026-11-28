@@ -54,7 +54,7 @@ snapshots/isabelle/
   Snapshot_Shards_Service.thy SnapshotShardsService: the data-node side, including abort and failure
   Snapshots_Service.thy   SnapshotsService: the master side, scheduling, node events, takeover
   Restore_Service.thy     RestoreService, FileRestoreContext, restore from a read-only repository
-  Repositories_Service.thy    RepositoriesService: register, update, unregister (introduced at M11)
+  Repositories_Service.thy    RepositoriesService: register, update, unregister (introduced at M13)
   System.thy              global state, actors (masters, data nodes, remote readers), environment
                           steps, the per-repository step lifted to the whole system
   Generation_Invariants.thy (clauses and helpers), Generation_Preservation_Data_Node.thy and
@@ -63,7 +63,7 @@ snapshots/isabelle/
   Repository_Data_Consistency.thy, Shard_Generation_Invariants.thy, Snapshot_Immutability.thy,
   Scheduling_Invariants.thy, Protection_Invariants.thy
                           the invariant, factored by property family (see below). This
-                          family list is a first guess, and is revised when M3 and M4
+                          family list is a first guess, and is revised when M5 and M6
                           show where the real boundaries are.
                           Restore_Invariants holds the clauses about restores in flight and
                           the clauses that say finalized snapshots stay in the safe generation's
@@ -99,7 +99,7 @@ snapshots/isabelle/
 ```
 
 The list is the end state and is fixed now. A theory is created when its
-component first has content (so `Repositories_Service.thy` appears at M11), but
+component first has content (so `Repositories_Service.thy` appears at M13), but
 its name and role are decided here, and no theory is ever added for a feature
 that belongs to one of these components.
 
@@ -131,7 +131,7 @@ that belongs to one of these components.
   proof does not invalidate unrelated ones. Do not split a component only to
   isolate a feature. Mention the model in the top-level `README.md` once M1 lands.
 - No TLA+ model is planned. Nitpick and Quickcheck give the early
-  counterexample search. If those prove too weak at M4, a small TLC model of
+  counterexample search. If those prove too weak at M6, a small TLC model of
   the concurrency rules is a reasonable stopgap, and it can sit beside the
   Isabelle sources in `snapshots/tla/`.
 
