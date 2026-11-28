@@ -336,10 +336,12 @@ definition wire_unique :: "'v message set \<Rightarrow> bool" where
                                                                      \<and> new_value = new_value')"
 
 text \<open>
-  What the abstract model needs to know about the in-memory state of a data node that is not
-  master-eligible, because its worker will write that state to disk: the position that it has
-  accepted is that of a publication, is not behind the position on disk, and is no later than
-  its current term.
+  What the abstract model needs to know about the in-memory state of a node that is not
+  master-eligible, which runs ahead of its disk: the position that it has accepted is that of a
+  publication, is not behind the position on disk, and is no later than its current term. While
+  the node still holds the term and position that it read at startup (\<open>startup_persisted\<close>), those
+  are the term and position on disk, which is why replacing the state on disk does not change
+  what the abstract model says about the node.
 \<close>
 
 definition memory_link :: "abstract_state \<Rightarrow> 'v node_memory_state \<Rightarrow> 'v node_memory_state \<Rightarrow> bool" where
@@ -347,7 +349,12 @@ definition memory_link :: "abstract_state \<Rightarrow> 'v node_memory_state \<R
     (position_term (last_accepted_position memory_node) = 0
      \<or> (\<exists>publication_history\<in>publications_sent abstract_state. position_of_tip_of publication_history = last_accepted_position memory_node))
     \<and> normalized (last_accepted_position disk_node) \<le> normalized (last_accepted_position memory_node)
-    \<and> position_term (last_accepted_position memory_node) \<le> current_term memory_node"
+    \<and> position_term (last_accepted_position memory_node) \<le> current_term memory_node
+    \<and> (case startup_persisted memory_node of
+         None \<Rightarrow> True
+       | Some (startup_term, startup_position) \<Rightarrow>
+           startup_term = current_term disk_node
+         \<and> startup_position = last_accepted_position disk_node)"
 
 text \<open>
   The state of a node that the abstract model describes is what the node would vote from after a
@@ -388,10 +395,11 @@ text \<open>
   \<^item> Every node's \<open>disk_view\<close> is linked to the abstract node (\<open>node_link\<close>).
   \<^item> A master-eligible node's publish votes were responses, which are in the messages.
   \<^item> A master-eligible node's disk is what its in-memory state writes through to it.
-  \<^item> A data node's in-memory state is linked to its disk (\<open>memory_link\<close>).
+  \<^item> The in-memory state of a node that is not master-eligible is linked to its disk (\<open>memory_link\<close>).
   \<^item> A node that is not master-eligible has not won an election.
   \<^item> Every message is linked to the abstract state (\<open>wire_link\<close>), and publish requests are unique
     by position (\<open>wire_unique\<close>).
+  \<^item> Only a node that is not master-eligible has a \<open>startup_persisted\<close> state.
 \<close>
 
 definition linked :: "config \<Rightarrow> 'v java_state \<Rightarrow> abstract_state \<Rightarrow> bool" where
@@ -402,12 +410,14 @@ definition linked :: "config \<Rightarrow> 'v java_state \<Rightarrow> abstract_
           \<in> java_messages state)
     \<and> (\<forall>node. node_role (java_memory state node) = Master_Eligible \<longrightarrow>
         java_disk state node = disk_of (java_memory state node))
-    \<and> (\<forall>node. node_role (java_memory state node) = Data_Only \<longrightarrow>
+    \<and> (\<forall>node. node_role (java_memory state node) \<noteq> Master_Eligible \<longrightarrow>
         memory_link abstract_state (disk_view state node) (java_memory state node))
     \<and> (\<forall>node. node_role (java_memory state node) \<noteq> Master_Eligible \<longrightarrow>
         \<not> election_won (java_memory state node))
     \<and> (\<forall>message\<in>java_messages state. wire_link abstract_state message)
-    \<and> wire_unique (java_messages state)"
+    \<and> wire_unique (java_messages state)
+    \<and> (\<forall>node. node_role (java_memory state node) = Master_Eligible \<longrightarrow>
+        startup_persisted (java_memory state node) = None)"
 
 lemma linkedD:
   assumes "linked initial_configuration state abstract_state"
@@ -419,10 +429,11 @@ lemma linkedD:
     "wire_unique (java_messages state)"
     "node_role (java_memory state node) = Master_Eligible \<Longrightarrow>
       java_disk state node = disk_of (java_memory state node)"
-    "node_role (java_memory state node) = Data_Only \<Longrightarrow>
+    "node_role (java_memory state node) \<noteq> Master_Eligible \<Longrightarrow>
       memory_link abstract_state (disk_view state node) (java_memory state node)"
     "node_role (java_memory state node) \<noteq> Master_Eligible \<Longrightarrow>
       \<not> election_won (java_memory state node)"
+    "node_role (java_memory state node) = Master_Eligible \<Longrightarrow> startup_persisted (java_memory state node) = None"
   using assms unfolding linked_def by auto
 
 lemma linked_disk_view_disk:
@@ -666,7 +677,7 @@ lemma link_update:
   assumes replies: "\<forall>voter\<in>publish_votes (disk_view new_state node).
     Response_Msg voter Master_Eligible node (last_published_position (disk_view new_state node))
       \<in> java_messages new_state"
-  assumes mem_link: "node_role (java_memory new_state node) = Data_Only \<Longrightarrow>
+  assumes mem_link: "node_role (java_memory new_state node) \<noteq> Master_Eligible \<Longrightarrow>
     memory_link next_abstract_state (disk_view new_state node) (java_memory new_state node)"
   assumes no_won: "node_role (java_memory new_state node) \<noteq> Master_Eligible \<Longrightarrow>
     \<not> election_won (java_memory new_state node)"
@@ -674,6 +685,8 @@ lemma link_update:
   assumes news: "\<And>message. message \<in> java_messages new_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow>
     wire_link next_abstract_state message"
   assumes unique: "wire_unique (java_messages new_state)"
+  assumes unqueued: "node_role (java_memory new_state node) = Master_Eligible \<Longrightarrow>
+    startup_persisted (java_memory new_state node) = None"
   shows "linked initial_configuration new_state next_abstract_state"
 proof -
   have view: "other_node \<noteq> node \<Longrightarrow> disk_view new_state other_node = disk_view state other_node"
@@ -699,7 +712,7 @@ proof -
   moreover have "node_role (java_memory new_state other_node) = Master_Eligible \<Longrightarrow>
       java_disk new_state other_node = disk_of (java_memory new_state other_node)" for other_node
     using disk linkedD(5)[OF old, of other_node] same[of other_node] by (cases "other_node = node") auto
-  moreover have "node_role (java_memory new_state other_node) = Data_Only \<Longrightarrow>
+  moreover have "node_role (java_memory new_state other_node) \<noteq> Master_Eligible \<Longrightarrow>
       memory_link
           next_abstract_state
           (disk_view new_state other_node)
@@ -711,6 +724,9 @@ proof -
   moreover have "node_role (java_memory new_state other_node) \<noteq> Master_Eligible \<Longrightarrow>
       \<not> election_won (java_memory new_state other_node)" for other_node
     using no_won linkedD(7)[OF old, of other_node] same[of other_node] by (cases "other_node = node") auto
+  moreover have "node_role (java_memory new_state other_node) = Master_Eligible \<Longrightarrow>
+      startup_persisted (java_memory new_state other_node) = None" for other_node
+    using unqueued linkedD(8)[OF old, of other_node] same[of other_node] by (cases "other_node = node") auto
   moreover have "wire_link next_abstract_state message" if "message \<in> java_messages new_state" for message
     using that news[of message] wire_frame[OF grown linkedD(3)[OF old, of message]] by blast
   ultimately show ?thesis using unique unfolding linked_def by blast

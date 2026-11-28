@@ -250,7 +250,7 @@ next
             (last_published_position (disk_view ?next_state leader))
           \<in> java_messages ?next_state"
       using next_view by simp
-    show "node_role (java_memory ?next_state leader) = Data_Only \<Longrightarrow>
+    show "node_role (java_memory ?next_state leader) \<noteq> Master_Eligible \<Longrightarrow>
       memory_link ?next_abstract_state (disk_view ?next_state leader) (java_memory ?next_state leader)"
       using master by simp
     show "node_role (java_memory ?next_state leader) \<noteq> Master_Eligible \<Longrightarrow>
@@ -261,6 +261,9 @@ next
       wire_link ?next_abstract_state message" by (rule wires)
     show "wire_unique (java_messages ?next_state)"
       using no_wire_collision[OF linkedD(4)[OF link] no_collision] by simp
+    show "node_role (java_memory ?next_state leader) = Master_Eligible \<Longrightarrow>
+      startup_persisted (java_memory ?next_state leader) = None"
+      using linkedD(8)[OF link, of leader] master by simp
   qed
   note next_linked = this
   have extra: "\<exists>new_history. new_history \<notin> publications_sent abstract_state

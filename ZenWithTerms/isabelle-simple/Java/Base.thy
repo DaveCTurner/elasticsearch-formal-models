@@ -6,10 +6,11 @@ section \<open>Definitions for the Java transcription\<close>
 
 text \<open>
   The role with which a node is running. A master-eligible node can vote and lead, whether or not
-  it is also a data node, and persists its state synchronously. A data node that is not
-  master-eligible persists its state asynchronously. A coordinating-only node does not persist
-  its state. Every role runs \<open>handleStartJoin\<close>, \<open>handlePublishRequest\<close> and \<open>handleCommit\<close> on its
-  own in-memory state, but only a master-eligible node can lead.
+  it is also a data node, and persists its state synchronously. A node that is not master-eligible,
+  whether it holds data or is coordinating-only, keeps the state that it read at startup on disk
+  until the first commit of a state fresher than that, and then replaces it by one that has the
+  initial value. Every role runs \<open>handleStartJoin\<close>, \<open>handlePublishRequest\<close> and \<open>handleCommit\<close>
+  on its own in-memory state, but only a master-eligible node can lead.
 \<close>
 
 datatype role = Master_Eligible | Data_Only | Coordinating_Only
@@ -44,10 +45,12 @@ text \<open>
   The in-memory state of one node: the fields of \<open>PersistedState\<close> as the node's
   \<open>CoordinationState\<close> sees them, and the transient fields of \<open>CoordinationState\<close>. Each field has
   the name of the Java field or getter that it models. The last accepted term and version form a
-  single position. A vote collection is represented by its set of node IDs. The last two fields
-  are the \<open>newCurrentTermQueued\<close> and \<open>newStateQueued\<close> flags of \<open>AsyncPersistedState\<close>, which say
-  that the term, or the accepted state, is waiting to be written to disk. They are only ever set
-  on a data node that is not master-eligible.
+  single position. A vote collection is represented by its set of node IDs.
+
+  The last field, \<open>startup_persisted\<close>, belongs to a node that is not master-eligible. It holds the
+  term and the last accepted position that the node read from its disk at startup, for as long as the
+  node has not yet replaced that state on disk: \<open>None\<close> says that it has, and that a master-eligible
+  node has nothing to replace. See \<open>java_replace_persisted\<close>.
 \<close>
 
 record 'v node_memory_state =
@@ -63,14 +66,11 @@ record 'v node_memory_state =
   last_published_configuration :: config
   publish_votes :: "node set"
   node_role :: role
-  term_queued :: bool
-  state_queued :: bool
+  startup_persisted :: "(nat \<times> position) option"
 
 text \<open>
-  A node that is not master-eligible but holds data persists its term and its last accepted state
-  asynchronously (\<open>GatewayMetaState.AsyncPersistedState\<close>), and replaces both voting
-  configurations of the state that it writes with a marker configuration
-  (\<open>AsyncPersistedState.resetVotingConfiguration\<close>). The marker contains the single ID
+  A node that is not master-eligible replaces the state on its disk once, with a state that has the
+  initial value, and with a marker configuration in place of both voting configurations. The marker contains the single ID
   \<open>STALE_STATE_CONFIG_NODE_ID\<close>, which no real node has. A node that later restarts as
   master-eligible reads this state back. It cannot win an election with such a configuration,
   because no vote is ever cast by the marker's node. The model represents the marker as
@@ -106,21 +106,6 @@ definition disk_of :: "'v node_memory_state \<Rightarrow> 'v node_disk_state" wh
       disk_accepted_configuration  = last_accepted_configuration node_memory_state,
       disk_committed_configuration = last_committed_configuration node_memory_state
     \<rparr>"
-
-text \<open>
-  A data node that is not master-eligible queues the writes of its term and of its last accepted
-  state for its worker (\<open>AsyncPersistedState.setCurrentTerm\<close> and \<open>setLastAcceptedState\<close>). The
-  accepted state is queued again when a commit changes it, which is an over-approximation: the
-  state is only queued if the commit changes the metadata, and the model has no cluster UUID.
-\<close>
-
-definition queue_term :: "'v node_memory_state \<Rightarrow> 'v node_memory_state" where
-  "queue_term node_memory_state =
-    (if node_role node_memory_state = Data_Only then node_memory_state\<lparr>term_queued := True\<rparr> else node_memory_state)"
-
-definition queue_state :: "'v node_memory_state \<Rightarrow> 'v node_memory_state" where
-  "queue_state node_memory_state =
-    (if node_role node_memory_state = Data_Only then node_memory_state\<lparr>state_queued := True\<rparr> else node_memory_state)"
 
 text \<open>
   The position of the last published state is the current term together with the
