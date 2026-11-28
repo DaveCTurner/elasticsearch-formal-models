@@ -80,7 +80,7 @@ operations late, and the container does not distinguish it from any other.
 `write_blob_create_if_absent_keeps_content`, `delete_blobs_absent_unchanged`; BC-G2 is how the store is a map),
 `Repository_Data.thy` (the blob names, `blob_shard`, `blob_children`, and the kinds), `Repository_Data_Cleanup.thy`
 (`restore_read_blob`, `cleanup_blob`). Each operation has a singleton outcome set, so the fault outcomes of the table above
-are added by extending the set (M5). `list_blobs_by_prefix` exists but no rule calls it (BC-G5 is unused until RP-G7).
+are added by extending the set (M7). `list_blobs_by_prefix` exists but no rule calls it (BC-G5 is unused until RP-G7).
 `index.latest` has no blob name in the model (H1).
 
 ## Open questions
