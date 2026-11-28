@@ -452,4 +452,73 @@ proof (elim others_stepE)
   qed
 qed
 
+subsection \<open>The markers\<close>
+
+text \<open>
+  Only the shard snapshotter and the master's publication change the markers, so a step in which the
+  shard snapshotter does not move leaves them as they are or adds the one the master publishes.
+\<close>
+
+lemma system_step_markers:
+  assumes "system_step participants sys sys'" and "Shard_component \<notin> participants"
+  shows "system_markers (system_common sys') = system_markers (system_common sys)
+         \<or> marker_published sys sys'"
+  using system_step_writer[OF assms(1)] assms(2)
+  by (elim disjE)
+     (auto simp: shard_writes_def root_writes_def finalize_writes_def delete_writes_def
+      removal_writes_def restore_writes_def root_inject_def finalize_inject_def delete_inject_def
+      removal_inject_def restore_inject_def)
+
+lemma marker_published_adds:
+  assumes "marker_published sys sys'"
+  shows "system_markers (system_common sys) \<subseteq> system_markers (system_common sys')"
+    and "system_store (system_common sys') = system_store (system_common sys)"
+  using assms by (auto simp: marker_published_def)
+
+text \<open>
+  A marker names a shard generation blob that the data node will read, with the data blobs below
+  it. They are in the protected set, so no step of the others removes them, and none replaces them.
+\<close>
+
+lemma marker_generation_stays:
+  assumes "system_guarantee sys" and "system_step participants sys sys'"
+    and "shard_generation_blob_ok (system_store (system_common sys)) index shard uuid"
+    and "Init_marker marker_snapshot index shard (Shard_generation uuid) \<in> system_markers (system_common sys)"
+  shows "shard_generation_blob_ok (system_store (system_common sys')) index shard uuid"
+proof -
+  let ?store = "system_store (system_common sys)"
+  let ?store' = "system_store (system_common sys')"
+  from assms(3) obtain entries where
+    content: "?store (Shard_generation_blob index shard uuid) = Some (Shard_generation_content entries)"
+    and present: "stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs ?store"
+    by (auto simp: shard_generation_blob_ok_def)
+  have children: "blob_children ?store (Shard_generation_blob index shard uuid)
+                  = stored_data_blobs index shard (listed_files entries)"
+    using content by (simp add: blob_children_def)
+  have protected: "insert (Shard_generation_blob index shard uuid)
+                      (stored_data_blobs index shard (listed_files entries))
+                   \<subseteq> system_protected (removal_shared_of sys)"
+    using assms(4) children
+    by (auto simp: system_protected_views marker_blobs_def intro!: bexI[of _ "Init_marker
+                                                                                  marker_snapshot
+                                                                                  index
+                                                                                  shard
+                                                                                  (Shard_generation uuid)"])
+  have kept: "\<And>blob_name. blob_name \<in> insert (Shard_generation_blob index shard uuid)
+                                         (stored_data_blobs index shard (listed_files entries)) \<Longrightarrow>
+        ?store blob_name \<noteq> None \<Longrightarrow> ?store' blob_name = ?store blob_name"
+    using system_step_store(1)[OF assms(1,2)] protected by fastforce
+  from kept content have "?store' (Shard_generation_blob index shard uuid)
+                          = Some (Shard_generation_content entries)" by simp
+  moreover have "stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs ?store'"
+  proof
+    fix blob_name
+    assume member: "blob_name \<in> stored_data_blobs index shard (listed_files entries)"
+    with present have "?store blob_name \<noteq> None" by (auto simp: present_blobs_def)
+    from kept[of blob_name] member this show "blob_name \<in> present_blobs ?store'"
+      by (auto simp: present_blobs_def)
+  qed
+  ultimately show ?thesis by (auto simp: shard_generation_blob_ok_def)
+qed
+
 end
