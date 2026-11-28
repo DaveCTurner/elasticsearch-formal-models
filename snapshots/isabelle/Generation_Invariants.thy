@@ -72,7 +72,7 @@ text \<open>
 definition uuids_used :: "system_state \<Rightarrow> bool"
   where "uuids_used state =
     (stored_uuids (blob_store state) \<subseteq> used_uuids state
-     \<and> (\<forall>operation. shard_in_flight state = Some operation
+     \<and> (\<forall>key operation. shard_in_flight state key = Some operation
           \<longrightarrow> shard_chosen_uuids operation \<subseteq> used_uuids state)
      \<and> (\<forall>operation. in_flight state = Some operation
           \<longrightarrow> finalize_chosen_uuids operation \<subseteq> used_uuids state))"
@@ -129,7 +129,7 @@ lemma generation_invariant_frame:
                         \<and> finalize_expected_generation operation = finalize_expected_generation previous
                         \<and> protocol_position operation = protocol_position previous"
     and "stored_uuids (blob_store state') \<subseteq> used_uuids state'"
-    and "\<And>operation. shard_in_flight state' = Some operation
+    and "\<And>key operation. shard_in_flight state' key = Some operation
            \<Longrightarrow> shard_chosen_uuids operation \<subseteq> used_uuids state'"
     and "\<And>operation. in_flight state' = Some operation
            \<Longrightarrow> finalize_chosen_uuids operation \<subseteq> used_uuids state'"
@@ -171,7 +171,7 @@ proof -
   moreover have "index_blobs_not_above_pending state'"
     using assms(1,2,4)
     by (auto simp: generation_invariant_def index_blobs_not_above_pending_def)
-  moreover have "\<forall>operation. shard_in_flight state' = Some operation
+  moreover have "\<forall>key operation. shard_in_flight state' key = Some operation
                    \<longrightarrow> shard_chosen_uuids operation \<subseteq> used_uuids state'"
     using assms(7) by blast
   moreover have "\<forall>operation. in_flight state' = Some operation
@@ -195,7 +195,7 @@ lemma generation_invariant_data_node_step:
     and "\<And>blob_generation. blob_store state' (Index_generation_blob blob_generation)
            = blob_store state (Index_generation_blob blob_generation)"
     and "stored_uuids (blob_store state') \<subseteq> used_uuids state'"
-    and "\<And>operation. shard_in_flight state' = Some operation
+    and "\<And>key operation. shard_in_flight state' key = Some operation
            \<Longrightarrow> shard_chosen_uuids operation \<subseteq> used_uuids state'"
     and "used_uuids state \<subseteq> used_uuids state'"
   shows "generation_invariant state'"
@@ -210,8 +210,8 @@ proof (rule generation_invariant_frame[OF assms(1,2,4,5)])
 next
   show "stored_uuids (blob_store state') \<subseteq> used_uuids state'" by (rule assms(6))
 next
-  fix operation
-  assume "shard_in_flight state' = Some operation"
+  fix key operation
+  assume "shard_in_flight state' key = Some operation"
   then show "shard_chosen_uuids operation \<subseteq> used_uuids state'" by (rule assms(7))
 next
   fix operation
@@ -234,9 +234,9 @@ lemma generation_invariant_stored_uuids:
   by (simp add: generation_invariant_def uuids_used_def)
 
 lemma generation_invariant_shard_chosen_uuids:
-  "generation_invariant state \<Longrightarrow> shard_in_flight state = Some operation
+  "generation_invariant state \<Longrightarrow> shard_in_flight state key = Some operation
     \<Longrightarrow> shard_chosen_uuids operation \<subseteq> used_uuids state"
-  by (simp add: generation_invariant_def uuids_used_def)
+  by (cases key) (simp add: generation_invariant_def uuids_used_def)
 
 lemma generation_invariant_finalize_chosen_uuids:
   "generation_invariant state \<Longrightarrow> in_flight state = Some operation

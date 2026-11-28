@@ -14,19 +14,20 @@ text \<open>
   @{text SnapshotShardsService.startNewShards} (@{text "SnapshotShardsService.java:668-675"}):
   the data node finds its shard in the @{const Shard_init} state and calls @{text snapshotShard}
   with the generation the master supplied. A shard that has no previous generation starts at the
-  write of the new generation blob, since nothing is read. Only one shard snapshot runs on the
-  data node at a time, and a shard is started once, because its status leaves @{const Shard_init}
-  only when the data node reports it.
+  write of the new generation blob, since nothing is read. The shards of a snapshot are started in
+  any order, and their shard snapshots run concurrently. A shard is started once: its status leaves
+  @{const Shard_init} only when the data node reports it, which also removes its record.
 \<close>
 
 definition start_snapshot_shard :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "start_snapshot_shard state state' =
     (\<exists>snapshot index shard statuses previous.
-       shard_in_flight state = None
+       shard_in_flight state (index, shard) = None
        \<and> snapshots_in_progress state snapshot = Some statuses
        \<and> statuses (index, shard) = Some (Shard_init previous)
        \<and> state' = state\<lparr>
-         shard_in_flight := Some (initial_shard_position snapshot index shard previous)
+         shard_in_flight := (shard_in_flight state)
+                              ((index, shard) \<mapsto> initial_shard_position snapshot index shard previous)
        \<rparr>)"
 
 text \<open>
@@ -40,7 +41,7 @@ text \<open>
 definition report_shard_generation :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "report_shard_generation state state' =
     (\<exists>snapshot index shard new succeeded in_progress'.
-       shard_in_flight state = Some (Report_shard_generation snapshot index shard new)
+       shard_in_flight state (index, shard) = Some (Report_shard_generation snapshot index shard new)
        \<and> (succeeded, in_progress') =
            report_shard_success_task
                snapshot
@@ -48,6 +49,9 @@ definition report_shard_generation :: "repository_state \<Rightarrow> repository
                shard
                (Shard_generation new)
                (snapshots_in_progress state)
-       \<and> state' = state\<lparr>snapshots_in_progress := in_progress', shard_in_flight := None\<rparr>)"
+       \<and> state' = state\<lparr>
+         snapshots_in_progress := in_progress',
+         shard_in_flight       := (shard_in_flight state)((index, shard) := None)
+       \<rparr>)"
 
 end

@@ -232,6 +232,11 @@ primrec initial_shard_position ::
   | "initial_shard_position snapshot index shard (Shard_generation uuid)
      = Read_shard_generation snapshot index shard uuid"
 
+lemma initial_shard_position_target:
+  "shard_snapshot_target (initial_shard_position snapshot index shard previous)
+    = (snapshot, index, shard)"
+  by (cases previous) simp_all
+
 text \<open>The UUIDs the data node has chosen and not yet written a blob for, or still names.\<close>
 
 primrec shard_chosen_uuids :: "snapshot_shard \<Rightarrow> uuid set"
@@ -240,6 +245,24 @@ primrec shard_chosen_uuids :: "snapshot_shard \<Rightarrow> uuid set"
   | "shard_chosen_uuids (Write_data_blobs snapshot index shard new files outstanding) =
     insert new outstanding"
   | "shard_chosen_uuids (Report_shard_generation snapshot index shard new) = {new}"
+
+text \<open>
+  The blobs a shard snapshot record names directly: the shard-level @{text "snap-"} blob it will
+  write, the new shard generation blob once the record has chosen it, and the data blobs it has
+  still to upload. Every one is built from the record's own index and shard, so it lies in that
+  shard's container.
+\<close>
+
+primrec shard_record_blobs :: "snapshot_shard \<Rightarrow> blob_name set"
+  where "shard_record_blobs (Read_shard_generation snapshot index shard previous) =
+    {Shard_snapshot_blob index shard snapshot}"
+  | "shard_record_blobs (Write_shard_generation_blob snapshot index shard history) =
+    {Shard_snapshot_blob index shard snapshot}"
+  | "shard_record_blobs (Write_data_blobs snapshot index shard new files outstanding) =
+    {Shard_snapshot_blob index shard snapshot, Shard_generation_blob index shard new}
+    \<union> Data_blob index shard ` outstanding"
+  | "shard_record_blobs (Report_shard_generation snapshot index shard new) =
+    {Shard_snapshot_blob index shard snapshot, Shard_generation_blob index shard new}"
 
 text \<open>
   The metadata blobs not yet written are among the snapshot's own metadata blobs: the root
@@ -317,9 +340,11 @@ subsection \<open>The repository state\<close>
 text \<open>
   The shared objects and the actors' records. The blob store and the repository metadata are the
   shared objects. @{text snapshots_in_progress} is the cluster state of the snapshots, shared by
-  the master and the data nodes. @{text shard_in_flight} is the data node's shard snapshot and
-  @{text in_flight} is the master's finalize: each actor has at most one operation, since one
-  snapshot of one shard runs at a time.
+  the master and the data nodes. @{text shard_in_flight} holds the data node's shard snapshots,
+  one record per shard of the snapshot in progress, keyed by index and shard: the shard snapshots
+  of one snapshot run concurrently on the data node, each one a @{text snapshotShard} call.
+  @{text in_flight} is the master's finalize, of which there is at most one, since snapshots run
+  one at a time.
 
   @{text restore_snapshots_in_flight} and @{text restore_shards_in_flight} are the records of the
   restores, on the master and on the data nodes. Any number of restores may run at once. They are
@@ -341,7 +366,7 @@ record repository_state =
   blob_store :: repository_blob_store
   repository_metadata :: repository_metadata
   snapshots_in_progress :: "snapshot_id \<Rightarrow> shard_statuses option"
-  shard_in_flight :: "snapshot_shard option"
+  shard_in_flight :: "index_id \<times> shard_id \<Rightarrow> snapshot_shard option"
   in_flight :: "finalize_snapshot option"
   finalized :: "snapshot_id set"
   restore_snapshots_in_flight :: "restore_snapshot set"
@@ -371,12 +396,21 @@ text \<open>
 definition read_shard_generation :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "read_shard_generation state state' =
     (\<exists>snapshot index shard previous history repository_store'.
-       shard_in_flight state = Some (Read_shard_generation snapshot index shard previous)
+       shard_in_flight state (index, shard) = Some (Read_shard_generation
+                                                        snapshot
+                                                        index
+                                                        shard
+                                                        previous)
        \<and> (Blob_content (Shard_generation_content history), repository_store') \<in>
            read_blob (Shard_generation_blob index shard previous) (blob_store state)
        \<and> state' = state\<lparr>
          blob_store      := repository_store',
-         shard_in_flight := Some (Write_shard_generation_blob snapshot index shard history)
+         shard_in_flight := (shard_in_flight state)
+                              ((index, shard) \<mapsto> Write_shard_generation_blob
+                                                    snapshot
+                                                    index
+                                                    shard
+                                                    history)
        \<rparr>)"
 
 text \<open>
@@ -395,7 +429,11 @@ text \<open>
 definition write_shard_generation_blob :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "write_shard_generation_blob state state' =
     (\<exists>snapshot index shard history new_generation reused new_files response repository_store'.
-       shard_in_flight state = Some (Write_shard_generation_blob snapshot index shard history)
+       shard_in_flight state (index, shard) = Some (Write_shard_generation_blob
+                                                        snapshot
+                                                        index
+                                                        shard
+                                                        history)
        \<and> reused \<subseteq> history
        \<and> new_generation \<notin> used_uuids state
        \<and> data_file_uuid ` new_files \<inter> used_uuids state = {}
@@ -408,13 +446,14 @@ definition write_shard_generation_blob :: "repository_state \<Rightarrow> reposi
                (blob_store state)
        \<and> state' = state\<lparr>
          blob_store       := repository_store',
-         shard_in_flight  := Some (Write_data_blobs
-                                       snapshot
-                                       index
-                                       shard
-                                       new_generation
-                                       (reused \<union> new_files)
-                                       {uuid. Stored_file uuid \<in> new_files}),
+         shard_in_flight  := (shard_in_flight state)
+                               ((index, shard) \<mapsto> Write_data_blobs
+                                                     snapshot
+                                                     index
+                                                     shard
+                                                     new_generation
+                                                     (reused \<union> new_files)
+                                                     {uuid. Stored_file uuid \<in> new_files}),
          blob_overwritten := (blob_overwritten state
                               \<or> blob_store state (Shard_generation_blob index shard new_generation)
                                 \<noteq> None),
@@ -431,25 +470,26 @@ text \<open>
 definition write_data_blob :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "write_data_blob state state' =
     (\<exists>snapshot index shard new_generation files outstanding uuid response repository_store'.
-       shard_in_flight state = Some (Write_data_blobs
-                                         snapshot
-                                         index
-                                         shard
-                                         new_generation
-                                         files
-                                         outstanding)
+       shard_in_flight state (index, shard) = Some (Write_data_blobs
+                                                        snapshot
+                                                        index
+                                                        shard
+                                                        new_generation
+                                                        files
+                                                        outstanding)
        \<and> uuid \<in> outstanding
        \<and> (response, repository_store') \<in>
            write_blob False (Data_blob index shard uuid) Data_content (blob_store state)
        \<and> state' = state\<lparr>
          blob_store       := repository_store',
-         shard_in_flight  := Some (Write_data_blobs
-                                       snapshot
-                                       index
-                                       shard
-                                       new_generation
-                                       files
-                                       (outstanding - {uuid})),
+         shard_in_flight  := (shard_in_flight state)
+                               ((index, shard) \<mapsto> Write_data_blobs
+                                                     snapshot
+                                                     index
+                                                     shard
+                                                     new_generation
+                                                     files
+                                                     (outstanding - {uuid})),
          blob_overwritten := (blob_overwritten state
                               \<or> blob_store state (Data_blob index shard uuid) \<noteq> None)
        \<rparr>)"
@@ -463,7 +503,13 @@ text \<open>
 definition write_shard_snapshot_blob :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "write_shard_snapshot_blob state state' =
     (\<exists>snapshot index shard new_generation files response repository_store'.
-       shard_in_flight state = Some (Write_data_blobs snapshot index shard new_generation files {})
+       shard_in_flight state (index, shard) = Some (Write_data_blobs
+                                                        snapshot
+                                                        index
+                                                        shard
+                                                        new_generation
+                                                        files
+                                                        {})
        \<and> (response, repository_store') \<in>
            write_blob
                False
@@ -472,7 +518,12 @@ definition write_shard_snapshot_blob :: "repository_state \<Rightarrow> reposito
                (blob_store state)
        \<and> state' = state\<lparr>
          blob_store       := repository_store',
-         shard_in_flight  := Some (Report_shard_generation snapshot index shard new_generation),
+         shard_in_flight  := (shard_in_flight state)
+                               ((index, shard) \<mapsto> Report_shard_generation
+                                                     snapshot
+                                                     index
+                                                     shard
+                                                     new_generation),
          blob_overwritten := (blob_overwritten state
                               \<or> blob_store state (Shard_snapshot_blob index shard snapshot)
                                 \<noteq> None)

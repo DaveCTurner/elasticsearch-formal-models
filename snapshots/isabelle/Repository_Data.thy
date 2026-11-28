@@ -78,6 +78,22 @@ primrec blob_snapshot :: "blob_name \<Rightarrow> snapshot_id option"
   | "blob_snapshot (Shard_snapshot_blob index shard snapshot) = Some snapshot"
   | "blob_snapshot (Data_blob index shard uuid) = None"
 
+text \<open>
+  The shard container a blob lives in, @{text "indices/<index id>/<shard id>/"}: the shard generation
+  blob, the shard snapshot blob and the data blobs of one shard. The root blobs, the root
+  metadata blobs and the index metadata blobs are in no shard container.
+\<close>
+
+primrec blob_shard :: "blob_name \<Rightarrow> (index_id \<times> shard_id) option"
+  where "blob_shard (Index_generation_blob generation) = None"
+  | "blob_shard Index_latest_blob = None"
+  | "blob_shard (Snapshot_info_blob snapshot) = None"
+  | "blob_shard (Global_metadata_blob snapshot) = None"
+  | "blob_shard (Index_metadata_blob index uuid) = None"
+  | "blob_shard (Shard_generation_blob index shard uuid) = Some (index, shard)"
+  | "blob_shard (Shard_snapshot_blob index shard snapshot) = Some (index, shard)"
+  | "blob_shard (Data_blob index shard uuid) = Some (index, shard)"
+
 subsection \<open>@{text RepositoryData}\<close>
 
 text \<open>

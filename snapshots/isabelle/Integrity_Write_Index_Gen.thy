@@ -329,9 +329,9 @@ proof -
     show "finalized state' = finalized state" using unchanged by simp
     show "in_flight state' = None \<Longrightarrow> in_flight state = None" using state' response by simp
   next
-    fix operation
-    assume "shard_in_flight state = Some operation" "shard_snapshot_written operation"
-    then show "\<exists>operation'. shard_in_flight state' = Some operation'
+    fix key operation
+    assume "shard_in_flight state key = Some operation" "shard_snapshot_written operation"
+    then show "\<exists>operation'. shard_in_flight state' key = Some operation'
                             \<and> shard_snapshot_target operation' = shard_snapshot_target operation
                             \<and> shard_snapshot_written operation'"
       using unchanged by simp
@@ -429,9 +429,9 @@ proof -
     show "finalized state' = finalized state" using unchanged by simp
     show "in_flight state' = None \<Longrightarrow> in_flight state = None" using state' by simp
   next
-    fix operation
-    assume "shard_in_flight state = Some operation" "shard_snapshot_written operation"
-    then show "\<exists>operation'. shard_in_flight state' = Some operation'
+    fix key operation
+    assume "shard_in_flight state key = Some operation" "shard_snapshot_written operation"
+    then show "\<exists>operation'. shard_in_flight state' key = Some operation'
                             \<and> shard_snapshot_target operation' = shard_snapshot_target operation
                             \<and> shard_snapshot_written operation'"
       using unchanged by simp
@@ -517,21 +517,25 @@ proof -
       with state' succeeded False show ?thesis by (simp add: complete_snapshot_task_def)
     qed
   qed
-  have no_shard: "shard_in_flight state = None"
-  proof (cases "shard_in_flight state")
-    case (Some operation)
-    obtain target_snapshot target_index target_shard where
-      target: "shard_snapshot_target operation = (target_snapshot, target_index, target_shard)"
-      by (cases "shard_snapshot_target operation") auto
-    from shard_snapshot_integrity_pending_in_flight[OF shard0 Some target]
-    obtain target_statuses previous where
-      target_entry: "snapshots_in_progress state target_snapshot = Some target_statuses"
-      and target_status: "target_statuses (target_index, target_shard) = Some (Shard_init previous)"
-      by (auto simp: shard_pending_def)
-    from one target_entry have "target_snapshot = snapshot" by simp
-    with entry target_entry have "target_statuses = statuses" by simp
-    with succeeded_shards target_status show ?thesis by (auto simp: all_shards_succeeded_def)
-  qed simp
+  have no_shard: "\<And>key. shard_in_flight state key = None"
+  proof -
+    fix key
+    show "shard_in_flight state key = None"
+    proof (cases "shard_in_flight state key")
+      case (Some operation)
+      obtain target_snapshot target_index target_shard where
+        target: "shard_snapshot_target operation = (target_snapshot, target_index, target_shard)"
+        by (cases "shard_snapshot_target operation") auto
+      from shard_snapshot_integrity_pending_in_flight[OF shard0 Some target]
+      obtain target_statuses previous where
+        target_entry: "snapshots_in_progress state target_snapshot = Some target_statuses"
+        and target_status: "target_statuses (target_index, target_shard) = Some (Shard_init previous)"
+        by (auto simp: shard_pending_def)
+      from one target_entry have "target_snapshot = snapshot" by simp
+      with entry target_entry have "target_statuses = statuses" by simp
+      with succeeded_shards target_status show ?thesis by (auto simp: all_shards_succeeded_def)
+    qed simp
+  qed
   have unchanged: "blob_store state' = blob_store state" "shard_in_flight state' = shard_in_flight state"
     "blob_overwritten state' = blob_overwritten state"
     using state' by simp_all
@@ -570,7 +574,7 @@ proof -
           \<longrightarrow> named \<in> finalized state
             \<or> (\<exists>statuses reported. snapshots_in_progress state named = Some statuses
                                    \<and> statuses (index, shard) = Some (Shard_success reported))
-            \<or> (\<exists>operation. shard_in_flight state = Some operation
+            \<or> (\<exists>operation. shard_in_flight state (index, shard) = Some operation
                            \<and> shard_snapshot_target operation = (named, index, shard)
                            \<and> shard_snapshot_written operation)"
       by (simp_all add: snapshot_blobs_owned_def)
@@ -599,7 +603,7 @@ proof -
           \<longrightarrow> named \<in> finalized state'
             \<or> (\<exists>statuses reported. snapshots_in_progress state' named = Some statuses
                                    \<and> statuses (index, shard) = Some (Shard_success reported))
-            \<or> (\<exists>operation. shard_in_flight state' = Some operation
+            \<or> (\<exists>operation. shard_in_flight state' (index, shard) = Some operation
                            \<and> shard_snapshot_target operation = (named, index, shard)
                            \<and> shard_snapshot_written operation)"
     proof (intro allI impI)
@@ -611,7 +615,7 @@ proof -
         "named \<in> finalized state'
          \<or> (\<exists>statuses reported. snapshots_in_progress state' named = Some statuses
                                 \<and> statuses (index, shard) = Some (Shard_success reported))
-         \<or> (\<exists>operation. shard_in_flight state' = Some operation
+         \<or> (\<exists>operation. shard_in_flight state' (index, shard) = Some operation
                         \<and> shard_snapshot_target operation = (named, index, shard)
                         \<and> shard_snapshot_written operation)"
         using one fin no_shard by (auto simp: unchanged(2))

@@ -16,7 +16,8 @@ proof -
   show ?thesis
     by (rule generation_invariant_data_node_step[OF assms(1)])
       (use state' generation_invariant_stored_uuids[OF assms(1)]
-         generation_invariant_shard_chosen_uuids[OF assms(1)] in auto)
+         generation_invariant_shard_chosen_uuids[OF assms(1)] in
+         \<open>auto split: if_splits\<close>)
 qed
 
 lemma start_snapshot_shard_preserves_generation_invariant:
@@ -25,17 +26,20 @@ lemma start_snapshot_shard_preserves_generation_invariant:
   shows "generation_invariant state'"
 proof -
   from assms(2) obtain snapshot index shard previous where
-    state': "state' = state\<lparr>shard_in_flight := Some (initial_shard_position
-                                                         snapshot
-                                                         index
-                                                         shard
-                                                         previous)\<rparr>"
+    state': "state' = state\<lparr>shard_in_flight := (shard_in_flight state)
+                                ((index, shard) \<mapsto> initial_shard_position
+                                                      snapshot
+                                                      index
+                                                      shard
+                                                      previous)\<rparr>"
     by (auto simp: start_snapshot_shard_def)
   have "shard_chosen_uuids (initial_shard_position snapshot index shard previous) = {}"
     by (cases previous) simp_all
   then show ?thesis
     by (intro generation_invariant_data_node_step[OF assms(1)])
-      (use state' generation_invariant_stored_uuids[OF assms(1)] in auto)
+      (use state' generation_invariant_stored_uuids[OF assms(1)]
+         generation_invariant_shard_chosen_uuids[OF assms(1)] in
+         \<open>auto split: if_splits\<close>)
 qed
 
 lemma read_shard_generation_preserves_generation_invariant:
@@ -44,18 +48,28 @@ lemma read_shard_generation_preserves_generation_invariant:
   shows "generation_invariant state'"
 proof -
   from assms(2) obtain snapshot index shard previous history repository_store' where
-    in_flight: "shard_in_flight state = Some (Read_shard_generation snapshot index shard previous)"
+    in_flight: "shard_in_flight state (index, shard) = Some (Read_shard_generation
+                                                                 snapshot
+                                                                 index
+                                                                 shard
+                                                                 previous)"
     and read: "(Blob_content (Shard_generation_content history), repository_store') \<in>
         read_blob (Shard_generation_blob index shard previous) (blob_store state)"
     and state': "state' = state\<lparr>
       blob_store      := repository_store',
-      shard_in_flight := Some (Write_shard_generation_blob snapshot index shard history)
+      shard_in_flight := (shard_in_flight state)
+                           ((index, shard) \<mapsto> Write_shard_generation_blob
+                                                 snapshot
+                                                 index
+                                                 shard
+                                                 history)
     \<rparr>"
     by (auto simp: read_shard_generation_def)
   from read_blob_store[OF read] have "repository_store' = blob_store state" .
   then show ?thesis
     by (intro generation_invariant_data_node_step[OF assms(1)])
-      (use state' generation_invariant_stored_uuids[OF assms(1)] in auto)
+      (use state' generation_invariant_stored_uuids[OF assms(1)]
+         generation_invariant_shard_chosen_uuids[OF assms(1)] in \<open>auto split: if_splits\<close>)
 qed
 
 lemma write_data_blob_preserves_generation_invariant:
@@ -65,25 +79,26 @@ lemma write_data_blob_preserves_generation_invariant:
 proof -
   from assms(2) obtain snapshot index shard new_generation files outstanding uuid response
       repository_store' where
-    in_flight: "shard_in_flight state = Some (Write_data_blobs
-                                                  snapshot
-                                                  index
-                                                  shard
-                                                  new_generation
-                                                  files
-                                                  outstanding)"
+    in_flight: "shard_in_flight state (index, shard) = Some (Write_data_blobs
+                                                                 snapshot
+                                                                 index
+                                                                 shard
+                                                                 new_generation
+                                                                 files
+                                                                 outstanding)"
     and member: "uuid \<in> outstanding"
     and written: "(response, repository_store') \<in>
         write_blob False (Data_blob index shard uuid) Data_content (blob_store state)"
     and state': "state' = state\<lparr>
       blob_store       := repository_store',
-      shard_in_flight  := Some (Write_data_blobs
-                                    snapshot
-                                    index
-                                    shard
-                                    new_generation
-                                    files
-                                    (outstanding - {uuid})),
+      shard_in_flight  := (shard_in_flight state)
+                            ((index, shard) \<mapsto> Write_data_blobs
+                                                  snapshot
+                                                  index
+                                                  shard
+                                                  new_generation
+                                                  files
+                                                  (outstanding - {uuid})),
       blob_overwritten := (blob_overwritten state
                            \<or> blob_store state (Data_blob index shard uuid) \<noteq> None)
     \<rparr>"
@@ -104,8 +119,9 @@ proof -
     by (rule generation_invariant_shard_chosen_uuids[OF assms(1) in_flight])
   ultimately show ?thesis
     by (intro generation_invariant_data_node_step[OF assms(1)])
-      (use state' store member generation_invariant_stored_uuids[OF assms(1)] in
-         \<open>auto simp: subset_iff\<close>)
+      (use state' store member generation_invariant_stored_uuids[OF assms(1)]
+         generation_invariant_shard_chosen_uuids[OF assms(1)] in
+         \<open>auto simp: subset_iff split: if_splits\<close>)
 qed
 
 lemma write_shard_snapshot_blob_preserves_generation_invariant:
@@ -114,13 +130,13 @@ lemma write_shard_snapshot_blob_preserves_generation_invariant:
   shows "generation_invariant state'"
 proof -
   from assms(2) obtain snapshot index shard new_generation files response repository_store' where
-    in_flight: "shard_in_flight state = Some (Write_data_blobs
-                                                  snapshot
-                                                  index
-                                                  shard
-                                                  new_generation
-                                                  files
-                                                  {})"
+    in_flight: "shard_in_flight state (index, shard) = Some (Write_data_blobs
+                                                                 snapshot
+                                                                 index
+                                                                 shard
+                                                                 new_generation
+                                                                 files
+                                                                 {})"
     and written: "(response, repository_store') \<in>
         write_blob
             False
@@ -129,7 +145,12 @@ proof -
             (blob_store state)"
     and state': "state' = state\<lparr>
       blob_store       := repository_store',
-      shard_in_flight  := Some (Report_shard_generation snapshot index shard new_generation),
+      shard_in_flight  := (shard_in_flight state)
+                            ((index, shard) \<mapsto> Report_shard_generation
+                                                  snapshot
+                                                  index
+                                                  shard
+                                                  new_generation),
       blob_overwritten := (blob_overwritten state
                            \<or> blob_store state (Shard_snapshot_blob index shard snapshot) \<noteq> None)
     \<rparr>"
@@ -146,8 +167,9 @@ proof -
     by (rule generation_invariant_shard_chosen_uuids[OF assms(1) in_flight])
   ultimately show ?thesis
     by (intro generation_invariant_data_node_step[OF assms(1)])
-      (use state' store generation_invariant_stored_uuids[OF assms(1)] in
-         \<open>auto simp: subset_iff\<close>)
+      (use state' store generation_invariant_stored_uuids[OF assms(1)]
+         generation_invariant_shard_chosen_uuids[OF assms(1)] in
+         \<open>auto simp: subset_iff split: if_splits\<close>)
 qed
 
 lemma report_shard_generation_preserves_generation_invariant:
@@ -155,12 +177,16 @@ lemma report_shard_generation_preserves_generation_invariant:
     and "report_shard_generation state state'"
   shows "generation_invariant state'"
 proof -
-  from assms(2) obtain in_progress' where
-    state': "state' = state\<lparr>snapshots_in_progress := in_progress', shard_in_flight := None\<rparr>"
+  from assms(2) obtain in_progress' index shard where
+    state': "state' = state\<lparr>
+      snapshots_in_progress := in_progress',
+      shard_in_flight       := (shard_in_flight state)((index, shard) := None)
+    \<rparr>"
     by (auto simp: report_shard_generation_def)
   show ?thesis
     by (intro generation_invariant_data_node_step[OF assms(1)])
-      (use state' generation_invariant_stored_uuids[OF assms(1)] in auto)
+      (use state' generation_invariant_stored_uuids[OF assms(1)]
+         generation_invariant_shard_chosen_uuids[OF assms(1)] in \<open>auto split: if_splits\<close>)
 qed
 
 lemma write_shard_generation_blob_preserves_generation_invariant:
@@ -170,11 +196,11 @@ lemma write_shard_generation_blob_preserves_generation_invariant:
 proof -
   from assms(2) obtain snapshot index shard history new_generation reused new_files response
       repository_store' where
-    in_flight: "shard_in_flight state = Some (Write_shard_generation_blob
-                                                  snapshot
-                                                  index
-                                                  shard
-                                                  history)"
+    in_flight: "shard_in_flight state (index, shard) = Some (Write_shard_generation_blob
+                                                                 snapshot
+                                                                 index
+                                                                 shard
+                                                                 history)"
     and written: "(response, repository_store') \<in>
         write_blob
             False
@@ -183,13 +209,14 @@ proof -
             (blob_store state)"
     and state': "state' = state\<lparr>
       blob_store       := repository_store',
-      shard_in_flight  := Some (Write_data_blobs
-                                    snapshot
-                                    index
-                                    shard
-                                    new_generation
-                                    (reused \<union> new_files)
-                                    {uuid. Stored_file uuid \<in> new_files}),
+      shard_in_flight  := (shard_in_flight state)
+                            ((index, shard) \<mapsto> Write_data_blobs
+                                                  snapshot
+                                                  index
+                                                  shard
+                                                  new_generation
+                                                  (reused \<union> new_files)
+                                                  {uuid. Stored_file uuid \<in> new_files}),
       blob_overwritten := (blob_overwritten state
                            \<or> blob_store state (Shard_generation_blob index shard new_generation)
                              \<noteq> None),
@@ -209,8 +236,9 @@ proof -
     by (auto simp: image_iff) (metis data_file_uuid.simps(1))
   ultimately show ?thesis
     by (intro generation_invariant_data_node_step[OF assms(1)])
-      (use state' store generation_invariant_stored_uuids[OF assms(1)] in
-         \<open>auto simp: subset_iff\<close>)
+      (use state' store generation_invariant_stored_uuids[OF assms(1)]
+         generation_invariant_shard_chosen_uuids[OF assms(1)] in
+         \<open>auto simp: subset_iff split: if_splits\<close>)
 qed
 
 lemma start_finalize_snapshot_preserves_generation_invariant:
@@ -218,7 +246,7 @@ lemma start_finalize_snapshot_preserves_generation_invariant:
     and "start_finalize_snapshot state state'"
   shows "generation_invariant state'"
   using assms
-  by (auto simp: start_finalize_snapshot_def generation_clause_defs)
+  by (fastforce simp: start_finalize_snapshot_def generation_clause_defs)
 
 lemma get_repository_data_preserves_generation_invariant:
   assumes "generation_invariant state"
@@ -253,7 +281,7 @@ proof -
     by (rule generation_invariant_frame[OF assms(1)])
       (use state' store in_flight chosen generation_invariant_stored_uuids[OF assms(1)]
          generation_invariant_shard_chosen_uuids[OF assms(1)] in
-         \<open>auto simp: subset_iff\<close>)
+         \<open>auto simp: subset_iff split: if_splits\<close>)
 qed
 
 lemma write_metadata_blob_preserves_generation_invariant:
@@ -321,7 +349,7 @@ proof -
       using state' in_flight by auto
     show "stored_uuids (blob_store state') \<subseteq> used_uuids state'"
       using state' uuids by auto
-    show "\<And>operation. shard_in_flight state' = Some operation
+    show "\<And>key operation. shard_in_flight state' key = Some operation
             \<Longrightarrow> shard_chosen_uuids operation \<subseteq> used_uuids state'"
       using state' generation_invariant_shard_chosen_uuids[OF assms(1)] by auto
     show "\<And>operation. in_flight state' = Some operation

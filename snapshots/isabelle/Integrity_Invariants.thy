@@ -114,7 +114,7 @@ definition shard_pending :: "system_state \<Rightarrow> snapshot_id \<Rightarrow
                          \<and> statuses (index, shard) = Some (Shard_init previous))"
 
 text \<open>
-  The shard snapshot at each position. At every position the shard is still assigned. Before the
+  The shard snapshot at each position, for one record. At every position the shard is still assigned. Before the
   new generation blob is written, the history it will list is present, as is the previous
   generation blob when it is read. After it is written, the blob lists the history and the files of the
   snapshot, reused and new, and every stored data blob it lists is present or still outstanding.
@@ -122,14 +122,14 @@ text \<open>
   @{text "snap-"} blob are complete.
 \<close>
 
-primrec shard_snapshot_integrity_at :: "system_state \<Rightarrow> snapshot_shard \<Rightarrow> bool"
-  where "shard_snapshot_integrity_at state (Read_shard_generation snapshot index shard previous) =
+primrec shard_position_integrity :: "system_state \<Rightarrow> snapshot_shard \<Rightarrow> bool"
+  where "shard_position_integrity state (Read_shard_generation snapshot index shard previous) =
     (shard_pending state snapshot index shard
      \<and> shard_generation_blob_ok (blob_store state) index shard previous)"
-  | "shard_snapshot_integrity_at state (Write_shard_generation_blob snapshot index shard history) =
+  | "shard_position_integrity state (Write_shard_generation_blob snapshot index shard history) =
     (shard_pending state snapshot index shard
      \<and> stored_data_blobs index shard history \<subseteq> present_blobs (blob_store state))"
-  | "shard_snapshot_integrity_at state (Write_data_blobs snapshot index shard new files outstanding) =
+  | "shard_position_integrity state (Write_data_blobs snapshot index shard new files outstanding) =
     (shard_pending state snapshot index shard
      \<and> (\<exists>listed. blob_store state (Shard_generation_blob index shard new)
                  = Some (Shard_generation_content listed)
@@ -137,15 +137,33 @@ primrec shard_snapshot_integrity_at :: "system_state \<Rightarrow> snapshot_shar
                  \<and> stored_data_blobs index shard listed
                    \<subseteq> present_blobs (blob_store state) \<union> Data_blob index shard ` outstanding)
      \<and> (\<forall>uuid \<in> outstanding. blob_store state (Data_blob index shard uuid) = None))"
-  | "shard_snapshot_integrity_at state (Report_shard_generation snapshot index shard new) =
+  | "shard_position_integrity state (Report_shard_generation snapshot index shard new) =
     (shard_pending state snapshot index shard
      \<and> shard_generation_blob_ok (blob_store state) index shard new
      \<and> shard_snapshot_blob_ok (blob_store state) index shard snapshot)"
 
+text \<open>
+  A shard snapshot record belongs to its own shard: every blob it names (the shard-level
+  @{text "snap-"} blob, the new generation blob, the data blobs it has still to upload) is in the
+  container of the shard whose key holds the record. A step of one shard therefore cannot write
+  another shard's blobs, and cannot make another shard's outstanding blobs present.
+\<close>
+
+definition shard_record_own_shard :: "index_id \<times> shard_id \<Rightarrow> snapshot_shard \<Rightarrow> bool"
+  where "shard_record_own_shard key operation =
+    (\<forall>blob_name \<in> shard_record_blobs operation. blob_shard blob_name = Some key)"
+
+text \<open>The record at a key is in its own shard and its position is sound.\<close>
+
+definition shard_snapshot_integrity_at ::
+  "system_state \<Rightarrow> index_id \<times> shard_id \<Rightarrow> snapshot_shard \<Rightarrow> bool"
+  where "shard_snapshot_integrity_at state key operation =
+    (shard_record_own_shard key operation \<and> shard_position_integrity state operation)"
+
 definition shard_snapshot_integrity :: "system_state \<Rightarrow> bool"
   where "shard_snapshot_integrity state =
-    (\<forall>operation. shard_in_flight state = Some operation
-       \<longrightarrow> shard_snapshot_integrity_at state operation)"
+    (\<forall>key operation. shard_in_flight state key = Some operation
+       \<longrightarrow> shard_snapshot_integrity_at state key operation)"
 
 text \<open>
   The snapshots in progress. At most one snapshot is in progress, and it is not finalized. A shard
@@ -181,7 +199,7 @@ definition blobs_typed :: "system_state \<Rightarrow> bool"
 text \<open>
   Blobs named after a snapshot exist only for a snapshot that is in progress or finalized. The
   shard snapshot blob of a shard exists only if the shard has reported success, the snapshot is
-  finalized, or the data node has just written it. While nothing is finalizing a snapshot in
+  finalized, or a shard snapshot record of that shard has just written it. While nothing is finalizing a snapshot in
   progress, its root metadata blobs are absent. Together with the freshness of UUIDs, this is
   what makes every write of the model create a blob that is absent.
 \<close>
@@ -196,7 +214,7 @@ definition snapshot_blobs_owned :: "system_state \<Rightarrow> bool"
           \<longrightarrow> snapshot \<in> finalized state
             \<or> (\<exists>statuses reported. snapshots_in_progress state snapshot = Some statuses
                                    \<and> statuses (index, shard) = Some (Shard_success reported))
-            \<or> (\<exists>operation. shard_in_flight state = Some operation
+            \<or> (\<exists>operation. shard_in_flight state (index, shard) = Some operation
                            \<and> shard_snapshot_target operation = (snapshot, index, shard)
                            \<and> shard_snapshot_written operation))
      \<and> (in_flight state = None
@@ -259,17 +277,41 @@ lemma operation_integrity_in_progress:
                  \<and> all_shards_succeeded statuses"
   by (auto simp: operation_integrity_def dest: finalize_integrity_in_progress)
 
-lemma shard_snapshot_integrity_pending:
-  "shard_snapshot_integrity_at state operation
+lemma shard_position_integrity_pending:
+  "shard_position_integrity state operation
     \<Longrightarrow> shard_snapshot_target operation = (snapshot, index, shard)
     \<Longrightarrow> shard_pending state snapshot index shard"
   by (cases operation) auto
 
 lemma shard_snapshot_integrity_pending_in_flight:
-  "shard_snapshot_integrity state \<Longrightarrow> shard_in_flight state = Some operation
+  "shard_snapshot_integrity state \<Longrightarrow> shard_in_flight state key = Some operation
     \<Longrightarrow> shard_snapshot_target operation = (snapshot, index, shard)
     \<Longrightarrow> shard_pending state snapshot index shard"
-  by (auto simp: shard_snapshot_integrity_def dest: shard_snapshot_integrity_pending)
+  by (cases key) (auto simp: shard_snapshot_integrity_def shard_snapshot_integrity_at_def
+      dest: shard_position_integrity_pending)
+
+lemma shard_snapshot_integrity_at_in_flight:
+  "shard_snapshot_integrity state \<Longrightarrow> shard_in_flight state key = Some operation
+    \<Longrightarrow> shard_snapshot_integrity_at state key operation"
+  by (cases key) (simp add: shard_snapshot_integrity_def)
+
+text \<open>A shard snapshot record names only blobs of its own shard's container.\<close>
+
+lemma shard_snapshot_integrity_own_shard:
+  "shard_snapshot_integrity state \<Longrightarrow> shard_in_flight state key = Some operation
+    \<Longrightarrow> blob_name \<in> shard_record_blobs operation \<Longrightarrow> blob_shard blob_name = Some key"
+  by (cases key)
+    (auto simp: shard_snapshot_integrity_def shard_snapshot_integrity_at_def shard_record_own_shard_def)
+
+text \<open>
+  The record of a shard is made of the names of that shard, so a record built from an index and a
+  shard satisfies the clause at the key of that index and shard.
+\<close>
+
+lemma shard_record_own_shard_target:
+  "shard_snapshot_target operation = (snapshot, index, shard)
+    \<Longrightarrow> shard_record_own_shard (index, shard) operation"
+  by (cases operation) (auto simp: shard_record_own_shard_def)
 
 text \<open>
   Deduplication. While the data blobs of a shard snapshot are being written, every stored file of
@@ -279,13 +321,13 @@ text \<open>
 \<close>
 
 lemma write_data_blobs_files_present:
-  assumes "shard_snapshot_integrity_at state (Write_data_blobs
-                                                  snapshot
-                                                  index
-                                                  shard
-                                                  new
-                                                  files
-                                                  outstanding)"
+  assumes "shard_position_integrity state (Write_data_blobs
+                                               snapshot
+                                               index
+                                               shard
+                                               new
+                                               files
+                                               outstanding)"
   shows "stored_data_blobs index shard files - Data_blob index shard ` outstanding
           \<subseteq> present_blobs (blob_store state)"
 proof -
@@ -300,13 +342,13 @@ proof -
 qed
 
 lemma write_data_blobs_present_not_outstanding:
-  assumes "shard_snapshot_integrity_at state (Write_data_blobs
-                                                  snapshot
-                                                  index
-                                                  shard
-                                                  new
-                                                  files
-                                                  outstanding)"
+  assumes "shard_position_integrity state (Write_data_blobs
+                                               snapshot
+                                               index
+                                               shard
+                                               new
+                                               files
+                                               outstanding)"
     and "blob_store state (Data_blob index shard uuid) \<noteq> None"
   shows "uuid \<notin> outstanding"
   using assms by auto
@@ -326,10 +368,17 @@ lemma existing_data_reachable:
 
 text \<open>The clauses of the operations depend only on the blob store and the snapshots in progress.\<close>
 
+lemma shard_position_integrity_cong:
+  "snapshots_in_progress state' = snapshots_in_progress state \<Longrightarrow> blob_store state' = blob_store state
+    \<Longrightarrow> shard_position_integrity state' operation = shard_position_integrity state operation"
+  by (cases operation) (simp_all add: shard_pending_def)
+
 lemma shard_snapshot_integrity_at_cong:
   "snapshots_in_progress state' = snapshots_in_progress state \<Longrightarrow> blob_store state' = blob_store state
-    \<Longrightarrow> shard_snapshot_integrity_at state' operation = shard_snapshot_integrity_at state operation"
-  by (cases operation) (simp_all add: shard_pending_def)
+    \<Longrightarrow> shard_snapshot_integrity_at state' key operation
+      = shard_snapshot_integrity_at state key operation"
+  unfolding shard_snapshot_integrity_at_def
+  by (metis shard_position_integrity_cong)
 
 lemma finalize_integrity_cong:
   "snapshots_in_progress state' = snapshots_in_progress state \<Longrightarrow> blob_store state' = blob_store state
@@ -381,8 +430,8 @@ lemma snapshot_blobs_owned_step:
     and "snapshots_in_progress state' = snapshots_in_progress state"
     and "finalized state' = finalized state"
     and "in_flight state' = None \<Longrightarrow> in_flight state = None"
-    and "\<And>operation. shard_in_flight state = Some operation \<Longrightarrow> shard_snapshot_written operation
-           \<Longrightarrow> \<exists>operation'. shard_in_flight state' = Some operation'
+    and "\<And>key operation. shard_in_flight state key = Some operation \<Longrightarrow> shard_snapshot_written operation
+           \<Longrightarrow> \<exists>operation'. shard_in_flight state' key = Some operation'
                           \<and> shard_snapshot_target operation' = shard_snapshot_target operation
                           \<and> shard_snapshot_written operation'"
   shows "snapshot_blobs_owned state'"
@@ -396,7 +445,7 @@ proof -
         \<longrightarrow> named \<in> finalized state
           \<or> (\<exists>statuses reported. snapshots_in_progress state named = Some statuses
                                  \<and> statuses (index, shard) = Some (Shard_success reported))
-          \<or> (\<exists>operation. shard_in_flight state = Some operation
+          \<or> (\<exists>operation. shard_in_flight state (index, shard) = Some operation
                          \<and> shard_snapshot_target operation = (named, index, shard)
                          \<and> shard_snapshot_written operation)"
     and part3: "in_flight state = None
@@ -409,7 +458,7 @@ proof -
         \<longrightarrow> named \<in> finalized state'
           \<or> (\<exists>statuses reported. snapshots_in_progress state' named = Some statuses
                                  \<and> statuses (index, shard) = Some (Shard_success reported))
-          \<or> (\<exists>operation. shard_in_flight state' = Some operation
+          \<or> (\<exists>operation. shard_in_flight state' (index, shard) = Some operation
                          \<and> shard_snapshot_target operation = (named, index, shard)
                          \<and> shard_snapshot_written operation)"
   proof (intro allI impI)
@@ -421,7 +470,7 @@ proof -
     show "named \<in> finalized state'
           \<or> (\<exists>statuses reported. snapshots_in_progress state' named = Some statuses
                                  \<and> statuses (index, shard) = Some (Shard_success reported))
-          \<or> (\<exists>operation. shard_in_flight state' = Some operation
+          \<or> (\<exists>operation. shard_in_flight state' (index, shard) = Some operation
                          \<and> shard_snapshot_target operation = (named, index, shard)
                          \<and> shard_snapshot_written operation)"
       using assms(6) by metis

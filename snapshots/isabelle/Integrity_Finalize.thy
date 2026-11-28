@@ -26,60 +26,21 @@ lemma shard_snapshot_integrity_extends:
   shows "shard_snapshot_integrity state'"
   unfolding shard_snapshot_integrity_def
 proof (intro allI impI)
-  fix operation
-  assume "shard_in_flight state' = Some operation"
-  with assms(4) have in_flight: "shard_in_flight state = Some operation" by simp
-  with assms(1) have old: "shard_snapshot_integrity_at state operation"
-    by (simp add: shard_snapshot_integrity_def)
-  have present: "present_blobs (blob_store state) \<subseteq> present_blobs (blob_store state')"
-    by (rule store_extends_present[OF assms(2)])
-  show "shard_snapshot_integrity_at state' operation"
-  proof (cases operation)
-    case (Read_shard_generation snapshot index shard previous)
-    with old show ?thesis
-      using shard_generation_blob_ok_extends[OF assms(2)] assms(3)
-      by (simp add: shard_pending_def)
+  fix key operation
+  assume "shard_in_flight state' key = Some operation"
+  with assms(4) have in_flight: "shard_in_flight state key = Some operation" by simp
+  from shard_snapshot_integrity_at_in_flight[OF assms(1) this]
+  show "shard_snapshot_integrity_at state' key operation"
+  proof (rule shard_snapshot_integrity_at_extends[OF _ assms(2)])
+    fix snapshot index shard
+    assume "shard_pending state snapshot index shard"
+    then show "shard_pending state' snapshot index shard"
+      using assms(3) by (simp add: shard_pending_def)
   next
-    case (Write_shard_generation_blob snapshot index shard history)
-    with old show ?thesis using present assms(3) by (auto simp: shard_pending_def)
-  next
-    case (Write_data_blobs snapshot index shard new files outstanding)
-    from old Write_data_blobs obtain listed where
-      pending: "shard_pending state snapshot index shard"
-      and content: "blob_store state (Shard_generation_blob index shard new)
-                    = Some (Shard_generation_content listed)"
-      and files: "files \<subseteq> listed"
-      and covered: "stored_data_blobs index shard listed
-                    \<subseteq> present_blobs (blob_store state) \<union> Data_blob index shard ` outstanding"
-      and absent: "\<forall>uuid \<in> outstanding. blob_store state (Data_blob index shard uuid) = None"
-      by auto
-    from content assms(2) have content': "blob_store state' (Shard_generation_blob index shard new)
-                                            = Some (Shard_generation_content listed)"
-      by (simp add: store_extends_def)
-    have absent': "\<forall>uuid \<in> outstanding. blob_store state' (Data_blob index shard uuid) = None"
-    proof
-      fix uuid
-      assume "uuid \<in> outstanding"
-      with absent have "blob_store state (Data_blob index shard uuid) = None" by blast
-      with assms(5)[of "Data_blob index shard uuid"] show "blob_store state' (Data_blob
-                                                                                  index
-                                                                                  shard
-                                                                                  uuid)
-                                                           =
-                                                            None"
-        by (cases "blob_store state' (Data_blob index shard uuid)") auto
-    qed
-    from pending assms(3) have "shard_pending state' snapshot index shard"
-      by (simp add: shard_pending_def)
-    with Write_data_blobs content' files covered present absent'
-    show ?thesis
-      by auto
-  next
-    case (Report_shard_generation snapshot index shard new)
-    with old show ?thesis
-      using shard_generation_blob_ok_extends[OF assms(2)] shard_snapshot_blob_ok_extends[OF assms(2)]
-        assms(3)
-      by (simp add: shard_pending_def)
+    fix blob_name
+    assume "blob_store state blob_name = None" "blob_store state' blob_name \<noteq> None"
+    with assms(5)[of blob_name] have "master_blob blob_name" by simp
+    then show "blob_shard blob_name \<noteq> Some key" using master_blob_not_shard by simp
   qed
 qed
 
@@ -413,7 +374,7 @@ proof -
           \<longrightarrow> named \<in> finalized state
             \<or> (\<exists>statuses reported. snapshots_in_progress state named = Some statuses
                                    \<and> statuses (index, shard) = Some (Shard_success reported))
-            \<or> (\<exists>operation. shard_in_flight state = Some operation
+            \<or> (\<exists>operation. shard_in_flight state (index, shard) = Some operation
                            \<and> shard_snapshot_target operation = (named, index, shard)
                            \<and> shard_snapshot_written operation)"
       by (simp_all add: snapshot_blobs_owned_def)
@@ -448,7 +409,7 @@ proof -
           \<longrightarrow> named \<in> finalized state'
             \<or> (\<exists>statuses reported. snapshots_in_progress state' named = Some statuses
                                    \<and> statuses (index, shard) = Some (Shard_success reported))
-            \<or> (\<exists>operation. shard_in_flight state' = Some operation
+            \<or> (\<exists>operation. shard_in_flight state' (index, shard) = Some operation
                            \<and> shard_snapshot_target operation = (named, index, shard)
                            \<and> shard_snapshot_written operation)"
     proof (intro allI impI)
@@ -464,7 +425,7 @@ proof -
         "named \<in> finalized state'
          \<or> (\<exists>statuses reported. snapshots_in_progress state' named = Some statuses
                                 \<and> statuses (index, shard) = Some (Shard_success reported))
-         \<or> (\<exists>operation. shard_in_flight state' = Some operation
+         \<or> (\<exists>operation. shard_in_flight state' (index, shard) = Some operation
                         \<and> shard_snapshot_target operation = (named, index, shard)
                         \<and> shard_snapshot_written operation)"
         by simp

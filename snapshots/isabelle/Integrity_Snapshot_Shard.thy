@@ -10,6 +10,138 @@ text \<open>
   theories use for every write.
 \<close>
 
+subsection \<open>Frame lemmas for the shard snapshot records\<close>
+
+text \<open>
+  The records of the shards are independent. A record at a key is made of the names of that key's
+  shard, so a step that only creates blobs outside that shard's container, or blobs that the
+  record does not wait for, leaves the record's clause intact. These lemmas are the frame of every
+  rule: each rule of one shard changes the record at its own key, the blobs of that shard's
+  container and that shard's status, and the lemmas show that the clauses of the other keys'
+  records are unchanged.
+\<close>
+
+lemma shard_record_own_shard_key:
+  "shard_record_own_shard key operation \<Longrightarrow> shard_snapshot_target operation = (snapshot, index, shard)
+    \<Longrightarrow> key = (index, shard)"
+  by (cases operation) (auto simp: shard_record_own_shard_def)
+
+text \<open>
+  A step that only creates blobs the record does not name keeps the position's clause. The record's
+  shard must stay assigned.
+\<close>
+
+lemma shard_position_integrity_extends:
+  assumes "shard_position_integrity state operation"
+    and "store_extends (blob_store state) (blob_store state')"
+    and "\<And>snapshot index shard. shard_snapshot_target operation = (snapshot, index, shard)
+           \<Longrightarrow> shard_pending state snapshot index shard \<Longrightarrow> shard_pending state' snapshot index shard"
+    and "\<And>blob_name. blob_store state blob_name = None \<Longrightarrow> blob_store state' blob_name \<noteq> None
+           \<Longrightarrow> blob_name \<notin> shard_record_blobs operation"
+  shows "shard_position_integrity state' operation"
+proof (cases operation)
+  case (Read_shard_generation snapshot index shard previous)
+  with assms(1,3) show ?thesis
+    using shard_generation_blob_ok_extends[OF assms(2)] by auto
+next
+  case (Write_shard_generation_blob snapshot index shard history)
+  with assms(1,3) show ?thesis using store_extends_present[OF assms(2)] by auto
+next
+  case (Write_data_blobs snapshot index shard new files outstanding)
+  from assms(1) Write_data_blobs obtain listed where
+    pending: "shard_pending state snapshot index shard"
+    and content: "blob_store state (Shard_generation_blob index shard new)
+                  = Some (Shard_generation_content listed)"
+    and files: "files \<subseteq> listed"
+    and covered: "stored_data_blobs index shard listed
+                  \<subseteq> present_blobs (blob_store state) \<union> Data_blob index shard ` outstanding"
+    and absent: "\<forall>uuid \<in> outstanding. blob_store state (Data_blob index shard uuid) = None"
+    by auto
+  from content assms(2) have content': "blob_store state' (Shard_generation_blob index shard new)
+                                          = Some (Shard_generation_content listed)"
+    by (simp add: store_extends_def)
+  have absent': "\<forall>uuid \<in> outstanding. blob_store state' (Data_blob index shard uuid) = None"
+  proof
+    fix uuid
+    assume member: "uuid \<in> outstanding"
+    with absent have none: "blob_store state (Data_blob index shard uuid) = None" by blast
+    from member Write_data_blobs have "Data_blob index shard uuid \<in> shard_record_blobs operation"
+      by simp
+    with assms(4)[of "Data_blob index shard uuid"] none
+    show "blob_store state' (Data_blob index shard uuid) = None"
+      by (cases "blob_store state' (Data_blob index shard uuid)") auto
+  qed
+  from pending assms(3) Write_data_blobs have "shard_pending state' snapshot index shard" by simp
+  with Write_data_blobs content' files covered store_extends_present[OF assms(2)] absent'
+  show ?thesis
+    by auto
+next
+  case (Report_shard_generation snapshot index shard new)
+  with assms(1,3) show ?thesis
+    using shard_generation_blob_ok_extends[OF assms(2)] shard_snapshot_blob_ok_extends[OF assms(2)]
+    by auto
+qed
+
+text \<open>
+  The same for the clause of the record at a key, when the blobs the step creates are all outside
+  the container of that key.
+\<close>
+
+lemma shard_snapshot_integrity_at_extends:
+  assumes "shard_snapshot_integrity_at state key operation"
+    and "store_extends (blob_store state) (blob_store state')"
+    and "\<And>snapshot index shard. shard_snapshot_target operation = (snapshot, index, shard)
+           \<Longrightarrow> shard_pending state snapshot index shard \<Longrightarrow> shard_pending state' snapshot index shard"
+    and "\<And>blob_name. blob_store state blob_name = None \<Longrightarrow> blob_store state' blob_name \<noteq> None
+           \<Longrightarrow> blob_shard blob_name \<noteq> Some key"
+  shows "shard_snapshot_integrity_at state' key operation"
+proof -
+  from assms(1) have own: "shard_record_own_shard key operation"
+    and position: "shard_position_integrity state operation"
+    by (simp_all add: shard_snapshot_integrity_at_def)
+  have "shard_position_integrity state' operation"
+  proof (rule shard_position_integrity_extends[OF position assms(2,3)])
+    fix blob_name
+    assume "blob_store state blob_name = None" "blob_store state' blob_name \<noteq> None"
+    with assms(4)[of blob_name] own show "blob_name \<notin> shard_record_blobs operation"
+      by (auto simp: shard_record_own_shard_def)
+  qed
+  with own show ?thesis by (simp add: shard_snapshot_integrity_at_def)
+qed
+
+text \<open>
+  A write into the container of the key @{text written}, or the status change of the shard at that
+  key, leaves the clause of the record at any other key intact.
+\<close>
+
+lemma shard_snapshot_integrity_other_key:
+  assumes "shard_snapshot_integrity state"
+    and "shard_in_flight state key = Some operation"
+    and "key \<noteq> written"
+    and "store_extends (blob_store state) (blob_store state')"
+    and "\<And>snapshot index shard. (index, shard) \<noteq> written
+           \<Longrightarrow> shard_pending state snapshot index shard \<Longrightarrow> shard_pending state' snapshot index shard"
+    and "\<And>blob_name. blob_store state blob_name = None \<Longrightarrow> blob_store state' blob_name \<noteq> None
+           \<Longrightarrow> blob_shard blob_name = Some written"
+  shows "shard_snapshot_integrity_at state' key operation"
+proof (rule shard_snapshot_integrity_at_extends[OF _ assms(4)])
+  from assms(1,2) show "shard_snapshot_integrity_at state key operation"
+    by (rule shard_snapshot_integrity_at_in_flight)
+next
+  fix snapshot index shard
+  assume target: "shard_snapshot_target operation = (snapshot, index, shard)"
+    and pending: "shard_pending state snapshot index shard"
+  from shard_snapshot_integrity_at_in_flight[OF assms(1,2)]
+  have "shard_record_own_shard key operation"
+    by (simp add: shard_snapshot_integrity_at_def)
+  from shard_record_own_shard_key[OF this target] assms(3)
+  have "(index, shard) \<noteq> written" by simp
+  from assms(5)[OF this pending] show "shard_pending state' snapshot index shard" .
+next
+  fix blob_name
+  assume "blob_store state blob_name = None" "blob_store state' blob_name \<noteq> None"
+  with assms(6)[of blob_name] assms(3) show "blob_shard blob_name \<noteq> Some key" by simp
+qed
 
 text \<open>
   Starting a snapshot adds the only entry of @{const snapshots_in_progress}. No operation is in
@@ -62,16 +194,20 @@ proof -
     from operation_integrity_in_progress[OF operation0 Some] empty
     show ?thesis by simp
   qed simp
-  have no_shard: "shard_in_flight state = None"
-  proof (cases "shard_in_flight state")
-    case (Some operation)
-    obtain target_snapshot target_index target_shard where
-      target: "shard_snapshot_target operation = (target_snapshot, target_index, target_shard)"
-      by (cases "shard_snapshot_target operation") auto
-    from shard_snapshot_integrity_pending_in_flight[OF shard0 Some target]
-    have "snapshots_in_progress state target_snapshot \<noteq> None" by (rule shard_pending_in_progress)
-    with empty show ?thesis by simp
-  qed simp
+  have no_shard: "\<And>key. shard_in_flight state key = None"
+  proof -
+    fix key
+    show "shard_in_flight state key = None"
+    proof (cases "shard_in_flight state key")
+      case (Some operation)
+      obtain target_snapshot target_index target_shard where
+        target: "shard_snapshot_target operation = (target_snapshot, target_index, target_shard)"
+        by (cases "shard_snapshot_target operation") auto
+      from shard_snapshot_integrity_pending_in_flight[OF shard0 Some target]
+      have "snapshots_in_progress state target_snapshot \<noteq> None" by (rule shard_pending_in_progress)
+      with empty show ?thesis by simp
+    qed simp
+  qed
   have present: "reachable_blobs (blob_store state) repository_data \<subseteq> present_blobs (blob_store state)"
     using intact0 read by (auto simp: safe_generation_intact_def intact_def)
   have ok_previous: "\<forall>uuid. previous = Shard_generation uuid
@@ -99,7 +235,7 @@ proof -
           \<Longrightarrow> named \<in> finalized state
             \<or> (\<exists>statuses reported. snapshots_in_progress state named = Some statuses
                                    \<and> statuses (index, shard) = Some (Shard_success reported))
-            \<or> (\<exists>operation. shard_in_flight state = Some operation
+            \<or> (\<exists>operation. shard_in_flight state (index, shard) = Some operation
                            \<and> shard_snapshot_target operation = (named, index, shard)
                            \<and> shard_snapshot_written operation)"
       by (auto simp: snapshot_blobs_owned_def)
@@ -124,6 +260,106 @@ proof -
 qed
 
 text \<open>
+  A rule of the data node that changes the record at one key, and the blobs of that key's container
+  if it writes any, keeps the clauses of every other key's record. The new record satisfies its
+  clause, and the other keys' clauses follow from the frame lemmas above, because the blobs the
+  rule creates are in the container of the key it changes.
+\<close>
+
+lemma shard_snapshot_integrity_write_at:
+  assumes "shard_snapshot_integrity state"
+    and "shard_in_flight state' = (shard_in_flight state)(key \<mapsto> new)"
+    and "shard_snapshot_integrity_at state' key new"
+    and "store_extends (blob_store state) (blob_store state')"
+    and "snapshots_in_progress state' = snapshots_in_progress state"
+    and "\<And>blob_name. blob_store state blob_name = None \<Longrightarrow> blob_store state' blob_name \<noteq> None
+           \<Longrightarrow> blob_shard blob_name = Some key"
+  shows "shard_snapshot_integrity state'"
+  unfolding shard_snapshot_integrity_def
+proof (intro allI impI)
+  fix other operation
+  assume in_flight: "shard_in_flight state' other = Some operation"
+  show "shard_snapshot_integrity_at state' other operation"
+  proof (cases "other = key")
+    case True
+    with in_flight assms(2) have "operation = new" by simp
+    with True assms(3) show ?thesis by simp
+  next
+    case False
+    with in_flight assms(2) have old: "shard_in_flight state other = Some operation" by simp
+    show ?thesis
+      by (rule shard_snapshot_integrity_other_key[OF assms(1) old False assms(4) _ assms(6)])
+        (use assms(5) in \<open>simp_all add: shard_pending_def\<close>)
+  qed
+qed
+
+text \<open>
+  A rule that moves one shard's record and touches nothing else but the store of that shard's
+  container: the clauses of the safe generation, the master's finalize and the cluster state do
+  not mention the record, and the ownership clause needs the record to keep its place if it has
+  written its @{text "snap-"} blob.
+\<close>
+
+lemma integrity_invariant_shard_record_step:
+  assumes "integrity_invariant state"
+    and "blob_store state' = blob_store state"
+    and "snapshots_in_progress state' = snapshots_in_progress state"
+    and "finalized state' = finalized state"
+    and "in_flight state' = in_flight state"
+    and "repository_metadata state' = repository_metadata state"
+    and "blob_overwritten state' = blob_overwritten state"
+    and "shard_in_flight state' = (shard_in_flight state)(key \<mapsto> new)"
+    and "shard_snapshot_integrity_at state' key new"
+    and "\<And>old. shard_in_flight state key = Some old \<Longrightarrow> \<not> shard_snapshot_written old"
+  shows "integrity_invariant state'"
+proof -
+  from assms(1) obtain
+    intact0: "safe_generation_intact state"
+    and corrupted0: "generation_not_corrupted state"
+    and operation0: "operation_integrity state"
+    and shard0: "shard_snapshot_integrity state"
+    and progress0: "in_progress_integrity state"
+    and typed0: "blobs_typed state"
+    and owned0: "snapshot_blobs_owned state"
+    and overwrite0: "no_blob_overwrite state"
+    by (rule integrity_invariantE)
+  have shard': "shard_snapshot_integrity state'"
+    by (rule shard_snapshot_integrity_write_at[OF shard0 assms(8,9) _ assms(3)])
+      (simp_all add: assms(2) store_extends_refl)
+  have owned': "snapshot_blobs_owned state'"
+  proof (rule snapshot_blobs_owned_step[OF owned0 _ assms(3,4)])
+    fix blob_name named
+    assume "blob_snapshot blob_name = Some named"
+    then show "blob_store state' blob_name = blob_store state blob_name" using assms(2) by simp
+  next
+    assume "in_flight state' = None"
+    then show "in_flight state = None" using assms(5) by simp
+  next
+    fix other operation
+    assume in_flight: "shard_in_flight state other = Some operation"
+      and written: "shard_snapshot_written operation"
+    show "\<exists>operation'. shard_in_flight state' other = Some operation'
+                       \<and> shard_snapshot_target operation' = shard_snapshot_target operation
+                       \<and> shard_snapshot_written operation'"
+    proof (cases "other = key")
+      case True
+      from assms(10) in_flight True have "\<not> shard_snapshot_written operation" by simp
+      with written show ?thesis by simp
+    next
+      case False
+      with in_flight written assms(8) show ?thesis by auto
+    qed
+  qed
+  show ?thesis
+    by (rule integrity_invariantI)
+      (use safe_generation_intact_cong[of state' state] intact0 assms(2,6)
+         corrupted0 operation_integrity_cong[of state' state] operation0 assms(3,5)
+         in_progress_integrity_cong[of state' state] progress0 assms(4)
+         blobs_typed_cong[of state' state] typed0 overwrite0 assms(7) shard' owned' in
+         \<open>simp_all add: generation_not_corrupted_def no_blob_overwrite_def\<close>)
+qed
+
+text \<open>
   Starting the shard snapshot on the data node changes only the data node's record. The record's
   first position is sound because the shard is assigned and, if it reads, its previous generation
   blob is complete by the cluster-state clause.
@@ -135,29 +371,23 @@ lemma start_snapshot_shard_preserves_integrity_invariant:
   shows "integrity_invariant state'"
 proof -
   from assms(2) obtain snapshot index shard statuses previous where
-    no_shard: "shard_in_flight state = None"
+    no_shard: "shard_in_flight state (index, shard) = None"
     and entry: "snapshots_in_progress state snapshot = Some statuses"
     and status: "statuses (index, shard) = Some (Shard_init previous)"
     and state': "state' = state\<lparr>
-      shard_in_flight := Some (initial_shard_position snapshot index shard previous)\<rparr>"
+      shard_in_flight := (shard_in_flight state)
+                           ((index, shard) \<mapsto> initial_shard_position snapshot index shard previous)\<rparr>"
     by (auto simp: start_snapshot_shard_def)
-  from assms(1) obtain
-    intact0: "safe_generation_intact state"
-    and corrupted0: "generation_not_corrupted state"
-    and operation0: "operation_integrity state"
-    and shard0: "shard_snapshot_integrity state"
-    and progress0: "in_progress_integrity state"
-    and typed0: "blobs_typed state"
-    and owned0: "snapshot_blobs_owned state"
-    and overwrite0: "no_blob_overwrite state"
+  from assms(1) have
+    progress0: "in_progress_integrity state"
     by (rule integrity_invariantE)
   have pending: "shard_pending state snapshot index shard"
     using entry status by (auto simp: shard_pending_def)
-  have position: "shard_snapshot_integrity_at state (initial_shard_position
-                                                         snapshot
-                                                         index
-                                                         shard
-                                                         previous)"
+  have position: "shard_position_integrity state (initial_shard_position
+                                                      snapshot
+                                                      index
+                                                      shard
+                                                      previous)"
   proof (cases previous)
     case New_shard_generation
     with pending show ?thesis by (simp add: stored_data_blobs_def)
@@ -166,73 +396,16 @@ proof -
     with progress0 entry status pending show ?thesis
       by (auto simp: in_progress_integrity_def)
   qed
-  have shard': "shard_snapshot_integrity state'"
-    unfolding shard_snapshot_integrity_def
-  proof (intro allI impI)
-    fix operation
-    assume "shard_in_flight state' = Some operation"
-    with state' have "operation = initial_shard_position snapshot index shard previous" by simp
-    with position shard_snapshot_integrity_at_cong[of state' state operation] state'
-    show "shard_snapshot_integrity_at state' operation" by simp
-  qed
-  have owned': "snapshot_blobs_owned state'"
-  proof -
-    from owned0 have
-      part1: "\<forall>blob_name named. blob_store state blob_name \<noteq> None
-          \<longrightarrow> blob_snapshot blob_name = Some named
-          \<longrightarrow> named \<in> finalized state \<or> snapshots_in_progress state named \<noteq> None"
-      and part2: "\<forall>index shard named.
-          blob_store state (Shard_snapshot_blob index shard named) \<noteq> None
-          \<longrightarrow> named \<in> finalized state
-            \<or> (\<exists>statuses reported. snapshots_in_progress state named = Some statuses
-                                   \<and> statuses (index, shard) = Some (Shard_success reported))
-            \<or> (\<exists>operation. shard_in_flight state = Some operation
-                           \<and> shard_snapshot_target operation = (named, index, shard)
-                           \<and> shard_snapshot_written operation)"
-      and part3: "in_flight state = None
-          \<longrightarrow> (\<forall>snapshot. snapshots_in_progress state snapshot \<noteq> None
-                \<longrightarrow> blob_store state (Snapshot_info_blob snapshot) = None
-                  \<and> blob_store state (Global_metadata_blob snapshot) = None)"
-      by (simp_all add: snapshot_blobs_owned_def)
-    have part2': "\<forall>index shard named.
-          blob_store state' (Shard_snapshot_blob index shard named) \<noteq> None
-          \<longrightarrow> named \<in> finalized state'
-            \<or> (\<exists>statuses reported. snapshots_in_progress state' named = Some statuses
-                                   \<and> statuses (index, shard) = Some (Shard_success reported))
-            \<or> (\<exists>operation. shard_in_flight state' = Some operation
-                           \<and> shard_snapshot_target operation = (named, index, shard)
-                           \<and> shard_snapshot_written operation)"
-    proof (intro allI impI)
-      fix index shard named
-      assume "blob_store state' (Shard_snapshot_blob index shard named) \<noteq> None"
-      with part2 no_shard state' show
-        "named \<in> finalized state'
-         \<or> (\<exists>statuses reported. snapshots_in_progress state' named = Some statuses
-                                \<and> statuses (index, shard) = Some (Shard_success reported))
-         \<or> (\<exists>operation. shard_in_flight state' = Some operation
-                        \<and> shard_snapshot_target operation = (named, index, shard)
-                        \<and> shard_snapshot_written operation)"
-        by auto
-    qed
-    show ?thesis
-      unfolding snapshot_blobs_owned_def
-      using part1 part3 part2' state' by simp
-  qed
-  have intact': "safe_generation_intact state'"
-    using safe_generation_intact_cong[of state' state] intact0 state' by simp
-  have corrupted': "generation_not_corrupted state'"
-    using corrupted0 state' by (simp add: generation_not_corrupted_def)
-  have operation': "operation_integrity state'"
-    using operation_integrity_cong[of state' state] operation0 state' by simp
-  have progress': "in_progress_integrity state'"
-    using in_progress_integrity_cong[of state' state] progress0 state' by simp
-  have typed': "blobs_typed state'"
-    using blobs_typed_cong[of state' state] typed0 state' by simp
-  have overwrite': "no_blob_overwrite state'"
-    using overwrite0 state' by (simp add: no_blob_overwrite_def)
-  show ?thesis
-    by (rule integrity_invariantI[OF intact' corrupted' operation' shard' progress' typed' owned'
-          overwrite'])
+  have "shard_snapshot_integrity_at
+            state'
+            (index, shard)
+            (initial_shard_position snapshot index shard previous)"
+    using position shard_record_own_shard_target[OF initial_shard_position_target]
+      shard_position_integrity_cong[of state' state] state'
+    by (simp add: shard_snapshot_integrity_at_def)
+  with no_shard show ?thesis
+    by (intro integrity_invariant_shard_record_step[OF assms(1), of state' "(index, shard)"])
+      (use state' in simp_all)
 qed
 
 text \<open>
@@ -247,63 +420,61 @@ lemma read_shard_generation_preserves_integrity_invariant:
   shows "integrity_invariant state'"
 proof -
   from assms(2) obtain snapshot index shard previous history repository_store' where
-    in_flight: "shard_in_flight state = Some (Read_shard_generation snapshot index shard previous)"
+    in_flight: "shard_in_flight state (index, shard) = Some (Read_shard_generation
+                                                                 snapshot
+                                                                 index
+                                                                 shard
+                                                                 previous)"
     and read: "(Blob_content (Shard_generation_content history), repository_store') \<in>
         read_blob (Shard_generation_blob index shard previous) (blob_store state)"
     and state': "state' = state\<lparr>
       blob_store      := repository_store',
-      shard_in_flight := Some (Write_shard_generation_blob snapshot index shard history)
+      shard_in_flight := (shard_in_flight state)
+                           ((index, shard) \<mapsto> Write_shard_generation_blob
+                                                 snapshot
+                                                 index
+                                                 shard
+                                                 history)
     \<rparr>"
     by (auto simp: read_shard_generation_def)
   from read_blob_store[OF read] have store: "repository_store' = blob_store state" .
   from read have content: "blob_store state (Shard_generation_blob index shard previous)
                            = Some (Shard_generation_content history)"
     by (simp add: read_blob_def split: option.splits)
-  from assms(1) obtain
-    intact0: "safe_generation_intact state"
-    and corrupted0: "generation_not_corrupted state"
-    and operation0: "operation_integrity state"
-    and shard0: "shard_snapshot_integrity state"
-    and progress0: "in_progress_integrity state"
-    and typed0: "blobs_typed state"
-    and owned0: "snapshot_blobs_owned state"
-    and overwrite0: "no_blob_overwrite state"
+  from assms(1) obtain shard0: "shard_snapshot_integrity state"
     by (rule integrity_invariantE)
-  from shard0 in_flight have old: "shard_snapshot_integrity_at state
+  from shard_snapshot_integrity_at_in_flight[OF shard0 in_flight]
+  have old: "shard_position_integrity state
       (Read_shard_generation snapshot index shard previous)"
-    by (simp add: shard_snapshot_integrity_def)
+    by (simp add: shard_snapshot_integrity_at_def)
   then have pending: "shard_pending state snapshot index shard"
     and ok: "shard_generation_blob_ok (blob_store state) index shard previous"
     by simp_all
   from ok content have "stored_data_blobs index shard history \<subseteq> present_blobs (blob_store state)"
     by (auto simp: shard_generation_blob_ok_def)
-  with pending have new: "shard_snapshot_integrity_at state
+  with pending have new: "shard_position_integrity state
       (Write_shard_generation_blob snapshot index shard history)"
     by simp
   have unchanged: "snapshots_in_progress state' = snapshots_in_progress state"
-    "blob_store state' = blob_store state" "in_flight state' = in_flight state"
-    "finalized state' = finalized state"
-    "generation (repository_metadata state') = generation (repository_metadata state)"
+    "blob_store state' = blob_store state"
     using state' store by simp_all
-  have shard': "shard_snapshot_integrity state'"
-    unfolding shard_snapshot_integrity_def
-  proof (intro allI impI)
-    fix operation
-    assume "shard_in_flight state' = Some operation"
-    with state' have "operation = Write_shard_generation_blob snapshot index shard history" by simp
-    with new shard_snapshot_integrity_at_cong[of state' state operation] unchanged
-    show "shard_snapshot_integrity_at state' operation" by simp
-  qed
-  have owned': "snapshot_blobs_owned state'"
-    by (rule snapshot_blobs_owned_step[OF owned0 _ unchanged(1) unchanged(4)])
-      (use state' store in_flight unchanged(3) in simp_all)
-  show ?thesis
-    by (rule integrity_invariantI)
-      (use safe_generation_intact_cong[of state' state] intact0 unchanged
-         corrupted0 state' operation_integrity_cong[of state' state] operation0
-         in_progress_integrity_cong[of state' state] progress0
-         blobs_typed_cong[of state' state] typed0 overwrite0 shard' owned' in
-         \<open>simp_all add: generation_not_corrupted_def no_blob_overwrite_def\<close>)
+  have new': "shard_position_integrity state'
+      (Write_shard_generation_blob snapshot index shard history)"
+    by (rule iffD2[OF shard_position_integrity_cong[OF unchanged] new])
+  have "shard_snapshot_integrity_at
+            state'
+            (index, shard)
+            (Write_shard_generation_blob snapshot index shard history)"
+    using new' shard_record_own_shard_target[of "Write_shard_generation_blob
+                                                     snapshot
+                                                     index
+                                                     shard
+                                                     history"
+        snapshot index shard]
+    by (simp add: shard_snapshot_integrity_at_def)
+  with in_flight show ?thesis
+    by (intro integrity_invariant_shard_record_step[OF assms(1), of state' "(index, shard)"])
+      (use state' store in simp_all)
 qed
 
 subsection \<open>Writes by the data node\<close>

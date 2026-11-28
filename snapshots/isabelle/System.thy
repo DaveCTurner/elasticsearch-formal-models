@@ -22,7 +22,7 @@ definition initial_state :: "system_state \<Rightarrow> bool"
     (blob_store state = Map.empty
      \<and> repository_metadata state = initial_repository_metadata
      \<and> snapshots_in_progress state = Map.empty
-     \<and> shard_in_flight state = None
+     \<and> shard_in_flight state = Map.empty
      \<and> in_flight state = None
      \<and> restore_snapshots_in_flight state = {}
      \<and> restore_shards_in_flight state = {}
@@ -132,7 +132,7 @@ lemma initial_state_exists:
       blob_store                  = Map.empty,
       repository_metadata         = initial_repository_metadata,
       snapshots_in_progress       = Map.empty,
-      shard_in_flight             = None,
+      shard_in_flight             = Map.empty,
       in_flight                   = None,
       finalized                   = {},
       restore_snapshots_in_flight = {},
