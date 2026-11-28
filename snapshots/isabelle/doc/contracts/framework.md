@@ -29,8 +29,11 @@ satisfies the rely and leaves `local` alone. The rely may depend on the current 
    `environment_step_shared_only`, `environment_step_local_and_shared`, `environment_step_with_mixed_part`.
 5. **Three obligations.** Prove `guarantee_initial guarantee`, `guarantee_local_step guarantee` and
    `guarantee_environment_step guarantee` separately. Each may assume `reachable_state local shared` and the
-   guarantee in the pre-state. Conclude with `guarantee_holds`.
-6. **Refinement of the contract.** Interpret `contract_refinement` with the contract's `contract_initial`,
+   guarantee in the pre-state. (The components never use the `reachable_state` premise in the environment obligation: they prove it for any step that
+   satisfies the rely, `*_guarantee_after_rely`.) Conclude with `guarantee_holds`.
+6. **Refinement of the contract.** (Not done by the SH, RP and FN components: they prove the guarantee over their own machine and state each contract
+   guarantee as a lemma, `sh_g1_...`, `rp_g5_...`, `fn_g2_...`, with no separate contract machine and no `contract_refinement` interpretation. Whether the system layer needs
+   one is a question for M5.3.) Interpret `contract_refinement` with the contract's `contract_initial`,
    `contract_step` (the contract's events, with the guarantee as the effect) and the refinement relation
    `abstraction local shared contract_state`. Prove `refines_initial`, `refines_internal`, `refines_visible` and
    `refines_environment` (the relation survives every rely step). `refinement_holds` gives, for every reachable
@@ -88,3 +91,19 @@ theory (`doc/decisions.md` D1, D2). Its five theories, in dependency order:
 
 Lemmas that several components need go in a basics theory named for what it holds (`Repository_Data_References`). Split a theory at
 about 700 lines. Avoid the keywords `record` and `write` as variables and fact names.
+
+## What M5.3 needs from the framework, as seen from the contracts
+
+Three components exist and none imports another, so every contract boundary is still an unconnected pair of events and a rely table. The composition has to supply:
+
+- **Joint events.** `Root_requested` / `Root_write_sent` (RP in, FN out) and `Root_answered (Published)` / `Root_published` (RP out, FN in) are different constructors
+  of different types; the commit is also SIP's `Receive_finalize_response` side. `Shard_snapshot_result` joins SH and SIP. `joint_event_step` has two sides, and the commit has three
+  (RP, FN, SIP): a composite of more than two sides is in "Left out" and is now needed.
+- **Environment events as labelled steps.** The `INIT` marker (SH in) and the markers, the `Published` answer and the cleanup list (all events in) are rely steps or state
+  copies in the components. To state a rely condition as "the other component does X" the composition needs them as labelled environment steps, with a sum event type (the M4.1 proposal, D5).
+- **Discharging a rely.** Each rely conjunct is a relation on the shared state for every environment step. The composition must show that every step of every *other* component satisfies it.
+  The generic form is one lemma per component: its step preserves each other component's rely, for the record it does not own. The tables in the M4 reports list which conjunct each other component must
+  satisfy; no framework lemma yet turns a table row into a proof obligation.
+- **Shared basics.** The write-once rely, the used-UUID and overwrite ghosts, and the step lemmas "one record changes and the store extends" are copied in SH, RP and FN (M4-R report):
+  put them in a library locale before DC and RS.
+- **No contract machine.** The components' guarantees are over their own state. If a system-level statement quantifies over contract events only, step 6 (refinement) has to be done then.
