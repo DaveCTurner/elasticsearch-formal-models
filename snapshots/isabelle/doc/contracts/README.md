@@ -66,6 +66,11 @@ detailed model.
 Not yet covered, to be added when their milestone is planned: clone (`cloneShardSnapshot`), the
 repository lifecycle (`RepositoriesService`), format versions and rolling upgrade.
 
+**Deliberately deferred until much later:** the full-cluster restart, in which the cluster state keeps
+`RepositoryMetadata` but loses the in-progress work queues, and which can only happen when a new master is
+elected (cluster-state.md CS-G5, master-takeover.md MT-G6, JAVA-7). It is suspected to expose genuine Java bugs
+and is left out of the model on purpose until the rest is in place.
+
 ## Dependency map
 
 An arrow `A -> B` means A has a rely condition discharged by B.
