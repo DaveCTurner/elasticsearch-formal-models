@@ -1,6 +1,6 @@
 # Remote reader (RR)
 
-Status: draft. Subsystem layer. Built in a later milestone (M6). Per-row status: [status.md](status.md).
+Status: draft. Subsystem layer. Built in a later milestone (M8). Per-row status: [status.md](status.md).
 
 ## Java
 
