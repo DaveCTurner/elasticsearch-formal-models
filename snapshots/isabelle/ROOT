@@ -78,3 +78,4 @@ session Snapshots = HOL +
     "Delete_Snapshots_Steps"
     "Delete_Snapshots_Writes"
     "Delete_Snapshots_Guarantees"
+    "Removal_Tails_Contract"
