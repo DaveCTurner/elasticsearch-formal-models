@@ -72,9 +72,27 @@ definition shard_snapshots_listed ::
                   \<and> entry_includes entries (snapshot_name_of snapshot) files))"
 
 text \<open>
+  The names of the entries are the names of snapshots the data records for the shard. This is the
+  statement that a blob holds no entry for a snapshot the data has not recorded; it is what makes
+  the Java's check that the history already holds the new snapshot's name unreachable. It is an
+  upper bound on the names only: the files an entry lists are still bounded from below only. The
+  operations that the model does not have (a delete that leaves the blob listing a snapshot the
+  data no longer records, a failed shard snapshot whose blob was written but never reported)
+  would break this clause, and are where it must be relaxed.
+\<close>
+
+definition shard_names_recorded ::
+  "repository_data \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow> shard_snapshot_files \<Rightarrow> bool"
+  where "shard_names_recorded repository_data index shard entries =
+    (\<forall>name. entries name \<noteq> None
+       \<longrightarrow> (\<exists>snapshot \<in> snapshots repository_data.
+              (index, shard) \<in> snapshot_shards repository_data snapshot
+              \<and> snapshot_name_of snapshot = name))"
+
+text \<open>
   A shard generation blob is sound for the data: it is present, it satisfies the lower bound
-  (@{const shard_snapshots_listed}) and the danger bound (every stored data blob it lists is
-  present).
+  (@{const shard_snapshots_listed}), the danger bound (every stored data blob it lists is
+  present) and the bound on the names (@{const shard_names_recorded}).
 \<close>
 
 definition shard_generation_sound ::
@@ -83,7 +101,8 @@ definition shard_generation_sound ::
     (\<exists>entries. repository_store (Shard_generation_blob index shard uuid)
                 = Some (Shard_generation_content entries)
                \<and> shard_snapshots_listed repository_store repository_data index shard entries
-               \<and> stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs repository_store)"
+               \<and> stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs repository_store
+               \<and> shard_names_recorded repository_data index shard entries)"
 
 text \<open>
   The shard generation blobs the data references are sound whenever they are in the store. A
@@ -114,7 +133,7 @@ definition data_uuids_used :: "uuid set \<Rightarrow> repository_data \<Rightarr
 text \<open>
   A shard that has reported: the generation blob it wrote has an entry, under the snapshot's name,
   that lists the files of its own shard snapshot, and satisfies the lower bound for the data the
-  snapshot builds on.
+  snapshot builds on. Its other entries have names the data recorded for the shard.
 \<close>
 
 definition reported_shard_sound ::
@@ -126,7 +145,12 @@ definition reported_shard_sound ::
        \<and> repository_store (Shard_snapshot_blob index shard snapshot)
          = Some (Shard_snapshot_content files)
        \<and> entry_includes entries (snapshot_name_of snapshot) files
-       \<and> shard_snapshots_listed repository_store repository_data index shard entries)"
+       \<and> shard_snapshots_listed repository_store repository_data index shard entries
+       \<and> shard_names_recorded
+             repository_data
+             index
+             shard
+             (entries(snapshot_name_of snapshot := None)))"
 
 subsection \<open>Data-level facts\<close>
 
@@ -186,16 +210,76 @@ proof (intro ballI impI)
   qed
 qed
 
+lemma shard_names_recorded_empty [simp]: "shard_names_recorded repository_data index shard Map.empty"
+  by (simp add: shard_names_recorded_def)
+
+lemma shard_names_recorded_no_entries [simp]:
+  "shard_names_recorded repository_data index shard (\<lambda>name. None)"
+  by (simp add: shard_names_recorded_def)
+
+text \<open>
+  Adding a snapshot keeps the names bound. If the snapshot records the shard, the blob it reports
+  may name the snapshot itself, and otherwise only names the existing data recorded. If it does
+  not, the blob is unchanged and the existing snapshots keep their shards.
+\<close>
+
+lemma shard_names_recorded_add_snapshot_covered:
+  assumes "shard_names_recorded existing index shard (entries(snapshot_name_of snapshot := None))"
+    and "snapshot \<notin> snapshots existing"
+    and "generations (index, shard) \<noteq> None"
+  shows "shard_names_recorded (add_snapshot snapshot generations metas existing) index shard entries"
+  unfolding shard_names_recorded_def
+proof (intro allI impI)
+  fix name
+  assume present: "entries name \<noteq> None"
+  show "\<exists>other \<in> snapshots (add_snapshot snapshot generations metas existing).
+          (index, shard) \<in> snapshot_shards (add_snapshot snapshot generations metas existing) other
+          \<and> snapshot_name_of other = name"
+  proof (cases "name = snapshot_name_of snapshot")
+    case True
+    with assms(3) show ?thesis by (intro bexI[of _ snapshot]) (auto simp: add_snapshot_def)
+  next
+    case False
+    from assms(1)[unfolded shard_names_recorded_def, rule_format, of name] present False
+    obtain other where
+      "other \<in> snapshots existing" "(index, shard) \<in> snapshot_shards existing other"
+      "snapshot_name_of other = name"
+      by auto
+    with assms(2) show ?thesis by (intro bexI[of _ other]) (auto simp: add_snapshot_def)
+  qed
+qed
+
+lemma shard_names_recorded_add_snapshot_uncovered:
+  assumes "shard_names_recorded existing index shard entries"
+    and "snapshot \<notin> snapshots existing"
+  shows "shard_names_recorded (add_snapshot snapshot generations metas existing) index shard entries"
+  unfolding shard_names_recorded_def
+proof (intro allI impI)
+  fix name
+  assume present: "entries name \<noteq> None"
+  from assms(1)[unfolded shard_names_recorded_def, rule_format, of name] present
+  obtain other where
+    "other \<in> snapshots existing" "(index, shard) \<in> snapshot_shards existing other"
+    "snapshot_name_of other = name"
+    by auto
+  with assms(2) show "\<exists>other \<in> snapshots (add_snapshot snapshot generations metas existing).
+          (index, shard) \<in> snapshot_shards (add_snapshot snapshot generations metas existing) other
+          \<and> snapshot_name_of other = name"
+    by (intro bexI[of _ other]) (auto simp: add_snapshot_def)
+qed
+
 text \<open>
   A shard snapshot that reports a generation blob satisfying the lower bound for the existing data
   makes the data that adds the snapshot sound, if the existing data was. A shard the snapshot does
   not cover keeps the generation the existing data records, whose blob is sound by assumption. A
-  shard it covers has the reported blob, which lists the files of the snapshot's own shard snapshot
-  and, by the lower bound for the existing data, those of every earlier snapshot of the shard.
+  shard it covers has the reported blob, which has an entry for the snapshot's own shard snapshot
+  and, by the lower bound for the existing data, one for every earlier snapshot of the shard. The
+  snapshot is new, so adding it leaves the shards of the existing snapshots as they were.
 \<close>
 
 lemma add_snapshot_generations_sound:
   assumes "data_shard_generations_sound repository_store existing"
+    and "snapshot \<notin> snapshots existing"
     and "\<And>index shard uuid. generations (index, shard) = Some (Shard_generation uuid)
            \<Longrightarrow> reported_shard_sound repository_store existing snapshot index shard uuid
              \<and> shard_generation_blob_ok repository_store index shard uuid"
@@ -218,7 +302,7 @@ proof (intro allI impI)
     with current have reported: "reported = Shard_generation uuid"
       by (simp add: add_snapshot_def)
     with Some have generated: "generations (index, shard) = Some (Shard_generation uuid)" by simp
-    from assms(2)[OF generated] have
+    from assms(3)[OF generated] have
       reported_sound: "reported_shard_sound repository_store existing snapshot index shard uuid"
       and ok: "shard_generation_blob_ok repository_store index shard uuid"
       by blast+
@@ -229,17 +313,28 @@ proof (intro allI impI)
                  = Some (Shard_snapshot_content files)"
       and files: "entry_includes entries (snapshot_name_of snapshot) files"
       and earlier: "shard_snapshots_listed repository_store existing index shard entries"
+      and names: "shard_names_recorded
+                      existing
+                      index
+                      shard
+                      (entries(snapshot_name_of snapshot := None))"
       by (auto simp: reported_shard_sound_def)
     from ok content have danger: "stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs repository_store"
       by (auto simp: shard_generation_blob_ok_def)
-    have "shard_snapshots_listed
-              repository_store
-              (add_snapshot snapshot generations metas existing)
-              index
-              shard
-              entries"
+    have lower: "shard_snapshots_listed
+                     repository_store
+                     (add_snapshot snapshot generations metas existing)
+                     index
+                     shard
+                     entries"
       by (rule shard_snapshots_listed_add_snapshot[OF earlier]) (use snap files in blast)
-    with content danger show ?thesis by (auto simp: shard_generation_sound_def)
+    have upper: "shard_names_recorded
+                     (add_snapshot snapshot generations metas existing)
+                     index
+                     shard
+                     entries"
+      by (rule shard_names_recorded_add_snapshot_covered[OF names assms(2)]) (use Some in simp)
+    from lower upper content danger show ?thesis by (auto simp: shard_generation_sound_def)
   next
     case None
     with current have old: "shard_generations existing index shard = Some (Shard_generation uuid)"
@@ -256,15 +351,22 @@ proof (intro allI impI)
                 = Some (Shard_generation_content entries)"
       and earlier: "shard_snapshots_listed repository_store existing index shard entries"
       and danger: "stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs repository_store"
+      and names: "shard_names_recorded existing index shard entries"
       by (auto simp: shard_generation_sound_def)
-    have "shard_snapshots_listed
-              repository_store
-              (add_snapshot snapshot generations metas existing)
-              index
-              shard
-              entries"
+    have lower: "shard_snapshots_listed
+                     repository_store
+                     (add_snapshot snapshot generations metas existing)
+                     index
+                     shard
+                     entries"
       by (rule shard_snapshots_listed_add_snapshot[OF earlier]) (use None in simp)
-    with content danger show ?thesis by (auto simp: shard_generation_sound_def)
+    have upper: "shard_names_recorded
+                     (add_snapshot snapshot generations metas existing)
+                     index
+                     shard
+                     entries"
+      by (rule shard_names_recorded_add_snapshot_uncovered[OF names assms(2)])
+    from lower upper content danger show ?thesis by (auto simp: shard_generation_sound_def)
   qed
 qed
 
@@ -411,12 +513,18 @@ primrec shard_record_listed :: "system_state \<Rightarrow> snapshot_shard \<Righ
     (\<exists>statuses. snapshots_in_progress state snapshot = Some statuses
                 \<and> statuses (index, shard) = Some (Shard_init (Shard_generation previous)))"
   | "shard_record_listed state (Write_shard_generation_blob snapshot index shard history)
-     = shard_snapshots_listed (blob_store state) (safe_data state) index shard history"
+     = (shard_snapshots_listed (blob_store state) (safe_data state) index shard history
+        \<and> shard_names_recorded (safe_data state) index shard history)"
   | "shard_record_listed state (Write_data_blobs snapshot index shard new files outstanding) =
     (\<exists>entries. blob_store state (Shard_generation_blob index shard new)
                 = Some (Shard_generation_content entries)
                \<and> entry_includes entries (snapshot_name_of snapshot) files
-               \<and> shard_snapshots_listed (blob_store state) (safe_data state) index shard entries)"
+               \<and> shard_snapshots_listed (blob_store state) (safe_data state) index shard entries
+               \<and> shard_names_recorded
+                     (safe_data state)
+                     index
+                     shard
+                     (entries(snapshot_name_of snapshot := None)))"
   | "shard_record_listed state (Report_shard_generation snapshot index shard new)
      = reported_shard_sound (blob_store state) (safe_data state) snapshot index shard new"
 

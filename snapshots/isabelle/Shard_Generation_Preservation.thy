@@ -262,7 +262,8 @@ proof -
                                 (safe_data state)
                                 index
                                 shard
-                                history"
+                                history
+                            \<and> shard_names_recorded (safe_data state) index shard history"
     by (auto simp: shard_generation_sound_def)
   show ?thesis
   proof (rule shard_record_step_preserves_shard_generation_invariant[OF assms(1,2) step _ _ _ _ _,
@@ -278,6 +279,34 @@ proof -
     with lower safe store'
     show "shard_record_listed state' operation" by (simp add: state')
   qed
+qed
+
+text \<open>
+  The data node's local check of @{text snapshotShard} that the history already holds the snapshot's
+  name (@{text "BlobStoreRepository.java:3586"}, which aborts the shard snapshot) never fails: the
+  names of the history's entries are names of snapshots the data records, and the snapshot in
+  progress has a name that no snapshot of the data has. The rule @{const write_shard_generation_blob}
+  therefore needs no such guard.
+\<close>
+
+lemma write_shard_generation_blob_name_unused:
+  assumes "base_invariant state"
+    and "shard_generation_invariant state"
+    and "shard_in_flight state key = Some (Write_shard_generation_blob snapshot index shard history)"
+  shows "history (snapshot_name_of snapshot) = None"
+proof (rule ccontr)
+  assume "history (snapshot_name_of snapshot) \<noteq> None"
+  from assms(2) have records: "shard_records_listed state"
+    by (simp add: shard_generation_invariant_def)
+  from shard_records_listedD[OF records assms(3)]
+  have "shard_names_recorded (safe_data state) index shard history" by simp
+  with \<open>history (snapshot_name_of snapshot) \<noteq> None\<close>
+  obtain other where
+    "other \<in> snapshots (safe_data state)" "snapshot_name_of other = snapshot_name_of snapshot"
+    by (auto simp: shard_names_recorded_def)
+  moreover from shard_record_name_unused[OF assms(1,3), of snapshot index shard]
+  have "snapshot_name_of snapshot \<notin> snapshot_name_of ` snapshots (safe_data state)" by simp
+  ultimately show False by (auto simp: image_iff)
 qed
 
 text \<open>
@@ -300,7 +329,6 @@ proof -
                                                                  index
                                                                  shard
                                                                  history)"
-    and unused: "history (snapshot_name_of snapshot) = None"
     and written: "(response, repository_store') \<in>
         write_blob
             False
@@ -328,9 +356,12 @@ proof -
   have step: "system_step state state'" using assms(3) by (simp add: system_step_def)
   note effect = system_step_blob_effect[OF assms(1) step]
   from shard_records_listedD[OF records in_flight]
-  have
-    lower: "shard_snapshots_listed (blob_store state) (safe_data state) index shard history"
+  have both: "shard_snapshots_listed (blob_store state) (safe_data state) index shard history
+              \<and> shard_names_recorded (safe_data state) index shard history"
     by simp
+  then have lower: "shard_snapshots_listed (blob_store state) (safe_data state) index shard history"
+    and history_names: "shard_names_recorded (safe_data state) index shard history"
+    by simp_all
   from shard_record_name_unused[OF assms(1) in_flight, of snapshot index shard]
   have name_unused: "snapshot_name_of snapshot \<notin> snapshot_name_of ` snapshots (safe_data state)"
     by simp
@@ -387,6 +418,17 @@ proof -
                                                          (snapshot_name_of snapshot)
                                                          (reused \<union> new_files)))"
       by (simp add: store')
+    moreover have "shard_names_recorded
+                       (safe_data state')
+                       index
+                       shard
+                       ((with_added_snapshot
+                             history
+                             (snapshot_name_of snapshot)
+                             (reused \<union> new_files))
+                          (snapshot_name_of snapshot := None))"
+      using history_names safe
+      by (simp add: shard_names_recorded_def with_added_snapshot_def fun_upd_apply)
     moreover have "entry_includes
                        (with_added_snapshot history (snapshot_name_of snapshot) (reused \<union> new_files))
                        (snapshot_name_of snapshot)
@@ -527,6 +569,11 @@ proof -
               = Some (Shard_generation_content entries)"
     and files: "entry_includes entries (snapshot_name_of snapshot) files"
     and lower: "shard_snapshots_listed (blob_store state') (safe_data state') index shard entries"
+    and names: "shard_names_recorded
+                    (safe_data state')
+                    index
+                    shard
+                    (entries(snapshot_name_of snapshot := None))"
     by auto
   from write_blob_overwrite[OF written] have snap: "blob_store state' (Shard_snapshot_blob
                                                                            index
@@ -546,7 +593,7 @@ proof -
     fix operation
     assume "shard_in_flight state' (index, shard) = Some operation"
     with state' have "operation = Report_shard_generation snapshot index shard new" by simp
-    with content snap files lower show "shard_record_listed state' operation"
+    with content snap files lower names show "shard_record_listed state' operation"
       by (auto simp: reported_shard_sound_def)
   qed
 qed

@@ -69,11 +69,12 @@ proof (intro allI impI)
               = Some (Shard_generation_content entries)"
     and lower: "shard_snapshots_listed repository_store repository_data index shard entries"
     and danger: "stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs repository_store"
+    and names: "shard_names_recorded repository_data index shard entries"
     by (auto simp: shard_generation_sound_def)
   from content same have "repository_store' (Shard_generation_blob index shard uuid)
                           = Some (Shard_generation_content entries)" by simp
   with shard_snapshots_listed_keeps_read_blobs[OF lower assms(3)]
-    stored_data_blobs_present_keeps_read_blobs[OF danger assms(3)]
+    stored_data_blobs_present_keeps_read_blobs[OF danger assms(3)] names
   show "shard_generation_sound repository_store' repository_data index shard uuid"
     by (auto simp: shard_generation_sound_def)
 qed
@@ -100,11 +101,16 @@ proof -
                = Some (Shard_snapshot_content files)"
     and files: "entry_includes entries (snapshot_name_of snapshot) files"
     and lower: "shard_snapshots_listed repository_store repository_data index shard entries"
+    and names: "shard_names_recorded
+                    repository_data
+                    index
+                    shard
+                    (entries(snapshot_name_of snapshot := None))"
     by (auto simp: reported_shard_sound_def)
   from snap assms(2) have "repository_store' (Shard_snapshot_blob index shard snapshot)
                            = Some (Shard_snapshot_content files)"
     by (simp add: store_keeps_read_blobs_def)
-  with content assms(3) files shard_snapshots_listed_keeps_read_blobs[OF lower assms(2)]
+  with content assms(3) files names shard_snapshots_listed_keeps_read_blobs[OF lower assms(2)]
   show ?thesis by (auto simp: reported_shard_sound_def)
 qed
 
@@ -187,12 +193,17 @@ proof -
                 = Some (Shard_generation_content entries)"
       and files: "entry_includes entries (snapshot_name_of snapshot) files"
       and lower: "shard_snapshots_listed (blob_store state) (safe_data state) index shard entries"
+      and names: "shard_names_recorded
+                      (safe_data state)
+                      index
+                      shard
+                      (entries(snapshot_name_of snapshot := None))"
       by auto
     from generation_blobs Write_data_blobs
     have "Shard_generation_blob index shard new \<in> protected_blobs state" by auto
     from effect(3)[OF this] content have "blob_store state' (Shard_generation_blob index shard new)
                                           = Some (Shard_generation_content entries)" by simp
-    with Write_data_blobs files assms(6) shard_snapshots_listed_keeps_read_blobs[OF lower effect(1)]
+    with Write_data_blobs files names assms(6) shard_snapshots_listed_keeps_read_blobs[OF lower effect(1)]
     show ?thesis by auto
   next
     case (Report_shard_generation snapshot index shard new)

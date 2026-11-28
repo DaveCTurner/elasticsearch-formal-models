@@ -381,9 +381,12 @@ proof -
     using safe_data_sound[OF assms(1) written] safe by simp
   have old_used: "data_uuids_used (used_uuids state) existing"
     using safe_data_uuids_used[OF assms(1) chosen] safe by simp
+  from assms(1) have restore: "restore_invariant state" by (rule base_invariantE)
+  from restore progress read safe_generation have fresh: "snapshot \<notin> snapshots existing"
+    by (auto simp: restore_invariant_def in_progress_not_in_repository_def)
   have new_sound: "data_shard_generations_sound (blob_store state)
                      (add_snapshot snapshot generations metas existing)"
-  proof (rule add_snapshot_generations_sound[OF old_sound])
+  proof (rule add_snapshot_generations_sound[OF old_sound fresh])
     fix index shard uuid
     assume "generations (index, shard) = Some (Shard_generation uuid)"
     from shards[OF this] show

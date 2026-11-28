@@ -65,7 +65,6 @@ definition write_shard_generation_blob :: "repository_state \<Rightarrow> reposi
                                                         index
                                                         shard
                                                         history)
-       \<and> history (snapshot_name_of snapshot) = None
        \<and> reused \<subseteq> listed_files history
        \<and> new_generation \<notin> used_uuids state
        \<and> data_file_uuid ` new_files \<inter> used_uuids state = {}
