@@ -1741,6 +1741,71 @@ proof -
   qed
 qed
 
+lemma sip_step_entry_indices:
+  assumes "sip_step state event state'"
+  shows "entry_indices state' \<subseteq> entry_indices state \<union> event_indices event"
+proof
+  fix index
+  assume "index \<in> entry_indices state'"
+  then obtain entry' shard where member: "entry' \<in> set (entries state')"
+    and named: "shards entry' (index, shard) \<noteq> None" by (auto simp: entry_indices_def)
+  from sip_step_entries_grow[OF assms member] show "index \<in> entry_indices state \<union> event_indices event"
+  proof
+    assume "\<exists>entry \<in> set (entries state). entry_grows entry entry'"
+    then obtain entry where old_member: "entry \<in> set (entries state)" and grows: "entry_grows entry entry'"
+      by blast
+    from grows have dom: "\<forall>key. shards entry' key \<noteq> None \<longrightarrow> shards entry key \<noteq> None"
+      by (simp add: entry_grows_def)
+    from dom named have "shards entry (index, shard) \<noteq> None" by blast
+    with old_member show ?thesis unfolding entry_indices_def by blast
+  next
+    assume "\<exists>snapshot_id keys. event = Some (Create_snapshot snapshot_id keys)
+                               \<and> snapshot entry' = snapshot_id
+                               \<and> (\<forall>key. shards entry' key \<noteq> None \<longrightarrow> key \<in> keys)"
+    then obtain snapshot_id keys where event: "event = Some (Create_snapshot snapshot_id keys)"
+      and keyed: "\<forall>key. shards entry' key \<noteq> None \<longrightarrow> key \<in> keys" by blast
+    from keyed named have "(index, shard) \<in> keys" by blast
+    then have "index \<in> fst ` keys" by (auto intro: image_eqI[of index fst "(index, shard)"])
+    with event show ?thesis by (simp add: event_indices_def)
+  qed
+qed
+
+subsection \<open>The entries name minted index ids\<close>
+
+definition link_entries_minted :: "system \<Rightarrow> bool"
+  where "link_entries_minted sys = (entry_indices (system_sip sys) \<subseteq> system_minted_indices sys)"
+
+lemma link_entries_minted_initial:
+  assumes "system_initial sys"
+  shows "link_entries_minted sys"
+  using assms
+  by (simp add: link_entries_minted_def entry_indices_def system_initial_def sip_initial_def initial_sip_state_def)
+
+lemma system_step_minted:
+  assumes "system_step participants sys sys'"
+  shows "(system_sip sys' = system_sip sys \<and> system_minted_indices sys' = system_minted_indices sys)
+         \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
+                    \<and> system_minted_indices sys' = system_minted_indices sys \<union> event_indices event)"
+  using assms
+  by (cases rule: system_step.cases) (auto simp: event_indices_def)
+
+lemma link_entries_minted_step:
+  assumes "link_entries_minted sys" and "system_step participants sys sys'"
+  shows "link_entries_minted sys'"
+  using system_step_minted[OF assms(2)]
+proof
+  assume "system_sip sys' = system_sip sys \<and> system_minted_indices sys' = system_minted_indices sys"
+  with assms(1) show ?thesis by (simp add: link_entries_minted_def)
+next
+  assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
+                  \<and> system_minted_indices sys' = system_minted_indices sys \<union> event_indices event"
+  then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
+    and minted: "system_minted_indices sys' = system_minted_indices sys \<union> event_indices event" by blast
+  from sip_step_entry_indices[OF step] assms(1) minted
+  show ?thesis
+    by (auto simp: link_entries_minted_def)
+qed
+
 subsection \<open>The links together\<close>
 
 definition snapshot_links :: "system \<Rightarrow> bool"
@@ -1750,14 +1815,15 @@ definition snapshot_links :: "system \<Rightarrow> bool"
      \<and> link_finalize_slot sys
      \<and> link_delete_slot sys
      \<and> link_markers sys
-     \<and> link_store sys)"
+     \<and> link_store sys
+     \<and> link_entries_minted sys)"
 
 lemma snapshot_links_initial:
   assumes "system_initial sys"
   shows "snapshot_links sys"
   using assms
   by (simp add: snapshot_links_def live_entries_created_initial link_finalize_created_initial
-      link_slots_initial link_markers_initial link_store_initial)
+      link_slots_initial link_markers_initial link_store_initial link_entries_minted_initial)
 
 lemma snapshot_links_step:
   assumes "system_guarantee sys" and "snapshot_links sys" and "system_step participants sys sys'"
@@ -1765,12 +1831,13 @@ lemma snapshot_links_step:
 proof -
   from assms(2) have created: "live_entries_created sys" and finalize_created: "link_finalize_created sys"
     and finalize_slot: "link_finalize_slot sys" and delete_slot: "link_delete_slot sys"
-    and markers: "link_markers sys" and store: "link_store sys"
+    and markers: "link_markers sys" and store: "link_store sys" and minted: "link_entries_minted sys"
     by (simp_all add: snapshot_links_def)
   from live_entries_created_step[OF created assms(3)] link_finalize_created_step[OF created finalize_created assms(3)]
     link_finalize_slot_step[OF assms(1) finalize_created finalize_slot assms(3)]
     link_delete_slot_step[OF delete_slot assms(3)] link_markers_step[OF assms(1) created markers assms(3)]
     link_store_step[OF assms(1) created finalize_created finalize_slot markers store assms(3)]
+    link_entries_minted_step[OF minted assms(3)]
   show ?thesis by (simp add: snapshot_links_def)
 qed
 
@@ -2231,34 +2298,6 @@ proof -
   qed
 qed
 
-lemma sip_step_entry_indices:
-  assumes "sip_step state event state'"
-  shows "entry_indices state' \<subseteq> entry_indices state \<union> event_indices event"
-proof
-  fix index
-  assume "index \<in> entry_indices state'"
-  then obtain entry' shard where member: "entry' \<in> set (entries state')"
-    and named: "shards entry' (index, shard) \<noteq> None" by (auto simp: entry_indices_def)
-  from sip_step_entries_grow[OF assms member] show "index \<in> entry_indices state \<union> event_indices event"
-  proof
-    assume "\<exists>entry \<in> set (entries state). entry_grows entry entry'"
-    then obtain entry where old_member: "entry \<in> set (entries state)" and grows: "entry_grows entry entry'"
-      by blast
-    from grows have dom: "\<forall>key. shards entry' key \<noteq> None \<longrightarrow> shards entry key \<noteq> None"
-      by (simp add: entry_grows_def)
-    from dom named have "shards entry (index, shard) \<noteq> None" by blast
-    with old_member show ?thesis unfolding entry_indices_def by blast
-  next
-    assume "\<exists>snapshot_id keys. event = Some (Create_snapshot snapshot_id keys)
-                               \<and> snapshot entry' = snapshot_id
-                               \<and> (\<forall>key. shards entry' key \<noteq> None \<longrightarrow> key \<in> keys)"
-    then obtain snapshot_id keys where event: "event = Some (Create_snapshot snapshot_id keys)"
-      and keyed: "\<forall>key. shards entry' key \<noteq> None \<longrightarrow> key \<in> keys" by blast
-    from keyed named have "(index, shard) \<in> keys" by blast
-    then have "index \<in> fst ` keys" by (auto intro: image_eqI[of index fst "(index, shard)"])
-    with event show ?thesis by (simp add: event_indices_def)
-  qed
-qed
 
 subsection \<open>A shard that is active stays active until its result\<close>
 

@@ -12,14 +12,21 @@ Status: in progress, stopped at a committed building point. The session builds c
   - `live_delete_listed` (conjunct of `live_set`): the blobs a delete has listed are named after minted snapshots with no entry (`present_blob_dead`, `delete_step_listed`).
   - `executing_queued` (D31): a conjunct of `sip_guarantee`: while a delete executes, every shard of every entry is queued.
 - **Clause definitions corrected** (D34): `finalize_indices`/`delete_indices` are empty after the report (the old L3 was false: a finalize that has reported keeps its data while a later delete drops its index).
-- **Guard extended** (D35, JAVA-10): the create guard also covers the interval in which a delete is started (`Delete_started`) and has no request yet (`started_delete_dropped_indices`).
-- **L3**: not proved (hypothesis `obligation_live_set_preserved_l3`). Plan, in dependency order:
-  1. entries gain indices only through a create (a lemma over the rules of `sip_step`, shard keys of an entry are fixed; `entry_indices sip' <= entry_indices sip + event_indices event`);
-  2. a marker names an entry whose shard is `Shard_init` until the report (extend `link_markers`), so a shard record's index is an entry index (records have markers, `shard_record_marker`);
-  3. the entries avoid the guard set of the delete in flight: clause `entry_indices sip Int delete_guard_indices .. = {}`, preserved because the guard is non-increasing along the delete's positions (needs: `data_indices` of `remove_snapshots` does not depend on the shard updates; present containers only shrink
-     while a delete executes, since no shard snapshot or finalize writes then: `executing_queued` and `link_markers`), so at `Emit_removal_list` the entries avoid `snd removals`, the containers of the new record;
-  4. finalize positions: results indices are entry indices (needs a link `system_results S` keys are shard keys of the entry of S), and the indices of the data at the safe generation avoid the containers of every record (a clause
-     preserved by the commits: the new data's indices come from the existing data and the entry of the snapshot; needs `existing` = data at expected carried through `Await_publication` .. in `finalize_position_ok`, as D27 did for UUIDs).
+- **A11 re-encoded on the delete side** (D36 to D40; supersedes D35): the create-side guard is gone. `Delete_published result preserved` carries the index ids of the entries at the commit; `delete_removals .. preserved`
+  drops `removed_containers .. - preserved`; `delete_position_ok` says `exists preserved` after the commit. A create resolves index ids as the Java does (`create_indices_ok`: an id of the safe data, an id of an entry, or fresh
+  outside the ghost `system_minted_indices`), and does not run between the register commit and the master's safe-generation update (the create reads the data current at its step). `link_entries_minted` (entries' indices are minted) is proved
+  (`snapshot_links`). `sip_step_entry_indices`, `sip_step_active_stays`, `system_markers_new`, `shard_result_removes_markers` are proved and available.
+- **L3**: not proved (hypothesis `obligation_live_set_preserved_l3`, whose definition `live_containers` is still the one written for the create-side guard, so it must be restated). New basis, in dependency order:
+  1. restated clause: for a record and `i` in its containers left: `i` is in no entry (`entry_indices`), no shard record (via marker -> entry with an active shard, `shard_record_marker`, plus `link_markers_init` below), no finalize or delete position that writes
+     or protects (before its report), no restore position, and not in the data of the register's generation (`repository_data_at store (generation register)`); also a minted id.
+  2. new clauses needed: `link_markers_init` (a marker names an entry whose shard is `Shard_init` until the report: the lemmas `sip_step_active_stays`, `system_markers_new` and `shard_result_removes_markers` are in `System_Snapshot_Links`);
+     indices of the data at the register's generation are minted; `existing = data at expected` carried through the finalize positions after the write (as D27 carried the UUIDs) and for the delete, so a commit's new data has indices of the old data and of the snapshot;
+     every present container's id is minted.
+  3. at `root_publish_delete`: a container left is `removed_containers - preserved`, so it is in no entry (entries are in `preserved`), not in the new data (removed), minted (present); `create_indices_ok` then keeps it out of every later entry
+     (not an id of the safe data, not an id of an entry by induction, not fresh because minted) until the record is received, and the finalize commit keeps it out of the data (new data = existing + the snapshot's indices).
+- **Candidate separate issue (not added to `JAVA_ISSUES.md`):** `SnapshotsService.submitCreateSnapshotTask` (`SnapshotsService.java:372-390`) captures the `RepositoryData` before the cluster-state task and only resubmits when the `RepositoryMetadata`
+  changed (lines 2073-2093); `BlobStoreRepository.cacheRepositoryData` is called after the commit task (line 3269), but `getRepositoryData` falls back to loading the new generation when the cache is behind `latestKnownRepoGen`. I could not find a window
+  where a create resolves against data older than the safe generation of the state its task sees, but the guarantee depends on the metadata comparison, so the maintainer may want to confirm it.
 - **L2** and the derivation of the six obligations (`obligation_removal_*`, `obligation_marker_published`, the two emission obligations) from the clauses and "a writer's new blobs have indices named by its state": not started.
 
 ## Java check (index id resolution)
@@ -30,4 +37,4 @@ ids of dropped containers, which no entry names, L3).
 
 ## Build
 `cd snapshots/isabelle && python3 -I ../../ZenWithTerms/isabelle-simple/format_isabelle.py *.thy && /Applications/Isabelle2025-2.app/bin/isabelle build -o threads=1 -o timeout=1000 -o quick_and_dirty=false -D .`
-final line: `0:01:49 elapsed time, 0:01:46 cpu time, factor 0.98`.
+final line: `0:01:57 elapsed time, 0:01:51 cpu time, factor 0.96`.
