@@ -84,3 +84,15 @@ None.
 - Whether stranded entries are always resumed (a liveness matter, out of scope).
 - MT-G4: what in the Java rules out a stale create retry, and what the model must add to express it.
 - MT-G6 and the full-cluster restart: deferred until much later, on purpose (JAVA-7).
+
+## Open question for the takeover milestone: JAVA-10 across a master change (user, M5.6)
+
+JAVA-10 (create reuses an index id that a delete is about to drop) is limited, in the happy path, by the fact that the start of a delete runs on the master-service thread at the end of the
+cluster-state update that starts it, and creates need that thread to compute their ids (maintainer). A master change may reopen it:
+
+1. The new master restarts an in-progress delete from the cluster state. If that restart does not run inside a master-service task, a create on the new master could resolve its ids before the
+   restarted delete has read the data. To check in the Java: where and on which thread the new master restarts deletes, relative to the create tasks it processes.
+2. The deposed master's delete can keep running as a zombie, and its tail can keep dropping containers while the new master accepts creates. The A11 guard reads the delete entries of the cluster
+   state, which cannot see that tail. Needs the fencing question answered (what stops a deposed master's tail?) or an assumption.
+
+Not modelled before the takeover milestone. Cross-reference: `JAVA_ISSUES.md` JAVA-10, README A11.
