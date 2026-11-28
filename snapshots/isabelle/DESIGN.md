@@ -472,7 +472,7 @@ the most time. Clone and cleanup follow at M10.
   `STARTED`, `SUCCESS`, `FAILED`, `ABORTED`; `ShardState`: `INIT`, `SUCCESS`,
   `FAILED`, `ABORTED`, `MISSING`, `WAITING`, `QUEUED`,
   `PAUSED_FOR_NODE_REMOVAL`), `snapshot_deletions_in_progress` (`State`:
-  `WAITING`, `STARTED`, `META_DATA`) and the per-shard queueing rule: one
+  `WAITING`, `STARTED`; the Java has no `META_DATA` state, see M3.4) and the per-shard queueing rule: one
   shard snapshot at a time per shard, in start order, with the shard
   generation handed from one to the next through cluster state, not the root
   blob (`in_flight_shard_snapshot_states`). The rules to capture are the ones
@@ -869,6 +869,20 @@ Each fault step in phase F ends with a short pass:
   SIP-G2 (generation hand-over), SIP-G3 (a delete excludes work), SIP-G4, SIP-G5, SIP-G7 and SIP-G10. SIP-G6 and
   SIP-G8 need failures and wait for phase F.
 - **M3-R, M3-C.**
+
+### Decisions after the M3 contract review
+
+- `delete_response` gets the new safe generation and shard generations, as the Java's response carries them. This is an
+  interface fix made when the delete is built (M5.1), not a cut-point error.
+- The finalize hand-over stays as built: `finalize_start` carries the snapshot and the expected generation, and the shard
+  results are read from SIP's entries, so FN's model takes them from the shared cluster state when it is connected (M6.1).
+- Re-basing of `repositoryStateId` stays one step shared by SIP and RP; the system layer's commit rule calls both sides
+  (M6.1). `report_shard_generation` stays one shared event, whose joint step is M6's.
+- Boundary types for the cluster cleanup and the create and delete requests move into `Boundary_Events` when M10 needs them.
+- Nothing is marked discharged by SIP until the system layer uses it (M6). Until then the rely conditions SH-R1, SH-R2,
+  FN-R1, FN-R4, RP-R5, DC-R1, DC-R3 and RS-R2 hold only because the monolith is sequential.
+- A guard against a redundant delete entry (a delete already covered by an existing entry) is added with the delete
+  rules (M5.1).
 
 ### M4: the data path (phase S)
 
