@@ -204,3 +204,12 @@ Entry format:
   - Why: the list a delete emits was fixed from the shards' listings, but `delete_position_ok` forgot after the build that those blobs are shard-level, so no root-blob bound followed. Strengthening the guarantee is the
     cheapest sound way, and the three rules that re-establish the positions needed one extra conjunct.
   - Risk and how to reverse: none for the model; the strengthening is a consequence of the rules that was already true.
+
+- **D27: L1 is split into L1a (used UUIDs) and L1b (fresh snapshot ids); the UUIDs of a list are made guarantees of the finalizer and the delete** (my decision, M5.9)
+  - Decision: `live_used_identifiers` becomes `live_used_uuids` and `live_fresh_snapshots`. L1a is proved (`live_used_uuids_step`). The facts it needs are added to the components, not derived from a store-level
+    invariant: `finalize_position_ok` at `Await_publication`, `Report_finalized`, `Emit_cleanup_list` says `shard_generations_used` (the shard generations of the existing data have used UUIDs), established
+    when the new data is built from the references of the existing data; `delete_position_ok` at the same three positions says `delete_list_uuids_used` (the index metadata blobs of the old data that the delete drops and
+    the listed rewrite blobs have used UUIDs), established at the build from `references_present` of the old data and `listing_ok`.
+  - Why: the option "derive from RP-R3" needs a store-wide invariant on every stored root data blob, which in turn needs the writers' guarantees about data written; the components already hold the evidence at the
+    position where the data is read or built, and only forgot it afterwards, so carrying it is a conjunct per position (the same shape as `rewrite_blobs_in_shards`, D26).
+  - Risk and how to reverse: none for the model (consequences of the rules).

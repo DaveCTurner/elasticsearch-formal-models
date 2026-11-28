@@ -508,8 +508,58 @@ proof (rule delete_guarantee_with_position[OF assms(1)])
       by (auto simp: shard_removal_blobs_def split: if_splits)
     with listing show "blob_shard blob_name \<noteq> None" by (auto simp: listing_ok_def)
   qed
+  have used: "delete_list_uuids_used shared run rewrite_map"
+    unfolding delete_list_uuids_used_def
+  proof (intro ballI allI impI)
+    fix blob_name uuid
+    assume member_blob: "blob_name \<in> unreferenced_index_metadata (run_old run) (run_targets run)
+                                       \<union> rewrite_removal_blobs rewrite_map"
+      and named: "blob_uuid blob_name = Some uuid"
+    from assms(1) have uuids: "delete_uuid_blobs_used shared" by (simp add: delete_guarantee_def)
+    from member_blob show "uuid \<in> chosen_uuids shared"
+    proof
+      assume "blob_name \<in> unreferenced_index_metadata (run_old run) (run_targets run)"
+      then obtain index metadata_uuid snapshot_id where
+        blob: "blob_name = Index_metadata_blob index metadata_uuid"
+        and "snapshot_id \<in> run_targets run"
+        and "index_meta_data_generations (run_old run) snapshot_id index = Some metadata_uuid"
+        by (auto simp: unreferenced_index_metadata_def)
+      with member have "blob_name \<in> referenced_blobs (run_old run)"
+        by (auto simp: referenced_blobs_def snapshot_references_def)
+      from referenced_blob_uuid_used[OF refs _ this named] uuids
+      show ?thesis
+        by (auto simp: delete_uuid_blobs_used_def)
+    next
+      assume "blob_name \<in> rewrite_removal_blobs rewrite_map"
+      then obtain key where "blob_name \<in> (case rewrite_map key of
+                                              Some (Shard_rewritten update retained blobs) \<Rightarrow> blobs
+                                            | _ \<Rightarrow> {})"
+        unfolding rewrite_removal_blobs_def by blast
+      then obtain update retained blobs where
+        rewritten_key: "rewrite_map key = Some (Shard_rewritten update retained blobs)"
+        and taken: "blob_name \<in> blobs"
+        by (cases "rewrite_map key" rule: option.exhaust)
+           (auto split: shard_progress.splits)
+      from progress rewritten_key have "shard_progress_ok
+                                            shared
+                                            run
+                                            key
+                                            (Shard_rewritten update retained blobs)"
+        by (cases key) blast
+      then obtain names where
+        listing: "listing_ok shared key names"
+        and blobs: "blobs = shard_removal_blobs
+                                (index_snapshots (run_old run) (fst key) - run_targets run)
+                                retained
+                                names"
+        by (auto simp: shard_progress_ok.simps)
+      from taken blobs have "blob_name \<in> names"
+        by (auto simp: shard_removal_blobs_def split: if_splits)
+      with listing named show ?thesis by (auto simp: listing_ok_def)
+    qed
+  qed
   show "delete_position_ok shared position"
-    using member names complete rewritten in_shards new_data refs' history' removals
+    using member names complete rewritten in_shards used new_data refs' history' removals
     by (simp add: position_def)
 qed
 
@@ -539,6 +589,7 @@ proof (rule delete_guarantee_with_position[OF assms(1)])
     and complete: "\<forall>key \<in> shards_to_rewrite (run_old run) (run_targets run). rewrite_map key \<noteq> None"
     and rewritten: "shards_rewritten rewrite_map"
     and in_shards: "rewrite_blobs_in_shards rewrite_map"
+    and used: "delete_list_uuids_used shared run rewrite_map"
     and new: "new_data
               = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)"
     and refs: "references_present (delete_store shared) new_data"
@@ -556,7 +607,7 @@ proof (rule delete_guarantee_with_position[OF assms(1)])
                     new_generation
                     (delete_removals run rewrite_map new_data new_generation)" by simp
   show "delete_position_ok shared position"
-    using above blob member names complete rewritten in_shards new refs history removals
+    using above blob member names complete rewritten in_shards used new refs history removals
     by (simp add: position_def)
 qed
 
@@ -579,6 +630,7 @@ proof (rule delete_guarantee_with_position[OF assms(1)])
     and complete: "\<forall>key \<in> shards_to_rewrite (run_old run) (run_targets run). rewrite_map key \<noteq> None"
     and rewritten: "shards_rewritten rewrite_map"
     and in_shards: "rewrite_blobs_in_shards rewrite_map"
+    and used: "delete_list_uuids_used shared run rewrite_map"
     and new: "new_data
               = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)"
     and removals: "removals = delete_removals run rewrite_map new_data new_generation"
@@ -586,7 +638,7 @@ proof (rule delete_guarantee_with_position[OF assms(1)])
   from position' local' have position_def:
     "position = Emit_removal_list run rewrite_map new_data new_generation removals" by simp
   show "delete_position_ok shared position"
-    using positive member complete rewritten in_shards new removals by (simp add: position_def)
+    using positive member complete rewritten in_shards used new removals by (simp add: position_def)
 qed
 
 lemma delete_emit_removal_list_guarantee:

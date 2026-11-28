@@ -211,6 +211,11 @@ proof -
   with data' show ?thesis by (auto simp: intact_def references_present_def)
 qed
 
+lemma shard_generations_used_rely:
+  assumes "shard_generations_used shared existing" and "rely_finalize_fresh shared shared'"
+  shows "shard_generations_used shared' existing"
+  using assms by (auto simp: shard_generations_used_def rely_finalize_fresh_def)
+
 lemma finalize_position_ok_after_rely:
   assumes "finalize_position_ok shared position"
     and "local = Some position"
@@ -325,12 +330,14 @@ proof -
       refs: "references_present (finalize_store shared) new_data"
       and member: "snapshot \<in> snapshots new_data"
       and keeps: "keeps_snapshots existing new_data"
+      and used: "shard_generations_used shared existing"
       unfolding Await_publication finalize_position_ok.simps by blast+
     from protected Await_publication have
       "\<forall>blob_name \<in> reachable_blobs (finalize_store shared) new_data.
          finalize_store shared blob_name \<noteq> None \<longrightarrow> finalize_store shared' blob_name \<noteq> None"
       by simp
     from finalize_reachable_stays[OF refs once this] member keeps
+      shard_generations_used_rely[OF used fresh]
     show ?thesis
       by (simp add: Await_publication)
   next
@@ -339,6 +346,7 @@ proof -
       blob: "finalize_store shared (Index_generation_blob published)
                = Some (Repository_data_blob new_data)"
       and refs: "references_present (finalize_store shared) new_data"
+      and used: "shard_generations_used shared existing"
       and rest: "empty_repo_gen < published
                  \<and> snapshot \<in> snapshots new_data
                  \<and> keeps_snapshots existing new_data
@@ -354,11 +362,15 @@ proof -
       "finalize_store shared' (Index_generation_blob published) = Some (Repository_data_blob new_data)"
       by simp
     from finalize_reachable_stays[OF refs once reach] blob' rest
+      shard_generations_used_rely[OF used fresh]
     show ?thesis
       by (simp add: Report_finalized)
   next
     case (Emit_cleanup_list snapshot expected existing new_data published cleanup_list)
-    with assms(1) show ?thesis by simp
+    with assms(1) have "shard_generations_used shared existing" by simp
+    from shard_generations_used_rely[OF this fresh] assms(1) Emit_cleanup_list
+    show ?thesis
+      by simp
   qed
 qed
 

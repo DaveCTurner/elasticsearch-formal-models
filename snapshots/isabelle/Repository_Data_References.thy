@@ -63,4 +63,22 @@ lemma root_blob_data:
            = Some (Repository_data_blob repository_data)"
   using assms by (auto simp: repository_data_at_def split: option.splits blob_content.splits)
 
+text \<open>
+  If the references of a data are present and every present blob named by a UUID has a used one, then
+  a blob that the data names directly has a used UUID.
+\<close>
+
+lemma referenced_blob_uuid_used:
+  assumes "references_present repository_store repository_data"
+    and "\<And>blob_name uuid. repository_store blob_name \<noteq> None \<Longrightarrow> blob_uuid blob_name = Some uuid
+           \<Longrightarrow> uuid \<in> chosen"
+    and "blob_name \<in> referenced_blobs repository_data" and "blob_uuid blob_name = Some uuid"
+  shows "uuid \<in> chosen"
+proof -
+  from assms(3) referenced_blobs_reachable have "blob_name \<in> reachable_blobs repository_store repository_data"
+    by blast
+  with assms(1) have "blob_name \<in> present_blobs repository_store" by (auto simp: references_present_def)
+  then show ?thesis using assms(2,4) by (auto simp: present_blobs_def)
+qed
+
 end

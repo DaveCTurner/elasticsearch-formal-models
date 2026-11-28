@@ -330,6 +330,11 @@ proof -
   with nonempty intact' show ?thesis by blast
 qed
 
+lemma delete_list_uuids_used_rely:
+  assumes "delete_list_uuids_used shared run rewrite_map" and "rely_delete_fresh shared shared'"
+  shows "delete_list_uuids_used shared' run rewrite_map"
+  using assms by (auto simp: delete_list_uuids_used_def rely_delete_fresh_def)
+
 lemma delete_position_ok_after_rely:
   assumes "delete_position_ok shared position"
     and "local = Some position"
@@ -569,6 +574,7 @@ proof -
       and complete: "\<forall>key \<in> shards_to_rewrite (run_old run) (run_targets run). rewrite_map key \<noteq> None"
       and rewritten: "shards_rewritten rewrite_map"
       and in_shards: "rewrite_blobs_in_shards rewrite_map"
+      and used: "delete_list_uuids_used shared run rewrite_map"
       and new: "new_data
                 = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)"
       and refs: "references_present (delete_store shared) new_data"
@@ -596,7 +602,7 @@ proof -
                                         new_data
                                         (delete_removals run rewrite_map new_data published)"
       using removals_unreferenced_stays[OF same] by blast
-    with member names complete rewritten in_shards new refs' history'
+    with member names complete rewritten in_shards delete_list_uuids_used_rely[OF used fresh] new refs' history'
     show ?thesis by (simp add: Await_publication)
   next
     case (Report_deleted run rewrite_map new_data published removals)
@@ -608,6 +614,7 @@ proof -
       and complete: "\<forall>key \<in> shards_to_rewrite (run_old run) (run_targets run). rewrite_map key \<noteq> None"
       and rewritten: "shards_rewritten rewrite_map"
       and in_shards: "rewrite_blobs_in_shards rewrite_map"
+      and used: "delete_list_uuids_used shared run rewrite_map"
       and new: "new_data
                 = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)"
       and refs: "references_present (delete_store shared) new_data"
@@ -635,12 +642,15 @@ proof -
     from removals_unreferenced_stays[OF same unreferenced]
     have
       "removals_unreferenced (delete_store shared') new_data removals" .
-    with positive blob' member names complete rewritten in_shards new refs' history' list
+    with positive blob' member names complete rewritten in_shards delete_list_uuids_used_rely[OF used fresh] new refs' history' list
     show ?thesis
       by (simp add: Report_deleted)
   next
     case (Emit_removal_list run rewrite_map new_data published removals)
-    with assms(1) show ?thesis by simp
+    with assms(1) have "delete_list_uuids_used shared run rewrite_map" by simp
+    from delete_list_uuids_used_rely[OF this fresh] assms(1) Emit_removal_list
+    show ?thesis
+      by simp
   qed
 qed
 

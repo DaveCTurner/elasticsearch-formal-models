@@ -690,6 +690,17 @@ definition rewrite_blobs_in_shards :: "shard_rewrites \<Rightarrow> bool"
     (\<forall>blob_name \<in> rewrite_removal_blobs rewrite_map. blob_shard blob_name \<noteq> None)"
 
 text \<open>
+  The blobs of the removal list that are named by a UUID have used UUIDs: the index metadata blobs
+  that the old data named (present when it was read) and the shard blobs that were listed.
+\<close>
+
+definition delete_list_uuids_used :: "delete_shared \<Rightarrow> delete_run \<Rightarrow> shard_rewrites \<Rightarrow> bool"
+  where "delete_list_uuids_used shared run rewrite_map =
+    (\<forall>blob_name \<in> unreferenced_index_metadata (run_old run) (run_targets run)
+                        \<union> rewrite_removal_blobs rewrite_map.
+       \<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared)"
+
+text \<open>
   The removal list names nothing the new data reaches (DC-G1, DC-G6): no stale root blob, no index
   metadata blob a snapshot that stays uses, no blob a remaining snapshot or the new shard generation
   blobs name, and nothing in a dropped container.
@@ -753,6 +764,7 @@ primrec delete_position_ok :: "delete_shared \<Rightarrow> delete_position \<Rig
      \<and> (\<forall>key \<in> shards_to_rewrite (run_old run) (run_targets run). rewrite_map key \<noteq> None)
      \<and> shards_rewritten rewrite_map
      \<and> rewrite_blobs_in_shards rewrite_map
+     \<and> delete_list_uuids_used shared run rewrite_map
      \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)
      \<and> references_present (delete_store shared) new_data
      \<and> history_sound (delete_store shared) new_data
@@ -769,6 +781,7 @@ primrec delete_position_ok :: "delete_shared \<Rightarrow> delete_position \<Rig
      \<and> (\<forall>key \<in> shards_to_rewrite (run_old run) (run_targets run). rewrite_map key \<noteq> None)
      \<and> shards_rewritten rewrite_map
      \<and> rewrite_blobs_in_shards rewrite_map
+     \<and> delete_list_uuids_used shared run rewrite_map
      \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)
      \<and> references_present (delete_store shared) new_data
      \<and> history_sound (delete_store shared) new_data
@@ -781,6 +794,7 @@ primrec delete_position_ok :: "delete_shared \<Rightarrow> delete_position \<Rig
      \<and> (\<forall>key \<in> shards_to_rewrite (run_old run) (run_targets run). rewrite_map key \<noteq> None)
      \<and> shards_rewritten rewrite_map
      \<and> rewrite_blobs_in_shards rewrite_map
+     \<and> delete_list_uuids_used shared run rewrite_map
      \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)
      \<and> removals = delete_removals run rewrite_map new_data published)"
 

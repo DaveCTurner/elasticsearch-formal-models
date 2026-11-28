@@ -87,7 +87,7 @@ locale system_obligations =
            \<inter> system_protected (removal_shared_of sys) = {}"
     and obligation_live_set_preserved_l1:
     "\<lbrakk> system_reachable sys; system_guarantee sys; live_set sys; system_step participants sys sys' \<rbrakk> \<Longrightarrow>
-       live_used_identifiers sys'"
+       live_fresh_snapshots sys'"
     and obligation_live_set_preserved_l3:
     "\<lbrakk> system_reachable sys; system_guarantee sys; live_set sys; system_step participants sys sys' \<rbrakk> \<Longrightarrow>
        live_containers sys'"

@@ -322,8 +322,20 @@ proof (rule finalizer_guarantee_with_position[OF assms(1)])
   from position' local' have position_def: "position
                                             = Await_publication snapshot expected existing new_data"
     by simp
+  from assms(1) have uuids: "finalize_uuid_blobs_used shared" by (simp add: finalizer_guarantee_def)
+  have used: "shard_generations_used shared existing"
+    unfolding shard_generations_used_def
+  proof (intro allI impI)
+    fix index shard uuid
+    assume "shard_generations existing index shard = Some (Shard_generation uuid)"
+    then have "Shard_generation_blob index shard uuid \<in> referenced_blobs existing"
+      by (auto simp: referenced_blobs_def shard_generation_blobs_def)
+    from referenced_blob_uuid_used[OF refs _ this] uuids
+    show "uuid \<in> chosen_uuids shared"
+      by (auto simp: finalize_uuid_blobs_used_def)
+  qed
   show "finalize_position_ok shared position"
-    using finalize_add_snapshot_references_present[OF refs others ok]
+    using used finalize_add_snapshot_references_present[OF refs others ok]
       finalize_add_snapshot_member[of snapshot results metas existing]
       finalize_add_snapshot_keeps_snapshots[of existing snapshot results metas] new_data
     by (simp add: position_def)
@@ -357,6 +369,7 @@ proof (rule finalizer_guarantee_with_position[OF assms(1)])
   from finalizer_guarantee_position[OF assms(1) position0]
   have "references_present (finalize_store shared) new_data"
     "snapshot \<in> snapshots new_data" "keeps_snapshots existing new_data"
+    "shard_generations_used shared existing"
     by (simp_all only: finalize_position_ok.simps)
   with above blob position' local' show "finalize_position_ok shared position" by (auto simp: finalize_position_ok.simps)
 qed
@@ -386,7 +399,8 @@ proof (rule finalizer_guarantee_with_position[OF assms(1)])
                                     cleanup_list)"
     by (auto simp: finalize_report_done_def)
   from finalizer_guarantee_position[OF assms(1) position0]
-  have "snapshot \<in> snapshots new_data
+  have "shard_generations_used shared existing
+        \<and> snapshot \<in> snapshots new_data
         \<and> keeps_snapshots existing new_data
         \<and> cleanup_list = cleanup_old_metadata_blobs expected new_generation existing new_data"
     by (simp only: finalize_position_ok.simps)

@@ -588,6 +588,16 @@ definition finalize_uuid_blobs_used :: "finalize_shared \<Rightarrow> bool"
        \<longrightarrow> uuid \<in> chosen_uuids shared)"
 
 text \<open>
+  The shard generation blobs that the existing data names have used UUIDs. They are present when the
+  existing data is read, and the cleanup list at the end names some of them after they may be gone.
+\<close>
+
+definition shard_generations_used :: "finalize_shared \<Rightarrow> repository_data \<Rightarrow> bool"
+  where "shard_generations_used shared existing =
+    (\<forall>index shard uuid. shard_generations existing index shard = Some (Shard_generation uuid)
+       \<longrightarrow> uuid \<in> chosen_uuids shared)"
+
+text \<open>
   What holds at each position (FN-G1, FN-G2, FN-G5).
 
   \<^item> Before the existing data is read, the expected generation is intact, the shard results are
@@ -623,7 +633,8 @@ primrec finalize_position_ok :: "finalize_shared \<Rightarrow> finalize_position
                                   \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared))
      \<and> snapshot_metadata_blobs snapshot metas - outstanding \<subseteq> present_blobs (finalize_store shared))"
   | "finalize_position_ok shared (Await_publication snapshot expected existing new_data) =
-    (references_present (finalize_store shared) new_data
+    (shard_generations_used shared existing
+     \<and> references_present (finalize_store shared) new_data
      \<and> snapshot \<in> snapshots new_data
      \<and> keeps_snapshots existing new_data)"
   | "finalize_position_ok shared (Report_finalized
@@ -635,6 +646,7 @@ primrec finalize_position_ok :: "finalize_shared \<Rightarrow> finalize_position
                                       cleanup_list)
      =
     (empty_repo_gen < published
+     \<and> shard_generations_used shared existing
      \<and> finalize_store shared (Index_generation_blob published) = Some (Repository_data_blob new_data)
      \<and> references_present (finalize_store shared) new_data
      \<and> snapshot \<in> snapshots new_data
@@ -648,7 +660,8 @@ primrec finalize_position_ok :: "finalize_shared \<Rightarrow> finalize_position
                                       published
                                       cleanup_list)
      =
-    (snapshot \<in> snapshots new_data
+    (shard_generations_used shared existing
+     \<and> snapshot \<in> snapshots new_data
      \<and> keeps_snapshots existing new_data
      \<and> cleanup_list = cleanup_old_metadata_blobs expected published existing new_data)"
 
