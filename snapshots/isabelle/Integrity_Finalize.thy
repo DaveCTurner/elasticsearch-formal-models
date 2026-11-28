@@ -1,5 +1,5 @@
 theory Integrity_Finalize
-  imports Integrity_Data_Node_Writes
+  imports Integrity_Data_Node_Report
 begin
 
 section \<open>Preservation of the integrity invariant by the master\<close>

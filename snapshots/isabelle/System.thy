@@ -101,6 +101,162 @@ proof -
     by simp_all
 qed
 
+text \<open>
+  A shard step is one step of a shard snapshot on the data node: its start, one of its blob
+  operations, or its report. The shards of a snapshot take such steps in any interleaving.
+\<close>
+
+definition shard_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool"
+  where "shard_step state state' =
+    (start_snapshot_shard state state'
+     \<or> read_shard_generation state state'
+     \<or> write_shard_generation_blob state state'
+     \<or> write_data_blob state state'
+     \<or> write_shard_snapshot_blob state state'
+     \<or> report_shard_generation state state')"
+
+text \<open>
+  The frame of a shard step. One shard step belongs to one shard, the key of the record it moves.
+  It changes the record at that key, the blobs in that shard's container, and that shard's status
+  in the cluster state, and nothing else: every other record, every blob outside the container,
+  the statuses of the other shards, the master's finalize, the finalized snapshots and the
+  repository metadata are as before.
+\<close>
+
+lemma shard_step_frame:
+  assumes "shard_step state state'"
+  shows "\<exists>key.
+    (\<forall>other. other \<noteq> key \<longrightarrow> shard_in_flight state' other = shard_in_flight state other)
+    \<and> (\<forall>blob_name. blob_shard blob_name \<noteq> Some key
+         \<longrightarrow> blob_store state' blob_name = blob_store state blob_name)
+    \<and> (\<forall>snapshot statuses'. snapshots_in_progress state' snapshot = Some statuses'
+         \<longrightarrow> (\<exists>statuses. snapshots_in_progress state snapshot = Some statuses
+                       \<and> (\<forall>other. other \<noteq> key \<longrightarrow> statuses' other = statuses other)))
+    \<and> (\<forall>snapshot. (snapshots_in_progress state' snapshot = None)
+                  = (snapshots_in_progress state snapshot = None))
+    \<and> in_flight state' = in_flight state
+    \<and> finalized state' = finalized state
+    \<and> repository_metadata state' = repository_metadata state"
+  using assms unfolding shard_step_def
+proof (elim disjE)
+  assume "start_snapshot_shard state state'"
+  then show ?thesis unfolding start_snapshot_shard_def by auto
+next
+  assume "read_shard_generation state state'"
+  then obtain snapshot index shard previous history repository_store' where
+    read: "(Blob_content (Shard_generation_content history), repository_store') \<in>
+        read_blob (Shard_generation_blob index shard previous) (blob_store state)"
+    and state': "state' = state\<lparr>
+      blob_store      := repository_store',
+      shard_in_flight := (shard_in_flight state)
+                           ((index, shard) \<mapsto> Write_shard_generation_blob
+                                                 snapshot
+                                                 index
+                                                 shard
+                                                 history)
+    \<rparr>"
+    unfolding read_shard_generation_def by blast
+  from read_blob_store[OF read] state' show ?thesis by (intro exI[of _ "(index, shard)"]) auto
+next
+  assume "write_shard_generation_blob state state'"
+  then obtain index shard new content repository_store' response snapshot history reused new_files where
+    written: "(response, repository_store') \<in>
+        write_blob False (Shard_generation_blob index shard new) content (blob_store state)"
+    and state': "state' = state\<lparr>
+      blob_store       := repository_store',
+      shard_in_flight  := (shard_in_flight state)
+                            ((index, shard) \<mapsto> Write_data_blobs
+                                                  snapshot
+                                                  index
+                                                  shard
+                                                  new
+                                                  (reused \<union> new_files)
+                                                  {uuid. Stored_file uuid \<in> new_files}),
+      blob_overwritten := (blob_overwritten state
+                           \<or> blob_store state (Shard_generation_blob index shard new) \<noteq> None),
+      used_uuids       := used_uuids state \<union> insert new (data_file_uuid ` new_files)
+    \<rparr>"
+    unfolding write_shard_generation_blob_def by blast
+  from write_blob_overwrite[OF written] state' show ?thesis
+    by (intro exI[of _ "(index, shard)"]) auto
+next
+  assume "write_data_blob state state'"
+  then obtain snapshot index shard new files outstanding uuid response repository_store' where
+    written: "(response, repository_store') \<in>
+        write_blob False (Data_blob index shard uuid) Data_content (blob_store state)"
+    and state': "state' = state\<lparr>
+      blob_store       := repository_store',
+      shard_in_flight  := (shard_in_flight state)
+                            ((index, shard) \<mapsto> Write_data_blobs
+                                                  snapshot
+                                                  index
+                                                  shard
+                                                  new
+                                                  files
+                                                  (outstanding - {uuid})),
+      blob_overwritten := (blob_overwritten state
+                           \<or> blob_store state (Data_blob index shard uuid) \<noteq> None)
+    \<rparr>"
+    unfolding write_data_blob_def by blast
+  from write_blob_overwrite[OF written] state' show ?thesis
+    by (intro exI[of _ "(index, shard)"]) auto
+next
+  assume "write_shard_snapshot_blob state state'"
+  then obtain snapshot index shard new files response repository_store' where
+    written: "(response, repository_store') \<in>
+        write_blob
+            False
+            (Shard_snapshot_blob index shard snapshot)
+            (Shard_snapshot_content files)
+            (blob_store state)"
+    and state': "state' = state\<lparr>
+      blob_store       := repository_store',
+      shard_in_flight  := (shard_in_flight state)
+                            ((index, shard) \<mapsto> Report_shard_generation snapshot index shard new),
+      blob_overwritten := (blob_overwritten state
+                           \<or> blob_store state (Shard_snapshot_blob index shard snapshot) \<noteq> None)
+    \<rparr>"
+    unfolding write_shard_snapshot_blob_def by blast
+  from write_blob_overwrite[OF written] state' show ?thesis
+    by (intro exI[of _ "(index, shard)"]) auto
+next
+  assume "report_shard_generation state state'"
+  then obtain snapshot index shard new succeeded in_progress' where
+    task: "(succeeded, in_progress') =
+        report_shard_success_task
+            snapshot
+            index
+            shard
+            (Shard_generation new)
+            (snapshots_in_progress state)"
+    and state': "state' = state\<lparr>
+      snapshots_in_progress := in_progress',
+      shard_in_flight       := (shard_in_flight state)((index, shard) := None)
+    \<rparr>"
+    unfolding report_shard_generation_def by blast
+  show ?thesis
+  proof (intro exI[of _ "(index, shard)"] conjI allI impI)
+    show "\<And>other. other \<noteq> (index, shard)
+            \<Longrightarrow> shard_in_flight state' other = shard_in_flight state other"
+      using state' by simp
+    show "\<And>blob_name. blob_shard blob_name \<noteq> Some (index, shard)
+            \<Longrightarrow> blob_store state' blob_name = blob_store state blob_name"
+      using state' by simp
+    show "\<And>snapshot' statuses'. snapshots_in_progress state' snapshot' = Some statuses'
+            \<Longrightarrow> \<exists>statuses. snapshots_in_progress state snapshot' = Some statuses
+                         \<and> (\<forall>other. other \<noteq> (index, shard) \<longrightarrow> statuses' other = statuses other)"
+      using task state' by (auto simp: report_shard_success_task_def split: option.splits
+          shard_snapshot_status.splits if_splits)
+    show "\<And>snapshot'. (snapshots_in_progress state' snapshot' = None)
+                       = (snapshots_in_progress state snapshot' = None)"
+      using task state' by (auto simp: report_shard_success_task_def split: option.splits
+          shard_snapshot_status.splits if_splits)
+    show "in_flight state' = in_flight state" using state' by simp
+    show "finalized state' = finalized state" using state' by simp
+    show "repository_metadata state' = repository_metadata state" using state' by simp
+  qed
+qed
+
 text \<open>A global step is one actor taking one local step: one of the rules.\<close>
 
 definition system_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool"

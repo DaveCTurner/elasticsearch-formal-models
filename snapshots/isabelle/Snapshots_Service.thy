@@ -74,4 +74,40 @@ definition start_finalize_snapshot :: "repository_state \<Rightarrow> repository
                                 (generation (repository_metadata state)))
        \<rparr>)"
 
+text \<open>
+  The repository data that the finalize writes records every shard of the snapshot, with the
+  generation its shard reported, and the index metadata blob of each of its indices. The shards of
+  other snapshots keep their generations unless the snapshot's shard replaces them.
+\<close>
+
+lemma add_snapshot_records_all_shards:
+  assumes "all_shards_succeeded statuses"
+  shows "snapshot_shards (add_snapshot snapshot (success_generations statuses) metas repository_data)
+           snapshot
+         = {key. statuses key \<noteq> None}"
+  using assms
+  by (auto simp: add_snapshot_def success_generations_def all_shards_succeeded_def
+      split: option.splits shard_snapshot_status.splits)
+
+lemma add_snapshot_shard_generation:
+  assumes "all_shards_succeeded statuses"
+    and "statuses (index, shard) = Some (Shard_success reported)"
+  shows "shard_generations
+             (add_snapshot snapshot (success_generations statuses) metas repository_data)
+             index
+             shard
+         =
+          Some reported"
+  using assms by (simp add: add_snapshot_def success_generations_def)
+
+lemma add_snapshot_other_shard_generation:
+  assumes "statuses (index, shard) = None"
+  shows "shard_generations
+             (add_snapshot snapshot (success_generations statuses) metas repository_data)
+             index
+             shard
+         =
+          shard_generations repository_data index shard"
+  using assms by (simp add: add_snapshot_def success_generations_def)
+
 end

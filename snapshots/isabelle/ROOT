@@ -16,6 +16,7 @@ session Snapshots = HOL +
     "Integrity_Invariants"
     "Integrity_Snapshot_Shard"
     "Integrity_Data_Node_Writes"
+    "Integrity_Data_Node_Report"
     "Integrity_Finalize"
     "Integrity_Write_Index_Gen"
     "Integrity_Step"

@@ -64,9 +64,11 @@ snapshots/isabelle/
                           (the finalized-snapshot clauses) and Restore_Step (the family's
                           preservation lemma for every step). The integrity family is large, so it is split into a chain
                           of theories: Integrity_Invariants (the clauses and helper lemmas),
-                          Integrity_Snapshot_Shard (start of a snapshot, helpers on the blobs an
-                          operation has still to write), Integrity_Data_Node_Writes (the data
-                          node's writes), Integrity_Finalize (the master's finalize),
+                          Integrity_Snapshot_Shard (start of a snapshot, the frame lemmas for the
+                          shard records, helpers on the blobs an operation has still to write),
+                          Integrity_Data_Node_Writes (the data node's blob writes),
+                          Integrity_Data_Node_Report (the data node's report to the master),
+                          Integrity_Finalize (the master's finalize),
                           Integrity_Write_Index_Gen (the root-blob protocol) and Integrity_Step
                           (the preservation lemma for every step).
   System_Invariant.thy    the conjunction of the families and its preservation by every step

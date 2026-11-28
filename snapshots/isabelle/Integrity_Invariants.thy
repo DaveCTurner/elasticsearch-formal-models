@@ -277,6 +277,30 @@ lemma operation_integrity_in_progress:
                  \<and> all_shards_succeeded statuses"
   by (auto simp: operation_integrity_def dest: finalize_integrity_in_progress)
 
+text \<open>
+  A finalize waits for every shard of its snapshot. While it is in flight, every shard the snapshot
+  covers has reported success, whatever the number of its indices and shards, and the shard-level
+  @{text "snap-"} blob of each is complete.
+\<close>
+
+lemma operation_integrity_all_shards_complete:
+  assumes "integrity_invariant state"
+    and "in_flight state = Some operation"
+    and "snapshots_in_progress state (finalizing_snapshot operation) = Some statuses"
+    and "statuses (index, shard) = Some status"
+  shows "(\<exists>reported. status = Shard_success reported)
+         \<and> shard_snapshot_blob_ok (blob_store state) index shard (finalizing_snapshot operation)"
+proof -
+  from assms(1) have operation0: "operation_integrity state" and progress0: "in_progress_integrity state"
+    by (simp_all add: integrity_invariant_def)
+  from operation_integrity_in_progress[OF operation0 assms(2)] assms(3)
+  have succeeded: "all_shards_succeeded statuses" by simp
+  with assms(4) obtain reported where status: "status = Shard_success reported"
+    unfolding all_shards_succeeded_def by blast
+  with progress0 assms(3,4) show ?thesis
+    by (auto simp: in_progress_integrity_def)
+qed
+
 lemma shard_position_integrity_pending:
   "shard_position_integrity state operation
     \<Longrightarrow> shard_snapshot_target operation = (snapshot, index, shard)

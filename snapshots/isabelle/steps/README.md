@@ -16,7 +16,7 @@ names and invariants earlier ones chose.
 | M1-R | [M1-R.md](M1-R.md) | Review and refactor M1 (fresh agent, before M1 is closed) | done (65a3db6) |
 | M2.1 | [M2-1.md](M2-1.md) | A second snapshot of the same shard: the shard generation chain | done (0cf599c) |
 | M2.2 | [M2-2.md](M2-2.md) | Deduplication of data blobs against the previous shard generation | done (feff180) |
-| M2.3 | M2-3.md | Several indices and shards in one snapshot | todo |
+| M2.3 | [M2-3.md](M2-3.md) | Several indices and shards in one snapshot | running |
 | M2.4 | M2-4.md | Finalize's cleanup (obsolete shard generations, previous root); restores never read what it removes | todo |
 | M2.5 | M2-5.md | `no_lost_updates`, `generation_monotonic` | todo |
 | M2.6 | M2-6.md | Sound shard generation invariant, snapshot immutability, internal consistency of `repository_data` | todo |
