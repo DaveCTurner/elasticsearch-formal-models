@@ -308,6 +308,10 @@ on ends with:
 - the headline theorems of section 4 (those whose rules exist so far) proved
   over the current model, `isabelle build` clean, no `sorry`;
 - the traceability table extended with the new rules;
+- a **contract review** by a fresh agent (`steps/CONTRACT-REVIEW.md`) after the code review: test the
+  documents in `doc/contracts/` against what the milestone built, maintain `doc/contracts/status.md`, and propose
+  (never make) changes to the cut points. The contracts are hypotheses and this is how we learn whether they
+  are good;
 - a review-and-refactor step by a fresh agent (`steps/REVIEW.md`), just before the milestone is
   closed: split big theories, remove duplication, improve naming and documentation, bring the
   traceability table up to date, all without changing the meaning of any definition or headline
@@ -396,40 +400,35 @@ the model teaches us where the real joints are.
    clause (only blobs no snapshot in the latest generation references are
    removed) is needed for a delete at M3, and for a concurrent shard snapshot's
    read of a shard generation blob at M4.
-4. **M3, delete.** Sequential `delete_snapshots`: write the new root, report
-   completion, then remove unreferenced blobs from the fixed list computed
-   earlier (DESIGN.md section 17, requirements 1 and 2), with reference counting
-   for shared metadata and data blobs. Adds `delete_is_all_or_nothing` and the
-   stale-blob rules. There is no retention window (JAVA-3): the proof shows a delete removes only blobs no snapshot in the latest generation references.
-5. **M4, concurrent snapshots and deletes (no faults).** The hard core of the
-   protocol, proved on a reliable store with one master before any fault
-   model exists. Several snapshots and deletes in flight on one repository:
-   `snapshots_in_progress` and `snapshot_deletions_in_progress` (their states
-   and transitions), the per-shard queueing rule with the shard generation
-   handed on through cluster state (`in_flight_shard_snapshot_states`), delete
-   waiting for running shard snapshots and finalizations, a delete aborting an
-   in-progress snapshot in the same cluster-state update, a snapshot arriving
-   while a delete exists, and the restore-in-use protection (DESIGN.md section 12).
-   Concurrency does not need failures to be interesting: an *aborted* shard
-   snapshot keeps writing on its data node until it learns of the abort, so
-   data nodes are already actors that outlive the master's interest in them.
-   Adds `scheduling_exclusion` and the central dedup-versus-delete invariant
-   (DESIGN.md section 10), and re-proves everything from M1 to M3 against interleavings.
-   Budget most of the remaining time here and expect to revise the
-   invariants repeatedly. A stall here still leaves M1 to M3 as a complete
-   result.
-
-   Steps, one per rule of `snapshots/package-info.java`:
-   1. The per-shard queueing rule for two snapshots, with the shard generation
-      handed on through cluster state, and no deletes.
-   2. A delete that waits for running shard snapshots and finalizations.
-   3. A snapshot that arrives while a delete exists, and does no shard work
-      until it has run.
-   4. A delete aborting an in-progress snapshot in the same cluster-state
-      update, with the aborted data node's late writes.
-   5. Concurrent deletes: a new delete joining a `WAITING` one, and a new
-      delete queued behind a running one.
-   6. The restore-in-use protection (DESIGN.md section 12).
+4. **M3, delete (sequential).** The delete subsystem of the DC contract, with nothing else running while it does
+   (the scheduling guarantee SIP-G3 is a precondition of the start rule here, and becomes a proved fact at M4).
+   Steps: **M3.1** snapshot names and the shard generation blob keyed by name (a refinement, no delete);
+   **M3.2** the delete rules: compute the new data, rewrite the shard generation blobs under new names without
+   the deleted snapshot's entry, publish through the root protocol (its second caller), report done, then remove
+   from a list fixed earlier; **M3.3** the protection proofs DC-G1, DC-G2, DC-G4 and DC-G6 (shared blobs
+   removed only when no remaining snapshot references them), with no retention window (JAVA-3);
+   **M3.4** `delete_is_all_or_nothing` (DC-G5), `delete_started` set by the delete's start rule so that
+   `created_snapshot_restorable`, `no_lost_updates` and the immutability statements have a non-vacuous premise,
+   and the in-use rule that stops a delete of a snapshot being restored (SIP-G7), so that
+   `restore_reads_succeed` holds with deletes; **M3-X** a contract-extraction experiment, below. Then M3-R
+   and M3-C.
+   **M3-X (decision point).** Take one subsystem, the shard snapshotter, and prove that the existing
+   implementation model satisfies its contract (SH-G1 to SH-G5) *under* its rely conditions as locale assumptions,
+   using only local clauses, and show the system layer can then treat it as a contract event. Judge it by lines
+   and time against the monolithic proofs of M2, and by whether the cross-cutting proof of M4 gets smaller. If it
+   pays, later subsystems follow it. If not, we stay with the monolith and factor the proofs by effect class
+   (DESIGN.md section 18).
+5. **M4, the scheduling layer and concurrency.** The blob-free `SnapshotsInProgress` machine of the SIP contract
+   first, then integrated, then the concurrent cases. Steps: **M4.1** the SIP machine alone (shard statuses,
+   queueing, deletion states, abort, in-use) with its exclusion invariants SIP-G1 to SIP-G5 and SIP-G7, no blobs;
+   **M4.2** integrate it, so the model's cluster-state part *is* the SIP machine and the ad-hoc preconditions of
+   M1 to M3 become its events; **M4.3** concurrent snapshots (queued per shard, hand-over of the generation,
+   SIP-G2); **M4.4** a snapshot and a delete concurrently (the delete waits, a snapshot arriving during a delete
+   waits, a delete aborts an in-progress snapshot whose data node keeps writing); **M4.5** discharge the rely
+   conditions SH-R1, DC-R1, FN-R4 and RS-R2 as lemmas from the SIP invariants, including a delete racing a
+   shard snapshot that reuses a blob the delete would remove; **M4.6** `scheduling_exclusion` in its final
+   form. The hard milestone: budget most of the remaining time here and expect to revise the invariants
+   repeatedly. A stall here still leaves M1 to M3 as a complete result. Then M4-R and M4-C.
 6. **M5, store faults and zombie masters.** The blob container fault model
    (ambiguous success, partial `delete_blobs_ignoring_if_not_exists`, partial
    blobs, DESIGN.md section 4), cluster state as a compare-and-set register and
@@ -456,22 +455,25 @@ the model teaches us where the real joints are.
    invariant of M3 and M4 has to cover the blobs of a snapshot whose first
    execution was not acknowledged.
 
-After M5 the roadmap is below. Each item is described in detail in DESIGN.md
-section 18, and is revised as the earlier milestones teach us more.
+After M5 the roadmap is below. Each item is described in DESIGN.md section 18 and is revised as the earlier
+milestones teach us more. Every milestone ends with a code review (M<n>-R) and a contract review (M<n>-C).
 
-- **M6, remote read-only cluster.** The `remote_reader` actor with stale views,
-  finding the root by listing (A10).
+- **M6, remote read-only cluster.** The `remote_reader` actor with stale views, finding the root by listing (A10).
 - **M7, shard failure, node failure, disconnects and reassignment.**
-- **M8, clone and cleanup.**
+- **M8, clone and the repository cleanup operation.**
 - **M9, new-master takeover and generation recovery.**
 - **M10, store-weakening sweep.**
 - **M11, multiple repositories and projects.**
 - **M12, repository format versions and rolling upgrade.**
-- **M13, optional.** Liveness, a two-cluster misuse model for A4, or an
-  overlapping-namespace model for A7.
+- **M13, optional.** A two-cluster misuse model for A4, or an overlapping-namespace model for A7.
+- **M14, much later, deliberately deferred.** The full-cluster restart that loses the in-progress queues (JAVA-7,
+  contracts CS-G5 and MT-G6).
 
-Candidate Java issues in `JAVA_ISSUES.md` are resolved when their milestone
-arrives, not before: JAVA-3 at M3 (reasoned not an issue, confirmed by the delete proof), JAVA-6 and JAVA-4 at M5, JAVA-1 and JAVA-2 at M7.
+Liveness is not planned. The modelling effort is for safety.
+
+Candidate Java issues in `JAVA_ISSUES.md` are resolved when their milestone arrives, not before: JAVA-3 at M3
+(reasoned not an issue, confirmed by the delete proof), JAVA-4, JAVA-6 and JAVA-8 at M5, JAVA-1 and JAVA-2 at M7,
+JAVA-7 at M14.
 
 If M1 to M3 turn out painful, change the abstraction before continuing. They
 are the cheapest place to discover that it is wrong.
