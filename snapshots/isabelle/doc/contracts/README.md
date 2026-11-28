@@ -70,8 +70,8 @@ repository lifecycle (`RepositoriesService`), format versions and rolling upgrad
 
 An arrow `A -> B` means A has a rely condition discharged by B.
 
-- SH -> SIP (a shard snapshot's history blobs are not removed while its marker exists), BC, CS (marker
-  and completion), FN? no: SH does not rely on FN.
+- SH -> SIP (a shard snapshot's history blobs are not removed while its marker exists, and shards are
+  serialised), DC (a cleanup removes only unreferenced blobs), BC, CS. SH does not rely on FN.
 - FN -> SH (shard results), RP (publication), BC, SIP (serialisation of operations).
 - RP -> CS (claims, atomic final step), BC (create-if-absent, listing for resolution).
 - DC -> SIP (no shard snapshot or finalize runs during a delete), RP (the new root is committed before
