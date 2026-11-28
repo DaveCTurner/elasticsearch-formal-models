@@ -183,3 +183,12 @@ Entry format:
     `System_Obligations`, the obligations take `live_set sys` as a premise), and proves the clauses that do not need the master's links. M5.9 adds L2 and finishes the closure.
   - Why: L2 needs the monolith's `shard_generation_invariant` argument rebuilt from components, which is the hardest part and deserves its own step; the earlier clauses can be checked first.
   - Risk and how to reverse: the clauses may interlock so that L2 is needed for L1/L3; then M5.8 stops with those clauses as explicit premises and says so.
+
+- **D24: A11 is a guard of the create rule over the containers the delete in flight may drop; preservation of the live set is deferred** (my decision, M5.8)
+  - Decision: `sip_alone` requires the indices of a create's shards to avoid `delete_dropped_indices` (by position of the delete: before it has listed the containers, the present
+    containers without the indices of the data without the targets; after, the run's listing or fixed list) and `removal_dropped_indices` (the containers left of every record). `System_Live_Set`
+    defines `live_set` (L1, L3, L4), the obligations take it as a premise and `system_guarantee_and_live_set` proves it with the guarantees in one induction. Preservation of `live_set` is
+    the locale hypothesis `obligation_live_set_preserved`, not proved.
+  - Why: the guard before the listing must cover containers that are not yet in the run; the proof of preservation needs links (listed roots below the safe generation at an emission, snapshot-id
+    freshness of the lists, the data at the safe generation) that belong with M5.9's links from the master to the store.
+  - Risk and how to reverse: the early guard is conservative (more than the Java needs); L3 may need a clause about the data of the safe generation (see the report).

@@ -122,8 +122,9 @@ snapshots/isabelle/
                           overwrite flag (`system_step_store`)
   System_Discharge.thy    the obligations that follow from `system_step_store` and the removal guarantee, as theorems `obligation_<component>_<conjunct>`; DC-G2
                           for the system (`system_dc_g2`)
-  System_Obligations.thy  the obligations that remain, as the hypotheses of a locale, and the marker conjuncts derived from the publication fact
-  System_Closure.thy      the closure theorem: every step of the system preserves every component's guarantee, given the obligations
+  System_Live_Set.thy     the live set: named clauses (used identifiers, containers, root blobs) that say what a removal can still remove is dead
+  System_Obligations.thy  the obligations that remain, as the hypotheses of a locale (each takes the live set as a premise), and the marker conjuncts derived from the publication fact
+  System_Closure.thy      the closure theorem: every step preserves every component's guarantee given the live set, and guarantee and live set hold together in every reachable state
   Map_Utilities.thy       map restriction, update and domain lemmas (only if shared by several theories)
 
   Blob_Container.thy      BlobContainer: blobs, operations and their outcomes
