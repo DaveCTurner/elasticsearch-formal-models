@@ -1,6 +1,6 @@
 # Finalizer (FN)
 
-Status: draft. Subsystem layer.
+Status: partly modelled (one master, no failure). Subsystem layer. Per-row status: [status.md](status.md).
 
 ## Java
 
@@ -37,6 +37,11 @@ index's metadata blob (deduplicated by identifier: if the existing data already 
 nothing is written and `S` references the earlier snapshot's blob), and root `snap-S.dat`. Compute
 `add_snapshot` (local, merged into the next effect). Run the root protocol (RP). After success the cleanup
 tail runs (DC).
+
+The model differs in two places. It always writes a fresh index metadata blob and does not deduplicate by identifier
+(`get_repository_data` chooses one fresh UUID per index), so a snapshot never references an earlier snapshot's index
+metadata blob: the sharing that DC-G6 must handle is not yet in the model. And `add_snapshot` of an id already in the data
+does not occur, because `start_snapshot` takes a fresh id (FN-G4 is not modelled).
 
 ## Guarantees
 
@@ -80,12 +85,24 @@ claim and write had already happened (RP). A finalize that reports failure may h
 
 ## Existing model
 
-`Blob_Store_Repository.thy` (the finalize record, `write_metadata_blob`, `start_write_index_gen`),
-`Snapshots_Service.thy` (`start_finalize_snapshot`), `Repository_Data.thy` (`add_snapshot`,
-`keeps_snapshots`, `reachable_blobs`), and the clauses `operation_integrity`,
-`finalize_extends_repository`, `written_data_keeps_finalized`.
+`Blob_Store_Repository.thy` (the `finalize_snapshot` record),
+`Blob_Store_Repository_Finalize.thy` (`get_repository_data`, `write_metadata_blob`, `set_safe_generation`'s cleanup
+list, `delete_old_metadata_blob`), `Blob_Store_Repository_Write_Index_Gen.thy` (`start_write_index_gen`),
+`Snapshots_Service.thy` (`start_finalize_snapshot`), `Repository_Data.thy` (`add_snapshot`, `keeps_snapshots`,
+`reachable_blobs`), `Repository_Data_Cleanup.thy` (`cleanup_old_metadata_blobs`), the clauses `operation_integrity`,
+`finalize_extends_repository`, `written_data_keeps_finalized`, `cleanup_blobs_removable` and
+`cleanup_blobs_superseded`, and the theorems `created_snapshot_restorable` and `no_lost_updates`. FN-G1, FN-G2 and
+FN-G5 are proved. FN-G3 and FN-G4 are not modelled. The cleanup tail is a separate record `cleanup_in_flight` that
+outlives the finalize and overlaps the next snapshot, with one blob deleted per step.
 
 ## Open questions
 
 - FN-R3 across sessions (above): who rules out a stale create retry? This is the #167743 shape.
 - `maxSnapshotCount` and the missing-snapshot-details reads are not modelled.
+- Index metadata deduplication (above) is a modelling gap that matters for the delete: a delete must not remove an index
+  metadata blob that a remaining snapshot shares (DC-G6). It has to be added before or with the delete (M3).
+- The finalize context's obsolete shard generations (from clones and replaced statuses) are empty in the model, so the
+  cleanup list is the only list the model has (M8, clone).
+- The cleanup list is read from the blob at the expected generation (the Java's local `existingRepositoryData`, which is
+  the same immutable value). Sound only while FN-R4 holds, so a concurrent finalize or a stale master needs this
+  revisited (M5).
