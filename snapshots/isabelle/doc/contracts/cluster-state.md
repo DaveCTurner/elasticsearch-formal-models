@@ -39,6 +39,11 @@ by exactly one subsystem (see the table) but lives here.
   (`localNodeIsNewMaster`).
 - **`full_cluster_restart`** (deferred, see CS-G5): the cluster comes back with its persistent state only.
 
+**Alphabet** (`Boundary_Events.thy`). Out: `task_result` (`Task_applied` | `Task_failed` | `Task_ambiguous`), shared
+by SIP, RP and MT. `Task_failed` and `Task_ambiguous` are in the type and are not taken in the happy path;
+`Task_ambiguous` always accompanies a master change. The task bodies and `publish` are not boundary events and have
+no type here.
+
 ## Guarantees
 
 - **CS-G1 (atomic, linearizable).** Tasks apply one at a time in a single global order. A task's
