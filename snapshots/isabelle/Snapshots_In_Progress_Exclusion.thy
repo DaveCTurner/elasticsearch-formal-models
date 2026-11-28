@@ -254,6 +254,9 @@ proof -
       with delete_snapshots_new_entry show ?thesis by simp
     qed
   next
+    case (delete_snapshots_covered targets)
+    then show ?thesis using shape by simp
+  next
     case (begin_delete_snapshots deletion)
     then show ?thesis using shape by simp
   next
@@ -408,6 +411,10 @@ proof -
         qed
       qed
     qed
+  next
+    case (delete_snapshots_covered targets)
+    then show ?thesis using no_active not_finalizing
+      by (simp add: delete_excludes_work_def no_active_shard_while_executing_def)
   next
     case (begin_delete_snapshots deletion)
     then show ?thesis using no_active by (simp add: delete_excludes_work_def no_active_shard_while_executing_def)

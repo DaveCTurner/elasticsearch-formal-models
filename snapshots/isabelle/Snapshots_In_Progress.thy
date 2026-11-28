@@ -444,6 +444,21 @@ definition delete_request_allowed :: "sip_state \<Rightarrow> snapshot_id set \<
                                \<and> (\<forall>entry \<in> set (entries state). snapshot entry \<noteq> snapshot_id))"
 
 text \<open>
+  An executing delete already covers the request: its entry is @{const Delete_started} and holds
+  every target. The Java resolves the request against the started delete before it touches the
+  cluster state (@{text "SnapshotDeletionStartBatcher.resolveItemAndAddSnapshotIds"},
+  @{text "SnapshotDeletionStartBatcher.java:384-395"}), so the request is a no-op: it adds no entry
+  and does not join a waiting one, whatever the other entries are. A request that only some of the
+  started delete holds is not covered, and joins the waiting entry or makes one with all its
+  targets, repeating those the started delete holds.
+\<close>
+
+definition delete_covered :: "sip_state \<Rightarrow> snapshot_id set \<Rightarrow> bool"
+  where "delete_covered state targets \<longleftrightarrow>
+    (\<exists>deletion \<in> set (deletions state).
+       deletion_state deletion = Delete_started \<and> targets \<subseteq> deletion_snapshots deletion)"
+
+text \<open>
   Each rule is one master-service task, or one step of the write slot, and names the Java method
   it models. The label is the event of the alphabet the step consumes or emits.
 \<close>
@@ -481,6 +496,7 @@ inductive sip_step :: "sip_state \<Rightarrow> sip_event option \<Rightarrow> si
                  # hand_over_shard (index, shard) generation after\<rparr>)"
   | delete_snapshots_add_to_waiting:
       "\<lbrakk> sip_rely_input state (Delete_snapshots targets); delete_request_allowed state targets;
+         \<not> delete_covered state targets;
          deletions state = before @ deletion # after; deletion_state deletion = Delete_waiting;
          \<forall>earlier \<in> set before. deletion_state earlier \<noteq> Delete_waiting \<rbrakk> \<Longrightarrow>
        sip_step
@@ -490,6 +506,7 @@ inductive sip_step :: "sip_state \<Rightarrow> sip_event option \<Rightarrow> si
                @ deletion\<lparr>deletion_snapshots := deletion_snapshots deletion \<union> targets\<rparr> # after\<rparr>)"
   | delete_snapshots_new_entry:
       "\<lbrakk> sip_rely_input state (Delete_snapshots targets); delete_request_allowed state targets;
+         \<not> delete_covered state targets;
          \<forall>deletion \<in> set (deletions state). deletion_state deletion \<noteq> Delete_waiting \<rbrakk> \<Longrightarrow>
        sip_step
            state
@@ -502,6 +519,9 @@ inductive sip_step :: "sip_state \<Rightarrow> sip_event option \<Rightarrow> si
                                                  then Delete_started else Delete_waiting),
                  deletion_repository_state_id = safe_generation state
                \<rparr>]\<rparr>)"
+  | delete_snapshots_covered:
+      "\<lbrakk> sip_rely_input state (Delete_snapshots targets); targets \<noteq> {}; delete_covered state targets \<rbrakk> \<Longrightarrow>
+       sip_step state (Some (Delete_snapshots targets)) state"
   | begin_delete_snapshots:
       "\<lbrakk> write_task state \<in> {Write_idle, Write_choosing};
          deletion \<in> set (deletions state); deletion_state deletion = Delete_started \<rbrakk> \<Longrightarrow>
@@ -574,10 +594,12 @@ text \<open>
     (@{text "SnapshotShardsUpdateContext"}, @{text "SnapshotsService.java:1496-1900"}). The reported
     shard becomes a success, and the first later entry that has the shard queued is started in the
     same task.
-  \<^item> @{text delete_snapshots_add_to_waiting} and @{text delete_snapshots_new_entry}: the delete task
-    of @{text "SnapshotDeletionStartBatcher.Executor.execute"}. A new delete joins the first
-    waiting delete. Otherwise it is a new entry, started if no entry is writing to the repository
-    and no delete is executing, waiting otherwise.
+  \<^item> @{text delete_snapshots_add_to_waiting}, @{text delete_snapshots_new_entry} and
+    @{text delete_snapshots_covered}: the delete task of
+    @{text "SnapshotDeletionStartBatcher.Executor.execute"}. A request that an executing delete
+    already covers changes nothing. Otherwise a new delete joins the first waiting delete, or is a
+    new entry, started if no entry is writing to the repository and no delete is executing,
+    waiting otherwise.
   \<^item> @{text begin_delete_snapshots} and @{text begin_finalize_snapshot}: the choice of the next write
     in @{text runNextRepositoryDataWriteTask} (@{text "SnapshotsService.java:2783-2815"}), from a free
     slot (@{text ensureRepositoryDataWriteTaskRunning}) or one just released. An executing delete

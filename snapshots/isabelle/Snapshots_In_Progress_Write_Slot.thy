@@ -170,6 +170,9 @@ proof -
       using finalizing deleting
       by (auto simp: write_slot_exclusion_def executing_deletion_def)
   next
+    case (delete_snapshots_covered targets)
+    then show ?thesis using assms(1) by (simp add: exclusion_def)
+  next
     case (begin_delete_snapshots deletion)
     from begin_delete_snapshots have "deletions state \<noteq> []" by auto
     with cleanup_none_if_deletions[OF assms(1)] have "cleanup state = None" by simp
@@ -260,6 +263,9 @@ proof -
   next
     case (delete_snapshots_new_entry targets)
     then show ?thesis using entries_ok deletions_ok by (auto simp: operations_expect_safe_generation_def)
+  next
+    case (delete_snapshots_covered targets)
+    then show ?thesis using assms(1) by (simp add: exclusion_def)
   next
     case (begin_delete_snapshots deletion)
     then show ?thesis using entries_ok deletions_ok by (auto simp: operations_expect_safe_generation_def)
@@ -381,6 +387,9 @@ proof -
     case (delete_snapshots_new_entry targets)
     then show ?thesis by (simp add: cleanup_excludes_operations_def delete_request_allowed_def)
   next
+    case (delete_snapshots_covered targets)
+    then show ?thesis using assms(1) by (simp add: exclusion_def)
+  next
     case (begin_delete_snapshots deletion)
     from begin_delete_snapshots have "deletions state \<noteq> []" by auto
     with cleanup_none_if_deletions[OF assms(1)] begin_delete_snapshots
@@ -463,6 +472,9 @@ proof -
   next
     case (delete_snapshots_new_entry targets)
     then show ?thesis using not_deleted by (auto simp: restores_not_deleted_def delete_request_allowed_def)
+  next
+    case (delete_snapshots_covered targets)
+    then show ?thesis using assms(1) by (simp add: exclusion_def)
   next
     case (begin_delete_snapshots deletion)
     then show ?thesis using not_deleted by (auto simp: restores_not_deleted_def)

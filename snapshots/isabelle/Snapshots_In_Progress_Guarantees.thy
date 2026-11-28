@@ -72,6 +72,9 @@ proof -
     case (delete_snapshots_new_entry targets)
     with distinct show ?thesis by (simp add: distinct_snapshots_def)
   next
+    case (delete_snapshots_covered targets)
+    with distinct show ?thesis by (simp add: distinct_snapshots_def)
+  next
     case (begin_delete_snapshots deletion)
     with distinct show ?thesis by (simp add: distinct_snapshots_def)
   next
@@ -143,6 +146,9 @@ proof -
     case (delete_snapshots_new_entry targets)
     then show ?thesis
       using queueing_same_entries[OF assms(1), of state'] by (auto simp: executing_deletion_def)
+  next
+    case (delete_snapshots_covered targets)
+    then show ?thesis using assms(1) by simp
   next
     case (begin_delete_snapshots deletion)
     then show ?thesis using queueing_same_entries[OF assms(1), of state'] by simp
