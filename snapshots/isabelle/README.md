@@ -400,36 +400,23 @@ the model teaches us where the real joints are.
    clause (only blobs no snapshot in the latest generation references are
    removed) is needed for a delete at M3, and for a concurrent shard snapshot's
    read of a shard generation blob at M4.
-4. **M3, delete (sequential).** The delete subsystem of the DC contract, with nothing else running while it does
-   (the scheduling guarantee SIP-G3 is a precondition of the start rule here, and becomes a proved fact at M4).
-   Steps: **M3.1** snapshot names and the shard generation blob keyed by name (a refinement, no delete);
-   **M3.2** the delete rules: compute the new data, rewrite the shard generation blobs under new names without
-   the deleted snapshot's entry, publish through the root protocol (its second caller), report done, then remove
-   from a list fixed earlier; **M3.3** the protection proofs DC-G1, DC-G2, DC-G4 and DC-G6 (shared blobs
-   removed only when no remaining snapshot references them), with no retention window (JAVA-3);
-   **M3.4** `delete_is_all_or_nothing` (DC-G5), `delete_started` set by the delete's start rule so that
-   `created_snapshot_restorable`, `no_lost_updates` and the immutability statements have a non-vacuous premise,
-   and the in-use rule that stops a delete of a snapshot being restored (SIP-G7), so that
-   `restore_reads_succeed` holds with deletes; **M3-X** a contract-extraction experiment, below. Then M3-R
-   and M3-C.
-   **M3-X (decision point).** Take one subsystem, the shard snapshotter, and prove that the existing
-   implementation model satisfies its contract (SH-G1 to SH-G5) *under* its rely conditions as locale assumptions,
-   using only local clauses, and show the system layer can then treat it as a contract event. Judge it by lines
-   and time against the monolithic proofs of M2, and by whether the cross-cutting proof of M4 gets smaller. If it
-   pays, later subsystems follow it. If not, we stay with the monolith and factor the proofs by effect class
-   (DESIGN.md section 18).
-5. **M4, the scheduling layer and concurrency.** The blob-free `SnapshotsInProgress` machine of the SIP contract
-   first, then integrated, then the concurrent cases. Steps: **M4.1** the SIP machine alone (shard statuses,
-   queueing, deletion states, abort, in-use) with its exclusion invariants SIP-G1 to SIP-G5 and SIP-G7, no blobs;
-   **M4.2** integrate it, so the model's cluster-state part *is* the SIP machine and the ad-hoc preconditions of
-   M1 to M3 become its events; **M4.3** concurrent snapshots (queued per shard, hand-over of the generation,
-   SIP-G2); **M4.4** a snapshot and a delete concurrently (the delete waits, a snapshot arriving during a delete
-   waits, a delete aborts an in-progress snapshot whose data node keeps writing); **M4.5** discharge the rely
-   conditions SH-R1, DC-R1, FN-R4 and RS-R2 as lemmas from the SIP invariants, including a delete racing a
-   shard snapshot that reuses a blob the delete would remove; **M4.6** `scheduling_exclusion` in its final
-   form. The hard milestone: budget most of the remaining time here and expect to revise the invariants
-   repeatedly. A stall here still leaves M1 to M3 as a complete result. Then M4-R and M4-C.
-6. **M5, store faults and zombie masters.** The blob container fault model
+4. **M3, the subsystems (phase S), happy path.** Each subsystem of `doc/contracts/` one by one, leaf first, proved
+   against its contract under its rely conditions as locale assumptions, using local clauses. *Happy path* means a
+   reliable store, one master, no zombies and no failures, but the interfaces carry the failure outcomes from the
+   start so that phase F widens implementations without changing what the use cases depend on. Three
+   sub-milestones, each closed with a code review and a contract review: **M3a** names and the per-snapshot shard
+   blob (M3.1), the contract framework (M3.2), the fault-capable interfaces (M3.3) and the blob-free SIP machine
+   (M3.4); **M3b** the shard snapshotter (M3.5, a decision gate: does extraction beat the monolithic proofs?), the
+   root protocol (M3.6) and the finalizer with index-metadata deduplication (M3.7); **M3c** delete and the removal
+   tails with the protected set owned by DC (M3.8, no retention window, JAVA-3) and restore with the in-use rule
+   (M3.9). Details in DESIGN.md section 18.
+5. **M4, the use cases (phase U), happy path.** The use cases one by one, proved from the contracts alone, with the
+   work on the relationships between subsystems: create (M4.1), delete (M4.2, `delete_is_all_or_nothing`, a
+   non-vacuous `delete_started`), concurrent snapshots (M4.3), a snapshot and a delete concurrently with abort and
+   the dedup-versus-delete race (M4.4, `scheduling_exclusion`), restore alongside (M4.5), and the headline
+   theorems at the system layer with a decision on the monolith's global invariant (M4.6). Budget most of
+   the remaining time here. A stall here still leaves M1 to M3 as a complete result.
+6. **M5, the faults begin (phase F): store outcomes, zombie masters and the two Java fixes.** The blob container fault model
    (ambiguous success, partial `delete_blobs_ignoring_if_not_exists`, partial
    blobs, DESIGN.md section 4), cluster state as a compare-and-set register and
    zombie masters (DESIGN.md section 5), the full `write_index_gen` protocol
