@@ -2,7 +2,7 @@
 
 One table per contract, one row per guarantee `XX-G<n>` and rely condition `XX-R<n>`. Rows are never deleted. The
 theories are cited at the commit tagged `m2` plus the removal of `index.latest` (H1); the theory names are those of
-the split made in M2-R. The review that last changed a table is named in its heading.
+the split made in M2-R. The SIP table is cited at the end of M3 (`Snapshots_In_Progress*.thy`, and the M3.1 names in the repository data). The review that last changed a table is named in its heading.
 
 Status values (CONTRACT-REVIEW.md): **not modelled**, **stated** (a definition or clause says it, not proved),
 **proved** (a lemma or theorem), **discharged** (rely conditions: the named discharger is itself proved or
@@ -70,7 +70,7 @@ until the system layer uses it (M6).
 | SH-G5 | stated | `read_shard_generation` reads only `index-<generation>` and no other shard rule reads a blob | No lemma. Stated by the rule definitions. Unchanged by M3.1 (the name check reads the history already read). |
 | SH-R1 | discharged | DC-G2 proved for the finalize cleanup: `Protection_Invariants`: `cleanup_blobs_removable`, `protected_blobs` (statuses' and records' generation blobs, the data of the safe generation); data blobs and `snap-` blobs are not of cleanup kind (`restore_read_blob_not_cleanup_blob`) | By construction for SIP-G3 in the monolith: no delete exists. The SIP machine proves SIP-G3 (`sip_g3_delete_excludes_work`) for an executing delete but is not connected, so this is not yet discharged by it (M6). The delete half is M5 (the contract's DC-G2 protected set must then cover the history files of in-flight records, see delete-and-cleanup.md). |
 | SH-R2 | discharged | SIP-G1, SIP-G2 | By construction in the monolith (one snapshot in progress). Both are now proved in the SIP machine (`sip_g1_one_active_shard_snapshot`, `sip_g2_generation_hand_over`), not yet connected: the monolith is the discharger until M6. |
-| SH-R3 | assumed | A3, JAVA-8; `start_snapshot` takes a fresh id | Across sessions it is not discharged (FN-R3). M7. |
+| SH-R3 | assumed | A3, JAVA-8; `start_snapshot` takes a fresh id and a name not in use (SIP-G9, monolith) | Across sessions it is not discharged (FN-R3). M7. |
 | SH-R4 | assumed | A9, BC-G2 | By construction. |
 | SH-R5 | assumed | A3; `uuids_used` records every generated UUID and rules choose outside it | |
 
