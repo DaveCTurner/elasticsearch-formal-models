@@ -27,5 +27,6 @@ session Snapshots = HOL +
     "Repository_Data_Consistency"
     "Shard_Generation_Invariants"
     "Shard_Generation_Steps"
+    "Shard_Generation_Preservation"
     "System_Invariant"
     "Safety"
