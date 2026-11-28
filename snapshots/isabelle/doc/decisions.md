@@ -192,3 +192,7 @@ Entry format:
   - Why: the guard before the listing must cover containers that are not yet in the run; the proof of preservation needs links (listed roots below the safe generation at an emission, snapshot-id
     freshness of the lists, the data at the safe generation) that belong with M5.9's links from the master to the store.
   - Risk and how to reverse: the early guard is conservative (more than the Java needs); L3 may need a clause about the data of the safe generation (see the report).
+- **D24: JAVA-10's fix is on the create side only** (user direction)
+  - Decision: the delete's drop cannot check for conflicting creates, so the alternative fix of excluding in-flight containers at the drop is removed; A11 is a guard on the create rule.
+  - Why: user: the drop process has no way to validate the absence of conflicting create-snapshot operations.
+  - Risk and how to reverse: none for the model, which already encodes the guard on the create.
