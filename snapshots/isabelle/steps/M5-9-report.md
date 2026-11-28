@@ -1,36 +1,33 @@
-# M5.9 report: preservation of the live set (partial, stopped at a clean point)
+# M5.6 attempt report (formerly M5.7 to M5.9): preservation of the live set and the unconditional closure
 
-Done and committed: the hypothesis `obligation_live_set_preserved` split per clause, the proof of L4, the link clause `live_publications`. Not done: L1, L3, L2 and the derivation of the six obligations, so
-`system_guarantee_holds` is still conditional on three locale hypotheses (L1, L3) plus the six obligations. The session builds clean, no `sorry`.
+Status: in progress, stopped at a committed building point. The session builds clean, no `sorry`. `system_guarantee_and_live_set` still uses **one** locale hypothesis for the live set
+(`obligation_live_set_preserved_l3`) and the six rely obligations of `System_Obligations` remain hypotheses, so `system_guarantee_holds` is not yet unconditional.
 
 ## Per clause
-- Split: the locale had one hypothesis; now `obligation_live_set_preserved_l1` and `_l3` (L4 is a theorem). `system_guarantee_and_live_set` uses them with `live_root_blobs_step`, `live_publications_step`.
-- **L4 proved** (`System_Live_Set`, `live_root_blobs_step`). Pieces: `sip_step_safe_generation` (the safe generation never decreases; a finalize or delete report sets it to the published generation;
-  from SIP-G5 and the cleanup guard of `sip_alone`), `system_step_safe_generation`; `removal_root_in_list` (a root blob of a record is in its list, by `removal_records_within_lists`);
-  `removal_internal_lists`, `removal_create_lists` (a tails step keeps every list; a receive adds one); `finalizer_step_emit`, `delete_step_emit`, `finalizer_step_cleanup_emitted`,
-  `delete_step_removal_emitted` (the emitting position is reached only by the report); `delete_removals_root_below`.
-- **Clause added: `live_publications`** (fourth conjunct of `live_set`): at `Emit_cleanup_list` and `Emit_removal_list`, `published <= safe_generation`. Proved by `live_publications_step`.
-- **Component change (D26):** `Delete_Snapshots_Contract` adds `rewrite_blobs_in_shards` to `delete_position_ok` at `Await_publication`, `Report_deleted`, `Emit_removal_list`, proved at the build
-  (`delete_send_write_index_gen_guarantee`) from `shard_progress_ok` and `listing_ok`, carried by `delete_position_ok_after_rely` and the two later rules. Without it nothing excluded a root blob
-  among the shard blobs of the list.
-- **L1 split (D27) into L1a, L1b.** **L1a (used UUIDs) proved**: `live_used_uuids_step`. The cleanup-list problem was solved in the components (D27): `finalize_position_ok` carries
-  `shard_generations_used` and `delete_position_ok` carries `delete_list_uuids_used` from the position where the data is read or built to the emission (fix chosen over a store-wide invariant).
-  **L1b (fresh snapshot ids) not proved.** Auxiliary clause proved: `live_entries_created` (the entries' ids are in `system_created`; `live_entries_created_step`, `sip_step_entry_snapshots`), a sixth
-  conjunct of `live_set`. Still needed for L1b: (S1) a stored blob named after a snapshot has a created id (needs markers and shard records linked to entries; writers' new blobs); (S3) a
-  `snap-S`/`meta-S` blob is present only when S has no entry or the finalize holds S, and a delete's listed root blobs and shard snapshot blobs keep `S` outside the entries from the listing on
-  (the delete excludes in-flight shard writes; creates take fresh ids). `obligation_live_set_preserved_l1` (now about `live_fresh_snapshots`) and `_l3` remain locale hypotheses.
-- **L3 not proved.** Needs (as the M5.8 report says) that entries only gain indices through a create (a lemma over the 13 rules of `sip_step`), shard records' indices come from entries, and the clause
-  that a record's containers avoid the data indices at the safe generation, preserved by the finalize and the delete commits.
-- **L2 not started**, and no obligation derived.
-- **Per-kind identifier supplies (coordinator's design input):** not applied, D28. Snapshot ids (`system_created`) and blob UUIDs (`chosen_uuids`) are already separate supplies and L1 is split by kind
-  (L1a, L1b); the UUID difficulty was a missing guarantee of the components, not a supply problem, and is closed by D27. Index ids have no supply to split: L3 is about *reused* index ids (A11 guards the create),
-  so a minted-once ghost for indices would not shorten it; its clauses are about where an id is named (entries, records, finalize, delete), which a ghost does not give.
+- **L4** (`live_root_blobs_step`): proved. Pieces: `sip_step_safe_generation`, `removal_root_in_list`, `removal_internal_lists`, the new clause `live_publications`. D26.
+- **L1a** (`live_used_uuids_step`): proved. The evidence is carried by the components (D27): `shard_generations_used` in `finalize_position_ok`, `delete_list_uuids_used` and `rewrite_blobs_in_shards` in `delete_position_ok`.
+- **L1b** (`live_fresh_snapshots_step`): proved, under L3 (it uses `live_containers` for the blobs a tail finds in a dropped container). D33. New pieces:
+  - `System_Snapshot_Links` (new theory): `snapshot_links` = `live_entries_created`, `link_finalize_created`, `link_finalize_slot`, `link_delete_slot`, `link_markers`, `link_store`, each preserved by every step
+    (`snapshot_links_step`). The shard snapshotter needed no new clause (`shard_assigned` is in every position). D32. `store_new_blob`, `finalizer_step_new_snapshot_blob`, `shard_step_new_snapshot_blob`.
+  - `live_delete_listed` (conjunct of `live_set`): the blobs a delete has listed are named after minted snapshots with no entry (`present_blob_dead`, `delete_step_listed`).
+  - `executing_queued` (D31): a conjunct of `sip_guarantee`: while a delete executes, every shard of every entry is queued.
+- **Clause definitions corrected** (D34): `finalize_indices`/`delete_indices` are empty after the report (the old L3 was false: a finalize that has reported keeps its data while a later delete drops its index).
+- **Guard extended** (D35, JAVA-10): the create guard also covers the interval in which a delete is started (`Delete_started`) and has no request yet (`started_delete_dropped_indices`).
+- **L3**: not proved (hypothesis `obligation_live_set_preserved_l3`). Plan, in dependency order:
+  1. entries gain indices only through a create (a lemma over the rules of `sip_step`, shard keys of an entry are fixed; `entry_indices sip' <= entry_indices sip + event_indices event`);
+  2. a marker names an entry whose shard is `Shard_init` until the report (extend `link_markers`), so a shard record's index is an entry index (records have markers, `shard_record_marker`);
+  3. the entries avoid the guard set of the delete in flight: clause `entry_indices sip Int delete_guard_indices .. = {}`, preserved because the guard is non-increasing along the delete's positions (needs: `data_indices` of `remove_snapshots` does not depend on the shard updates; present containers only shrink
+     while a delete executes, since no shard snapshot or finalize writes then: `executing_queued` and `link_markers`), so at `Emit_removal_list` the entries avoid `snd removals`, the containers of the new record;
+  4. finalize positions: results indices are entry indices (needs a link `system_results S` keys are shard keys of the entry of S), and the indices of the data at the safe generation avoid the containers of every record (a clause
+     preserved by the commits: the new data's indices come from the existing data and the entry of the snapshot; needs `existing` = data at expected carried through `Await_publication` .. in `finalize_position_ok`, as D27 did for UUIDs).
+- **L2** and the derivation of the six obligations (`obligation_removal_*`, `obligation_marker_published`, the two emission obligations) from the clauses and "a writer's new blobs have indices named by its state": not started.
 
-## Findings
-- No Java discrepancy found. The L4 proof needed no assumption beyond the guarantees; the delete's forgetting of its listing evidence is a modelling gap, closed by D26.
-- The preservation proof is by participants: a component not in the step keeps its local state (`system_step_frame_locals`), so only the rules that touch the removal tails need cases; this scaled well
-  and L1, L3 can follow the same shape.
+## Java check (index id resolution)
+`RepositoryData.resolveNewIndices` (`RepositoryData.java:584-598`): an index name uses the id in the data of the safe generation, else the id of an in-flight entry (`SnapshotsService.java:2241-2244` passes the running entries' indices),
+else a fresh id. So two concurrent creates of a new index name get the **same** id, the second following the first's entry. The model takes the index ids of a create as arbitrary keys, a superset (the same id and a different id are both
+possible), and the clauses count entries and shard records (`entry_indices`, `shard_record_indices`) as reaching an index id between the create and the finalize, so a following create is not in conflict with the guard (the guard only removes
+ids of dropped containers, which no entry names, L3).
 
 ## Build
-final line: see below. `cd snapshots/isabelle && python3 -I ../../ZenWithTerms/isabelle-simple/format_isabelle.py *.thy && /Applications/Isabelle2025-2.app/bin/isabelle build -o threads=1 -o timeout=1000 -o quick_and_dirty=false -D .`
-`0:01:41 elapsed time, 0:01:38 cpu time, factor 0.97`
+`cd snapshots/isabelle && python3 -I ../../ZenWithTerms/isabelle-simple/format_isabelle.py *.thy && /Applications/Isabelle2025-2.app/bin/isabelle build -o threads=1 -o timeout=1000 -o quick_and_dirty=false -D .`
+final line: `0:01:49 elapsed time, 0:01:46 cpu time, factor 0.98`.
