@@ -23,6 +23,21 @@ names and invariants earlier ones chose.
 | M2-R | M2-R.md | Review and refactor M2 | done (b2157d7) |
 | H1 | [H1.md](H1.md) | Exclude `index.latest` from the model (assumption A10), between M2 and M3 | done (672e889) |
 | M3.1 | [M3-1.md](M3-1.md) | Snapshot names; the shard generation blob keyed by name (refinement, no delete yet) | todo |
+| M2-C | [M2-C.md](M2-C.md) | Contract review of M2 (docs only; creates `doc/contracts/status.md`) | todo |
+| M3.2 | M3-2.md | Delete rules: rewrite shard blobs, publish, report, remove | todo |
+| M3.3 | M3-3.md | Protection proofs DC-G1, DC-G2, DC-G4, DC-G6 | todo |
+| M3.4 | M3-4.md | `delete_is_all_or_nothing`, `delete_started`, in-use rule | todo |
+| M3-X | M3-X.md | Contract-extraction experiment on the shard snapshotter (decision point) | todo |
+| M3-R | M3-R.md | Review and refactor M3 | todo |
+| M3-C | M3-C.md | Contract review of M3 | todo |
+| M4.1 | M4-1.md | The blob-free SIP machine alone, with its exclusion invariants | todo |
+| M4.2 | M4-2.md | Integrate SIP: the model's cluster-state part becomes the SIP machine | todo |
+| M4.3 | M4-3.md | Concurrent snapshots: queueing per shard, generation hand-over | todo |
+| M4.4 | M4-4.md | A snapshot and a delete concurrently, with abort | todo |
+| M4.5 | M4-5.md | Discharge SH-R1, DC-R1, FN-R4, RS-R2 from the SIP invariants | todo |
+| M4.6 | M4-6.md | `scheduling_exclusion` and the dedup-versus-delete invariant | todo |
+| M4-R | M4-R.md | Review and refactor M4 | todo |
+| M4-C | M4-C.md | Contract review of M4 | todo |
 
 Status values: todo, running, done (with commit hash), blocked (see `<id>-notes.md`).
 
@@ -34,3 +49,5 @@ review report.
 M1's theorems are proved: `repository_never_corrupted`, `index_blobs_write_once`, `created_snapshot_restorable` and `restore_reads_succeed` (see [M1-4-report.md](M1-4-report.md)). M1 is closed and tagged `m1` (after its review step M1-R, see [M1-R-report.md](M1-R-report.md)).
 
 M2 is closed and tagged `m2` (after its review step M2-R, see [M2-R-report.md](M2-R-report.md)). Between M2 and M3 two things happen: step H1 above, and a re-plan of M3 onward on the subsystem contracts in [../doc/contracts/](../doc/contracts/README.md).
+
+Every milestone ends with `M<n>-R` (code review) then `M<n>-C` (contract review, [CONTRACT-REVIEW.md](CONTRACT-REVIEW.md)). The plan from M3 onward is DESIGN.md section 18. Briefs are written one step at a time, after reading the previous report.
