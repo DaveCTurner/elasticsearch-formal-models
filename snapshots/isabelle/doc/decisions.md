@@ -123,3 +123,17 @@ Entry format:
     and the second rely conjunct (a listed name never becomes protected) covers it once the list is counted from the moment it is fixed.
   - Risk and how to reverse: if M5.4 cannot state it that way, merge the emission into the commit step in the finalizer and delete, which
     removes the interval at the cost of a coarser step.
+- **D16: The composition is three steps: footprints, system, discharge** (my decision, after M5.3)
+  - Decision: M5.4 adds the missing `protects` footprints (SH, FN, RP, delete) as additive theories, M5.5 defines the system, views, step relation, frame
+    lemma and the closure theorem with the rely obligations as explicit hypotheses, M5.6 proves those obligations and instantiates the protected set.
+  - Why: the components each have their own shared-state record, so the system needs explicit views, and the discharge is a proof effort of its own
+    (every pair of components, plus the protection clause). One step would be too large for one agent, and the split puts the cross-cutting proof
+    where it can be measured.
+  - Risk and how to reverse: M5.5 delivers a theorem with unproved hypotheses, which is acceptable only because M5.6 follows immediately. Merge them if M5.5 shows the
+    obligations are few.
+- **D17: A restore can fail when a delete races its reads; recorded as a benign observation** (my decision, M5.3 report)
+  - Decision: the Java sets `RestoreInProgress` after the master's reads, so a delete started in between can remove blobs the restore is about to read; the restore then
+    fails and nothing is corrupted. The model sets the marker at the start (as the contract says). A `JAVA_ISSUES.md` entry JAVA-9 records it as a safety non-issue with
+    a usability effect, and the contract RS-G2 is read as "while in use".
+  - Why: it is a real difference between the model and the Java, found by reading, and it is benign for safety.
+  - Risk and how to reverse: if the maintainers consider it a bug (a restore that fails spuriously), the status of JAVA-9 changes.
