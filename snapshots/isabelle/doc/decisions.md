@@ -114,3 +114,12 @@ Entry format:
 - **Assessment note (after M5.1):** 31,200 lines in 81 theories, of which 15,900 are the monolith to be deleted. Components are 25 to 36
   definitions and 3 to 7 types each, 50 to 65 lines per lemma. No component imports another. Coupling is 22 rely conjuncts, concentrated on
   the protected set. The real test of the architecture is M5.4 and M6, which have not been built.
+- **D15: A fixed-but-unemitted removal list is a virtual record at the composition** (my decision, M5.2 report)
+  - Decision: the removal component's receive rules require a list to be outside the protected set when it arrives, but the finalizer
+    and the delete fix the list at their commit step and emit it as a later step, so another operation can start in between. M5.4 closes
+    this by treating a fixed-but-unemitted list as a virtual record in the removal component's rely (the rely conjuncts already forbid a
+    listed name from becoming protected), not by changing the components. No component is changed now.
+  - Why: the model reflects the Java, where the list is computed after the response and before the removal task starts. The interval is real,
+    and the second rely conjunct (a listed name never becomes protected) covers it once the list is counted from the moment it is fixed.
+  - Risk and how to reverse: if M5.4 cannot state it that way, merge the emission into the commit step in the finalizer and delete, which
+    removes the interval at the cost of a coarser step.
