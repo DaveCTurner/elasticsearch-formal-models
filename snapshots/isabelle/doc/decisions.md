@@ -227,3 +227,9 @@ Entry format:
     acceptable stops are a genuine blocker (a false statement, a missing fact that needs a design decision, a Java question) reported as such, or the step being finished.
   - Why: user: that is expected here and is not a reason to stop.
   - Risk and how to reverse: a very long single session; agents commit after every build, so nothing is lost.
+
+- **D31: The SIP guarantee gains `executing_queued`: while a delete executes, every shard of every entry is queued** (my decision, M5.6)
+  - Decision: `sip_guarantee` has a fourth conjunct `executing_queued`, proved preserved by every rule (`executing_queued_preserved`) from the queueing and exclusion clauses. The delete starts only when no entry
+    is writing, which with `queued_shards_follow_active` means there is no entry, and the entries created during the delete are queued until it ends.
+  - Why: L1b and L3 need that while a delete runs no shard snapshot of an entry has written a blob, so a blob a delete lists is not that of an entry.
+  - Risk and how to reverse: none, a consequence of the rules.

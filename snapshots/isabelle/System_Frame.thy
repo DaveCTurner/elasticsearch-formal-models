@@ -181,6 +181,7 @@ lemma sip_step_guarantee:
   assumes "sip_guarantee state shared" and "sip_step state event state'"
   shows "sip_guarantee state' shared'"
   using assms queueing_preserved exclusion_preserved distinct_snapshots_preserved
+    executing_queued_preserved
   by (auto simp: sip_guarantee_def)
 
 subsection \<open>A component that moves keeps its guarantee\<close>
