@@ -306,3 +306,13 @@ Entry format:
     `RepositoryData`, best-effort mode, the create's capture and read) is its own milestone M17, after the takeover milestone M11. It is numbered after M16 to avoid renumbering and may run before M15.
   - Why: user: it probably deserves its own milestone, later on.
   - Risk and how to reverse: until M17 the theorems depend on JAVA-12's fix and JAVA-6's baseline (both recorded).
+
+- **D41: A restore that starts resolves its snapshot in the data of the master's safe generation** (my decision, M5.6; RS-R5 encoded)
+  - Decision: the rule `restore_marker` has the guard `restore_starts_safe`: a restore record that is new in the step holds `repository_data_at store (safe_generation sip)`. The component `restore_start` takes the generation as a free parameter
+    (RS-R5 says the composition fixes it to the safe generation); without the guard a restore could resolve a snapshot in an old generation whose root blob a delete's tail has not yet removed, and its footprint would then protect blobs on
+    a removal list, so the removal obligations would be false in the model, not only unproved.
+  - Why: the footprint of a run is a function of the data it holds, so the proof that a dropped container is unprotected (L3) needs the data to be the current one. SIP's `start_restore` (a snapshot of a started or waiting delete is refused)
+    and `delete_request_allowed` (a snapshot with a restore is not a target) then keep the snapshot in every later data while the restore runs.
+  - Risk and how to reverse: the guard removes steps only. In the Java the restore reads the repository data before the cluster-state task that sets the marker (D17, JAVA-9), so a restore can run on data one commit behind; that is the
+    same window as the create's (the candidate separate issue in the M5-9 report) and only makes the restore fail, since its reads find removed blobs. The guard hides that failure from the model; reverse by dropping the guard and
+    restating the restore clause of L3 as a rely on the data of the run.

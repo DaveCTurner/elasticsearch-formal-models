@@ -197,6 +197,21 @@ definition record_shard_result ::
          results(reported_snapshot := (results reported_snapshot)((reported_index, reported_shard) \<mapsto> reported))
      | _ \<Rightarrow> results)"
 
+text \<open>
+  The data that a restore resolves its snapshot in is the repository data of the master's safe
+  generation, the data current when the restore is started (RS-R5, the generation of
+  @{text restore_start} fixed by the composition). A restore that is new in a step (a record that
+  is not in the restores before) holds the data at the safe generation. The reads change the
+  records but never the data they hold, and the finish removes one.
+\<close>
+
+definition restore_starts_safe :: "system \<Rightarrow> restore_local \<Rightarrow> bool"
+  where "restore_starts_safe sys restore_after =
+    (\<forall>key run. restore_runs restore_after key = Some run
+       \<longrightarrow> restore_runs (system_restore sys) key \<noteq> Some run
+       \<longrightarrow> repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+             = Some (restore_run_data run))"
+
 subsection \<open>The step relation\<close>
 
 inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> system \<Rightarrow> bool"
@@ -412,6 +427,7 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
              (Some (Restore_marker_sent marker))
              restore_after (restore_view (system_common sys));
          sip_step (system_sip sys) (Some (Receive_restore_marker marker)) sip_after;
+         restore_starts_safe sys restore_after;
          sys' = sys\<lparr>system_sip := sip_after, system_restore := restore_after\<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Restore_component, Sip_component} sys sys'"
 
