@@ -130,9 +130,9 @@ that belongs to one of these components.
 - Keep theories layered along the component dependencies above, so a failing
   proof does not invalidate unrelated ones. Do not split a component only to
   isolate a feature. Mention the model in the top-level `README.md` once M1 lands.
-- No TLA+ model is planned. Nitpick and Quickcheck give the early
-  counterexample search. If those prove too weak at M6, a small TLC model of
-  the concurrency rules is a reasonable stopgap, and it can sit beside the
+- No TLA+ model is planned. Counterexample search in Isabelle (Nitpick, Quickcheck) has proved too weak on the
+  state record to be a routine step, and failed proofs find wrong invariants. If a concurrency question needs
+  exhaustive exploration, a small TLC model of just that rule set is a reasonable tool, and it can sit beside the
   Isabelle sources in `snapshots/tla/`.
 
 ## 3. Fidelity: how we know the model matches the code

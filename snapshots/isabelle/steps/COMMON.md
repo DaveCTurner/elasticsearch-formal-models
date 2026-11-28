@@ -46,8 +46,10 @@ they point to. Do only your step. Other steps are done by other agents, in order
   (that something eventually happens, that a snapshot finishes) is much harder than safety, and in practice
   safety modelling finds the more interesting bugs. If a theorem looks suspiciously easy, say so in the
   report and stop there.
-- **Nitpick first.** Before proving a non-trivial invariant, run Nitpick or Quickcheck on it
-  against the step relation.
+- **Counterexample checks are optional.** Nitpick and Quickcheck are not a required step, and you do not record
+  or report them. In this model they have mostly said "outside the supported fragment" or found nothing, even for
+  deliberately false control claims, so they cost time and gave little. A failed proof attempt already shows
+  whether an invariant is wrong. Use them only when a proof is stuck and you suspect the goal is false.
 - **Proof effort.** If a proof is hard, first ask whether the invariant is wrong (it often is).
   If a proof of a lemma takes more than a few attempts, split the lemma. Do not weaken a headline
   theorem to make it go through: record the obstacle in `steps/<id>-notes.md` instead.

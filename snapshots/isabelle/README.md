@@ -78,9 +78,10 @@ A labelled transition system, proved with inductive invariants, in the style of
 - Safety proved by showing an invariant holds initially and is preserved by
   every rule, then deriving the headline theorems from it.
 
-Before proving any candidate invariant we run Nitpick and Quickcheck on it
-against the step relation. Most wrong invariants die in seconds that way. That
-is much cheaper than discovering the flaw mid-proof.
+A failed proof attempt is the usual sign that an invariant is wrong. Nitpick and
+Quickcheck are available when a proof is stuck and the goal looks false, but they
+are not a required step: on this model they mostly answer "outside the supported
+fragment" (the large state record) or find nothing.
 
 HOL-Library (finite maps and sets) is enough. No AFP dependency is planned.
 How the components compose into one transition system is in DESIGN.md section 3.
@@ -463,8 +464,8 @@ are the cheapest place to discover that it is wrong.
 ## 7. Risks
 
 - **Concurrency invariants are hard to find.** M6 may need several attempts.
-  Mitigate with Nitpick first and small bounds, and by proving the sequential
-  milestones with an eye to which facts will generalize.
+  Mitigate by proving the sequential milestones with an eye to which facts will
+  generalize, and by stating invariants per subsystem so that each is small.
 - **Model too faithful, proofs intractable.** Prefer abstracting the *contents*
   of blobs (sets of ids) and keeping the *ordering* of effects exact.
 - **Model too abstract, proofs vacuous.** The main guard is fidelity: the Java

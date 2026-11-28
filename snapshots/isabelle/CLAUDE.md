@@ -46,8 +46,9 @@ with a per-command timeout:
 
 Only theories that the named theory imports are rechecked, so name the theory you are working on.
 
-Nitpick and Quickcheck are the first tool for a candidate invariant: run them against the step
-relation before attempting a proof (README section 2).
+Nitpick and Quickcheck are optional: use them when a proof is stuck and you suspect the goal is false.
+They have mostly said "outside the supported fragment" on this model (the 15-field state record), so do not
+expect them to help, and do not run them as a routine step.
 
 ## Before every commit: reformat, then build
 
