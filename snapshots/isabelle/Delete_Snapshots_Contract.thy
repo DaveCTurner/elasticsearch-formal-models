@@ -703,11 +703,12 @@ text \<open>
   \<^item> While the shards are rewritten, every shard to rewrite has progress and no other shard has, and
     each progress is as @{const shard_progress_ok} says.
   \<^item> Once the data is built, it is @{const remove_snapshots} of the data read for exactly the
-    snapshots requested, with the shard generations of the rewritten shards. Its references are
-    present (write-before-reference) and its history is sound, and the removal list that it will fix is
-    unreferenced whatever generation it is published as.
+    snapshots requested, with the shard generations of the rewritten shards, and its snapshot names
+    are unique. Its references are present (write-before-reference) and its history is sound, and the
+    removal list that it will fix is unreferenced whatever generation it is published as.
   \<^item> After the commit, the root blob of the generation holds the data, and the removal list is the
-    function of the old and new data and the generation that it was fixed as.
+    function of the old and new data and the generation that it was fixed as. Once it has been
+    reported, only that and the generation, above the expected one, are left.
 \<close>
 
 primrec delete_position_ok :: "delete_shared \<Rightarrow> delete_position \<Rightarrow> bool"
@@ -739,6 +740,7 @@ primrec delete_position_ok :: "delete_shared \<Rightarrow> delete_position \<Rig
              \<and> shard_progress_ok shared run key progress))"
   | "delete_position_ok shared (Await_publication run rewrite_map new_data) =
     (run_targets run \<subseteq> snapshots (run_old run)
+     \<and> inj_on snapshot_name_of (snapshots new_data)
      \<and> (\<forall>key \<in> shards_to_rewrite (run_old run) (run_targets run). rewrite_map key \<noteq> None)
      \<and> shards_rewritten rewrite_map
      \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)
@@ -753,6 +755,7 @@ primrec delete_position_ok :: "delete_shared \<Rightarrow> delete_position \<Rig
      \<and> run_expected run < published
      \<and> delete_store shared (Index_generation_blob published) = Some (Repository_data_blob new_data)
      \<and> run_targets run \<subseteq> snapshots (run_old run)
+     \<and> inj_on snapshot_name_of (snapshots new_data)
      \<and> (\<forall>key \<in> shards_to_rewrite (run_old run) (run_targets run). rewrite_map key \<noteq> None)
      \<and> shards_rewritten rewrite_map
      \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)
@@ -761,7 +764,9 @@ primrec delete_position_ok :: "delete_shared \<Rightarrow> delete_position \<Rig
      \<and> removals = delete_removals run rewrite_map new_data published
      \<and> removals_unreferenced (delete_store shared) new_data removals)"
   | "delete_position_ok shared (Emit_removal_list run rewrite_map new_data published removals) =
-    (run_targets run \<subseteq> snapshots (run_old run)
+    (empty_repo_gen < published
+     \<and> run_expected run < published
+     \<and> run_targets run \<subseteq> snapshots (run_old run)
      \<and> (\<forall>key \<in> shards_to_rewrite (run_old run) (run_targets run). rewrite_map key \<noteq> None)
      \<and> shards_rewritten rewrite_map
      \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)

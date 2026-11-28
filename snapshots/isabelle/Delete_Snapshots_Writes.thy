@@ -474,8 +474,11 @@ proof (rule delete_guarantee_with_position[OF assms(1)])
                                   new_data
                                   (delete_removals run rewrite_map new_data published)"
     unfolding new_data by (intro allI delete_removals_unreferenced[OF history progress_ok])
+  have names: "inj_on snapshot_name_of (snapshots new_data)"
+    using sound unfolding new_data delete_data_sound_def
+    by (blast intro: remove_snapshots_names_unique)
   show "delete_position_ok shared position"
-    using member complete rewritten new_data refs' history' removals
+    using member names complete rewritten new_data refs' history' removals
     by (simp add: position_def)
 qed
 
@@ -501,6 +504,7 @@ proof (rule delete_guarantee_with_position[OF assms(1)])
   from delete_guarantee_position[OF assms(1) position]
   obtain
     member: "run_targets run \<subseteq> snapshots (run_old run)"
+    and names: "inj_on snapshot_name_of (snapshots new_data)"
     and complete: "\<forall>key \<in> shards_to_rewrite (run_old run) (run_targets run). rewrite_map key \<noteq> None"
     and rewritten: "shards_rewritten rewrite_map"
     and new: "new_data
@@ -520,7 +524,7 @@ proof (rule delete_guarantee_with_position[OF assms(1)])
                     new_generation
                     (delete_removals run rewrite_map new_data new_generation)" by simp
   show "delete_position_ok shared position"
-    using above blob member complete rewritten new refs history removals
+    using above blob member names complete rewritten new refs history removals
     by (simp add: position_def)
 qed
 
@@ -538,7 +542,8 @@ proof (rule delete_guarantee_with_position[OF assms(1)])
     by (auto simp: delete_report_done_def)
   from delete_guarantee_position[OF assms(1) position]
   obtain
-    member: "run_targets run \<subseteq> snapshots (run_old run)"
+    positive: "empty_repo_gen < new_generation" "run_expected run < new_generation"
+    and member: "run_targets run \<subseteq> snapshots (run_old run)"
     and complete: "\<forall>key \<in> shards_to_rewrite (run_old run) (run_targets run). rewrite_map key \<noteq> None"
     and rewritten: "shards_rewritten rewrite_map"
     and new: "new_data
@@ -548,7 +553,7 @@ proof (rule delete_guarantee_with_position[OF assms(1)])
   from position' local' have position_def:
     "position = Emit_removal_list run rewrite_map new_data new_generation removals" by simp
   show "delete_position_ok shared position"
-    using member complete rewritten new removals by (simp add: position_def)
+    using positive member complete rewritten new removals by (simp add: position_def)
 qed
 
 lemma delete_emit_removal_list_guarantee:
