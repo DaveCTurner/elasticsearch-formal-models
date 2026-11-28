@@ -19,11 +19,14 @@ proof -
     records: "restore_snapshot_integrity state" "restore_shard_integrity state"
     and finalized: "finalized_in_repository state"
     and extends: "finalize_extends_repository state"
+    and not_in_repository: "in_progress_not_in_repository state"
     by (simp_all add: restore_invariant_def)
   show ?thesis
     using system_step_preserves_restore_records_integrity[OF assms(2) records assms(4) no_overwrite]
       system_step_preserves_finalized_in_repository[OF assms(1,2) finalized extends assms(4) no_overwrite]
       system_step_preserves_finalize_extends_repository[OF assms(1,2) extends assms(4) no_overwrite]
+      system_step_preserves_in_progress_not_in_repository[OF assms(1,2) not_in_repository assms(4)
+        no_overwrite]
     by (simp add: restore_invariant_def)
 qed
 

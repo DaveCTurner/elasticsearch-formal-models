@@ -232,16 +232,32 @@ definition finalize_extends_repository :: "system_state \<Rightarrow> bool"
   where "finalize_extends_repository state =
     (\<forall>operation. in_flight state = Some operation \<longrightarrow> finalize_data_extends state operation)"
 
+text \<open>
+  A snapshot in progress is not in the repository data of the safe generation: its id is new, and
+  the only rule that adds it to the data is the end of its own finalize, which also ends its
+  progress. Adding the snapshot to the data therefore leaves every earlier snapshot as it was.
+\<close>
+
+definition in_progress_not_in_repository :: "system_state \<Rightarrow> bool"
+  where "in_progress_not_in_repository state =
+    (\<forall>snapshot repository_data.
+       snapshots_in_progress state snapshot \<noteq> None
+       \<longrightarrow> repository_data_at (blob_store state) (generation (repository_metadata state))
+           = Some repository_data
+       \<longrightarrow> snapshot \<notin> snapshots repository_data)"
+
 definition restore_invariant :: "system_state \<Rightarrow> bool"
   where "restore_invariant state =
     (restore_snapshot_integrity state
      \<and> restore_shard_integrity state
      \<and> finalized_in_repository state
-     \<and> finalize_extends_repository state)"
+     \<and> finalize_extends_repository state
+     \<and> in_progress_not_in_repository state)"
 
 lemma restore_invariant_initial: "initial_state state \<Longrightarrow> restore_invariant state"
   by (simp add: initial_state_def restore_invariant_def restore_snapshot_integrity_def
-      restore_shard_integrity_def finalized_in_repository_def finalize_extends_repository_def)
+      restore_shard_integrity_def finalized_in_repository_def finalize_extends_repository_def
+      in_progress_not_in_repository_def)
 
 subsection \<open>Preservation by each rule\<close>
 
