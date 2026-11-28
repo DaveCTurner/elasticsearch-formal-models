@@ -762,13 +762,18 @@ express this, it must have:
    invariant (10) is stated for **every blob name a later write can
    recreate**, not only for data and metadata blobs reachable from a shard
    generation. Names derived from a `snapshot_id` are exactly such names.
-3. **Snapshot ids can be reused by a retried request.** Do not assume a fresh
-   `snapshot_id` per create. The create request is an actor that can be
-   re-delivered or retried after an earlier execution, with the id fixed
-   either when the request is made or when the cluster-state task runs, as
-   the code at the pinned commit does. The two variants are different rule
-   sets, and the pinned one is the one we model. A3 is correspondingly
-   limited to generated names.
+3. **A retried request gets a fresh snapshot id (JAVA-8).** At the pinned commit
+   the id comes from the request (`SnapshotsService.createSnapshot` takes
+   `request.uuid()`), so it is fixed before the cluster-state task runs and a
+   retried create reuses it: this is the hazard of #167743. The model assumes the
+   fixed behaviour, the one before #110216, in which the UUID is generated when
+   the task executes, so every execution has a new id. The create request is still
+   an actor that can be re-delivered or retried after an earlier execution, but a
+   retry is a new snapshot with a new id, which cannot write the derived-name
+   blobs of an earlier one. The retry may fail on the snapshot *name*
+   (name-in-use), which the model does not represent; that is not a safety
+   problem. A3 covers the snapshot UUID accordingly. The theorems depend on this
+   Java change.
 4. **Ambiguous cluster-state outcome tied to a master change.** The retry in
    the Java is triggered by a cluster-state update that reports failure
    (`NotMasterException` or `FailedToCommitClusterStateException`) but took
