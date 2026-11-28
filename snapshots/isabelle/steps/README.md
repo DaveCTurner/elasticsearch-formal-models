@@ -32,7 +32,7 @@ names and invariants earlier ones chose.
 | M4.1 | [M4-1.md](M4-1.md) | The shard snapshotter as a primary component (no decision gate) | done (79eb241, dfbd739) |
 | M4.2 | [M4-2.md](M4-2.md) | Root protocol as a primary component with callers FN and DC | done (f5554c6, 4fecfc3, 25763bf, ccd8a48) |
 | M4.3 | [M4-3.md](M4-3.md) | Finalizer as a primary component, index-metadata dedup, idempotent `add_snapshot` | done (5e988fd, 2dd969e, 8e01796, 9246dc7) |
-| M4-R | [M4-R.md](M4-R.md) | Review and refactor M4 | todo |
+| M4-R | [M4-R.md](M4-R.md) | Review and refactor M4 | done (bc98931, 709ce26, b3c09a0, 92c386f, 964aea6) |
 | M4-C | M4-C.md | Contract review of M4 | todo |
 | M5.1 | M5-1.md | Delete and the removal tails, protected set owned by DC | todo |
 | M5.2 | M5-2.md | Restore with the in-use rule | todo |
