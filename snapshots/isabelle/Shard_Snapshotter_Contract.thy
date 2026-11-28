@@ -1,5 +1,5 @@
 theory Shard_Snapshotter_Contract
-  imports Contract_Events Boundary_Events Repository_Data_Cleanup
+  imports Contract_Events Boundary_Events Repository_Data_Cleanup Repository_Ghosts
 begin
 
 section \<open>The shard snapshotter as a component: state, rules, rely and guarantee\<close>
@@ -117,15 +117,13 @@ lemma shard_record_matches_key_key:
 text \<open>
   The shared state of the shard snapshotter. @{text shard_markers} holds the @{const Init_marker}s
   assigned to this data node: the master adds them and the data node's report removes the marker
-  of the shard it answers. @{text shard_used_uuids} and @{text shard_overwritten} are the ghosts
+  of the shard it answers. @{text chosen_uuids} and @{text overwrote_blob} (from @{text repository_ghosts}) are the ghosts
   the rules read and write (the supply of fresh UUIDs, and whether a write replaced a blob).
 \<close>
 
-record shard_shared =
+record shard_shared = repository_ghosts +
   shard_store :: repository_blob_store
   shard_markers :: "shard_marker set"
-  shard_used_uuids :: "uuid set"
-  shard_overwritten :: bool
 
 primrec marker_target :: "shard_marker \<Rightarrow> snapshot_id \<times> index_id \<times> shard_id"
   where "marker_target (Init_marker snapshot index shard generation) = (snapshot, index, shard)"
@@ -198,8 +196,8 @@ definition write_generation_blob ::
     (\<exists>snapshot index shard history new_generation reused new_files response repository_store'.
        records (index, shard) = Some (Write_generation snapshot index shard history)
        \<and> reused \<subseteq> listed_files history
-       \<and> new_generation \<notin> shard_used_uuids shared
-       \<and> data_file_uuid ` new_files \<inter> shard_used_uuids shared = {}
+       \<and> new_generation \<notin> chosen_uuids shared
+       \<and> data_file_uuid ` new_files \<inter> chosen_uuids shared = {}
        \<and> new_generation \<notin> data_file_uuid ` new_files
        \<and> (response, repository_store') \<in>
            write_blob
@@ -216,14 +214,11 @@ definition write_generation_blob ::
                                                  (reused \<union> new_files)
                                                  {uuid. Stored_file uuid \<in> new_files})
        \<and> shared' = shared\<lparr>
-         shard_store       := repository_store',
-         shard_used_uuids  := shard_used_uuids shared
-                               \<union> insert new_generation (data_file_uuid ` new_files),
-         shard_overwritten := (shard_overwritten shared
-                               \<or> shard_store shared (Shard_generation_blob
-                                                         index
-                                                         shard
-                                                         new_generation) \<noteq> None)
+         shard_store    := repository_store',
+         chosen_uuids   := chosen_uuids shared
+                                \<union> insert new_generation (data_file_uuid ` new_files),
+         overwrote_blob := (overwrote_blob shared
+                            \<or> shard_store shared (Shard_generation_blob index shard new_generation) \<noteq> None)
        \<rparr>)"
 
 text \<open>
@@ -255,9 +250,9 @@ definition upload_data_blob ::
                                                  files
                                                  (outstanding - {uuid}))
        \<and> shared' = shared\<lparr>
-         shard_store       := repository_store',
-         shard_overwritten := (shard_overwritten shared
-                               \<or> shard_store shared (Data_blob index shard uuid) \<noteq> None)
+         shard_store    := repository_store',
+         overwrote_blob := (overwrote_blob shared
+                            \<or> shard_store shared (Data_blob index shard uuid) \<noteq> None)
        \<rparr>)"
 
 text \<open>
@@ -279,9 +274,9 @@ definition write_shard_level_snapshot_blob ::
                (shard_store shared)
        \<and> records' = records((index, shard) \<mapsto> Report_result snapshot index shard new_generation)
        \<and> shared' = shared\<lparr>
-         shard_store       := repository_store',
-         shard_overwritten := (shard_overwritten shared
-                               \<or> shard_store shared (Shard_snapshot_blob index shard snapshot) \<noteq> None)
+         shard_store    := repository_store',
+         overwrote_blob := (overwrote_blob shared
+                            \<or> shard_store shared (Shard_snapshot_blob index shard snapshot) \<noteq> None)
        \<rparr>)"
 
 text \<open>
@@ -326,8 +321,8 @@ definition shard_initial :: "shard_records \<Rightarrow> shard_shared \<Rightarr
     (records = Map.empty
      \<and> shard_store shared = Map.empty
      \<and> shard_markers shared = {}
-     \<and> shard_used_uuids shared = {}
-     \<and> \<not> shard_overwritten shared)"
+     \<and> chosen_uuids shared = {}
+     \<and> \<not> overwrote_blob shared)"
 
 subsection \<open>The rely\<close>
 
@@ -404,8 +399,8 @@ text \<open>
 
 definition rely_shard_fresh :: "shard_shared \<Rightarrow> shard_shared \<Rightarrow> bool"
   where "rely_shard_fresh shared shared' =
-    (shard_used_uuids shared \<subseteq> shard_used_uuids shared'
-     \<and> (shard_overwritten shared' \<longrightarrow> shard_overwritten shared))"
+    (chosen_uuids shared \<subseteq> chosen_uuids shared'
+     \<and> (overwrote_blob shared' \<longrightarrow> overwrote_blob shared))"
 
 definition shard_rely :: "shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_shared \<Rightarrow> bool"
   where "shard_rely records shared shared' =
@@ -447,7 +442,7 @@ text \<open>Every blob in a shard container with a UUID in its name has a used U
 definition shard_blobs_uuids_used :: "shard_shared \<Rightarrow> bool"
   where "shard_blobs_uuids_used shared =
     (\<forall>blob_name uuid. shard_store shared blob_name \<noteq> None \<longrightarrow> blob_shard blob_name \<noteq> None
-       \<longrightarrow> blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> shard_used_uuids shared)"
+       \<longrightarrow> blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared)"
 
 text \<open>
   The shard snapshot at each position, for one record (SH-G1). At every position the shard is
@@ -508,7 +503,7 @@ definition shard_record_sound :: "index_id \<times> shard_id \<Rightarrow> shard
     (shard_record_matches_key key operation
      \<and> shard_position_ok shared operation
      \<and> record_entries_agree (shard_store shared) operation
-     \<and> shard_position_uuids operation \<subseteq> shard_used_uuids shared)"
+     \<and> shard_position_uuids operation \<subseteq> chosen_uuids shared)"
 
 definition shard_guarantee :: "shard_records \<Rightarrow> shard_shared \<Rightarrow> bool"
   where "shard_guarantee records shared =
@@ -516,7 +511,7 @@ definition shard_guarantee :: "shard_records \<Rightarrow> shard_shared \<Righta
      \<and> pending_snapshot_blobs_owned records shared
      \<and> pending_generations_ok shared
      \<and> shard_blobs_uuids_used shared
-     \<and> \<not> shard_overwritten shared)"
+     \<and> \<not> overwrote_blob shared)"
 
 lemma shard_guarantee_sound:
   "shard_guarantee records shared \<Longrightarrow> records key = Some operation

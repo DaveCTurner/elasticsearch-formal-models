@@ -260,7 +260,7 @@ proof -
     by (rule shard_guarantee_sound)
   from assms(1) have owned: "pending_snapshot_blobs_owned records shared"
     and uuids: "shard_blobs_uuids_used shared"
-    and no_overwrite: "\<not> shard_overwritten shared"
+    and no_overwrite: "\<not> overwrote_blob shared"
     by (simp_all add: shard_guarantee_def)
   from assms(2) have history: "rely_shard_history_stays records shared shared'"
     and confined: "rely_shard_confined shared shared'"
@@ -275,9 +275,9 @@ proof -
     from sound[OF key] have own: "shard_record_matches_key key operation"
       and position: "shard_position_ok shared operation"
       and entries: "record_entries_agree (shard_store shared) operation"
-      and chosen: "shard_position_uuids operation \<subseteq> shard_used_uuids shared"
+      and chosen: "shard_position_uuids operation \<subseteq> chosen_uuids shared"
       by (simp_all add: shard_record_sound_def)
-    from fresh chosen have "shard_position_uuids operation \<subseteq> shard_used_uuids shared'"
+    from fresh chosen have "shard_position_uuids operation \<subseteq> chosen_uuids shared'"
       by (auto simp: rely_shard_fresh_def)
     with own position_after_rely[OF position history confined markers key]
       entries_agree_after_rely[OF entries history confined key]
@@ -315,11 +315,11 @@ proof -
       and shard: "blob_shard blob_name \<noteq> None" and named: "blob_uuid blob_name = Some uuid"
     from rely_kept[OF confined shard present'] present'
     have "shard_store shared blob_name \<noteq> None" by simp
-    with uuids shard named have "uuid \<in> shard_used_uuids shared"
+    with uuids shard named have "uuid \<in> chosen_uuids shared"
       by (auto simp: shard_blobs_uuids_used_def)
-    with fresh show "uuid \<in> shard_used_uuids shared'" by (auto simp: rely_shard_fresh_def)
+    with fresh show "uuid \<in> chosen_uuids shared'" by (auto simp: rely_shard_fresh_def)
   qed
-  from fresh no_overwrite have "\<not> shard_overwritten shared'" by (auto simp: rely_shard_fresh_def)
+  from fresh no_overwrite have "\<not> overwrote_blob shared'" by (auto simp: rely_shard_fresh_def)
   with sound' owned' generations' uuids' show ?thesis by (auto simp: shard_guarantee_def)
 qed
 

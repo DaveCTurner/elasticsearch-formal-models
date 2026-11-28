@@ -158,7 +158,7 @@ lemma step_frame:
     \<and> (shard_store shared' = shard_store shared
        \<or> (\<exists>blob_name content. shard_store shared' = (shard_store shared)(blob_name \<mapsto> content)
                               \<and> blob_shard blob_name = Some key
-                              \<and> (shard_store shared blob_name \<noteq> None \<longrightarrow> shard_overwritten shared')))
+                              \<and> (shard_store shared blob_name \<noteq> None \<longrightarrow> overwrote_blob shared')))
     \<and> shard_markers shared' \<subseteq> shard_markers shared
     \<and> (\<forall>marker \<in> shard_markers shared - shard_markers shared'.
          \<exists>snapshot. marker_target marker = (snapshot, fst key, snd key))"
@@ -194,11 +194,11 @@ next
                               (reused \<union> new_files)
                               {uuid. Stored_file uuid \<in> new_files})"
     and shared': "shared' = shared\<lparr>
-      shard_store       := repository_store',
-      shard_used_uuids  := shard_used_uuids shared
-                            \<union> insert new_generation (data_file_uuid ` new_files),
-      shard_overwritten := (shard_overwritten shared
-                            \<or> shard_store shared (Shard_generation_blob index shard new_generation) \<noteq> None)
+      shard_store    := repository_store',
+      chosen_uuids   := chosen_uuids shared
+                             \<union> insert new_generation (data_file_uuid ` new_files),
+      overwrote_blob := (overwrote_blob shared
+                         \<or> shard_store shared (Shard_generation_blob index shard new_generation) \<noteq> None)
     \<rparr>"
     unfolding write_generation_blob_def by blast
   from write_blob_overwrite[OF written] shared' records'
@@ -218,9 +218,9 @@ next
                               files
                               (outstanding - {uuid}))"
     and shared': "shared' = shared\<lparr>
-      shard_store       := repository_store',
-      shard_overwritten := (shard_overwritten shared
-                            \<or> shard_store shared (Data_blob index shard uuid) \<noteq> None)
+      shard_store    := repository_store',
+      overwrote_blob := (overwrote_blob shared
+                         \<or> shard_store shared (Data_blob index shard uuid) \<noteq> None)
     \<rparr>"
     unfolding upload_data_blob_def by blast
   from write_blob_overwrite[OF written] shared' records'
@@ -238,9 +238,9 @@ next
     and records': "records' = records
         ((index, shard) \<mapsto> Report_result snapshot index shard new_generation)"
     and shared': "shared' = shared\<lparr>
-      shard_store       := repository_store',
-      shard_overwritten := (shard_overwritten shared
-                            \<or> shard_store shared (Shard_snapshot_blob index shard snapshot) \<noteq> None)
+      shard_store    := repository_store',
+      overwrote_blob := (overwrote_blob shared
+                         \<or> shard_store shared (Shard_snapshot_blob index shard snapshot) \<noteq> None)
     \<rparr>"
     unfolding write_shard_level_snapshot_blob_def by blast
   from write_blob_overwrite[OF written] shared' records'
@@ -266,12 +266,12 @@ lemma sh_g2_confinement:
                \<longrightarrow> blob_shard blob_name = Some key \<and> shard_store shared blob_name = None)"
 proof -
   from shard_step_guarantee[OF shard_guarantee_holds[OF assms(1)] assms(2)]
-  have not_overwritten: "\<not> shard_overwritten shared'" by (simp add: shard_guarantee_def)
+  have not_overwritten: "\<not> overwrote_blob shared'" by (simp add: shard_guarantee_def)
   from step_frame[OF assms(2)] obtain key where
     "shard_store shared' = shard_store shared
      \<or> (\<exists>blob_name content. shard_store shared' = (shard_store shared)(blob_name \<mapsto> content)
                             \<and> blob_shard blob_name = Some key
-                            \<and> (shard_store shared blob_name \<noteq> None \<longrightarrow> shard_overwritten shared'))" by blast
+                            \<and> (shard_store shared blob_name \<noteq> None \<longrightarrow> overwrote_blob shared'))" by blast
   then show ?thesis
   proof
     assume "shard_store shared' = shard_store shared"
@@ -279,11 +279,11 @@ proof -
   next
     assume "\<exists>blob_name content. shard_store shared' = (shard_store shared)(blob_name \<mapsto> content)
                                 \<and> blob_shard blob_name = Some key
-                                \<and> (shard_store shared blob_name \<noteq> None \<longrightarrow> shard_overwritten shared')"
+                                \<and> (shard_store shared blob_name \<noteq> None \<longrightarrow> overwrote_blob shared')"
     then obtain blob_name content where
       store: "shard_store shared' = (shard_store shared)(blob_name \<mapsto> content)"
       and shard: "blob_shard blob_name = Some key"
-      and overwrite: "shard_store shared blob_name \<noteq> None \<longrightarrow> shard_overwritten shared'" by blast
+      and overwrite: "shard_store shared blob_name \<noteq> None \<longrightarrow> overwrote_blob shared'" by blast
     with not_overwritten have absent: "shard_store shared blob_name = None" by blast
     with store have "store_extends (shard_store shared) (shard_store shared')"
       by (simp add: store_extends_write)
@@ -313,7 +313,7 @@ proof -
     and store_shape: "shard_store shared' = shard_store shared
                       \<or> (\<exists>blob_name content. shard_store shared' = (shard_store shared)(blob_name \<mapsto> content)
                                              \<and> blob_shard blob_name = Some key
-                                             \<and> (shard_store shared blob_name \<noteq> None \<longrightarrow> shard_overwritten shared'))"
+                                             \<and> (shard_store shared blob_name \<noteq> None \<longrightarrow> overwrote_blob shared'))"
     and markers_frame: "\<forall>marker \<in> shard_markers shared - shard_markers shared'.
          \<exists>snapshot. marker_target marker = (snapshot, fst key, snd key)" by blast
   have "\<forall>blob_name. blob_shard blob_name \<noteq> Some key
@@ -328,7 +328,7 @@ proof -
     next
       assume "\<exists>written content. shard_store shared' = (shard_store shared)(written \<mapsto> content)
                                 \<and> blob_shard written = Some key
-                                \<and> (shard_store shared written \<noteq> None \<longrightarrow> shard_overwritten shared')"
+                                \<and> (shard_store shared written \<noteq> None \<longrightarrow> overwrote_blob shared')"
       then obtain written content where "shard_store shared' = (shard_store shared)(written \<mapsto> content)"
         "blob_shard written = Some key" by blast
       with other show ?thesis by auto
