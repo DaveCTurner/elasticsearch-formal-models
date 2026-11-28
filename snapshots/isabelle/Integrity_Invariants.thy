@@ -271,6 +271,46 @@ lemma shard_snapshot_integrity_pending_in_flight:
     \<Longrightarrow> shard_pending state snapshot index shard"
   by (auto simp: shard_snapshot_integrity_def dest: shard_snapshot_integrity_pending)
 
+text \<open>
+  Deduplication. While the data blobs of a shard snapshot are being written, every stored file of
+  the snapshot that is not outstanding is present: this holds for the reused files, which the
+  snapshot never writes, and for the new files already written. A stored file whose blob is
+  present is not outstanding, so a reused blob is never the target of an upload.
+\<close>
+
+lemma write_data_blobs_files_present:
+  assumes "shard_snapshot_integrity_at state (Write_data_blobs
+                                                  snapshot
+                                                  index
+                                                  shard
+                                                  new
+                                                  files
+                                                  outstanding)"
+  shows "stored_data_blobs index shard files - Data_blob index shard ` outstanding
+          \<subseteq> present_blobs (blob_store state)"
+proof -
+  from assms obtain listed where
+    files: "files \<subseteq> listed"
+    and covered: "stored_data_blobs index shard listed
+                  \<subseteq> present_blobs (blob_store state) \<union> Data_blob index shard ` outstanding"
+    by auto
+  have "stored_data_blobs index shard files \<subseteq> stored_data_blobs index shard listed"
+    using files by (auto simp: stored_data_blobs_def)
+  with covered show ?thesis by blast
+qed
+
+lemma write_data_blobs_present_not_outstanding:
+  assumes "shard_snapshot_integrity_at state (Write_data_blobs
+                                                  snapshot
+                                                  index
+                                                  shard
+                                                  new
+                                                  files
+                                                  outstanding)"
+    and "blob_store state (Data_blob index shard uuid) \<noteq> None"
+  shows "uuid \<notin> outstanding"
+  using assms by auto
+
 lemma shard_pending_in_progress:
   "shard_pending state snapshot index shard \<Longrightarrow> snapshots_in_progress state snapshot \<noteq> None"
   by (auto simp: shard_pending_def)
