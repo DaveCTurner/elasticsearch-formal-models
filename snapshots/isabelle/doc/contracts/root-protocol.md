@@ -32,6 +32,12 @@ they can find.
 - **`publish_failed`**, possibly ambiguous.
 - The data read.
 
+**Alphabet** (`Boundary_Events.thy`). In: `root_write_request` (`Write_index_gen repository_data
+expected_generation`). Out: `root_write_result` (`Published generation` | `Publish_failed`). `Publish_failed` is in
+the type and is not taken in the happy path; it is possibly ambiguous, the root blob may have landed. The Java method
+is `writeIndexGen`; the type is named for the request so as not to collide with the in-flight record
+`write_index_gen` of the model. `get_repository_data` and `read_root` are reads, not part of this alphabet.
+
 ## Internal steps
 
 0. Local check: the data being built on has generation `g`. 1. Cluster-state task: `pending := pending + 1`,
