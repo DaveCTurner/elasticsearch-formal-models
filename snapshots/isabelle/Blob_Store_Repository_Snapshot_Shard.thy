@@ -18,7 +18,7 @@ text \<open>
 
 text \<open>
   @{text buildBlobStoreIndexShardSnapshots} (@{text "BlobStoreRepository.java:4250-4358"}): a
-  @{const read_blob} of the previous shard generation blob. It yields the data files of the
+  @{const read_blob} of the previous shard generation blob. It yields the entries of the
   previous snapshots, the history. The Java's recovery path for a missing blob is not modelled:
   a read that does not find the blob has no step.
 \<close>
@@ -51,9 +51,10 @@ text \<open>
   @{text reused}, a file of the history whose blob already exists and is not written again, or
   new, with a fresh UUID, stored or virtual. The model lets any file of the history be reused,
   which includes every reuse the Java makes: whether the Java's comparison by name, size and
-  checksum is sound is not modelled. The blob lists the history and the files of the snapshot, as
-  the generation blob lists the files of every snapshot of the shard. Only the stored new files are
-  uploaded, so only they are outstanding.
+  checksum is sound is not modelled. The blob is the history with one entry added, for the new
+  snapshot's name (@{text "SnapshotFiles(snapshotId.getName(), ...)"}, @{text "BlobStoreRepository.java:3683"}),
+  holding the reused and the new files. Only the stored new files are uploaded, so only they are
+  outstanding.
 \<close>
 
 definition write_shard_generation_blob :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
@@ -64,7 +65,8 @@ definition write_shard_generation_blob :: "repository_state \<Rightarrow> reposi
                                                         index
                                                         shard
                                                         history)
-       \<and> reused \<subseteq> history
+       \<and> history (snapshot_name_of snapshot) = None
+       \<and> reused \<subseteq> listed_files history
        \<and> new_generation \<notin> used_uuids state
        \<and> data_file_uuid ` new_files \<inter> used_uuids state = {}
        \<and> new_generation \<notin> data_file_uuid ` new_files
@@ -72,7 +74,8 @@ definition write_shard_generation_blob :: "repository_state \<Rightarrow> reposi
            write_blob
                False
                (Shard_generation_blob index shard new_generation)
-               (Shard_generation_content (history \<union> reused \<union> new_files))
+               (Shard_generation_content
+                  (with_added_snapshot history (snapshot_name_of snapshot) (reused \<union> new_files)))
                (blob_store state)
        \<and> state' = state\<lparr>
          blob_store       := repository_store',

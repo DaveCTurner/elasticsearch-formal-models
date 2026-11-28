@@ -115,8 +115,9 @@ definition shard_pending :: "system_state \<Rightarrow> snapshot_id \<Rightarrow
 text \<open>
   The shard snapshot at each position, for one record. At every position the shard is still assigned. Before the
   new generation blob is written, the history it will list is present, as is the previous
-  generation blob when it is read. After it is written, the blob lists the history and the files of the
-  snapshot, reused and new, and every stored data blob it lists is present or still outstanding.
+  generation blob when it is read. After it is written, the blob lists the files of the history and
+  those of the snapshot, reused and new, and every stored data blob it lists is present or still
+  outstanding.
   Only the new files are outstanding, and they are absent; the reused ones are present. When the shard snapshot is complete, both the new generation blob and the shard-level
   @{text "snap-"} blob are complete.
 \<close>
@@ -127,14 +128,14 @@ primrec shard_position_integrity :: "system_state \<Rightarrow> snapshot_shard \
      \<and> shard_generation_blob_ok (blob_store state) index shard previous)"
   | "shard_position_integrity state (Write_shard_generation_blob snapshot index shard history) =
     (shard_pending state snapshot index shard
-     \<and> stored_data_blobs index shard history \<subseteq> present_blobs (blob_store state))"
+     \<and> stored_data_blobs index shard (listed_files history) \<subseteq> present_blobs (blob_store state))"
   | "shard_position_integrity state (Write_data_blobs snapshot index shard new files outstanding) =
     (shard_pending state snapshot index shard
-     \<and> (\<exists>listed. blob_store state (Shard_generation_blob index shard new)
-                 = Some (Shard_generation_content listed)
-                 \<and> files \<subseteq> listed
-                 \<and> stored_data_blobs index shard listed
-                   \<subseteq> present_blobs (blob_store state) \<union> Data_blob index shard ` outstanding)
+     \<and> (\<exists>entries. blob_store state (Shard_generation_blob index shard new)
+                 = Some (Shard_generation_content entries)
+                  \<and> files \<subseteq> listed_files entries
+                  \<and> stored_data_blobs index shard (listed_files entries)
+                    \<subseteq> present_blobs (blob_store state) \<union> Data_blob index shard ` outstanding)
      \<and> (\<forall>uuid \<in> outstanding. blob_store state (Data_blob index shard uuid) = None))"
   | "shard_position_integrity state (Report_shard_generation snapshot index shard new) =
     (shard_pending state snapshot index shard

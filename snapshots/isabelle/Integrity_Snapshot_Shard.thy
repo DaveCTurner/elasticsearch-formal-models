@@ -48,17 +48,17 @@ next
   with assms(1,3) show ?thesis using store_extends_present[OF assms(2)] by auto
 next
   case (Write_data_blobs snapshot index shard new files outstanding)
-  from assms(1) Write_data_blobs obtain listed where
+  from assms(1) Write_data_blobs obtain entries where
     pending: "shard_pending state snapshot index shard"
     and content: "blob_store state (Shard_generation_blob index shard new)
-                  = Some (Shard_generation_content listed)"
-    and files: "files \<subseteq> listed"
-    and covered: "stored_data_blobs index shard listed
+                  = Some (Shard_generation_content entries)"
+    and files: "files \<subseteq> listed_files entries"
+    and covered: "stored_data_blobs index shard (listed_files entries)
                   \<subseteq> present_blobs (blob_store state) \<union> Data_blob index shard ` outstanding"
     and absent: "\<forall>uuid \<in> outstanding. blob_store state (Data_blob index shard uuid) = None"
     by auto
   from content assms(2) have content': "blob_store state' (Shard_generation_blob index shard new)
-                                          = Some (Shard_generation_content listed)"
+                                          = Some (Shard_generation_content entries)"
     by (simp add: store_extends_def)
   have absent': "\<forall>uuid \<in> outstanding. blob_store state' (Data_blob index shard uuid) = None"
   proof
@@ -450,7 +450,7 @@ proof -
   then have pending: "shard_pending state snapshot index shard"
     and ok: "shard_generation_blob_ok (blob_store state) index shard previous"
     by simp_all
-  from ok content have "stored_data_blobs index shard history \<subseteq> present_blobs (blob_store state)"
+  from ok content have "stored_data_blobs index shard (listed_files history) \<subseteq> present_blobs (blob_store state)"
     by (auto simp: shard_generation_blob_ok_def)
   with pending have new: "shard_position_integrity state
       (Write_shard_generation_blob snapshot index shard history)"

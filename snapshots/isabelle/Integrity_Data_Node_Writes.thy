@@ -84,13 +84,16 @@ proof -
                                                                  shard
                                                                  history)"
     and fresh: "new \<notin> used_uuids state"
-    and reused: "reused \<subseteq> history"
+    and reused: "reused \<subseteq> listed_files history"
     and fresh_files: "data_file_uuid ` new_files \<inter> used_uuids state = {}"
     and written: "(response, repository_store') \<in>
         write_blob
             False
             (Shard_generation_blob index shard new)
-            (Shard_generation_content (history \<union> reused \<union> new_files))
+            (Shard_generation_content (with_added_snapshot
+                                           history
+                                           (snapshot_name_of snapshot)
+                                           (reused \<union> new_files)))
             (blob_store state)"
     and state': "state' = state\<lparr>
       blob_store       := repository_store',
@@ -109,7 +112,10 @@ proof -
     by (auto simp: write_shard_generation_blob_def)
   from write_blob_overwrite[OF written]
   have store: "repository_store' = (blob_store state)
-                  (Shard_generation_blob index shard new \<mapsto> Shard_generation_content (history \<union> reused \<union> new_files))"
+                  (Shard_generation_blob index shard new \<mapsto> Shard_generation_content (with_added_snapshot
+                                                                                         history
+                                                                                         (snapshot_name_of snapshot)
+                                                                                         (reused \<union> new_files)))"
     by simp
   have absent: "blob_store state (Shard_generation_blob index shard new) = None"
     by (rule fresh_uuid_blob_absent[OF assms(1) fresh]) simp
@@ -119,10 +125,13 @@ proof -
     by (rule integrity_invariantE)
   from shard_snapshot_integrity_at_in_flight[OF shard0 in_flight]
   have old: "shard_pending state snapshot index shard
-             \<and> stored_data_blobs index shard history \<subseteq> present_blobs (blob_store state)"
+             \<and> stored_data_blobs index shard (listed_files history) \<subseteq> present_blobs (blob_store state)"
     by (simp add: shard_snapshot_integrity_at_def)
   have store': "blob_store state' = (blob_store state)
-        (Shard_generation_blob index shard new \<mapsto> Shard_generation_content (history \<union> reused \<union> new_files))"
+        (Shard_generation_blob index shard new \<mapsto> Shard_generation_content (with_added_snapshot
+                                                                               history
+                                                                               (snapshot_name_of snapshot)
+                                                                               (reused \<union> new_files)))"
     using state' store by simp
   have extends: "store_extends (blob_store state) (blob_store state')"
     using store' absent store_extends_write by simp
@@ -138,11 +147,27 @@ proof -
   proof -
     have pending: "shard_pending state' snapshot index shard"
       using old state' by (simp add: shard_pending_def)
-    have listed: "stored_data_blobs index shard (history \<union> reused \<union> new_files)
+    have listed: "stored_data_blobs
+                      index
+                      shard
+                      (listed_files
+                         (with_added_snapshot
+                              history
+                              (snapshot_name_of snapshot)
+                              (reused \<union> new_files)))
         \<subseteq> present_blobs (blob_store state')
            \<union> Data_blob index shard ` {uuid. Stored_file uuid \<in> new_files}"
-      using old reused store_extends_present[OF extends]
-      by (auto simp: stored_data_blobs_def subset_iff)
+    proof -
+      have "listed_files
+               (with_added_snapshot history (snapshot_name_of snapshot) (reused \<union> new_files))
+            \<subseteq> listed_files history \<union> new_files"
+        using listed_files_with_added_snapshot_subset[of history "snapshot_name_of snapshot"
+            "reused \<union> new_files"] reused
+        by blast
+      then show ?thesis
+        using old store_extends_present[OF extends]
+        by (auto simp: stored_data_blobs_def subset_iff)
+    qed
     have outstanding: "\<forall>uuid \<in> {uuid. Stored_file uuid \<in> new_files}.
         blob_store state' (Data_blob index shard uuid) = None"
     proof
@@ -153,7 +178,11 @@ proof -
       from fresh_uuid_blob_absent[OF assms(1) this, of "Data_blob index shard uuid"]
       show "blob_store state' (Data_blob index shard uuid) = None" using store' by simp
     qed
-    show ?thesis using pending listed outstanding store' by auto
+    show ?thesis
+      using pending listed outstanding store'
+        listed_files_with_added_snapshot_files[of "reused \<union> new_files" history
+          "snapshot_name_of snapshot"]
+      by auto
   qed
   have owned': "snapshot_blobs_owned state'"
   proof (rule snapshot_blobs_owned_step[OF owned0 _ unchanged(1,2)])
@@ -175,7 +204,10 @@ proof -
   show ?thesis
   proof (rule integrity_invariant_data_node_write[OF assms(1,2) store' absent _ _ _ _ _ _ _ _ _ owned'])
     show "content_fits (Shard_generation_blob index shard new)
-            (Shard_generation_content (history \<union> reused \<union> new_files))"
+            (Shard_generation_content (with_added_snapshot
+                                           history
+                                           (snapshot_name_of snapshot)
+                                           (reused \<union> new_files)))"
       by (simp add: content_fits_def)
     show "blob_shard (Shard_generation_blob index shard new) = Some (index, shard)" by simp
     show "repository_metadata state' = repository_metadata state" using state' by simp
@@ -260,11 +292,11 @@ proof -
     by (rule integrity_invariantE)
   from shard_snapshot_integrity_at_in_flight[OF shard0 in_flight]
   have old: "shard_pending state snapshot index shard
-             \<and> (\<exists>listed. blob_store state (Shard_generation_blob index shard new)
-                         = Some (Shard_generation_content listed)
-                         \<and> files \<subseteq> listed
-                         \<and> stored_data_blobs index shard listed
-                           \<subseteq> present_blobs (blob_store state) \<union> Data_blob index shard ` outstanding)
+             \<and> (\<exists>entries. blob_store state (Shard_generation_blob index shard new)
+                         = Some (Shard_generation_content entries)
+                          \<and> files \<subseteq> listed_files entries
+                          \<and> stored_data_blobs index shard (listed_files entries)
+                            \<subseteq> present_blobs (blob_store state) \<union> Data_blob index shard ` outstanding)
              \<and> (\<forall>uuid \<in> outstanding. blob_store state (Data_blob index shard uuid) = None)"
     by (simp add: shard_snapshot_integrity_at_def)
   then have absent: "blob_store state (Data_blob index shard uuid) = None" using member by blast
@@ -280,24 +312,24 @@ proof -
                                                        files
                                                        (outstanding - {uuid}))"
   proof -
-    from old obtain listed where
+    from old obtain entries where
       listed: "blob_store state (Shard_generation_blob index shard new)
-               = Some (Shard_generation_content listed)"
-      "files \<subseteq> listed"
-      "stored_data_blobs index shard listed
+               = Some (Shard_generation_content entries)"
+      "files \<subseteq> listed_files entries"
+      "stored_data_blobs index shard (listed_files entries)
        \<subseteq> present_blobs (blob_store state) \<union> Data_blob index shard ` outstanding"
       by blast
     have pending: "shard_pending state' snapshot index shard"
       using old state' by (simp add: shard_pending_def)
     have listed': "blob_store state' (Shard_generation_blob index shard new)
-                   = Some (Shard_generation_content listed)"
+                   = Some (Shard_generation_content entries)"
       using listed(1) store' by simp
-    have covered: "stored_data_blobs index shard listed
+    have covered: "stored_data_blobs index shard (listed_files entries)
         \<subseteq> present_blobs (blob_store state')
            \<union> Data_blob index shard ` (outstanding - {uuid})"
     proof
       fix name
-      assume "name \<in> stored_data_blobs index shard listed"
+      assume "name \<in> stored_data_blobs index shard (listed_files entries)"
       with listed(3) have "name \<in> present_blobs (blob_store state)
                            \<or> name \<in> Data_blob index shard ` outstanding" by blast
       then show "name \<in> present_blobs (blob_store state')
@@ -399,19 +431,19 @@ proof -
     by (rule integrity_invariantE)
   from shard_snapshot_integrity_at_in_flight[OF shard0 in_flight]
   have old: "shard_pending state snapshot index shard
-             \<and> (\<exists>listed. blob_store state (Shard_generation_blob index shard new)
-                         = Some (Shard_generation_content listed)
-                         \<and> files \<subseteq> listed
-                         \<and> stored_data_blobs index shard listed
-                           \<subseteq> present_blobs (blob_store state) \<union> Data_blob index shard ` {})"
+             \<and> (\<exists>entries. blob_store state (Shard_generation_blob index shard new)
+                         = Some (Shard_generation_content entries)
+                          \<and> files \<subseteq> listed_files entries
+                          \<and> stored_data_blobs index shard (listed_files entries)
+                            \<subseteq> present_blobs (blob_store state) \<union> Data_blob index shard ` {})"
     by (simp add: shard_snapshot_integrity_at_def)
-  then obtain statuses previous listed where
+  then obtain statuses previous entries where
     entry: "snapshots_in_progress state snapshot = Some statuses"
     and status: "statuses (index, shard) = Some (Shard_init previous)"
     and listed: "blob_store state (Shard_generation_blob index shard new)
-                 = Some (Shard_generation_content listed)"
-    "files \<subseteq> listed"
-    "stored_data_blobs index shard listed \<subseteq> present_blobs (blob_store state)"
+                 = Some (Shard_generation_content entries)"
+    "files \<subseteq> listed_files entries"
+    "stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs (blob_store state)"
     by (auto simp: shard_pending_def)
   have not_finalized: "snapshot \<notin> finalized state"
     using progress0 entry by (auto simp: in_progress_integrity_def)

@@ -79,10 +79,15 @@ text \<open>
 definition shard_generation_sound ::
   "repository_blob_store \<Rightarrow> repository_data \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow> uuid \<Rightarrow> bool"
   where "shard_generation_sound repository_store repository_data index shard uuid =
-    (\<exists>listed. repository_store (Shard_generation_blob index shard uuid)
-                = Some (Shard_generation_content listed)
-              \<and> shard_snapshots_listed repository_store repository_data index shard listed
-              \<and> stored_data_blobs index shard listed \<subseteq> present_blobs repository_store)"
+    (\<exists>entries. repository_store (Shard_generation_blob index shard uuid)
+                = Some (Shard_generation_content entries)
+               \<and> shard_snapshots_listed
+                     repository_store
+                     repository_data
+                     index
+                     shard
+                     (listed_files entries)
+               \<and> stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs repository_store)"
 
 text \<open>
   The shard generation blobs the data references are sound whenever they are in the store. A
@@ -118,13 +123,13 @@ text \<open>
 definition reported_shard_sound ::
   "repository_blob_store \<Rightarrow> repository_data \<Rightarrow> snapshot_id \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow> uuid \<Rightarrow> bool"
   where "reported_shard_sound repository_store repository_data snapshot index shard uuid =
-    (\<exists>listed files.
+    (\<exists>entries files.
        repository_store (Shard_generation_blob index shard uuid)
-         = Some (Shard_generation_content listed)
+         = Some (Shard_generation_content entries)
        \<and> repository_store (Shard_snapshot_blob index shard snapshot)
          = Some (Shard_snapshot_content files)
-       \<and> files \<subseteq> listed
-       \<and> shard_snapshots_listed repository_store repository_data index shard listed)"
+       \<and> files \<subseteq> listed_files entries
+       \<and> shard_snapshots_listed repository_store repository_data index shard (listed_files entries))"
 
 subsection \<open>Data-level facts\<close>
 
@@ -183,22 +188,27 @@ proof (intro allI impI)
       reported_sound: "reported_shard_sound repository_store existing snapshot index shard uuid"
       and ok: "shard_generation_blob_ok repository_store index shard uuid"
       by blast+
-    from reported_sound obtain listed files where
+    from reported_sound obtain entries files where
       content: "repository_store (Shard_generation_blob index shard uuid)
-                = Some (Shard_generation_content listed)"
+                = Some (Shard_generation_content entries)"
       and snap: "repository_store (Shard_snapshot_blob index shard snapshot)
                  = Some (Shard_snapshot_content files)"
-      and files: "files \<subseteq> listed"
-      and earlier: "shard_snapshots_listed repository_store existing index shard listed"
+      and files: "files \<subseteq> listed_files entries"
+      and earlier: "shard_snapshots_listed
+                        repository_store
+                        existing
+                        index
+                        shard
+                        (listed_files entries)"
       by (auto simp: reported_shard_sound_def)
-    from ok content have danger: "stored_data_blobs index shard listed \<subseteq> present_blobs repository_store"
+    from ok content have danger: "stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs repository_store"
       by (auto simp: shard_generation_blob_ok_def)
     have "shard_snapshots_listed
               repository_store
               (add_snapshot snapshot generations metas existing)
               index
               shard
-              listed"
+              (listed_files entries)"
       unfolding shard_snapshots_listed_def
     proof (intro ballI impI)
       fix other
@@ -207,7 +217,7 @@ proof (intro allI impI)
                                            (add_snapshot snapshot generations metas existing) other"
       show "\<exists>files. repository_store (Shard_snapshot_blob index shard other)
                       = Some (Shard_snapshot_content files)
-                    \<and> files \<subseteq> listed"
+                    \<and> files \<subseteq> listed_files entries"
       proof (cases "other = snapshot")
         case True
         with snap files show ?thesis by blast
@@ -229,18 +239,23 @@ proof (intro allI impI)
                                         shard
                                         uuid"
       by (simp add: data_shard_generations_sound_def)
-    then obtain listed where
+    then obtain entries where
       content: "repository_store (Shard_generation_blob index shard uuid)
-                = Some (Shard_generation_content listed)"
-      and earlier: "shard_snapshots_listed repository_store existing index shard listed"
-      and danger: "stored_data_blobs index shard listed \<subseteq> present_blobs repository_store"
+                = Some (Shard_generation_content entries)"
+      and earlier: "shard_snapshots_listed
+                        repository_store
+                        existing
+                        index
+                        shard
+                        (listed_files entries)"
+      and danger: "stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs repository_store"
       by (auto simp: shard_generation_sound_def)
     have "shard_snapshots_listed
               repository_store
               (add_snapshot snapshot generations metas existing)
               index
               shard
-              listed"
+              (listed_files entries)"
       unfolding shard_snapshots_listed_def
     proof (intro ballI impI)
       fix other
@@ -252,7 +267,7 @@ proof (intro allI impI)
       with member recorded earlier show "\<exists>files. repository_store
                                                    (Shard_snapshot_blob index shard other)
                                                  = Some (Shard_snapshot_content files)
-                                                 \<and> files \<subseteq> listed"
+                                                 \<and> files \<subseteq> listed_files entries"
         by (auto simp: add_snapshot_def shard_snapshots_listed_def)
     qed
     with content danger show ?thesis by (auto simp: shard_generation_sound_def)
@@ -401,12 +416,22 @@ primrec shard_record_listed :: "system_state \<Rightarrow> snapshot_shard \<Righ
     (\<exists>statuses. snapshots_in_progress state snapshot = Some statuses
                 \<and> statuses (index, shard) = Some (Shard_init (Shard_generation previous)))"
   | "shard_record_listed state (Write_shard_generation_blob snapshot index shard history)
-     = shard_snapshots_listed (blob_store state) (safe_data state) index shard history"
+     = shard_snapshots_listed
+           (blob_store state)
+           (safe_data state)
+           index
+           shard
+           (listed_files history)"
   | "shard_record_listed state (Write_data_blobs snapshot index shard new files outstanding) =
-    (\<exists>listed. blob_store state (Shard_generation_blob index shard new)
-                = Some (Shard_generation_content listed)
-              \<and> files \<subseteq> listed
-              \<and> shard_snapshots_listed (blob_store state) (safe_data state) index shard listed)"
+    (\<exists>entries. blob_store state (Shard_generation_blob index shard new)
+                = Some (Shard_generation_content entries)
+               \<and> files \<subseteq> listed_files entries
+               \<and> shard_snapshots_listed
+                     (blob_store state)
+                     (safe_data state)
+                     index
+                     shard
+                     (listed_files entries))"
   | "shard_record_listed state (Report_shard_generation snapshot index shard new)
      = reported_shard_sound (blob_store state) (safe_data state) snapshot index shard new"
 

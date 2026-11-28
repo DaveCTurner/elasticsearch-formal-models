@@ -406,17 +406,22 @@ theorem shard_records_name_sound_generations:
   shows "shard_record = Read_shard_generation snapshot index shard uuid
            \<Longrightarrow> shard_generation_sound (blob_store state) (safe_data state) index shard uuid"
     and "shard_record = Write_shard_generation_blob snapshot index shard history
-           \<Longrightarrow> shard_snapshots_listed (blob_store state) (safe_data state) index shard history"
+           \<Longrightarrow> shard_snapshots_listed
+                 (blob_store state)
+                 (safe_data state)
+                 index
+                 shard
+                 (listed_files history)"
     and "shard_record = Write_data_blobs snapshot index shard new files outstanding
-           \<Longrightarrow> \<exists>listed. blob_store state (Shard_generation_blob index shard new)
-                        = Some (Shard_generation_content listed)
-                      \<and> files \<subseteq> listed
-                      \<and> shard_snapshots_listed
-                            (blob_store state)
-                            (safe_data state)
-                            index
-                            shard
-                            listed"
+           \<Longrightarrow> \<exists>entries. blob_store state (Shard_generation_blob index shard new)
+                        = Some (Shard_generation_content entries)
+                       \<and> files \<subseteq> listed_files entries
+                       \<and> shard_snapshots_listed
+                             (blob_store state)
+                             (safe_data state)
+                             index
+                             shard
+                             (listed_files entries)"
     and "shard_record = Report_shard_generation snapshot index shard new
            \<Longrightarrow> reported_shard_sound (blob_store state) (safe_data state) snapshot index shard new"
 proof -
@@ -428,18 +433,23 @@ proof -
           \<Longrightarrow> shard_generation_sound (blob_store state) (safe_data state) index shard uuid"
     using listed shard_statuses_name_sound_generations(1)[OF assms(1)] by auto
   show "shard_record = Write_shard_generation_blob snapshot index shard history
-          \<Longrightarrow> shard_snapshots_listed (blob_store state) (safe_data state) index shard history"
+          \<Longrightarrow> shard_snapshots_listed
+                (blob_store state)
+                (safe_data state)
+                index
+                shard
+                (listed_files history)"
     using listed by auto
   show "shard_record = Write_data_blobs snapshot index shard new files outstanding
-          \<Longrightarrow> \<exists>listed. blob_store state (Shard_generation_blob index shard new)
-                       = Some (Shard_generation_content listed)
-                     \<and> files \<subseteq> listed
-                     \<and> shard_snapshots_listed
-                           (blob_store state)
-                           (safe_data state)
-                           index
-                           shard
-                           listed"
+          \<Longrightarrow> \<exists>entries. blob_store state (Shard_generation_blob index shard new)
+                       = Some (Shard_generation_content entries)
+                      \<and> files \<subseteq> listed_files entries
+                      \<and> shard_snapshots_listed
+                            (blob_store state)
+                            (safe_data state)
+                            index
+                            shard
+                            (listed_files entries)"
     using listed by auto
   show "shard_record = Report_shard_generation snapshot index shard new
           \<Longrightarrow> reported_shard_sound (blob_store state) (safe_data state) snapshot index shard new"

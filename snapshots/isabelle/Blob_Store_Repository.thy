@@ -177,7 +177,7 @@ text \<open>
   \<^item> @{text Read_shard_generation}: about to read the previous shard generation blob, whose
     generation the master supplied. A first snapshot of the shard has the generation
     @{const New_shard_generation} and starts at the next position, because nothing is read;
-  \<^item> @{text Write_shard_generation_blob}: the data files of the previous generation are known (the
+  \<^item> @{text Write_shard_generation_blob}: the entries of the previous generation blob are known (the
     history). The diff against the shard's files is local. It chooses the files the snapshot uses,
     reused from the history or new, and the new generation, and the position is left by writing the
     new shard generation blob, which the Java writes before any data blob;
@@ -190,7 +190,7 @@ text \<open>
 
 datatype snapshot_shard =
     Read_shard_generation snapshot_id index_id shard_id uuid
-  | Write_shard_generation_blob snapshot_id index_id shard_id "data_file set"
+  | Write_shard_generation_blob snapshot_id index_id shard_id shard_snapshot_files
   | Write_data_blobs snapshot_id index_id shard_id uuid "data_file set" "uuid set"
   | Report_shard_generation snapshot_id index_id shard_id uuid
 
@@ -223,7 +223,7 @@ text \<open>
 primrec initial_shard_position ::
   "snapshot_id \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow> shard_generation \<Rightarrow> snapshot_shard"
   where "initial_shard_position snapshot index shard New_shard_generation
-         = Write_shard_generation_blob snapshot index shard {}"
+         = Write_shard_generation_blob snapshot index shard Map.empty"
   | "initial_shard_position snapshot index shard (Shard_generation uuid)
      = Read_shard_generation snapshot index shard uuid"
 

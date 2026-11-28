@@ -64,14 +64,19 @@ proof (intro allI impI)
                                   shard
                                   uuid"
     by (simp add: data_shard_generations_sound_def)
-  then obtain listed where
+  then obtain entries where
     content: "repository_store (Shard_generation_blob index shard uuid)
-              = Some (Shard_generation_content listed)"
-    and lower: "shard_snapshots_listed repository_store repository_data index shard listed"
-    and danger: "stored_data_blobs index shard listed \<subseteq> present_blobs repository_store"
+              = Some (Shard_generation_content entries)"
+    and lower: "shard_snapshots_listed
+                    repository_store
+                    repository_data
+                    index
+                    shard
+                    (listed_files entries)"
+    and danger: "stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs repository_store"
     by (auto simp: shard_generation_sound_def)
   from content same have "repository_store' (Shard_generation_blob index shard uuid)
-                          = Some (Shard_generation_content listed)" by simp
+                          = Some (Shard_generation_content entries)" by simp
   with shard_snapshots_listed_keeps_read_blobs[OF lower assms(3)]
     stored_data_blobs_present_keeps_read_blobs[OF danger assms(3)]
   show "shard_generation_sound repository_store' repository_data index shard uuid"
@@ -93,13 +98,18 @@ lemma reported_shard_sound_step:
          = repository_store (Shard_generation_blob index shard uuid)"
   shows "reported_shard_sound repository_store' repository_data snapshot index shard uuid"
 proof -
-  from assms(1) obtain listed files where
+  from assms(1) obtain entries files where
     content: "repository_store (Shard_generation_blob index shard uuid)
-              = Some (Shard_generation_content listed)"
+              = Some (Shard_generation_content entries)"
     and snap: "repository_store (Shard_snapshot_blob index shard snapshot)
                = Some (Shard_snapshot_content files)"
-    and files: "files \<subseteq> listed"
-    and lower: "shard_snapshots_listed repository_store repository_data index shard listed"
+    and files: "files \<subseteq> listed_files entries"
+    and lower: "shard_snapshots_listed
+                    repository_store
+                    repository_data
+                    index
+                    shard
+                    (listed_files entries)"
     by (auto simp: reported_shard_sound_def)
   from snap assms(2) have "repository_store' (Shard_snapshot_blob index shard snapshot)
                            = Some (Shard_snapshot_content files)"
@@ -182,16 +192,21 @@ proof -
     show ?thesis by simp
   next
     case (Write_data_blobs snapshot index shard new files outstanding)
-    with assms(4) obtain listed where
+    with assms(4) obtain entries where
       content: "blob_store state (Shard_generation_blob index shard new)
-                = Some (Shard_generation_content listed)"
-      and files: "files \<subseteq> listed"
-      and lower: "shard_snapshots_listed (blob_store state) (safe_data state) index shard listed"
+                = Some (Shard_generation_content entries)"
+      and files: "files \<subseteq> listed_files entries"
+      and lower: "shard_snapshots_listed
+                      (blob_store state)
+                      (safe_data state)
+                      index
+                      shard
+                      (listed_files entries)"
       by auto
     from generation_blobs Write_data_blobs
     have "Shard_generation_blob index shard new \<in> protected_blobs state" by auto
     from effect(3)[OF this] content have "blob_store state' (Shard_generation_blob index shard new)
-                                          = Some (Shard_generation_content listed)" by simp
+                                          = Some (Shard_generation_content entries)" by simp
     with Write_data_blobs files assms(6) shard_snapshots_listed_keeps_read_blobs[OF lower effect(1)]
     show ?thesis by auto
   next

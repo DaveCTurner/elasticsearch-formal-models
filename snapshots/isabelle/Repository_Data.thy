@@ -121,23 +121,79 @@ text \<open>
 
   \<^item> a @{type repository_data} for @{text "index-<generation>"};
   \<^item> @{text Snapshot_info}, @{text Global_metadata}, @{text Index_metadata}: opaque;
-  \<^item> @{text Shard_generation_content}: the data files of every snapshot of the shard
-    (@{text BlobStoreIndexShardSnapshots}, which also lists the snapshots);
+  \<^item> @{text Shard_generation_content}: one entry per snapshot of the shard, keyed by the
+    snapshot's name, each holding the snapshot's data files
+    (@{text BlobStoreIndexShardSnapshots}, a list of @{text SnapshotFiles});
   \<^item> @{text Shard_snapshot_content}: the data files of one shard snapshot
     (@{text BlobStoreIndexShardSnapshot});
   \<^item> @{text Data_content}: the bytes of a data blob, opaque.
 \<close>
+
+text \<open>
+  The entries of a shard generation blob (@{text BlobStoreIndexShardSnapshots}): for each snapshot
+  name the data files of that snapshot of the shard, absent for a name with no entry. The Java
+  holds a list of @{text SnapshotFiles} (name, files and shard-state identifier) and also a map
+  from file name to file info. The model keeps the entries as a map from name, because the Java
+  never lets a blob hold two entries of one name (it aborts when the name is present,
+  @{text "BlobStoreRepository.java:3586"}), and leaves out the shard-state identifier, which no
+  property here depends on. The file info map is the union of the entries' files and is derived by
+  @{text listed_files}.
+\<close>
+
+type_synonym shard_snapshot_files = "snapshot_name \<Rightarrow> data_file set option"
 
 datatype blob_content =
     Repository_data_blob repository_data
   | Snapshot_info
   | Global_metadata
   | Index_metadata
-  | Shard_generation_content "data_file set"
+  | Shard_generation_content shard_snapshot_files
   | Shard_snapshot_content "data_file set"
   | Data_content
 
 type_synonym repository_blob_store = "(blob_name, blob_content) blob_store"
+
+text \<open>
+  The data files that any entry of a shard generation blob lists: the files the blob knows. A
+  file may be reused by a new snapshot if it is listed by any entry.
+\<close>
+
+definition listed_files :: "shard_snapshot_files \<Rightarrow> data_file set"
+  where "listed_files entries = {file. \<exists>name files. entries name = Some files \<and> file \<in> files}"
+
+text \<open>
+  The blob with one snapshot's entry added (@{text BlobStoreIndexShardSnapshots.withAddedSnapshot}).
+  The Java appends to a list, which may then hold two entries of one name. The model replaces, and
+  never adds a name that is present: the Java aborts first.
+\<close>
+
+definition with_added_snapshot ::
+  "shard_snapshot_files \<Rightarrow> snapshot_name \<Rightarrow> data_file set \<Rightarrow> shard_snapshot_files"
+  where "with_added_snapshot entries name files = entries(name \<mapsto> files)"
+
+lemma listed_files_empty [simp]: "listed_files Map.empty = {}"
+  by (simp add: listed_files_def)
+
+lemma listed_files_no_entries [simp]: "listed_files (\<lambda>name. None) = {}"
+  by (simp add: listed_files_def)
+
+lemma listed_files_entry: "entries name = Some files \<Longrightarrow> files \<subseteq> listed_files entries"
+  by (auto simp: listed_files_def)
+
+lemma listed_files_with_added_snapshot_files:
+  "files \<subseteq> listed_files (with_added_snapshot entries name files)"
+  by (auto simp: listed_files_def with_added_snapshot_def)
+
+lemma listed_files_with_added_snapshot_subset:
+  "listed_files (with_added_snapshot entries name files) \<subseteq> listed_files entries \<union> files"
+  by (auto simp: listed_files_def with_added_snapshot_def split: if_splits)
+
+lemma listed_files_with_added_snapshot_new:
+  assumes "entries name = None"
+  shows "listed_files (with_added_snapshot entries name files) = listed_files entries \<union> files"
+  using assms
+  by (auto simp: listed_files_def with_added_snapshot_def split: if_splits)
+    (metis (full_types) assms option.discI)
 
 text \<open>The kind of content a blob name holds.\<close>
 
@@ -150,7 +206,7 @@ definition content_fits :: "blob_name \<Rightarrow> blob_content \<Rightarrow> b
      | Global_metadata_blob snapshot \<Rightarrow> content = Global_metadata
      | Index_metadata_blob index uuid \<Rightarrow> content = Index_metadata
      | Shard_generation_blob index shard uuid \<Rightarrow>
-         (case content of Shard_generation_content files \<Rightarrow> True | _ \<Rightarrow> False)
+         (case content of Shard_generation_content entries \<Rightarrow> True | _ \<Rightarrow> False)
      | Shard_snapshot_blob index shard snapshot \<Rightarrow>
          (case content of Shard_snapshot_content files \<Rightarrow> True | _ \<Rightarrow> False)
      | Data_blob index shard uuid \<Rightarrow> content = Data_content)"
@@ -178,7 +234,8 @@ definition blob_children :: "repository_blob_store \<Rightarrow> blob_name \<Rig
     (case blob_name of
        Shard_generation_blob index shard uuid \<Rightarrow>
          (case repository_store blob_name of
-            Some (Shard_generation_content files) \<Rightarrow> stored_data_blobs index shard files
+            Some (Shard_generation_content entries) \<Rightarrow>
+              stored_data_blobs index shard (listed_files entries)
           | _ \<Rightarrow> {})
      | Shard_snapshot_blob index shard snapshot \<Rightarrow>
          (case repository_store blob_name of
@@ -378,8 +435,9 @@ text \<open>
 definition shard_generation_blob_ok ::
   "repository_blob_store \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow> uuid \<Rightarrow> bool"
   where "shard_generation_blob_ok repository_store index shard uuid =
-    (\<exists>files. repository_store (Shard_generation_blob index shard uuid) = Some (Shard_generation_content files)
-             \<and> stored_data_blobs index shard files \<subseteq> present_blobs repository_store)"
+    (\<exists>entries. repository_store (Shard_generation_blob index shard uuid)
+                 = Some (Shard_generation_content entries)
+               \<and> stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs repository_store)"
 
 text \<open>The shard snapshot blob exists and every stored data blob it lists is present.\<close>
 
@@ -486,18 +544,18 @@ proof -
     content: "repository_store (Shard_generation_blob index shard uuid) = Some content"
     by (auto simp: present_blobs_def)
   with assms(3) have "content_fits (Shard_generation_blob index shard uuid) content" by blast
-  then obtain files where files: "content = Shard_generation_content files"
+  then obtain entries where entries: "content = Shard_generation_content entries"
     by (cases content) (auto simp: content_fits_def)
-  have "stored_data_blobs index shard files \<subseteq> present_blobs repository_store"
+  have "stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs repository_store"
   proof
     fix blob_name
-    assume "blob_name \<in> stored_data_blobs index shard files"
+    assume "blob_name \<in> stored_data_blobs index shard (listed_files entries)"
     then have "blob_name \<in> blob_children repository_store (Shard_generation_blob index shard uuid)"
-      using content files by (simp add: blob_children_def)
+      using content entries by (simp add: blob_children_def)
     with root assms(1) show "blob_name \<in> present_blobs repository_store"
       by (auto simp: reachable_blobs_def blob_closure_def)
   qed
-  with content files show ?thesis by (auto simp: shard_generation_blob_ok_def)
+  with content entries show ?thesis by (auto simp: shard_generation_blob_ok_def)
 qed
 
 subsection \<open>@{text intact}\<close>

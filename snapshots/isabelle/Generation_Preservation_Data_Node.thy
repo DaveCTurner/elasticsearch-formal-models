@@ -205,7 +205,10 @@ proof -
         write_blob
             False
             (Shard_generation_blob index shard new_generation)
-            (Shard_generation_content (history \<union> reused \<union> new_files))
+            (Shard_generation_content (with_added_snapshot
+                                           history
+                                           (snapshot_name_of snapshot)
+                                           (reused \<union> new_files)))
             (blob_store state)"
     and state': "state' = state\<lparr>
       blob_store       := repository_store',
@@ -227,7 +230,10 @@ proof -
   from write_blob_overwrite[OF written]
   have store: "repository_store' = (blob_store state)
                   (Shard_generation_blob index shard new_generation \<mapsto>
-                     Shard_generation_content (history \<union> reused \<union> new_files))"
+                     Shard_generation_content (with_added_snapshot
+                                                   history
+                                                   (snapshot_name_of snapshot)
+                                                   (reused \<union> new_files)))"
     by simp
   have "stored_uuids repository_store' \<subseteq> stored_uuids (blob_store state)
           \<union> set_option (blob_uuid (Shard_generation_blob index shard new_generation))"

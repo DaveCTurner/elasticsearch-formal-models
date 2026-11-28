@@ -278,12 +278,12 @@ lemma shard_generation_blob_ok_delete:
     and "removed \<noteq> Shard_generation_blob index shard uuid"
   shows "shard_generation_blob_ok (repository_store(removed := None)) index shard uuid"
 proof -
-  from assms(1) obtain files where
+  from assms(1) obtain entries where
     content: "repository_store (Shard_generation_blob index shard uuid)
-              = Some (Shard_generation_content files)"
-    and present: "stored_data_blobs index shard files \<subseteq> present_blobs repository_store"
+              = Some (Shard_generation_content entries)"
+    and present: "stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs repository_store"
     by (auto simp: shard_generation_blob_ok_def)
-  have "stored_data_blobs index shard files \<subseteq> present_blobs (repository_store(removed := None))"
+  have "stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs (repository_store(removed := None))"
     using present assms(2) by (auto simp: stored_data_blobs_def present_blobs_def)
   with content assms(3) show ?thesis by (auto simp: shard_generation_blob_ok_def)
 qed
@@ -334,15 +334,15 @@ lemma shard_generation_blob_ok_extends:
     and "shard_generation_blob_ok repository_store index shard uuid"
   shows "shard_generation_blob_ok repository_store' index shard uuid"
 proof -
-  from assms(2) obtain files where
-    content: "repository_store (Shard_generation_blob index shard uuid) = Some (Shard_generation_content files)"
-    and present: "stored_data_blobs index shard files \<subseteq> present_blobs repository_store"
+  from assms(2) obtain entries where
+    content: "repository_store (Shard_generation_blob index shard uuid) = Some (Shard_generation_content entries)"
+    and present: "stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs repository_store"
     by (auto simp: shard_generation_blob_ok_def)
   from assms(1) content have "repository_store' (Shard_generation_blob index shard uuid)
-                               = Some (Shard_generation_content files)"
+                               = Some (Shard_generation_content entries)"
     by (simp add: store_extends_def)
   moreover from present store_extends_present[OF assms(1)]
-  have "stored_data_blobs index shard files \<subseteq> present_blobs repository_store'" by blast
+  have "stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs repository_store'" by blast
   ultimately show ?thesis by (auto simp: shard_generation_blob_ok_def)
 qed
 

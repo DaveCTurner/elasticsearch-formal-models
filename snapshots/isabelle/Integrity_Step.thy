@@ -58,17 +58,17 @@ next
     by (auto simp: shard_pending_def stored_data_blobs_def present_blobs_def)
 next
   case (Write_data_blobs snapshot index shard new files outstanding)
-  with assms obtain listed where
+  with assms obtain entries where
     pending: "shard_pending state snapshot index shard"
     and content: "blob_store state (Shard_generation_blob index shard new)
-                  = Some (Shard_generation_content listed)"
-    and files: "files \<subseteq> listed"
-    and covered: "stored_data_blobs index shard listed
+                  = Some (Shard_generation_content entries)"
+    and files: "files \<subseteq> listed_files entries"
+    and covered: "stored_data_blobs index shard (listed_files entries)
                   \<subseteq> present_blobs (blob_store state) \<union> Data_blob index shard ` outstanding"
     and absent: "\<forall>uuid \<in> outstanding. blob_store state (Data_blob index shard uuid) = None"
     by auto
   from assms(5) Write_data_blobs have "removed \<noteq> Shard_generation_blob index shard new" by auto
-  moreover have "stored_data_blobs index shard listed
+  moreover have "stored_data_blobs index shard (listed_files entries)
                  \<subseteq> present_blobs (blob_store state') \<union> Data_blob index shard ` outstanding"
     using covered assms(2,4) by (auto simp: stored_data_blobs_def present_blobs_def)
   ultimately show ?thesis

@@ -251,7 +251,7 @@ proof -
                                 (safe_data state)
                                 index
                                 shard
-                                history"
+                                (listed_files history)"
     by (auto simp: shard_generation_sound_def)
   show ?thesis
   proof (rule shard_record_step_preserves_shard_generation_invariant[OF assms(1,2) step _ _ _ _ _,
@@ -289,11 +289,15 @@ proof -
                                                                  index
                                                                  shard
                                                                  history)"
+    and unused: "history (snapshot_name_of snapshot) = None"
     and written: "(response, repository_store') \<in>
         write_blob
             False
             (Shard_generation_blob index shard new)
-            (Shard_generation_content (history \<union> reused \<union> new_files))
+            (Shard_generation_content (with_added_snapshot
+                                           history
+                                           (snapshot_name_of snapshot)
+                                           (reused \<union> new_files)))
             (blob_store state)"
     and state': "state' = state\<lparr>
       blob_store       := repository_store',
@@ -314,10 +318,18 @@ proof -
   note effect = system_step_blob_effect[OF assms(1) step]
   from shard_records_listedD[OF records in_flight]
   have
-    lower: "shard_snapshots_listed (blob_store state) (safe_data state) index shard history"
+    lower: "shard_snapshots_listed
+                (blob_store state)
+                (safe_data state)
+                index
+                shard
+                (listed_files history)"
     by simp
   from write_blob_overwrite[OF written] have store': "blob_store state' = (blob_store state)
-        (Shard_generation_blob index shard new \<mapsto> Shard_generation_content (history \<union> reused \<union> new_files))"
+        (Shard_generation_blob index shard new \<mapsto> Shard_generation_content (with_added_snapshot
+                                                                               history
+                                                                               (snapshot_name_of snapshot)
+                                                                               (reused \<union> new_files)))"
     by (simp add: state')
   have not_safe: "\<not> set_safe_generation state state'"
   proof
@@ -349,20 +361,36 @@ proof -
                                                  {uuid. Stored_file uuid \<in> new_files}"
       by simp
     from shard_snapshots_listed_keeps_read_blobs[OF lower effect(1)]
-    have "shard_snapshots_listed (blob_store state') (safe_data state') index shard history"
-      by (simp add: safe)
-    from shard_snapshots_listed_mono[OF this, of "history \<union> reused \<union> new_files"]
     have "shard_snapshots_listed
               (blob_store state')
               (safe_data state')
               index
               shard
-              (history \<union> reused \<union> new_files)" by blast
+              (listed_files history)"
+      by (simp add: safe)
+    from shard_snapshots_listed_mono[OF this, of "listed_files
+          (with_added_snapshot history (snapshot_name_of snapshot) (reused \<union> new_files))"]
+      listed_files_with_added_snapshot_new[of history "snapshot_name_of snapshot"
+        "reused \<union> new_files", OF unused]
+    have "shard_snapshots_listed
+              (blob_store state')
+              (safe_data state')
+              index
+              shard
+              (listed_files
+                 (with_added_snapshot history (snapshot_name_of snapshot) (reused \<union> new_files)))"
+      by blast
     moreover have "blob_store state' (Shard_generation_blob index shard new)
-                   = Some (Shard_generation_content (history \<union> reused \<union> new_files))"
+                   = Some (Shard_generation_content (with_added_snapshot
+                                                         history
+                                                         (snapshot_name_of snapshot)
+                                                         (reused \<union> new_files)))"
       by (simp add: store')
     ultimately show "shard_record_listed state' operation"
-      using operation by (simp, blast)
+      unfolding operation shard_record_listed.simps
+      using listed_files_with_added_snapshot_files[of "reused \<union> new_files" history
+          "snapshot_name_of snapshot"]
+      by blast
   qed
 qed
 
@@ -491,11 +519,16 @@ proof -
   from shard_record_listed_transfer[OF assms(1) step this old _ safe] state'
   have transferred: "shard_record_listed state' (Write_data_blobs snapshot index shard new files {})"
     by simp
-  from transferred obtain listed where
+  from transferred obtain entries where
     content: "blob_store state' (Shard_generation_blob index shard new)
-              = Some (Shard_generation_content listed)"
-    and files: "files \<subseteq> listed"
-    and lower: "shard_snapshots_listed (blob_store state') (safe_data state') index shard listed"
+              = Some (Shard_generation_content entries)"
+    and files: "files \<subseteq> listed_files entries"
+    and lower: "shard_snapshots_listed
+                    (blob_store state')
+                    (safe_data state')
+                    index
+                    shard
+                    (listed_files entries)"
     by auto
   from write_blob_overwrite[OF written] have snap: "blob_store state' (Shard_snapshot_blob
                                                                            index
