@@ -1,6 +1,6 @@
 # Finalizer (FN)
 
-Status: partly modelled (one master, no failure). Subsystem layer. Per-row status: [status.md](status.md).
+Status: partly modelled (a primary component proves G1, G2, G4, G5; G3, failure and a stale master are not modelled). Subsystem layer. Per-row status: [status.md](status.md).
 
 ## Java
 
@@ -30,10 +30,11 @@ published in a committed generation. The master's scheduling layer sees `finaliz
   runs**.
 - **`finalize_failed(S)`**: possibly ambiguous (the root blob may have been written).
 - **`cleanup_list(blobs)`**: the list of blobs the cleanup tail removes, fixed at the commit step and emitted after `finalize_done`.
-  The tail (see DC) is a separate, later activity that is not the finalizer's.
+  The tail (see DC) is a separate, later activity that is not the finalizer's. The component emits it as a step of its own (`Emit_cleanup_list`) after
+  `Report_finalized`.
 
 **Alphabet** (`Boundary_Events.thy`). In: `finalize_request` (`Finalize_start snapshot expected_generation`). Out:
-`finalize_response` (`Finalize_done snapshot generation` | `Finalize_failed snapshot`) and `cleanup_request` (`Cleanup_list blobs`). `Finalize_failed` is in the
+`finalize_response` (`Finalize_done snapshot generation` | `Finalize_failed snapshot`) and `cleanup_request` (`Cleanup_list blobs`, with `blobs` a `blob_name set`; the type was added to `Boundary_Events.thy` for this event and is DC's in event). `Finalize_failed` is in the
 type and is not taken in the happy path; it is possibly ambiguous (FN-G3), the root blob may have landed. The shard
 results of the text above are read from cluster state in the model, not carried by the event.
 
@@ -45,10 +46,11 @@ nothing is written and `S` references the earlier snapshot's blob), and root `sn
 `add_snapshot` (local, merged into the next effect). Run the root protocol (RP). After success the cleanup
 tail runs (DC).
 
-The model differs in two places. It always writes a fresh index metadata blob and does not deduplicate by identifier
-(`get_repository_data` chooses one fresh UUID per index), so a snapshot never references an earlier snapshot's index
-metadata blob: the sharing that DC-G6 must handle is not yet in the model. And `add_snapshot` of an id already in the data
-does not occur, because `start_snapshot` takes a fresh id (FN-G4 is not modelled).
+The component models both. For each index the choice is free between reusing a blob that some snapshot of the existing data already maps for that
+index (nothing is written; `reuses_index_metadata`) and a fresh UUID (a blob is written; `new_metadata_blobs`), so a snapshot may reference an earlier snapshot's index
+metadata blob and the sharing that DC-G6 must handle is in the model. The Java's identifier (`buildUniqueIdentifier`), the resharded-metadata path, the legacy blob
+named after the snapshot and `maxSnapshotCount` are not modelled. `finalize_add_snapshot` returns the data unchanged for an id already in it (FN-G4); the case is
+unreachable because the start guard needs the snapshot's root blobs absent. The monolith (`get_repository_data`) still always writes a fresh blob.
 
 ## Guarantees
 
@@ -69,7 +71,10 @@ does not occur, because `start_snapshot` takes a fresh id (FN-G4 is not modelled
 - **FN-R1 (shard results).** Every blob a shard result names is present at `finalize_start` and stays so
   until the new root is committed. Discharged by: SH-G1 (present when reported), DC-G2 and SIP-G3 (not removed
   meanwhile).
-- **FN-R2 (publication).** The root protocol's contract holds. Discharged by: RP-G1 to RP-G5.
+- **FN-R2 (publication).** The root protocol's contract holds. In the component this is two things. (a) A *guard on receiving `Published g`* (the event
+  `Root_published`): `g` is above the expected generation and above `empty_repo_gen`, and the root blob of `g` holds exactly the data FN sent (RP-G4 and RP-G6,
+  restated). (b) The rely conjuncts `rely_finalize_expected_stays` (the root `index-<expected>` and what its data reaches stay until the request is sent) and
+  `rely_finalize_references_stay`. Discharged by: RP-G4, RP-G5, RP-G6 for (a), and RP-G5, RP-R4 and DC-G2 for (b).
 - **FN-R3 (snapshot id not reused).** The id `S` is not recreated, finalized or deleted by another actor
   while this finalize runs, so `meta-S` and `snap-S` are written only by this finalize and the shard snapshots
   of `S`. A duplicate or retried create with the same id after `S` was created and deleted is the retry hazard
@@ -98,6 +103,18 @@ claim and write had already happened (RP). A finalize that reports failure may h
 
 ## Existing model
 
+**The component** (`Finalizer_Contract`, `_Rely`, `_Steps`, `_Guarantees`; imports data-level theories only, not RP). Positions `Read_existing_data`,
+`Write_snapshot_metadata`, `Await_publication`, `Report_finalized`, `Emit_cleanup_list`. Events: `Finalize_start` in, `Root_write_sent` and `Root_published` to and from RP,
+`Finalize_done` and `Cleanup_list` out. Rely `finalizer_rely`: `rely_finalize_shard_results_stay` (FN-R1), `rely_finalize_expected_stays` (FN-R2 b),
+`rely_finalize_references_stay` (FN-G2's protected set, DC-G2), `rely_finalize_metadata_unwritten` (FN-R3, FN-R4), `rely_finalize_blobs_write_once` (FN-R5),
+`rely_finalize_fresh` (FN-R3, A3). Proved in every reachable state (`finalizer_guarantee_holds`): FN-G1 `fn_g1_publication`, `fn_published_contains_snapshot`
+(with `keeps_snapshots existing new_data`, where the existing data is the data of `g` only while FN-R2 keeps `g` intact); FN-G2 `fn_g2_write_before_reference`,
+`finalizer_step_store`; FN-G4 `fn_g4_add_snapshot_idempotent` (it is the definition); FN-G5 `fn_g5_cleanup_list_unreferenced`, `fn_g5_cleanup_list_fixed`,
+`fn_g5_emitted_list`. FN-G3 is not modelled. The component reads a view of the shard results (`finalize_results`, copied at the start) and the blob store; the shard results
+are therefore FN's *read-only shared input*, a footprint item the contract's Events in describes only as "read from the cluster state". Its events to RP
+(`Root_write_sent`, `Root_published`) are not yet connected to RP's `Root_requested` and `Root_answered` (M5.3).
+
+**The monolith** (still the evidence for the system-level theorems): 
 `Blob_Store_Repository.thy` (the `finalize_snapshot` record),
 `Blob_Store_Repository_Finalize.thy` (`get_repository_data`, `write_metadata_blob`, `set_safe_generation`'s cleanup
 list, `delete_old_metadata_blob`), `Blob_Store_Repository_Write_Index_Gen.thy` (`start_write_index_gen`),
@@ -112,10 +129,12 @@ outlives the finalize and overlaps the next snapshot, with one blob deleted per 
 
 - FN-R3 across sessions (above): who rules out a stale create retry? This is the #167743 shape.
 - `maxSnapshotCount` and the missing-snapshot-details reads are not modelled.
-- Index metadata deduplication (above) is a modelling gap that matters for the delete: a delete must not remove an index
-  metadata blob that a remaining snapshot shares (DC-G6). It has to be added before or with the delete (M5).
+- Answered by M4.3: index metadata deduplication is modelled (above); a delete must not remove an index metadata blob that a remaining snapshot
+  shares (DC-G6), which M5 must now handle. `add_snapshot` of an id already present is idempotent and unreachable.
+- The Java's `buildUniqueIdentifier` is not modelled: the free choice (reuse or fresh) over-approximates it. Whether the reuse is only of a blob some
+  snapshot of the existing data maps for that index is the property the delete relies on (DC-G6).
 - The finalize context's obsolete shard generations (from clones and replaced statuses) are empty in the model, so the
   cleanup list is the only list the model has (M10, clone).
-- The cleanup list is read from the blob at the expected generation (the Java's local `existingRepositoryData`, which is
-  the same immutable value). Sound only while FN-R4 holds, so a concurrent finalize or a stale master needs this
+- The cleanup list is computed at the commit step from the data FN read at the start (the Java's local `existingRepositoryData`, which is
+  the same immutable value; the Java computes it after `onResponse`, in local computation). Sound only while FN-R4 holds, so a concurrent finalize or a stale master needs this
   revisited (M7).
