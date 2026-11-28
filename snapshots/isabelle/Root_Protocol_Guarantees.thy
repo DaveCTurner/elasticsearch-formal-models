@@ -15,7 +15,7 @@ subsection \<open>The three obligations and the guarantee in every reachable sta
 lemma root_guarantee_initial: "root_protocol.guarantee_initial root_guarantee"
   unfolding root_protocol.guarantee_initial_def
   by (auto simp: root_initial_def root_guarantee_def generations_ordered_def
-      roots_not_above_pending_def roots_are_written_data_def safe_generation_intact_def
+      roots_not_above_pending_def roots_are_written_data_def root_safe_generation_intact_def
       initial_repository_metadata_def intact_empty_repo_gen)
 
 lemma root_guarantee_local_step: "root_protocol.guarantee_local_step root_guarantee"
@@ -185,11 +185,11 @@ proof -
 qed
 
 text \<open>
-  The component-level version of @{text index_blobs_write_once}: no create-if-absent write of an
+  The component-level version of @{text root_index_blobs_write_once}: no create-if-absent write of an
   existing root blob is ever attempted.
 \<close>
 
-theorem index_blobs_write_once:
+theorem root_index_blobs_write_once:
   "root_protocol.reachable_state local shared \<Longrightarrow> \<not> root_index_blob_written_twice local"
   using root_guarantee_holds by (simp add: root_guarantee_def)
 
@@ -254,7 +254,7 @@ theorem rp_g5_safe_generation:
          \<and> generation (root_metadata shared) \<noteq> corrupted_repo_gen
          \<and> generation (root_metadata shared) \<le> pending_generation (root_metadata shared)"
   using root_guarantee_holds[OF assms]
-  by (auto simp: root_guarantee_def generations_ordered_def safe_generation_intact_def
+  by (auto simp: root_guarantee_def generations_ordered_def root_safe_generation_intact_def
       empty_repo_gen_def corrupted_repo_gen_def)
 
 theorem rp_g5_corruption_detector_never_fires:
@@ -263,11 +263,11 @@ theorem rp_g5_corruption_detector_never_fires:
   using root_guarantee_operation[OF root_guarantee_holds[OF assms]] by fastforce
 
 text \<open>
-  The component-level version of @{text generation_monotonic}: along every composite step, a local
+  The component-level version of @{text root_generation_monotonic}: along every composite step, a local
   step or a step of the environment that satisfies the rely, the safe generation never decreases.
 \<close>
 
-theorem generation_monotonic:
+theorem root_generation_monotonic:
   assumes "root_protocol.reachable_state local shared"
     and "root_protocol.composite_step (local, shared) (local', shared')"
   shows "generation (root_metadata shared) \<le> generation (root_metadata shared')"
@@ -320,7 +320,7 @@ proof -
   from holds have intact: "intact (root_store shared) expected"
     and written: "roots_are_written_data local shared"
     and ordered: "generations_ordered (root_metadata shared)"
-    by (simp_all add: root_guarantee_def safe_generation_intact_def safe)
+    by (simp_all add: root_guarantee_def root_safe_generation_intact_def safe)
   from intact obtain base where base: "repository_data_at (root_store shared) expected = Some base"
     by (auto simp: intact_def)
   have base_written: "expected = empty_repo_gen \<or> root_written_data local expected = Some base"
@@ -370,15 +370,15 @@ text \<open>
   (the empty data for the empty generation), and everything it references is present.
 \<close>
 
-lemma get_repository_data_at_safe:
-  "get_repository_data shared repository_data
+lemma root_get_repository_data_at_safe:
+  "root_get_repository_data shared repository_data
     = (repository_data_at (root_store shared) (generation (root_metadata shared)) = Some repository_data)"
-  by (auto simp: get_repository_data_def repository_data_at_def read_blob_def
+  by (auto simp: root_get_repository_data_def repository_data_at_def read_blob_def
       split: option.splits blob_content.splits)
 
 theorem rp_g8_master_read:
   assumes "root_protocol.reachable_state local shared"
-    and "get_repository_data shared repository_data"
+    and "root_get_repository_data shared repository_data"
   shows "references_present (root_store shared) repository_data
          \<and> (generation (root_metadata shared) = empty_repo_gen
             \<and> repository_data = empty_repository_data
@@ -387,7 +387,7 @@ proof -
   note holds = root_guarantee_holds[OF assms(1)]
   from assms(2) have data: "repository_data_at (root_store shared) (generation (root_metadata shared))
                             = Some repository_data"
-    by (simp add: get_repository_data_at_safe)
+    by (simp add: root_get_repository_data_at_safe)
   from holds data show ?thesis
   proof (cases "generation (root_metadata shared) = empty_repo_gen")
     case True
@@ -397,7 +397,7 @@ proof -
   next
     case False
     from root_blob_data[OF data False] holds show ?thesis
-      by (auto simp: root_guarantee_def roots_are_written_data_def safe_generation_intact_def
+      by (auto simp: root_guarantee_def roots_are_written_data_def root_safe_generation_intact_def
           intact_def data references_present_def)
   qed
 qed

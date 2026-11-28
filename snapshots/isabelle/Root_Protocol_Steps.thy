@@ -65,7 +65,7 @@ lemma guarantee_with_operation:
   shows "root_guarantee local' shared'"
   using assms
   by (auto simp: root_guarantee_def roots_not_above_pending_def roots_are_written_data_def
-      safe_generation_intact_def)
+      root_safe_generation_intact_def)
 
 subsection \<open>The rules\<close>
 
@@ -108,7 +108,7 @@ proof -
   from assms(1) have ordered: "generations_ordered (root_metadata shared)"
     and above: "roots_not_above_pending local shared"
     and written: "roots_are_written_data local shared"
-    and intact: "safe_generation_intact shared"
+    and intact: "root_safe_generation_intact shared"
     and twice: "\<not> root_index_blob_written_twice local"
     by (simp_all add: root_guarantee_def)
   from task have new: "new = pending_generation (root_metadata shared) + 1"
@@ -126,8 +126,8 @@ proof -
       using above shared' local' metadata' new by (auto simp: roots_not_above_pending_def)
     show "roots_are_written_data local' shared'"
       using written shared' local' by (simp add: roots_are_written_data_def)
-    show "safe_generation_intact shared'"
-      using intact shared' metadata' by (simp add: safe_generation_intact_def)
+    show "root_safe_generation_intact shared'"
+      using intact shared' metadata' by (simp add: root_safe_generation_intact_def)
     show "\<not> root_index_blob_written_twice local'" using twice local' by simp
     fix operation
     assume "root_operation local' = Some operation"
@@ -153,11 +153,11 @@ proof -
     "expected < new" "roots_below (root_store shared) new"
     "references_present (root_store shared) repository_data"
     by blast+
-  from assms(1) have intact: "safe_generation_intact shared"
+  from assms(1) have intact: "root_safe_generation_intact shared"
     by (simp add: root_guarantee_def)
   have present: "expected \<noteq> empty_repo_gen
       \<Longrightarrow> root_store shared (Index_generation_blob expected) \<noteq> None"
-    using intact ok(1) by (simp add: safe_generation_intact_def intact_root_present)
+    using intact ok(1) by (simp add: root_safe_generation_intact_def intact_root_present)
   show ?thesis
   proof (rule guarantee_with_operation[OF assms(1)])
     from assms(2) operation have facts: "root_store shared' = root_store shared
@@ -240,7 +240,7 @@ proof -
   from assms(1) have ordered: "generations_ordered (root_metadata shared)"
     and above: "roots_not_above_pending local shared"
     and written: "roots_are_written_data local shared"
-    and intact: "safe_generation_intact shared"
+    and intact: "root_safe_generation_intact shared"
     and twice: "\<not> root_index_blob_written_twice local"
     by (simp_all add: root_guarantee_def)
   from ok(4) have absent: "root_store shared (Index_generation_blob new) = None"
@@ -266,10 +266,10 @@ proof -
     show "roots_are_written_data local' shared'"
       using written shared' local'' store'
       by (auto simp: roots_are_written_data_def split: if_splits)
-    show "safe_generation_intact shared'"
+    show "root_safe_generation_intact shared'"
       using intact_root_write[of "root_store shared" "generation (root_metadata shared)" new
           "Repository_data_blob repository_data"] intact ok shared' store'
-      by (simp add: safe_generation_intact_def)
+      by (simp add: root_safe_generation_intact_def)
     show "\<not> root_index_blob_written_twice local'" using twice local'' by simp
     fix operation'
     assume "root_operation local' = Some operation'"
@@ -310,13 +310,13 @@ proof -
     by (auto simp: set_safe_generation_task_def split: if_splits)
   from ordered ok(1,3) have new_not_empty: "new \<noteq> empty_repo_gen"
     by (simp add: generations_ordered_def empty_repo_gen_def)
-  have "safe_generation_intact shared'"
+  have "root_safe_generation_intact shared'"
   proof -
     have "repository_data_at (root_store shared) new = Some repository_data"
       using ok(4) new_not_empty by (simp add: repository_data_at_def)
     then show ?thesis
       using ok(5) shared' metadata'
-      by (auto simp: safe_generation_intact_def intact_def references_present_def)
+      by (auto simp: root_safe_generation_intact_def intact_def references_present_def)
   qed
   show ?thesis
     unfolding root_guarantee_def
@@ -328,7 +328,7 @@ proof -
       by (auto simp: roots_not_above_pending_def)
     show "roots_are_written_data local' shared'"
       using written shared' local' by (simp add: roots_are_written_data_def)
-    show "safe_generation_intact shared'" by fact
+    show "root_safe_generation_intact shared'" by fact
     show "\<not> root_index_blob_written_twice local'" using twice local' by simp
     fix operation'
     assume "root_operation local' = Some operation'"

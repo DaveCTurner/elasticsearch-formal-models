@@ -115,7 +115,7 @@ proof -
   have stays: "\<forall>blob_name \<in> record_relied_blobs (shared_store shared) operation.
       shared_store shared blob_name \<noteq> None \<longrightarrow> shared_store shared' blob_name \<noteq> None"
     using assms(2,5) unfolding rely_history_stays_def by blast
-  have assigned: "\<And>snapshot index shard. shard_snapshot_target operation = (snapshot, index, shard)
+  have assigned: "\<And>snapshot index shard. shard_position_target operation = (snapshot, index, shard)
       \<Longrightarrow> shard_assigned shared snapshot index shard \<Longrightarrow> shard_assigned shared' snapshot index shard"
     using assms(4,5) unfolding rely_markers_def shard_assigned_def by blast
   show ?thesis
@@ -264,12 +264,12 @@ proof -
   proof -
     fix key operation
     assume key: "records key = Some operation"
-    from sound[OF key] have own: "shard_record_own_shard key operation"
+    from sound[OF key] have own: "shard_record_matches_key key operation"
       and position: "shard_position_ok shared operation"
       and entries: "record_entries_agree (shared_store shared) operation"
-      and chosen: "shard_chosen_uuids operation \<subseteq> shared_used_uuids shared"
+      and chosen: "shard_position_uuids operation \<subseteq> shared_used_uuids shared"
       by (simp_all add: shard_record_sound_def)
-    from fresh chosen have "shard_chosen_uuids operation \<subseteq> shared_used_uuids shared'"
+    from fresh chosen have "shard_position_uuids operation \<subseteq> shared_used_uuids shared'"
       by (auto simp: rely_fresh_def)
     with own position_after_rely[OF position history confined markers key]
       entries_agree_after_rely[OF entries history confined key]
@@ -282,8 +282,8 @@ proof -
     assume marker': "Init_marker snapshot index shard previous \<in> shared_markers shared'"
       and present': "shared_store shared' (Shard_snapshot_blob index shard snapshot) \<noteq> None"
     show "\<exists>operation. records (index, shard) = Some operation
-                      \<and> shard_snapshot_target operation = (snapshot, index, shard)
-                      \<and> shard_snapshot_written operation"
+                      \<and> shard_position_target operation = (snapshot, index, shard)
+                      \<and> shard_position_written operation"
     proof (cases "Init_marker snapshot index shard previous \<in> shared_markers shared")
       case True
       moreover from rely_kept[OF confined _ present'] present'

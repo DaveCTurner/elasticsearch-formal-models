@@ -25,14 +25,14 @@ text \<open>
 lemma position_ok_extends:
   assumes "shard_position_ok shared operation"
     and "store_extends (shared_store shared) (shared_store shared')"
-    and "\<And>snapshot index shard. shard_snapshot_target operation = (snapshot, index, shard)
+    and "\<And>snapshot index shard. shard_position_target operation = (snapshot, index, shard)
            \<Longrightarrow> shard_assigned shared snapshot index shard \<Longrightarrow> shard_assigned
                                                               shared'
                                                               snapshot
                                                               index
                                                               shard"
     and "\<And>blob_name. shared_store shared blob_name = None \<Longrightarrow> shared_store shared' blob_name \<noteq> None
-           \<Longrightarrow> blob_name \<notin> shard_record_blobs operation"
+           \<Longrightarrow> blob_name \<notin> shard_position_blobs operation"
   shows "shard_position_ok shared' operation"
 proof (cases operation)
   case (Read_history snapshot index shard previous)
@@ -60,7 +60,7 @@ next
     fix uuid
     assume member: "uuid \<in> outstanding"
     with absent have none: "shared_store shared (Data_blob index shard uuid) = None" by blast
-    from member Upload_data have "Data_blob index shard uuid \<in> shard_record_blobs operation" by simp
+    from member Upload_data have "Data_blob index shard uuid \<in> shard_position_blobs operation" by simp
     with assms(4)[of "Data_blob index shard uuid"] none
     show "shared_store shared' (Data_blob index shard uuid) = None"
       by (cases "shared_store shared' (Data_blob index shard uuid)") auto
@@ -84,20 +84,20 @@ lemma record_sound_extends:
   assumes "shard_record_sound key operation shared"
     and "store_extends (shared_store shared) (shared_store shared')"
     and "shared_used_uuids shared \<subseteq> shared_used_uuids shared'"
-    and "\<And>snapshot index shard. shard_snapshot_target operation = (snapshot, index, shard)
+    and "\<And>snapshot index shard. shard_position_target operation = (snapshot, index, shard)
            \<Longrightarrow> shard_assigned shared snapshot index shard \<Longrightarrow> shard_assigned
                                                               shared'
                                                               snapshot
                                                               index
                                                               shard"
     and "\<And>blob_name. shared_store shared blob_name = None \<Longrightarrow> shared_store shared' blob_name \<noteq> None
-           \<Longrightarrow> blob_name \<notin> shard_record_blobs operation"
+           \<Longrightarrow> blob_name \<notin> shard_position_blobs operation"
   shows "shard_record_sound key operation shared'"
 proof -
-  from assms(1) have own: "shard_record_own_shard key operation"
+  from assms(1) have own: "shard_record_matches_key key operation"
     and position: "shard_position_ok shared operation"
     and entries: "record_entries_agree (shared_store shared) operation"
-    and chosen: "shard_chosen_uuids operation \<subseteq> shared_used_uuids shared"
+    and chosen: "shard_position_uuids operation \<subseteq> shared_used_uuids shared"
     by (simp_all add: shard_record_sound_def)
   have "shard_position_ok shared' operation"
     by (rule position_ok_extends[OF position assms(2,4,5)])
@@ -123,13 +123,13 @@ lemma guarantee_after_record_step:
     and "\<And>blob_name uuid. shared_store shared blob_name = None \<Longrightarrow> shared_store shared' blob_name \<noteq> None
            \<Longrightarrow> blob_uuid blob_name = Some uuid \<Longrightarrow> uuid \<in> shared_used_uuids shared'"
     and "shard_record_sound key new shared'"
-    and "\<And>old. records key = Some old \<Longrightarrow> shard_snapshot_target new = shard_snapshot_target old
-                                        \<and> (shard_snapshot_written old \<longrightarrow> shard_snapshot_written new)"
+    and "\<And>old. records key = Some old \<Longrightarrow> shard_position_target new = shard_position_target old
+                                        \<and> (shard_position_written old \<longrightarrow> shard_position_written new)"
     and "\<And>snapshot index shard.
            shared_store shared (Shard_snapshot_blob index shard snapshot) = None
            \<Longrightarrow> shared_store shared' (Shard_snapshot_blob index shard snapshot) \<noteq> None
-           \<Longrightarrow> shard_snapshot_target new = (snapshot, index, shard)
-             \<and> shard_snapshot_written new
+           \<Longrightarrow> shard_position_target new = (snapshot, index, shard)
+             \<and> shard_position_written new
              \<and> key = (index, shard)"
   shows "shard_guarantee records' shared'"
 proof -
@@ -157,7 +157,7 @@ proof -
                                                                    other
                                                                    operation
                                                                    shared" .
-      then have own: "shard_record_own_shard other operation" by (simp add: shard_record_sound_def)
+      then have own: "shard_record_matches_key other operation" by (simp add: shard_record_sound_def)
       show ?thesis
       proof (rule record_sound_extends[OF sound assms(3,4)])
         fix snapshot index shard
@@ -166,8 +166,8 @@ proof -
       next
         fix blob_name
         assume "shared_store shared blob_name = None" "shared_store shared' blob_name \<noteq> None"
-        from assms(7)[OF this] False own show "blob_name \<notin> shard_record_blobs operation"
-          by (auto simp: shard_record_own_shard_def)
+        from assms(7)[OF this] False own show "blob_name \<notin> shard_position_blobs operation"
+          by (auto simp: shard_record_matches_key_def)
       qed
     qed
   qed
@@ -180,8 +180,8 @@ proof -
     from marker assms(5) have marker0: "Init_marker snapshot index shard previous \<in> shared_markers shared"
       by simp
     show "\<exists>operation. records' (index, shard) = Some operation
-                      \<and> shard_snapshot_target operation = (snapshot, index, shard)
-                      \<and> shard_snapshot_written operation"
+                      \<and> shard_position_target operation = (snapshot, index, shard)
+                      \<and> shard_position_written operation"
     proof (cases "shared_store shared (Shard_snapshot_blob index shard snapshot) = None")
       case True
       from assms(11)[OF True present'] show ?thesis using assms(2) by auto
@@ -189,14 +189,14 @@ proof -
       case False
       from owned marker0 False obtain old where
         old: "records (index, shard) = Some old"
-        and target: "shard_snapshot_target old = (snapshot, index, shard)"
-        and written: "shard_snapshot_written old"
+        and target: "shard_position_target old = (snapshot, index, shard)"
+        and written: "shard_position_written old"
         unfolding pending_snapshot_blobs_owned_def by blast
       show ?thesis
       proof (cases "(index, shard) = key")
         case True
-        with old assms(10) target written have "shard_snapshot_target new = (snapshot, index, shard)
-                                                \<and> shard_snapshot_written new" by auto
+        with old assms(10) target written have "shard_position_target new = (snapshot, index, shard)
+                                                \<and> shard_position_written new" by auto
         with True assms(2) show ?thesis by auto
       next
         case False
@@ -232,8 +232,8 @@ text \<open>A step that only replaces one record, with the shared state unchange
 
 lemma guarantee_after_record_only:
   assumes "shard_guarantee records shared" and "shard_record_sound key new shared"
-    and "\<And>old. records key = Some old \<Longrightarrow> shard_snapshot_target new = shard_snapshot_target old
-                                        \<and> (shard_snapshot_written old \<longrightarrow> shard_snapshot_written new)"
+    and "\<And>old. records key = Some old \<Longrightarrow> shard_position_target new = shard_position_target old
+                                        \<and> (shard_position_written old \<longrightarrow> shard_position_written new)"
   shows "shard_guarantee (records(key \<mapsto> new)) shared"
 proof -
   from assms(1) have "\<not> shared_overwritten shared" by (simp add: shard_guarantee_def)
@@ -256,12 +256,12 @@ proof -
     no_shard: "records (index, shard) = None"
     and marker: "Init_marker snapshot index shard previous \<in> shared_markers shared"
     and records': "records' = records
-        ((index, shard) \<mapsto> initial_shard_position snapshot index shard previous)"
+        ((index, shard) \<mapsto> shard_start_position snapshot index shard previous)"
     and shared': "shared' = shared"
     unfolding start_shard_snapshot_def by blast
   have assigned: "shard_assigned shared snapshot index shard"
     using marker by (auto simp: shard_assigned_def)
-  have position: "shard_position_ok shared (initial_shard_position snapshot index shard previous)"
+  have position: "shard_position_ok shared (shard_start_position snapshot index shard previous)"
   proof (cases previous)
     case New_shard_generation
     with assigned show ?thesis by (simp add: stored_data_blobs_def)
@@ -270,15 +270,15 @@ proof -
     from assms(1) have "pending_generations_ok shared" by (simp add: shard_guarantee_def)
     with marker Shard_generation assigned show ?thesis by (auto simp: pending_generations_ok_def)
   qed
-  have own: "shard_record_own_shard (index, shard) (initial_shard_position
-                                                        snapshot
-                                                        index
-                                                        shard
-                                                        previous)"
-    by (rule shard_record_own_shard_target[OF initial_shard_position_target])
+  have own: "shard_record_matches_key (index, shard) (shard_start_position
+                                                          snapshot
+                                                          index
+                                                          shard
+                                                          previous)"
+    by (rule shard_record_matches_key_target[OF shard_start_position_target])
   have sound: "shard_record_sound
                    (index, shard)
-                   (initial_shard_position snapshot index shard previous)
+                   (shard_start_position snapshot index shard previous)
                    shared"
     unfolding shard_record_sound_def using own position by (cases previous) simp_all
   show ?thesis
@@ -320,7 +320,11 @@ proof -
                                                                       shard
                                                                       previous)
                                                                  shared" .
-  then have own: "shard_record_own_shard (index, shard) (Read_history snapshot index shard previous)"
+  then have own: "shard_record_matches_key (index, shard) (Read_history
+                                                               snapshot
+                                                               index
+                                                               shard
+                                                               previous)"
     and assigned: "shard_assigned shared snapshot index shard"
     and ok: "shard_generation_blob_ok (shared_store shared) index shard previous"
     by (simp_all add: shard_record_sound_def)
@@ -332,7 +336,7 @@ proof -
                    (Write_generation snapshot index shard history)
                    shared"
     using own assigned present
-    by (auto simp: shard_record_sound_def shard_record_own_shard_def)
+    by (auto simp: shard_record_sound_def shard_record_matches_key_def)
   show ?thesis
     using guarantee_after_record_only[OF assms(1) sound] current records' shared'_eq by simp
 qed
@@ -464,11 +468,11 @@ proof -
                        \<subseteq> present_blobs (shared_store shared') \<union> Data_blob index shard ` outstanding"using store_state' files_listed covered by (intro exI[of _ entries]) simp
     show "\<forall>uuid \<in> outstanding. shared_store shared' (Data_blob index shard uuid) = None"by (rule absent_outstanding)
   qed
-  have chosen: "shard_chosen_uuids moved \<subseteq> shared_used_uuids shared'"proof -
+  have chosen: "shard_position_uuids moved \<subseteq> shared_used_uuids shared'"proof -
     have "outstanding \<subseteq> data_file_uuid ` new_files"unfolding outstanding_def by (auto intro: image_eqI[of _ data_file_uuid "Stored_file _"])
     then show ?thesis unfolding moved_def using shared'_eq by auto
   qed
-  have own: "shard_record_own_shard (index, shard) moved"by (rule shard_record_own_shard_target) (simp add: moved_def)
+  have own: "shard_record_matches_key (index, shard) moved"by (rule shard_record_matches_key_target) (simp add: moved_def)
   have entries_agree: "record_entries_agree (shared_store shared') moved"unfolding moved_def using store_state' entries_name by auto
   have sound: "shard_record_sound (index, shard) moved shared'"using own
                                                                          position
@@ -490,14 +494,14 @@ proof -
             \<Longrightarrow> uuid \<in> shared_used_uuids shared'"using store_state' shared'_eq by (auto split: if_splits)
     show "shard_record_sound (index, shard) moved shared'"by (rule sound)
     show "\<And>old. records (index, shard) = Some old
-            \<Longrightarrow> shard_snapshot_target moved = shard_snapshot_target old
-              \<and> (shard_snapshot_written old \<longrightarrow> shard_snapshot_written moved)"using current by (simp add: moved_def)
+            \<Longrightarrow> shard_position_target moved = shard_position_target old
+              \<and> (shard_position_written old \<longrightarrow> shard_position_written moved)"using current by (simp add: moved_def)
     show "\<And>other_snapshot other_index other_shard.
             shared_store shared (Shard_snapshot_blob other_index other_shard other_snapshot) = None
             \<Longrightarrow> shared_store shared'
                   (Shard_snapshot_blob other_index other_shard other_snapshot) \<noteq> None
-            \<Longrightarrow> shard_snapshot_target moved = (other_snapshot, other_index, other_shard)
-              \<and> shard_snapshot_written moved
+            \<Longrightarrow> shard_position_target moved = (other_snapshot, other_index, other_shard)
+              \<and> shard_position_written moved
               \<and> (index, shard) = (other_index, other_shard)"
       using store_state' by (auto split: if_splits)
   qed

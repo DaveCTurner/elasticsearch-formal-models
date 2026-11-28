@@ -26,7 +26,7 @@ lemma shard_step_guarantee:
   using assms unfolding shard_snapshotter_step_def
   by (auto intro: start_shard_snapshot_guarantee read_shard_generation_blob_guarantee
       write_generation_blob_guarantee upload_data_blob_guarantee
-      write_shard_snapshot_blob_guarantee report_shard_result_guarantee)
+      write_shard_level_snapshot_blob_guarantee report_shard_result_guarantee)
 
 lemma shard_guarantee_local_step: "shard_snapshotter.guarantee_local_step shard_guarantee"
   unfolding shard_snapshotter.guarantee_local_step_def shard_snapshotter.local_step_def
@@ -227,7 +227,7 @@ next
   show ?thesis
     by (intro exI[of _ "(index, shard)"]) auto
 next
-  assume "write_shard_snapshot_blob records shared records' shared'"
+  assume "write_shard_level_snapshot_blob records shared records' shared'"
   then obtain snapshot index shard new_generation files response repository_store' where
     written: "(response, repository_store') \<in>
         write_blob
@@ -242,7 +242,7 @@ next
       shared_overwritten := (shared_overwritten shared
                              \<or> shared_store shared (Shard_snapshot_blob index shard snapshot) \<noteq> None)
     \<rparr>"
-    unfolding write_shard_snapshot_blob_def by blast
+    unfolding write_shard_level_snapshot_blob_def by blast
   from write_blob_overwrite[OF written] shared' records'
   show ?thesis
     by (intro exI[of _ "(index, shard)"]) auto

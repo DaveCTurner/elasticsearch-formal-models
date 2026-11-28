@@ -231,8 +231,8 @@ text \<open>
   relation between the shared state and the data returned, not a step.
 \<close>
 
-definition get_repository_data :: "root_shared \<Rightarrow> repository_data \<Rightarrow> bool"
-  where "get_repository_data shared repository_data =
+definition root_get_repository_data :: "root_shared \<Rightarrow> repository_data \<Rightarrow> bool"
+  where "root_get_repository_data shared repository_data =
     (if generation (root_metadata shared) = empty_repo_gen
      then repository_data = empty_repository_data
      else \<exists>repository_store'.
@@ -431,8 +431,8 @@ definition roots_are_written_data :: "root_local \<Rightarrow> root_shared \<Rig
 
 text \<open>The safe generation is intact: its root blob is present and everything it references is (RP-G5).\<close>
 
-definition safe_generation_intact :: "root_shared \<Rightarrow> bool"
-  where "safe_generation_intact shared =
+definition root_safe_generation_intact :: "root_shared \<Rightarrow> bool"
+  where "root_safe_generation_intact shared =
     intact (root_store shared) (generation (root_metadata shared))"
 
 definition root_guarantee :: "root_local \<Rightarrow> root_shared \<Rightarrow> bool"
@@ -440,7 +440,7 @@ definition root_guarantee :: "root_local \<Rightarrow> root_shared \<Rightarrow>
     (generations_ordered (root_metadata shared)
      \<and> roots_not_above_pending local shared
      \<and> roots_are_written_data local shared
-     \<and> safe_generation_intact shared
+     \<and> root_safe_generation_intact shared
      \<and> \<not> root_index_blob_written_twice local
      \<and> (\<forall>operation. root_operation local = Some operation
           \<longrightarrow> root_write_ok (root_store shared) (root_metadata shared) operation))"

@@ -50,13 +50,13 @@ qed
 
 subsection \<open>The safe generation stays intact\<close>
 
-lemma safe_generation_intact_after_rely:
-  assumes "safe_generation_intact shared" and "root_rely local shared shared'"
-  shows "safe_generation_intact shared'"
+lemma root_safe_generation_intact_after_rely:
+  assumes "root_safe_generation_intact shared" and "root_rely local shared shared'"
+  shows "root_safe_generation_intact shared'"
 proof (cases "generation (root_metadata shared) = empty_repo_gen")
   case True
   with assms(2) show ?thesis
-    by (simp add: safe_generation_intact_def root_rely_def rely_register_unchanged_def
+    by (simp add: root_safe_generation_intact_def root_rely_def rely_register_unchanged_def
         intact_empty_repo_gen)
 next
   case False
@@ -69,7 +69,7 @@ next
   from assms(1) obtain repository_data where
     data: "repository_data_at (root_store shared) ?root_generation = Some repository_data"
     and refs: "references_present (root_store shared) repository_data"
-    by (auto simp: safe_generation_intact_def intact_def references_present_def)
+    by (auto simp: root_safe_generation_intact_def intact_def references_present_def)
   from root_blob_data[OF data False] have blob:
     "root_store shared (Index_generation_blob ?root_generation) = Some (Repository_data_blob repository_data)" .
   from roots blob have "root_store shared' (Index_generation_blob ?root_generation) \<noteq> None"
@@ -83,7 +83,7 @@ next
   from reachable_stays[OF refs once this] have
     "references_present (root_store shared') repository_data" by simp
   with blob' False register show ?thesis
-    by (simp add: safe_generation_intact_def intact_def repository_data_at_def references_present_def)
+    by (simp add: root_safe_generation_intact_def intact_def repository_data_at_def references_present_def)
 qed
 
 subsection \<open>The write in flight\<close>
@@ -158,7 +158,7 @@ proof -
   from assms(1) have ordered: "generations_ordered (root_metadata shared)"
     and above: "roots_not_above_pending local shared"
     and written: "roots_are_written_data local shared"
-    and intact: "safe_generation_intact shared"
+    and intact: "root_safe_generation_intact shared"
     and twice: "\<not> root_index_blob_written_twice local"
     by (simp_all add: root_guarantee_def)
   have "roots_not_above_pending local shared'"
@@ -180,8 +180,8 @@ proof -
   moreover have "\<forall>operation. root_operation local = Some operation
       \<longrightarrow> root_write_ok (root_store shared') (root_metadata shared') operation"
     using assms root_write_ok_after_rely root_guarantee_operation by blast
-  moreover have "safe_generation_intact shared'"
-    using safe_generation_intact_after_rely[OF intact assms(2)] .
+  moreover have "root_safe_generation_intact shared'"
+    using root_safe_generation_intact_after_rely[OF intact assms(2)] .
   ultimately show ?thesis
     using ordered twice register by (simp add: root_guarantee_def)
 qed

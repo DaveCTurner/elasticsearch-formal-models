@@ -63,7 +63,7 @@ proof -
        = Some (Shard_generation_content entries')
      \<and> entries' (snapshot_name_of snapshot) = Some files"
     unfolding shard_record_sound_def by auto
-  from old have own: "shard_record_own_shard (index, shard)
+  from old have own: "shard_record_matches_key (index, shard)
                        (Upload_data snapshot index shard new_generation files outstanding)"
     by (simp add: shard_record_sound_def)
   from assms(1) have no_overwrite: "\<not> shared_overwritten shared" by (simp add: shard_guarantee_def)
@@ -97,7 +97,7 @@ proof -
     unfolding moved_def using store_state' entries_agree by auto
   have sound: "shard_record_sound (index, shard) moved shared'"
     using own position entries_agree' chosen shared'_eq
-    by (auto simp: shard_record_sound_def moved_def shard_record_own_shard_def)
+    by (auto simp: shard_record_sound_def moved_def shard_record_matches_key_def)
   have records'_eq: "records' = records((index, shard) \<mapsto> moved)"
     using records' by (simp add: moved_def)
   show ?thesis
@@ -118,15 +118,15 @@ proof -
       using store_state' shared'_eq chosen member by (auto split: if_splits)
     show "shard_record_sound (index, shard) moved shared'" by (rule sound)
     show "\<And>old. records (index, shard) = Some old
-            \<Longrightarrow> shard_snapshot_target moved = shard_snapshot_target old
-              \<and> (shard_snapshot_written old \<longrightarrow> shard_snapshot_written moved)"
+            \<Longrightarrow> shard_position_target moved = shard_position_target old
+              \<and> (shard_position_written old \<longrightarrow> shard_position_written moved)"
       using current by (simp add: moved_def)
     show "\<And>other_snapshot other_index other_shard.
             shared_store shared (Shard_snapshot_blob other_index other_shard other_snapshot) = None
             \<Longrightarrow> shared_store shared'
                   (Shard_snapshot_blob other_index other_shard other_snapshot) \<noteq> None
-            \<Longrightarrow> shard_snapshot_target moved = (other_snapshot, other_index, other_shard)
-              \<and> shard_snapshot_written moved
+            \<Longrightarrow> shard_position_target moved = (other_snapshot, other_index, other_shard)
+              \<and> shard_position_written moved
               \<and> (index, shard) = (other_index, other_shard)"
       using store_state' by (auto split: if_splits)
   qed
@@ -138,8 +138,8 @@ text \<open>
   all present.
 \<close>
 
-lemma write_shard_snapshot_blob_guarantee:
-  assumes "shard_guarantee records shared" and "write_shard_snapshot_blob
+lemma write_shard_level_snapshot_blob_guarantee:
+  assumes "shard_guarantee records shared" and "write_shard_level_snapshot_blob
                                                     records
                                                     shared
                                                     records'
@@ -167,7 +167,7 @@ proof -
       shared_overwritten := (shared_overwritten shared
                              \<or> shared_store shared (Shard_snapshot_blob index shard snapshot) \<noteq> None)
     \<rparr>"
-    unfolding write_shard_snapshot_blob_def by blast
+    unfolding write_shard_level_snapshot_blob_def by blast
   from write_blob_overwrite[OF written] have store':
     "repository_store' = (shared_store shared)
         (Shard_snapshot_blob index shard snapshot \<mapsto> Shard_snapshot_content files)" by simp
@@ -190,7 +190,7 @@ proof -
        = Some (Shard_generation_content entries')
      \<and> entries' (snapshot_name_of snapshot) = Some files"
     unfolding shard_record_sound_def by auto
-  from old have own: "shard_record_own_shard (index, shard)
+  from old have own: "shard_record_matches_key (index, shard)
                        (Upload_data snapshot index shard new_generation files {})"
     by (simp add: shard_record_sound_def)
   from assms(1) have owned: "pending_snapshot_blobs_owned records shared"
@@ -235,7 +235,7 @@ proof -
                                                                          entries_agree'
                                                                          chosen
                                                                          shared'_eq
-    by (auto simp: shard_record_sound_def moved_def shard_record_own_shard_def)
+    by (auto simp: shard_record_sound_def moved_def shard_record_matches_key_def)
   have records'_eq: "records' = records((index, shard) \<mapsto> moved)"using records' by (simp add: moved_def)
   show ?thesis
   proof (rule guarantee_after_record_step[OF assms(1) records'_eq])
@@ -252,14 +252,14 @@ proof -
             \<Longrightarrow> uuid \<in> shared_used_uuids shared'"using store_state' by (auto split: if_splits)
     show "shard_record_sound (index, shard) moved shared'"by (rule sound)
     show "\<And>old. records (index, shard) = Some old
-            \<Longrightarrow> shard_snapshot_target moved = shard_snapshot_target old
-              \<and> (shard_snapshot_written old \<longrightarrow> shard_snapshot_written moved)"using current by (simp add: moved_def)
+            \<Longrightarrow> shard_position_target moved = shard_position_target old
+              \<and> (shard_position_written old \<longrightarrow> shard_position_written moved)"using current by (simp add: moved_def)
     show "\<And>other_snapshot other_index other_shard.
             shared_store shared (Shard_snapshot_blob other_index other_shard other_snapshot) = None
             \<Longrightarrow> shared_store shared'
                   (Shard_snapshot_blob other_index other_shard other_snapshot) \<noteq> None
-            \<Longrightarrow> shard_snapshot_target moved = (other_snapshot, other_index, other_shard)
-              \<and> shard_snapshot_written moved
+            \<Longrightarrow> shard_position_target moved = (other_snapshot, other_index, other_shard)
+              \<and> shard_position_written moved
               \<and> (index, shard) = (other_index, other_shard)"
       using store_state' by (auto simp: moved_def split: if_splits)
   qed
@@ -306,7 +306,7 @@ proof -
       and different: "other \<noteq> (index, shard)" by (auto split: if_splits)
     from shard_guarantee_sound[OF assms(1) old_other]
     have sound: "shard_record_sound other operation shared" .
-    then have own: "shard_record_own_shard other operation" by (simp add: shard_record_sound_def)
+    then have own: "shard_record_matches_key other operation" by (simp add: shard_record_sound_def)
     show "shard_record_sound other operation shared'"
     proof (rule record_sound_extends[OF sound])
       show "store_extends (shared_store shared) (shared_store shared')"
@@ -314,10 +314,10 @@ proof -
       show "shared_used_uuids shared \<subseteq> shared_used_uuids shared'" using used by simp
       show "\<And>blob_name. shared_store shared blob_name = None
               \<Longrightarrow> shared_store shared' blob_name \<noteq> None
-              \<Longrightarrow> blob_name \<notin> shard_record_blobs operation"
+              \<Longrightarrow> blob_name \<notin> shard_position_blobs operation"
         using store by simp
       fix other_snapshot other_index other_shard
-      assume target: "shard_snapshot_target operation = (other_snapshot, other_index, other_shard)"
+      assume target: "shard_position_target operation = (other_snapshot, other_index, other_shard)"
         and "shard_assigned shared other_snapshot other_index other_shard"
       then obtain previous where marker: "Init_marker
                                               other_snapshot
@@ -326,7 +326,7 @@ proof -
                                               previous
                                            \<in> shared_markers shared"
         by (auto simp: shard_assigned_def)
-      from shard_record_own_shard_key[OF own target] different
+      from shard_record_matches_key_key[OF own target] different
       have "(other_index, other_shard) \<noteq> (index, shard)" by simp
       with marker shared' show "shard_assigned shared' other_snapshot other_index other_shard"
         by (auto simp: shard_assigned_def)
@@ -346,8 +346,8 @@ proof -
         (Shard_snapshot_blob other_index other_shard other_snapshot) \<noteq> None" by simp
     from owned[unfolded pending_snapshot_blobs_owned_def, rule_format, OF marker present0]
     obtain operation where operation: "records (other_index, other_shard) = Some operation"
-      and target: "shard_snapshot_target operation = (other_snapshot, other_index, other_shard)"
-      and written: "shard_snapshot_written operation" by blast
+      and target: "shard_position_target operation = (other_snapshot, other_index, other_shard)"
+      and written: "shard_position_written operation" by blast
     have different: "(other_index, other_shard) \<noteq> (index, shard)"
     proof
       assume same: "(other_index, other_shard) = (index, shard)"
@@ -356,8 +356,8 @@ proof -
       with not_reported same show False by simp
     qed
     with operation target written records' show "\<exists>operation. records' (other_index, other_shard) = Some operation
-                                                             \<and> shard_snapshot_target operation = (other_snapshot, other_index, other_shard)
-                                                             \<and> shard_snapshot_written operation" by auto
+                                                             \<and> shard_position_target operation = (other_snapshot, other_index, other_shard)
+                                                             \<and> shard_position_written operation" by auto
   qed
   have generations': "pending_generations_ok shared'"
     unfolding pending_generations_ok_def

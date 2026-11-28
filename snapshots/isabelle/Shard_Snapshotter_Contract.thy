@@ -41,20 +41,20 @@ datatype shard_snapshot =
 
 type_synonym shard_records = "index_id \<times> shard_id \<Rightarrow> shard_snapshot option"
 
-primrec shard_snapshot_target :: "shard_snapshot \<Rightarrow> snapshot_id \<times> index_id \<times> shard_id"
-  where "shard_snapshot_target (Read_history snapshot index shard previous) = (snapshot, index, shard)"
-  | "shard_snapshot_target (Write_generation snapshot index shard history) = (snapshot, index, shard)"
-  | "shard_snapshot_target (Upload_data snapshot index shard new files outstanding) =
+primrec shard_position_target :: "shard_snapshot \<Rightarrow> snapshot_id \<times> index_id \<times> shard_id"
+  where "shard_position_target (Read_history snapshot index shard previous) = (snapshot, index, shard)"
+  | "shard_position_target (Write_generation snapshot index shard history) = (snapshot, index, shard)"
+  | "shard_position_target (Upload_data snapshot index shard new files outstanding) =
     (snapshot, index, shard)"
-  | "shard_snapshot_target (Report_result snapshot index shard new) = (snapshot, index, shard)"
+  | "shard_position_target (Report_result snapshot index shard new) = (snapshot, index, shard)"
 
 text \<open>Positions after the shard-level @{text "snap-"} blob has been written.\<close>
 
-primrec shard_snapshot_written :: "shard_snapshot \<Rightarrow> bool"
-  where "shard_snapshot_written (Read_history snapshot index shard previous) = False"
-  | "shard_snapshot_written (Write_generation snapshot index shard history) = False"
-  | "shard_snapshot_written (Upload_data snapshot index shard new files outstanding) = False"
-  | "shard_snapshot_written (Report_result snapshot index shard new) = True"
+primrec shard_position_written :: "shard_snapshot \<Rightarrow> bool"
+  where "shard_position_written (Read_history snapshot index shard previous) = False"
+  | "shard_position_written (Write_generation snapshot index shard history) = False"
+  | "shard_position_written (Upload_data snapshot index shard new files outstanding) = False"
+  | "shard_position_written (Report_result snapshot index shard new) = True"
 
 text \<open>
   The position at which @{text snapshotShard} begins, given the generation the marker supplied. A
@@ -62,26 +62,26 @@ text \<open>
   blob with an empty history.
 \<close>
 
-primrec initial_shard_position ::
+primrec shard_start_position ::
   "snapshot_id \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow> shard_generation \<Rightarrow> shard_snapshot"
-  where "initial_shard_position snapshot index shard New_shard_generation
+  where "shard_start_position snapshot index shard New_shard_generation
          = Write_generation snapshot index shard Map.empty"
-  | "initial_shard_position snapshot index shard (Shard_generation uuid)
+  | "shard_start_position snapshot index shard (Shard_generation uuid)
      = Read_history snapshot index shard uuid"
 
-lemma initial_shard_position_target:
-  "shard_snapshot_target (initial_shard_position snapshot index shard previous)
+lemma shard_start_position_target:
+  "shard_position_target (shard_start_position snapshot index shard previous)
     = (snapshot, index, shard)"
   by (cases previous) simp_all
 
 text \<open>The UUIDs the data node has chosen and not yet written a blob for, or still names.\<close>
 
-primrec shard_chosen_uuids :: "shard_snapshot \<Rightarrow> uuid set"
-  where "shard_chosen_uuids (Read_history snapshot index shard previous) = {}"
-  | "shard_chosen_uuids (Write_generation snapshot index shard history) = {}"
-  | "shard_chosen_uuids (Upload_data snapshot index shard new files outstanding) =
+primrec shard_position_uuids :: "shard_snapshot \<Rightarrow> uuid set"
+  where "shard_position_uuids (Read_history snapshot index shard previous) = {}"
+  | "shard_position_uuids (Write_generation snapshot index shard history) = {}"
+  | "shard_position_uuids (Upload_data snapshot index shard new files outstanding) =
     insert new outstanding"
-  | "shard_chosen_uuids (Report_result snapshot index shard new) = {new}"
+  | "shard_position_uuids (Report_result snapshot index shard new) = {new}"
 
 text \<open>
   The blobs a record names directly: the shard-level @{text "snap-"} blob it will write, the new
@@ -89,30 +89,30 @@ text \<open>
   container of the record's own shard.
 \<close>
 
-primrec shard_record_blobs :: "shard_snapshot \<Rightarrow> blob_name set"
-  where "shard_record_blobs (Read_history snapshot index shard previous) =
+primrec shard_position_blobs :: "shard_snapshot \<Rightarrow> blob_name set"
+  where "shard_position_blobs (Read_history snapshot index shard previous) =
     {Shard_snapshot_blob index shard snapshot}"
-  | "shard_record_blobs (Write_generation snapshot index shard history) =
+  | "shard_position_blobs (Write_generation snapshot index shard history) =
     {Shard_snapshot_blob index shard snapshot}"
-  | "shard_record_blobs (Upload_data snapshot index shard new files outstanding) =
+  | "shard_position_blobs (Upload_data snapshot index shard new files outstanding) =
     {Shard_snapshot_blob index shard snapshot, Shard_generation_blob index shard new}
     \<union> Data_blob index shard ` outstanding"
-  | "shard_record_blobs (Report_result snapshot index shard new) =
+  | "shard_position_blobs (Report_result snapshot index shard new) =
     {Shard_snapshot_blob index shard snapshot, Shard_generation_blob index shard new}"
 
-definition shard_record_own_shard :: "index_id \<times> shard_id \<Rightarrow> shard_snapshot \<Rightarrow> bool"
-  where "shard_record_own_shard key operation =
-    (\<forall>blob_name \<in> shard_record_blobs operation. blob_shard blob_name = Some key)"
+definition shard_record_matches_key :: "index_id \<times> shard_id \<Rightarrow> shard_snapshot \<Rightarrow> bool"
+  where "shard_record_matches_key key operation =
+    (\<forall>blob_name \<in> shard_position_blobs operation. blob_shard blob_name = Some key)"
 
-lemma shard_record_own_shard_target:
-  "shard_snapshot_target operation = (snapshot, index, shard)
-    \<Longrightarrow> shard_record_own_shard (index, shard) operation"
-  by (cases operation) (auto simp: shard_record_own_shard_def)
+lemma shard_record_matches_key_target:
+  "shard_position_target operation = (snapshot, index, shard)
+    \<Longrightarrow> shard_record_matches_key (index, shard) operation"
+  by (cases operation) (auto simp: shard_record_matches_key_def)
 
-lemma shard_record_own_shard_key:
-  "shard_record_own_shard key operation \<Longrightarrow> shard_snapshot_target operation = (snapshot, index, shard)
+lemma shard_record_matches_key_key:
+  "shard_record_matches_key key operation \<Longrightarrow> shard_position_target operation = (snapshot, index, shard)
     \<Longrightarrow> key = (index, shard)"
-  by (cases operation) (auto simp: shard_record_own_shard_def)
+  by (cases operation) (auto simp: shard_record_matches_key_def)
 
 text \<open>
   The shared state of the shard snapshotter. @{text shared_markers} holds the @{const Init_marker}s
@@ -158,7 +158,7 @@ definition start_shard_snapshot ::
     (\<exists>snapshot index shard previous.
        records (index, shard) = None
        \<and> Init_marker snapshot index shard previous \<in> shared_markers shared
-       \<and> records' = records((index, shard) \<mapsto> initial_shard_position snapshot index shard previous)
+       \<and> records' = records((index, shard) \<mapsto> shard_start_position snapshot index shard previous)
        \<and> shared' = shared)"
 
 text \<open>
@@ -266,9 +266,9 @@ text \<open>
   lists all the data files of this snapshot, the reused ones and the new ones.
 \<close>
 
-definition write_shard_snapshot_blob ::
+definition write_shard_level_snapshot_blob ::
   "shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_records \<Rightarrow> shard_shared \<Rightarrow> bool"
-  where "write_shard_snapshot_blob records shared records' shared' =
+  where "write_shard_level_snapshot_blob records shared records' shared' =
     (\<exists>snapshot index shard new_generation files response repository_store'.
        records (index, shard) = Some (Upload_data snapshot index shard new_generation files {})
        \<and> (response, repository_store') \<in>
@@ -312,7 +312,7 @@ definition shard_snapshotter_step ::
          \<or> read_shard_generation_blob records shared records' shared'
          \<or> write_generation_blob records shared records' shared'
          \<or> upload_data_blob records shared records' shared'
-         \<or> write_shard_snapshot_blob records shared records' shared'))
+         \<or> write_shard_level_snapshot_blob records shared records' shared'))
      \<or> (\<exists>snapshot index shard new.
           event = Some (Shard_snapshot_result
                             snapshot
@@ -390,7 +390,7 @@ definition rely_markers :: "shard_records \<Rightarrow> shard_shared \<Rightarro
         \<longrightarrow> Init_marker snapshot index shard previous \<notin> shared_markers shared
         \<longrightarrow> shared_store shared' (Shard_snapshot_blob index shard snapshot) = None)
      \<and> (\<forall>key operation snapshot index shard previous.
-          records key = Some operation \<longrightarrow> shard_snapshot_target operation = (snapshot, index, shard)
+          records key = Some operation \<longrightarrow> shard_position_target operation = (snapshot, index, shard)
           \<longrightarrow> Init_marker snapshot index shard previous \<in> shared_markers shared
           \<longrightarrow> Init_marker snapshot index shard previous \<in> shared_markers shared')
      \<and> (\<forall>snapshot index shard uuid.
@@ -431,8 +431,8 @@ definition pending_snapshot_blobs_owned :: "shard_records \<Rightarrow> shard_sh
        Init_marker snapshot index shard previous \<in> shared_markers shared
        \<longrightarrow> shared_store shared (Shard_snapshot_blob index shard snapshot) \<noteq> None
        \<longrightarrow> (\<exists>operation. records (index, shard) = Some operation
-                      \<and> shard_snapshot_target operation = (snapshot, index, shard)
-                      \<and> shard_snapshot_written operation))"
+                      \<and> shard_position_target operation = (snapshot, index, shard)
+                      \<and> shard_position_written operation))"
 
 text \<open>A marker names a previous generation whose blob and data are present.\<close>
 
@@ -505,10 +505,10 @@ text \<open>
 
 definition shard_record_sound :: "index_id \<times> shard_id \<Rightarrow> shard_snapshot \<Rightarrow> shard_shared \<Rightarrow> bool"
   where "shard_record_sound key operation shared =
-    (shard_record_own_shard key operation
+    (shard_record_matches_key key operation
      \<and> shard_position_ok shared operation
      \<and> record_entries_agree (shared_store shared) operation
-     \<and> shard_chosen_uuids operation \<subseteq> shared_used_uuids shared)"
+     \<and> shard_position_uuids operation \<subseteq> shared_used_uuids shared)"
 
 definition shard_guarantee :: "shard_records \<Rightarrow> shard_shared \<Rightarrow> bool"
   where "shard_guarantee records shared =
