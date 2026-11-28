@@ -1,7 +1,7 @@
 # M3.4 report: the blob-free SIP machine
 
-Done. Work commits: 17f6df3 (machine), a5bc117 (queueing), 02a72ab (exclusion), d5209ea (guarantees), after ac72f6b
-(Java notes, `steps/M3-4-java-notes.md`). The report commit follows.
+Done. Commits: ac72f6b (Java notes, `steps/M3-4-java-notes.md`), 17f6df3 (machine), a5bc117 (queueing), 02a72ab
+(exclusion), d5209ea (guarantees).
 
 ## Built (no blob anywhere; imports only `Contract_Events`, `Boundary_Events`)
 
@@ -24,14 +24,14 @@ Done. Work commits: 17f6df3 (machine), a5bc117 (queueing), 02a72ab (exclusion), 
 - No shared state: the other subsystems only choose the next event, so their well-behaviour is `sip_rely_input`, a hypothesis
   of each rule that consumes an event. Every step is a local step. `rely` on `unit` is trivial. No refinement proof: the machine
   is its own contract at this layer.
-- `INIT` markers are not labelled events: one task publishes many; a shard with status `Shard_init` has its marker out.
-- Write slot (`Write_idle`, `Write_finalizing`, `Write_deleting`, `Write_choosing`) models `repositoriesRunningRepositoryDataWriteTasks`;
-  `begin_*` picks a started delete before the first completed entry, at any later time than the trigger.
+- `INIT` markers are not labelled events (one task publishes many): a shard with status `Shard_init` has its marker out.
+- The write slot models `repositoriesRunningRepositoryDataWriteTasks`; `begin_*` picks a started delete before the first
+  completed entry, at any time after the trigger.
 - Delete end merges the commit task and the removal task into one step (explained at `finish_delete_state`).
 - `Receive_delete_done` carries the new safe generation and the new shard generations: `Boundary_Events.delete_response`
   has no field for them and SIP needs them (the Java has them in the `RepositoryData` of the response).
-- Delete requests name only snapshots not in progress (abort not modelled). Node, `WAITING`, `PAUSED`, `FAILED`, `ABORTED`,
-  `MISSING`, clones, concurrency limit and name checks that need the blobs are not modelled.
+- Delete requests name only snapshots not in progress (abort not modelled). Nodes, other shard statuses, clones, the
+  concurrency limit and the checks that need blobs are not modelled.
 
 ## Rely conditions assumed (`sip_rely_input`)
 
@@ -44,21 +44,20 @@ master, atomic tasks (no condition).
 
 Proved: SIP-G1, G2, G3 (for an executing delete), G4, G5 (one write in the slot, expecting the safe generation; every entry
 re-based to it), G7, G10 (the commit removes the entry; the machine has no tail state). Not modelled: SIP-G6, SIP-G8, SIP-G9 (across
-the repository data) and abort (phase F, M6.4). Nothing suspiciously easy except G7's second half, which is the guard of `start_restore`
-(the delete half is the guard of `delete_request_allowed`); the invariant `restores_not_deleted` is what survives every rule.
+the repository data) and abort (phase F, M6.4). Nothing suspiciously easy, except that G7's refusals are the guards of `start_restore` and `delete_request_allowed`
+(the invariant `restores_not_deleted` is what survives every rule).
 
-## Differences from the contract (details in the Java notes; no `JAVA_ISSUES.md` entry)
+## Differences from the contract (Java notes; no `JAVA_ISSUES.md` entry)
 
-No `META_DATA` state. SIP-G3: only an executing delete queues new snapshots, a waiting one does not (the waiting delete then
-waits for them). Cleanup is rejected, not queued, and checks "no snapshot entry, no delete entry" not the slot. Delete and
-finalize use the repository data's generation, `repositoryStateId` is re-based by `BlobStoreRepository` in the commit task.
+No `META_DATA` state. SIP-G3: only an executing delete queues new snapshots; a waiting one does not. Cleanup is rejected, not
+queued, and checks "no snapshot entry, no delete entry", not the slot. Writes use the repository data's generation;
+`BlobStoreRepository` re-bases `repositoryStateId` in the commit task.
 
 ## For the use cases and the next steps
 
-Reuse `sip_step`, `chain`, `exclusion`, `queueing`. A delete runs only with no entry writing, so SH-R1, FN-R1 and DC-R1 reduce
-to `sip_g3` and `sip_g5`; RS-R2 and DC-R3 to `sip_g7`; SH-R2, FN-R4, RP-R5 to `sip_g1`, `sip_g2`, `sip_g5`. The abort case of a
-delete (M6.4) needs a rule that changes `Shard_init` to an abort marker and the failed-shard outcomes (phase F). Extending the
-machine means new shard statuses in `shard_status`: `chain_before` then needs the new unfinished statuses.
+Reuse `sip_step`, `chain`, `exclusion`, `queueing`. SH-R1, FN-R1, DC-R1 reduce to `sip_g3` and `sip_g5`; RS-R2, DC-R3 to
+`sip_g7`; SH-R2, FN-R4, RP-R5 to `sip_g1`, `sip_g2`, `sip_g5`. The delete-aborts-a-snapshot case (M6.4) needs abort markers and
+failed-shard outcomes (phase F); new statuses go into `shard_status` and into `chain_before` (unfinished ones).
 
 ## Build
 
