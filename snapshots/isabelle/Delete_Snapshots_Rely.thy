@@ -568,6 +568,7 @@ proof -
       and names: "inj_on snapshot_name_of (snapshots new_data)"
       and complete: "\<forall>key \<in> shards_to_rewrite (run_old run) (run_targets run). rewrite_map key \<noteq> None"
       and rewritten: "shards_rewritten rewrite_map"
+      and in_shards: "rewrite_blobs_in_shards rewrite_map"
       and new: "new_data
                 = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)"
       and refs: "references_present (delete_store shared) new_data"
@@ -595,7 +596,7 @@ proof -
                                         new_data
                                         (delete_removals run rewrite_map new_data published)"
       using removals_unreferenced_stays[OF same] by blast
-    with member names complete rewritten new refs' history'
+    with member names complete rewritten in_shards new refs' history'
     show ?thesis by (simp add: Await_publication)
   next
     case (Report_deleted run rewrite_map new_data published removals)
@@ -606,6 +607,7 @@ proof -
       and names: "inj_on snapshot_name_of (snapshots new_data)"
       and complete: "\<forall>key \<in> shards_to_rewrite (run_old run) (run_targets run). rewrite_map key \<noteq> None"
       and rewritten: "shards_rewritten rewrite_map"
+      and in_shards: "rewrite_blobs_in_shards rewrite_map"
       and new: "new_data
                 = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)"
       and refs: "references_present (delete_store shared) new_data"
@@ -633,7 +635,7 @@ proof -
     from removals_unreferenced_stays[OF same unreferenced]
     have
       "removals_unreferenced (delete_store shared') new_data removals" .
-    with positive blob' member names complete rewritten new refs' history' list
+    with positive blob' member names complete rewritten in_shards new refs' history' list
     show ?thesis
       by (simp add: Report_deleted)
   next

@@ -681,6 +681,15 @@ primrec shard_progress_ok ::
                        \<and> uuid \<in> chosen_uuids shared))"
 
 text \<open>
+  The blobs a rewrite takes for the removal list are shard-level blobs, listed in a shard container:
+  none is a root blob.
+\<close>
+
+definition rewrite_blobs_in_shards :: "shard_rewrites \<Rightarrow> bool"
+  where "rewrite_blobs_in_shards rewrite_map =
+    (\<forall>blob_name \<in> rewrite_removal_blobs rewrite_map. blob_shard blob_name \<noteq> None)"
+
+text \<open>
   The removal list names nothing the new data reaches (DC-G1, DC-G6): no stale root blob, no index
   metadata blob a snapshot that stays uses, no blob a remaining snapshot or the new shard generation
   blobs name, and nothing in a dropped container.
@@ -743,6 +752,7 @@ primrec delete_position_ok :: "delete_shared \<Rightarrow> delete_position \<Rig
      \<and> inj_on snapshot_name_of (snapshots new_data)
      \<and> (\<forall>key \<in> shards_to_rewrite (run_old run) (run_targets run). rewrite_map key \<noteq> None)
      \<and> shards_rewritten rewrite_map
+     \<and> rewrite_blobs_in_shards rewrite_map
      \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)
      \<and> references_present (delete_store shared) new_data
      \<and> history_sound (delete_store shared) new_data
@@ -758,6 +768,7 @@ primrec delete_position_ok :: "delete_shared \<Rightarrow> delete_position \<Rig
      \<and> inj_on snapshot_name_of (snapshots new_data)
      \<and> (\<forall>key \<in> shards_to_rewrite (run_old run) (run_targets run). rewrite_map key \<noteq> None)
      \<and> shards_rewritten rewrite_map
+     \<and> rewrite_blobs_in_shards rewrite_map
      \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)
      \<and> references_present (delete_store shared) new_data
      \<and> history_sound (delete_store shared) new_data
@@ -769,6 +780,7 @@ primrec delete_position_ok :: "delete_shared \<Rightarrow> delete_position \<Rig
      \<and> run_targets run \<subseteq> snapshots (run_old run)
      \<and> (\<forall>key \<in> shards_to_rewrite (run_old run) (run_targets run). rewrite_map key \<noteq> None)
      \<and> shards_rewritten rewrite_map
+     \<and> rewrite_blobs_in_shards rewrite_map
      \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)
      \<and> removals = delete_removals run rewrite_map new_data published)"
 
