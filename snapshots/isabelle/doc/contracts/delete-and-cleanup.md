@@ -1,6 +1,7 @@
 # Delete and cleanup (DC)
 
-Status: draft. Subsystem layer. The delete operation itself is not built yet (a later milestone).
+Status: partly modelled (finalize's cleanup tail only). Subsystem layer. The delete operation itself is not built yet
+(M3). Per-row status: [status.md](status.md).
 
 ## Java
 
@@ -49,6 +50,11 @@ the old data referenced and the new data does not.
   blob referenced by the safe data, every blob an in-flight finalize's data references, and the generation blobs
   and history files that in-flight shard snapshots read. The finalize cleanup removes only root blobs below the
   safe generation and obsolete shard generation blobs whose UUIDs are used and superseded.
+  The model's protected set (`protected_blobs`) covers only blobs of the kinds the finalize cleanup can remove
+  (root and shard generation blobs). It says nothing about data blobs, which several snapshots share and which a
+  later snapshot may reuse from the history it reads. A delete's removal list contains data blobs, so for it the
+  protected set must be extended with the data and `snap-` blobs of snapshots that remain and with the history files of
+  in-flight shard records. `cleanup_blobs_removable` is the pattern but does not cover this.
 - **DC-G3 (completion before removal).** The report of completion happens before the removals, and the
   removals are not undone by anything later. Later operations may start while removals are pending, and are
   safe because of DC-G2.
@@ -94,10 +100,16 @@ names, cannot become referenced (fresh UUIDs), but derived names can (DC-R4).
 
 ## Existing model
 
-The finalize cleanup is built: `Blob_Store_Repository.thy` (`cleanup_in_flight`, `delete_old_metadata_blob`,
-the list fixed at `set_safe_generation`), `Repository_Data.thy` (`cleanup_old_metadata_blobs`,
-`restore_read_blob`, `cleanup_blob`) and `Protection_Invariants.thy` (DC-G2). The snapshot delete, DC-G4 to
-DC-G6 and the repository cleanup are not built.
+The finalize cleanup is built: `Blob_Store_Repository.thy` (the record `cleanup_in_flight`),
+`Blob_Store_Repository_Finalize.thy` (`delete_old_metadata_blob`, and the list fixed at `set_safe_generation` in
+`Blob_Store_Repository_Write_Index_Gen.thy`), `Blob_Container.thy` (`delete_blobs_ignoring_if_not_exists`),
+`Repository_Data_Cleanup.thy` (`cleanup_old_metadata_blobs`, `restore_read_blob`, `cleanup_blob`,
+`restore_read_blob_not_cleanup_blob`, `store_keeps_read_blobs`) and the `Protection_*` theories (clauses
+`cleanup_blobs_removable` and `cleanup_blobs_superseded`, DC-G1, DC-G2). DC-G1 and DC-G2 are proved for it. DC-G3 is how
+the record is built: the list is fixed in the commit step and the deletes run later, one blob per step in any order.
+DC-G7 holds as written but only against the master, which reads the safe generation: it is exercised by no reader
+until the remote reader (M6). The snapshot delete, DC-G4 to DC-G6 and the repository cleanup are not built.
+The cleanup list is not a bulk call: a failed or partial bulk delete is not modelled.
 
 ## Open questions
 
@@ -113,3 +125,9 @@ DC-G6 and the repository cleanup are not built.
   re-planned delete milestone (`steps/M3-1.md`). It also makes the name-in-use check (SIP-G9) and the name conflict
   that a retried create may meet (JAVA-8) expressible.
 - DC-R4 across sessions.
+- The old finalize cleanup deletes roots from `max(expected - 1, 0, new - 1000)` to `new - 1`, which normally is just the
+  previous root. The 1000 window is the Java's, and the model keeps it. JAVA-3 (no retention window needed for safety)
+  was extended by M2.4 and needs the remote reader to be a real claim (DC-G7).
+- The overlap of two cleanup records (the next finalize's list may name blobs of the one still pending) is safe because
+  deleting an absent blob is a no-op (BC-G4). The protected set was shown to cover it only for the two kinds.
+- A finalize's cleanup tail abandoned by a master change (MT-G3) leaves obsolete blobs forever. Not a safety matter.
