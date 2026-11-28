@@ -55,7 +55,6 @@ proof -
       (case shards finished key of Some (Shard_success generation) \<Rightarrow> generation
         | _ \<Rightarrow> repository_shard_generations state key)"
     by (simp add: finalize_snapshot_state_def Let_def)
-  have executing_new: "executing_deletion (deletions ?state) \<Longrightarrow> True" by simp
   have executing_back: "\<not> executing_deletion (deletions ?state) \<Longrightarrow> \<not> executing_deletion (deletions state)"
     using executing_start_ready_deletions executing_rebase_deletions
     by (auto simp: finalize_snapshot_state_def Let_def)
@@ -167,8 +166,6 @@ proof -
         from split_at_init[OF this] obtain after_before where
           after_split: "chain key after = after_before @ Shard_init generation # after_key"
           and before_key: "before_key = ?rewritten @ after_before" by auto
-        have "\<forall>other. Shard_init other \<notin> set ?rewritten" by auto
-        with this have "True" by simp
         from old after_split have old_split:
           "chain key (entries state) = (chain key before @ Shard_success finished_generation # after_before) @ Shard_init generation # after_key"
           by simp
