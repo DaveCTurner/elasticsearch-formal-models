@@ -183,11 +183,11 @@ text \<open>
     generation the master supplied. A first snapshot of the shard has the generation
     @{const New_shard_generation} and starts at the next position, because nothing is read;
   \<^item> @{text Write_shard_generation_blob}: the data files of the previous generation are known (the
-    history). The diff against the shard's files is local. It chooses the new data files and the
-    new generation, and the position is left by writing the new shard generation blob, which the
-    Java writes before any data blob;
-  \<^item> @{text Write_data_blobs}: the new generation, the new data files, and the UUIDs of the data
-    blobs not yet written. The uploads run concurrently, and each step writes one. When none is
+    history). The diff against the shard's files is local. It chooses the files the snapshot uses,
+    reused from the history or new, and the new generation, and the position is left by writing the
+    new shard generation blob, which the Java writes before any data blob;
+  \<^item> @{text Write_data_blobs}: the new generation, the data files of the snapshot (reused and
+    new), and the UUIDs of the new data blobs not yet written. The uploads run concurrently, and each step writes one. When none is
     left the shard-level @{text "snap-"} blob is written;
   \<^item> @{text Report_shard_generation}: the new generation is known and every blob is written. The
     data node reports it to the master.
@@ -381,24 +381,30 @@ definition read_shard_generation :: "repository_state \<Rightarrow> repository_s
 
 text \<open>
   The new @{text "index-<new generation>"} blob (@{text "BlobStoreRepository.java:3687-3716"}),
-  written before any data blob. The diff of the shard's files against the history is local and
-  merges into this step: it chooses the new data files, stored or virtual, and the data node
-  chooses the new generation. Their UUIDs are fresh. The blob lists the history and the new files,
-  as the generation blob lists the files of every snapshot of the shard.
+  written before any data blob. The diff of the commit's files against the history
+  (@{text "BlobStoreRepository.java:3591-3659"}) is local and merges into this step: it chooses
+  the files the snapshot uses, and the data node chooses the new generation. Each file is either
+  @{text reused}, a file of the history whose blob already exists and is not written again, or
+  new, with a fresh UUID, stored or virtual. The model lets any file of the history be reused,
+  which includes every reuse the Java makes: whether the Java's comparison by name, size and
+  checksum is sound is not modelled. The blob lists the history and the files of the snapshot, as
+  the generation blob lists the files of every snapshot of the shard. Only the stored new files are
+  uploaded, so only they are outstanding.
 \<close>
 
 definition write_shard_generation_blob :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "write_shard_generation_blob state state' =
-    (\<exists>snapshot index shard history new_generation files response repository_store'.
+    (\<exists>snapshot index shard history new_generation reused new_files response repository_store'.
        shard_in_flight state = Some (Write_shard_generation_blob snapshot index shard history)
+       \<and> reused \<subseteq> history
        \<and> new_generation \<notin> used_uuids state
-       \<and> data_file_uuid ` files \<inter> used_uuids state = {}
-       \<and> new_generation \<notin> data_file_uuid ` files
+       \<and> data_file_uuid ` new_files \<inter> used_uuids state = {}
+       \<and> new_generation \<notin> data_file_uuid ` new_files
        \<and> (response, repository_store') \<in>
            write_blob
                False
                (Shard_generation_blob index shard new_generation)
-               (Shard_generation_content (history \<union> files))
+               (Shard_generation_content (history \<union> reused \<union> new_files))
                (blob_store state)
        \<and> state' = state\<lparr>
          blob_store       := repository_store',
@@ -407,12 +413,13 @@ definition write_shard_generation_blob :: "repository_state \<Rightarrow> reposi
                                        index
                                        shard
                                        new_generation
-                                       files
-                                       {uuid. Stored_file uuid \<in> files}),
+                                       (reused \<union> new_files)
+                                       {uuid. Stored_file uuid \<in> new_files}),
          blob_overwritten := (blob_overwritten state
                               \<or> blob_store state (Shard_generation_blob index shard new_generation)
                                 \<noteq> None),
-         used_uuids       := used_uuids state \<union> insert new_generation (data_file_uuid ` files)
+         used_uuids       := used_uuids state
+                             \<union> insert new_generation (data_file_uuid ` new_files)
        \<rparr>)"
 
 text \<open>
@@ -450,8 +457,7 @@ definition write_data_blob :: "repository_state \<Rightarrow> repository_state \
 text \<open>
   The shard-level @{text "snap-<snapshot uuid>.dat"} blob (@{text "BlobStoreRepository.java:3799"}),
   written on the thread that finished the last upload, so once every data blob is written. It
-  lists the new data files of this snapshot. The model has no deduplication, so every data file
-  of the snapshot is new.
+  lists all the data files of this snapshot, the reused ones and the new ones.
 \<close>
 
 definition write_shard_snapshot_blob :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"

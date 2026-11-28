@@ -168,7 +168,8 @@ lemma write_shard_generation_blob_preserves_generation_invariant:
     and "write_shard_generation_blob state state'"
   shows "generation_invariant state'"
 proof -
-  from assms(2) obtain snapshot index shard history new_generation files response repository_store' where
+  from assms(2) obtain snapshot index shard history new_generation reused new_files response
+      repository_store' where
     in_flight: "shard_in_flight state = Some (Write_shard_generation_blob
                                                   snapshot
                                                   index
@@ -178,7 +179,7 @@ proof -
         write_blob
             False
             (Shard_generation_blob index shard new_generation)
-            (Shard_generation_content (history \<union> files))
+            (Shard_generation_content (history \<union> reused \<union> new_files))
             (blob_store state)"
     and state': "state' = state\<lparr>
       blob_store       := repository_store',
@@ -187,23 +188,24 @@ proof -
                                     index
                                     shard
                                     new_generation
-                                    files
-                                    {uuid. Stored_file uuid \<in> files}),
+                                    (reused \<union> new_files)
+                                    {uuid. Stored_file uuid \<in> new_files}),
       blob_overwritten := (blob_overwritten state
                            \<or> blob_store state (Shard_generation_blob index shard new_generation)
                              \<noteq> None),
-      used_uuids       := used_uuids state \<union> insert new_generation (data_file_uuid ` files)
+      used_uuids       := used_uuids state
+                          \<union> insert new_generation (data_file_uuid ` new_files)
     \<rparr>"
     by (auto simp: write_shard_generation_blob_def)
   from write_blob_overwrite[OF written]
   have store: "repository_store' = (blob_store state)
                   (Shard_generation_blob index shard new_generation \<mapsto>
-                     Shard_generation_content (history \<union> files))"
+                     Shard_generation_content (history \<union> reused \<union> new_files))"
     by simp
   have "stored_uuids repository_store' \<subseteq> stored_uuids (blob_store state)
           \<union> set_option (blob_uuid (Shard_generation_blob index shard new_generation))"
     unfolding store by (rule stored_uuids_write)
-  moreover have "{uuid. Stored_file uuid \<in> files} \<subseteq> data_file_uuid ` files"
+  moreover have "{uuid. Stored_file uuid \<in> new_files} \<subseteq> data_file_uuid ` new_files"
     by (auto simp: image_iff) (metis data_file_uuid.simps(1))
   ultimately show ?thesis
     by (intro generation_invariant_data_node_step[OF assms(1)])

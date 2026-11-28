@@ -21,19 +21,20 @@ lemma write_shard_generation_blob_preserves_integrity_invariant:
     and "write_shard_generation_blob state state'"
   shows "integrity_invariant state'"
 proof -
-  from assms(3) obtain snapshot index shard history new files response repository_store' where
+  from assms(3) obtain snapshot index shard history new reused new_files response repository_store' where
     in_flight: "shard_in_flight state = Some (Write_shard_generation_blob
                                                   snapshot
                                                   index
                                                   shard
                                                   history)"
     and fresh: "new \<notin> used_uuids state"
-    and fresh_files: "data_file_uuid ` files \<inter> used_uuids state = {}"
+    and reused: "reused \<subseteq> history"
+    and fresh_files: "data_file_uuid ` new_files \<inter> used_uuids state = {}"
     and written: "(response, repository_store') \<in>
         write_blob
             False
             (Shard_generation_blob index shard new)
-            (Shard_generation_content (history \<union> files))
+            (Shard_generation_content (history \<union> reused \<union> new_files))
             (blob_store state)"
     and state': "state' = state\<lparr>
       blob_store       := repository_store',
@@ -42,16 +43,16 @@ proof -
                                     index
                                     shard
                                     new
-                                    files
-                                    {uuid. Stored_file uuid \<in> files}),
+                                    (reused \<union> new_files)
+                                    {uuid. Stored_file uuid \<in> new_files}),
       blob_overwritten := (blob_overwritten state
                            \<or> blob_store state (Shard_generation_blob index shard new) \<noteq> None),
-      used_uuids       := used_uuids state \<union> insert new (data_file_uuid ` files)
+      used_uuids       := used_uuids state \<union> insert new (data_file_uuid ` new_files)
     \<rparr>"
     by (auto simp: write_shard_generation_blob_def)
   from write_blob_overwrite[OF written]
   have store: "repository_store' = (blob_store state)
-                  (Shard_generation_blob index shard new \<mapsto> Shard_generation_content (history \<union> files))"
+                  (Shard_generation_blob index shard new \<mapsto> Shard_generation_content (history \<union> reused \<union> new_files))"
     by simp
   have absent: "blob_store state (Shard_generation_blob index shard new) = None"
     by (rule fresh_uuid_blob_absent[OF assms(1) fresh]) simp
@@ -64,7 +65,7 @@ proof -
                                    \<and> stored_data_blobs index shard history \<subseteq> present_blobs (blob_store state)"
     by (simp add: shard_snapshot_integrity_def)
   have store': "blob_store state' = (blob_store state)
-        (Shard_generation_blob index shard new \<mapsto> Shard_generation_content (history \<union> files))"
+        (Shard_generation_blob index shard new \<mapsto> Shard_generation_content (history \<union> reused \<union> new_files))"
     using state' store by simp
   have common: "safe_generation_intact state'
                 \<and> generation_not_corrupted state'
@@ -85,21 +86,21 @@ proof -
                                                  index
                                                  shard
                                                  new
-                                                 files
-                                                 {uuid. Stored_file uuid \<in> files}"
+                                                 (reused \<union> new_files)
+                                                 {uuid. Stored_file uuid \<in> new_files}"
       by simp
     have pending: "shard_pending state' snapshot index shard"
       using old state' by (simp add: shard_pending_def)
-    have listed: "stored_data_blobs index shard (history \<union> files)
+    have listed: "stored_data_blobs index shard (history \<union> reused \<union> new_files)
         \<subseteq> present_blobs (blob_store state')
-           \<union> Data_blob index shard ` {uuid. Stored_file uuid \<in> files}"
-      using old store_extends_present[OF extends]
-      by (auto simp: stored_data_blobs_def)
-    have outstanding: "\<forall>uuid \<in> {uuid. Stored_file uuid \<in> files}.
+           \<union> Data_blob index shard ` {uuid. Stored_file uuid \<in> new_files}"
+      using old reused store_extends_present[OF extends]
+      by (auto simp: stored_data_blobs_def subset_iff)
+    have outstanding: "\<forall>uuid \<in> {uuid. Stored_file uuid \<in> new_files}.
         blob_store state' (Data_blob index shard uuid) = None"
     proof
       fix uuid
-      assume "uuid \<in> {uuid. Stored_file uuid \<in> files}"
+      assume "uuid \<in> {uuid. Stored_file uuid \<in> new_files}"
       then have "uuid \<notin> used_uuids state"
         using fresh_files by (auto simp: image_iff)
       from fresh_uuid_blob_absent[OF assms(1) this, of "Data_blob index shard uuid"]
