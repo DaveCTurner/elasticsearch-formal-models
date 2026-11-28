@@ -12,6 +12,20 @@ text \<open>
 typedecl snapshot_id
 typedecl index_id
 
+text \<open>
+  The name of a snapshot, the user-chosen string of the Java's @{text "SnapshotId(name, uuid)"}.
+  The model keeps @{type snapshot_id} as the identity of a snapshot (the uuid part) and gives it
+  its name by a function, rather than turning @{type snapshot_id} into a pair, so that every
+  definition and proof about @{type snapshot_id} is unchanged. The function is a constant that the
+  model leaves unspecified: every result holds for every assignment of names to snapshots,
+  including assignments that give two snapshots one name, which the repository must then reject
+  (@{text SnapshotNameAlreadyInUseException}).
+\<close>
+
+typedecl snapshot_name
+
+consts snapshot_name_of :: "snapshot_id \<Rightarrow> snapshot_name"
+
 text \<open>A shard number within an index (the Java uses an @{text int}).\<close>
 
 type_synonym shard_id = nat
