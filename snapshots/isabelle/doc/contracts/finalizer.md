@@ -20,8 +20,9 @@ published in a committed generation. The master's scheduling layer sees `finaliz
 
 ## Events in
 
-- **`finalize_start(snapshot S, expected generation g, shard results)`**: every shard of `S` has reported
-  success with a generation (SIP).
+- **`finalize_start(snapshot S, expected generation g)`**: every shard of `S` has reported
+  success with a generation (SIP). The shard results are read from the cluster state (the SIP machine keeps them in its
+  entries), not carried by the event.
 
 ## Events out
 
