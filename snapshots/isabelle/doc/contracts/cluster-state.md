@@ -1,6 +1,6 @@
 # Cluster state (CS)
 
-Status: draft. Shared object.
+Status: partly modelled (tasks only: no sessions, no ambiguity, no views). Shared object. Per-row status: [status.md](status.md).
 
 ## Java
 
@@ -76,9 +76,11 @@ messages (see SIP) that the master may accept or reject.
 
 ## Existing model
 
-`Cluster_State.thy`: `repository_metadata`, the tasks as functions that report whether they applied.
-Master sessions and ambiguity are not modelled yet (a later milestone). Views are not modelled: the data
-node reads the state directly.
+`Cluster_State.thy`: `repository_metadata`, the tasks `set_pending_generation_task`, `set_safe_generation_task`,
+`mark_repo_corrupted_task`, `create_snapshot_task`, `report_shard_success_task`, `complete_snapshot_task` as functions that
+report whether they applied. CS-G1 is how the rules use them (one task, one step). Master sessions, ambiguity (M5) and
+views (M5, M7) are not modelled: the data node reads the state directly. The model's cluster state is a record of
+`RepositoryMetadata` and a map for `SnapshotsInProgress`; the other three collections do not exist yet.
 
 ## Open questions
 
