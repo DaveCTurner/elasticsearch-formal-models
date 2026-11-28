@@ -17,6 +17,7 @@ session Snapshots = HOL +
     "Restore_Service"
     "System"
     "Generation_Invariants"
+    "Generation_Preservation_Data_Node"
     "Generation_Preservation"
     "Integrity_Invariants"
     "Integrity_Snapshot_Shard"

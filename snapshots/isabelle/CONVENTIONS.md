@@ -57,7 +57,8 @@ snapshots/isabelle/
   Repositories_Service.thy    RepositoriesService: register, update, unregister (introduced at M11)
   System.thy              global state, actors (masters, data nodes, remote readers), environment
                           steps, the per-repository step lifted to the whole system
-  Generation_Invariants.thy (clauses and helpers), Generation_Preservation.thy (one lemma per rule),
+  Generation_Invariants.thy (clauses and helpers), Generation_Preservation_Data_Node.thy and
+  Generation_Preservation.thy (one lemma per rule: the data node's, then the master's),
   Integrity_Invariants.thy, Restore_Invariants.thy,
   Repository_Data_Consistency.thy, Shard_Generation_Invariants.thy, Snapshot_Immutability.thy,
   Scheduling_Invariants.thy, Protection_Invariants.thy
