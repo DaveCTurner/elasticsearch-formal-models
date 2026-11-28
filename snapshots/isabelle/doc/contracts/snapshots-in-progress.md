@@ -57,18 +57,30 @@ identifier yet (added when the data node is a separate actor).
 - **SIP-G2 (generation hand-over).** The generation in a shard's `INIT` marker is the generation of the
   previous completed shard snapshot of that shard (`_new` if none), handed through cluster state. The next
   snapshot of the shard starts from the predecessor's *reported* generation.
-- **SIP-G3 (delete excludes work).** A delete reaches `STARTED` only when no shard snapshot and no finalization is
-  running for the repository. A snapshot that arrives while a delete exists does no shard work until the
-  delete has run. A delete that applies to an in-progress snapshot aborts it in the same task that adds
-  the delete.
+- **SIP-G3 (delete excludes work).** A delete becomes `STARTED` only when no entry of the repository is writing to it (no
+  completed entry, which is finalizing, and no entry with an active shard) and no delete is already `STARTED`. While a delete
+  is `STARTED` (executing) no shard snapshot is active and no finalization runs, and a snapshot that arrives then has
+  every shard `QUEUED` until the delete ends. **A `WAITING` delete does not queue anything**: a snapshot that arrives
+  while a delete is only waiting starts its shards at once, and the delete keeps waiting until that snapshot is done
+  (`SSU.shards`, `readyToExecute = hasExecutingDeletion == false`). A delete request never fails because another delete
+  runs: it is merged into the `WAITING` entry, or is made `WAITING` behind a `STARTED` one, or does nothing when a `STARTED`
+  delete already covers all its targets. A delete that applies to an in-progress snapshot aborts it in the same task that
+  adds the delete (not modelled).
 - **SIP-G4 (repository cleanup excludes everything).** The **repository cleanup operation** (`cleanup`, guarded by
-  `RepositoryCleanupInProgress`) runs only when nothing else runs for the repository. This is about that
-  operation only, not about the finalize cleanup tail (SIP-G10).
+  `RepositoryCleanupInProgress`) is *rejected*, not queued, unless there is no snapshot entry at all and no delete entry at
+  all in the repository (`TransportCleanupRepositoryAction.cleanupRepo` checks `hasDeletionsInProgress` and
+  `snapshots.isEmpty()`, not the write slot). While it runs, a snapshot creation and a delete request fail
+  (`ensureNoCleanupInProgress`). This is about that operation only, not about the finalize cleanup tail (SIP-G10).
 - **SIP-G10 (no waiting for a finalize tail).** Nothing waits for a finalize cleanup tail. `finalize_done` is reported
   before the tail runs, and the tail overlaps later snapshots, deletes and restores. SIP has no state for it. The
   tail's safety is DC-G2 and DC-G3, not scheduling. (Added after the M2 contract review.)
-- **SIP-G5 (one root writer).** At most one operation writes a root generation at a time. The expected
-  generation of every queued operation is re-based when a generation is committed.
+- **SIP-G5 (one root writer).** At most one operation writes a root generation at a time (the repository-data write slot,
+  `repositoriesRunningRepositoryDataWriteTasks`: a finalization or an executing delete). The write in the slot expects the
+  safe generation, and the `repositoryStateId` of every snapshot and delete entry is re-based to the new safe generation when
+  a generation is committed. The re-basing is done by `BlobStoreRepository` (`updateRepositoryGenerationsIfNecessary`, in
+  the commit task of `writeIndexGen`) writing into SIP's entries; the model gives it to SIP's commit steps. The Java reads
+  the expected generation of a write from the repository data in hand, not from the entry's `repositoryStateId`, which only
+  an assertion reads: both are the safe generation.
 - **SIP-G6 (stale result rejected).** A `shard_snapshot_result` is accepted only for the node that holds the
   shard's current `INIT` marker and only while the shard status is not complete. A late or duplicate result
   from a failed, aborted or replaced node is ignored and does not change the recorded generation (JAVA-2).
@@ -77,7 +89,9 @@ identifier yet (added when the data node is a separate actor).
 - **SIP-G8 (terminal states).** `FAILED`, `ABORTED` and `MISSING` shard statuses are final. A node leaving
   fails its shard snapshots (`FAILED`, "node left the cluster during snapshot"). A pause for node removal
   followed by an abort resolves to `FAILED`.
-- **SIP-G9 (names unique).** A snapshot id and a snapshot name are not reused while an entry for them exists.
+- **SIP-G9 (names unique).** A snapshot id and a snapshot name are not reused while an entry for them exists. In the model
+  this does not hold in the SIP machine alone (its entries are distinct by snapshot id, `distinct_snapshots`): the
+  name checks need the repository data, so they are in the monolith (`start_snapshot`, `repository_data_consistent`).
 
 ## Rely conditions
 
