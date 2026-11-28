@@ -138,9 +138,13 @@ lemma get_repository_data_preserves_finalization_history:
   assumes "finalization_history state"
     and "get_repository_data state state'"
   shows "finalization_history state'"
-  by (rule finalization_history_frame[OF assms(1)])
-    (use assms(2) in \<open>auto simp: get_repository_data_def set_pending_generation_task_def
-       dest: read_blob_store blob_exists_store write_blob_root_blob split: if_splits\<close>)
+proof -
+  from assms(2) have store: "blob_store state' = blob_store state"
+    by (auto simp: get_repository_data_def dest: read_blob_store split: if_splits)
+  show ?thesis
+    by (rule finalization_history_frame[OF assms(1)])
+      (use assms(2) store in \<open>auto simp: get_repository_data_def\<close>)
+qed
 
 text \<open>
   The finalize's metadata blobs are never root blobs.
