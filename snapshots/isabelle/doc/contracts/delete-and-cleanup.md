@@ -1,7 +1,7 @@
 # Delete and cleanup (DC)
 
 Status: partly modelled (finalize's cleanup tail only). Subsystem layer. The delete operation itself is not built yet
-(M3). Per-row status: [status.md](status.md).
+(M5). Per-row status: [status.md](status.md).
 
 ## Java
 
@@ -111,7 +111,7 @@ The finalize cleanup is built: `Blob_Store_Repository.thy` (the record `cleanup_
 `cleanup_blobs_removable` and `cleanup_blobs_superseded`, DC-G1, DC-G2). DC-G1 and DC-G2 are proved for it. DC-G3 is how
 the record is built: the list is fixed in the commit step and the deletes run later, one blob per step in any order.
 DC-G7 holds as written but only against the master, which reads the safe generation: it is exercised by no reader
-until the remote reader (M6). The snapshot delete, DC-G4 to DC-G6 and the repository cleanup are not built.
+until the remote reader (M8). The snapshot delete, DC-G4 to DC-G6 and the repository cleanup are not built.
 The cleanup list is not a bulk call: a failed or partial bulk delete is not modelled.
 
 ## Open questions
