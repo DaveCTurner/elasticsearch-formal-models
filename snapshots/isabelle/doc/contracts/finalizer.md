@@ -72,6 +72,12 @@ does not occur, because `start_snapshot` takes a fresh id (FN-G4 is not modelled
   Discharged by: SIP-G3, SIP-G4, SIP-G5.
 - **FN-R5 (atomic overwrite).** A9, for the derived-name blobs.
 
+## Protected blobs it adds (DC-G2)
+
+The protected set is owned by DC (delete-and-cleanup.md). FN adds, while a finalize is in flight: every blob that the new
+`repository_data` it is writing references (the metadata blobs it wrote, `snap-S`, and the shard generation, shard
+`snap-` and data blobs of the shard results), from the moment the data is built until the new root is committed.
+
 ## Independence
 
 Finalizes of different snapshots are serialised (SIP-G5). The cleanup tail of one finalize may overlap the
