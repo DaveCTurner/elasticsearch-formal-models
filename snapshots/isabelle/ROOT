@@ -51,3 +51,5 @@ session Snapshots = HOL +
     "System_Invariant"
     "Safety"
     "Snapshots_In_Progress"
+    "Snapshots_In_Progress_Queueing"
+    "Snapshots_In_Progress_Commit"
