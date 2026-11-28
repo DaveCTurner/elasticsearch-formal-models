@@ -24,14 +24,14 @@ text \<open>
 
 lemma position_ok_extends:
   assumes "shard_position_ok shared operation"
-    and "store_extends (shared_store shared) (shared_store shared')"
+    and "store_extends (shard_store shared) (shard_store shared')"
     and "\<And>snapshot index shard. shard_position_target operation = (snapshot, index, shard)
            \<Longrightarrow> shard_assigned shared snapshot index shard \<Longrightarrow> shard_assigned
                                                               shared'
                                                               snapshot
                                                               index
                                                               shard"
-    and "\<And>blob_name. shared_store shared blob_name = None \<Longrightarrow> shared_store shared' blob_name \<noteq> None
+    and "\<And>blob_name. shard_store shared blob_name = None \<Longrightarrow> shard_store shared' blob_name \<noteq> None
            \<Longrightarrow> blob_name \<notin> shard_position_blobs operation"
   shows "shard_position_ok shared' operation"
 proof (cases operation)
@@ -45,25 +45,25 @@ next
   case (Upload_data snapshot index shard new files outstanding)
   from assms(1) Upload_data obtain entries where
     pending: "shard_assigned shared snapshot index shard"
-    and content: "shared_store shared (Shard_generation_blob index shard new)
+    and content: "shard_store shared (Shard_generation_blob index shard new)
                   = Some (Shard_generation_content entries)"
     and files: "files \<subseteq> listed_files entries"
     and covered: "stored_data_blobs index shard (listed_files entries)
-                  \<subseteq> present_blobs (shared_store shared) \<union> Data_blob index shard ` outstanding"
-    and absent: "\<forall>uuid \<in> outstanding. shared_store shared (Data_blob index shard uuid) = None"
+                  \<subseteq> present_blobs (shard_store shared) \<union> Data_blob index shard ` outstanding"
+    and absent: "\<forall>uuid \<in> outstanding. shard_store shared (Data_blob index shard uuid) = None"
     by auto
-  from content assms(2) have content': "shared_store shared' (Shard_generation_blob index shard new)
+  from content assms(2) have content': "shard_store shared' (Shard_generation_blob index shard new)
                                           = Some (Shard_generation_content entries)"
     by (simp add: store_extends_def)
-  have absent': "\<forall>uuid \<in> outstanding. shared_store shared' (Data_blob index shard uuid) = None"
+  have absent': "\<forall>uuid \<in> outstanding. shard_store shared' (Data_blob index shard uuid) = None"
   proof
     fix uuid
     assume member: "uuid \<in> outstanding"
-    with absent have none: "shared_store shared (Data_blob index shard uuid) = None" by blast
+    with absent have none: "shard_store shared (Data_blob index shard uuid) = None" by blast
     from member Upload_data have "Data_blob index shard uuid \<in> shard_position_blobs operation" by simp
     with assms(4)[of "Data_blob index shard uuid"] none
-    show "shared_store shared' (Data_blob index shard uuid) = None"
-      by (cases "shared_store shared' (Data_blob index shard uuid)") auto
+    show "shard_store shared' (Data_blob index shard uuid) = None"
+      by (cases "shard_store shared' (Data_blob index shard uuid)") auto
   qed
   from pending assms(3) Upload_data have "shard_assigned shared' snapshot index shard" by simp
   with Upload_data content' files covered store_extends_present[OF assms(2)] absent'
@@ -82,22 +82,22 @@ text \<open>
 
 lemma record_sound_extends:
   assumes "shard_record_sound key operation shared"
-    and "store_extends (shared_store shared) (shared_store shared')"
-    and "shared_used_uuids shared \<subseteq> shared_used_uuids shared'"
+    and "store_extends (shard_store shared) (shard_store shared')"
+    and "shard_used_uuids shared \<subseteq> shard_used_uuids shared'"
     and "\<And>snapshot index shard. shard_position_target operation = (snapshot, index, shard)
            \<Longrightarrow> shard_assigned shared snapshot index shard \<Longrightarrow> shard_assigned
                                                               shared'
                                                               snapshot
                                                               index
                                                               shard"
-    and "\<And>blob_name. shared_store shared blob_name = None \<Longrightarrow> shared_store shared' blob_name \<noteq> None
+    and "\<And>blob_name. shard_store shared blob_name = None \<Longrightarrow> shard_store shared' blob_name \<noteq> None
            \<Longrightarrow> blob_name \<notin> shard_position_blobs operation"
   shows "shard_record_sound key operation shared'"
 proof -
   from assms(1) have own: "shard_record_matches_key key operation"
     and position: "shard_position_ok shared operation"
-    and entries: "record_entries_agree (shared_store shared) operation"
-    and chosen: "shard_position_uuids operation \<subseteq> shared_used_uuids shared"
+    and entries: "record_entries_agree (shard_store shared) operation"
+    and chosen: "shard_position_uuids operation \<subseteq> shard_used_uuids shared"
     by (simp_all add: shard_record_sound_def)
   have "shard_position_ok shared' operation"
     by (rule position_ok_extends[OF position assms(2,4,5)])
@@ -114,20 +114,20 @@ text \<open>
 lemma guarantee_after_record_step:
   assumes "shard_guarantee records shared"
     and "records' = records(key \<mapsto> new)"
-    and "store_extends (shared_store shared) (shared_store shared')"
-    and "shared_used_uuids shared \<subseteq> shared_used_uuids shared'"
-    and "shared_markers shared' = shared_markers shared"
-    and "\<not> shared_overwritten shared'"
-    and "\<And>blob_name. shared_store shared blob_name = None \<Longrightarrow> shared_store shared' blob_name \<noteq> None
+    and "store_extends (shard_store shared) (shard_store shared')"
+    and "shard_used_uuids shared \<subseteq> shard_used_uuids shared'"
+    and "shard_markers shared' = shard_markers shared"
+    and "\<not> shard_overwritten shared'"
+    and "\<And>blob_name. shard_store shared blob_name = None \<Longrightarrow> shard_store shared' blob_name \<noteq> None
            \<Longrightarrow> blob_shard blob_name = Some key"
-    and "\<And>blob_name uuid. shared_store shared blob_name = None \<Longrightarrow> shared_store shared' blob_name \<noteq> None
-           \<Longrightarrow> blob_uuid blob_name = Some uuid \<Longrightarrow> uuid \<in> shared_used_uuids shared'"
+    and "\<And>blob_name uuid. shard_store shared blob_name = None \<Longrightarrow> shard_store shared' blob_name \<noteq> None
+           \<Longrightarrow> blob_uuid blob_name = Some uuid \<Longrightarrow> uuid \<in> shard_used_uuids shared'"
     and "shard_record_sound key new shared'"
     and "\<And>old. records key = Some old \<Longrightarrow> shard_position_target new = shard_position_target old
                                         \<and> (shard_position_written old \<longrightarrow> shard_position_written new)"
     and "\<And>snapshot index shard.
-           shared_store shared (Shard_snapshot_blob index shard snapshot) = None
-           \<Longrightarrow> shared_store shared' (Shard_snapshot_blob index shard snapshot) \<noteq> None
+           shard_store shared (Shard_snapshot_blob index shard snapshot) = None
+           \<Longrightarrow> shard_store shared' (Shard_snapshot_blob index shard snapshot) \<noteq> None
            \<Longrightarrow> shard_position_target new = (snapshot, index, shard)
              \<and> shard_position_written new
              \<and> key = (index, shard)"
@@ -165,7 +165,7 @@ proof -
         then show "shard_assigned shared' snapshot index shard" by (rule assigned)
       next
         fix blob_name
-        assume "shared_store shared blob_name = None" "shared_store shared' blob_name \<noteq> None"
+        assume "shard_store shared blob_name = None" "shard_store shared' blob_name \<noteq> None"
         from assms(7)[OF this] False own show "blob_name \<notin> shard_position_blobs operation"
           by (auto simp: shard_record_matches_key_def)
       qed
@@ -175,14 +175,14 @@ proof -
     unfolding pending_snapshot_blobs_owned_def
   proof (intro allI impI)
     fix snapshot index shard previous
-    assume marker: "Init_marker snapshot index shard previous \<in> shared_markers shared'"
-      and present': "shared_store shared' (Shard_snapshot_blob index shard snapshot) \<noteq> None"
-    from marker assms(5) have marker0: "Init_marker snapshot index shard previous \<in> shared_markers shared"
+    assume marker: "Init_marker snapshot index shard previous \<in> shard_markers shared'"
+      and present': "shard_store shared' (Shard_snapshot_blob index shard snapshot) \<noteq> None"
+    from marker assms(5) have marker0: "Init_marker snapshot index shard previous \<in> shard_markers shared"
       by simp
     show "\<exists>operation. records' (index, shard) = Some operation
                       \<and> shard_position_target operation = (snapshot, index, shard)
                       \<and> shard_position_written operation"
-    proof (cases "shared_store shared (Shard_snapshot_blob index shard snapshot) = None")
+    proof (cases "shard_store shared (Shard_snapshot_blob index shard snapshot) = None")
       case True
       from assms(11)[OF True present'] show ?thesis using assms(2) by auto
     next
@@ -211,15 +211,15 @@ proof -
     unfolding shard_blobs_uuids_used_def
   proof (intro allI impI)
     fix blob_name uuid
-    assume present': "shared_store shared' blob_name \<noteq> None"
+    assume present': "shard_store shared' blob_name \<noteq> None"
       and shard: "blob_shard blob_name \<noteq> None" and named: "blob_uuid blob_name = Some uuid"
-    show "uuid \<in> shared_used_uuids shared'"
-    proof (cases "shared_store shared blob_name = None")
+    show "uuid \<in> shard_used_uuids shared'"
+    proof (cases "shard_store shared blob_name = None")
       case True
       from assms(8)[OF True present' named] show ?thesis .
     next
       case False
-      with uuids shard named have "uuid \<in> shared_used_uuids shared"
+      with uuids shard named have "uuid \<in> shard_used_uuids shared"
         unfolding shard_blobs_uuids_used_def by blast
       with assms(4) show ?thesis by blast
     qed
@@ -236,7 +236,7 @@ lemma guarantee_after_record_only:
                                         \<and> (shard_position_written old \<longrightarrow> shard_position_written new)"
   shows "shard_guarantee (records(key \<mapsto> new)) shared"
 proof -
-  from assms(1) have "\<not> shared_overwritten shared" by (simp add: shard_guarantee_def)
+  from assms(1) have "\<not> shard_overwritten shared" by (simp add: shard_guarantee_def)
   from guarantee_after_record_step[OF assms(1) refl store_extends_refl order_refl refl this _ _ assms(2,3)]
   show ?thesis by simp
 qed
@@ -254,7 +254,7 @@ lemma start_shard_snapshot_guarantee:
 proof -
   from assms(2) obtain snapshot index shard previous where
     no_shard: "records (index, shard) = None"
-    and marker: "Init_marker snapshot index shard previous \<in> shared_markers shared"
+    and marker: "Init_marker snapshot index shard previous \<in> shard_markers shared"
     and records': "records' = records
         ((index, shard) \<mapsto> shard_start_position snapshot index shard previous)"
     and shared': "shared' = shared"
@@ -301,16 +301,16 @@ proof -
   from assms(2) obtain snapshot index shard previous history repository_store' where
     current: "records (index, shard) = Some (Read_history snapshot index shard previous)"
     and read: "(Blob_content (Shard_generation_content history), repository_store') \<in>
-        read_blob (Shard_generation_blob index shard previous) (shared_store shared)"
+        read_blob (Shard_generation_blob index shard previous) (shard_store shared)"
     and records': "records' = records
         ((index, shard) \<mapsto> Write_generation snapshot index shard history)"
-    and shared': "shared' = shared\<lparr>shared_store := repository_store'\<rparr>"
+    and shared': "shared' = shared\<lparr>shard_store := repository_store'\<rparr>"
     unfolding read_shard_generation_blob_def by blast
-  from read_blob_store[OF read] have store': "repository_store' = shared_store shared" .
+  from read_blob_store[OF read] have store': "repository_store' = shard_store shared" .
   with shared' have shared'_eq: "shared' = shared" by simp
-  from read have content: "shared_store shared (Shard_generation_blob index shard previous)
+  from read have content: "shard_store shared (Shard_generation_blob index shard previous)
                             = Some (Shard_generation_content history)"
-    by (cases "shared_store shared (Shard_generation_blob index shard previous)")
+    by (cases "shard_store shared (Shard_generation_blob index shard previous)")
       (auto simp: read_blob_def)
   from shard_guarantee_sound[OF assms(1) current] have old: "shard_record_sound
                                                                  (index, shard)
@@ -326,10 +326,10 @@ proof -
                                                                shard
                                                                previous)"
     and assigned: "shard_assigned shared snapshot index shard"
-    and ok: "shard_generation_blob_ok (shared_store shared) index shard previous"
+    and ok: "shard_generation_blob_ok (shard_store shared) index shard previous"
     by (simp_all add: shard_record_sound_def)
   from ok content have present: "stored_data_blobs index shard (listed_files history)
-                                   \<subseteq> present_blobs (shared_store shared)"
+                                   \<subseteq> present_blobs (shard_store shared)"
     by (auto simp: shard_generation_blob_ok_def)
   have sound: "shard_record_sound
                    (index, shard)
@@ -359,15 +359,15 @@ proof -
     repository_store' where
     current: "records (index, shard) = Some (Write_generation snapshot index shard history)"
     and reused: "reused \<subseteq> listed_files history"
-    and fresh_generation: "new_generation \<notin> shared_used_uuids shared"
-    and fresh_files: "data_file_uuid ` new_files \<inter> shared_used_uuids shared = {}"
+    and fresh_generation: "new_generation \<notin> shard_used_uuids shared"
+    and fresh_files: "data_file_uuid ` new_files \<inter> shard_used_uuids shared = {}"
     and written: "(response, repository_store') \<in>
         write_blob
             False
             (Shard_generation_blob index shard new_generation)
             (Shard_generation_content
                (with_added_snapshot history (snapshot_name_of snapshot) (reused \<union> new_files)))
-            (shared_store shared)"
+            (shard_store shared)"
     and records': "records' = records
         ((index, shard) \<mapsto> Upload_data
                               snapshot
@@ -377,11 +377,11 @@ proof -
                               (reused \<union> new_files)
                               {uuid. Stored_file uuid \<in> new_files})"
     and shared': "shared' = shared\<lparr>
-      shared_store       := repository_store',
-      shared_used_uuids  := shared_used_uuids shared
+      shard_store       := repository_store',
+      shard_used_uuids  := shard_used_uuids shared
                             \<union> insert new_generation (data_file_uuid ` new_files),
-      shared_overwritten := (shared_overwritten shared
-                             \<or> shared_store shared (Shard_generation_blob index shard new_generation) \<noteq> None)
+      shard_overwritten := (shard_overwritten shared
+                            \<or> shard_store shared (Shard_generation_blob index shard new_generation) \<noteq> None)
     \<rparr>"
     unfolding write_generation_blob_def by blast
   define entries where "entries = with_added_snapshot
@@ -397,26 +397,23 @@ proof -
                                   (reused \<union> new_files)
                                   outstanding"
   from write_blob_overwrite[OF written] have store':
-    "repository_store' = (shared_store shared)
+    "repository_store' = (shard_store shared)
         (Shard_generation_blob index shard new_generation \<mapsto> Shard_generation_content entries)"
     by (simp add: entries_def)
   from assms(1) have uuids: "shard_blobs_uuids_used shared"
-    and no_overwrite: "\<not> shared_overwritten shared"
+    and no_overwrite: "\<not> shard_overwritten shared"
     by (simp_all add: shard_guarantee_def)
-  have absent_generation: "shared_store shared (Shard_generation_blob index shard new_generation) = None"
+  have absent_generation: "shard_store shared (Shard_generation_blob index shard new_generation) = None"
   proof (rule ccontr)
-    assume "shared_store shared (Shard_generation_blob index shard new_generation) \<noteq> None"
+    assume "shard_store shared (Shard_generation_blob index shard new_generation) \<noteq> None"
     with uuids fresh_generation show False
       by (auto simp: shard_blobs_uuids_used_def)
   qed
-  have absent_data: "\<And>uuid. uuid \<in> outstanding \<Longrightarrow> shared_store shared (Data_blob index shard uuid) = None"
+  have absent_data: "\<And>uuid. uuid \<in> outstanding \<Longrightarrow> shard_store shared (Data_blob index shard uuid) = None"
   proof (rule ccontr)
     fix uuid
-    assume member: "uuid \<in> outstanding" and present: "shared_store shared (Data_blob
-                                                                               index
-                                                                               shard
-                                                                               uuid) \<noteq> None"
-    from uuids present have "uuid \<in> shared_used_uuids shared"
+    assume member: "uuid \<in> outstanding" and present: "shard_store shared (Data_blob index shard uuid) \<noteq> None"
+    from uuids present have "uuid \<in> shard_used_uuids shared"
       by (auto simp: shard_blobs_uuids_used_def)
     moreover from member have "uuid \<in> data_file_uuid ` new_files"
       unfolding outstanding_def by (auto intro: image_eqI[of uuid data_file_uuid "Stored_file uuid"])
@@ -425,30 +422,30 @@ proof -
   from shard_guarantee_sound[OF assms(1) current] have old:
     "shard_record_sound (index, shard) (Write_generation snapshot index shard history) shared" .
   then have assigned: "shard_assigned shared snapshot index shard"
-    and present: "stored_data_blobs index shard (listed_files history) \<subseteq> present_blobs (shared_store shared)"
+    and present: "stored_data_blobs index shard (listed_files history) \<subseteq> present_blobs (shard_store shared)"
     by (simp_all add: shard_record_sound_def)
   have shared'_eq: "shared' = \<lparr>
-    shared_store       = (shared_store shared)
+    shard_store       = (shard_store shared)
 (Shard_generation_blob index shard new_generation \<mapsto> Shard_generation_content entries),
-    shared_markers     = shared_markers shared,
-    shared_used_uuids  = shared_used_uuids shared \<union> insert new_generation (data_file_uuid ` new_files),
-    shared_overwritten = shared_overwritten shared
+    shard_markers     = shard_markers shared,
+    shard_used_uuids  = shard_used_uuids shared \<union> insert new_generation (data_file_uuid ` new_files),
+    shard_overwritten = shard_overwritten shared
   \<rparr>"using shared' store' absent_generation no_overwrite by simp
-  have store_state': "shared_store shared' = (shared_store shared)
+  have store_state': "shard_store shared' = (shard_store shared)
       (Shard_generation_blob index shard new_generation \<mapsto> Shard_generation_content entries)"using shared'_eq by simp
   have assigned': "shard_assigned shared' snapshot index shard"using assigned shared'_eq by (simp add: shard_assigned_def)
   have entries_name: "entries (snapshot_name_of snapshot) = Some (reused \<union> new_files)"by (simp add: entries_def with_added_snapshot_def)
   have listed: "listed_files entries \<subseteq> listed_files history \<union> (reused \<union> new_files)"unfolding entries_def by (rule listed_files_with_added_snapshot_subset)
   have files_listed: "reused \<union> new_files \<subseteq> listed_files entries"unfolding entries_def by (rule listed_files_with_added_snapshot_files)
   have covered: "stored_data_blobs index shard (listed_files entries)
-      \<subseteq> present_blobs (shared_store shared')
+      \<subseteq> present_blobs (shard_store shared')
          \<union> Data_blob index shard ` outstanding"proof
     fix blob_name
     assume "blob_name \<in> stored_data_blobs index shard (listed_files entries)"then obtain uuid where name: "blob_name = Data_blob index shard uuid"and member: "Stored_file uuid \<in> listed_files entries"by (auto simp: stored_data_blobs_def)
     with listed have "Stored_file uuid \<in> listed_files history
                       \<or> Stored_file uuid \<in> reused
                       \<or> Stored_file uuid \<in> new_files"by auto
-    then show "blob_name \<in> present_blobs (shared_store shared') \<union> Data_blob index shard ` outstanding"proof (elim disjE)
+    then show "blob_name \<in> present_blobs (shard_store shared') \<union> Data_blob index shard ` outstanding"proof (elim disjE)
       assume "Stored_file uuid \<in> listed_files history"with present name store_state' show ?thesis by (auto simp: stored_data_blobs_def present_blobs_def)
     next
       assume "Stored_file uuid \<in> reused"with reused present name store_state' show ?thesis
@@ -457,23 +454,23 @@ proof -
       assume "Stored_file uuid \<in> new_files"with name show ?thesis by (auto simp: outstanding_def)
     qed
   qed
-  have absent_outstanding: "\<forall>uuid \<in> outstanding. shared_store shared' (Data_blob index shard uuid) = None"using absent_data store_state' by simp
+  have absent_outstanding: "\<forall>uuid \<in> outstanding. shard_store shared' (Data_blob index shard uuid) = None"using absent_data store_state' by simp
   have position: "shard_position_ok shared' moved"unfolding moved_def shard_position_ok.simps
   proof (intro conjI)
     show "shard_assigned shared' snapshot index shard"by (rule assigned')
-    show "\<exists>entries'. shared_store shared' (Shard_generation_blob index shard new_generation)
+    show "\<exists>entries'. shard_store shared' (Shard_generation_blob index shard new_generation)
                       = Some (Shard_generation_content entries')
                      \<and> reused \<union> new_files \<subseteq> listed_files entries'
                      \<and> stored_data_blobs index shard (listed_files entries')
-                       \<subseteq> present_blobs (shared_store shared') \<union> Data_blob index shard ` outstanding"using store_state' files_listed covered by (intro exI[of _ entries]) simp
-    show "\<forall>uuid \<in> outstanding. shared_store shared' (Data_blob index shard uuid) = None"by (rule absent_outstanding)
+                       \<subseteq> present_blobs (shard_store shared') \<union> Data_blob index shard ` outstanding"using store_state' files_listed covered by (intro exI[of _ entries]) simp
+    show "\<forall>uuid \<in> outstanding. shard_store shared' (Data_blob index shard uuid) = None"by (rule absent_outstanding)
   qed
-  have chosen: "shard_position_uuids moved \<subseteq> shared_used_uuids shared'"proof -
+  have chosen: "shard_position_uuids moved \<subseteq> shard_used_uuids shared'"proof -
     have "outstanding \<subseteq> data_file_uuid ` new_files"unfolding outstanding_def by (auto intro: image_eqI[of _ data_file_uuid "Stored_file _"])
     then show ?thesis unfolding moved_def using shared'_eq by auto
   qed
   have own: "shard_record_matches_key (index, shard) moved"by (rule shard_record_matches_key_target) (simp add: moved_def)
-  have entries_agree: "record_entries_agree (shared_store shared') moved"unfolding moved_def using store_state' entries_name by auto
+  have entries_agree: "record_entries_agree (shard_store shared') moved"unfolding moved_def using store_state' entries_name by auto
   have sound: "shard_record_sound (index, shard) moved shared'"using own
                                                                          position
                                                                          chosen
@@ -481,24 +478,24 @@ proof -
   have records'_eq: "records' = records((index, shard) \<mapsto> moved)"using records' by (simp add: moved_def outstanding_def)
   show ?thesis
   proof (rule guarantee_after_record_step[OF assms(1) records'_eq])
-    show "store_extends (shared_store shared) (shared_store shared')"using store_state' absent_generation by (simp add: store_extends_write)
-    show "shared_used_uuids shared \<subseteq> shared_used_uuids shared'"using shared'_eq by auto
-    show "shared_markers shared' = shared_markers shared"using shared'_eq by simp
-    show "\<not> shared_overwritten shared'"using shared'_eq no_overwrite by simp
-    show "\<And>blob_name. shared_store shared blob_name = None
-            \<Longrightarrow> shared_store shared' blob_name \<noteq> None
+    show "store_extends (shard_store shared) (shard_store shared')"using store_state' absent_generation by (simp add: store_extends_write)
+    show "shard_used_uuids shared \<subseteq> shard_used_uuids shared'"using shared'_eq by auto
+    show "shard_markers shared' = shard_markers shared"using shared'_eq by simp
+    show "\<not> shard_overwritten shared'"using shared'_eq no_overwrite by simp
+    show "\<And>blob_name. shard_store shared blob_name = None
+            \<Longrightarrow> shard_store shared' blob_name \<noteq> None
             \<Longrightarrow> blob_shard blob_name = Some (index, shard)"using store_state' by (auto split: if_splits)
-    show "\<And>blob_name uuid. shared_store shared blob_name = None
-            \<Longrightarrow> shared_store shared' blob_name \<noteq> None
+    show "\<And>blob_name uuid. shard_store shared blob_name = None
+            \<Longrightarrow> shard_store shared' blob_name \<noteq> None
             \<Longrightarrow> blob_uuid blob_name = Some uuid
-            \<Longrightarrow> uuid \<in> shared_used_uuids shared'"using store_state' shared'_eq by (auto split: if_splits)
+            \<Longrightarrow> uuid \<in> shard_used_uuids shared'"using store_state' shared'_eq by (auto split: if_splits)
     show "shard_record_sound (index, shard) moved shared'"by (rule sound)
     show "\<And>old. records (index, shard) = Some old
             \<Longrightarrow> shard_position_target moved = shard_position_target old
               \<and> (shard_position_written old \<longrightarrow> shard_position_written moved)"using current by (simp add: moved_def)
     show "\<And>other_snapshot other_index other_shard.
-            shared_store shared (Shard_snapshot_blob other_index other_shard other_snapshot) = None
-            \<Longrightarrow> shared_store shared'
+            shard_store shared (Shard_snapshot_blob other_index other_shard other_snapshot) = None
+            \<Longrightarrow> shard_store shared'
                   (Shard_snapshot_blob other_index other_shard other_snapshot) \<noteq> None
             \<Longrightarrow> shard_position_target moved = (other_snapshot, other_index, other_shard)
               \<and> shard_position_written moved
