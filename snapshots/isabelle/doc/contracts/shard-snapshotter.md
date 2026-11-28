@@ -29,6 +29,12 @@ blob) is internal. The contract below states the effect of the whole thing at th
 - **`shard_snapshot_result(snapshot, shard, success(new generation) | failure)`**, sent to the master.
   The new generation is chosen by the data node (a fresh UUID, the master has no claim step).
 
+**Alphabet** (`Boundary_Events.thy`). In: `shard_marker` (`Init_marker snapshot index shard generation`,
+`Abort_marker snapshot index shard`). Out: `shard_snapshot_result` (`Shard_snapshot_result snapshot index shard
+outcome`, with `outcome` = `Shard_snapshot_success generation` | `Shard_snapshot_failure`). `Shard_snapshot_failure`
+is in the type and is not taken in the happy path; the later phase produces it from a failed upload or an abort. The
+Java also sends the node; the model has no node identifier yet, so the event does not carry one.
+
 **Shared event.** `shard_snapshot_result` is the one event that SH and SIP share. In the model it is the single step
 `report_shard_generation`: one task updates the shard's status (SIP's side) and removes the data node's record (SH's
 side). It is not two events. The contract of each side states what it needs of that step (SIP-G6 for the master,
