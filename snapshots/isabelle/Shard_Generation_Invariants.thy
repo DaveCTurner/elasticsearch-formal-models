@@ -1,5 +1,5 @@
 theory Shard_Generation_Invariants
-  imports Snapshots.Repository_Data_Consistency
+  imports Snapshots.Repository_Data_Consistency Snapshots.Generation_Preservation
 begin
 
 section \<open>Sound shard generation blobs\<close>
@@ -94,13 +94,16 @@ definition data_shard_generations_sound :: "repository_blob_store \<Rightarrow> 
        \<longrightarrow> repository_store (Shard_generation_blob index shard uuid) \<noteq> None
        \<longrightarrow> shard_generation_sound repository_store repository_data index shard uuid)"
 
-text \<open>The shard generation UUIDs the data names are UUIDs that were chosen.\<close>
+text \<open>
+  The shard generations the data records are real generations (not the marker for a shard that has
+  none) whose UUIDs were chosen.
+\<close>
 
 definition data_uuids_used :: "uuid set \<Rightarrow> repository_data \<Rightarrow> bool"
   where "data_uuids_used used repository_data =
-    (\<forall>index shard uuid.
-       shard_generations repository_data index shard = Some (Shard_generation uuid)
-       \<longrightarrow> uuid \<in> used)"
+    (\<forall>index shard current.
+       shard_generations repository_data index shard = Some current
+       \<longrightarrow> (\<exists>uuid. current = Shard_generation uuid \<and> uuid \<in> used))"
 
 text \<open>
   A shard that has reported: the generation blob it wrote lists the files of its own shard
@@ -251,14 +254,204 @@ proof (intro allI impI)
   qed
 qed
 
-text \<open>The UUIDs the data that adds a snapshot names are those of the old data and those the shards reported.\<close>
+text \<open>
+  The generations the data that adds a snapshot records are those of the old data and those the
+  shards reported.
+\<close>
 
 lemma add_snapshot_uuids_used:
   assumes "data_uuids_used used existing"
-    and "\<And>index shard uuid. generations (index, shard) = Some (Shard_generation uuid)
-           \<Longrightarrow> uuid \<in> used"
+    and "\<And>index shard reported. generations (index, shard) = Some reported
+           \<Longrightarrow> \<exists>uuid. reported = Shard_generation uuid \<and> uuid \<in> used"
   shows "data_uuids_used used (add_snapshot snapshot generations metas existing)"
   using assms
   by (auto simp: data_uuids_used_def add_snapshot_def split: option.splits)
+
+subsection \<open>The invariants the proofs rest on\<close>
+
+text \<open>
+  The families before this one, joined: every proof in this family assumes them, and each of them is
+  preserved by every step.
+\<close>
+
+definition base_invariant :: "system_state \<Rightarrow> bool"
+  where "base_invariant state =
+    (generation_invariant state
+     \<and> integrity_invariant state
+     \<and> protection_invariant state
+     \<and> restore_invariant state
+     \<and> data_consistency_invariant state)"
+
+lemma base_invariantE:
+  assumes "base_invariant state"
+  obtains "generation_invariant state" "integrity_invariant state" "protection_invariant state"
+    "restore_invariant state" "data_consistency_invariant state"
+  using assms by (simp add: base_invariant_def)
+
+lemma base_invariant_initial: "initial_state state \<Longrightarrow> base_invariant state"
+  by (simp add: base_invariant_def generation_invariant_initial integrity_invariant_initial
+      protection_invariant_initial restore_invariant_initial data_consistency_invariant_initial)
+
+lemma system_step_preserves_base_invariant:
+  assumes "base_invariant state"
+    and "system_step state state'"
+  shows "base_invariant state'"
+proof -
+  from assms(1) obtain generation_inv: "generation_invariant state"
+    and integrity: "integrity_invariant state" and protection: "protection_invariant state"
+    and restore: "restore_invariant state" and consistency: "data_consistency_invariant state"
+    by (rule base_invariantE)
+  from system_step_preserves_generation_invariant[OF generation_inv assms(2)]
+    system_step_preserves_integrity_invariant[OF generation_inv integrity protection assms(2)]
+    system_step_preserves_protection_invariant[OF generation_inv integrity protection assms(2)]
+    system_step_preserves_restore_invariant[OF generation_inv integrity protection restore assms(2)]
+    system_step_preserves_data_consistency[OF generation_inv integrity restore consistency assms(2)]
+  show ?thesis by (simp add: base_invariant_def)
+qed
+
+subsection \<open>The clauses\<close>
+
+text \<open>
+  The repository data of the safe generation, which is the data a new snapshot builds on, and
+  against which the shard generation blobs of the snapshot in progress are measured. It is the
+  empty data for the empty generation.
+\<close>
+
+definition safe_data :: "system_state \<Rightarrow> repository_data"
+  where "safe_data state =
+    existing_repository_data (blob_store state) (generation (repository_metadata state))"
+
+lemma safe_data_read:
+  "repository_data_at (blob_store state) (generation (repository_metadata state)) = Some repository_data
+    \<Longrightarrow> safe_data state = repository_data"
+  by (simp add: safe_data_def existing_repository_data_def)
+
+text \<open>
+  The shard generation blobs the data of every written generation references are sound if present,
+  and name chosen UUIDs.
+\<close>
+
+definition written_shard_generations_sound :: "system_state \<Rightarrow> bool"
+  where "written_shard_generations_sound state =
+    (\<forall>root_generation repository_data.
+       written_repository_data state root_generation = Some repository_data
+       \<longrightarrow> data_shard_generations_sound (blob_store state) repository_data)"
+
+definition written_data_uuids_used :: "system_state \<Rightarrow> bool"
+  where "written_data_uuids_used state =
+    (\<forall>root_generation repository_data.
+       written_repository_data state root_generation = Some repository_data
+       \<longrightarrow> data_uuids_used (used_uuids state) repository_data)"
+
+text \<open>
+  The data the root-blob protocol is writing for a finalize in flight satisfies the same: its
+  shard generation blobs are sound if present, which is what makes the root blob, once written,
+  sound.
+\<close>
+
+primrec finalize_data_sound :: "system_state \<Rightarrow> finalize_snapshot \<Rightarrow> bool"
+  where "finalize_data_sound state (Get_repository_data snapshot generations expected) = True"
+  | "finalize_data_sound state (Write_metadata_blobs
+                                    snapshot
+                                    generations
+                                    expected
+                                    existing
+                                    metas
+                                    outstanding)
+     =
+      True"
+  | "finalize_data_sound state (Write_index_gen snapshot protocol) =
+    (\<forall>repository_data. operation_repository_data protocol = Some repository_data
+       \<longrightarrow> data_shard_generations_sound (blob_store state) repository_data
+         \<and> data_uuids_used (used_uuids state) repository_data)"
+
+definition operation_data_sound :: "system_state \<Rightarrow> bool"
+  where "operation_data_sound state =
+    (\<forall>operation. in_flight state = Some operation \<longrightarrow> finalize_data_sound state operation)"
+
+text \<open>
+  The generation a shard of a snapshot in progress is assigned is the one the data of the safe
+  generation records for it, or the new-shard marker if it records none. The data of the safe
+  generation does not change while the snapshot is in progress, because only one finalize is
+  running and it is the snapshot's own.
+\<close>
+
+definition init_statuses_recorded :: "system_state \<Rightarrow> bool"
+  where "init_statuses_recorded state =
+    (\<forall>snapshot statuses index shard previous.
+       snapshots_in_progress state snapshot = Some statuses
+       \<longrightarrow> statuses (index, shard) = Some (Shard_init previous)
+       \<longrightarrow> previous = recorded_shard_generation (safe_data state) index shard)"
+
+text \<open>
+  A shard snapshot record at each position, in terms of the lower bound on the shard generation
+  blob it will write or has written, measured against the data of the safe generation. The history
+  the data node read lists every file of the data's snapshots of the shard; the new generation
+  blob lists the history and the snapshot's files; when the shard-level @{text "snap-"} blob is
+  written the record has the pair that the report hands to the master.
+\<close>
+
+primrec shard_record_listed :: "system_state \<Rightarrow> snapshot_shard \<Rightarrow> bool"
+  where "shard_record_listed state (Read_shard_generation snapshot index shard previous) =
+    (\<exists>statuses. snapshots_in_progress state snapshot = Some statuses
+                \<and> statuses (index, shard) = Some (Shard_init (Shard_generation previous)))"
+  | "shard_record_listed state (Write_shard_generation_blob snapshot index shard history)
+     = shard_snapshots_listed (blob_store state) (safe_data state) index shard history"
+  | "shard_record_listed state (Write_data_blobs snapshot index shard new files outstanding) =
+    (\<exists>listed. blob_store state (Shard_generation_blob index shard new)
+                = Some (Shard_generation_content listed)
+              \<and> files \<subseteq> listed
+              \<and> shard_snapshots_listed (blob_store state) (safe_data state) index shard listed)"
+  | "shard_record_listed state (Report_shard_generation snapshot index shard new)
+     = reported_shard_sound (blob_store state) (safe_data state) snapshot index shard new"
+
+definition shard_records_listed :: "system_state \<Rightarrow> bool"
+  where "shard_records_listed state =
+    (\<forall>key record. shard_in_flight state key = Some record \<longrightarrow> shard_record_listed state record)"
+
+text \<open>A shard that has reported success reported a real generation whose blob is sound.\<close>
+
+definition reported_statuses_sound :: "system_state \<Rightarrow> bool"
+  where "reported_statuses_sound state =
+    (\<forall>snapshot statuses index shard reported.
+       snapshots_in_progress state snapshot = Some statuses
+       \<longrightarrow> statuses (index, shard) = Some (Shard_success reported)
+       \<longrightarrow> (\<exists>uuid. reported = Shard_generation uuid
+                 \<and> reported_shard_sound
+                       (blob_store state)
+                       (safe_data state)
+                       snapshot
+                       index
+                       shard
+                       uuid))"
+
+definition shard_generation_invariant :: "system_state \<Rightarrow> bool"
+  where "shard_generation_invariant state =
+    (written_shard_generations_sound state
+     \<and> written_data_uuids_used state
+     \<and> operation_data_sound state
+     \<and> init_statuses_recorded state
+     \<and> shard_records_listed state
+     \<and> reported_statuses_sound state)"
+
+lemma shard_generation_invariantE:
+  assumes "shard_generation_invariant state"
+  obtains "written_shard_generations_sound state" "written_data_uuids_used state"
+    "operation_data_sound state" "init_statuses_recorded state" "shard_records_listed state"
+    "reported_statuses_sound state"
+  using assms by (simp add: shard_generation_invariant_def)
+
+lemma shard_generation_invariantI:
+  "written_shard_generations_sound state \<Longrightarrow> written_data_uuids_used state
+    \<Longrightarrow> operation_data_sound state \<Longrightarrow> init_statuses_recorded state
+    \<Longrightarrow> shard_records_listed state \<Longrightarrow> reported_statuses_sound state
+    \<Longrightarrow> shard_generation_invariant state"
+  by (simp add: shard_generation_invariant_def)
+
+lemma shard_generation_invariant_initial:
+  "initial_state state \<Longrightarrow> shard_generation_invariant state"
+  by (simp add: initial_state_def shard_generation_invariant_def written_shard_generations_sound_def
+      written_data_uuids_used_def operation_data_sound_def init_statuses_recorded_def
+      shard_records_listed_def reported_statuses_sound_def)
 
 end
