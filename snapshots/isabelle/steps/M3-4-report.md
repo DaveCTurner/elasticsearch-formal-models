@@ -3,8 +3,7 @@
 Done. Commits: ac72f6b (Java notes, `steps/M3-4-java-notes.md`), 17f6df3 (machine), a5bc117 (queueing), 02a72ab
 (exclusion), d5209ea (guarantees).
 
-## Built (no blob anywhere; imports only `Contract_Events`, `Boundary_Events`)
-
+## Built (no blob; imports only `Contract_Events`, `Boundary_Events`)
 - `Snapshots_In_Progress.thy`: `sip_state` (entries in start order, delete entries, cleanup, restores, `write_task` slot,
   `safe_generation`, `repository_shard_generations`), `sip_event`, `sip_step` (13 rules, each names its Java method),
   `sip_rely_input` (SIP-R1 to R3), `interpretation sip: labelled_rely_guarantee` with `'shared = unit`.
@@ -20,7 +19,6 @@ Done. Commits: ac72f6b (Java notes, `steps/M3-4-java-notes.md`), 17f6df3 (machin
   `sip_g7_restore_start_refused`, `sip_g10_finalize_done_removes_entry`.
 
 ## Decisions and abstractions
-
 - No shared state: the other subsystems only choose the next event, so their well-behaviour is `sip_rely_input`, a hypothesis
   of each rule that consumes an event. Every step is a local step. `rely` on `unit` is trivial. No refinement proof: the machine
   is its own contract at this layer.
@@ -33,14 +31,12 @@ Done. Commits: ac72f6b (Java notes, `steps/M3-4-java-notes.md`), 17f6df3 (machin
 - Delete requests name only snapshots not in progress (abort not modelled). Nodes, other shard statuses, clones, the
   concurrency limit and the checks that need blobs are not modelled.
 
-## Rely conditions assumed (`sip_rely_input`)
+## Rely conditions (`sip_rely_input`) and guarantees
 
-R1: a shard result only for a shard whose entry has it `Shard_init` (success only). R2: `Finalize_done` only for the
+Rely R1: a shard result only for a shard whose entry has it `Shard_init` (success only). R2: `Finalize_done` only for the
 finalization in the slot with a generation above the expected one; delete response only for the delete in the slot with a
 generation not below it; cleanup response only while a cleanup runs; `Restore_finish` only for a restore in progress. R3: one
 master, atomic tasks (no condition).
-
-## Guarantees: proved and not
 
 Proved: SIP-G1, G2, G3 (for an executing delete), G4, G5 (one write in the slot, expecting the safe generation; every entry
 re-based to it), G7, G10 (the commit removes the entry; the machine has no tail state). Not modelled: SIP-G6, SIP-G8, SIP-G9 (across
@@ -48,18 +44,15 @@ the repository data) and abort (phase F, M6.4). Nothing suspiciously easy, excep
 (the invariant `restores_not_deleted` is what survives every rule).
 
 ## Differences from the contract (Java notes; no `JAVA_ISSUES.md` entry)
-
 No `META_DATA` state. SIP-G3: only an executing delete queues new snapshots; a waiting one does not. Cleanup is rejected, not
 queued, and checks "no snapshot entry, no delete entry", not the slot. Writes use the repository data's generation;
 `BlobStoreRepository` re-bases `repositoryStateId` in the commit task.
 
 ## For the use cases and the next steps
-
 Reuse `sip_step`, `chain`, `exclusion`, `queueing`. SH-R1, FN-R1, DC-R1 reduce to `sip_g3` and `sip_g5`; RS-R2, DC-R3 to
 `sip_g7`; SH-R2, FN-R4, RP-R5 to `sip_g1`, `sip_g2`, `sip_g5`. The delete-aborts-a-snapshot case (M6.4) needs abort markers and
 failed-shard outcomes (phase F); new statuses go into `shard_status` and into `chain_before` (unfinished ones).
 
 ## Build
-
 `isabelle build -o threads=1 -o timeout=60 -o quick_and_dirty=false -D .` after the formatter; final line:
 `0:01:01 elapsed time, 0:00:58 cpu time, factor 0.95`.
