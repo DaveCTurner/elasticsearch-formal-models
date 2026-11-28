@@ -110,6 +110,16 @@ snapshots/isabelle/
   Root_Protocol_Footprint.thy   the footprint `root_protects` of the root protocol: the same four facts
   Finalizer_Footprint.thy   the footprint `finalize_protects` of the finalizer: the same four facts
   Delete_Snapshots_Footprint.thy   the footprint `delete_protects` of the delete: the same four facts
+  System_State.thy        the state of the system: the components' own local states, one shared part (store, register, markers, shard results, the two
+                          ghosts), the view the protected set reads, the components
+  System_Views.thy        each component's view of the shared part and its injection, the protected set (the union of the footprints and the marker blobs),
+                          its shrinking under removal, and the instance of the removal tails' locale
+  System_Steps.thy        the initial state, the system guarantee and the step relation: one component's step lifted through its view, or a joint event
+                          with its participants named
+  System_Frame.thy        the frame lemmas (an idle component keeps its local state, the shared part is changed only by its writers) and that a component
+                          that moves keeps its guarantee
+  System_Obligations.thy  the rely conjuncts that cross components, as the hypotheses of a locale, one `obligation_<component>_<conjunct>` each
+  System_Closure.thy      the closure theorem: every step of the system preserves every component's guarantee, given the obligations
   Map_Utilities.thy       map restriction, update and domain lemmas (only if shared by several theories)
 
   Blob_Container.thy      BlobContainer: blobs, operations and their outcomes
