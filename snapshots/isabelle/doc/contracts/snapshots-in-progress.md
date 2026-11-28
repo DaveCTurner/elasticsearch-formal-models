@@ -150,9 +150,10 @@ because the monolith is sequential (status.md, last section), not because of the
   the entry is removed in the commit task, so SIP-G10 is right.
 - Decided after the M2 review: SIP-G4 is about the repository cleanup operation only, and the finalize tail is outside SIP
   (SIP-G10). The tail is a record outside the machine; neither the Java nor the SIP machine has state for it.
-- Redundant delete: when a `STARTED` delete already covers all targets the Java does nothing. `delete_snapshots_new_entry`
-  allows a second entry (an over-approximation). Proposed: a guard, so that SIP-G3 can also say that the entries cover disjoint
-  snapshots; not decided.
+- Redundant delete: when a `STARTED` delete already covers all targets the Java does nothing (`SDSB.java:384-395`). Done in M5.1: the rule
+  `delete_snapshots_covered` leaves the state unchanged and the two rules that add targets require the request not to be covered
+  (`delete_covered`). A request covered only in part still creates or joins a `WAITING` entry that repeats the covered targets, as
+  the Java does ("D1 may fail but D2 must alone have deleted everything the item asked for"), so the entries need not be disjoint.
 - A snapshot with no shards (all indices missing and partial, or no index) is completed on creation. A completed entry then
   appears while a delete executes, and the next write task still picks the delete first. Not modelled (the machine's entries
   always have shards).

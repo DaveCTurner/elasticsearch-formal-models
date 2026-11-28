@@ -77,6 +77,18 @@ snapshots/isabelle/
   Finalizer_Steps.thy     one preservation lemma per rule (the local-step obligation), FN-G4
   Finalizer_Guarantees.thy   the three obligations, the guarantee in every reachable state, FN-G1, FN-G2, FN-G5 and the
                           facts about what the finalizer writes
+  Repository_Ghosts.thy   the two ghosts of the proofs that every component writing blobs carries: the UUIDs chosen so far (A3) and
+                          the overwrite flag (A9), as one record that the components' shared states extend
+  Repository_Data_Remove.thy   removing snapshots from the repository data (RepositoryData.removeSnapshots), the shards a delete
+                          rewrites, and the pieces of the list of blobs it removes, with the lemmas that the list names nothing the new
+                          data reaches and that the new data keeps every remaining snapshot
+  Delete_Snapshots_Contract.thy   the snapshot delete (deleteSnapshots, up to the report) as a primary component: its state (the delete
+                          in flight, the blob store, the shared ghosts), its rules, the named rely conjuncts, the guarantee clauses and
+                          the labelled rely-guarantee instance
+  Delete_Snapshots_Rely.thy   a step that satisfies the rely keeps the guarantee (the environment obligation)
+  Delete_Snapshots_Steps.thy, Delete_Snapshots_Writes.thy   one preservation lemma per rule (the local-step obligation)
+  Delete_Snapshots_Guarantees.thy   the three obligations, the guarantee in every reachable state, DC-G4, DC-G5, the removal list
+                          (DC-G1, DC-G6) and the facts about what the delete writes
   Map_Utilities.thy       map restriction, update and domain lemmas (only if shared by several theories)
 
   Blob_Container.thy      BlobContainer: blobs, operations and their outcomes

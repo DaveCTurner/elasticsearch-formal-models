@@ -153,6 +153,28 @@ Only in the component: index-metadata deduplication (`reuses_index_metadata`), i
 the position `Await_publication`, the view of shard results, and the rely `finalizer_rely` (`rely_finalize_*`). Not ported (system-layer, M6): the restore ghosts
 `finalize_extends_repository`, `created_snapshot_restorable`, `no_lost_updates`.
 
+### `Delete_Snapshots_Contract.thy` (`deleteSnapshots`)
+
+The delete is new modelling: the monolith has no delete, so there is no "Ported from" column. The Java is `BlobStoreRepository.SnapshotsDeletion`
+(BSR 1092-1243 and the classes below it), notes in `steps/M5-1-java-notes.md`.
+
+| Rule | Java | Atomicity | Abstraction | Name |
+| --- | --- | --- | --- | --- |
+| `delete_start` | BSR 1012-1025; SS 989-1075 | local hand-over, event `Delete_start` | Guards: snapshots not empty and in the data of the expected generation, which is intact and sound for the delete (unique names, sound shard histories: the system-level sound shard generation clause is a hypothesis). | event `Delete_start` |
+| `delete_list_root_blobs` | BSR 1060 (`listBlobs` of the root) | one list effect | The listing is the set of present blobs of the root kinds. | position `List_root_blobs` |
+| `delete_read_old_data` | BSR 971-1004 (`safeRepositoryData`) | one blob read of `index-<expected>` | Reads the root blob where the Java reads the cache (as FN, **open**). The check against the master's belief of the safe generation is the guard of the event. | position `Read_old_data` |
+| `delete_list_index_containers` | BSR 1070 (`children` of `indices/`) | one list effect | The containers are the indices of the present blobs under `indices/`. The shards to rewrite are computed here (local). | position `List_index_containers` |
+| `delete_list_shard` | BSR 1476 (`listBlobs` of the shard container) | one list effect per shard, shards concurrent | Taken before the new blob is written, so the listing never holds it. | `Shard_listed` |
+| `delete_read_shard_generation` | BSR 1479-1503, 4250-4358 | one blob read per shard (none for `_new`) | Recovery path for a missing blob and the skipped shard on a failure are not modelled. With no snapshot left the shard is done at once (local, merged). | `Shard_read`, `Shard_rewritten` |
+| `delete_write_shard_generation` | BSR 1510-1535 | one blob write per shard, fresh UUID, `failIfAlreadyExists=false` | The blobs the removal list takes for the shard are fixed here (`unusedBlobs`, 1549-1573). | `Shard_rewritten` |
+| `delete_send_write_index_gen` | BSR 1214-1223, 1588-1591 | local computation (`removeSnapshots`), no shared effect | Shards no removed snapshot covers are not rewritten (the Java rewrites an identical blob). | event `Write_index_gen` |
+| `delete_receive_published` | BSR 1230; lists at 1595-1672 | the root protocol's result; the removal list is local computation merged into this step | The list is fixed here from the old and new data, the generation and the listings. | event `Published` |
+| `delete_report_done` | BSR 1232 (`l.onResponse`) | one event, before the tails run | `Delete_done` carries the new generation and the shard generations (SS 1077). | event `Delete_done` |
+| `delete_emit_removal_list` | BSR 1234-1238 | one event; the removals are not the delete's | Index containers are listed in the list by index, not by blob. | event `Delete_cleanup_list` |
+
+Only in the component: `remove_snapshots` and the pieces of the removal list in `Repository_Data_Remove.thy`, the history soundness hypothesis (`history_sound`),
+the shared ghosts (`Repository_Ghosts.thy`), the position `Await_publication`, and the rely `delete_rely` (`rely_delete_*`).
+
 ## Tasks and records
 
 | Model | Java | Notes |

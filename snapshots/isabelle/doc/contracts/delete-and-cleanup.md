@@ -1,7 +1,7 @@
 # Delete and cleanup (DC)
 
-Status: partly modelled (finalize's cleanup tail only). Subsystem layer. The delete operation itself is not built yet
-(M5). Per-row status: [status.md](status.md).
+Status: partly modelled (finalize's cleanup tail in the monolith, and the snapshot delete up to `Delete_done` as a primary component, M5.1). Subsystem layer.
+The removal tails are M5.2. Per-row status: [status.md](status.md).
 
 ## Java
 
@@ -119,7 +119,22 @@ DC-G7 holds as written but only against the master, which reads the safe generat
 until the remote reader (M8). The snapshot delete, DC-G4 to DC-G6 and the repository cleanup are not built.
 The cleanup list is not a bulk call: a failed or partial bulk delete is not modelled.
 
+**The delete component** (M5.1: `Repository_Data_Remove`, `Delete_Snapshots_Contract`, `_Rely`, `_Steps`, `_Writes`, `_Guarantees`; imports data-level theories only).
+Positions `List_root_blobs`, `Read_old_data`, `List_index_containers`, `Rewrite_shards` (per shard: `Shard_to_list`, `Shard_listed`, `Shard_read`,
+`Shard_rewritten`), `Await_publication`, `Report_deleted`, `Emit_removal_list`. Events: `Delete_start` in, `Write_index_gen` out, `Published` in,
+`Delete_done generation shard_generations` out, `Delete_cleanup_list blobs containers` out (a new boundary type: the index containers are dropped whole,
+by index). Rely `delete_rely`: `rely_delete_expected_stays`, `rely_delete_references_stay`, `rely_delete_blobs_write_once`, `rely_delete_fresh`. The delete
+writes only shard generation blobs with fresh UUIDs and removes nothing (`delete_step_store`). Proved in every reachable state (`delete_guarantee_holds`):
+DC-G4, DC-G5 and the list of DC-G1 and DC-G6 (see status.md). The delete takes as a guard of its start that the data of the expected generation has unique
+snapshot names and a sound history (`history_sound`: the shard generation blob has, for each snapshot the data records for the shard, an entry that includes the
+files of the snapshot's `snap-` blob). That is the system-level sound shard generation clause (D7), proved by no component yet.
+
 ## Open questions
+
+- **Decided for M5.1:** the delete rewrites a shard only if a removed snapshot recorded it; the Java rewrites every shard below the shard count, which for a shard no
+  removed snapshot covers writes an identical blob. The shard-state identifier is still not modelled.
+- The removal tails must take the list as the delete emits it: blobs one by one, index containers whole (they list when they run, so the tail also needs index ids
+  not to be reused, A3 for index ids).
 
 - The exact lists of `cleanupUnlinkedRootAndIndicesBlobs` and `cleanupUnlinkedShardLevelBlobs`, and how a
   shard generation blob is rewritten when only some snapshots are removed.
