@@ -30,6 +30,31 @@ proof -
 qed
 
 text \<open>
+  The snapshot of a shard snapshot record in flight has a name that is not the name of any snapshot
+  in the data of the safe generation: the snapshot is in progress, and a snapshot in progress has
+  a new name.
+\<close>
+
+lemma shard_record_name_unused:
+  assumes "base_invariant state"
+    and "shard_in_flight state key = Some record"
+    and "shard_snapshot_target record = (snapshot, index, shard)"
+  shows "snapshot_name_of snapshot \<notin> snapshot_name_of ` snapshots (safe_data state)"
+proof -
+  from assms(1) obtain integrity: "integrity_invariant state" and restore: "restore_invariant state"
+    by (rule base_invariantE)
+  from shard_record_in_progress[OF integrity assms(2)] assms(3)
+  have progress: "snapshots_in_progress state snapshot \<noteq> None" by auto
+  from integrity obtain repository_data where
+    read: "repository_data_at (blob_store state) (generation (repository_metadata state))
+           = Some repository_data"
+    by (auto simp: integrity_invariant_def safe_generation_intact_def intact_def)
+  from safe_data_read[OF read] have "safe_data state = repository_data" .
+  with restore progress read show ?thesis
+    by (auto simp: restore_invariant_def in_progress_not_in_repository_def)
+qed
+
+text \<open>
   The data of the safe generation is the empty data, or the data its root blob holds, which the
   history of the root blobs records.
 \<close>

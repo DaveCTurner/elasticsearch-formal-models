@@ -20,9 +20,9 @@ text \<open>
 \<close>
 
 lemma shard_snapshots_listed_keeps_read_blobs:
-  assumes "shard_snapshots_listed repository_store repository_data index shard listed"
+  assumes "shard_snapshots_listed repository_store repository_data index shard entries"
     and "store_keeps_read_blobs repository_store repository_store'"
-  shows "shard_snapshots_listed repository_store' repository_data index shard listed"
+  shows "shard_snapshots_listed repository_store' repository_data index shard entries"
   using assms
   by (auto simp: shard_snapshots_listed_def store_keeps_read_blobs_def)
 
@@ -67,12 +67,7 @@ proof (intro allI impI)
   then obtain entries where
     content: "repository_store (Shard_generation_blob index shard uuid)
               = Some (Shard_generation_content entries)"
-    and lower: "shard_snapshots_listed
-                    repository_store
-                    repository_data
-                    index
-                    shard
-                    (listed_files entries)"
+    and lower: "shard_snapshots_listed repository_store repository_data index shard entries"
     and danger: "stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs repository_store"
     by (auto simp: shard_generation_sound_def)
   from content same have "repository_store' (Shard_generation_blob index shard uuid)
@@ -103,13 +98,8 @@ proof -
               = Some (Shard_generation_content entries)"
     and snap: "repository_store (Shard_snapshot_blob index shard snapshot)
                = Some (Shard_snapshot_content files)"
-    and files: "files \<subseteq> listed_files entries"
-    and lower: "shard_snapshots_listed
-                    repository_store
-                    repository_data
-                    index
-                    shard
-                    (listed_files entries)"
+    and files: "entry_includes entries (snapshot_name_of snapshot) files"
+    and lower: "shard_snapshots_listed repository_store repository_data index shard entries"
     by (auto simp: reported_shard_sound_def)
   from snap assms(2) have "repository_store' (Shard_snapshot_blob index shard snapshot)
                            = Some (Shard_snapshot_content files)"
@@ -195,13 +185,8 @@ proof -
     with assms(4) obtain entries where
       content: "blob_store state (Shard_generation_blob index shard new)
                 = Some (Shard_generation_content entries)"
-      and files: "files \<subseteq> listed_files entries"
-      and lower: "shard_snapshots_listed
-                      (blob_store state)
-                      (safe_data state)
-                      index
-                      shard
-                      (listed_files entries)"
+      and files: "entry_includes entries (snapshot_name_of snapshot) files"
+      and lower: "shard_snapshots_listed (blob_store state) (safe_data state) index shard entries"
       by auto
     from generation_blobs Write_data_blobs
     have "Shard_generation_blob index shard new \<in> protected_blobs state" by auto

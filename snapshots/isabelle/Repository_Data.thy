@@ -171,6 +171,15 @@ definition with_added_snapshot ::
   "shard_snapshot_files \<Rightarrow> snapshot_name \<Rightarrow> data_file set \<Rightarrow> shard_snapshot_files"
   where "with_added_snapshot entries name files = entries(name \<mapsto> files)"
 
+text \<open>The entry for a snapshot's name exists and includes the given files.\<close>
+
+definition entry_includes :: "shard_snapshot_files \<Rightarrow> snapshot_name \<Rightarrow> data_file set \<Rightarrow> bool"
+  where "entry_includes entries name files =
+    (\<exists>listed. entries name = Some listed \<and> files \<subseteq> listed)"
+
+lemma entry_includes_listed: "entry_includes entries name files \<Longrightarrow> files \<subseteq> listed_files entries"
+  by (auto simp: entry_includes_def listed_files_def)
+
 lemma listed_files_empty [simp]: "listed_files Map.empty = {}"
   by (simp add: listed_files_def)
 

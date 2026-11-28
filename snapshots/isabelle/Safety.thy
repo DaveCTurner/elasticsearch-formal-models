@@ -393,8 +393,8 @@ text \<open>
   The shard generation blob that each shard snapshot record in flight names, measured against the
   data of the safe generation. The record that has still to read the blob names the blob the data
   references, which is sound. The record that has read it holds a history that satisfies the lower
-  bound. The record that has written the new blob has a blob that lists the history and the
-  snapshot's files, so the lower bound holds for it, while the data blobs it lists may still be
+  bound. The record that has written the new blob has a blob that is the history with an entry for
+  the snapshot's files, so the lower bound holds for it, while the data blobs it lists may still be
   outstanding (the danger bound for that position is the existing clause that every listed stored
   blob is present or outstanding). The record that has written its shard-level @{text "snap-"}
   blob holds the pair the report hands to the master.
@@ -406,22 +406,17 @@ theorem shard_records_name_sound_generations:
   shows "shard_record = Read_shard_generation snapshot index shard uuid
            \<Longrightarrow> shard_generation_sound (blob_store state) (safe_data state) index shard uuid"
     and "shard_record = Write_shard_generation_blob snapshot index shard history
-           \<Longrightarrow> shard_snapshots_listed
-                 (blob_store state)
-                 (safe_data state)
-                 index
-                 shard
-                 (listed_files history)"
+           \<Longrightarrow> shard_snapshots_listed (blob_store state) (safe_data state) index shard history"
     and "shard_record = Write_data_blobs snapshot index shard new files outstanding
            \<Longrightarrow> \<exists>entries. blob_store state (Shard_generation_blob index shard new)
                         = Some (Shard_generation_content entries)
-                       \<and> files \<subseteq> listed_files entries
+                       \<and> entry_includes entries (snapshot_name_of snapshot) files
                        \<and> shard_snapshots_listed
                              (blob_store state)
                              (safe_data state)
                              index
                              shard
-                             (listed_files entries)"
+                             entries"
     and "shard_record = Report_shard_generation snapshot index shard new
            \<Longrightarrow> reported_shard_sound (blob_store state) (safe_data state) snapshot index shard new"
 proof -
@@ -433,23 +428,18 @@ proof -
           \<Longrightarrow> shard_generation_sound (blob_store state) (safe_data state) index shard uuid"
     using listed shard_statuses_name_sound_generations(1)[OF assms(1)] by auto
   show "shard_record = Write_shard_generation_blob snapshot index shard history
-          \<Longrightarrow> shard_snapshots_listed
-                (blob_store state)
-                (safe_data state)
-                index
-                shard
-                (listed_files history)"
+          \<Longrightarrow> shard_snapshots_listed (blob_store state) (safe_data state) index shard history"
     using listed by auto
   show "shard_record = Write_data_blobs snapshot index shard new files outstanding
           \<Longrightarrow> \<exists>entries. blob_store state (Shard_generation_blob index shard new)
                        = Some (Shard_generation_content entries)
-                      \<and> files \<subseteq> listed_files entries
+                      \<and> entry_includes entries (snapshot_name_of snapshot) files
                       \<and> shard_snapshots_listed
                             (blob_store state)
                             (safe_data state)
                             index
                             shard
-                            (listed_files entries)"
+                            entries"
     using listed by auto
   show "shard_record = Report_shard_generation snapshot index shard new
           \<Longrightarrow> reported_shard_sound (blob_store state) (safe_data state) snapshot index shard new"

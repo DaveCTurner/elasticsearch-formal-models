@@ -5,34 +5,34 @@ begin
 section \<open>Sound shard generation blobs\<close>
 
 text \<open>
-  A shard generation blob @{text "indices/<index id>/<shard id>/index-<shard generation>"} lists
-  the data files of every snapshot of the shard (@{text BlobStoreIndexShardSnapshots}). The data node
-  writes it in step 7 of @{text snapshotShard}, before it uploads the data blobs it lists and
-  before the master finalizes the snapshot (steps/M0-java-notes.md section 1). So a shard generation
-  blob in the store need not be one the repository data references, and one that it does reference
-  is not exact: it may list more than the data's own snapshots. The invariant is the weak one of
-  DESIGN.md section 15.
+  A shard generation blob @{text "indices/<index id>/<shard id>/index-<shard generation>"} has one
+  entry for each snapshot of the shard, keyed by the snapshot's name, which lists the snapshot's
+  data files (@{text BlobStoreIndexShardSnapshots}). The data node writes it in step 7 of
+  @{text snapshotShard}, before it uploads the data blobs it lists and before the master finalizes
+  the snapshot (steps/M0-java-notes.md section 1). So a shard generation blob in the store need not
+  be one the repository data references, and one that it does reference is not exact: it may list
+  more than the data's own snapshots. The invariant is the weak one of DESIGN.md section 15.
 
   A shard generation blob that a @{type repository_data} references is sound:
 
-  \<^enum> (lower bound) it lists every data file of every shard snapshot the data records for that
-    shard;
+  \<^enum> (lower bound) it has an entry for every snapshot the data records for that shard, and the
+    entry lists at least the data files of that snapshot's shard snapshot;
   \<^enum> (danger bound) every data blob it lists is present, so a later snapshot that reuses a blob
     from it reuses a blob that exists;
-  \<^enum> the entries it lists beyond the data's own snapshots need not be restorable, and nothing
-    below requires them to be.
+  \<^enum> the entries it has beyond the data's own snapshots, and the files it lists beyond those of
+    the data's snapshots, need not be restorable, and nothing below requires them to be.
 
-  The model's blob lists data files, not snapshots, so the lower bound is stated on the data files
-  of the shard snapshots, which each shard-level @{text "snap-"} blob lists. The bound is the
-  inequality: the shard generation blob's files are a superset of those of the data's shard
-  snapshots. No definition, clause or proof in this family or in the theories before it needs
-  equality between the files a shard generation blob lists and those of the data's snapshots. The
-  operations that would make the superset strict, none of which the model has, are a snapshot delete that rewrites the blob
-  without the removed snapshot's files (the blob may then list files of a snapshot the data no
-  longer records until the next write), a failed shard snapshot whose generation blob was written
-  but never reported, and a write of the blob whose outcome is ambiguous. Restore, snapshot,
-  finalize and delete must work against such a blob exactly as against an exact one, which is why
-  every clause below is an inclusion.
+  The lower bound is per snapshot and by name: the name of each recorded snapshot is the key of an
+  entry, and the entry includes the files of the snapshot's shard-level @{text "snap-"} blob. The
+  bound is an inclusion in both respects (an entry for each recorded snapshot, at least its
+  files), never an equality. No definition, clause or proof in this family or in the theories
+  before it needs equality between the entries a shard generation blob has and the data's
+  snapshots. The operations that would make the inclusion strict, none of which the model has, are a
+  snapshot delete that rewrites the blob without the removed snapshot's entry (the blob may then
+  have entries of snapshots the data no longer records until the next write), a failed shard
+  snapshot whose generation blob was written but never reported, and a write of the blob whose
+  outcome is ambiguous. Restore, snapshot, finalize and delete must work against such a blob
+  exactly as against an exact one, which is why every clause below is an inclusion.
 \<close>
 
 subsection \<open>Definitions\<close>
@@ -51,24 +51,25 @@ definition recorded_shard_generation ::
      | None \<Rightarrow> New_shard_generation)"
 
 text \<open>
-  The lower bound. The listed data files include the files of the shard-level @{text "snap-"}
-  blob of every snapshot the data records for the shard, and each of those blobs is present. A
-  superset of the files is allowed: nothing says the listed files are exactly those. The model
-  cannot make the superset strict, because it has no delete and no failed shard. The operations
-  that would are a delete that rewrites the blob without the removed snapshot's files, a shard
-  snapshot that fails after writing its generation blob, and a write of the blob whose outcome is
-  ambiguous. The operations that follow must work against such a blob as against an exact one,
-  which is why the clause is an inclusion and never an equality.
+  The lower bound. The entries have, for the name of every snapshot the data records for the
+  shard, an entry that includes the files of that snapshot's shard-level @{text "snap-"} blob, and
+  each of those blobs is present. More entries and more files are allowed: nothing says the entries
+  are exactly those. The model cannot make the inclusion strict, because it has no delete and no
+  failed shard. The operations that would are a delete that rewrites the blob without the removed
+  snapshot's entry, a shard snapshot that fails after writing its generation blob, and a write of
+  the blob whose outcome is ambiguous. The operations that follow must work against such a blob as
+  against an exact one, which is why the clause is an inclusion and never an equality.
 \<close>
 
 definition shard_snapshots_listed ::
-  "repository_blob_store \<Rightarrow> repository_data \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow> data_file set \<Rightarrow> bool"
-  where "shard_snapshots_listed repository_store repository_data index shard listed =
+  "repository_blob_store \<Rightarrow> repository_data \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow> shard_snapshot_files
+    \<Rightarrow> bool"
+  where "shard_snapshots_listed repository_store repository_data index shard entries =
     (\<forall>snapshot \<in> snapshots repository_data.
        (index, shard) \<in> snapshot_shards repository_data snapshot
        \<longrightarrow> (\<exists>files. repository_store (Shard_snapshot_blob index shard snapshot)
                      = Some (Shard_snapshot_content files)
-                  \<and> files \<subseteq> listed))"
+                  \<and> entry_includes entries (snapshot_name_of snapshot) files))"
 
 text \<open>
   A shard generation blob is sound for the data: it is present, it satisfies the lower bound
@@ -81,12 +82,7 @@ definition shard_generation_sound ::
   where "shard_generation_sound repository_store repository_data index shard uuid =
     (\<exists>entries. repository_store (Shard_generation_blob index shard uuid)
                 = Some (Shard_generation_content entries)
-               \<and> shard_snapshots_listed
-                     repository_store
-                     repository_data
-                     index
-                     shard
-                     (listed_files entries)
+               \<and> shard_snapshots_listed repository_store repository_data index shard entries
                \<and> stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs repository_store)"
 
 text \<open>
@@ -116,8 +112,9 @@ definition data_uuids_used :: "uuid set \<Rightarrow> repository_data \<Rightarr
        \<longrightarrow> (\<exists>uuid. current = Shard_generation uuid \<and> uuid \<in> used))"
 
 text \<open>
-  A shard that has reported: the generation blob it wrote lists the files of its own shard
-  snapshot, and satisfies the lower bound for the data the snapshot builds on.
+  A shard that has reported: the generation blob it wrote has an entry, under the snapshot's name,
+  that lists the files of its own shard snapshot, and satisfies the lower bound for the data the
+  snapshot builds on.
 \<close>
 
 definition reported_shard_sound ::
@@ -128,20 +125,20 @@ definition reported_shard_sound ::
          = Some (Shard_generation_content entries)
        \<and> repository_store (Shard_snapshot_blob index shard snapshot)
          = Some (Shard_snapshot_content files)
-       \<and> files \<subseteq> listed_files entries
-       \<and> shard_snapshots_listed repository_store repository_data index shard (listed_files entries))"
+       \<and> entry_includes entries (snapshot_name_of snapshot) files
+       \<and> shard_snapshots_listed repository_store repository_data index shard entries)"
 
 subsection \<open>Data-level facts\<close>
 
 text \<open>
   A shard the data has no generation for is recorded by no snapshot, since the data is consistent,
-  so the empty list satisfies the lower bound.
+  so the empty entries satisfy the lower bound.
 \<close>
 
 lemma shard_snapshots_listed_new:
   assumes "repository_data_consistent repository_data"
     and "shard_generations repository_data index shard = None"
-  shows "shard_snapshots_listed repository_store repository_data index shard {}"
+  shows "shard_snapshots_listed repository_store repository_data index shard Map.empty"
 proof -
   from assms(1) have covered:
     "\<forall>snapshot \<in> snapshots repository_data. \<forall>index shard.
@@ -150,6 +147,43 @@ proof -
     by (simp add: repository_data_consistent_def)
   with assms(2) show ?thesis
     unfolding shard_snapshots_listed_def by blast
+qed
+
+text \<open>
+  Adding a snapshot keeps the lower bound for the shard's entries, if the snapshot itself, when it
+  records the shard, has its entry there: the shard snapshot blob of the snapshot is present and
+  the entry under its name includes its files. The other snapshots keep their shards.
+\<close>
+
+lemma shard_snapshots_listed_add_snapshot:
+  assumes "shard_snapshots_listed repository_store existing index shard entries"
+    and "generations (index, shard) \<noteq> None
+           \<Longrightarrow> \<exists>files. repository_store (Shard_snapshot_blob index shard snapshot)
+                       = Some (Shard_snapshot_content files)
+                     \<and> entry_includes entries (snapshot_name_of snapshot) files"
+  shows "shard_snapshots_listed
+             repository_store
+             (add_snapshot snapshot generations metas existing)
+             index
+             shard
+             entries"
+  unfolding shard_snapshots_listed_def
+proof (intro ballI impI)
+  fix other
+  assume member: "other \<in> snapshots (add_snapshot snapshot generations metas existing)"
+    and recorded: "(index, shard) \<in> snapshot_shards
+                                       (add_snapshot snapshot generations metas existing) other"
+  show "\<exists>files. repository_store (Shard_snapshot_blob index shard other)
+                  = Some (Shard_snapshot_content files)
+                \<and> entry_includes entries (snapshot_name_of other) files"
+  proof (cases "other = snapshot")
+    case True
+    with recorded assms(2) show ?thesis by (auto simp: add_snapshot_def)
+  next
+    case False
+    with member recorded assms(1) show ?thesis
+      by (auto simp: add_snapshot_def shard_snapshots_listed_def)
+  qed
 qed
 
 text \<open>
@@ -193,13 +227,8 @@ proof (intro allI impI)
                 = Some (Shard_generation_content entries)"
       and snap: "repository_store (Shard_snapshot_blob index shard snapshot)
                  = Some (Shard_snapshot_content files)"
-      and files: "files \<subseteq> listed_files entries"
-      and earlier: "shard_snapshots_listed
-                        repository_store
-                        existing
-                        index
-                        shard
-                        (listed_files entries)"
+      and files: "entry_includes entries (snapshot_name_of snapshot) files"
+      and earlier: "shard_snapshots_listed repository_store existing index shard entries"
       by (auto simp: reported_shard_sound_def)
     from ok content have danger: "stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs repository_store"
       by (auto simp: shard_generation_blob_ok_def)
@@ -208,25 +237,8 @@ proof (intro allI impI)
               (add_snapshot snapshot generations metas existing)
               index
               shard
-              (listed_files entries)"
-      unfolding shard_snapshots_listed_def
-    proof (intro ballI impI)
-      fix other
-      assume member: "other \<in> snapshots (add_snapshot snapshot generations metas existing)"
-        and recorded: "(index, shard) \<in> snapshot_shards
-                                           (add_snapshot snapshot generations metas existing) other"
-      show "\<exists>files. repository_store (Shard_snapshot_blob index shard other)
-                      = Some (Shard_snapshot_content files)
-                    \<and> files \<subseteq> listed_files entries"
-      proof (cases "other = snapshot")
-        case True
-        with snap files show ?thesis by blast
-      next
-        case False
-        with member recorded earlier show ?thesis
-          by (auto simp: add_snapshot_def shard_snapshots_listed_def)
-      qed
-    qed
+              entries"
+      by (rule shard_snapshots_listed_add_snapshot[OF earlier]) (use snap files in blast)
     with content danger show ?thesis by (auto simp: shard_generation_sound_def)
   next
     case None
@@ -242,12 +254,7 @@ proof (intro allI impI)
     then obtain entries where
       content: "repository_store (Shard_generation_blob index shard uuid)
                 = Some (Shard_generation_content entries)"
-      and earlier: "shard_snapshots_listed
-                        repository_store
-                        existing
-                        index
-                        shard
-                        (listed_files entries)"
+      and earlier: "shard_snapshots_listed repository_store existing index shard entries"
       and danger: "stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs repository_store"
       by (auto simp: shard_generation_sound_def)
     have "shard_snapshots_listed
@@ -255,21 +262,8 @@ proof (intro allI impI)
               (add_snapshot snapshot generations metas existing)
               index
               shard
-              (listed_files entries)"
-      unfolding shard_snapshots_listed_def
-    proof (intro ballI impI)
-      fix other
-      assume member: "other \<in> snapshots (add_snapshot snapshot generations metas existing)"
-        and recorded: "(index, shard) \<in> snapshot_shards
-                                           (add_snapshot snapshot generations metas existing) other"
-      from None recorded have "other \<noteq> snapshot"
-        by (auto simp: add_snapshot_def)
-      with member recorded earlier show "\<exists>files. repository_store
-                                                   (Shard_snapshot_blob index shard other)
-                                                 = Some (Shard_snapshot_content files)
-                                                 \<and> files \<subseteq> listed_files entries"
-        by (auto simp: add_snapshot_def shard_snapshots_listed_def)
-    qed
+              entries"
+      by (rule shard_snapshots_listed_add_snapshot[OF earlier]) (use None in simp)
     with content danger show ?thesis by (auto simp: shard_generation_sound_def)
   qed
 qed
@@ -406,9 +400,10 @@ definition init_statuses_recorded :: "system_state \<Rightarrow> bool"
 text \<open>
   A shard snapshot record at each position, in terms of the lower bound on the shard generation
   blob it will write or has written, measured against the data of the safe generation. The history
-  the data node read lists every file of the data's snapshots of the shard; the new generation
-  blob lists the history and the snapshot's files; when the shard-level @{text "snap-"} blob is
-  written the record has the pair that the report hands to the master.
+  the data node read has an entry for every snapshot the data records for the shard; the new
+  generation blob is the history with an entry, under the snapshot's name, for the snapshot's
+  files; when the shard-level @{text "snap-"} blob is written the record has the pair that the
+  report hands to the master.
 \<close>
 
 primrec shard_record_listed :: "system_state \<Rightarrow> snapshot_shard \<Rightarrow> bool"
@@ -416,22 +411,12 @@ primrec shard_record_listed :: "system_state \<Rightarrow> snapshot_shard \<Righ
     (\<exists>statuses. snapshots_in_progress state snapshot = Some statuses
                 \<and> statuses (index, shard) = Some (Shard_init (Shard_generation previous)))"
   | "shard_record_listed state (Write_shard_generation_blob snapshot index shard history)
-     = shard_snapshots_listed
-           (blob_store state)
-           (safe_data state)
-           index
-           shard
-           (listed_files history)"
+     = shard_snapshots_listed (blob_store state) (safe_data state) index shard history"
   | "shard_record_listed state (Write_data_blobs snapshot index shard new files outstanding) =
     (\<exists>entries. blob_store state (Shard_generation_blob index shard new)
                 = Some (Shard_generation_content entries)
-               \<and> files \<subseteq> listed_files entries
-               \<and> shard_snapshots_listed
-                     (blob_store state)
-                     (safe_data state)
-                     index
-                     shard
-                     (listed_files entries))"
+               \<and> entry_includes entries (snapshot_name_of snapshot) files
+               \<and> shard_snapshots_listed (blob_store state) (safe_data state) index shard entries)"
   | "shard_record_listed state (Report_shard_generation snapshot index shard new)
      = reported_shard_sound (blob_store state) (safe_data state) snapshot index shard new"
 

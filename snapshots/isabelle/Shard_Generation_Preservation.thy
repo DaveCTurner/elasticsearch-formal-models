@@ -115,11 +115,22 @@ lemma shard_records_listedD:
   shows "shard_record_listed state operation"
   using assms by (cases key) (simp add: shard_records_listed_def)
 
-lemma shard_snapshots_listed_mono:
-  assumes "shard_snapshots_listed repository_store repository_data index shard listed"
-    and "listed \<subseteq> listed'"
-  shows "shard_snapshots_listed repository_store repository_data index shard listed'"
-  using assms by (auto simp: shard_snapshots_listed_def)
+text \<open>
+  Adding an entry under a name that no snapshot of the data has keeps the lower bound: the entries
+  of the data's snapshots are as they were.
+\<close>
+
+lemma shard_snapshots_listed_with_added_snapshot:
+  assumes "shard_snapshots_listed repository_store repository_data index shard entries"
+    and "name \<notin> snapshot_name_of ` snapshots repository_data"
+  shows "shard_snapshots_listed
+             repository_store
+             repository_data
+             index
+             shard
+             (with_added_snapshot entries name files)"
+  using assms
+  by (auto simp: shard_snapshots_listed_def entry_includes_def with_added_snapshot_def image_iff)
 
 text \<open>
   A shard of the safe data that records no generation is recorded by no snapshot, and a shard that
@@ -251,7 +262,7 @@ proof -
                                 (safe_data state)
                                 index
                                 shard
-                                (listed_files history)"
+                                history"
     by (auto simp: shard_generation_sound_def)
   show ?thesis
   proof (rule shard_record_step_preserves_shard_generation_invariant[OF assms(1,2) step _ _ _ _ _,
@@ -318,12 +329,10 @@ proof -
   note effect = system_step_blob_effect[OF assms(1) step]
   from shard_records_listedD[OF records in_flight]
   have
-    lower: "shard_snapshots_listed
-                (blob_store state)
-                (safe_data state)
-                index
-                shard
-                (listed_files history)"
+    lower: "shard_snapshots_listed (blob_store state) (safe_data state) index shard history"
+    by simp
+  from shard_record_name_unused[OF assms(1) in_flight, of snapshot index shard]
+  have name_unused: "snapshot_name_of snapshot \<notin> snapshot_name_of ` snapshots (safe_data state)"
     by simp
   from write_blob_overwrite[OF written] have store': "blob_store state' = (blob_store state)
         (Shard_generation_blob index shard new \<mapsto> Shard_generation_content (with_added_snapshot
@@ -361,36 +370,30 @@ proof -
                                                  {uuid. Stored_file uuid \<in> new_files}"
       by simp
     from shard_snapshots_listed_keeps_read_blobs[OF lower effect(1)]
-    have "shard_snapshots_listed
-              (blob_store state')
-              (safe_data state')
-              index
-              shard
-              (listed_files history)"
+    have "shard_snapshots_listed (blob_store state') (safe_data state') index shard history"
       by (simp add: safe)
-    from shard_snapshots_listed_mono[OF this, of "listed_files
-          (with_added_snapshot history (snapshot_name_of snapshot) (reused \<union> new_files))"]
-      listed_files_with_added_snapshot_new[of history "snapshot_name_of snapshot"
-        "reused \<union> new_files", OF unused]
+    from shard_snapshots_listed_with_added_snapshot[OF this, of "snapshot_name_of snapshot"
+        "reused \<union> new_files"] name_unused safe
     have "shard_snapshots_listed
               (blob_store state')
               (safe_data state')
               index
               shard
-              (listed_files
-                 (with_added_snapshot history (snapshot_name_of snapshot) (reused \<union> new_files)))"
-      by blast
+              (with_added_snapshot history (snapshot_name_of snapshot) (reused \<union> new_files))"
+      by simp
     moreover have "blob_store state' (Shard_generation_blob index shard new)
                    = Some (Shard_generation_content (with_added_snapshot
                                                          history
                                                          (snapshot_name_of snapshot)
                                                          (reused \<union> new_files)))"
       by (simp add: store')
+    moreover have "entry_includes
+                       (with_added_snapshot history (snapshot_name_of snapshot) (reused \<union> new_files))
+                       (snapshot_name_of snapshot)
+                       (reused \<union> new_files)"
+      by (simp add: entry_includes_def with_added_snapshot_def)
     ultimately show "shard_record_listed state' operation"
-      unfolding operation shard_record_listed.simps
-      using listed_files_with_added_snapshot_files[of "reused \<union> new_files" history
-          "snapshot_name_of snapshot"]
-      by blast
+      unfolding operation shard_record_listed.simps by blast
   qed
 qed
 
@@ -522,13 +525,8 @@ proof -
   from transferred obtain entries where
     content: "blob_store state' (Shard_generation_blob index shard new)
               = Some (Shard_generation_content entries)"
-    and files: "files \<subseteq> listed_files entries"
-    and lower: "shard_snapshots_listed
-                    (blob_store state')
-                    (safe_data state')
-                    index
-                    shard
-                    (listed_files entries)"
+    and files: "entry_includes entries (snapshot_name_of snapshot) files"
+    and lower: "shard_snapshots_listed (blob_store state') (safe_data state') index shard entries"
     by auto
   from write_blob_overwrite[OF written] have snap: "blob_store state' (Shard_snapshot_blob
                                                                            index
