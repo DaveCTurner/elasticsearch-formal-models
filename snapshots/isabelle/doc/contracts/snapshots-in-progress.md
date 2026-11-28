@@ -1,6 +1,7 @@
 # Snapshots in progress (SIP)
 
-Status: draft. The scheduling layer: **no blobs appear in this document.**
+Status: draft; barely modelled (one snapshot at a time, M2). The scheduling layer: **no blobs appear in this document.**
+Per-row status: [status.md](status.md).
 
 ## Java
 
@@ -84,9 +85,13 @@ master re-drives the entries (MT).
 
 ## Existing model
 
-`Cluster_State.thy` (a shard status `Shard_init | Shard_success`, one snapshot at a time) and
-`Snapshots_Service.thy` (`start_snapshot`, `start_finalize_snapshot`). Queueing, deletions, abort, node
-events and the stale-result rule are not modelled yet.
+`Cluster_State.thy` (a shard status `Shard_init | Shard_success`, one entry per (index, shard) of one snapshot at a time:
+`create_snapshot_task`, `report_shard_success_task`, `complete_snapshot_task`), `Snapshots_Service.thy` (`start_snapshot`,
+`start_finalize_snapshot`) and `Snapshot_Shards_Service.thy` (`start_snapshot_shard`, `report_shard_generation`), with
+the clause `in_progress_integrity` (at most one snapshot in progress). SIP-G1, SIP-G2, SIP-G5 and SIP-G9 (ids) are
+stated by construction. Queueing, deletions, abort, node events, the stale-result rule, snapshot names and
+`RestoreInProgress` are not modelled; the rely conditions of the other contracts that cite SIP-G3, SIP-G4, SIP-G6 and
+SIP-G7 are discharged by construction (status.md, last section).
 
 ## Open questions
 
@@ -94,3 +99,9 @@ events and the stale-result rule are not modelled yet.
 - How `repositoryStateId` re-basing interacts with a queued delete (RP-G4).
 - Whether SIP-G4 is enforced by `RepositoryCleanupInProgress` alone or also by the finalize cleanup tail (DC).
 - `PAUSED_FOR_NODE_REMOVAL` resume: on which node, and with which generation.
+- The finalize cleanup tail is a record outside `in_flight`, so the next snapshot starts while it runs. SIP has no state for
+  it; the Java has none either (the cleanup is a snapshot-pool task after the response). Whether SIP-G4 must wait for
+  pending tails is the question above, and the model already runs a snapshot over a pending tail.
+- The event `report_shard_generation` is a task that changes one shard's status and removes the data node's record in the
+  same step. The contract treats the report as a master event only: the record removal belongs to SH. Harmless, one
+  step, but the interface is wider than this document says (cut-point note in M2-C-report).
