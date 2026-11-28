@@ -137,3 +137,9 @@ Entry format:
     a usability effect, and the contract RS-G2 is read as "while in use".
   - Why: it is a real difference between the model and the Java, found by reading, and it is benign for safety.
   - Risk and how to reverse: if the maintainers consider it a bug (a restore that fails spuriously), the status of JAVA-9 changes.
+- **D18: M5.4 findings are carried to M5.5 and M5.6, no component is changed** (my decision, M5.4 report)
+  - Decision: footprints for SH, RP, FN and the delete are built. Three findings stay open for the composition: shard marker blobs are in no stay conjunct (M5.6 adds them to the
+    protected union); FN and delete footprints are empty at the emit positions (M5.6 treats a fixed list as a virtual removal record, D15); stability of the RP, FN and delete footprints
+    takes the component's guarantee as a hypothesis (fine at the system layer, where each guarantee is proved by the closure theorem first).
+  - Why: each is a composition fact, and changing finished components now would force reproofs.
+  - Risk and how to reverse: if M5.6 cannot discharge the marker blobs, add a stay conjunct for markers to the SH rely and reprove.
