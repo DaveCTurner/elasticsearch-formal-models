@@ -129,5 +129,5 @@ as a written generation: that is the decision the open question below leaves to 
 - The zombie master's root blob is written before step 3 rejects it (above). Proofs of RP-G6 use that the safe
   generation equals the finalize's expected generation throughout (`operation_generations`), which a zombie breaks.
   The fault milestone either excludes rejected writes from the ghost or moves the check before the write; the contract
-  should then state which (M5).
+  should then state which (M7).
 - RP-G4 is stated, never exercised: no step of the model fails step 3.
