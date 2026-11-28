@@ -304,6 +304,27 @@ lemma executing_replaced_waiting:
 lemma not_writing_no_init: "\<not> writing_to_repository entry \<Longrightarrow> \<not> has_init entry"
   by (simp add: writing_to_repository_def)
 
+text \<open>
+  The commit steps start a delete only when no entry is writing to the repository, so if a delete
+  is executing after one of them and none was before, no entry has an active shard.
+\<close>
+
+lemma no_init_after_start_ready:
+  assumes "executing_deletion (rebase_deletions
+                                   old_generation
+                                   new_generation
+                                   (start_ready_deletions entry_list deletion_list))"
+    and "\<not> executing_deletion deletion_list"
+  shows "\<forall>entry \<in> set (rebase_entries old_generation new_generation entry_list). \<not> has_init entry"
+proof -
+  from assms(1) have "executing_deletion (start_ready_deletions entry_list deletion_list)"
+    by (simp add: executing_rebase_deletions)
+  from executing_start_ready_cases[OF this] assms(2)
+  have "\<forall>entry \<in> set entry_list. \<not> writing_to_repository entry" by blast
+  then have "\<forall>entry \<in> set entry_list. \<not> has_init entry" using not_writing_no_init by blast
+  then show ?thesis by (simp add: rebase_entries_no_init)
+qed
+
 lemma delete_excludes_work_preserved:
   assumes "exclusion state" and "sip_step state event state'"
   shows "delete_excludes_work state'"
@@ -412,13 +433,9 @@ proof -
                                                   (start_ready_deletions ?remaining (deletions state))"
         and entries_new: "entries state' = rebase_entries (safe_generation state) generation ?remaining"
         using finalize_snapshot_done by (simp_all add: finalize_snapshot_state_def Let_def)
-      from executing deletions_new executing_rebase_deletions
-      have "executing_deletion (start_ready_deletions ?remaining (deletions state))" by simp
-      from executing_start_ready_cases[OF this] not_executing
-      have "\<forall>remaining \<in> set ?remaining. \<not> writing_to_repository remaining" by blast
-      then have "\<forall>remaining \<in> set ?remaining. \<not> has_init remaining" using not_writing_no_init by blast
-      then show "\<forall>entry \<in> set (entries state'). \<not> has_init entry"
-        using entries_new rebase_entries_no_init by simp
+      from no_init_after_start_ready[of "safe_generation state" generation ?remaining "deletions state"]
+        executing deletions_new not_executing entries_new
+      show "\<forall>entry \<in> set (entries state'). \<not> has_init entry" by simp
     next
       assume "executing_deletion (deletions state')"
       with finalize_snapshot_done show "\<forall>snapshot_id generation. write_task state' \<noteq> Write_finalizing snapshot_id generation"
@@ -451,13 +468,9 @@ proof -
                                                   (start_ready_deletions ?started ?remaining)"
         and entries_new: "entries state' = rebase_entries (safe_generation state) generation ?started"
         using finish_delete_snapshots by (simp_all add: finish_delete_state_def Let_def)
-      from executing deletions_new executing_rebase_deletions
-      have "executing_deletion (start_ready_deletions ?started ?remaining)" by simp
-      from executing_start_ready_cases[OF this] not_executing_remaining
-      have "\<forall>started \<in> set ?started. \<not> writing_to_repository started" by blast
-      then have "\<forall>started \<in> set ?started. \<not> has_init started" using not_writing_no_init by blast
-      then show "\<forall>entry \<in> set (entries state'). \<not> has_init entry"
-        using entries_new rebase_entries_no_init by simp
+      from no_init_after_start_ready[of "safe_generation state" generation ?started ?remaining]
+        executing deletions_new not_executing_remaining entries_new
+      show "\<forall>entry \<in> set (entries state'). \<not> has_init entry" by simp
     next
       assume "executing_deletion (deletions state')"
       with finish_delete_snapshots show "\<forall>snapshot_id generation. write_task state' \<noteq> Write_finalizing snapshot_id generation"
