@@ -37,7 +37,7 @@ report and runs from a list fixed earlier.
 **Alphabet** (`Boundary_Events.thy`). In: `delete_request` (`Delete_start snapshots expected_generation`). Out:
 `delete_response` (`Delete_done` | `Delete_failed`). `Delete_failed` is in the type and is not taken in the happy
 path; after the root write it is possibly ambiguous, as for a failed finalize. Towards RP it uses `root_write_request`
-and `root_write_result` (see RP). The cleanup list and the repository cleanup start have no boundary type yet.
+and `root_write_result` (see RP). The cleanup list that the finalizer emits is the in event `cleanup_request` (`Cleanup_list blobs`). The repository cleanup start has no boundary type yet.
 
 ## Internal steps of a delete
 

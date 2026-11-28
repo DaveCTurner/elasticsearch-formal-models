@@ -67,6 +67,18 @@ text \<open>
 
 datatype finalize_response = Finalize_done snapshot_id generation | Finalize_failed snapshot_id
 
+subsection \<open>The finalizer and the removal of blobs\<close>
+
+text \<open>
+  The list of blobs that the tail of a finalize removes
+  (@{text "BlobStoreRepository.cleanupOldMetadata"}): the root @{text "index-<generation>"} blobs
+  of old generations and the shard generation blobs that the new data replaced. The finalizer fixes
+  the list at the step where its new root is committed and emits it. The tail itself, which removes
+  the blobs one task at a time and outlives the finalize, belongs to the removal component.
+\<close>
+
+datatype cleanup_request = Cleanup_list "blob_name set"
+
 subsection \<open>The root protocol\<close>
 
 text \<open>
