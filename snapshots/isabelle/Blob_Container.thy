@@ -34,6 +34,15 @@ text \<open>The response of a read: the content, or the Java @{text NoSuchFileEx
 
 datatype 'content read_response = Blob_content 'content | No_such_blob
 
+text \<open>
+  The response of a delete. The Java @{text deleteBlobsIgnoringIfNotExists} returns nothing and
+  signals an I/O failure by an exception. The store is reliable here, so the only response is
+  success. A failed delete (with or without a partial effect) is a further element of the outcome
+  set when a fault mode is added.
+\<close>
+
+datatype delete_response = Delete_succeeded
+
 subsection \<open>Operations\<close>
 
 text \<open>
@@ -89,6 +98,24 @@ definition list_blobs_by_prefix ::
     \<Rightarrow> ('name set \<times> ('name, 'content) blob_store) set"
   where "list_blobs_by_prefix has_prefix prefix repository_store =
     {({blob_name. repository_store blob_name \<noteq> None \<and> has_prefix blob_name prefix}, repository_store)}"
+
+text \<open>
+  @{text delete_blobs_ignoring_if_not_exists} (@{text BlobContainer.deleteBlobsIgnoringIfNotExists}).
+  It removes the named blobs, and a name that is not present is not an error. The Java call takes
+  a bulk list, and the model's callers apply it to one blob at a time (DESIGN.md section 3.1,
+  decision 3), so that the blobs of one call disappear in any order and one at a time.
+\<close>
+
+definition delete_blobs_effect ::
+  "'name set \<Rightarrow> ('name, 'content) blob_store \<Rightarrow> ('name, 'content) blob_store"
+  where "delete_blobs_effect blob_names repository_store =
+    (\<lambda>blob_name. if blob_name \<in> blob_names then None else repository_store blob_name)"
+
+definition delete_blobs_ignoring_if_not_exists ::
+  "'name set \<Rightarrow> ('name, 'content) blob_store
+    \<Rightarrow> (delete_response \<times> ('name, 'content) blob_store) set"
+  where "delete_blobs_ignoring_if_not_exists blob_names repository_store =
+    {(Delete_succeeded, delete_blobs_effect blob_names repository_store)}"
 
 subsection \<open>Interface lemmas\<close>
 
@@ -217,5 +244,66 @@ lemma list_blobs_by_prefix_response:
   assumes "(names, repository_store') \<in> list_blobs_by_prefix has_prefix prefix repository_store"
   shows "(blob_name \<in> names) = (repository_store blob_name \<noteq> None \<and> has_prefix blob_name prefix)"
   using assms by (simp add: list_blobs_by_prefix_def)
+
+text \<open>A delete changes the store only at the blobs it names.\<close>
+
+lemma delete_blobs_frame:
+  assumes "(response, repository_store') \<in> delete_blobs_ignoring_if_not_exists
+                                               blob_names
+                                               repository_store"
+    and "other \<notin> blob_names"
+  shows "repository_store' other = repository_store other"
+  using assms by (simp add: delete_blobs_ignoring_if_not_exists_def delete_blobs_effect_def)
+
+text \<open>After a delete every named blob is absent.\<close>
+
+lemma delete_blobs_absent:
+  assumes "(response, repository_store') \<in> delete_blobs_ignoring_if_not_exists
+                                               blob_names
+                                               repository_store"
+    and "blob_name \<in> blob_names"
+  shows "repository_store' blob_name = None"
+  using assms by (simp add: delete_blobs_ignoring_if_not_exists_def delete_blobs_effect_def)
+
+text \<open>
+  Deleting blobs that are all absent changes nothing, and is not an error: the response is
+  success.
+\<close>
+
+lemma delete_blobs_absent_unchanged:
+  assumes "(response, repository_store') \<in> delete_blobs_ignoring_if_not_exists
+                                               blob_names
+                                               repository_store"
+    and "\<forall>blob_name \<in> blob_names. repository_store blob_name = None"
+  shows "response = Delete_succeeded \<and> repository_store' = repository_store"
+proof -
+  from assms(1) have "repository_store' = delete_blobs_effect blob_names repository_store"
+    and "response = Delete_succeeded"
+    by (simp_all add: delete_blobs_ignoring_if_not_exists_def)
+  moreover from assms(2) have "delete_blobs_effect blob_names repository_store = repository_store"
+    by (auto simp: delete_blobs_effect_def)
+  ultimately show ?thesis by simp
+qed
+
+text \<open>A delete never creates a blob and never changes the content of a blob that remains.\<close>
+
+lemma delete_blobs_keeps_content:
+  assumes "(response, repository_store') \<in> delete_blobs_ignoring_if_not_exists
+                                               blob_names
+                                               repository_store"
+    and "repository_store' blob_name \<noteq> None"
+  shows "repository_store' blob_name = repository_store blob_name"
+  using assms
+  by (auto simp: delete_blobs_ignoring_if_not_exists_def delete_blobs_effect_def split: if_splits)
+
+text \<open>Deleting one blob is the update of that blob to absent.\<close>
+
+lemma delete_blobs_single:
+  assumes "(response, repository_store') \<in> delete_blobs_ignoring_if_not_exists
+                                               {blob_name}
+                                               repository_store"
+  shows "repository_store' = repository_store(blob_name := None)"
+  using assms
+  by (auto simp: delete_blobs_ignoring_if_not_exists_def delete_blobs_effect_def fun_eq_iff)
 
 end
