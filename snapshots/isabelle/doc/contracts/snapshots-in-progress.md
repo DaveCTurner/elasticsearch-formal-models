@@ -1,0 +1,96 @@
+# Snapshots in progress (SIP)
+
+Status: draft. The scheduling layer: **no blobs appear in this document.**
+
+## Java
+
+`snapshots/SnapshotsService` (the master side), `SnapshotsServiceUtils`, `cluster/SnapshotsInProgress`,
+`SnapshotDeletionsInProgress`, `RepositoryCleanupInProgress`, `InFlightShardSnapshotStates`, the rules in
+`snapshots/package-info.java`. The data-node reaction is `SnapshotShardsService`.
+
+## Owns
+
+Per repository, the entries of the in-progress collections:
+
+- a snapshot entry: state (`INIT`, `STARTED`, `SUCCESS`, `FAILED`, `ABORTED`), and per shard a status
+  (`INIT`, `SUCCESS`, `FAILED`, `ABORTED`, `MISSING`, `WAITING`, `QUEUED`, `PAUSED_FOR_NODE_REMOVAL`) carrying
+  the node and the shard generation;
+- a deletion entry: state (`WAITING`, `STARTED`, `META_DATA`) and the snapshots it covers;
+- a repository cleanup entry;
+- the `repositoryStateId` each operation expects.
+
+## Events in
+
+- `create_snapshot(snapshot id, indices)`, `delete_snapshots(snapshots)`, `cleanup_repository`,
+  `restore_start(snapshot)` / `restore_finish` (RS).
+- **`shard_snapshot_result(snapshot, shard, node, generation | failure)`** from a data node, as a transport
+  request that becomes a master-service task.
+- `finalize_done(snapshot)`, `delete_done`, `cleanup_done` from the subsystems that run them.
+- Node events: a node leaves, a node is marked for removal, a primary relocates or starts.
+- `new_master_elected` (see MT).
+
+## Events out
+
+- **`INIT` marker(snapshot, shard, generation)**: published to the data node that holds the primary.
+  Subsystem SH reacts to it.
+- **`finalize_start(snapshot, expected generation)`**: when every shard of a snapshot is complete.
+- **`delete_start(snapshots)`**, **`cleanup_start`**.
+- Abort of a snapshot (`ABORTED` shard markers).
+
+## Guarantees (all blob-free)
+
+- **SIP-G1 (one active shard snapshot per shard).** For each shard, at most one shard snapshot has an
+  `INIT` marker. Later snapshots of that shard are `QUEUED` in start order.
+- **SIP-G2 (generation hand-over).** The generation in a shard's `INIT` marker is the generation of the
+  previous completed shard snapshot of that shard (`_new` if none), handed through cluster state. The next
+  snapshot of the shard starts from the predecessor's *reported* generation.
+- **SIP-G3 (delete excludes work).** A delete reaches `STARTED` only when no shard snapshot and no finalization is
+  running for the repository. A snapshot that arrives while a delete exists does no shard work until the
+  delete has run. A delete that applies to an in-progress snapshot aborts it in the same task that adds
+  the delete.
+- **SIP-G4 (cleanup excludes everything).** A repository cleanup runs only when nothing else runs for the
+  repository.
+- **SIP-G5 (one root writer).** At most one operation writes a root generation at a time. The expected
+  generation of every queued operation is re-based when a generation is committed.
+- **SIP-G6 (stale result rejected).** A `shard_snapshot_result` is accepted only for the node that holds the
+  shard's current `INIT` marker and only while the shard status is not complete. A late or duplicate result
+  from a failed, aborted or replaced node is ignored and does not change the recorded generation (JAVA-2).
+- **SIP-G7 (in-use).** A snapshot that has a restore in progress, or backs a mounted searchable snapshot, is
+  not deleted.
+- **SIP-G8 (terminal states).** `FAILED`, `ABORTED` and `MISSING` shard statuses are final. A node leaving
+  fails its shard snapshots (`FAILED`, "node left the cluster during snapshot"). A pause for node removal
+  followed by an abort resolves to `FAILED`.
+- **SIP-G9 (names unique).** A snapshot id and a snapshot name are not reused while an entry for them exists.
+
+## Rely conditions
+
+- **SIP-R1 (completion events are truthful).** A `shard_snapshot_result` of success means the guarantee SH-G1
+  holds for it. Discharged by: SH-G1.
+- **SIP-R2 (finalize and delete report honestly).** `finalize_done` means FN-G1; `delete_done` means the new
+  root is committed. Discharged by: FN-G1, DC-G1.
+- **SIP-R3 (register).** Tasks are atomic and a superseded master's tasks fail. Discharged by: CS-G1, CS-G2.
+
+## Independence
+
+Different repositories commute. Within a repository the exclusion rules above are the whole story:
+everything else (the blob effects) is invisible here. This is why the other subsystems can discharge their
+rely conditions from this document alone.
+
+## Faults and zombies
+
+A zombie master's tasks fail (CS-G2). A disconnected data node still holds its marker until the master
+decides otherwise, and its late result is rejected (SIP-G6). An ambiguous task ends the session, and the new
+master re-drives the entries (MT).
+
+## Existing model
+
+`Cluster_State.thy` (a shard status `Shard_init | Shard_success`, one snapshot at a time) and
+`Snapshots_Service.thy` (`start_snapshot`, `start_finalize_snapshot`). Queueing, deletions, abort, node
+events and the stale-result rule are not modelled yet.
+
+## Open questions
+
+- The `META_DATA` deletion state and what exactly runs under it.
+- How `repositoryStateId` re-basing interacts with a queued delete (RP-G4).
+- Whether SIP-G4 is enforced by `RepositoryCleanupInProgress` alone or also by the finalize cleanup tail (DC).
+- `PAUSED_FOR_NODE_REMOVAL` resume: on which node, and with which generation.
