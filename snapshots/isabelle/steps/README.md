@@ -20,7 +20,7 @@ names and invariants earlier ones chose.
 | M2.4 | [M2-4.md](M2-4.md) | Finalize's cleanup (obsolete shard generations, previous root); restores never read what it removes | done (c669a79) |
 | M2.5 | [M2-5.md](M2-5.md) | `no_lost_updates`, `generation_monotonic` | done (72fb2f6) |
 | M2.6 | [M2-6.md](M2-6.md) | Sound shard generation invariant, snapshot immutability, internal consistency of `repository_data` | done (862cd10) |
-| M2-R | M2-R.md | Review and refactor M2 | todo |
+| M2-R | M2-R.md | Review and refactor M2 | done (b2157d7) |
 
 Status values: todo, running, done (with commit hash), blocked (see `<id>-notes.md`).
 
