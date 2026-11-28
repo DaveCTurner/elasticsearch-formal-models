@@ -84,7 +84,7 @@ as in the Java.
 ## Open questions
 
 - The searchable-snapshot read path is not modelled, and neither is the in-use marker: `RestoreInProgress` is replaced by
-  one record per shard (`start_restore_shards`). RS-R2 and DC-R3 hold in M2 only because no delete exists (M3).
+  one record per shard (`start_restore_shards`). RS-R2 and DC-R3 hold in M2 only because no delete exists (M5).
 - The restore reads every stored file: the local diff against the target shard is not modelled, so the model's reads are a
   superset of the Java's. Safe, since RS-G2 covers all of them.
 - The snapshot is chosen by id, the Java chooses it by name.
