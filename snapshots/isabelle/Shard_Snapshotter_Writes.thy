@@ -211,59 +211,49 @@ proof -
     shared_markers     = shared_markers shared,
     shared_used_uuids  = shared_used_uuids shared,
     shared_overwritten = shared_overwritten shared
-  \<rparr>"
-    using shared' store' absent_snapshot no_overwrite by simp
+  \<rparr>"using shared' store' absent_snapshot no_overwrite by simp
   have store_state': "shared_store shared'
-      = (shared_store shared)(Shard_snapshot_blob index shard snapshot \<mapsto> Shard_snapshot_content files)"
-    using shared'_eq by simp
-  have assigned': "shard_assigned shared' snapshot index shard"
-    using assigned shared'_eq by (simp add: shard_assigned_def)
-  have position: "shard_position_ok shared' moved"
-    unfolding moved_def shard_position_ok.simps
+      = (shared_store shared)(Shard_snapshot_blob index shard snapshot \<mapsto> Shard_snapshot_content files)"using shared'_eq by simp
+  have assigned': "shard_assigned shared' snapshot index shard"using assigned shared'_eq by (simp add: shard_assigned_def)
+  have position: "shard_position_ok shared' moved"unfolding moved_def shard_position_ok.simps
   proof (intro conjI)
-    show "shard_assigned shared' snapshot index shard" by (rule assigned')
-    show "shard_generation_blob_ok (shared_store shared') index shard new_generation"
-      using store_state' content covered
+    show "shard_assigned shared' snapshot index shard"by (rule assigned')
+    show "shard_generation_blob_ok (shared_store shared') index shard new_generation"using store_state' content covered
       by (auto simp: shard_generation_blob_ok_def present_blobs_def)
-    show "shard_snapshot_blob_ok (shared_store shared') index shard snapshot"
-    proof -
+    show "shard_snapshot_blob_ok (shared_store shared') index shard snapshot"proof -
       have "stored_data_blobs index shard files \<subseteq> stored_data_blobs
                                                       index
                                                       shard
-                                                      (listed_files entries)"
-        using listed by (auto simp: stored_data_blobs_def)
+                                                      (listed_files entries)"using listed by (auto simp: stored_data_blobs_def)
       with covered show ?thesis
         using store_state' by (auto simp: shard_snapshot_blob_ok_def present_blobs_def)
     qed
   qed
-  have entries_agree': "record_entries_agree (shared_store shared') moved"
-    unfolding moved_def using store_state' entries_agree by auto
-  have sound: "shard_record_sound (index, shard) moved shared'"
-    using own position entries_agree' chosen shared'_eq
+  have entries_agree': "record_entries_agree (shared_store shared') moved"unfolding moved_def using store_state' entries_agree by auto
+  have sound: "shard_record_sound (index, shard) moved shared'"using own
+                                                                         position
+                                                                         entries_agree'
+                                                                         chosen
+                                                                         shared'_eq
     by (auto simp: shard_record_sound_def moved_def shard_record_own_shard_def)
-  have records'_eq: "records' = records((index, shard) \<mapsto> moved)"
-    using records' by (simp add: moved_def)
+  have records'_eq: "records' = records((index, shard) \<mapsto> moved)"using records' by (simp add: moved_def)
   show ?thesis
   proof (rule guarantee_after_record_step[OF assms(1) records'_eq])
-    show "store_extends (shared_store shared) (shared_store shared')"
-      using store_state' absent_snapshot by (simp add: store_extends_write)
-    show "shared_used_uuids shared \<subseteq> shared_used_uuids shared'" using shared'_eq by simp
-    show "shared_markers shared' = shared_markers shared" using shared'_eq by simp
-    show "\<not> shared_overwritten shared'" using shared'_eq no_overwrite by simp
+    show "store_extends (shared_store shared) (shared_store shared')"using store_state' absent_snapshot by (simp add: store_extends_write)
+    show "shared_used_uuids shared \<subseteq> shared_used_uuids shared'"using shared'_eq by simp
+    show "shared_markers shared' = shared_markers shared"using shared'_eq by simp
+    show "\<not> shared_overwritten shared'"using shared'_eq no_overwrite by simp
     show "\<And>blob_name. shared_store shared blob_name = None
             \<Longrightarrow> shared_store shared' blob_name \<noteq> None
-            \<Longrightarrow> blob_shard blob_name = Some (index, shard)"
-      using store_state' by (auto split: if_splits)
+            \<Longrightarrow> blob_shard blob_name = Some (index, shard)"using store_state' by (auto split: if_splits)
     show "\<And>blob_name uuid. shared_store shared blob_name = None
             \<Longrightarrow> shared_store shared' blob_name \<noteq> None
             \<Longrightarrow> blob_uuid blob_name = Some uuid
-            \<Longrightarrow> uuid \<in> shared_used_uuids shared'"
-      using store_state' by (auto split: if_splits)
-    show "shard_record_sound (index, shard) moved shared'" by (rule sound)
+            \<Longrightarrow> uuid \<in> shared_used_uuids shared'"using store_state' by (auto split: if_splits)
+    show "shard_record_sound (index, shard) moved shared'"by (rule sound)
     show "\<And>old. records (index, shard) = Some old
             \<Longrightarrow> shard_snapshot_target moved = shard_snapshot_target old
-              \<and> (shard_snapshot_written old \<longrightarrow> shard_snapshot_written moved)"
-      using current by (simp add: moved_def)
+              \<and> (shard_snapshot_written old \<longrightarrow> shard_snapshot_written moved)"using current by (simp add: moved_def)
     show "\<And>other_snapshot other_index other_shard.
             shared_store shared (Shard_snapshot_blob other_index other_shard other_snapshot) = None
             \<Longrightarrow> shared_store shared'

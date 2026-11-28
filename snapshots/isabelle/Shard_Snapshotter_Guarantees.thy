@@ -1,5 +1,5 @@
 theory Shard_Snapshotter_Guarantees
-  imports Shard_Snapshotter_Writes
+  imports Shard_Snapshotter_Writes Shard_Snapshotter_Rely
 begin
 
 section \<open>The shard snapshotter's guarantees\<close>
