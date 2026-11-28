@@ -29,6 +29,11 @@ blob) is internal. The contract below states the effect of the whole thing at th
 - **`shard_snapshot_result(snapshot, shard, success(new generation) | failure)`**, sent to the master.
   The new generation is chosen by the data node (a fresh UUID, the master has no claim step).
 
+**Shared event.** `shard_snapshot_result` is the one event that SH and SIP share. In the model it is the single step
+`report_shard_generation`: one task updates the shard's status (SIP's side) and removes the data node's record (SH's
+side). It is not two events. The contract of each side states what it needs of that step (SIP-G6 for the master,
+SH-G1 and SH-G3 for the data node).
+
 ## Internal steps (not part of the interface)
 
 In the order of the Java: read `index-<generation>` (unless `_new`; the Java LISTs the container when the generation is null and has a recovery path when the blob is missing, neither modelled); abort locally if the history already holds a snapshot with the same *name*; diff the files (local); write the new
@@ -68,6 +73,13 @@ the new `index-` blob as an orphan.
   another actor, so `snap-S` is written only by this shard snapshot. Discharged by: SIP-G9, FN-R3.
 - **SH-R4 (atomic reads).** A9. Discharged by: BC-G2.
 - **SH-R5 (UUID freshness).** A3.
+
+## Protected blobs it adds (DC-G2)
+
+The protected set is owned by DC (delete-and-cleanup.md). SH adds to it, for each shard snapshot in flight: the
+generation blob `index-g` that it reads and the data files that the history lists, from the start until the master
+accepts its result; and, once it has reported, nothing more: the blobs it wrote are then referenced by the data of the
+finalize or by no one (SH-G3).
 
 ## Independence
 
