@@ -196,3 +196,11 @@ Entry format:
   - Decision: the delete's drop cannot check for conflicting creates, so the alternative fix of excluding in-flight containers at the drop is removed; A11 is a guard on the create rule.
   - Why: user: the drop process has no way to validate the absence of conflicting create-snapshot operations.
   - Risk and how to reverse: none for the model, which already encodes the guard on the create.
+
+- **D26: L4 is proved with a link clause `live_publications`, and Delete's guarantee records that its rewrite blobs are shard-level** (my decision, M5.9)
+  - Decision: `live_set` gains a fourth conjunct `live_publications` (a finalize or delete at the position that emits its list has `published <= safe_generation`), proved by `live_publications_step` from
+    the monotonicity of `safe_generation` (`sip_step_safe_generation`, using SIP-G5 and the guard of the cleanup rule). `delete_position_ok` gains `rewrite_blobs_in_shards rewrite_map` at the three positions after the
+    build of the new data, so that the root blobs of the removal list are exactly the stale roots below the published generation (`delete_removals_root_below`).
+  - Why: the list a delete emits was fixed from the shards' listings, but `delete_position_ok` forgot after the build that those blobs are shard-level, so no root-blob bound followed. Strengthening the guarantee is the
+    cheapest sound way, and the three rules that re-establish the positions needed one extra conjunct.
+  - Risk and how to reverse: none for the model; the strengthening is a consequence of the rules that was already true.

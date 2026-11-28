@@ -21,6 +21,10 @@ text \<open>
   \<^item> @{text live_root_blobs} (L4): the root generation blobs on a list are below the safe
     generation, and generations only grow.
 
+  \<^item> @{text live_publications}: a finalize or delete about to emit its list has published a
+    generation that the master has already taken as its safe generation. It links a list in
+    flight to the master so that L4 is preserved when the list is received.
+
   The clause that links the master's entries and markers to the store (L2) is not part of this
   definition yet.
 \<close>
