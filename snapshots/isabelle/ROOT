@@ -61,3 +61,4 @@ session Snapshots = HOL +
     "Shard_Snapshotter_Steps"
     "Shard_Snapshotter_Writes"
     "Shard_Snapshotter_Guarantees"
+    "Root_Protocol_Contract"
