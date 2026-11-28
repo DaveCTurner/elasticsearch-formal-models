@@ -1,0 +1,77 @@
+# Master takeover (MT)
+
+Status: draft. Subsystem layer. Built in a late milestone. **The least understood of the contracts: the Java has
+not been read for it yet.**
+
+## Java
+
+`SnapshotsService.applyClusterState` and the paths it takes when the local node becomes master
+(`ClusterChangedEvent#localNodeIsNewMaster`), `SnapshotExternalChangesBatcher`, the handling of
+`FailedToCommitClusterStateException` and `NotMasterException` in `SnapshotsService`, and
+`initializeRepoGenerationTracking` for an unknown generation.
+
+## Owns
+
+Nothing of its own. It re-drives the entries that the previous master left in `SnapshotsInProgress`,
+`SnapshotDeletionsInProgress` and `RepositoryCleanupInProgress`.
+
+## The view from outside
+
+The other half of a failover. A zombie master (the old session) is the old master still acting. The takeover is the
+**new** master picking up the operations the old one left, not knowing how far the old master got.
+
+## Events in
+
+- **`new_master_elected`** on the winning node (`localNodeIsNewMaster`).
+- The entries in cluster state, and the repository's blobs, as the old master left them.
+
+## Events out
+
+- **`finalize_start`**, **`delete_start`**, **`cleanup_start`** for the entries it resumes, and `shard` messages
+  to the data nodes via SIP.
+
+## Guarantees
+
+- **MT-G1 (no duplicate snapshot).** Re-finalizing a snapshot whose root blob the old master already wrote does
+  not add it twice: `add_snapshot` of an existing id returns the data unchanged (FN-G4).
+- **MT-G2 (any prefix is safe).** Resuming an operation from any prefix of the old master's effects is safe. A
+  finalize may already have written the root blob while its entry is still present. A delete may have written the
+  new root and removed some blobs. The new master resolves the root generation first (RP-G7), then re-runs, and
+  the result keeps every earlier snapshot and removes no blob a remaining snapshot references.
+- **MT-G3 (abandoned tails).** The old master's finalize cleanup tail and a delete's removals that were not
+  done are abandoned. They leave unreferenced blobs, which is a space matter and not a safety one. No claim is
+  made that they are ever removed.
+- **MT-G4 (no stale create).** A create request that was retried across the session boundary does not recreate a
+  snapshot that was created and deleted meanwhile. **This is the #167743 hazard and is not guaranteed today.**
+- **MT-G5 (unknown generation).** If cluster state has no usable generation (full restart, re-registered
+  repository), the generation is recovered by listing the root, and the pending generation still increases so a
+  generation is never reused (A8).
+
+## Rely conditions
+
+- **MT-R1 (ambiguity ends the session).** A failed or ambiguous task is always followed by a master change.
+  Discharged by: CS-G3.
+- **MT-R2 (resolution).** The root generation is resolved before any write. Discharged by: RP-G7.
+- **MT-R3 (entries are the truth).** The entries in cluster state describe the operations in progress.
+  Discharged by: SIP, CS-G1.
+- **MT-R4 (listing).** The listing used for an unknown generation is consistent. Discharged by: A8.
+
+## Independence
+
+Takeover runs in a new session, so it is ordered after the old session's task steps by the register. The old
+session's *blob* steps are not ordered: they can still land (zombie).
+
+## Faults and zombies
+
+Everything the zombie does after the takeover is covered by the guarantees of the subsystem it belongs to
+(SH-G2, FN-G3, RP-G4, DC-R4).
+
+## Existing model
+
+None.
+
+## Open questions
+
+- The exact takeover paths. To be read at the milestone that builds it.
+- Whether stranded entries are always resumed (a liveness matter, out of scope).
+- MT-G4: what in the Java rules out a stale create retry, and what the model must add to express it.
