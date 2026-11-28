@@ -327,12 +327,6 @@ primrec blob_index :: "blob_name \<Rightarrow> index_id option"
   | "blob_index (Shard_snapshot_blob index shard snapshot) = Some index"
   | "blob_index (Data_blob index shard uuid) = Some index"
 
-text \<open>The index containers a store has: the indices some blob of the store is in.\<close>
-
-definition listed_containers :: "repository_blob_store \<Rightarrow> index_id set"
-  where "listed_containers repository_store =
-    {index. \<exists>blob_name. repository_store blob_name \<noteq> None \<and> blob_index blob_name = Some index}"
-
 definition removed_containers :: "repository_data \<Rightarrow> index_id set \<Rightarrow> index_id set"
   where "removed_containers new listed = listed - data_indices new"
 
