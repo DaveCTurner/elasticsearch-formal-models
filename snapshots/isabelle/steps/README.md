@@ -25,7 +25,7 @@ names and invariants earlier ones chose.
 | M3.1 | [M3-1.md](M3-1.md) | Snapshot names; the shard generation blob keyed by name (refinement, no delete yet) | done (fad7c95) |
 | M2-C | [M2-C.md](M2-C.md) | Contract review of M2 (docs only; creates `doc/contracts/status.md`) | done (13947ab) |
 | M3.2 | [M3-2.md](M3-2.md) | Contract framework: events, environment under rely, guarantee locale; the shared event | done (1f53015) |
-| M3.3 | [M3-3.md](M3-3.md) | The framework fix (rely sees the local state) and the boundary events with their failure outcomes | todo |
+| M3.3 | [M3-3.md](M3-3.md) | The framework fix (rely sees the local state) and the boundary events with their failure outcomes | done (2548247, 817caee) |
 | M3.4 | M3-4.md | The blob-free SIP machine alone with its exclusion invariants | todo |
 | M3-R | M3-R.md | Review and refactor M3 | todo |
 | M3-C | M3-C.md | Contract review of M3 | todo |
