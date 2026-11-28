@@ -58,13 +58,8 @@ proof -
   have executing_back: "\<not> executing_deletion (deletions ?state) \<Longrightarrow> \<not> executing_deletion (deletions state)"
     using executing_start_ready_deletions executing_rebase_deletions
     by (auto simp: finalize_snapshot_state_def Let_def)
-  from assms(1) have queueing: "\<And>key. sorted_wrt chain_before (chain key (entries state))"
-    and follow: "\<And>key. \<not> executing_deletion (deletions state) \<Longrightarrow>
-      Shard_queued \<in> set (chain key (entries state)) \<Longrightarrow>
-        \<exists>generation. Shard_init generation \<in> set (chain key (entries state))"
-    and hand_over: "\<And>key before generation after. chain key (entries state) = before @ Shard_init generation # after \<Longrightarrow>
-      generation = latest_generation (repository_shard_generations state key) before"
-    by (auto simp: queueing_def shard_queueing_def queued_shards_follow_active_def generation_hand_over_def)
+  note queueing = queueing_sorted[OF assms(1)] and follow = queueing_follow[OF assms(1)]
+    and hand_over = queueing_hand_over[OF assms(1)]
   \<comment> \<open>For a shard the finished snapshot does not cover, nothing changes. For a shard it covers, the
       earlier successes take the finished snapshot's generation.\<close>
   have unaffected: "\<And>key. shards finished key = None \<Longrightarrow>
@@ -221,8 +216,7 @@ proof -
     by (simp add: finish_delete_state_def Let_def)
   from assms(2,3) have no_init: "\<And>key generation. Shard_init generation \<notin> set (chain key (entries state))"
     by (auto simp: no_active_shard_while_executing_def chain_members has_init_def)
-  from assms(1) have queueing: "\<And>key. sorted_wrt chain_before (chain key (entries state))"
-    by (auto simp: queueing_def shard_queueing_def)
+  note queueing = queueing_sorted[OF assms(1)]
   show ?thesis
     unfolding queueing_def shard_queueing_def queued_shards_follow_active_def generation_hand_over_def
   proof (intro conjI allI impI)

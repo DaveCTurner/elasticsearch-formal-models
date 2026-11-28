@@ -317,6 +317,22 @@ definition queueing :: "sip_state \<Rightarrow> bool"
   where "queueing state \<longleftrightarrow>
     shard_queueing state \<and> queued_shards_follow_active state \<and> generation_hand_over state"
 
+text \<open>The three clauses of @{text queueing}, one shard at a time.\<close>
+
+lemma queueing_sorted: "queueing state \<Longrightarrow> sorted_wrt chain_before (chain key (entries state))"
+  unfolding queueing_def shard_queueing_def by blast
+
+lemma queueing_follow:
+  "queueing state \<Longrightarrow> \<not> executing_deletion (deletions state) \<Longrightarrow>
+    Shard_queued \<in> set (chain key (entries state)) \<Longrightarrow>
+      \<exists>generation. Shard_init generation \<in> set (chain key (entries state))"
+  unfolding queueing_def queued_shards_follow_active_def by blast
+
+lemma queueing_hand_over:
+  "queueing state \<Longrightarrow> chain key (entries state) = before @ Shard_init generation # after \<Longrightarrow>
+    generation = latest_generation (repository_shard_generations state key) before"
+  unfolding queueing_def generation_hand_over_def by blast
+
 lemma queueing_initial: "queueing initial_sip_state"
   by (simp add: queueing_def shard_queueing_def queued_shards_follow_active_def generation_hand_over_def
       initial_sip_state_def)
@@ -331,13 +347,8 @@ lemma queueing_append_entry:
     and "\<And>key status. shards new_entry key = Some status \<Longrightarrow> status = initial_shard_status state key"
   shows "queueing (state\<lparr>entries := entries state @ [new_entry]\<rparr>)"
 proof -
-  from assms(1) have queueing: "\<And>key. sorted_wrt chain_before (chain key (entries state))"
-    and follow: "\<And>key. \<not> executing_deletion (deletions state) \<Longrightarrow>
-      Shard_queued \<in> set (chain key (entries state)) \<Longrightarrow>
-        \<exists>generation. Shard_init generation \<in> set (chain key (entries state))"
-    and hand_over: "\<And>key before generation after. chain key (entries state) = before @ Shard_init generation # after \<Longrightarrow>
-      generation = latest_generation (repository_shard_generations state key) before"
-    by (auto simp: queueing_def shard_queueing_def queued_shards_follow_active_def generation_hand_over_def)
+  note queueing = queueing_sorted[OF assms(1)] and follow = queueing_follow[OF assms(1)]
+    and hand_over = queueing_hand_over[OF assms(1)]
   have chain_new: "\<And>key. chain key (entries state @ [new_entry]) =
       chain key (entries state) @ (case shards new_entry key of None \<Rightarrow> [] | Some status \<Rightarrow> [status])"
     by (simp add: chain_append split: option.splits)
@@ -551,13 +562,8 @@ proof -
   have chain_key_new: "chain key ?new_entries =
       chain key before @ Shard_success generation # start_first_queued generation (chain key after)"
     by (simp add: chain_append chain_hand_over)
-  from assms(1) have queueing: "\<And>other. sorted_wrt chain_before (chain other (entries state))"
-    and follow: "\<And>other. \<not> executing_deletion (deletions state) \<Longrightarrow>
-      Shard_queued \<in> set (chain other (entries state)) \<Longrightarrow>
-        \<exists>generation. Shard_init generation \<in> set (chain other (entries state))"
-    and hand_over: "\<And>other before generation after. chain other (entries state) = before @ Shard_init generation # after \<Longrightarrow>
-      generation = latest_generation (repository_shard_generations state other) before"
-    by (auto simp: queueing_def shard_queueing_def queued_shards_follow_active_def generation_hand_over_def)
+  note queueing = queueing_sorted[OF assms(1)] and follow = queueing_follow[OF assms(1)]
+    and hand_over = queueing_hand_over[OF assms(1)]
   show ?thesis
     unfolding queueing_def shard_queueing_def queued_shards_follow_active_def generation_hand_over_def
   proof (intro conjI allI impI)
