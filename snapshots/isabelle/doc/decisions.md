@@ -35,3 +35,15 @@ Entry format:
   - Why: the framework of M3.2 describes one component and its environment, and the plan had no step that composes them.
   - Risk and how to reverse: it may need rework once M4.1 to M5.2 show what a component looks like. It is scheduled after them
     for that reason.
+- **D4: The session build timeout is 1000 s** (my decision, from the M4.1 report)
+  - Decision: `CLAUDE.md` gives `-o timeout=1000` for the full build. The `timeout` option bounds the whole session, and the
+    session needs about 65 s and is growing. The per-command timeout for `process_theories` (5 s) is unchanged.
+  - Why: the old 60 s would kill a healthy build. A generous bound still catches a hang.
+  - Risk and how to reverse: a looping proof is caught later. Lower the number in `CLAUDE.md`.
+- **D5: Framework changes are deferred to M5.3** (my decision, from the M4.1 report)
+  - Decision: the M4.1 proposals (environment events as labelled steps with a sum event type, dropping the unused
+    `reachable_state` premise, a library locale for "one keyed record changes" components) are not made now. M4.1 fitted
+    without change. They are reconsidered at M5.3, when the composition needs labelled environment events for joint events.
+  - Why: changing the framework while components are being written would force reworking them. The need is concrete only at
+    composition time.
+  - Risk and how to reverse: components may need a small adaptation at M5.3.
