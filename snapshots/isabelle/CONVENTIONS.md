@@ -53,6 +53,8 @@ snapshots/isabelle/
                           entries, the write slot, the repository cleanup and the restores
   Snapshots_In_Progress_Guarantees.thy   the guarantee, the three obligations of the framework and
                           the named guarantees of the contract for every reachable state
+  Repository_Data_References.thy   the reference-graph lemmas the root protocol and the finalizer share: references_present,
+                          the references of data are never root blobs, what the data reaches depends only on the blobs it references
   Shard_Snapshotter_Contract.thy   the shard snapshotter as a primary component: its state (the data node's
                           shard snapshots, the shared footprint with the INIT markers), its rules, the abstract
                           rely, the guarantee clauses and the instance of the labelled rely-guarantee locale
@@ -67,7 +69,7 @@ snapshots/isabelle/
   Root_Protocol_Rely.thy  a step that satisfies the rely keeps the guarantee (the environment obligation)
   Root_Protocol_Steps.thy   one preservation lemma per rule (the local-step obligation)
   Root_Protocol_Guarantees.thy   the three obligations, the guarantee in every reachable state, RP-G1 to RP-G6, RP-G8,
-                          generation_monotonic and index_blobs_write_once for the component
+                          root_generation_monotonic and root_index_blobs_write_once for the component
   Finalizer_Contract.thy  the finalizer (finalizeSnapshot) as a primary component: its state (the finalize in flight, the blob
                           store, the UUID and overwrite ghosts, a read-only view of the shard results), its rules, the named
                           rely conjuncts, the guarantee clauses and the labelled rely-guarantee instance
