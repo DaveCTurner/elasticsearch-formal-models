@@ -446,4 +446,169 @@ proof -
     using listed by auto
 qed
 
+subsection \<open>Snapshot immutability\<close>
+
+text \<open>
+  Once a snapshot is finalized, the shards it records and the references of those shards are, in the
+  data of every generation written from its finalization on, those it had in the data its root blob
+  was first written with. The statement is over the ghost history of the root blobs, so it covers
+  the pending generation and the generations whose root blob the cleanup has deleted. It is derived
+  step by step from @{const keeps_snapshots}: the data a finalize writes keeps every snapshot of the
+  data at the expected generation unchanged. Deletes are not modelled, so there is no premise that
+  none has started; a later delete step must restrict the generations it covers.
+\<close>
+
+theorem finalized_snapshot_shards_immutable:
+  assumes "system.reachable state"
+    and "snapshot \<in> finalized state"
+  shows "\<exists>finalization_data.
+           written_repository_data state (finalization_generation state snapshot)
+             = Some finalization_data
+           \<and> (\<forall>root_generation repository_data.
+                finalization_generation state snapshot \<le> root_generation
+                \<longrightarrow> written_repository_data state root_generation = Some repository_data
+                \<longrightarrow> snapshot \<in> snapshots repository_data
+                  \<and> snapshot_shards repository_data snapshot
+                    = snapshot_shards finalization_data snapshot
+                  \<and> snapshot_references repository_data snapshot
+                    = snapshot_references finalization_data snapshot)"
+proof -
+  note invariant = reachable_system_invariant[OF assms(1)]
+  from invariant have history: "finalization_history state"
+    and immutable: "finalized_snapshots_immutable state"
+    by (simp_all add: system_invariant_def restore_invariant_def)
+  then have recorded: "finalizations_recorded state"
+    and keeps: "written_data_keeps_finalized state"
+    by (simp_all add: finalization_history_def)
+  from recorded assms(2) obtain finalization_gen where
+    fin: "finalization_generations state snapshot = Some finalization_gen"
+    by (auto simp: finalizations_recorded_def)
+  then have generation: "finalization_generation state snapshot = finalization_gen"
+    by (simp add: finalization_generation_def)
+  from immutable fin have
+    "\<exists>finalization_data. written_repository_data state finalization_gen = Some finalization_data
+                         \<and> (\<forall>root_generation repository_data. finalization_gen \<le> root_generation
+                              \<longrightarrow> written_repository_data state root_generation = Some repository_data
+                              \<longrightarrow> snapshot_unchanged finalization_data repository_data snapshot)"
+    unfolding finalized_snapshots_immutable_def by blast
+  then obtain finalization_data where
+    written: "written_repository_data state finalization_gen = Some finalization_data"
+    and stable: "\<forall>root_generation repository_data. finalization_gen \<le> root_generation
+                   \<longrightarrow> written_repository_data state root_generation = Some repository_data
+                   \<longrightarrow> snapshot_unchanged finalization_data repository_data snapshot"
+    by blast
+  have "\<forall>root_generation repository_data.
+          finalization_gen \<le> root_generation
+          \<longrightarrow> written_repository_data state root_generation = Some repository_data
+          \<longrightarrow> snapshot \<in> snapshots repository_data
+            \<and> snapshot_shards repository_data snapshot = snapshot_shards finalization_data snapshot
+            \<and> snapshot_references repository_data snapshot
+              = snapshot_references finalization_data snapshot"
+  proof (intro allI impI)
+    fix root_generation repository_data
+    assume "finalization_gen \<le> root_generation"
+      and root: "written_repository_data state root_generation = Some repository_data"
+    from stable this(1) root have "snapshot_unchanged finalization_data repository_data snapshot"
+      by blast
+    moreover from root have "root_generation \<in> written_generations state"
+      unfolding written_generations_def by (rule domI)
+    from keeps[unfolded written_data_keeps_finalized_def, rule_format, OF fin
+        \<open>finalization_gen \<le> root_generation\<close> this] root
+    have "snapshot \<in> snapshots repository_data" by (simp add: snapshots_in_def)
+    ultimately show "snapshot \<in> snapshots repository_data
+                     \<and> snapshot_shards repository_data snapshot
+                       = snapshot_shards finalization_data snapshot
+                     \<and> snapshot_references repository_data snapshot
+                       = snapshot_references finalization_data snapshot"
+      by (simp add: snapshot_unchanged_def)
+  qed
+  with written generation show ?thesis by auto
+qed
+
+text \<open>
+  The blobs a finalized snapshot names (@{const snapshot_blobs}): its root and index metadata
+  blobs, its shard-level @{text "snap-"} blobs and the data blobs those list, in the data its root
+  blob was first written with. They are present, and they are of kinds a restore reads.
+\<close>
+
+theorem finalized_snapshot_blobs_present:
+  assumes "system.reachable state"
+    and "snapshot \<in> finalized state"
+    and "written_repository_data state (finalization_generation state snapshot)
+         = Some finalization_data"
+  shows "snapshot_blobs (blob_store state) finalization_data snapshot \<subseteq> present_blobs (blob_store state)"
+    and "\<forall>blob_name \<in> snapshot_blobs (blob_store state) finalization_data snapshot.
+           restore_read_blob blob_name"
+proof -
+  note invariant = reachable_system_invariant[OF assms(1)]
+  from invariant have base: "base_invariant state" and immutable: "finalized_snapshots_immutable state"
+    by (simp_all add: system_invariant_def base_invariant_def)
+  from finalized_snapshot_restorable_data(2)[OF base immutable assms(2,3)]
+  show "snapshot_blobs (blob_store state) finalization_data snapshot \<subseteq> present_blobs (blob_store state)"
+    and "\<forall>blob_name \<in> snapshot_blobs (blob_store state) finalization_data snapshot.
+           restore_read_blob blob_name"
+    by (simp_all add: snapshot_blobs_present)
+qed
+
+text \<open>
+  The form of the statement about content is over a run (@{text "system_step\<^sup>*\<^sup>*"}), not over a
+  single step. The set of blobs is fixed in the first state: the blobs the snapshot names in the
+  data it was finalized with, as the first state's store reads them. Each step of the run keeps
+  every blob of the set that is present, because no step replaces or removes a blob a restore reads
+  (@{thm blobs_never_overwritten}, and the cleanup removes none of them), so the induction over the
+  run carries the step argument. A single step is the case of a run of length one.
+\<close>
+
+text \<open>
+  Over a run, the content of every blob a finalized snapshot names never changes. The model keeps
+  the content of the root @{text "snap-"} and @{text "meta-"} blobs and of the index metadata blobs
+  abstract (one constant each), so for them the statement is that no step rewrites them and every
+  reference to them stays a reference to a present blob. The content of a shard-level
+  @{text "snap-"} blob is its list of data files, and the statement says it is the same list, so
+  every data blob it names stays present with its content. Assumption A9 allows a valid capture to
+  overwrite a blob whose name is derived from a snapshot id with different bytes of the same
+  meaning. The model has no such write, and @{thm blobs_never_overwritten} shows that none of its
+  writes finds the blob present, so the theorem is about the references and the abstract content,
+  and leaves the bytes to A9. A clone of a snapshot (a later milestone) creates a second snapshot
+  that shares the first one's data blobs. For the first snapshot to stay immutable the clone must
+  only read its blobs, write blobs named after the new snapshot, list the shared data files in the
+  new snapshot's shard generation blob, and a delete of either snapshot must not remove a data blob
+  the other still references.
+\<close>
+
+theorem finalized_snapshot_blobs_never_change:
+  assumes "system.reachable state"
+    and "snapshot \<in> finalized state"
+    and "written_repository_data state (finalization_generation state snapshot)
+         = Some finalization_data"
+    and "system_step\<^sup>*\<^sup>* state state'"
+  shows "\<forall>blob_name \<in> snapshot_blobs (blob_store state) finalization_data snapshot.
+           blob_store state' blob_name = blob_store state blob_name"
+  using assms(4)
+proof (induction rule: rtranclp_induct)
+  case base
+  then show ?case by simp
+next
+  case (step intermediate final)
+  note present = finalized_snapshot_blobs_present[OF assms(1,2,3)]
+  from reachable_run[OF assms(1) step.hyps(1)] have reachable: "system.reachable intermediate" .
+  from reachable_system_invariant[OF reachable] have protection: "protection_invariant intermediate"
+    by (simp add: system_invariant_def)
+  from reachable_system_invariant[OF system.reachable_step[OF reachable step.hyps(2)]]
+  have no_overwrite: "\<not> blob_overwritten final"
+    by (simp add: system_invariant_def integrity_invariant_def no_blob_overwrite_def)
+  note keeps = system_step_keeps_read_blobs[OF protection step.hyps(2) no_overwrite]
+  show ?case
+  proof
+    fix blob_name
+    assume member: "blob_name \<in> snapshot_blobs (blob_store state) finalization_data snapshot"
+    with present have read: "restore_read_blob blob_name" and "blob_store state blob_name \<noteq> None"
+      by (auto simp: present_blobs_def)
+    with step.IH member have "blob_store intermediate blob_name \<noteq> None" by simp
+    with keeps read have "blob_store final blob_name = blob_store intermediate blob_name"
+      by (simp add: store_keeps_read_blobs_def)
+    with step.IH member show "blob_store final blob_name = blob_store state blob_name" by simp
+  qed
+qed
+
 end
