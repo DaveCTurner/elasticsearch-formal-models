@@ -36,6 +36,16 @@ satisfies the rely and leaves `local` alone. The rely may depend on the current 
    `refines_environment` (the relation survives every rely step). `refinement_holds` gives, for every reachable
    state, a reachable contract state related to it. Use the guarantee from step 5.
 
+## A subsystem with no shared state
+
+A contract that is its own machine and shares nothing with the others (the SIP machine) needs no shared state and no
+refinement proof. Take `'shared = unit` and a trivial rely (an environment step then changes nothing the machine can see). The
+other subsystems only *choose the next event*, so their good behaviour is a hypothesis of each rule that consumes an event
+(`sip_rely_input` for SIP-R1 to R3), and every step is a local step. Steps 1 to 5 above apply unchanged
+(`labelled_rely_guarantee`, then `guarantee_holds`, with the environment obligation trivial). Step 6 is omitted because there is
+no separate contract machine: the guarantee is stated on the machine itself. A refinement proof is needed only when a contract
+abstracts a larger implementation (a subsystem that runs over shared blobs).
+
 ## Events of two subsystems
 
 A shared event such as `report_shard_generation` is a labelled step with that event in each subsystem, with its own
