@@ -21,7 +21,7 @@ section "Tasks and records" at the end.
 
 | Rule | Java | Atomicity | Abstraction | Name |
 | --- | --- | --- | --- | --- |
-| `start_snapshot` | `snapshots/SnapshotsService.java:324` (`createSnapshot`) | one master-service task, atomic `execute` | Reads the safe generation's data in the same step as the task (the Java reads first and the task checks the generation). One snapshot in progress, one index, one shard. | none |
+| `start_snapshot` | `snapshots/SnapshotsService.java:324` (`createSnapshot`); the shard generation comes from `ShardGenerations` into the shard's `ShardSnapshotStatus` | one master-service task, atomic `execute` | Reads the safe generation's data in the same step as the task (the Java reads first and the task checks the generation). The shard status carries the generation the data records for the shard, or `_new`. The snapshot id must be absent from the data of the safe generation, from the finalized snapshots and from those in progress (a fresh id, assumption A3). Snapshots run in sequence: one in progress, one index, one shard. | none |
 | `start_finalize_snapshot` | `snapshots/SnapshotsService.java:2320` (`endSnapshot`) | local hand-over to `finalizeSnapshot`, no shared effect | The master's `repositoryStateId` is the safe generation at this moment. | none |
 
 ## `Snapshot_Shards_Service.thy` (data node, `SnapshotShardsService`)
@@ -35,10 +35,10 @@ section "Tasks and records" at the end.
 
 | Rule | Java | Atomicity | Abstraction | Name |
 | --- | --- | --- | --- | --- |
-| `read_shard_generation` | BSR 4250-4358 (`buildBlobStoreIndexShardSnapshots`, read at 4262-4266) | one blob read | The recovery path for a missing shard generation blob (4267-4350) and the LIST of a null generation (3567) are not modelled. A first snapshot (`_new`) skips this rule. | none |
-| `write_shard_generation_blob` | BSR 3687-3716 (`doSnapshotShard`, write at 3697) | one blob write; the file diff (3591-3659) is local and merges into it | Chooses the new data files and the new shard generation here. No deduplication: every file is new. | none |
+| `read_shard_generation` | BSR 4250-4358 (`buildBlobStoreIndexShardSnapshots`, read at 4262-4266) | one blob read | The blob read is the shard generation the master supplied, which the data of the safe generation names. The recovery path for a missing blob (4267-4350) and the LIST of a null generation (3567) are not modelled: a read of an absent blob has no step, and the invariant proves the blob present (`shard_snapshot_integrity_at`, `in_progress_integrity`). A first snapshot of a shard (`_new`) skips this rule. | none |
+| `write_shard_generation_blob` | BSR 3687-3716 (`doSnapshotShard`, write at 3697) | one blob write; the file diff (3591-3659) is local and merges into it | Chooses the new data files and the new shard generation here. The blob lists the history read from the previous generation plus this snapshot's files. No deduplication: every file is new. | none |
 | `write_data_blob` | BSR 4399-4468 (`snapshotFile`, write at 4445) | one blob write per file; uploads run concurrently | Multi-part files and the verification read (4465) are not modelled. Failure cleanup (3821) is not modelled. | none |
-| `write_shard_snapshot_blob` | BSR 3799 | one blob write, on the thread of the last upload | `afterWriteSnapBlob` (legacy) is not modelled. | none |
+| `write_shard_snapshot_blob` | BSR 3799 | one blob write, on the thread of the last upload | `afterWriteSnapBlob` (legacy) is not modelled. Lists the files of this snapshot only (the history is in the shard generation blob). | none |
 
 ## `Blob_Store_Repository.thy`: `finalizeSnapshot`
 
@@ -51,7 +51,7 @@ section "Tasks and records" at the end.
 
 | Rule | Java | Atomicity | Abstraction | Name |
 | --- | --- | --- | --- | --- |
-| `start_write_index_gen` | BSR 2109-2133 and 3036-3048 | local: computes the new data, checks `genId == expectedGen` | The check holds by construction. `addSnapshot` idempotency (`RepositoryData.java:358-363`) is not modelled: the snapshot id is fresh. | none |
+| `start_write_index_gen` | BSR 2109-2133 and 3036-3048 | local: computes the new data, checks `genId == expectedGen` | The check holds by construction. `addSnapshot` idempotency (`RepositoryData.java:358-363`) is not modelled: the snapshot id is fresh, and `in_progress_not_in_repository` proves it is not in the existing data, so the new data keeps each earlier snapshot unchanged (`keeps_snapshots`). | none |
 | `set_pending_generation` | BSR 3051-3135 (step 1) | one master-service task | Reads `pending` from the cluster state, where the Java line 3093 reads the repository object's cached field (JAVA-6). The reset of `generation` for unknown or best-effort repositories (3068-3084) and the read-only failure (3056-3065) are not modelled. | none |
 | `ensure_safe_generation_exists` | BSR 3335-3369, call at 3193 | one `blobExists` effect, after step 1 and before the write | The listing of the last writer before `markRepoCorrupted` (3342-3349) is not modelled. | none |
 | `mark_repo_corrupted` | BSR 2900-2950 | one master-service task | The operation always fails afterwards. Proved unreachable. | none |
