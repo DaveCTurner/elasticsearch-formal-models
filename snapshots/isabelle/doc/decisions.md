@@ -240,3 +240,11 @@ Entry format:
   - Why: each link relates the master's entries (no component state of its own beyond SIP's guarantee) to the finalize, the markers and the store; none belongs to one component's guarantee. The M5-9 design note on L2 asks for the
     components to state what they can, and these are the ones that remain.
   - Risk and how to reverse: none, consequences of the rules.
+
+- **D33: L1b is proved from the links, the delete's listed blobs (`live_delete_listed`) and L3** (my decision, M5.6)
+  - Decision: `live_delete_listed` (a conjunct of `live_set`) says the blobs a delete has listed (root listing and shard listings, by position) are named after snapshots that are minted and have no entry. It is
+    established at the listing from `present_blob_dead` (while a delete holds the write slot, a present blob named after a snapshot is the blob of a snapshot with no entry: the finalize does not hold the slot, and
+    `executing_queued` keeps every shard of an entry queued) and carried because entries gain only fresh ids. `live_fresh_snapshots_step` uses it for the delete's list, the container clause L3 for the blobs a tail finds
+    in a dropped container, and nothing for the finalize's list (it names no snapshot).
+  - Why: this is the argument that a listed blob stays unreachable: its snapshot id was minted once and no later create mints it again (A3).
+  - Risk and how to reverse: none; the clause is a consequence of the rules. L3 is still a locale hypothesis, so L1b is proved under it.

@@ -1762,4 +1762,461 @@ proof -
   show ?thesis by (simp add: snapshot_links_def)
 qed
 
+subsection \<open>The blobs a delete has listed\<close>
+
+text \<open>
+  The blobs that the delete in flight has listed, from the root listing and the shard listings, and
+  that its removal list may take. Each is the blob of a snapshot that has an entry no longer, so it
+  stays dead (A3): no create mints an id equal to it.
+\<close>
+
+primrec shard_progress_blobs :: "shard_progress \<Rightarrow> blob_name set"
+  where "shard_progress_blobs Shard_to_list = {}"
+  | "shard_progress_blobs (Shard_listed names) = names"
+  | "shard_progress_blobs (Shard_read names history) = names"
+  | "shard_progress_blobs (Shard_rewritten update retained blobs) = blobs"
+
+definition rewrite_progress_blobs :: "shard_rewrites \<Rightarrow> blob_name set"
+  where "rewrite_progress_blobs rewrite_map =
+    (\<Union>key. case rewrite_map key of None \<Rightarrow> {} | Some progress \<Rightarrow> shard_progress_blobs progress)"
+
+lemma rewrite_progress_blobs_member:
+  "rewrite_map key = Some progress \<Longrightarrow> blob_name \<in> shard_progress_blobs progress
+    \<Longrightarrow> blob_name \<in> rewrite_progress_blobs rewrite_map"
+proof -
+  assume "rewrite_map key = Some progress" and "blob_name \<in> shard_progress_blobs progress"
+  then have "blob_name \<in> (case rewrite_map key of None \<Rightarrow> {} | Some progress \<Rightarrow> shard_progress_blobs progress)"
+    by simp
+  then show ?thesis unfolding rewrite_progress_blobs_def by (rule UN_I[OF UNIV_I])
+qed
+
+lemma rewrite_progress_blobs_initial: "rewrite_progress_blobs (initial_rewrites old targets) = {}"
+  unfolding rewrite_progress_blobs_def initial_rewrites_def
+  by (auto split: if_splits)
+
+lemma rewrite_progress_blobs_update:
+  "blob_name \<in> rewrite_progress_blobs (rewrite_map(key \<mapsto> progress))
+    \<Longrightarrow> blob_name \<in> rewrite_progress_blobs rewrite_map \<or> blob_name \<in> shard_progress_blobs progress"
+  unfolding rewrite_progress_blobs_def by (auto split: if_splits)
+
+primrec delete_position_listed :: "delete_position \<Rightarrow> blob_name set"
+  where "delete_position_listed (List_root_blobs targets expected) = {}"
+  | "delete_position_listed (Read_old_data targets expected root_blobs) = root_blobs"
+  | "delete_position_listed (List_index_containers targets expected root_blobs old) = root_blobs"
+  | "delete_position_listed (Rewrite_shards run rewrite_map) =
+      run_root_blobs run \<union> rewrite_progress_blobs rewrite_map"
+  | "delete_position_listed (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data) =
+      run_root_blobs run \<union> rewrite_removal_blobs rewrite_map"
+  | "delete_position_listed (Report_deleted run rewrite_map new_data published removals) =
+      run_root_blobs run \<union> rewrite_removal_blobs rewrite_map"
+  | "delete_position_listed (Emit_removal_list run rewrite_map new_data published removals) =
+      run_root_blobs run \<union> rewrite_removal_blobs rewrite_map"
+
+lemma rewrite_removal_blobs_progress: "rewrite_removal_blobs rewrite_map \<subseteq> rewrite_progress_blobs rewrite_map"
+  unfolding rewrite_removal_blobs_def rewrite_progress_blobs_def
+  by (auto split: option.splits shard_progress.splits)
+
+lemma delete_step_listed:
+  assumes "delete_step local shared event local' shared'" and "local = Some position"
+    and "local' = Some position'" and "blob_name \<in> delete_position_listed position'"
+  shows "blob_name \<in> delete_position_listed position
+         \<or> (delete_store shared blob_name \<noteq> None \<and> \<not> delete_position_emitting position)"
+  using assms(1) unfolding delete_step_def
+proof (elim disjE conjE exE)
+  assume "delete_list_root_blobs local shared local' shared'"
+  with assms(2,3,4) show ?thesis
+    by (auto simp: delete_list_root_blobs_def list_blobs_by_prefix_def)
+next
+  assume "delete_read_old_data local shared local' shared'"
+  with assms(2,3,4) show ?thesis
+    by (auto simp: delete_read_old_data_def split: if_splits option.splits)
+next
+  assume "delete_list_index_containers local shared local' shared'"
+  with assms(2,3,4) show ?thesis by (auto simp: delete_list_index_containers_def rewrite_progress_blobs_initial)
+next
+  fix key
+  assume "delete_list_shard key local shared local' shared'"
+  then obtain run rewrite_map names repository_store' where
+    position: "local = Some (Rewrite_shards run rewrite_map)"
+    and listed: "(names, repository_store') \<in> list_blobs_by_prefix
+                                                  (\<lambda>blob_name key'. blob_shard blob_name = Some key')
+                                                  key
+                                                  (delete_store shared)"
+    and new: "local' = Some (Rewrite_shards run (rewrite_map(key \<mapsto> Shard_listed names)))"
+    by (auto simp: delete_list_shard_def)
+  from assms(2) position have p0: "position = Rewrite_shards run rewrite_map" by simp
+  from assms(3) new have p': "position' = Rewrite_shards run (rewrite_map(key \<mapsto> Shard_listed names))" by simp
+  from assms(4) have "blob_name \<in> run_root_blobs run
+                      \<or> blob_name \<in> rewrite_progress_blobs (rewrite_map(key \<mapsto> Shard_listed names))"
+    unfolding p' by simp
+  then show ?thesis
+  proof
+    assume "blob_name \<in> run_root_blobs run"
+    with p0 show ?thesis by simp
+  next
+    assume "blob_name \<in> rewrite_progress_blobs (rewrite_map(key \<mapsto> Shard_listed names))"
+    from rewrite_progress_blobs_update[OF this] show ?thesis
+    proof
+      assume "blob_name \<in> rewrite_progress_blobs rewrite_map"
+      with p0 show ?thesis by simp
+    next
+      assume "blob_name \<in> shard_progress_blobs (Shard_listed names)"
+      with listed p0 show ?thesis by (auto simp: list_blobs_by_prefix_def)
+    qed
+  qed
+next
+  fix key
+  assume "delete_read_shard_generation key local shared local' shared'"
+  then obtain run rewrite_map names entries where
+    position: "local = Some (Rewrite_shards run rewrite_map)"
+    and listed: "rewrite_map key = Some (Shard_listed names)"
+    and new: "local' = Some (Rewrite_shards run
+        (rewrite_map(key \<mapsto>
+           (let retained = retain_entries (surviving_names (run_old run) (run_targets run) (fst key)) entries
+            in if entries_empty retained then Shard_rewritten
+                                                  Deleted_shard_generation
+                                                  retained
+                                                  names
+               else Shard_read names entries))))"
+    by (auto simp: delete_read_shard_generation_def)
+  define progress where "progress = (let retained = retain_entries
+        (surviving_names (run_old run) (run_targets run) (fst key)) entries
+                                     in if entries_empty retained then Shard_rewritten
+                                                                           Deleted_shard_generation
+                                                                           retained
+                                                                           names
+                                        else Shard_read names entries)"
+  from new have new': "local' = Some (Rewrite_shards run (rewrite_map(key \<mapsto> progress)))"
+    by (simp add: progress_def)
+  have progress_blobs: "shard_progress_blobs progress \<subseteq> names"
+    by (auto simp: progress_def Let_def split: if_splits)
+  from assms(2) position have p0: "position = Rewrite_shards run rewrite_map" by simp
+  from assms(3) new' have p': "position' = Rewrite_shards run (rewrite_map(key \<mapsto> progress))" by simp
+  from assms(4) have "blob_name \<in> run_root_blobs run
+                      \<or> blob_name \<in> rewrite_progress_blobs (rewrite_map(key \<mapsto> progress))"
+    unfolding p' by simp
+  then show ?thesis
+  proof
+    assume "blob_name \<in> run_root_blobs run"
+    with p0 show ?thesis by simp
+  next
+    assume "blob_name \<in> rewrite_progress_blobs (rewrite_map(key \<mapsto> progress))"
+    from rewrite_progress_blobs_update[OF this] show ?thesis
+    proof
+      assume "blob_name \<in> rewrite_progress_blobs rewrite_map"
+      with p0 show ?thesis by simp
+    next
+      assume "blob_name \<in> shard_progress_blobs progress"
+      with progress_blobs rewrite_progress_blobs_member[where rewrite_map=rewrite_map and key=key and progress="Shard_listed names", OF listed] p0 show ?thesis by auto
+    qed
+  qed
+next
+  fix key
+  assume "delete_write_shard_generation key local shared local' shared'"
+  then obtain run rewrite_map names history new_uuid where
+    position: "local = Some (Rewrite_shards run rewrite_map)"
+    and read: "rewrite_map key = Some (Shard_read names history)"
+    and new: "local' = Some (Rewrite_shards run
+        (rewrite_map(key \<mapsto>
+           Shard_rewritten
+               (Updated_shard_generation new_uuid)
+               (retain_entries (surviving_names (run_old run) (run_targets run) (fst key)) history)
+               (shard_removal_blobs
+                    (index_snapshots (run_old run) (fst key) - run_targets run)
+                    (retain_entries (surviving_names (run_old run) (run_targets run) (fst key)) history)
+                    names))))"
+    by (auto simp: delete_write_shard_generation_def)
+  define progress where "progress = Shard_rewritten
+                                        (Updated_shard_generation new_uuid)
+                                        (retain_entries (surviving_names
+                                                             (run_old run)
+                                                             (run_targets run)
+                                                             (fst key)) history)
+                                        (shard_removal_blobs
+                                             (index_snapshots (run_old run) (fst key) - run_targets run)
+                                             (retain_entries (surviving_names
+                                                                  (run_old run)
+                                                                  (run_targets run)
+                                                                  (fst key)) history)
+                                             names)"
+  from new have new': "local' = Some (Rewrite_shards run (rewrite_map(key \<mapsto> progress)))"
+    by (simp add: progress_def)
+  have progress_blobs: "shard_progress_blobs progress \<subseteq> names"
+    by (auto simp: progress_def shard_removal_blobs_def split: if_splits)
+  from assms(2) position have p0: "position = Rewrite_shards run rewrite_map" by simp
+  from assms(3) new' have p': "position' = Rewrite_shards run (rewrite_map(key \<mapsto> progress))" by simp
+  from assms(4) have "blob_name \<in> run_root_blobs run
+                      \<or> blob_name \<in> rewrite_progress_blobs (rewrite_map(key \<mapsto> progress))"
+    unfolding p' by simp
+  then show ?thesis
+  proof
+    assume "blob_name \<in> run_root_blobs run"
+    with p0 show ?thesis by simp
+  next
+    assume "blob_name \<in> rewrite_progress_blobs (rewrite_map(key \<mapsto> progress))"
+    from rewrite_progress_blobs_update[OF this] show ?thesis
+    proof
+      assume "blob_name \<in> rewrite_progress_blobs rewrite_map"
+      with p0 show ?thesis by simp
+    next
+      assume "blob_name \<in> shard_progress_blobs progress"
+      with progress_blobs rewrite_progress_blobs_member[where rewrite_map=rewrite_map and key=key and progress="Shard_read names history", OF read] p0 show ?thesis by auto
+    qed
+  qed
+next
+  fix targets expected
+  assume "delete_start targets expected local shared local' shared'"
+  with assms(3,4) show ?thesis by (auto simp: delete_start_def)
+next
+  fix new_data expected
+  assume "delete_send_write_index_gen new_data expected local shared local' shared'"
+  with assms(2,3,4) show ?thesis
+    by (auto simp: delete_send_write_index_gen_def dest: rewrite_removal_blobs_progress[THEN subsetD])
+next
+  fix new_generation
+  assume "delete_receive_published new_generation local shared local' shared'"
+  with assms(2,3,4) show ?thesis by (auto simp: delete_receive_published_def)
+next
+  fix new_generation shard_gens
+  assume "delete_report_done new_generation shard_gens local shared local' shared'"
+  with assms(2,3,4) show ?thesis by (auto simp: delete_report_done_def)
+next
+  fix blobs containers
+  assume "delete_emit_removal_list blobs containers local shared local' shared'"
+  with assms(3,4) show ?thesis by (auto simp: delete_emit_removal_list_def)
+qed
+
+lemma delete_step_listed_start:
+  assumes "delete_step None shared event (Some position') shared'"
+  shows "delete_position_listed position' = {}"
+  using assms
+  by (auto simp: delete_step_def delete_list_root_blobs_def delete_read_old_data_def
+      delete_list_index_containers_def delete_list_shard_def delete_read_shard_generation_def
+      delete_write_shard_generation_def delete_start_def delete_send_write_index_gen_def
+      delete_receive_published_def delete_report_done_def delete_emit_removal_list_def)
+
+text \<open>
+  While a delete holds the write slot, a blob named after a snapshot that is present is the blob of
+  a snapshot that has no entry: nothing finalizes (the slot is the delete's), and no shard snapshot of
+  an entry has started (they are queued behind the delete).
+\<close>
+
+lemma present_blob_dead:
+  assumes "system_guarantee sys" and "snapshot_links sys"
+    and "write_task (system_sip sys) = Write_deleting expected"
+    and "system_store (system_common sys) blob_name \<noteq> None"
+    and "blob_derived_snapshot blob_name = Some snapshot_id"
+  shows "snapshot_id \<in> system_created sys \<and> snapshot_id \<notin> entry_snapshots (system_sip sys)"
+proof -
+  from assms(2) have store: "link_store sys" and finalize_slot: "link_finalize_slot sys"
+    by (simp_all add: snapshot_links_def)
+  from assms(1) have queued: "executing_queued (system_sip sys)" and
+    exclusion: "exclusion (system_sip sys)"
+    by (simp_all add: system_guarantee_def sip_guarantee_def)
+  from exclusion assms(3) have executing: "executing_deletion (deletions (system_sip sys))"
+    by (simp add: exclusion_def write_slot_exclusion_def)
+  show ?thesis
+  proof (cases blob_name)
+    case (Snapshot_info_blob other)
+    with assms(5) have named: "other = snapshot_id" by simp
+    from store assms(4) Snapshot_info_blob named have link: "snapshot_id \<in> system_created sys
+                                                             \<and> (snapshot_id \<in> entry_snapshots (system_sip sys)
+                                                                 \<longrightarrow> (\<exists>position. system_finalize sys = Some position
+                                                                               \<and> finalize_position_snapshot position = snapshot_id))"
+      unfolding link_store_def by blast
+    show ?thesis
+    proof (intro conjI notI)
+      from link show "snapshot_id \<in> system_created sys" by simp
+    next
+      assume member: "snapshot_id \<in> entry_snapshots (system_sip sys)"
+      with link obtain position where position: "system_finalize sys = Some position"
+        and snap: "finalize_position_snapshot position = snapshot_id" by blast
+      from finalize_slot position have slot: "if finalize_position_emitting position
+          then finalize_position_snapshot position \<notin> entry_snapshots (system_sip sys)
+          else \<exists>expected. write_task (system_sip sys)
+                        = Write_finalizing (finalize_position_snapshot position) expected"
+        by (simp add: link_finalize_slot_def)
+      show False
+      proof (cases "finalize_position_emitting position")
+        case True
+        with slot snap member show False by simp
+      next
+        case False
+        with slot assms(3) show False by auto
+      qed
+    qed
+  next
+    case (Global_metadata_blob other)
+    with assms(5) have named: "other = snapshot_id" by simp
+    from store assms(4) Global_metadata_blob named
+    have link: "snapshot_id \<in> system_created sys
+                \<and> (snapshot_id \<in> entry_snapshots (system_sip sys)
+                    \<longrightarrow> (\<exists>position. system_finalize sys = Some position
+                                  \<and> finalize_position_snapshot position = snapshot_id))"
+      unfolding link_store_def by blast
+    show ?thesis
+    proof (intro conjI notI)
+      from link show "snapshot_id \<in> system_created sys" by simp
+    next
+      assume member: "snapshot_id \<in> entry_snapshots (system_sip sys)"
+      with link obtain position where position: "system_finalize sys = Some position"
+        and snap: "finalize_position_snapshot position = snapshot_id" by blast
+      from finalize_slot position have slot: "if finalize_position_emitting position
+          then finalize_position_snapshot position \<notin> entry_snapshots (system_sip sys)
+          else \<exists>expected. write_task (system_sip sys)
+                        = Write_finalizing (finalize_position_snapshot position) expected"
+        by (simp add: link_finalize_slot_def)
+      show False
+      proof (cases "finalize_position_emitting position")
+        case True
+        with slot snap member show False by simp
+      next
+        case False
+        with slot assms(3) show False by auto
+      qed
+    qed
+  next
+    case (Shard_snapshot_blob index shard other)
+    with assms(5) have named: "other = snapshot_id" by simp
+    from store assms(4) Shard_snapshot_blob named have link: "snapshot_id \<in> system_created sys
+                                                              \<and> (\<forall>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
+                                                                   \<longrightarrow> nonqueued entry (index, shard))"
+      unfolding link_store_def by blast
+    show ?thesis
+    proof (intro conjI notI)
+      from link show "snapshot_id \<in> system_created sys" by simp
+    next
+      assume "snapshot_id \<in> entry_snapshots (system_sip sys)"
+      then obtain entry where "entry \<in> set (entries (system_sip sys))" "snapshot entry = snapshot_id"
+        by (auto simp: entry_snapshots_def)
+      with link have "nonqueued entry (index, shard)" by blast
+      then obtain status where "shards entry (index, shard) = Some status" "status \<noteq> Snapshots_In_Progress.Shard_queued"
+        by (auto simp: nonqueued_def)
+      with queued executing \<open>entry \<in> _\<close> show False by (auto simp: executing_queued_def)
+    qed
+  qed (use assms(5) in auto)
+qed
+
+definition live_delete_listed :: "system \<Rightarrow> bool"
+  where "live_delete_listed sys =
+    (\<forall>position. system_delete sys = Some position
+       \<longrightarrow> (\<forall>blob_name \<in> delete_position_listed position. \<forall>snapshot_id.
+              blob_derived_snapshot blob_name = Some snapshot_id
+              \<longrightarrow> snapshot_id \<in> system_created sys \<and> snapshot_id \<notin> entry_snapshots (system_sip sys)))"
+
+lemma live_delete_listed_initial:
+  assumes "system_initial sys"
+  shows "live_delete_listed sys"
+  using assms by (simp add: live_delete_listed_def system_initial_def delete_initial_def)
+
+lemma live_delete_listed_delete_step:
+  assumes "system_guarantee sys" and "snapshot_links sys" and "live_delete_listed sys"
+    and "delete_step
+             (system_delete sys)
+             (delete_view (system_common sys))
+             event
+             delete_after
+             shared1"
+    and "delete_after = Some position'"
+  shows "\<forall>blob_name \<in> delete_position_listed position'. \<forall>snapshot_id.
+           blob_derived_snapshot blob_name = Some snapshot_id
+           \<longrightarrow> snapshot_id \<in> system_created sys \<and> snapshot_id \<notin> entry_snapshots (system_sip sys)"
+proof (cases "system_delete sys")
+  case None
+  from assms(4,5) None delete_step_listed_start show ?thesis by auto
+next
+  case (Some position)
+  show ?thesis
+  proof (intro ballI allI impI)
+    fix blob_name snapshot_id
+    assume member: "blob_name \<in> delete_position_listed position'"
+      and derived: "blob_derived_snapshot blob_name = Some snapshot_id"
+    from delete_step_listed[OF assms(4)[unfolded Some] refl assms(5) member]
+    show
+      "snapshot_id \<in> system_created sys \<and> snapshot_id \<notin> entry_snapshots (system_sip sys)"
+    proof
+      assume "blob_name \<in> delete_position_listed position"
+      with assms(3) Some derived show ?thesis by (auto simp: live_delete_listed_def)
+    next
+      assume "delete_store (delete_view (system_common sys)) blob_name \<noteq> None
+              \<and> \<not> delete_position_emitting position"
+      then have present: "system_store (system_common sys) blob_name \<noteq> None"
+        and not_emitting: "\<not> delete_position_emitting position" by (auto simp: delete_view_def)
+      from assms(2) have slot: "link_delete_slot sys" by (simp add: snapshot_links_def)
+      from slot Some not_emitting obtain expected where
+        "write_task (system_sip sys) = Write_deleting expected" by (auto simp: link_delete_slot_def)
+      from present_blob_dead[OF assms(1,2) this present derived]
+      show ?thesis .
+    qed
+  qed
+qed
+
+lemma live_delete_listed_step:
+  assumes "system_guarantee sys" and "snapshot_links sys" and "live_delete_listed sys"
+    and "system_step participants sys sys'"
+  shows "live_delete_listed sys'"
+proof -
+  have inherit: "\<And>snapshot_id. snapshot_id \<in> system_created sys
+                               \<and> snapshot_id \<notin> entry_snapshots (system_sip sys)
+      \<Longrightarrow> snapshot_id \<in> system_created sys' \<and> snapshot_id \<notin> entry_snapshots (system_sip sys')"
+  proof -
+    fix snapshot_id
+    assume "snapshot_id \<in> system_created sys \<and> snapshot_id \<notin> entry_snapshots (system_sip sys)"
+    moreover from system_step_sip_events[OF assms(4)] have "system_created sys \<subseteq> system_created sys'"
+      by auto
+    ultimately show "snapshot_id \<in> system_created sys'
+                     \<and> snapshot_id \<notin> entry_snapshots (system_sip sys')"
+      using step_entry_snapshots[OF _ _ assms(4), of snapshot_id] by blast
+  qed
+  show ?thesis
+    unfolding live_delete_listed_def
+  proof (intro allI impI ballI)
+    fix position' blob_name snapshot_id
+    assume new: "system_delete sys' = Some position'"
+      and member: "blob_name \<in> delete_position_listed position'"
+      and derived: "blob_derived_snapshot blob_name = Some snapshot_id"
+    have before: "snapshot_id \<in> system_created sys \<and> snapshot_id \<notin> entry_snapshots (system_sip sys)"
+    proof (cases "Delete_component \<in> participants")
+      case False
+      with assms(4) new have "system_delete sys = Some position'" using system_step_frame_locals by auto
+      with assms(3) member derived show ?thesis by (auto simp: live_delete_listed_def)
+    next
+      case True
+      from assms(4) True new show ?thesis
+      proof (cases rule: system_step.cases)
+        case (delete_alone delete_after shared_after)
+        with new have "delete_after = Some position'" by simp
+        from live_delete_listed_delete_step[OF assms(1,2,3) _ this] delete_alone member derived
+        show ?thesis
+          by blast
+      next
+        case (root_request_delete request delete_after root_after)
+        with new have "delete_after = Some position'" by simp
+        from live_delete_listed_delete_step[OF assms(1,2,3) _ this] root_request_delete member derived
+        show ?thesis by blast
+      next
+        case (root_publish_delete result root_after shared_after delete_after)
+        with new have "delete_after = Some position'" by simp
+        from live_delete_listed_delete_step[OF assms(1,2,3) _ this] root_publish_delete member derived
+        show ?thesis by blast
+      next
+        case (delete_request request sip_after delete_after)
+        with new have "delete_after = Some position'" by simp
+        from live_delete_listed_delete_step[OF assms(1,2,3) _ this] delete_request member derived
+        show ?thesis by blast
+      next
+        case (delete_report reported_generation reported_shards delete_after sip_after)
+        with new have "delete_after = Some position'" by simp
+        from live_delete_listed_delete_step[OF assms(1,2,3) _ this] delete_report member derived
+        show ?thesis by blast
+      next
+        case (delete_list request delete_after removal_after)
+        with new show ?thesis by (auto simp: delete_step_def delete_emit_removal_list_def)
+      qed auto
+    qed
+    from inherit[OF before] show "snapshot_id \<in> system_created sys'
+                                  \<and> snapshot_id \<notin> entry_snapshots (system_sip sys')" .
+  qed
+qed
+
 end
