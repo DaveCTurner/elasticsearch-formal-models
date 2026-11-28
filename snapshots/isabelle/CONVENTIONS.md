@@ -92,6 +92,12 @@ snapshots/isabelle/
   Delete_Snapshots_Steps.thy, Delete_Snapshots_Writes.thy   one preservation lemma per rule (the local-step obligation)
   Delete_Snapshots_Guarantees.thy   the three obligations, the guarantee in every reachable state, DC-G4, DC-G5, the removal list
                           (DC-G1, DC-G6) and the facts about what the delete writes
+  Removal_Tails_Contract.thy   the removal tails as a primary component: the records, the rules (receive a list, remove a blob, list a
+                          container, finish), the protected set as a locale parameter, the three rely conjuncts and the guarantee clauses
+  Removal_Tails_Rely.thy   a step that satisfies the rely keeps the guarantee (the environment obligation)
+  Removal_Tails_Steps.thy   one preservation lemma per rule (the local-step obligation)
+  Removal_Tails_Guarantees.thy   the three obligations, the guarantee in every reachable state, DC-G1 (local), DC-G2, DC-G3, DC-G6 (local),
+                          the fixed list
   Map_Utilities.thy       map restriction, update and domain lemmas (only if shared by several theories)
 
   Blob_Container.thy      BlobContainer: blobs, operations and their outcomes

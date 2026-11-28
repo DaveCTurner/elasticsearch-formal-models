@@ -35,7 +35,7 @@ names and invariants earlier ones chose.
 | M4-R | [M4-R.md](M4-R.md) | Review and refactor M4 | done (bc98931, 709ce26, b3c09a0, 92c386f, 964aea6) |
 | M4-C | [M4-C.md](M4-C.md) | Contract review of M4 | done (55ebe87) |
 | M5.1 | [M5-1.md](M5-1.md) | The delete as a primary component, up to `Delete_done`; SIP no-op branch for a covered delete | done (2073a2c) |
-| M5.2 | [M5-2.md](M5-2.md) | The removal tails (finalize tail and delete tail), protected set owned by DC | todo |
+| M5.2 | [M5-2.md](M5-2.md) | The removal tails (finalize tail and delete tail), protected set owned by DC | done (112ec77) |
 | M5.3 | M5-3.md | Restore with the in-use rule | todo |
 | M5.4 | M5-4.md | The system composition of the components and the assume-guarantee theorem | todo |
 | M5-R | M5-R.md | Review and refactor M5 | todo |

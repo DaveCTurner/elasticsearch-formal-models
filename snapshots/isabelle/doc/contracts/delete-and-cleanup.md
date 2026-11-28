@@ -1,7 +1,6 @@
 # Delete and cleanup (DC)
 
-Status: partly modelled (finalize's cleanup tail in the monolith, and the snapshot delete up to `Delete_done` as a primary component, M5.1). Subsystem layer.
-The removal tails are M5.2. Per-row status: [status.md](status.md).
+Status: partly modelled (finalize's cleanup tail in the monolith, the snapshot delete up to `Delete_done` as a primary component, M5.1, and the removal tails as a primary component, M5.2). Subsystem layer. Per-row status: [status.md](status.md).
 
 ## Java
 
@@ -134,6 +133,13 @@ writes only shard generation blobs with fresh UUIDs and removes nothing (`delete
 DC-G4, DC-G5 and the list of DC-G1 and DC-G6 (see status.md). The delete takes as a guard of its start that the data of the expected generation has unique
 snapshot names and a sound history (`history_sound`: the shard generation blob has, for each snapshot the data records for the shard, an entry that includes the
 files of the snapshot's `snap-` blob). That is the system-level sound shard generation clause (D7), proved by no component yet.
+
+**The removal tails component** (M5.2: `Removal_Tails_Contract`, `_Rely`, `_Steps`, `_Guarantees`; imports data-level theories only). Local state: the removal records (several at once: the list as received,
+fixed, and the blobs and containers still to do) and a ghost of the lists received. Shared state: the blob store and an opaque view. The **protected set is a parameter** of the locale `removal_tails`
+(`protected_blobs`, a function of the shared state), instantiated by the composition. Rules: receive a finalize list (`Cleanup_list`) or a delete list (`Delete_cleanup_list`), remove one blob, list one container
+(the container drop is a listing effect followed by removals of what was found), finish a record. No events out. Rely `removal_rely`: `rely_removal_listed_blobs_unprotected`,
+`rely_removal_container_blobs_unprotected`, `rely_removal_containers_unwritten`; the parameter is assumed to shrink when blobs are removed. Proved in every reachable state (`removal_guarantee_holds`): DC-G1 (local), DC-G2
+(against the parameter), DC-G3 and the independence of overlapping records (DC-G6, local), and that a record's list never changes. Not modelled: failed or retried removals, tails across a master change, DC-G7 (phase F).
 
 ## Open questions
 
