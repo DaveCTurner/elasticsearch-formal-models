@@ -44,7 +44,7 @@ text \<open>
 datatype shard_update = Updated_shard_generation uuid | Deleted_shard_generation
 
 text \<open>
-  The data without the removed snapshots (@{text "RepositoryData.java:467-515"}). The snapshots go,
+  The data without the removed snapshots (@{text "RepositoryData.java:467-510"}). The snapshots go,
   with their shards and index metadata blobs. An index with no remaining snapshot is dropped, with
   its shard generations. Of the others, the shards the delete updated take their new generation
   (@{text DELETED_SHARD_GEN} drops the entry, @{text retainIndicesAndPruneDeletes}) and the rest keep
@@ -184,7 +184,7 @@ subsection \<open>The shards a delete rewrites\<close>
 
 text \<open>
   An index needs processing when some of its snapshots are removed and others stay
-  (@{text "IndexSnapshotsDeletionLauncher.requiresProcessing"}, @{text "BlobStoreRepository.java:1366-1377"}).
+  (@{text "IndexSnapshotsDeletionLauncher.requiresProcessing"}, @{text "BlobStoreRepository.java:1364-1378"}).
   An index whose snapshots all stay is untouched, and one whose snapshots are all removed is dropped
   with its whole container, without reading anything.
 \<close>
@@ -258,7 +258,7 @@ text \<open>
   The delete removes four kinds of blob. All of them are fixed when the new root is committed, from
   the old data, the new data and what the delete listed at its start.
 
-  \<^item> Stale root blobs (@{text "SnapshotsDeletion.staleRootBlobs"}, @{text "BlobStoreRepository.java:1676-1707"}):
+  \<^item> Stale root blobs (@{text "SnapshotsDeletion.staleRootBlobs"}, @{text "BlobStoreRepository.java:1683-1712"}):
     of the blobs listed in the repository root at the start, the root @{text "snap-"} and
     @{text "meta-"} blobs of snapshots that the new data does not record, and the root
     @{text "index-<generation>"} blobs below the new generation. Temporary blobs are not modelled.
@@ -275,7 +275,7 @@ definition stale_root_blobs :: "repository_data \<Rightarrow> generation \<Right
 
 text \<open>
   \<^item> Index metadata blobs that only removed snapshots used
-    (@{text "IndexSnapshotsDeletionLauncher.deleteUnreferencedMetaBlobs"}, @{text "lines 1380-1388"}): in an
+    (@{text "IndexSnapshotsDeletionLauncher.deleteUnreferencedMetaBlobs"}, @{text "lines 1381-1389"}): in an
     index that needs processing, the blobs of the removed snapshots that no remaining snapshot of
     the index shares, since the index metadata is deduplicated.
 \<close>
@@ -291,7 +291,7 @@ definition unreferenced_index_metadata ::
              index_meta_data_generations old snapshot index \<noteq> Some uuid)}"
 
 text \<open>
-  \<^item> Shard-level blobs of a rewritten shard (@{text "ShardSnapshotsDeletion.unusedBlobs"}, @{text "lines 1521-1541"}):
+  \<^item> Shard-level blobs of a rewritten shard (@{text "ShardSnapshotsDeletion.unusedBlobs"}, @{text "lines 1547-1572"}):
     of the blobs listed in the shard container before the rewrite, all of them if no snapshot
     remains in the new shard generation blob, and otherwise the shard generation blobs (every
     @{text "index-"} blob, since the new one was written after the listing), the shard-level
@@ -311,7 +311,7 @@ definition shard_removal_blobs ::
               | _ \<Rightarrow> False)})"
 
 text \<open>
-  \<^item> Dropped index containers (@{text "cleanupUnlinkedRootAndIndicesBlobs"}, @{text "lines 1639-1665"}): of
+  \<^item> Dropped index containers (@{text "cleanupUnlinkedRootAndIndicesBlobs"}, @{text "lines 1619-1667"}): of
     the index containers listed at the start, those the new data has no snapshot for. Each is
     deleted whole, with whatever it holds when the delete reaches it.
 
