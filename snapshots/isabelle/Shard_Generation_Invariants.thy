@@ -27,7 +27,7 @@ text \<open>
   inequality: the shard generation blob's files are a superset of those of the data's shard
   snapshots. No definition, clause or proof in this family or in the theories before it needs
   equality between the files a shard generation blob lists and those of the data's snapshots. The
-  operations that will make the superset strict are a snapshot delete that rewrites the blob
+  operations that would make the superset strict, none of which the model has, are a snapshot delete that rewrites the blob
   without the removed snapshot's files (the blob may then list files of a snapshot the data no
   longer records until the next write), a failed shard snapshot whose generation blob was written
   but never reported, and a write of the blob whose outcome is ambiguous. Restore, snapshot,
@@ -54,8 +54,8 @@ text \<open>
   The lower bound. The listed data files include the files of the shard-level @{text "snap-"}
   blob of every snapshot the data records for the shard, and each of those blobs is present. A
   superset of the files is allowed: nothing says the listed files are exactly those. The model
-  cannot make the superset strict yet, because it has no delete and no failed shard. The operations
-  that will are a delete that rewrites the blob without the removed snapshot's files, a shard
+  cannot make the superset strict, because it has no delete and no failed shard. The operations
+  that would are a delete that rewrites the blob without the removed snapshot's files, a shard
   snapshot that fails after writing its generation blob, and a write of the blob whose outcome is
   ambiguous. The operations that follow must work against such a blob as against an exact one,
   which is why the clause is an inclusion and never an equality.

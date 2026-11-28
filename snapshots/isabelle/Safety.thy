@@ -146,8 +146,8 @@ text \<open>
   generation loaded from the container when it is unknown (steps/M0-java-notes.md section 3). The
   model has no rule that does any of this: it starts from the empty generation and every rule that
   moves the safe generation moves it up. The corruption detector @{text markRepoCorrupted} does set
-  it to the corrupted sentinel, but it is unreachable. So the relation is empty. A later rule that
-  can lower the safe generation must be added to it, and the theorem below then says exactly which
+  it to the corrupted sentinel, but it is unreachable. So the relation is empty. A rule that
+  could lower the safe generation would belong to it, and the theorem below then says exactly which
   steps escape the monotonicity.
 \<close>
 
@@ -455,7 +455,7 @@ text \<open>
   the pending generation and the generations whose root blob the cleanup has deleted. It is derived
   step by step from @{const keeps_snapshots}: the data a finalize writes keeps every snapshot of the
   data at the expected generation unchanged. Deletes are not modelled, so there is no premise that
-  none has started; a later delete step must restrict the generations it covers.
+  none has started. A delete step would have to restrict the generations the statement covers.
 \<close>
 
 theorem finalized_snapshot_shards_immutable:
@@ -569,7 +569,7 @@ text \<open>
   overwrite a blob whose name is derived from a snapshot id with different bytes of the same
   meaning. The model has no such write, and @{thm blobs_never_overwritten} shows that none of its
   writes finds the blob present, so the theorem is about the references and the abstract content,
-  and leaves the bytes to A9. A clone of a snapshot (a later milestone) creates a second snapshot
+  and leaves the bytes to A9. A clone of a snapshot, which is not modelled, creates a second snapshot
   that shares the first one's data blobs. For the first snapshot to stay immutable the clone must
   only read its blobs, write blobs named after the new snapshot, list the shared data files in the
   new snapshot's shard generation blob, and a delete of either snapshot must not remove a data blob
