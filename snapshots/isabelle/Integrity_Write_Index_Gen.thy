@@ -206,6 +206,30 @@ qed
 
 text \<open>
   The corruption detector cannot fire: its position records the safe generation's blob missing,
+  while the safe generation is intact.
+\<close>
+
+lemma mark_repo_corrupted_impossible:
+  assumes "generation_invariant state"
+    and "integrity_invariant state"
+    and "mark_repo_corrupted state state'"
+  shows False
+proof -
+  from assms(3) obtain snapshot expected where
+    in_flight: "in_flight state = Some (Write_index_gen snapshot (Mark_repo_corrupted expected))"
+    by (auto simp: mark_repo_corrupted_def)
+  from generation_invariant_operation[OF assms(1) in_flight]
+  have generation: "generation (repository_metadata state) = expected" by simp
+  from assms(2) in_flight have missing: "expected \<noteq> empty_repo_gen
+                                         \<and> blob_store state (Index_generation_blob expected) = None"
+    by (auto simp: integrity_invariant_def operation_integrity_def protocol_integrity_def)
+  from assms(2) generation missing have "blob_store state (Index_generation_blob expected) \<noteq> None"
+    by (metis integrity_invariantE intact_root_present safe_generation_intact_def)
+  with missing show False by simp
+qed
+
+text \<open>
+  The corruption detector cannot fire: its position records the safe generation's blob missing,
   while the safe generation is intact, and so has its root blob.
 \<close>
 
@@ -441,6 +465,48 @@ proof -
   from intact' corrupted' operation' shard' progress' typed' owned' overwrite'
   show ?thesis
     by (rule integrity_invariantI)
+qed
+
+text \<open>
+  When the last step of @{text writeIndexGen} runs, the finalizing snapshot is the only one in
+  progress, and no shard snapshot is running: every shard of the snapshot has reported, and the
+  report ends its record.
+\<close>
+
+lemma set_safe_generation_only_snapshot:
+  assumes "integrity_invariant state"
+    and "in_flight state = Some (Write_index_gen snapshot
+                                   (Set_safe_generation repository_data expected new))"
+  shows "\<And>other. snapshots_in_progress state other \<noteq> None \<Longrightarrow> other = snapshot"
+    and "\<And>key. shard_in_flight state key = None"
+proof -
+  from assms(1) obtain
+    shard0: "shard_snapshot_integrity state"
+    and progress0: "in_progress_integrity state"
+    and operation0: "operation_integrity state"
+    by (rule integrity_invariantE)
+  from operation0 assms(2) obtain statuses where
+    entry: "snapshots_in_progress state snapshot = Some statuses"
+    and succeeded_shards: "all_shards_succeeded statuses"
+    by (auto simp: operation_integrity_def)
+  from progress0 entry show one: "\<And>other. snapshots_in_progress state other \<noteq> None \<Longrightarrow> other = snapshot"
+    by (auto simp: in_progress_integrity_def)
+  fix key
+  show "shard_in_flight state key = None"
+  proof (cases "shard_in_flight state key")
+    case (Some operation)
+    obtain target_snapshot target_index target_shard where
+      target: "shard_snapshot_target operation = (target_snapshot, target_index, target_shard)"
+      by (cases "shard_snapshot_target operation") auto
+    from shard_snapshot_integrity_pending_in_flight[OF shard0 Some target]
+    obtain target_statuses previous where
+      target_entry: "snapshots_in_progress state target_snapshot = Some target_statuses"
+      and target_status: "target_statuses (target_index, target_shard) = Some (Shard_init previous)"
+      by (auto simp: shard_pending_def)
+    from one target_entry have "target_snapshot = snapshot" by simp
+    with entry target_entry have "target_statuses = statuses" by simp
+    with succeeded_shards target_status show ?thesis by (auto simp: all_shards_succeeded_def)
+  qed simp
 qed
 
 text \<open>

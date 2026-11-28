@@ -766,6 +766,43 @@ lemma restore_step_preserves_generation_invariant:
   using assms restore_step_fields[OF assms(2)]
   unfolding generation_clause_defs by simp
 
+text \<open>
+  The cleanup deletes blobs, so the root blobs and the stored UUIDs only shrink, and nothing else
+  that the clauses mention changes.
+\<close>
+
+lemma delete_old_metadata_blob_preserves_generation_invariant:
+  assumes "generation_invariant state"
+    and "delete_old_metadata_blob state state'"
+  shows "generation_invariant state'"
+proof -
+  from assms(2) obtain outstanding blob_name response repository_store' where
+    deleted: "(response, repository_store')
+              \<in> delete_blobs_ignoring_if_not_exists {blob_name} (blob_store state)"
+    and state': "state' = state\<lparr>
+      blob_store        := repository_store',
+      cleanup_in_flight := add_cleanup
+                             (outstanding - {blob_name})
+                             (cleanup_in_flight state - {Delete_old_metadata_blobs outstanding})
+    \<rparr>"
+    unfolding delete_old_metadata_blob_def by blast
+  have shrink: "\<And>other. blob_store state' other \<noteq> None \<Longrightarrow> blob_store state' other = blob_store state other"
+    using delete_blobs_keeps_content[OF deleted] state' by simp
+  have stored: "stored_uuids (blob_store state') \<subseteq> stored_uuids (blob_store state)"
+    unfolding stored_uuids_def using shrink by fastforce
+  from assms(1) have
+    "generation_at_most_pending state" "pending_at_least_empty state"
+    "index_blobs_not_above_pending state" "operation_generations state"
+    "no_index_blob_overwrite state" "uuids_used state" "finalize_writes_confined state"
+    by (simp_all add: generation_invariant_def)
+  then show ?thesis
+    using state' shrink stored
+    unfolding generation_invariant_def generation_at_most_pending_def pending_at_least_empty_def
+      index_blobs_not_above_pending_def operation_generations_def no_index_blob_overwrite_def
+      uuids_used_def finalize_writes_confined_def
+    by (auto 4 4 split: if_splits)
+qed
+
 theorem system_step_preserves_generation_invariant:
   assumes "generation_invariant state"
     and "system_step state state'"
@@ -789,6 +826,7 @@ theorem system_step_preserves_generation_invariant:
       write_index_blob_preserves_generation_invariant
       write_index_latest_preserves_generation_invariant
       set_safe_generation_preserves_generation_invariant
+      delete_old_metadata_blob_preserves_generation_invariant
       restore_step_preserves_generation_invariant)
 
 end

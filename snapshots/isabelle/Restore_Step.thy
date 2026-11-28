@@ -7,26 +7,28 @@ section \<open>The restore invariant is preserved by every step\<close>
 theorem system_step_preserves_restore_invariant:
   assumes "generation_invariant state"
     and "integrity_invariant state"
+    and "protection_invariant state"
     and "restore_invariant state"
     and "system_step state state'"
   shows "restore_invariant state'"
 proof -
   have "integrity_invariant state'"
-    using system_step_preserves_integrity_invariant[OF assms(1,2,4)] .
+    using system_step_preserves_integrity_invariant[OF assms(1,2,3,5)] .
   then have no_overwrite: "\<not> blob_overwritten state'"
     by (simp add: integrity_invariant_def no_blob_overwrite_def)
-  from assms(3) have
+  from assms(4) have
     records: "restore_snapshot_integrity state" "restore_shard_integrity state"
     and finalized: "finalized_in_repository state"
     and extends: "finalize_extends_repository state"
     and not_in_repository: "in_progress_not_in_repository state"
     by (simp_all add: restore_invariant_def)
   show ?thesis
-    using system_step_preserves_restore_records_integrity[OF assms(2) records assms(4) no_overwrite]
-      system_step_preserves_finalized_in_repository[OF assms(1,2) finalized extends assms(4) no_overwrite]
-      system_step_preserves_finalize_extends_repository[OF assms(1,2) extends not_in_repository assms(4)
+    using system_step_preserves_restore_records_integrity[OF assms(3,2) records assms(5) no_overwrite]
+      system_step_preserves_finalized_in_repository[OF assms(1,2,3) finalized extends assms(5)
         no_overwrite]
-      system_step_preserves_in_progress_not_in_repository[OF assms(1,2) not_in_repository assms(4)
+      system_step_preserves_finalize_extends_repository[OF assms(1,2) extends not_in_repository
+        assms(5) no_overwrite assms(3)]
+      system_step_preserves_in_progress_not_in_repository[OF assms(1,2,3) not_in_repository assms(5)
         no_overwrite]
     by (simp add: restore_invariant_def)
 qed

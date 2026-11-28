@@ -38,6 +38,7 @@ text \<open>
 lemma system_step_store_extends:
   assumes "system_step state state'"
     and "\<not> blob_overwritten state'"
+    and "\<not> delete_old_metadata_blob state state'"
   shows "store_extends (blob_store state) (blob_store state')"
   using assms(1) unfolding system_step_def
 proof (elim disjE)
@@ -104,8 +105,55 @@ next
   assume "set_safe_generation state state'"
   then show ?thesis by (auto simp: set_safe_generation_def store_extends_refl)
 next
+  assume "delete_old_metadata_blob state state'"
+  with assms(3) show ?thesis by simp
+next
   assume "restore_step state state'"
   then show ?thesis by (simp add: restore_step_fields store_extends_refl)
+qed
+
+text \<open>
+  The cleanup's delete removes a blob of a kind a restore never reads, so every step keeps the
+  blobs a restore reads, the cleanup's delete as well as every write. This replaces the growth of
+  the store as the fact the restore proofs rest on.
+\<close>
+
+lemma delete_old_metadata_blob_keeps_read_blobs:
+  assumes "protection_invariant state"
+    and "delete_old_metadata_blob state state'"
+  shows "store_keeps_read_blobs (blob_store state) (blob_store state')"
+proof -
+  from assms(2) obtain outstanding blob_name response repository_store' where
+    cleanup: "Delete_old_metadata_blobs outstanding \<in> cleanup_in_flight state"
+    and member: "blob_name \<in> outstanding"
+    and deleted: "(response, repository_store')
+                  \<in> delete_blobs_ignoring_if_not_exists {blob_name} (blob_store state)"
+    and state': "state' = state\<lparr>
+      blob_store        := repository_store',
+      cleanup_in_flight := add_cleanup
+                             (outstanding - {blob_name})
+                             (cleanup_in_flight state - {Delete_old_metadata_blobs outstanding})
+    \<rparr>"
+    unfolding delete_old_metadata_blob_def by blast
+  from assms(1) cleanup member have "cleanup_blob blob_name"
+    by (auto simp: protection_invariant_def cleanup_blobs_removable_def)
+  with delete_blobs_single[OF deleted] state' show ?thesis
+    using restore_read_blob_not_cleanup_blob
+    by (auto simp: store_keeps_read_blobs_def)
+qed
+
+lemma system_step_keeps_read_blobs:
+  assumes "protection_invariant state"
+    and "system_step state state'"
+    and "\<not> blob_overwritten state'"
+  shows "store_keeps_read_blobs (blob_store state) (blob_store state')"
+proof (cases "delete_old_metadata_blob state state'")
+  case True
+  then show ?thesis by (rule delete_old_metadata_blob_keeps_read_blobs[OF assms(1)])
+next
+  case False
+  from store_extends_keeps_read_blobs[OF system_step_store_extends[OF assms(2,3) False]]
+  show ?thesis .
 qed
 
 subsection \<open>Clauses\<close>
@@ -274,7 +322,8 @@ lemma system_step_restore_records:
       report_shard_generation_def start_finalize_snapshot_def get_repository_data_def
       write_metadata_blob_def start_write_index_gen_def set_pending_generation_def
       ensure_safe_generation_exists_def mark_repo_corrupted_def write_index_blob_def
-      write_index_latest_def set_safe_generation_def split: if_splits)
+      write_index_latest_def set_safe_generation_def delete_old_metadata_blob_def
+      split: if_splits)
 
 text \<open>
   The clauses about the restore records are preserved by a step that leaves the records alone and
@@ -288,14 +337,14 @@ lemma restore_shard_integrity_at_cong:
     \<Longrightarrow> restore_shard_integrity_at state' restore_record = restore_shard_integrity_at state restore_record"
   by (cases "restore_record") simp_all
 
-lemma restore_shard_integrity_at_extends:
-  assumes "store_extends (blob_store state) (blob_store state')"
+lemma restore_shard_integrity_at_keeps_read_blobs:
+  assumes "store_keeps_read_blobs (blob_store state) (blob_store state')"
     and "restore_shard_integrity_at state restore_record"
   shows "restore_shard_integrity_at state' restore_record"
 proof (cases "restore_record")
   case (Load_shard_snapshot snapshot index shard)
   with assms show ?thesis
-    using shard_snapshot_blob_ok_extends by auto
+    using shard_snapshot_blob_ok_keeps_read_blobs by auto
 next
   case (Restore_files snapshot index shard outstanding)
   with assms obtain files where
@@ -306,20 +355,20 @@ next
     by auto
   from assms(1) content have "blob_store state' (Shard_snapshot_blob index shard snapshot)
                                = Some (Shard_snapshot_content files)"
-    by (simp add: store_extends_def)
-  moreover from present store_extends_present[OF assms(1)]
-  have "stored_data_blobs index shard files \<subseteq> present_blobs (blob_store state')" by blast
+    by (simp add: store_keeps_read_blobs_def)
+  moreover have "stored_data_blobs index shard files \<subseteq> present_blobs (blob_store state')"
+    using present store_keeps_read_blobs_present[OF assms(1)] by (auto simp: stored_data_blobs_def)
   ultimately show ?thesis using Restore_files listed by auto
 qed
 
-lemma restore_records_integrity_extends:
+lemma restore_records_integrity_keeps_read_blobs:
   assumes "restore_snapshot_integrity state"
     and "restore_shard_integrity state"
-    and "store_extends (blob_store state) (blob_store state')"
+    and "store_keeps_read_blobs (blob_store state) (blob_store state')"
     and "restore_snapshots_in_flight state' = restore_snapshots_in_flight state"
     and "restore_shards_in_flight state' = restore_shards_in_flight state"
   shows "restore_snapshot_integrity state' \<and> restore_shard_integrity state'"
-  using assms restorable_data_extends restore_shard_integrity_at_extends
+  using assms restorable_data_keeps_read_blobs restore_shard_integrity_at_keeps_read_blobs
   unfolding restore_snapshot_integrity_def restore_shard_integrity_def by metis
 
 text \<open>
@@ -629,7 +678,8 @@ proof -
 qed
 
 lemma system_step_preserves_restore_records_integrity:
-  assumes "integrity_invariant state"
+  assumes "protection_invariant state"
+    and "integrity_invariant state"
     and "restore_snapshot_integrity state"
     and "restore_shard_integrity state"
     and "system_step state state'"
@@ -638,7 +688,7 @@ lemma system_step_preserves_restore_records_integrity:
 proof (cases "restore_step state state'")
   case True
   then show ?thesis
-    using assms start_restore_preserves_restore_records_integrity
+    using assms(2-6) start_restore_preserves_restore_records_integrity
       read_snapshot_info_preserves_restore_records_integrity
       read_global_metadata_preserves_restore_records_integrity
       read_index_metadata_preserves_restore_records_integrity
@@ -648,8 +698,8 @@ proof (cases "restore_step state state'")
     unfolding restore_step_def by metis
 next
   case False
-  from system_step_store_extends[OF assms(4,5)] system_step_restore_records[OF assms(4) False]
-    restore_records_integrity_extends[OF assms(2,3)]
+  from system_step_keeps_read_blobs[OF assms(1,5,6)] system_step_restore_records[OF assms(5) False]
+    restore_records_integrity_keeps_read_blobs[OF assms(3,4)]
   show ?thesis by blast
 qed
 

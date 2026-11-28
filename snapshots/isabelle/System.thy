@@ -82,6 +82,7 @@ lemma restore_step_fields:
     and "index_blob_written_twice state' = index_blob_written_twice state"
     and "blob_overwritten state' = blob_overwritten state"
     and "used_uuids state' = used_uuids state"
+    and "cleanup_in_flight state' = cleanup_in_flight state"
 proof -
   from restore_step_records_only[OF assms] obtain snapshot_records shard_records where
     "state' = state\<lparr>
@@ -99,6 +100,7 @@ proof -
     and "index_blob_written_twice state' = index_blob_written_twice state"
     and "blob_overwritten state' = blob_overwritten state"
     and "used_uuids state' = used_uuids state"
+    and "cleanup_in_flight state' = cleanup_in_flight state"
     by simp_all
 qed
 
@@ -279,6 +281,7 @@ definition system_step :: "system_state \<Rightarrow> system_state \<Rightarrow>
      \<or> write_index_blob state state'
      \<or> write_index_latest state state'
      \<or> set_safe_generation state state'
+     \<or> delete_old_metadata_blob state state'
      \<or> restore_step state state')"
 
 interpretation system: transition_system initial_state system_step .

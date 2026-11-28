@@ -308,7 +308,7 @@ lemma system_step_generation_finalized:
       set_pending_generation_task_def ensure_safe_generation_exists_def write_index_blob_def
       write_index_latest_def restore_step_def start_restore_def read_snapshot_info_def
       read_global_metadata_def read_index_metadata_def start_restore_shards_def
-      read_shard_snapshot_def read_data_blob_def split: if_splits)
+      read_shard_snapshot_def read_data_blob_def delete_old_metadata_blob_def split: if_splits)
 
 lemma finalized_in_repository_extends:
   assumes "finalized_in_repository state"
@@ -317,30 +317,6 @@ lemma finalized_in_repository_extends:
     and "finalized state' = finalized state"
   shows "finalized_in_repository state'"
   using assms repository_data_at_extends unfolding finalized_in_repository_def by metis
-
-text \<open>
-  The corruption detector cannot fire: its position records the safe generation's blob missing,
-  while the safe generation is intact.
-\<close>
-
-lemma mark_repo_corrupted_impossible:
-  assumes "generation_invariant state"
-    and "integrity_invariant state"
-    and "mark_repo_corrupted state state'"
-  shows False
-proof -
-  from assms(3) obtain snapshot expected where
-    in_flight: "in_flight state = Some (Write_index_gen snapshot (Mark_repo_corrupted expected))"
-    by (auto simp: mark_repo_corrupted_def)
-  from generation_invariant_operation[OF assms(1) in_flight]
-  have generation: "generation (repository_metadata state) = expected" by simp
-  from assms(2) in_flight have missing: "expected \<noteq> empty_repo_gen
-                                         \<and> blob_store state (Index_generation_blob expected) = None"
-    by (auto simp: integrity_invariant_def operation_integrity_def protocol_integrity_def)
-  from assms(2) generation missing have "blob_store state (Index_generation_blob expected) \<noteq> None"
-    by (metis integrity_invariantE intact_root_present safe_generation_intact_def)
-  with missing show False by simp
-qed
 
 text \<open>
   The new safe generation holds the data the finalize wrote, which holds the finalized snapshot
@@ -424,31 +400,57 @@ proof -
   qed
 qed
 
+text \<open>
+  The cleanup's delete leaves the root blob of the safe generation and the finalized snapshots as
+  they were.
+\<close>
+
+lemma delete_old_metadata_blob_preserves_finalized_in_repository:
+  assumes "protection_invariant state"
+    and "finalized_in_repository state"
+    and "delete_old_metadata_blob state state'"
+  shows "finalized_in_repository state'"
+proof -
+  note frame = delete_old_metadata_blob_frame[OF assms(1,3)]
+  from assms(2) show ?thesis
+    unfolding finalized_in_repository_def
+    using frame by (auto simp: repository_data_at_def split: if_splits)
+qed
+
 lemma system_step_preserves_finalized_in_repository:
   assumes "generation_invariant state"
     and "integrity_invariant state"
+    and "protection_invariant state"
     and "finalized_in_repository state"
     and "finalize_extends_repository state"
     and "system_step state state'"
     and "\<not> blob_overwritten state'"
   shows "finalized_in_repository state'"
-proof (cases "set_safe_generation state state'")
+proof (cases "delete_old_metadata_blob state state'")
   case True
-  with assms(2,3,4) show ?thesis
-    using set_safe_generation_preserves_finalized_in_repository by blast
+  with assms(3,4) show ?thesis
+    by (rule delete_old_metadata_blob_preserves_finalized_in_repository)
 next
-  case False
-  note not_set = False
+  case not_delete: False
   show ?thesis
-  proof (cases "mark_repo_corrupted state state'")
+  proof (cases "set_safe_generation state state'")
     case True
-    with assms(1,2) show ?thesis using mark_repo_corrupted_impossible by blast
+    with assms(2,4,5) show ?thesis
+      using set_safe_generation_preserves_finalized_in_repository by blast
   next
     case False
-    from system_step_store_extends[OF assms(5,6)]
-      system_step_generation_finalized[OF assms(5) not_set False]
+    note not_set = False
     show ?thesis
-      using finalized_in_repository_extends[OF assms(3)] by blast
+    proof (cases "mark_repo_corrupted state state'")
+      case True
+      with assms(1,2) show ?thesis using mark_repo_corrupted_impossible by blast
+    next
+      case False
+      from system_step_store_extends[OF assms(6,7) not_delete]
+        system_step_generation_finalized[OF assms(6) not_set False]
+      show ?thesis
+        using finalized_in_repository_extends[OF assms(4)] by blast
+    qed
   qed
 qed
 
@@ -498,7 +500,7 @@ next
         ensure_safe_generation_exists_def mark_repo_corrupted_def write_index_blob_def
         write_index_latest_def restore_step_def start_restore_def read_snapshot_info_def
         read_global_metadata_def read_index_metadata_def start_restore_shards_def
-        read_shard_snapshot_def read_data_blob_def split: if_splits)
+        read_shard_snapshot_def read_data_blob_def delete_old_metadata_blob_def split: if_splits)
   with assms(4) show ?thesis by simp
 qed
 
@@ -605,38 +607,94 @@ proof -
   qed
 qed
 
+lemma delete_old_metadata_blob_preserves_in_progress_not_in_repository:
+  assumes "protection_invariant state"
+    and "in_progress_not_in_repository state"
+    and "delete_old_metadata_blob state state'"
+  shows "in_progress_not_in_repository state'"
+proof -
+  note frame = delete_old_metadata_blob_frame[OF assms(1,3)]
+  from assms(2) show ?thesis
+    unfolding in_progress_not_in_repository_def
+    using frame by (auto simp: repository_data_at_def split: if_splits)
+qed
+
 lemma system_step_preserves_in_progress_not_in_repository:
   assumes "generation_invariant state"
     and "integrity_invariant state"
+    and "protection_invariant state"
     and "in_progress_not_in_repository state"
     and "system_step state state'"
     and "\<not> blob_overwritten state'"
   shows "in_progress_not_in_repository state'"
-proof (cases "start_snapshot state state'")
+proof (cases "delete_old_metadata_blob state state'")
   case True
-  with assms(3) show ?thesis by (rule start_snapshot_preserves_in_progress_not_in_repository)
+  with assms(3,4) show ?thesis
+    by (rule delete_old_metadata_blob_preserves_in_progress_not_in_repository)
 next
-  case False
-  note not_start = False
+  case not_delete: False
   show ?thesis
-  proof (cases "set_safe_generation state state'")
+  proof (cases "start_snapshot state state'")
     case True
-    with assms(2,3) show ?thesis by (rule set_safe_generation_preserves_in_progress_not_in_repository)
+    with assms(4) show ?thesis by (rule start_snapshot_preserves_in_progress_not_in_repository)
   next
     case False
-    note not_set = False
+    note not_start = False
     show ?thesis
-    proof (cases "mark_repo_corrupted state state'")
+    proof (cases "set_safe_generation state state'")
       case True
-      with assms(1,2) show ?thesis using mark_repo_corrupted_impossible by blast
+      with assms(2,4) show ?thesis
+        by (rule set_safe_generation_preserves_in_progress_not_in_repository)
     next
       case False
-      from assms(2) have "safe_generation_intact state" by (simp add: integrity_invariant_def)
-      from in_progress_not_in_repository_extends[OF assms(3) this system_step_store_extends[OF assms(4,5)]
-          system_step_generation_finalized(1)[OF assms(4) not_set False]]
-        system_step_in_progress_domain[OF assms(4) not_start not_set]
-      show ?thesis by blast
+      note not_set = False
+      show ?thesis
+      proof (cases "mark_repo_corrupted state state'")
+        case True
+        with assms(1,2) show ?thesis using mark_repo_corrupted_impossible by blast
+      next
+        case False
+        from assms(2) have "safe_generation_intact state" by (simp add: integrity_invariant_def)
+        from in_progress_not_in_repository_extends[OF assms(4) this
+            system_step_store_extends[OF assms(5,6) not_delete]
+            system_step_generation_finalized(1)[OF assms(5) not_set False]]
+          system_step_in_progress_domain[OF assms(5) not_start not_set]
+        show ?thesis by blast
+      qed
     qed
+  qed
+qed
+
+text \<open>
+  The cleanup's delete keeps the root blob of the safe generation, which is the generation the
+  finalize in flight builds on, so the data it was built on is still read there.
+\<close>
+
+lemma delete_old_metadata_blob_preserves_finalize_extends_repository:
+  assumes "generation_invariant state"
+    and "protection_invariant state"
+    and "finalize_extends_repository state"
+    and "delete_old_metadata_blob state state'"
+  shows "finalize_extends_repository state'"
+proof -
+  note frame = delete_old_metadata_blob_frame[OF assms(2,4)]
+  show ?thesis
+    unfolding finalize_extends_repository_def
+  proof (intro allI impI)
+    fix operation
+    assume "in_flight state' = Some operation"
+    with frame(4) have operation: "in_flight state = Some operation" by simp
+    from assms(3) operation have old: "finalize_data_extends state operation"
+      by (simp add: finalize_extends_repository_def)
+    from generation_invariant_operation[OF assms(1) operation]
+    have generation: "generation (repository_metadata state) = finalize_expected_generation operation"
+      by simp
+    show "finalize_data_extends state' operation"
+    proof (cases operation)
+      case (Write_index_gen snapshot protocol)
+      with old generation frame(1,8) show ?thesis
+        by (auto simp: protocol_extends_data_def repository_data_at_def split: if_splits)
+    qed simp_all
   qed
 qed
 
@@ -647,9 +705,15 @@ lemma system_step_preserves_finalize_extends_repository:
     and "in_progress_not_in_repository state"
     and "system_step state state'"
     and "\<not> blob_overwritten state'"
+    and "protection_invariant state"
   shows "finalize_extends_repository state'"
-proof -
-  note extends = system_step_store_extends[OF assms(5,6)]
+proof (cases "delete_old_metadata_blob state state'")
+  case True
+  with assms(1,7,3) show ?thesis
+    by (rule delete_old_metadata_blob_preserves_finalize_extends_repository)
+next
+  case not_delete: False
+  note extends = system_step_store_extends[OF assms(5,6) not_delete]
   from assms(5) show ?thesis
     unfolding system_step_def
   proof (elim disjE)
@@ -716,6 +780,9 @@ proof -
     assume "set_safe_generation state state'"
     then show ?thesis by (rule set_safe_generation_preserves_finalize_extends_repository)
   next
+    assume "delete_old_metadata_blob state state'"
+    with not_delete show ?thesis by simp
+  next
     assume "restore_step state state'"
     then have "in_flight state' = in_flight state" by (rule restore_step_fields)
     then show ?thesis by (rule finalize_extends_repository_extends[OF assms(3) extends])
@@ -777,8 +844,7 @@ lemma set_safe_generation_keeps_finalized_restorable:
     and "other \<in> finalized state'"
   shows "restorable (blob_store state') (generation (repository_metadata state')) other"
 proof -
-  from assms(5) have step: "system_step state state'" by (simp add: system_step_def)
-  from system_step_preserves_integrity_invariant[OF assms(1,2) step]
+  from set_safe_generation_preserves_integrity_invariant[OF assms(1,2,5)]
   have integrity': "integrity_invariant state'" .
   from set_safe_generation_preserves_finalized_in_repository[OF assms(2,3,4,5)] assms(6)
   obtain data where

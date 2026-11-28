@@ -847,6 +847,95 @@ next
     by (auto simp: reachable_blobs_def blob_closure_def)
 qed
 
+subsection \<open>Deleting a blob of the cleanup's kinds\<close>
+
+text \<open>
+  A blob that no data blob, shard blob or root names in its content is a leaf of the reference
+  graph, so removing a cleanup-kind blob that a @{type repository_data} does not reference leaves
+  what that data reaches as it was. The lemmas below are stated for the store with one blob
+  removed, which is what a one-blob delete produces.
+\<close>
+
+lemma reachable_blobs_delete:
+  assumes "cleanup_blob removed"
+    and "removed \<notin> referenced_blobs repository_data"
+  shows "reachable_blobs (repository_store(removed := None)) repository_data
+         = reachable_blobs repository_store repository_data"
+proof -
+  have "\<And>root. root \<in> referenced_blobs repository_data
+         \<Longrightarrow> blob_children (repository_store(removed := None)) root
+             = blob_children repository_store root"
+  proof -
+    fix root
+    assume "root \<in> referenced_blobs repository_data"
+    with assms(2) have "root \<noteq> removed" by auto
+    then show "blob_children (repository_store(removed := None)) root
+               = blob_children repository_store root"
+      by (cases root) (auto simp: blob_children_def)
+  qed
+  then show ?thesis by (auto simp: reachable_blobs_def blob_closure_def)
+qed
+
+lemma intact_delete:
+  assumes "intact repository_store root_generation"
+    and "repository_data_at repository_store root_generation = Some repository_data"
+    and "cleanup_blob removed"
+    and "removed \<notin> referenced_blobs repository_data"
+    and "removed \<noteq> Index_generation_blob root_generation"
+  shows "intact (repository_store(removed := None)) root_generation"
+proof -
+  from assms(1,2) have reachable:
+    "reachable_blobs repository_store repository_data \<subseteq> present_blobs repository_store"
+    by (auto simp: intact_def)
+  have read: "repository_data_at (repository_store(removed := None)) root_generation
+              = Some repository_data"
+  proof (cases "root_generation = empty_repo_gen")
+    case True
+    then show ?thesis using assms(2) by (simp add: repository_data_at_def)
+  next
+    case False
+    then show ?thesis using assms(2,5) by (auto simp: repository_data_at_def split: option.splits)
+  qed
+  have "removed \<notin> reachable_blobs repository_store repository_data"
+    using assms(3,4) reachable_blobs_cleanup_blob by blast
+  with reachable have "reachable_blobs repository_store repository_data
+                       \<subseteq> present_blobs (repository_store(removed := None))"
+    by (auto simp: present_blobs_def)
+  with read reachable_blobs_delete[OF assms(3,4)] show ?thesis by (auto simp: intact_def)
+qed
+
+lemma shard_generation_blob_ok_delete:
+  assumes "shard_generation_blob_ok repository_store index shard uuid"
+    and "cleanup_blob removed"
+    and "removed \<noteq> Shard_generation_blob index shard uuid"
+  shows "shard_generation_blob_ok (repository_store(removed := None)) index shard uuid"
+proof -
+  from assms(1) obtain files where
+    content: "repository_store (Shard_generation_blob index shard uuid)
+              = Some (Shard_generation_content files)"
+    and present: "stored_data_blobs index shard files \<subseteq> present_blobs repository_store"
+    by (auto simp: shard_generation_blob_ok_def)
+  have "stored_data_blobs index shard files \<subseteq> present_blobs (repository_store(removed := None))"
+    using present assms(2) by (auto simp: stored_data_blobs_def present_blobs_def)
+  with content assms(3) show ?thesis by (auto simp: shard_generation_blob_ok_def)
+qed
+
+lemma shard_snapshot_blob_ok_delete:
+  assumes "shard_snapshot_blob_ok repository_store index shard snapshot"
+    and "cleanup_blob removed"
+  shows "shard_snapshot_blob_ok (repository_store(removed := None)) index shard snapshot"
+proof -
+  from assms(1) obtain files where
+    content: "repository_store (Shard_snapshot_blob index shard snapshot)
+              = Some (Shard_snapshot_content files)"
+    and present: "stored_data_blobs index shard files \<subseteq> present_blobs repository_store"
+    by (auto simp: shard_snapshot_blob_ok_def)
+  have "stored_data_blobs index shard files \<subseteq> present_blobs (repository_store(removed := None))"
+    using present assms(2) by (auto simp: stored_data_blobs_def present_blobs_def)
+  moreover have "removed \<noteq> Shard_snapshot_blob index shard snapshot" using assms(2) by auto
+  ultimately show ?thesis using content by (auto simp: shard_snapshot_blob_ok_def)
+qed
+
 subsection \<open>Stores that only grow\<close>
 
 text \<open>
@@ -996,6 +1085,15 @@ proof -
       store_extends_present[OF assms(2)]
     by (auto simp: intact_def)
 qed
+
+text \<open>
+  A store that extends another keeps the blobs a restore reads: none of them is
+  @{text "index.latest"}, the one blob that may change.
+\<close>
+
+lemma store_extends_keeps_read_blobs:
+  "store_extends repository_store repository_store' \<Longrightarrow> store_keeps_read_blobs repository_store repository_store'"
+  by (auto simp: store_extends_def store_keeps_read_blobs_def)
 
 subsection \<open>Sanity checks\<close>
 
