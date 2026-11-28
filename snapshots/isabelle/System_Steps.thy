@@ -191,27 +191,20 @@ definition delete_dropped_indices :: "repository_blob_store \<Rightarrow> delete
      | Some (Emit_removal_list run rewrite_map new_data published removals) \<Rightarrow> snd removals)"
 
 text \<open>
-  Between the moment the master has started a delete (its entry is @{const Delete_started}) and the
-  moment the delete has its request, a create can resolve an index id against the safe data. The
-  delete will read that data (the master's safe generation is the one it expects) and drop what it
-  has no snapshot for, so the guard of that interval is the same expression as at the start of the
-  delete, for the targets of the started entry.
+  The master starts a delete and sends it its request in one master-service task as far as a create
+  is concerned: a create needs the master-service thread to compute its ids, so none runs between the
+  start of the delete (its entry is @{const Delete_started}, the slot is free) and the delete's
+  request, which takes the slot. The rule @{text sip_alone} therefore does not take a create while a
+  delete is started and the slot is not yet held by it.
 \<close>
 
-definition started_delete_dropped_indices :: "repository_blob_store \<Rightarrow> sip_state \<Rightarrow> index_id set"
-  where "started_delete_dropped_indices repository_store state =
-    (\<Union>deletion \<in> {deletion \<in> set (deletions state). deletion_state deletion = Delete_started}.
-       present_indices repository_store
-         - (case repository_data_at repository_store (safe_generation state) of
-              Some old \<Rightarrow> remaining_indices (deletion_snapshots deletion) old
-            | None \<Rightarrow> {}))"
-
-definition delete_guard_indices ::
-  "repository_blob_store \<Rightarrow> sip_state \<Rightarrow> delete_local \<Rightarrow> index_id set"
-  where "delete_guard_indices repository_store state position =
-    (case position of
-       None \<Rightarrow> started_delete_dropped_indices repository_store state
-     | Some _ \<Rightarrow> delete_dropped_indices repository_store position)"
+definition sip_create_ready :: "sip_state \<Rightarrow> sip_event option \<Rightarrow> bool"
+  where "sip_create_ready state event =
+    (case event of
+       Some (Create_snapshot _ _) \<Rightarrow>
+         \<not> executing_deletion (deletions state)
+       \<or> (\<exists>expected. write_task state = Write_deleting expected)
+     | _ \<Rightarrow> True)"
 
 text \<open>
   The index containers that a removal still has to drop.
@@ -245,12 +238,10 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
     sip_alone:
       "\<lbrakk> sip_step (system_sip sys) event sip_after;
          sip_local_event (system_sip sys) event;
+         sip_create_ready (system_sip sys) event;
          event_snapshots event \<inter> system_created sys = {};
          event_indices event
-           \<inter> (delete_guard_indices
-                  (system_store (system_common sys))
-                  (system_sip sys)
-                  (system_delete sys)
+           \<inter> (delete_dropped_indices (system_store (system_common sys)) (system_delete sys)
                 \<union> removal_dropped_indices (system_removal sys))
        =
         {};

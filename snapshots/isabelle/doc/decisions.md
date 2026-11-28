@@ -262,3 +262,11 @@ Entry format:
   - Why: between the master's start of the delete (SIP `Delete_started`) and its request to the delete (`begin_delete_snapshots`) a create can resolve an index id against the safe data and reuse an id that the delete then drops,
     which is the trace of JAVA-10 (the model had the guard only from the delete's position on). The guard only removes steps. The proof that every entry avoids the containers a record takes needs it.
   - Risk and how to reverse: none (more guard only), and it is the same assumption as A11, now for the whole executing interval.
+
+- **D36: The start of a delete and its request are one step for creates; the D35 guard extension is removed** (user direction, an Elasticsearch maintainer; supersedes D35)
+  - Decision: the start of a delete runs on the master-service thread at the end of the cluster-state update that starts it, and a create needs the master-service thread to compute its ids, so no create runs between the
+    master starting a delete and the delete receiving its request. In the model the two are separate steps (`sip_alone` for the request that starts the delete, the joint `delete_request` for its request), so the rule
+    `sip_alone` has the guard `sip_create_ready`: a create is not taken while a delete is started and the slot is not yet the delete's. `started_delete_dropped_indices` and `delete_guard_indices` (D35) are removed and the guard on
+    the index ids is `delete_dropped_indices` as before D35. The delete's data read happens later, asynchronously, and the window from that read to its commit is the confirmed JAVA-10 bug (issue 167974).
+  - Why: the interval D35 guarded does not exist in the Java as far as a create is concerned. The guard removes steps only.
+  - Risk and how to reverse: none (D35 was more guard than needed). The JAVA-10 note of D35 is corrected in `JAVA_ISSUES.md`, not rewritten.
