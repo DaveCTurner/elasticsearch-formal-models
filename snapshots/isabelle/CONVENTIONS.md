@@ -118,7 +118,11 @@ snapshots/isabelle/
                           with its participants named
   System_Frame.thy        the frame lemmas (an idle component keeps its local state, the shared part is changed only by its writers) and that a component
                           that moves keeps its guarantee
-  System_Obligations.thy  the rely conjuncts that cross components, as the hypotheses of a locale, one `obligation_<component>_<conjunct>` each
+  System_Writers.thy      which component writes the shared part in a step (`system_step_writer`), and what any step does to each blob, the used UUIDs and the
+                          overwrite flag (`system_step_store`)
+  System_Discharge.thy    the obligations that follow from `system_step_store` and the removal guarantee, as theorems `obligation_<component>_<conjunct>`; DC-G2
+                          for the system (`system_dc_g2`)
+  System_Obligations.thy  the obligations that remain, as the hypotheses of a locale, and the marker conjuncts derived from the publication fact
   System_Closure.thy      the closure theorem: every step of the system preserves every component's guarantee, given the obligations
   Map_Utilities.thy       map restriction, update and domain lemmas (only if shared by several theories)
 

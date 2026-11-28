@@ -521,4 +521,27 @@ proof -
   ultimately show ?thesis by (auto simp: shard_generation_blob_ok_def)
 qed
 
+subsection \<open>DC-G2 for the system\<close>
+
+text \<open>
+  A step of the system removes no blob of the protected set, and changes none: a writer only adds
+  blobs, and the removal tails skip the protected set. The first part of the statement is the
+  theorem the removal side of the closure rests on.
+\<close>
+
+theorem system_dc_g2:
+  assumes "system_guarantee sys" and "system_step participants sys sys'"
+    and "blob_name \<in> system_protected (removal_shared_of sys)"
+    and "system_store (system_common sys) blob_name \<noteq> None"
+  shows "system_store (system_common sys') blob_name = system_store (system_common sys) blob_name"
+  using system_step_store(1)[OF assms(1,2)] assms(3,4) by fastforce
+
+theorem system_removal_removes_unprotected:
+  assumes "system_guarantee sys" and "system_step participants sys sys'"
+    and "system_store (system_common sys) blob_name \<noteq> None"
+    and "system_store (system_common sys') blob_name = None"
+  shows "Removal_component \<in> participants
+         \<and> blob_name \<notin> system_protected (removal_shared_of sys)"
+  using system_step_store(1)[OF assms(1,2)] assms(3,4) by fastforce
+
 end

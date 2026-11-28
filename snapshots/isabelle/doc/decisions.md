@@ -149,3 +149,16 @@ Entry format:
     and then discharges the obligations. Also recorded: the RP commit is two joint events (Published; later the finalizer report), with the write slot held between them.
   - Why: the conjunct was stronger than the Java needs (the delete legitimately writes fresh-UUID generation blobs), found only at composition.
   - Risk and how to reverse: the weakened conjunct must still support the SH guarantees; if it does not, the SH-R3 text changes in the contract review.
+- **D20: The SH confinement rely, as weakened, and what M5.6 left open** (my decision, M5.6)
+  - Decision: `rely_shard_confined records shared shared'` now allows, for a blob in a shard container, besides "unchanged" and "removed", one more case: the blob was absent and is a shard generation
+    blob whose UUID is used after the step and that no record reads (`record_read_blobs`). Before: `blob_shard blob_name \<noteq> None \<longrightarrow> store' blob_name = store blob_name \<or> store' blob_name = None`.
+    The brief's wording (confine only the snapshot, data and recorded generation blobs) was met with a smaller change: existing blobs are still never written, snapshot and data blobs are never new, and only a
+    fresh generation blob (the delete's rewrite of a shard) may appear. `record_read_blobs` moved to the contract theory. `shard_guarantee_after_rely` (statement unchanged) now gets the used UUID of a new
+    generation blob from the conjunct, and `rely_kept` needs the blob to have been present; the footprint stability lemma uses the new clause (a read blob is never new).
+  - Why: the delete writes a generation blob with a fresh UUID in the container of a shard, which the old conjunct forbade, and the proof of `obligation_shard_confined` needs the fresh UUID to be outside the
+    records' read blobs (a read generation blob has a used UUID, the delete chose an unused one).
+  - Risk and how to reverse: none known; the SH guarantee is reproved. Left open by M5.6, with the hypotheses that stay in `system_obligations`: `obligation_marker_published` (the master's publication
+    names a snapshot id with no shard-level blob and an intact generation blob), and the three removal tail conjuncts (`obligation_removal_listed_blobs_unprotected`, `_container_blobs_unprotected`,
+    `_containers_unwritten`), with the two list-emission facts. All of them are one invariant: what is on a removal list, or in a dropped container, is dead (never referenced again), and what an entry of the
+    master names is live. It needs a live-set invariant across SIP, the data and the lists (A3 for snapshot ids and index ids, JAVA-8), which the monolith had as the protection invariant.
+
