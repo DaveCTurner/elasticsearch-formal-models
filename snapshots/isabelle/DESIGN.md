@@ -795,45 +795,105 @@ proof goal (CONVENTIONS.md section 4) and not from Nitpick.
 When further failure shapes are found, add them here with the requirement they
 impose on the model, as a checklist to review at each milestone.
 
-## 18. Later milestones in detail
+## 18. Later milestones in detail (re-planned on the subsystem contracts)
 
-These are the milestones after M5 of README.md section 6, with the steps we
-expect. Treat them as a first cut.
+This replaces the earlier version of this section. The subsystem contracts (`doc/contracts/`) say where the
+boundaries are, and the milestones below are built against them. They are hypotheses, and each milestone ends with
+a contract review (`steps/CONTRACT-REVIEW.md`) that tests them.
 
-7. **M6, remote read-only cluster** (16). The `remote_reader` actor with
-   stale views, finding the root by listing (A10). Cheap after M5 and one of the strongest
-   external promises, so it comes early.
-8. **M7, shard failure, node failure, disconnects and reassignment** (8).
-   Shard failure at any step, partial snapshots, orphan blobs, terminal
-   failure of a shard on a departed node, `failed_shard_not_claimed`,
-   accurate `SnapshotInfo` result. Then zombie data nodes (disconnects),
-   `WAITING` and `PAUSED_FOR_NODE_REMOVAL` reassignment, and two nodes
-   writing the same shard directory, all under the M4 concurrency rules.
+### What changed and why
 
-   Steps: (1) shard failure at each step of `snapshot_shard`; (2) partial
-   snapshots and `failed_shard_not_claimed`; (3) node failure; (4) a
-   disconnected node that keeps writing; (5) `WAITING` and
-   `PAUSED_FOR_NODE_REMOVAL` reassignment; (6) two nodes writing the same
-   shard directory.
-9. **M8, clone and cleanup** (10). `clone_snapshot` and the cleanup
-   operation, including cleanup versus an in-flight snapshot's not-yet-visible
-   data, both added to the concurrency model.
-10. **M9, new-master takeover and generation recovery** (11), including
-    idempotent re-run of operations from any prefix of their effects, and the
-    unknown-generation path with A8.
-11. **M10, store-weakening sweep.** Redo the proofs under the weakest store
-    fault model that still works (stale `list_blobs_by_prefix`, non-atomic
-    overwrites), and record the table of "guarantee needed vs. where used".
-12. **M11, multiple repositories and projects** (13). Refine the global
-    state into a map keyed by `project_repo` and the step relation into a
-    lifted per-repository step, prove the frame property, lift the invariant
-    and headline theorems, then add the isolation theorem for all actors,
-    assumption A7, and the `RepositoriesService` lifecycle rules (register,
-    update, unregister, re-register at the same location while operations are
-    in flight).
-13. **M12, repository format versions and rolling upgrade** (14). Add the
-    `repository_format` field and node version ranges, make the existing write
-    rules parametric in them, add the version bump rule, and prove the
-    theorems with mixed-version nodes.
-14. **M13, optional.** Liveness, a two-cluster misuse model for A4, or an
-    overlapping-namespace model for A7.
+By the end of M2 the model had 46 theories and 17,000 lines, for a single master, sequential snapshots, no delete and no
+faults. The cost is in one global invariant, where each rule needs a preservation lemma for each clause. The
+re-plan keeps what exists, as the implementation models of the subsystem layer, and changes how the next parts are
+built:
+
+- **Three layers** (contracts README): a blob-free scheduling layer (SIP), the subsystem implementation models, and a
+  system layer that composes subsystems by their contracts.
+- **The scheduling layer comes first and stands alone.** Most rely conditions of the other subsystems are
+  discharged by scheduling facts (a delete waits for running shard snapshots, shards are serialised, cleanup
+  is exclusive), which need no blobs to state or prove. Building it separately is cheap.
+- **A decision point (M3-X).** One subsystem is extracted as a contract to see whether contract-based proofs are
+  cheaper than the monolith. If not, factor the monolith's proofs by **effect class**: prove clause preservation
+  once per kind of effect (writes a fresh name, deletes an unprotected name, changes only local state) instead of
+  once per rule. `system_step_blob_effect` from M2 already points that way.
+- **Fixes the theorems depend on** are in force from M5: JAVA-6 (resolve the root generation) and JAVA-8 (a fresh
+  snapshot UUID per create execution). `index.latest` is excluded (A10).
+- **Safety only.** No smoke tests, no non-vacuity demonstrations, no liveness (COMMON.md).
+
+### Closing a milestone
+
+Every milestone ends: its numbered steps, then the code review `M<n>-R`, then the contract review `M<n>-C`, then the
+orchestrator reads both reports, decides on any proposed change to a cut point, and tags `m<n>`. M2-C is the first
+contract review and creates `doc/contracts/status.md`.
+
+### M3: delete (sequential)
+
+The delete subsystem (contract DC), with nothing else running. The start rule has SIP-G3 as a precondition ("no shard
+snapshot, finalize or other delete runs"); M4 turns that precondition into a proved fact. Read the Java for one
+open point before M3.2: whether finalize's cleanup tail can overlap a delete (is "finalization done" the
+`onResponse` or the `onDone` of the finalize context?). Model what the Java does. If they overlap, the removal lists
+must be shown safe against each other.
+
+- **M3.1** Snapshot names and the shard generation blob keyed by name. *Running.*
+- **M3.2** The delete rules, as an in-flight record with positions: compute the new data without the snapshots;
+  rewrite the shard generation blobs of the affected shards under new UUID names without the snapshots' entries and
+  the files only they used; publish through the root protocol (its second caller, so make RP's contract the
+  interface, not a copy); report done; then remove, one blob per step in any order, from the list fixed at the
+  commit step (DC-G3: completion before removal). Remove only blobs the old data referenced and the new data does
+  not.
+- **M3.3** The protection proofs: DC-G1 (removal set), DC-G2 (protection), DC-G4 (publish before removal, and a failed
+  publish removes nothing), DC-G6 (shared data and metadata blobs). The M2 report's note is the target: a data
+  blob may be deleted only if it is outside `reachable_blobs` of the data after the snapshot is removed and not
+  listed by the new latest shard generation blob. No retention window (JAVA-3): if the proof needs one, stop and
+  record it.
+- **M3.4** `delete_is_all_or_nothing` (DC-G5). `delete_started` set by the delete's start rule, so that
+  `created_snapshot_restorable`, `no_lost_updates` and the immutability statements get a non-vacuous premise and are
+  restricted to snapshots whose delete has not started. The in-use rule: a restore of a snapshot blocks a delete of it
+  (SIP-G7, as a precondition for now), so `restore_reads_succeed` holds with deletes. A restore read of an
+  absent blob still has no step: say why it cannot arise.
+- **M3-X** The contract-extraction experiment (README section 6). Prove SH-G1 to SH-G5 for the shard snapshotter's
+  implementation model under SH-R1 to SH-R5 as locale assumptions, using local clauses only, and use it as a contract
+  event in a small system-level statement (for instance "after a shard result is accepted, the blobs it names are
+  present"). Measure lines and effort against M2's monolithic proofs. Report a recommendation: adopt, adopt for
+  some subsystems, or drop.
+- **M3-R** and **M3-C**.
+
+### M4: the scheduling layer and concurrency
+
+- **M4.1** The SIP machine alone, with no blobs: snapshot entries and shard statuses (`INIT`, `SUCCESS`, `QUEUED`
+  at first, then the rest), deletion entries (`WAITING`, `STARTED`), in-use markers, and the events of the contract.
+  Prove SIP-G1 (one active shard snapshot per shard), SIP-G2 (generation hand-over), SIP-G3 (delete excludes work),
+  SIP-G4, SIP-G5, SIP-G7. This is a small, separate family of theories.
+- **M4.2** Integrate it. The model's cluster-state part becomes the SIP machine, and the preconditions of M1 to M3
+  that stood in for scheduling become its events. All earlier theorems are re-proved.
+- **M4.3** Concurrent snapshots: queued per shard, parallel across shards, the generation handed from one to the next.
+  The data node's records are keyed by snapshot as well as shard. Several finalizes serialise (SIP-G5).
+- **M4.4** A snapshot and a delete concurrently: the delete waits for running shard snapshots and finalizations, a
+  snapshot arriving during a delete waits, a delete that applies to an in-progress snapshot aborts it in the same
+  cluster-state task, and the aborted data node keeps writing until it learns of the abort (a miniature of the
+  zombie).
+- **M4.5** Discharge the rely conditions as lemmas from the SIP invariants: SH-R1 (history stays), DC-R1 (nothing
+  running), FN-R4 (serial), RS-R2 (in use). Include the race that M2.2 noted: a shard snapshot reuses a data blob
+  that a delete of an earlier snapshot would remove.
+- **M4.6** `scheduling_exclusion` in its final form and the dedup-versus-delete invariant of section 10.
+- **M4-R** and **M4-C**.
+
+### M5: store faults, zombie masters, and the two Java fixes
+
+Steps as in README section 6 (ambiguous write with the root-generation resolution, partial bulk delete, partial new
+blob, the register with sessions and a zombie master, an ambiguous cluster-state task that ends the session and a
+retried create with a **fresh** snapshot id). The contracts to test are BC (fault outcomes), CS-G2 and CS-G3, RP-G4
+and RP-G7, and the open questions about rejected zombie writes and whether they count as written generations.
+
+### M6 to M14
+
+- **M6** Remote reader (RR): the actor, finding the root by listing (A10), `remote_observed_snapshot_restorable`.
+- **M7** Shard failure, node failure, disconnects and reassignment (SH-G3, SIP-G6, SIP-G8).
+- **M8** Clone (a new contract) and the repository cleanup operation (DC, SIP-G4).
+- **M9** New-master takeover (MT-G1 to MT-G5) and the unknown-generation recovery (A8).
+- **M10** Store-weakening sweep.
+- **M11** Multiple repositories and projects (frame property, isolation, lifecycle).
+- **M12** Repository format versions and rolling upgrade.
+- **M13** Optional: a two-cluster misuse model (A4), an overlapping-namespace model (A7).
+- **M14** Much later and deliberately deferred: the full-cluster restart (JAVA-7, CS-G5, MT-G6).
