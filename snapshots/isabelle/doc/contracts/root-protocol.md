@@ -131,7 +131,7 @@ Events: `Root_requested` labels the start, `Root_answered (Published g)` the com
 `root_index_blobs_write_once`; RP-G3 `rp_g3_write_before_reference`; RP-G4's task `rp_g4_atomic_commit`, `rp_g4_superseded_claim_fails` (the failed commit
 has no step, so the rejection is stated, not exercised); RP-G5 `rp_g5_safe_generation`, `rp_g5_corruption_detector_never_fires`, `root_generation_monotonic`;
 RP-G6 `rp_g6_commit_built_on_safe`; RP-G8 `rp_g8_master_read`. RP-G7 and every failure outcome are not modelled. FN's events `Root_write_sent` and
-`Root_published` are not yet connected to `Root_requested` and `Root_answered` (M5.3).
+`Root_published` are not yet connected to `Root_requested` and `Root_answered` (M5.4).
 
 **The monolith** (still the evidence for the system-level theorems): 
 `Blob_Store_Repository.thy` (the `write_index_gen` record, whose positions are `Set_pending_generation`,

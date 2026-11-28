@@ -33,7 +33,7 @@ satisfies the rely and leaves `local` alone. The rely may depend on the current 
    satisfies the rely, `*_guarantee_after_rely`.) Conclude with `guarantee_holds`.
 6. **Refinement of the contract.** (Not done by the SH, RP and FN components: they prove the guarantee over their own machine and state each contract
    guarantee as a lemma, `sh_g1_...`, `rp_g5_...`, `fn_g2_...`, with no separate contract machine and no `contract_refinement` interpretation. Whether the system layer needs
-   one is a question for M5.3.) Interpret `contract_refinement` with the contract's `contract_initial`,
+   one is a question for M5.4.) Interpret `contract_refinement` with the contract's `contract_initial`,
    `contract_step` (the contract's events, with the guarantee as the effect) and the refinement relation
    `abstraction local shared contract_state`. Prove `refines_initial`, `refines_internal`, `refines_visible` and
    `refines_environment` (the relation survives every rely step). `refinement_holds` gives, for every reachable
@@ -92,7 +92,7 @@ theory (`doc/decisions.md` D1, D2). Its five theories, in dependency order:
 Lemmas that several components need go in a basics theory named for what it holds (`Repository_Data_References`). Split a theory at
 about 700 lines. Avoid the keywords `record` and `write` as variables and fact names.
 
-## What M5.3 needs from the framework, as seen from the contracts
+## What M5.4 needs from the framework, as seen from the contracts
 
 Three components exist and none imports another, so every contract boundary is still an unconnected pair of events and a rely table. The composition has to supply:
 

@@ -112,7 +112,7 @@ claim and write had already happened (RP). A finalize that reports failure may h
 `finalizer_step_store`; FN-G4 `fn_g4_add_snapshot_idempotent` (it is the definition); FN-G5 `fn_g5_cleanup_list_unreferenced`, `fn_g5_cleanup_list_fixed`,
 `fn_g5_emitted_list`. FN-G3 is not modelled. The component reads a view of the shard results (`finalize_results`, copied at the start) and the blob store; the shard results
 are therefore FN's *read-only shared input*, a footprint item the contract's Events in describes only as "read from the cluster state". Its events to RP
-(`Root_write_sent`, `Root_published`) are not yet connected to RP's `Root_requested` and `Root_answered` (M5.3).
+(`Root_write_sent`, `Root_published`) are not yet connected to RP's `Root_requested` and `Root_answered` (M5.4).
 
 **The monolith** (still the evidence for the system-level theorems): 
 `Blob_Store_Repository.thy` (the `finalize_snapshot` record),

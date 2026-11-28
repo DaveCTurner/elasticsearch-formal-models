@@ -27,7 +27,7 @@ blob) is internal. The contract below states the effect of the whole thing at th
 - Abort or node-removal pause for that marker (not modelled).
 
 In the component the `INIT` marker is not a labelled event: the master adding a marker is an environment step (a rely step), because the
-framework labels local steps only (`framework.md`, proposals for M5.3).
+framework labels local steps only (`framework.md`, proposals for M5.4).
 
 ## Events out
 
@@ -79,7 +79,11 @@ the new `index-` blob as an orphan.
   the same container (two snapshots of one shard, or a zombie and its replacement) write disjoint fresh
   names, except possibly `snap-S` for the *same* snapshot, which A9 covers.
 - **SH-G5 (no reads of others).** It reads only `index-g` (history) and nothing else in the repository.
-
+- **SH-G6 (the history half of SH-G1, added after the M4 contract review).** The new generation blob it writes is exactly the
+  history it read (the entries of the generation it was given) with one entry added, for `S`'s name, holding `S`'s files:
+  nothing in the history is lost and nothing else is added. This is the half of SH-G1 that the component could not state, because the
+  record did not keep the history it read. It needs a history ghost in the SH record. It is what the delete needs when it rewrites the
+  blob, and what the sound shard generation clause at the system layer cites. Not modelled yet; scheduled with the create use case (M6.1).
 ## Rely conditions
 
 - **SH-R1 (history stays).** From the start until the master accepts its result, the blob `index-g` and every
@@ -142,7 +146,7 @@ because no write has a failure outcome. The model's generation blob has one entr
 
 - Answered by M4.1: SH-G1's history half is not SH's (see SH-G1); the report writes no blob (SH-G2).
 - The two ghosts and the marker reads are in the component's footprint though not in **Owns**. Text fixed; whether the ghosts should
-  move into a shared basics record (FN carries the same two) is a framework proposal for M5.3.
+  move into a shared basics record (FN carries the same two) is a framework proposal for M5.4.
 
 - The Java's recovery path when the history blob is missing (not modelled; SH-R1 says it cannot happen).
 - Multi-part files and the verification read after upload (not modelled).
