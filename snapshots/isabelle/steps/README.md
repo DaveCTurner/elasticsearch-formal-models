@@ -39,7 +39,7 @@ names and invariants earlier ones chose.
 | M5.3 | [M5-3.md](M5-3.md) | Restore with the in-use rule | done (65a7adb) |
 | M5.4 | [M5-4.md](M5-4.md) | The `protects` footprints of the shard snapshotter, finalizer, root protocol and delete (D14) | done (11e9ae4) |
 | M5.5 | [M5-5.md](M5-5.md) | The system: composite state, views, step relation, frame lemma, closure theorem with explicit rely obligations | done (3058350, 4c2ef73) |
-| M5.6 | M5-6.md | The rely discharge: every pair of components, the protected set, the protection clause | todo |
+| M5.6 | [M5-6.md](M5-6.md) | The rely discharge: every pair of components, the protected set, the protection clause | todo |
 | M5-R | M5-R.md | Review and refactor M5 | todo |
 | M5-C | M5-C.md | Contract review of M5 | todo |
 | M6.1 | M6-1.md | Use case: create a snapshot, from the contracts | todo |

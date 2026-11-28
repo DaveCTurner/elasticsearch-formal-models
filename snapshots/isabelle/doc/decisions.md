@@ -143,3 +143,9 @@ Entry format:
     takes the component's guarantee as a hypothesis (fine at the system layer, where each guarantee is proved by the closure theorem first).
   - Why: each is a composition fact, and changing finished components now would force reproofs.
   - Risk and how to reverse: if M5.6 cannot discharge the marker blobs, add a stay conjunct for markers to the SH rely and reprove.
+- **D19: The SH confinement rely is weakened to fit the delete; M5.6 starts there** (my decision, M5.5 report)
+  - Decision: `rely_shard_confined` forbade any new blob in a shard container, which the delete's shard generation write breaks, so `obligation_shard_confined` was false and the system
+    locale unsatisfiable. M5.6 weakens it to confine only the snapshot, data and recorded generation blobs of the shard snapshotter's records and markers, reproves `shard_guarantee_after_rely`,
+    and then discharges the obligations. Also recorded: the RP commit is two joint events (Published; later the finalizer report), with the write slot held between them.
+  - Why: the conjunct was stronger than the Java needs (the delete legitimately writes fresh-UUID generation blobs), found only at composition.
+  - Risk and how to reverse: the weakened conjunct must still support the SH guarantees; if it does not, the SH-R3 text changes in the contract review.
