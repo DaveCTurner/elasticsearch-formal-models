@@ -162,3 +162,9 @@ Entry format:
     `_containers_unwritten`), with the two list-emission facts. All of them are one invariant: what is on a removal list, or in a dropped container, is dead (never referenced again), and what an entry of the
     master names is live. It needs a live-set invariant across SIP, the data and the lists (A3 for snapshot ids and index ids, JAVA-8), which the monolith had as the protection invariant.
 
+- **D21: A step M5.7 proves the live-set invariant that closes the system** (my decision, M5.6 report)
+  - Decision: 21 of 27 obligations are theorems; the other six are one invariant (what is on a removal list or in a dropped container is dead and never referenced again). It gets its own
+    step, M5.7, in a new theory (the old `System_Invariant` is the monolith's). If it cannot be proved without an assumption about snapshot-id reuse during a running removal, the step
+    reports it as a possible safety bug (JAVA-8 shape) and stops with a precise statement.
+  - Why: it is the one place the model's safety argument crosses A3, and one agent should concentrate on it.
+  - Risk and how to reverse: may expose a real bug or need a new assumption; either is a result, not a failure.
