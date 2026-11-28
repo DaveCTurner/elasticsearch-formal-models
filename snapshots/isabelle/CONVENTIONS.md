@@ -103,6 +103,13 @@ snapshots/isabelle/
   Restore_Snapshot_Rely.thy   a step that satisfies the rely keeps the guarantee, and the footprint is the same set after it
   Restore_Snapshot_Steps.thy   one preservation lemma per rule (the local-step obligation), a read never grows the footprint
   Restore_Snapshot_Guarantees.thy   the three obligations, the guarantee in every reachable state, RS-G1 to RS-G5, the facts restore_reads_succeed needs
+  Repository_Data_Footprints.thy   store lemmas the footprints share: removal never grows what a set of blobs reaches, a step that
+                          keeps the named blobs leaves their closure unchanged, a write outside the shard containers changes no blob_children
+  Shard_Snapshotter_Footprint.thy   the footprint `shard_protects` of the shard snapshotter (D14): where it changes, stable under the rely,
+                          never grown by removal, equal to the rely's stay conjunct
+  Root_Protocol_Footprint.thy   the footprint `root_protects` of the root protocol: the same four facts
+  Finalizer_Footprint.thy   the footprint `finalize_protects` of the finalizer: the same four facts
+  Delete_Snapshots_Footprint.thy   the footprint `delete_protects` of the delete: the same four facts
   Map_Utilities.thy       map restriction, update and domain lemmas (only if shared by several theories)
 
   Blob_Container.thy      BlobContainer: blobs, operations and their outcomes
