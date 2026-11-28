@@ -49,8 +49,12 @@ Per repository, the entries of the in-progress collections:
   running for the repository. A snapshot that arrives while a delete exists does no shard work until the
   delete has run. A delete that applies to an in-progress snapshot aborts it in the same task that adds
   the delete.
-- **SIP-G4 (cleanup excludes everything).** A repository cleanup runs only when nothing else runs for the
-  repository.
+- **SIP-G4 (repository cleanup excludes everything).** The **repository cleanup operation** (`cleanup`, guarded by
+  `RepositoryCleanupInProgress`) runs only when nothing else runs for the repository. This is about that
+  operation only, not about the finalize cleanup tail (SIP-G10).
+- **SIP-G10 (no waiting for a finalize tail).** Nothing waits for a finalize cleanup tail. `finalize_done` is reported
+  before the tail runs, and the tail overlaps later snapshots, deletes and restores. SIP has no state for it. The
+  tail's safety is DC-G2 and DC-G3, not scheduling. (Added after the M2 contract review.)
 - **SIP-G5 (one root writer).** At most one operation writes a root generation at a time. The expected
   generation of every queued operation is re-based when a generation is committed.
 - **SIP-G6 (stale result rejected).** A `shard_snapshot_result` is accepted only for the node that holds the
@@ -97,11 +101,14 @@ SIP-G7 are discharged by construction (status.md, last section).
 
 - The `META_DATA` deletion state and what exactly runs under it.
 - How `repositoryStateId` re-basing interacts with a queued delete (RP-G4).
-- Whether SIP-G4 is enforced by `RepositoryCleanupInProgress` alone or also by the finalize cleanup tail (DC).
+- Decided after the M2 review: SIP-G4 is about the repository cleanup operation only, and the finalize tail is outside
+  SIP (SIP-G10).
 - `PAUSED_FOR_NODE_REMOVAL` resume: on which node, and with which generation.
 - The finalize cleanup tail is a record outside `in_flight`, so the next snapshot starts while it runs. SIP has no state for
   it; the Java has none either (the cleanup is a snapshot-pool task after the response). Whether SIP-G4 must wait for
   pending tails is the question above, and the model already runs a snapshot over a pending tail.
-- The event `report_shard_generation` is a task that changes one shard's status and removes the data node's record in the
-  same step. The contract treats the report as a master event only: the record removal belongs to SH. Harmless, one
+- **Decided (M2 review, cut point accepted): `report_shard_generation` is the one event SIP and SH share.** It is a task that
+  changes one shard's status and, in the same step, removes the data node's record. It is SIP's `shard_snapshot_result`
+  and SH's completion message, one event seen from both sides, and the model keeps it as one step. Both contracts say so.
+  The earlier note, kept for the record: the event The contract treats the report as a master event only: the record removal belongs to SH. Harmless, one
   step, but the interface is wider than this document says (cut-point note in M2-C-report).
