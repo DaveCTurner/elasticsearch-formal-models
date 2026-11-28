@@ -58,6 +58,7 @@ session Snapshots = HOL +
     "Snapshots_In_Progress_Guarantees"
     "Repository_Data_References"
     "Repository_Ghosts"
+    "Repository_Data_Remove"
     "Shard_Snapshotter_Contract"
     "Shard_Snapshotter_Rely"
     "Shard_Snapshotter_Steps"

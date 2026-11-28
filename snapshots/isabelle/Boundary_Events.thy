@@ -119,6 +119,18 @@ datatype delete_response =
     Delete_done generation "index_id \<times> shard_id \<Rightarrow> shard_generation"
   | Delete_failed
 
+text \<open>
+  The list of blobs that the tail of a delete removes
+  (@{text "SnapshotsDeletion.cleanupUnlinkedRootAndIndicesBlobs"} and
+  @{text cleanupUnlinkedShardLevelBlobs}), fixed when the delete's new root is committed and
+  emitted by the delete after it reports done. The blobs are removed one by one. The index
+  containers are dropped whole: the tail lists each container when it reaches it and deletes what
+  it finds, so the list names the index, not the blobs. The tail itself belongs to the removal
+  component, as for a finalize.
+\<close>
+
+datatype delete_cleanup_request = Delete_cleanup_list "blob_name set" "index_id set"
+
 subsection \<open>Restore and snapshots in progress\<close>
 
 text \<open>
