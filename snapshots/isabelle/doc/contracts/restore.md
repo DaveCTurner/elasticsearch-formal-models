@@ -26,6 +26,10 @@ or fails. From the repository's side it is a set of reads, from the cluster's si
 - **`restore_result`**, success or failure.
 - `restore_in_use(S)` / `restore_finish(S)`, a marker in cluster state (SIP-G7).
 
+**Alphabet** (`Boundary_Events.thy`). Out: `restore_marker` (`Restore_in_use snapshot` | `Restore_finish snapshot`).
+The restore request and `restore_result` are not boundary events between subsystems of the model and have no type
+yet; their failure outcome is added with the restore contract machine.
+
 ## Internal steps
 
 In the order of the Java: the master reads the repository data of the safe generation (RP-G8), resolves the snapshot,
