@@ -37,6 +37,7 @@ by exactly one subsystem (see the table) but lives here.
   the submitting master's session ends, a new election follows, and a retry runs in a later session.
 - **`master_changed`, `new_master_elected`**: observed by every node and by the winner
   (`localNodeIsNewMaster`).
+- **`full_cluster_restart`** (deferred, see CS-G5): the cluster comes back with its persistent state only.
 
 ## Guarantees
 
@@ -48,6 +49,15 @@ by exactly one subsystem (see the table) but lives here.
   If it is "failed" but the task later takes effect, a master change occurs, and the old session ends.
 - **CS-G4 (views are past states).** A node's view is some earlier state of the sequence, and views only
   advance.
+- **CS-G5 (full-cluster restart, deferred).** After a full-cluster restart the cluster state keeps
+  `RepositoryMetadata` (`generation`, `pending_generation`, the repository UUID) but **loses the ephemeral
+  in-progress work queues**: `SnapshotsInProgress`, `SnapshotDeletionsInProgress`,
+  `RepositoryCleanupInProgress` and `RestoreInProgress`. This can only happen when a new master is elected,
+  so it is a special case of a master change (MT). **It is deliberately not modelled until a much later
+  milestone**: it is suspected to expose genuine Java bugs (JAVA-7), and we want the rest of the model in place
+  first. When it is built, the queues are replaced by empty ones in that one step, and everything they
+  recorded (shard markers, deletions, expected generations, in-use markers) is gone while the blobs they were
+  working on remain.
 
 ## Rely conditions
 
@@ -72,6 +82,7 @@ node reads the state directly.
 
 ## Open questions
 
+- CS-G5: what a restart leaves behind in each state (see master-takeover.md and JAVA-7). Not modelled.
 - Whether `RepositoryMetadata` and the in-progress collections are updated in the same task in every
   case (the final step of the root protocol also applies the finalize state filter and re-bases the
   expected generation of other operations, see RP-G4).
