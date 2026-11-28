@@ -194,6 +194,20 @@ definition blob_children :: "repository_blob_store \<Rightarrow> blob_name \<Rig
           | _ \<Rightarrow> {})
      | _ \<Rightarrow> {})"
 
+text \<open>
+  A shard blob names data blobs of its own shard only. A data file that a shard snapshot reuses
+  from the history it read is therefore a blob of the same shard container, and no shard's blobs
+  can name another shard's.
+\<close>
+
+lemma blob_children_own_shard:
+  assumes "blob_shard parent = Some key"
+    and "child \<in> blob_children repository_store parent"
+  shows "blob_shard child = Some key"
+  using assms
+  by (cases parent)
+    (auto simp: blob_children_def stored_data_blobs_def split: option.splits blob_content.splits)
+
 text \<open>The blobs a snapshot's own metadata blobs: the root and index metadata.\<close>
 
 definition snapshot_metadata_blobs :: "snapshot_id \<Rightarrow> (index_id \<Rightarrow> uuid option) \<Rightarrow> blob_name set"
