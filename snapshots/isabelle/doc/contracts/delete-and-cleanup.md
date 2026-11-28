@@ -34,6 +34,11 @@ report and runs from a list fixed earlier.
   `cleanupUnlinkedShardLevelBlobs`).
 - Removal tasks, one blob per step in any order, that only log failure.
 
+**Alphabet** (`Boundary_Events.thy`). In: `delete_request` (`Delete_start snapshots expected_generation`). Out:
+`delete_response` (`Delete_done` | `Delete_failed`). `Delete_failed` is in the type and is not taken in the happy
+path; after the root write it is possibly ambiguous, as for a failed finalize. Towards RP it uses `root_write_request`
+and `root_write_result` (see RP). The cleanup list and the repository cleanup start have no boundary type yet.
+
 ## Internal steps of a delete
 
 Compute the new data without the snapshots and the new shard generation blobs. Write the new shard generation
