@@ -60,6 +60,37 @@ lemma deletions_without_snapshots_fields:
       \<and> deletion_repository_state_id deletion = deletion_repository_state_id original"
   by (auto simp: deletions_without_snapshots_def)
 
+text \<open>
+  Where a delete entry after a commit step comes from: it has the snapshot ids of an entry before
+  the step started the ready delete and re-based the expected generation, and the generation is
+  the new one if the original expected the old one.
+\<close>
+
+lemma rebase_ready_deletions_origin:
+  assumes "deletion \<in> set (rebase_deletions
+                               old_generation
+                               new_generation
+                               (start_ready_deletions entry_list deletion_list))"
+  shows "\<exists>original \<in> set deletion_list.
+      deletion_snapshots deletion = deletion_snapshots original
+      \<and> (deletion_repository_state_id original = old_generation \<longrightarrow>
+          deletion_repository_state_id deletion = new_generation)
+      \<and> (deletion_repository_state_id original \<noteq> old_generation \<longrightarrow>
+          deletion_repository_state_id deletion = deletion_repository_state_id original)"
+proof -
+  from assms rebase_deletions_fields obtain ready where ready:
+    "ready \<in> set (start_ready_deletions entry_list deletion_list)"
+    "deletion_snapshots deletion = deletion_snapshots ready"
+    "deletion_repository_state_id ready = old_generation \<longrightarrow> deletion_repository_state_id deletion = new_generation"
+    "deletion_repository_state_id ready \<noteq> old_generation \<longrightarrow>
+      deletion_repository_state_id deletion = deletion_repository_state_id ready"
+    by metis
+  from start_ready_deletions_snapshots ready(1) obtain original where
+    "original \<in> set deletion_list" "deletion_snapshots ready = deletion_snapshots original"
+    "deletion_repository_state_id ready = deletion_repository_state_id original" by blast
+  with ready show ?thesis by auto
+qed
+
 lemma write_slot_exclusion_preserved:
   assumes "exclusion state" and "sip_step state event state'"
   shows "write_slot_exclusion state'"
@@ -260,15 +291,13 @@ proof -
                                                             generation
                                                             (start_ready_deletions ?remaining (deletions state)))"
         by (simp add: finalize_snapshot_state_def Let_def)
-      with rebase_deletions_fields obtain started where started:
-        "started \<in> set (start_ready_deletions ?remaining (deletions state))"
-        "deletion_repository_state_id started = safe_generation state \<longrightarrow> deletion_repository_state_id deletion = generation"
-        using start_ready_deletions_snapshots
-        by (metis (no_types, lifting) rebase_deletions_fields)
-      from start_ready_deletions_snapshots obtain original where
+      from rebase_ready_deletions_origin[OF this] obtain original where
         "original \<in> set (deletions state)"
-        "deletion_repository_state_id started = deletion_repository_state_id original" using started(1) by blast
-      with started(2) deletions_ok show "deletion_repository_state_id deletion = safe_generation state'"
+        "deletion_repository_state_id original = safe_generation state \<longrightarrow>
+          deletion_repository_state_id deletion = generation"
+        "deletion_repository_state_id original \<noteq> safe_generation state \<longrightarrow>
+          deletion_repository_state_id deletion = deletion_repository_state_id original" by blast
+      with deletions_ok show "deletion_repository_state_id deletion = safe_generation state'"
         using finalize_snapshot_done by (auto simp: finalize_snapshot_state_def Let_def)
     qed
   next
@@ -297,17 +326,16 @@ proof -
                                                             generation
                                                             (start_ready_deletions ?started ?remaining))"
         by (simp add: finish_delete_state_def Let_def)
-      with rebase_deletions_fields obtain ready where ready: "ready \<in> set (start_ready_deletions ?started ?remaining)"
-        "deletion_repository_state_id ready = safe_generation state \<longrightarrow> deletion_repository_state_id updated = generation"
-        by metis
-      from start_ready_deletions_snapshots ready(1)
-      obtain remaining where remaining: "remaining \<in> set ?remaining"
-        "deletion_repository_state_id ready = deletion_repository_state_id remaining" by blast
+      from rebase_ready_deletions_origin[OF this] obtain remaining where remaining: "remaining \<in> set ?remaining"
+        "deletion_repository_state_id remaining = safe_generation state \<longrightarrow>
+          deletion_repository_state_id updated = generation"
+        "deletion_repository_state_id remaining \<noteq> safe_generation state \<longrightarrow>
+          deletion_repository_state_id updated = deletion_repository_state_id remaining" by blast
       from deletions_without_snapshots_fields remaining(1)
       obtain original where original: "original \<in> set (before @ after)"
         "deletion_repository_state_id remaining = deletion_repository_state_id original" by blast
       from original(1) finish_delete_snapshots have "original \<in> set (deletions state)" by auto
-      with deletions_ok ready(2) remaining(2) original(2) finish_delete_snapshots
+      with deletions_ok remaining(2,3) original(2) finish_delete_snapshots
       show
         "deletion_repository_state_id updated = safe_generation state'"
         by (auto simp: finish_delete_state_def Let_def)
@@ -457,13 +485,10 @@ proof -
                                          generation
                                          (start_ready_deletions ?remaining (deletions state)))"
         by (simp_all add: finalize_snapshot_state_def Let_def)
-      from rebase_deletions_fields updated obtain ready where ready:
-        "ready \<in> set (start_ready_deletions ?remaining (deletions state))"
-        "deletion_snapshots updated = deletion_snapshots ready" by blast
-      from start_ready_deletions_snapshots ready(1)
+      from rebase_ready_deletions_origin[OF updated]
       obtain original where
-        "original \<in> set (deletions state)" "deletion_snapshots ready = deletion_snapshots original" by blast
-      with not_deleted[OF restored] ready(2) show "restored \<notin> deletion_snapshots updated" by simp
+        "original \<in> set (deletions state)" "deletion_snapshots updated = deletion_snapshots original" by blast
+      with not_deleted[OF restored] show "restored \<notin> deletion_snapshots updated" by simp
     qed
   next
     case (finish_delete_snapshots generation new_shard_generations before deletion after)
@@ -482,17 +507,14 @@ proof -
                                          generation
                                          (start_ready_deletions ?started ?remaining))"
         by (simp_all add: finish_delete_state_def Let_def)
-      from rebase_deletions_fields updated obtain ready where ready:
-        "ready \<in> set (start_ready_deletions ?started ?remaining)"
-        "deletion_snapshots updated = deletion_snapshots ready" by blast
-      from start_ready_deletions_snapshots ready(1)
+      from rebase_ready_deletions_origin[OF updated]
       obtain remaining where remaining:
-        "remaining \<in> set ?remaining" "deletion_snapshots ready = deletion_snapshots remaining" by blast
+        "remaining \<in> set ?remaining" "deletion_snapshots updated = deletion_snapshots remaining" by blast
       from deletions_without_snapshots_fields remaining(1)
       obtain original where original:
         "original \<in> set (before @ after)" "deletion_snapshots remaining \<subseteq> deletion_snapshots original" by blast
       from original(1) finish_delete_snapshots have "original \<in> set (deletions state)" by auto
-      with not_deleted[OF restored] ready(2) remaining(2) original(2)
+      with not_deleted[OF restored] remaining(2) original(2)
       show "restored \<notin> deletion_snapshots updated"
         by auto
     qed
