@@ -106,9 +106,9 @@ outlives the finalize and overlaps the next snapshot, with one blob deleted per 
 - FN-R3 across sessions (above): who rules out a stale create retry? This is the #167743 shape.
 - `maxSnapshotCount` and the missing-snapshot-details reads are not modelled.
 - Index metadata deduplication (above) is a modelling gap that matters for the delete: a delete must not remove an index
-  metadata blob that a remaining snapshot shares (DC-G6). It has to be added before or with the delete (M3).
+  metadata blob that a remaining snapshot shares (DC-G6). It has to be added before or with the delete (M5).
 - The finalize context's obsolete shard generations (from clones and replaced statuses) are empty in the model, so the
-  cleanup list is the only list the model has (M8, clone).
+  cleanup list is the only list the model has (M10, clone).
 - The cleanup list is read from the blob at the expected generation (the Java's local `existingRepositoryData`, which is
   the same immutable value). Sound only while FN-R4 holds, so a concurrent finalize or a stale master needs this
-  revisited (M5).
+  revisited (M7).
