@@ -38,6 +38,17 @@ Per repository, the entries of the in-progress collections:
 - **`delete_start(snapshots)`**, **`cleanup_start`**.
 - Abort of a snapshot (`ABORTED` shard markers).
 
+**Alphabet** (`Boundary_Events.thy`). Out: `shard_marker` (`Init_marker snapshot index shard generation`,
+`Abort_marker snapshot index shard`), `finalize_request` (`Finalize_start snapshot expected_generation`),
+`delete_request` (`Delete_start snapshots expected_generation`). In: `shard_snapshot_result`
+(`Shard_snapshot_result snapshot index shard outcome`, with `outcome` = `Shard_snapshot_success generation` |
+`Shard_snapshot_failure`), `finalize_response` (`Finalize_done snapshot generation` | `Finalize_failed snapshot`),
+`delete_response` (`Delete_done` | `Delete_failed`), `restore_marker` (`Restore_in_use snapshot` | `Restore_finish
+snapshot`, set and cleared by RS), and `task_result` (`Task_applied` | `Task_failed` | `Task_ambiguous`) for its own
+cluster-state tasks. The failure constructors are in the types and are not taken in the happy path. The model's
+`INIT` marker carries the index as well as the shard (the text above omits it), and no event carries a node
+identifier yet (added when the data node is a separate actor).
+
 ## Guarantees (all blob-free)
 
 - **SIP-G1 (one active shard snapshot per shard).** For each shard, at most one shard snapshot has an
