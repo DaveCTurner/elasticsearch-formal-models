@@ -1,5 +1,6 @@
 theory System_Invariant
   imports Generation_Preservation Protection_Invariants Restore_Step Repository_Data_Consistency
+    Shard_Generation_Preservation
 begin
 
 section \<open>The system invariant\<close>
@@ -12,20 +13,25 @@ definition system_invariant :: "system_state \<Rightarrow> bool"
      \<and> integrity_invariant state
      \<and> protection_invariant state
      \<and> restore_invariant state
-     \<and> data_consistency_invariant state)"
+     \<and> data_consistency_invariant state
+     \<and> shard_generation_invariant state)"
 
 lemma system_invariant_initial: "initial_state state \<Longrightarrow> system_invariant state"
   by (simp add: system_invariant_def generation_invariant_initial integrity_invariant_initial
-      protection_invariant_initial restore_invariant_initial data_consistency_invariant_initial)
+      protection_invariant_initial restore_invariant_initial data_consistency_invariant_initial
+      shard_generation_invariant_initial)
 
 lemma system_invariant_preserved:
   assumes "system_invariant state"
     and "system_step state state'"
   shows "system_invariant state'"
-  using assms system_step_preserves_generation_invariant system_step_preserves_integrity_invariant
-    system_step_preserves_protection_invariant system_step_preserves_restore_invariant
-    system_step_preserves_data_consistency
-  unfolding system_invariant_def by blast
+proof -
+  from assms(1) have base: "base_invariant state" and shard: "shard_generation_invariant state"
+    by (simp_all add: system_invariant_def base_invariant_def)
+  from system_step_preserves_base_invariant[OF base assms(2)]
+    system_step_preserves_shard_generation_invariant[OF base shard assms(2)]
+  show ?thesis by (simp add: system_invariant_def base_invariant_def)
+qed
 
 theorem reachable_system_invariant: "system.reachable state \<Longrightarrow> system_invariant state"
   by (rule system.invariant_rule[OF system_invariant_initial system_invariant_preserved])

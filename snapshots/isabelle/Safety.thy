@@ -265,4 +265,185 @@ corollary safe_data_internally_consistent:
   using reachable_system_invariant[OF assms(1)] assms(2)
   by (auto simp: system_invariant_def restore_invariant_def intro: safe_data_consistent)
 
+subsection \<open>Sound shard generation blobs\<close>
+
+text \<open>
+  The weak invariant of DESIGN.md section 15. A shard generation blob that the data of a written
+  generation references and that is in the store is sound: it lists every data file of every shard
+  snapshot the data records for that shard (the lower bound, an inclusion, so it may list more),
+  and every data blob it lists is present (the danger bound), so a later snapshot that reuses a
+  blob from it reuses one that exists. The entries it may list beyond the data's own snapshots need
+  not be restorable, and nothing requires them to be: no statement here, and no clause or proof
+  behind it, uses equality between the files a shard generation blob lists and those of the data's
+  snapshots. A shard generation blob that the data does not reference is not covered: the data node
+  writes it before the data blobs it lists, and before the master has finalized the snapshot.
+  A reference to a blob that is not in the store is not covered either: the cleanup removes the
+  blobs of an old generation, so only the generations a reader may use are known to be present
+  (the corollary below).
+\<close>
+
+theorem shard_generation_blobs_sound:
+  assumes "system.reachable state"
+    and "written_repository_data state root_generation = Some repository_data"
+    and "shard_generations repository_data index shard = Some (Shard_generation uuid)"
+    and "blob_store state (Shard_generation_blob index shard uuid) \<noteq> None"
+  shows "shard_generation_sound (blob_store state) repository_data index shard uuid"
+  using reachable_system_invariant[OF assms(1)] assms(2,3,4)
+  by (auto simp: system_invariant_def shard_generation_invariant_def
+      written_shard_generations_sound_def data_shard_generations_sound_def)
+
+text \<open>
+  For the safe generation, which is intact, every shard generation blob it references is present,
+  so each is sound without a proviso.
+\<close>
+
+corollary safe_generation_shard_generations_sound:
+  assumes "system.reachable state"
+    and "repository_data_at (blob_store state) (generation (repository_metadata state))
+         = Some repository_data"
+    and "shard_generations repository_data index shard = Some (Shard_generation uuid)"
+  shows "shard_generation_sound (blob_store state) repository_data index shard uuid"
+proof -
+  note invariant = reachable_system_invariant[OF assms(1)]
+  from invariant have base: "base_invariant state" and sound: "written_shard_generations_sound state"
+    by (simp_all add: system_invariant_def base_invariant_def shard_generation_invariant_def)
+  from invariant have intact: "intact (blob_store state) (generation (repository_metadata state))"
+    by (simp add: system_invariant_def integrity_invariant_def safe_generation_intact_def)
+  with assms(2) have "reachable_blobs (blob_store state) repository_data
+                      \<subseteq> present_blobs (blob_store state)"
+    by (auto simp: intact_def)
+  moreover have "Shard_generation_blob index shard uuid \<in> reachable_blobs (blob_store state) repository_data"
+    using assms(3)
+    by (auto simp: reachable_blobs_def blob_closure_def referenced_blobs_def shard_generation_blobs_def)
+  ultimately have "blob_store state (Shard_generation_blob index shard uuid) \<noteq> None"
+    by (auto simp: present_blobs_def)
+  moreover from safe_data_sound[OF base sound] safe_data_read[OF assms(2)]
+  have "data_shard_generations_sound (blob_store state) repository_data" by simp
+  ultimately show ?thesis using assms(3) by (simp add: data_shard_generations_sound_def)
+qed
+
+text \<open>
+  The shard generation blob that each shard status of a snapshot in progress names is sound for the
+  data of the safe generation, in the sense that fits it. A shard assigned a generation names the
+  blob the data of the safe generation references, which is sound. A shard that has reported names
+  the blob it wrote, which lists the files of its own shard snapshot and, by the lower bound,
+  those of every earlier snapshot of the shard, and whose listed data blobs are present.
+\<close>
+
+theorem shard_statuses_name_sound_generations:
+  assumes "system.reachable state"
+    and "snapshots_in_progress state snapshot = Some statuses"
+  shows "statuses (index, shard) = Some (Shard_init (Shard_generation uuid))
+           \<Longrightarrow> shard_generation_sound (blob_store state) (safe_data state) index shard uuid"
+    and "statuses (index, shard) = Some (Shard_success (Shard_generation uuid))
+           \<Longrightarrow> reported_shard_sound (blob_store state) (safe_data state) snapshot index shard uuid
+             \<and> shard_generation_blob_ok (blob_store state) index shard uuid"
+proof -
+  note invariant = reachable_system_invariant[OF assms(1)]
+  from invariant have base: "base_invariant state"
+    and sound: "written_shard_generations_sound state"
+    and recorded: "init_statuses_recorded state"
+    and reported: "reported_statuses_sound state"
+    and in_progress: "in_progress_integrity state"
+    by (simp_all add: system_invariant_def base_invariant_def shard_generation_invariant_def
+        integrity_invariant_def)
+  show "statuses (index, shard) = Some (Shard_init (Shard_generation uuid))
+          \<Longrightarrow> shard_generation_sound (blob_store state) (safe_data state) index shard uuid"
+  proof -
+    assume init: "statuses (index, shard) = Some (Shard_init (Shard_generation uuid))"
+    from recorded assms(2) init have "Shard_generation uuid
+                                      = recorded_shard_generation (safe_data state) index shard"
+      by (auto simp: init_statuses_recorded_def)
+    from recorded_shard_generation_uuid[OF this[symmetric]]
+    have current: "shard_generations (safe_data state) index shard = Some (Shard_generation uuid)" .
+    from in_progress assms(2) init have "shard_generation_blob_ok
+                                             (blob_store state)
+                                             index
+                                             shard
+                                             uuid"
+      by (auto simp: in_progress_integrity_def)
+    then have "blob_store state (Shard_generation_blob index shard uuid) \<noteq> None"
+      by (auto simp: shard_generation_blob_ok_def)
+    with safe_data_sound[OF base sound] current show ?thesis
+      by (simp add: data_shard_generations_sound_def)
+  qed
+  show "statuses (index, shard) = Some (Shard_success (Shard_generation uuid))
+          \<Longrightarrow> reported_shard_sound (blob_store state) (safe_data state) snapshot index shard uuid
+            \<and> shard_generation_blob_ok (blob_store state) index shard uuid"
+  proof -
+    assume success: "statuses (index, shard) = Some (Shard_success (Shard_generation uuid))"
+    from reported assms(2) success have
+      "\<exists>reported_uuid. Shard_generation uuid = Shard_generation reported_uuid
+                       \<and> reported_shard_sound
+                             (blob_store state)
+                             (safe_data state)
+                             snapshot
+                             index
+                             shard
+                             reported_uuid"
+      unfolding reported_statuses_sound_def by blast
+    moreover from in_progress assms(2) success have
+      "shard_generation_blob_ok (blob_store state) index shard uuid"
+      by (auto simp: in_progress_integrity_def)
+    ultimately show ?thesis by auto
+  qed
+qed
+
+text \<open>
+  The shard generation blob that each shard snapshot record in flight names, measured against the
+  data of the safe generation. The record that has still to read the blob names the blob the data
+  references, which is sound. The record that has read it holds a history that satisfies the lower
+  bound. The record that has written the new blob has a blob that lists the history and the
+  snapshot's files, so the lower bound holds for it, while the data blobs it lists may still be
+  outstanding (the danger bound for that position is the existing clause that every listed stored
+  blob is present or outstanding). The record that has written its shard-level @{text "snap-"}
+  blob holds the pair the report hands to the master.
+\<close>
+
+theorem shard_records_name_sound_generations:
+  assumes "system.reachable state"
+    and "shard_in_flight state key = Some shard_record"
+  shows "shard_record = Read_shard_generation snapshot index shard uuid
+           \<Longrightarrow> shard_generation_sound (blob_store state) (safe_data state) index shard uuid"
+    and "shard_record = Write_shard_generation_blob snapshot index shard history
+           \<Longrightarrow> shard_snapshots_listed (blob_store state) (safe_data state) index shard history"
+    and "shard_record = Write_data_blobs snapshot index shard new files outstanding
+           \<Longrightarrow> \<exists>listed. blob_store state (Shard_generation_blob index shard new)
+                        = Some (Shard_generation_content listed)
+                      \<and> files \<subseteq> listed
+                      \<and> shard_snapshots_listed
+                            (blob_store state)
+                            (safe_data state)
+                            index
+                            shard
+                            listed"
+    and "shard_record = Report_shard_generation snapshot index shard new
+           \<Longrightarrow> reported_shard_sound (blob_store state) (safe_data state) snapshot index shard new"
+proof -
+  note invariant = reachable_system_invariant[OF assms(1)]
+  from invariant have records: "shard_records_listed state"
+    by (simp add: system_invariant_def shard_generation_invariant_def)
+  from shard_records_listedD[OF records assms(2)] have listed: "shard_record_listed state shard_record" .
+  show "shard_record = Read_shard_generation snapshot index shard uuid
+          \<Longrightarrow> shard_generation_sound (blob_store state) (safe_data state) index shard uuid"
+    using listed shard_statuses_name_sound_generations(1)[OF assms(1)] by auto
+  show "shard_record = Write_shard_generation_blob snapshot index shard history
+          \<Longrightarrow> shard_snapshots_listed (blob_store state) (safe_data state) index shard history"
+    using listed by auto
+  show "shard_record = Write_data_blobs snapshot index shard new files outstanding
+          \<Longrightarrow> \<exists>listed. blob_store state (Shard_generation_blob index shard new)
+                       = Some (Shard_generation_content listed)
+                     \<and> files \<subseteq> listed
+                     \<and> shard_snapshots_listed
+                           (blob_store state)
+                           (safe_data state)
+                           index
+                           shard
+                           listed"
+    using listed by auto
+  show "shard_record = Report_shard_generation snapshot index shard new
+          \<Longrightarrow> reported_shard_sound (blob_store state) (safe_data state) snapshot index shard new"
+    using listed by auto
+qed
+
 end
