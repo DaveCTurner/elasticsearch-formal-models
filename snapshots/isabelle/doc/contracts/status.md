@@ -83,12 +83,19 @@ stated by the rules). The relied-on conditions are the conjuncts of `shard_rely`
 
 ## FN, finalizer (M2-C)
 
+The rows below describe the monolithic evidence. The component of M4.3 (`Finalizer_*`, built over its own state and rules, no monolith theory) proves, for every
+step that satisfies the abstract rely `finalizer_rely` (`Finalizer_Rely.finalizer_guarantee_after_rely`) and for its own rules (`Finalizer_Steps`), the guarantee
+`finalizer_guarantee` in every reachable state (`Finalizer_Guarantees.finalizer_guarantee_holds`). FN-G1: `fn_g1_publication`, `fn_published_contains_snapshot`; FN-G2:
+`fn_g2_write_before_reference`, `finalizer_step_store` (the finalizer writes metadata blobs only, never replaces one); FN-G4: `fn_g4_add_snapshot_idempotent`,
+`finalize_add_snapshot_keeps_snapshots`; FN-G5: `fn_g5_cleanup_list_unreferenced`, `fn_g5_cleanup_list_fixed`, `fn_g5_emitted_list`. FN-G3 is not modelled. Index
+metadata deduplication is modelled (`reuses_index_metadata`, `new_metadata_blobs`). The conjuncts of `finalizer_rely` and their dischargers are in the M4.3 report.
+
 | Id | Status | Evidence | Note |
 | --- | --- | --- | --- |
 | FN-G1 | proved | `Integrity_Invariants`: `operation_integrity`, `safe_generation_intact`; `Restore_Invariants`: `finalize_extends_repository`, `protocol_extends_data`; `Repository_Data`: `keeps_snapshots`, `add_snapshot_keeps_snapshots`; `Safety`: `repository_never_corrupted`, `created_snapshot_restorable`, `no_lost_updates` | |
 | FN-G2 | proved | `operation_integrity` at the positions of `Write_index_gen` (`protocol_integrity`: every blob the data references is present or the write is of the root itself) | Same statement as RP-G3. |
 | FN-G3 | not modelled | none | No failure of any write. M7. |
-| FN-G4 | not modelled | none | Idempotency of `add_snapshot` is not modelled: the id is fresh (`in_progress_not_in_repository`) so the case never occurs (`TRACEABILITY.md`, `start_write_index_gen`). Needed for MT-G1 (M11). |
+| FN-G4 | proved (component) | `Finalizer_Steps`: `fn_g4_add_snapshot_idempotent` (over `finalize_add_snapshot`, which returns the data unchanged for a snapshot already in it, as the Java does) | Not modelled in the monolith: the id is fresh (`in_progress_not_in_repository`) so the case never occurs. Needed for MT-G1 (M11). The branch is unreachable in the component too while the root blobs of the snapshot are absent at the start. |
 | FN-G5 | proved | `Protection_Invariants`: `cleanup_blobs_removable`, `cleanup_blobs_superseded`; the list is fixed in `set_safe_generation` (`Repository_Data_Cleanup`: `cleanup_old_metadata_blobs`) | Holds as written. The list is fixed at the commit step and never recomputed. The finalize context's obsolete generations (clones) are empty. |
 | FN-R1 | discharged | SH-G1 proved; DC-G2 (finalize cleanup) proved; SIP-G3 by construction | The delete half is M5. SIP-G3 is proved in the SIP machine, not yet connected (M6). |
 | FN-R2 | discharged | RP-G1 to RP-G5 (all proved for one master) | |

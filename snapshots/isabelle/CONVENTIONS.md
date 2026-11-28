@@ -68,6 +68,13 @@ snapshots/isabelle/
   Root_Protocol_Steps.thy   one preservation lemma per rule (the local-step obligation)
   Root_Protocol_Guarantees.thy   the three obligations, the guarantee in every reachable state, RP-G1 to RP-G6, RP-G8,
                           generation_monotonic and index_blobs_write_once for the component
+  Finalizer_Contract.thy  the finalizer (finalizeSnapshot) as a primary component: its state (the finalize in flight, the blob
+                          store, the UUID and overwrite ghosts, a read-only view of the shard results), its rules, the named
+                          rely conjuncts, the guarantee clauses and the labelled rely-guarantee instance
+  Finalizer_Rely.thy      a step that satisfies the rely keeps the guarantee (the environment obligation)
+  Finalizer_Steps.thy     one preservation lemma per rule (the local-step obligation), FN-G4
+  Finalizer_Guarantees.thy   the three obligations, the guarantee in every reachable state, FN-G1, FN-G2, FN-G5 and the
+                          facts about what the finalizer writes
   Map_Utilities.thy       map restriction, update and domain lemmas (only if shared by several theories)
 
   Blob_Container.thy      BlobContainer: blobs, operations and their outcomes
