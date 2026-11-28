@@ -13,6 +13,7 @@ Columns:
 - **Atomicity**: why the Java effect is one step (DESIGN.md section 3.1).
 - **Abstraction**: what the rule does not model, or models more strongly.
 - **Name**: a deliberate deviation from the Java name, if any.
+- **Ported from** (the component tables only): the monolithic rule the component's rule was ported from.
 
 Models of a Java method that are not rules (the in-flight records, the cluster-state tasks) are in the
 section "Tasks and records" at the end.
@@ -101,6 +102,57 @@ The reading of the Java is in `steps/M3-4-java-notes.md`.
 | `start_restore` | RS 2648 (entry added), `ensureSnapshotNotDeleted` 2712-2723 (called at 2452) | one MS task, the same one that adds the restore entry | Refused if any delete entry, waiting or executing, covers the snapshot. The marker is one list element per restore. | event `Receive_restore_marker (Restore_in_use ..)` |
 | `finish_restore` | `RestoreInProgress` entry removal on completion | one MS task | The restore's own progress is not modelled, only the in-use marker. | event `Receive_restore_marker (Restore_finish ..)` |
 
+## The components (`Shard_Snapshotter_*`, `Root_Protocol_*`, `Finalizer_*`)
+
+The rules of the three primary components of M4. Each component has its own state and imports no monolithic theory, and each
+duplicates rules of the monolith above; the "Ported from" column names the monolithic rule, so that the monolith's rows retire with the
+monolith (M6.6). Every rule is one step of one effect on a shared object, local computation merges into the neighbouring effect, and
+failure outcomes are not modelled (DESIGN.md section 3.1). The theory of each rule is the component's `_Contract.thy`.
+
+### `Shard_Snapshotter_Contract.thy` (data node, `snapshotShard`)
+
+| Rule | Java | Atomicity | Abstraction | Ported from | Name |
+| --- | --- | --- | --- | --- | --- |
+| `start_shard_snapshot` | `snapshots/SnapshotShardsService.java:668-675` (`startNewShards`) | the enqueue of `snapshotShard` is local | The shard is found by its `INIT` marker in the shared set (an environment step adds it), not by the shard status in the cluster state. A shard starts once: its marker leaves only at the report. | `start_snapshot_shard` | none |
+| `read_shard_generation_blob` | BSR 4250-4358 (`buildBlobStoreIndexShardSnapshots`) | one blob read | The recovery path for a missing blob is not modelled: a read of an absent blob has no step. | `read_shard_generation` | `Read_history` position |
+| `write_generation_blob` | BSR 3687-3716 (diff 3591-3659, history entry 3683) | one blob write in the shard's own container; the diff is local and merges into it | Any file of the history may be reused (the Java's name, size and checksum comparison is not modelled). No guard against an entry of the same name in the history, where the Java aborts: unreachable because the snapshot id is fresh (**open**, as `write_shard_generation_blob`). | `write_shard_generation_blob` | none |
+| `upload_data_blob` | BSR 4399-4468 (`snapshotFile`, write at 4445) | one blob write per file; uploads run concurrently | Multi-part files and the verification read (4465) are not modelled. | `write_data_blob` | none |
+| `write_shard_level_snapshot_blob` | BSR 3799 | one blob write, on the thread of the last upload | Lists all the files of the snapshot. | `write_shard_snapshot_blob` | renamed (the monolith's name is also defined there) |
+| `report_shard_result` | `snapshots/SnapshotShardsService.java:836-848` (`notifySuccessfulSnapshotShard`) | the request runs as one master-service task; the event is shared with SIP | Failure reports are not modelled. The data node's side removes the record and answers the marker. The report writes no blob. | `report_shard_generation` | event `Shard_snapshot_result` |
+
+Only in the component: the overwrite and used-UUID ghosts (proof aids for A3 and "no overwrite"), the `INIT` marker set as shared state, the
+rely `shard_rely` (`rely_shard_history_stays`, `_confined`, `_markers`, `_fresh`) and `shard_guarantee_after_rely`.
+
+### `Root_Protocol_Contract.thy` (`writeIndexGen`, `getRepositoryData`)
+
+| Rule | Java | Atomicity | Abstraction | Ported from | Name |
+| --- | --- | --- | --- | --- | --- |
+| `root_start_write_index_gen` | BSR 2109-2133 and 3036-3048 | local: the check `genId == expectedGen` | Guard `expected = generation`: SIP-G5 re-bases the caller, a stale expected generation ends in a failure that is not modelled (**open**: the Java check `latestKnownRepoGen >= newGen` is not modelled either). Also the caller's RP-R3: the data's references are present. | `start_write_index_gen` | event `Write_index_gen` (`Root_requested`) |
+| `root_set_pending_generation` | BSR 3051-3135 (step 1) | one master-service task | Reads `pending` from the register, where the Java line 3093 reads the cached field (JAVA-6). The resets of `generation` (3068-3084) and the read-only failure are not modelled. | `set_pending_generation` | none |
+| `root_ensure_safe_generation_exists` | BSR 3335-3369, call at 3193 | one `blobExists` effect | The listing of the last writer before `markRepoCorrupted` is not modelled. | `ensure_safe_generation_exists` | none |
+| `root_mark_repo_corrupted` | BSR 2900-2950 | one master-service task | The write fails afterwards. Proved unreachable (`rp_g5_corruption_detector_never_fires`). | `mark_repo_corrupted` | none |
+| `root_write_index_blob` | BSR 3196-3202 (`writeAtomic`, `failIfAlreadyExists=true`) | one conditional create | An ambiguous write is not modelled. Records the data written at the generation (ghost). | `write_index_blob` | none |
+| `root_set_safe_generation` | BSR 3221-3263 (step 3) | one master-service task | Only the success step. The caller's state filter and the re-basing of other operations belong to SIP's side of the event. | `set_safe_generation` (without the cleanup record) | event `Published` (`Root_answered`) |
+| `root_get_repository_data` | BSR 1974 (`getRepositoryData`, 2557-2597) | a read, not a step | Reads the root blob where the Java normally uses the cache (stronger freshness, **open**, as `get_repository_data`). | `get_repository_data` | renamed (the monolith's name is also defined there) |
+
+Only in the component: the claim and written-data ghosts, `rely_root_roots_stay` and `rely_root_safe_data_stays` in the rely, and `root_guarantee_after_rely`.
+
+### `Finalizer_Contract.thy` (`finalizeSnapshot`)
+
+| Rule | Java | Atomicity | Abstraction | Ported from | Name |
+| --- | --- | --- | --- | --- | --- |
+| `finalize_start` | BSR 1942-1973 | local hand-over, event `Finalize_start` | The shard results are copied from the view at the start. Guards: the expected generation is intact, the snapshot's root `meta-` and `snap-` blobs are absent, the results are complete. | `start_finalize_snapshot` (`Snapshots_Service.thy`) with the guards of `operation_integrity` | none |
+| `finalize_read_existing_data` | BSR 1974, 2040-2090 (index metadata choice; reuse at 2070-2072) | one blob read of `index-<expected>` | Reads the root blob where the Java reads the cache (**open**: the data is the value read at the start, sound while FN-R4 holds, see the contract's note on a stale master). The identifier of the index metadata is not modelled: the choice between reusing an index metadata blob and a fresh UUID is free. Resharded-metadata path, legacy `snap` name and `maxSnapshotCount` are not modelled. | `get_repository_data` | none |
+| `finalize_write_metadata_blob` | BSR 1996-2102 | one blob write per blob; the kinds are concurrent | Root `meta-`, index `meta-` and root `snap-` writes are one rule over an outstanding set. Names derived from the snapshot id are written non-atomically (JAVA-5). | `write_metadata_blob` | none |
+| `finalize_send_write_index_gen` | BSR 2109-2133 | local computation (`addSnapshot`), no shared effect | `finalize_add_snapshot` returns the data unchanged if the snapshot is in it (the Java's idempotence, `RepositoryData.java:358-363`); unreachable in the model. | `start_write_index_gen` | event `Root_write_sent` |
+| `finalize_receive_published` | BSR 2135; cleanup list at 2231-2262 | the root protocol's result; the cleanup list is local computation merged into this step | The list is fixed here from the existing and new data (the Java computes it after `onResponse`). | `set_safe_generation` (the list) | event `Root_published` |
+| `finalize_report_done` | BSR 2135-2147 (`l.onResponse`) | one event, before the cleanup runs | none | `finalize_snapshot_done` (SIP side) | event `Finalize_done` |
+| `finalize_emit_cleanup_list` | BSR 2263-2285 (`cleanupOldMetadata` scheduling) | one event; the removals are not the finalizer's | The removals are not in FN. | the cleanup record created by `set_safe_generation` | event `Cleanup_list` |
+
+Only in the component: index-metadata deduplication (`reuses_index_metadata`), idempotent `finalize_add_snapshot`, the cleanup-list emission as a step of its own,
+the position `Await_publication`, the view of shard results, and the rely `finalizer_rely` (`rely_finalize_*`). Not ported (system-layer, M6): the restore ghosts
+`finalize_extends_repository`, `created_snapshot_restorable`, `no_lost_updates`.
+
 ## Tasks and records
 
 | Model | Java | Notes |
@@ -123,6 +175,7 @@ The reading of the Java is in `steps/M3-4-java-notes.md`.
 
 ## Open questions
 
+- Components: `write_generation_blob`, `root_start_write_index_gen` and `finalize_read_existing_data` carry the abstractions marked **open** in their rows.
 - Reading the repository data: the model reads the root blob where the Java uses the cache (`get_repository_data`). Stronger freshness than the Java.
 - The repository UUID update in step 3 of `writeIndexGen` is not modelled.
 - JAVA-5 and JAVA-6 (JAVA_ISSUES.md) are candidates that touch the rules `write_metadata_blob` and `set_pending_generation`.
