@@ -151,16 +151,16 @@ The finalize cleanup tail (monolith) and the snapshot delete up to `Delete_done`
 
 | Id | Status | Evidence | Note |
 | --- | --- | --- | --- |
-| RS-G1 | proved | the restore rules (`Blob_Store_Repository_Restore_Reads`) only read: `read_blob_store` and the store is unchanged by every restore step (`system_step_keeps_read_blobs` is stated for all steps) | `RestoreInProgress` is not modelled, so the in-use marker is not written. |
-| RS-G2 | proved | `Safety`: `restore_reads_succeed`, `created_snapshot_restorable`; `Repository_Data_Cleanup`: `restorable_data_keeps_read_blobs`, `store_keeps_read_blobs` | With `delete_started` empty. |
-| RS-G3 | proved | `Repository_Data_Cleanup`: `restore_read_blob`, `cleanup_blob`, `restore_read_blob_not_cleanup_blob` | |
-| RS-G4 | stated | `restore_snapshots_in_flight` and `restore_shards_in_flight` are sets of records | Stated by the representation. No lemma. |
-| RS-G5 | assumed | A9, JAVA-5 | By construction: contents of derived-name blobs are abstract (`Snapshot_Immutability`). |
-| RS-R1 | discharged | FN-G1, RP-G6 proved | |
-| RS-R2 | discharged | SIP-G7 proved in the SIP machine only | By construction in the monolith (no delete). Not discharged by SIP until the system layer uses it (M6). |
-| RS-R3 | discharged | DC-G2 proved for the finalize cleanup, DC-G6 not modelled | The delete half is M5. |
-| RS-R4 | assumed | A9, BC-G2 | By construction. |
-| RS-R5 | discharged | RP-G8 stated (the master reads the safe generation) | |
+| RS-G1 | proved | Component (`Restore_Snapshot_Guarantees`): `rs_g1_read_only` (the shared state is the same after every step), `restore_step_shared`. Monolith: the restore rules (`Blob_Store_Repository_Restore_Reads`) only read: `read_blob_store`, `system_step_keeps_read_blobs` | The in-use marker is the component's event out (`Restore_marker_sent`), not a write to a model of cluster state. |
+| RS-G2 | proved | Component (`Restore_Snapshot_Guarantees`): `rs_g2_next_reads_present`, `rs_g2_read_finds_blob` (every blob a restore may read next is in `restore_protects` and present, in every reachable state, for any step satisfying the rely), `restore_guarantee_holds`; `Restore_Snapshot_Rely`: `restore_protects_stable_after_rely`. Monolith: `Safety`: `restore_reads_succeed`, `created_snapshot_restorable`; `Repository_Data_Cleanup`: `restorable_data_keeps_read_blobs`, `store_keeps_read_blobs` | Component: holds with deletes, given the rely (`rely_restore_protected_present`, `rely_restore_shard_snapshots_unchanged`); the theorem `restore_reads_succeed` itself is derived at the system layer (M6). Monolith: with `delete_started` empty. A failed read has no step. |
+| RS-G3 | proved | Component (`Restore_Snapshot_Guarantees`): `rs_g3_read_kinds`, `restore_protects_kind`, `rs_g3_next_read_named`, `rs_g3_named_by_shard_snapshot`. Data level: `Repository_Data_Cleanup`: `restore_read_blob`, `cleanup_blob`, `restore_read_blob_not_cleanup_blob` | The data blobs a shard reads are named by the content of the shard-level `snap-` blob read for it (ghost `restore_run_named`). |
+| RS-G4 | proved | Component: `rs_g4_one_restore_per_step`, `rs_g4_run_footprint_included`, `restore_start_adds_one_footprint`; the guarantee is proved for any number of restores (`restore_guarantee_holds`) | Restores are records keyed by a number, so several restores of one snapshot run at once. |
+| RS-G5 | proved | Component: `rs_g5_between_restores`, `rs_g5_unprotected_blob_replaceable`, `rs_g5_metadata_blob_replaceable`, `restore_read_iff` (a read returns the content the store holds at its step) | Claimed: presence of the blobs a restore still has to read, and one capture per read. Left to A9 and JAVA-5: that every replacement is a valid capture; the model gives metadata contents no structure. |
+| RS-R1 | discharged | FN-G1, RP-G6 proved | Component: a guard of `restore_start` (the snapshot is `restorable_data` in the data at the generation the master read). |
+| RS-R2 | discharged | SIP-G7 proved in the SIP machine only | By construction in the monolith (no delete). Not discharged by SIP until the system layer uses it (M6). Component: not a separate conjunct, it is what `rely_restore_protected_present` asks of the removals (the marker keeps a delete of the snapshot from running). |
+| RS-R3 | discharged | DC-G2 proved for the finalize cleanup, DC-G6 not modelled | The delete half is M5. Component: conjunct `rely_restore_protected_present` over the footprint `restore_protects`; M5.4 instantiates the removal tails' protected set with the footprints' union. |
+| RS-R4 | assumed | A9, BC-G2 | By construction. Component: one read is one step (`restore_read`); conjunct `rely_restore_shard_snapshots_unchanged`. |
+| RS-R5 | discharged | RP-G8 stated (the master reads the safe generation) | Component: the generation `expected` of `restore_start` is a parameter of the step, fixed to the safe generation by the composition (M5.4). |
 
 ## RR, remote reader (M2-C)
 
