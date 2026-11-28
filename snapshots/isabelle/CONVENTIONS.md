@@ -47,6 +47,10 @@ snapshots/isabelle/
                           the compare-and-set register, keyed by project_repo
   Blob_Store_Repository.thy   BlobStoreRepository: getRepositoryData, writeIndexGen, snapshotShard,
                           finalizeSnapshot, deleteSnapshots, cloneSnapshot, cleanup
+  Blob_Store_Repository_Snapshot_Shard.thy, Blob_Store_Repository_Finalize.thy (with the cleanup),
+  Blob_Store_Repository_Write_Index_Gen.thy, Blob_Store_Repository_Restore_Reads.thy
+                          the rules of BlobStoreRepository, one theory per group of Java methods;
+                          Blob_Store_Repository.thy holds the in-flight records and the state
   Snapshot_Shards_Service.thy SnapshotShardsService: the data-node side, including abort and failure
   Snapshots_Service.thy   SnapshotsService: the master side, scheduling, node events, takeover
   Restore_Service.thy     RestoreService, FileRestoreContext, restore from a read-only repository

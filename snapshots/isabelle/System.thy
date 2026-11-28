@@ -1,5 +1,7 @@
 theory System
   imports Snapshot_Shards_Service Snapshots_Service Restore_Service Transition_System
+    Blob_Store_Repository_Snapshot_Shard Blob_Store_Repository_Finalize
+    Blob_Store_Repository_Write_Index_Gen Blob_Store_Repository_Restore_Reads
 begin
 
 section \<open>The global state machine\<close>
