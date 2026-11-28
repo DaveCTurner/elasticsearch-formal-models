@@ -99,3 +99,18 @@ Entry format:
   - Why: M5.1 found that nothing states it, and dropping a container that a later index of the same id would use is the same shape
     as the stale create retry of JAVA-8.
   - Risk and how to reverse: if the Java reuses an index id, this is a Java issue and a JAVA_ISSUES entry is added.
+- **D14: Each component publishes a `protects` footprint, and the system's protected set is their union** (my decision, from the complexity assessment after M5.1)
+  - Decision: for M5.4, every component (SH, FN, RP, the delete, the restore component) defines, as part of its contract, a small
+    `protects` function from its local state to the blobs it currently relies on, and proves that it is stable under its own steps and
+    under any step satisfying its rely. The removal component's abstract protected parameter (M5.2) is then instantiated by the union of
+    the footprints plus the blobs the safe data reaches. M5.4 states, as the composition's one cross-cutting clause, that no listed blob
+    is in that union. The component briefs for M5.3 (restore) and the composition (M5.4) say so, and M5.4 names the missing footprints in
+    the finished components.
+  - Why: the protected set is the one fact that every component's rely cites (DC-G2). Left as a clause that reads every component's local
+    state it would rebuild the monolith's global protection invariant. With footprints it becomes a union and each component proves
+    only its own part.
+  - Risk and how to reverse: it adds a definition and a stability lemma per component. If a footprint cannot be stated without the other
+    components' state, that component's boundary is wrong and the contract review should say so.
+- **Assessment note (after M5.1):** 31,200 lines in 81 theories, of which 15,900 are the monolith to be deleted. Components are 25 to 36
+  definitions and 3 to 7 types each, 50 to 65 lines per lemma. No component imports another. Coupling is 22 rely conjuncts, concentrated on
+  the protected set. The real test of the architecture is M5.4 and M6, which have not been built.
