@@ -34,7 +34,7 @@ names and invariants earlier ones chose.
 | M4.3 | [M4-3.md](M4-3.md) | Finalizer as a primary component, index-metadata dedup, idempotent `add_snapshot` | done (5e988fd, 2dd969e, 8e01796, 9246dc7) |
 | M4-R | [M4-R.md](M4-R.md) | Review and refactor M4 | done (bc98931, 709ce26, b3c09a0, 92c386f, 964aea6) |
 | M4-C | [M4-C.md](M4-C.md) | Contract review of M4 | done (55ebe87) |
-| M5.1 | M5-1.md | The delete as a primary component, up to `Delete_done`; SIP no-op branch for a covered delete | todo |
+| M5.1 | [M5-1.md](M5-1.md) | The delete as a primary component, up to `Delete_done`; SIP no-op branch for a covered delete | todo |
 | M5.2 | M5-2.md | The removal tails (finalize tail and delete tail), protected set owned by DC | todo |
 | M5.3 | M5-3.md | Restore with the in-use rule | todo |
 | M5.4 | M5-4.md | The system composition of the components and the assume-guarantee theorem | todo |
@@ -80,3 +80,5 @@ with. The plan was renumbered once, after M2 and M3.1 had started. Earlier names
 `steps/M2-C.md`, the M2 reports and the M3-1 brief use the earlier names (M3.1 is unchanged).
 
 M3 is closed and tagged `m3` (after M3-R and M3-C, see [M3-R-report.md](M3-R-report.md) and [M3-C-report.md](M3-C-report.md)).
+
+M4 is closed and tagged `m4` (after M4-R and M4-C, see [M4-R-report.md](M4-R-report.md) and [M4-C-report.md](M4-C-report.md)).
