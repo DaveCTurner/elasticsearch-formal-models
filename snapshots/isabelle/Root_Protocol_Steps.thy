@@ -11,13 +11,6 @@ text \<open>
 
 subsection \<open>Helper lemmas\<close>
 
-text \<open>The blobs a @{type repository_data} references directly are never root blobs.\<close>
-
-lemma referenced_blobs_not_root:
-  "blob_name \<in> referenced_blobs repository_data
-    \<Longrightarrow> blob_name \<noteq> Index_generation_blob root_generation"
-  by (auto simp: referenced_blobs_def snapshot_references_def shard_generation_blobs_def)
-
 text \<open>
   Writing a root blob changes nothing the references of any data depend on, and leaves every
   other generation intact.

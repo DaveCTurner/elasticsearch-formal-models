@@ -151,7 +151,7 @@ proof -
   from finalizer_guarantee_position[OF finalizer_guarantee_holds[OF assms(1)] position]
   have blob: "finalize_store shared (Index_generation_blob new_generation)
                 = Some (Repository_data_blob new_data)"
-    and refs: "finalize_references_present (finalize_store shared) new_data"
+    and refs: "references_present (finalize_store shared) new_data"
     and member: "snapshot \<in> snapshots new_data"
     and keeps: "keeps_snapshots existing new_data"
     by (simp_all only: finalize_position_ok.simps)
@@ -159,7 +159,7 @@ proof -
     using finalizer_guarantee_position[OF finalizer_guarantee_holds[OF assms(1)] position]
     by (simp only: finalize_position_ok.simps)
   with blob have "intact (finalize_store shared) new_generation"
-    using refs by (auto simp: intact_def repository_data_at_def finalize_references_present_def)
+    using refs by (auto simp: intact_def repository_data_at_def references_present_def)
   with blob member keeps that show thesis by blast
 qed
 
@@ -200,7 +200,7 @@ proof -
   have
     "finalize_position_ok shared' (Await_publication snapshot expected existing new_data)"
     by (auto simp: finalizer_guarantee_def)
-  with shared that show thesis by (auto simp: finalize_references_present_def)
+  with shared that show thesis by (auto simp: references_present_def)
 qed
 
 text \<open>
@@ -238,12 +238,6 @@ qed
 
 subsection \<open>FN-G5: the cleanup list\<close>
 
-text \<open>The blobs that the references of data never name: a root blob is never referenced.\<close>
-
-lemma finalize_referenced_blobs_not_root:
-  "blob_name \<in> referenced_blobs repository_data \<Longrightarrow> blob_name \<noteq> Index_generation_blob root_generation"
-  by (auto simp: referenced_blobs_def snapshot_references_def shard_generation_blobs_def)
-
 text \<open>
   FN-G5 (cleanup list), the content. The list contains no blob that the new data references, in
   any store, whatever the old data and the generations. The list holds root blobs and shard
@@ -259,7 +253,7 @@ proof -
   have "blob_name \<notin> referenced_blobs new_data"
   proof (cases blob_name)
     case (Index_generation_blob root_generation)
-    then show ?thesis using finalize_referenced_blobs_not_root by blast
+    then show ?thesis using referenced_blobs_not_root by blast
   next
     case (Shard_generation_blob index shard uuid)
     with assms show ?thesis

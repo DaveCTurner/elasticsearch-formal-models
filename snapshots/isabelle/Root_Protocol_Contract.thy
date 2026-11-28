@@ -1,5 +1,5 @@
 theory Root_Protocol_Contract
-  imports Contract_Events Boundary_Events Cluster_State Repository_Data
+  imports Contract_Events Boundary_Events Cluster_State Repository_Data_References
 begin
 
 section \<open>The root protocol as a component: state, rules, rely and guarantee\<close>
@@ -360,12 +360,6 @@ interpretation root_protocol:
   labelled_rely_guarantee root_initial root_protocol_step root_rely .
 
 subsection \<open>The guarantee\<close>
-
-text \<open>The blobs the data references, with the data blobs they name, are all present.\<close>
-
-definition references_present :: "repository_blob_store \<Rightarrow> repository_data \<Rightarrow> bool"
-  where "references_present repository_store repository_data =
-    (reachable_blobs repository_store repository_data \<subseteq> present_blobs repository_store)"
 
 text \<open>Every root blob that exists is below the bound.\<close>
 

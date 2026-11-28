@@ -1,5 +1,5 @@
 theory Finalizer_Contract
-  imports Contract_Events Boundary_Events Repository_Data_Cleanup
+  imports Contract_Events Boundary_Events Repository_Data_Cleanup Repository_Data_References
 begin
 
 section \<open>The finalizer as a component: state, rules, rely and guarantee\<close>
@@ -160,12 +160,6 @@ definition finalize_results_ok :: "repository_blob_store \<Rightarrow> snapshot_
        \<longrightarrow> shard_snapshot_blob_ok repository_store index shard snapshot
          \<and> (\<forall>uuid. generation = Shard_generation uuid
               \<longrightarrow> shard_generation_blob_ok repository_store index shard uuid))"
-
-text \<open>The blobs of the data are all present.\<close>
-
-definition finalize_references_present :: "repository_blob_store \<Rightarrow> repository_data \<Rightarrow> bool"
-  where "finalize_references_present repository_store repository_data =
-    (reachable_blobs repository_store repository_data \<subseteq> present_blobs repository_store)"
 
 subsection \<open>The rules\<close>
 
@@ -624,14 +618,14 @@ primrec finalize_position_ok :: "finalize_shared \<Rightarrow> finalize_position
                                       outstanding)
      =
     (repository_data_at (finalize_store shared) expected = Some existing
-     \<and> finalize_references_present (finalize_store shared) existing
+     \<and> references_present (finalize_store shared) existing
      \<and> finalize_results_ok (finalize_store shared) snapshot results
      \<and> outstanding \<subseteq> snapshot_metadata_blobs snapshot metas
      \<and> (\<forall>blob_name \<in> outstanding. finalize_store shared blob_name = None
                                   \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> finalize_used_uuids shared))
      \<and> snapshot_metadata_blobs snapshot metas - outstanding \<subseteq> present_blobs (finalize_store shared))"
   | "finalize_position_ok shared (Await_publication snapshot expected existing new_data) =
-    (finalize_references_present (finalize_store shared) new_data
+    (references_present (finalize_store shared) new_data
      \<and> snapshot \<in> snapshots new_data
      \<and> keeps_snapshots existing new_data)"
   | "finalize_position_ok shared (Report_finalized
@@ -644,7 +638,7 @@ primrec finalize_position_ok :: "finalize_shared \<Rightarrow> finalize_position
      =
     (empty_repo_gen < published
      \<and> finalize_store shared (Index_generation_blob published) = Some (Repository_data_blob new_data)
-     \<and> finalize_references_present (finalize_store shared) new_data
+     \<and> references_present (finalize_store shared) new_data
      \<and> snapshot \<in> snapshots new_data
      \<and> keeps_snapshots existing new_data
      \<and> cleanup_list = cleanup_old_metadata_blobs expected published existing new_data)"

@@ -45,10 +45,10 @@ text \<open>
 \<close>
 
 lemma finalize_add_snapshot_references_present:
-  assumes "finalize_references_present repository_store repository_data"
+  assumes "references_present repository_store repository_data"
     and "snapshot_metadata_blobs snapshot metas \<subseteq> present_blobs repository_store"
     and "finalize_results_ok repository_store snapshot results"
-  shows "finalize_references_present repository_store
+  shows "references_present repository_store
            (finalize_add_snapshot snapshot results metas repository_data)"
 proof (cases "snapshot \<in> snapshots repository_data")
   case True
@@ -59,7 +59,7 @@ next
           \<subseteq> present_blobs repository_store"
   proof (rule reachable_blobs_add_snapshot)
     from assms(1) show "reachable_blobs repository_store repository_data \<subseteq> present_blobs repository_store"
-      by (simp add: finalize_references_present_def)
+      by (simp add: references_present_def)
     from assms(2) show "snapshot_metadata_blobs snapshot metas \<subseteq> present_blobs repository_store" .
     fix index shard generation
     assume "results (index, shard) = Some generation"
@@ -69,7 +69,7 @@ next
             \<longrightarrow> shard_generation_blob_ok repository_store index shard uuid)"
       by (auto simp: finalize_results_ok_def)
   qed
-  with False show ?thesis by (simp add: finalize_add_snapshot_def finalize_references_present_def)
+  with False show ?thesis by (simp add: finalize_add_snapshot_def references_present_def)
 qed
 
 subsection \<open>Helper lemmas\<close>
@@ -149,8 +149,8 @@ proof -
       by (simp add: read_blob_def split: option.splits)
     with False show ?thesis by (simp add: repository_data_at_def)
   qed
-  from intact data have refs: "finalize_references_present (finalize_store shared) existing"
-    by (auto simp: intact_def finalize_references_present_def)
+  from intact data have refs: "references_present (finalize_store shared) existing"
+    by (auto simp: intact_def references_present_def)
   from assms(1) have overwritten: "\<not> finalize_overwritten shared"
     and used: "finalize_uuid_blobs_used shared"
     by (simp_all add: finalizer_guarantee_def)
@@ -201,8 +201,8 @@ proof -
     then have "blob_name \<in> referenced_blobs existing"
       using name by (auto simp: referenced_blobs_def snapshot_references_def)
     with refs show "blob_name \<in> present_blobs (finalize_store shared)"
-      using finalize_referenced_blobs_reachable
-      by (auto simp: finalize_references_present_def)
+      using referenced_blobs_reachable
+      by (auto simp: references_present_def)
   qed
   have position: "finalize_position_ok shared' (Write_snapshot_metadata
                                                     snapshot
@@ -253,7 +253,7 @@ proof -
   from finalizer_guarantee_position[OF assms(1) position]
   obtain
     data: "repository_data_at (finalize_store shared) expected = Some existing"
-    and refs: "finalize_references_present (finalize_store shared) existing"
+    and refs: "references_present (finalize_store shared) existing"
     and ok: "finalize_results_ok (finalize_store shared) snapshot results"
     and confined: "outstanding \<subseteq> snapshot_metadata_blobs snapshot metas"
     and absent: "\<forall>blob_name \<in> outstanding. finalize_store shared blob_name = None
@@ -269,9 +269,9 @@ proof -
   have written_blob: "repository_store' blob_name \<noteq> None" using store by simp
   have data': "repository_data_at repository_store' expected = Some existing"
     using repository_data_at_extends[OF extends data] .
-  have refs': "finalize_references_present repository_store' existing"
+  have refs': "references_present repository_store' existing"
     using reachable_blobs_present_extends[OF extends] refs
-    by (simp add: finalize_references_present_def)
+    by (simp add: references_present_def)
   have ok': "finalize_results_ok repository_store' snapshot results"
     using ok shard_snapshot_blob_ok_extends[OF extends] shard_generation_blob_ok_extends[OF extends]
     unfolding finalize_results_ok_def by blast
@@ -315,7 +315,7 @@ proof (rule finalizer_guarantee_with_position[OF assms(1)])
     by (auto simp: finalize_send_write_index_gen_def)
   from finalizer_guarantee_position[OF assms(1) position]
   obtain
-    refs: "finalize_references_present (finalize_store shared) existing"
+    refs: "references_present (finalize_store shared) existing"
     and ok: "finalize_results_ok (finalize_store shared) snapshot results"
     and others: "snapshot_metadata_blobs snapshot metas \<subseteq> present_blobs (finalize_store shared)"
     by (auto simp only: finalize_position_ok.simps)
@@ -355,7 +355,7 @@ proof (rule finalizer_guarantee_with_position[OF assms(1)])
                                          new_data))"
     by (auto simp: finalize_receive_published_def)
   from finalizer_guarantee_position[OF assms(1) position0]
-  have "finalize_references_present (finalize_store shared) new_data"
+  have "references_present (finalize_store shared) new_data"
     "snapshot \<in> snapshots new_data" "keeps_snapshots existing new_data"
     by (simp_all only: finalize_position_ok.simps)
   with above blob position' local' show "finalize_position_ok shared position" by (auto simp: finalize_position_ok.simps)

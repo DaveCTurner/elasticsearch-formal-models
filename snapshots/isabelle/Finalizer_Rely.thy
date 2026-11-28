@@ -14,34 +14,6 @@ text \<open>
 
 subsection \<open>The reference graph under the rely\<close>
 
-lemma finalize_referenced_blobs_reachable:
-  "referenced_blobs repository_data \<subseteq> reachable_blobs repository_store repository_data"
-  by (auto simp: reachable_blobs_def blob_closure_def)
-
-text \<open>
-  The closure of the reference graph from the data depends on the store only through the content
-  of the blobs the data references directly.
-\<close>
-
-lemma finalize_reachable_blobs_same:
-  assumes "\<forall>blob_name \<in> referenced_blobs repository_data.
-             repository_store' blob_name = repository_store blob_name"
-  shows "reachable_blobs repository_store' repository_data
-         = reachable_blobs repository_store repository_data"
-proof -
-  have children: "(\<Union>root \<in> referenced_blobs repository_data. blob_children repository_store' root)
-                  = (\<Union>root \<in> referenced_blobs repository_data. blob_children repository_store root)"
-  proof (rule SUP_cong[OF refl])
-    fix root
-    assume "root \<in> referenced_blobs repository_data"
-    with assms have "repository_store' root = repository_store root" by blast
-    then show "blob_children repository_store' root = blob_children repository_store root"
-      by (cases root) (simp_all add: blob_children_def)
-  qed
-  with assms show ?thesis
-    by (auto simp: reachable_blobs_def blob_closure_def)
-qed
-
 lemma finalize_kept_content:
   assumes "rely_finalize_blobs_write_once shared shared'"
     and "finalize_store shared blob_name \<noteq> None"
@@ -55,35 +27,28 @@ text \<open>
 \<close>
 
 lemma finalize_reachable_stays:
-  assumes "finalize_references_present (finalize_store shared) repository_data"
+  assumes "references_present (finalize_store shared) repository_data"
     and "rely_finalize_blobs_write_once shared shared'"
     and "\<forall>blob_name \<in> reachable_blobs (finalize_store shared) repository_data.
            finalize_store shared blob_name \<noteq> None \<longrightarrow> finalize_store shared' blob_name \<noteq> None"
   shows "reachable_blobs (finalize_store shared') repository_data
            = reachable_blobs (finalize_store shared) repository_data
-         \<and> finalize_references_present (finalize_store shared') repository_data"
+         \<and> references_present (finalize_store shared') repository_data"
 proof -
   have present: "\<forall>blob_name \<in> reachable_blobs (finalize_store shared) repository_data.
                    finalize_store shared blob_name \<noteq> None"
-    using assms(1) by (auto simp: finalize_references_present_def present_blobs_def)
+    using assms(1) by (auto simp: references_present_def present_blobs_def)
   have "\<forall>blob_name \<in> referenced_blobs repository_data.
           finalize_store shared' blob_name = finalize_store shared blob_name"
-    using finalize_referenced_blobs_reachable present assms(2,3) finalize_kept_content by blast
-  from finalize_reachable_blobs_same[OF this] have same:
+    using referenced_blobs_reachable present assms(2,3) finalize_kept_content by blast
+  from reachable_blobs_same[OF this] have same:
     "reachable_blobs (finalize_store shared') repository_data
        = reachable_blobs (finalize_store shared) repository_data" .
   have "reachable_blobs (finalize_store shared') repository_data
           \<subseteq> present_blobs (finalize_store shared')"
     using same present assms(3) by (auto simp: present_blobs_def)
-  with same show ?thesis by (simp add: finalize_references_present_def)
+  with same show ?thesis by (simp add: references_present_def)
 qed
-
-lemma finalize_root_blob_data:
-  assumes "repository_data_at repository_store root_generation = Some repository_data"
-    and "root_generation \<noteq> empty_repo_gen"
-  shows "repository_store (Index_generation_blob root_generation)
-           = Some (Repository_data_blob repository_data)"
-  using assms by (auto simp: repository_data_at_def split: option.splits blob_content.splits)
 
 text \<open>The data a root blob holds does not change while the blob stays.\<close>
 
@@ -97,7 +62,7 @@ proof (cases "expected = empty_repo_gen")
   with assms(1) show ?thesis by (simp add: repository_data_at_def)
 next
   case False
-  from finalize_root_blob_data[OF assms(1) False] have blob:
+  from root_blob_data[OF assms(1) False] have blob:
     "finalize_store shared (Index_generation_blob expected) = Some (Repository_data_blob repository_data)" .
   from assms(3) False have "finalize_store shared' (Index_generation_blob expected) \<noteq> None" by simp
   from finalize_kept_content[OF assms(2) _ this] blob
@@ -236,14 +201,14 @@ lemma finalize_intact_stays:
 proof -
   from assms(1) obtain repository_data where
     data: "repository_data_at (finalize_store shared) expected = Some repository_data"
-    and refs: "finalize_references_present (finalize_store shared) repository_data"
-    by (auto simp: intact_def finalize_references_present_def)
+    and refs: "references_present (finalize_store shared) repository_data"
+    by (auto simp: intact_def references_present_def)
   from finalize_data_at_stays[OF data assms(2,3)] have data':
     "repository_data_at (finalize_store shared') expected = Some repository_data" .
   from finalize_reachable_stays[OF refs assms(2)] assms(4) data
   have
-    "finalize_references_present (finalize_store shared') repository_data" by blast
-  with data' show ?thesis by (auto simp: intact_def finalize_references_present_def)
+    "references_present (finalize_store shared') repository_data" by blast
+  with data' show ?thesis by (auto simp: intact_def references_present_def)
 qed
 
 lemma finalize_position_ok_after_rely:
@@ -301,7 +266,7 @@ proof -
     case (Write_snapshot_metadata snapshot results expected existing metas outstanding)
     from assms(1) have
       data: "repository_data_at (finalize_store shared) expected = Some existing"
-      and refs: "finalize_references_present (finalize_store shared) existing"
+      and refs: "references_present (finalize_store shared) existing"
       and ok: "finalize_results_ok (finalize_store shared) snapshot results"
       and confined: "outstanding \<subseteq> snapshot_metadata_blobs snapshot metas"
       and absent: "\<forall>blob_name \<in> outstanding. finalize_store shared blob_name = None
@@ -326,7 +291,7 @@ proof -
       "repository_data_at (finalize_store shared') expected = Some existing" by blast
     from finalize_reachable_stays[OF refs once] expected
     have refs':
-      "finalize_references_present (finalize_store shared') existing" by blast
+      "references_present (finalize_store shared') existing" by blast
     have absent': "\<forall>blob_name \<in> outstanding. finalize_store shared' blob_name = None
                                              \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> finalize_used_uuids shared')"
     proof
@@ -357,7 +322,7 @@ proof -
   next
     case (Await_publication snapshot expected existing new_data)
     from assms(1) have
-      refs: "finalize_references_present (finalize_store shared) new_data"
+      refs: "references_present (finalize_store shared) new_data"
       and member: "snapshot \<in> snapshots new_data"
       and keeps: "keeps_snapshots existing new_data"
       unfolding Await_publication finalize_position_ok.simps by blast+
@@ -373,7 +338,7 @@ proof -
     from assms(1) have
       blob: "finalize_store shared (Index_generation_blob published)
                = Some (Repository_data_blob new_data)"
-      and refs: "finalize_references_present (finalize_store shared) new_data"
+      and refs: "references_present (finalize_store shared) new_data"
       and rest: "empty_repo_gen < published
                  \<and> snapshot \<in> snapshots new_data
                  \<and> keeps_snapshots existing new_data

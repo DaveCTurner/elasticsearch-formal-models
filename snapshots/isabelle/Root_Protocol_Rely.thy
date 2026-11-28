@@ -14,35 +14,6 @@ text \<open>
 
 subsection \<open>The reference graph under the rely\<close>
 
-lemma referenced_blobs_reachable:
-  "referenced_blobs repository_data \<subseteq> reachable_blobs repository_store repository_data"
-  by (auto simp: reachable_blobs_def blob_closure_def)
-
-text \<open>
-  The closure of the reference graph from the data depends on the store only through the content
-  of the blobs the data references directly: the blobs below them name data blobs, and the data
-  blobs name nothing.
-\<close>
-
-lemma reachable_blobs_same:
-  assumes "\<forall>blob_name \<in> referenced_blobs repository_data.
-             repository_store' blob_name = repository_store blob_name"
-  shows "reachable_blobs repository_store' repository_data
-         = reachable_blobs repository_store repository_data"
-proof -
-  have children: "(\<Union>root \<in> referenced_blobs repository_data. blob_children repository_store' root)
-                  = (\<Union>root \<in> referenced_blobs repository_data. blob_children repository_store root)"
-  proof (rule SUP_cong[OF refl])
-    fix root
-    assume "root \<in> referenced_blobs repository_data"
-    with assms have "repository_store' root = repository_store root" by blast
-    then show "blob_children repository_store' root = blob_children repository_store root"
-      by (cases root) (simp_all add: blob_children_def)
-  qed
-  with assms show ?thesis
-    by (auto simp: reachable_blobs_def blob_closure_def)
-qed
-
 lemma kept_content:
   assumes "rely_blobs_write_once shared shared'"
     and "root_store shared blob_name \<noteq> None"
@@ -78,12 +49,6 @@ proof -
 qed
 
 subsection \<open>The safe generation stays intact\<close>
-
-lemma root_blob_data:
-  assumes "repository_data_at repository_store root_generation = Some repository_data"
-    and "root_generation \<noteq> empty_repo_gen"
-  shows "repository_store (Index_generation_blob root_generation) = Some (Repository_data_blob repository_data)"
-  using assms by (auto simp: repository_data_at_def split: option.splits blob_content.splits)
 
 lemma safe_generation_intact_after_rely:
   assumes "safe_generation_intact shared" and "root_rely local shared shared'"
