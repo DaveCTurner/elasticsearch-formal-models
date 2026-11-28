@@ -116,9 +116,9 @@ definition shard_pending :: "system_state \<Rightarrow> snapshot_id \<Rightarrow
 text \<open>
   The shard snapshot at each position. At every position the shard is still assigned. Before the
   new generation blob is written, the history it will list is present, as is the previous
-  generation blob when it is read. After it is written, the blob lists the new files and the history,
-  and every stored data blob it lists is present or still outstanding, and the outstanding ones are
-  absent. When the shard snapshot is complete, both the new generation blob and the shard-level
+  generation blob when it is read. After it is written, the blob lists the history and the files of the
+  snapshot, reused and new, and every stored data blob it lists is present or still outstanding.
+  Only the new files are outstanding, and they are absent; the reused ones are present. When the shard snapshot is complete, both the new generation blob and the shard-level
   @{text "snap-"} blob are complete.
 \<close>
 
