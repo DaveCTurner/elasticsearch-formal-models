@@ -34,9 +34,10 @@ names and invariants earlier ones chose.
 | M4.3 | [M4-3.md](M4-3.md) | Finalizer as a primary component, index-metadata dedup, idempotent `add_snapshot` | done (5e988fd, 2dd969e, 8e01796, 9246dc7) |
 | M4-R | [M4-R.md](M4-R.md) | Review and refactor M4 | done (bc98931, 709ce26, b3c09a0, 92c386f, 964aea6) |
 | M4-C | [M4-C.md](M4-C.md) | Contract review of M4 | done (55ebe87) |
-| M5.1 | M5-1.md | Delete and the removal tails, protected set owned by DC | todo |
-| M5.2 | M5-2.md | Restore with the in-use rule | todo |
-| M5.3 | M5-3.md | The system composition of the components and the assume-guarantee theorem | todo |
+| M5.1 | M5-1.md | The delete as a primary component, up to `Delete_done`; SIP no-op branch for a covered delete | todo |
+| M5.2 | M5-2.md | The removal tails (finalize tail and delete tail), protected set owned by DC | todo |
+| M5.3 | M5-3.md | Restore with the in-use rule | todo |
+| M5.4 | M5-4.md | The system composition of the components and the assume-guarantee theorem | todo |
 | M5-R | M5-R.md | Review and refactor M5 | todo |
 | M5-C | M5-C.md | Contract review of M5 | todo |
 | M6.1 | M6-1.md | Use case: create a snapshot, from the contracts | todo |
@@ -72,7 +73,7 @@ with. The plan was renumbered once, after M2 and M3.1 had started. Earlier names
 | M4 (scheduling and concurrency), before the S-U-F plan | M3.4 and M6 |
 | M3a (foundations and scheduling) | M3 |
 | M3b (the data path), steps M3.5 to M3.7 | M4, steps M4.1 to M4.3 |
-| M3c (removal and reading), steps M3.8 and M3.9 | M5, steps M5.1 and M5.2 |
+| M3c (removal and reading), steps M3.8 and M3.9 | M5, steps M5.1 and M5.3 |
 | M4 (use cases), steps M4.1 to M4.6 | M6, steps M6.1 to M6.6 |
 | M5 (faults) and later, M5 to M14 | M7 to M16 (shifted by two) |
 

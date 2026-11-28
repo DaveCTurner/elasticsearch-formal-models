@@ -411,9 +411,9 @@ the model teaches us where the real joints are.
 5. **M4, the data path (phase S).** The shard snapshotter (M4.1), the root protocol (M4.2) and the finalizer with index-metadata
    deduplication and an idempotent `add_snapshot` (M4.3), each as a primary component with its own state types,
    rules and local invariants under an explicit rely. There is no monolith in the final model.
-6. **M5, removal and reading (phase S).** Delete and the removal tails, with the protected set owned by DC and no
-   retention window, JAVA-3 (M5.1), restore with the in-use rule (M5.2), and the system composition of the components
-   (M5.3).
+6. **M5, removal and reading (phase S).** The delete as a primary component up to `Delete_done` (M5.1), the removal tails with the
+   protected set owned by DC and no retention window, JAVA-3 (M5.2), restore with the in-use rule (M5.3), and the system composition of
+   the components (M5.4).
 7. **M6, the use cases (phase U, happy path).** The use cases one by one, proved from the contracts alone, with the
    work on the relationships between subsystems: create (M6.1), delete (M6.2, `delete_is_all_or_nothing`, a
    non-vacuous `delete_started`), concurrent snapshots (M6.3), a snapshot and a delete concurrently with abort and

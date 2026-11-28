@@ -834,7 +834,7 @@ global invariant) is **not acceptable in the final model, whatever its size**: t
 about this system, which is in terms of its components and their interfaces (user direction, recorded in
 `doc/decisions.md`). So there is no fallback to factoring the monolith's proofs. Each subsystem is built as a **primary
 component**: its own state types, its own rules, its own local invariants proved under an explicit rely, and an interface of
-events and shared objects. The system is their composition (M5.3). The monolith theories stay in the repository, unchanged,
+events and shared objects. The system is their composition (M5.4). The monolith theories stay in the repository, unchanged,
 as the source to port from, until the system layer reproduces the headline theorems and they are deleted (M6.6). The tags
 `m2` and `m3` keep them.
 
@@ -909,19 +909,33 @@ Each fault step in phase F ends with a short pass:
 
 ### M5: removal and reading (phase S)
 
-- **M5.1** Delete and cleanup (DC-G1 to DC-G6), as a primary component: the finalize tail and the snapshot delete under one removal contract:
-  compute the new data, rewrite the shard generation blobs under new names without the deleted snapshots' entries and
-  the files only they used, publish through RP, report done, then remove from the list fixed at the commit step. The
-  protected set is a system-layer clause owned by DC. No retention window (JAVA-3): if a proof needs one, stop and
-  record it. Read the Java first for one open point: whether the finalize tail can overlap a delete (is "finalization
-  done" `onResponse` or `onDone`?). Model what the Java does.
-- **M5.2** Restore (RS-G1 to RS-G5), as a primary component, with the in-use rule (SIP-G7), so `restore_reads_succeed` holds with deletes.
-- **M5.3** The system composition. The framework so far describes one component and its environment. The system is a product
+- **M5.1** The delete as a primary component, up to `Delete_done` (DC-G4, DC-G5). Compute the new data without the deleted
+  snapshots (a pure data-level `remove_snapshots`, like `add_snapshot`); rewrite the shard generation blobs of the affected
+  shards under **new UUID names** without the deleted snapshots' entries and without the files only they used; request the
+  publication from RP; on `Published` report `Delete_done` with the new safe generation and shard generations (the
+  `delete_response` interface fix of the M3 review); and **fix the removal list at that moment**. The list is emitted as a
+  boundary event, as the finalizer's is. The delete requires the snapshots not to be in use and no other operation to run
+  (SIP-G3, SIP-G7: rely). Also: the SIP machine gains the no-op branch for a delete already covered by an existing entry (the
+  M3 review's open question), and its guarantees are re-proved.
+- **M5.2** The removal tails as a primary component (DC-G1, DC-G2, DC-G3, DC-G6, DC-G7): the finalize tail and the delete's tail
+  under one removal contract. A removal record holds a list fixed earlier and removes one blob per step, in any order. The
+  **protected set is a system-layer clause owned by DC**; the component's rely says what no other component may do to what the
+  list names (nobody reads a listed blob after it is fixed; no component re-creates a listed name), and its guarantees say a list
+  never contains a blob referenced by the data of the safe generation or by an in-flight finalize's data. Shared blobs (dedup and
+  index-metadata sharing, DC-G6): a data or metadata blob is listed only when no remaining snapshot and no listed-by-another
+  entry references it. No retention window (JAVA-3). Read the Java first for one open point: whether the finalize tail can overlap a
+  delete (is "finalization done" `onResponse` or `onDone`?). Model what the Java does.
+- **M5.3** Restore (RS-G1 to RS-G5), as a primary component, with the in-use rule (SIP-G7), so `restore_reads_succeed` holds with
+  deletes.
+- **M5.4** The system composition. The framework so far describes one component and its environment. The system is a product
   of components (the SIP machine and the data-node, finalizer, root-protocol, removal and restore components) with the shared
   objects (the blob container, the repository metadata register) and the joint events (`report_shard_generation` and the
   other boundary events). Provide the composition and its theorem: if every component satisfies its guarantee under its rely,
   and each component's guarantee implies the others' rely, then every guarantee holds in the composite. This is the
   assume-guarantee closure the contract index describes as one system-level induction. No component's implementation is opened.
+  Needs, from the reviews: joint events with **any number of participants** (the RP commit has three sides: RP, FN, SIP),
+  one root-event type shared by RP and FN, FN's shard-result view as shared state owned by SIP, and the framework changes of
+  `doc/decisions.md` D5.
 - **M5-R, M5-C.**
 
 ### M6: the use cases (phase U)
