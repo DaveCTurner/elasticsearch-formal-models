@@ -256,8 +256,10 @@ next
   from reachable_step have reachable: "system_reachable state" and guarantee: "system_guarantee state"
     and live: "live_set state" by auto
   from system_closure[OF reachable guarantee live step]
-    obligation_live_set_preserved[OF reachable guarantee live step]
-  show ?case by simp
+    obligation_live_set_preserved_l1[OF reachable guarantee live step]
+    obligation_live_set_preserved_l3[OF reachable guarantee live step]
+    obligation_live_set_preserved_l4[OF reachable guarantee live step]
+  show ?case by (simp add: live_set_def)
 qed
 
 theorem system_guarantee_holds: "system_reachable sys \<Longrightarrow> system_guarantee sys"
