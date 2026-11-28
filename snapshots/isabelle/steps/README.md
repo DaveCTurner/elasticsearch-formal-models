@@ -76,3 +76,5 @@ with. The plan was renumbered once, after M2 and M3.1 had started. Earlier names
 | M5 (faults) and later, M5 to M14 | M7 to M16 (shifted by two) |
 
 `steps/M2-C.md`, the M2 reports and the M3-1 brief use the earlier names (M3.1 is unchanged).
+
+M3 is closed and tagged `m3` (after M3-R and M3-C, see [M3-R-report.md](M3-R-report.md) and [M3-C-report.md](M3-C-report.md)).
