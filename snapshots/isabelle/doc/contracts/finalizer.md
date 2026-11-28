@@ -30,6 +30,11 @@ published in a committed generation. The master's scheduling layer sees `finaliz
 - **`finalize_failed(S)`**: possibly ambiguous (the root blob may have been written).
 - The cleanup tail (see DC): a separate, later activity whose list is fixed at the commit step.
 
+**Alphabet** (`Boundary_Events.thy`). In: `finalize_request` (`Finalize_start snapshot expected_generation`). Out:
+`finalize_response` (`Finalize_done snapshot generation` | `Finalize_failed snapshot`). `Finalize_failed` is in the
+type and is not taken in the happy path; it is possibly ambiguous (FN-G3), the root blob may have landed. The shard
+results of the text above are read from cluster state in the model, not carried by the event.
+
 ## Internal steps
 
 Read the repository data of `g` (a blob read). Concurrently and in any order, write root `meta-S.dat`, each
