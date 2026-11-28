@@ -350,10 +350,14 @@ proof -
     show
       "shard_record_listed state' operation" .
   qed
+  \<comment> \<open>@{text status_clauses_shard_step} lets one key's record change. No record changes here, so
+    any key serves, and the premise about the other keys is the assumption that the records are the
+    same.\<close>
+  fix unchanged_key :: "index_id \<times> shard_id"
   show "init_statuses_recorded state'"
     "shard_records_listed state'"
     "reported_statuses_sound state'"
-    by (rule status_clauses_shard_step[OF assms(1,2,3,4) _ assms(6) listed, of undefined];
+    by (rule status_clauses_shard_step[OF assms(1,2,3,4) _ assms(6) listed, of unchanged_key];
         simp add: assms(5))+
 qed
 
