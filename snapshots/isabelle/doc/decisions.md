@@ -29,24 +29,24 @@ Entry format:
   - Risk and how to reverse: a component's rules could drift from the monolith's (which M1 and M2 validated against the
     Java). The traceability table is the check. Reversal: keep the monolith and derive components by projection (the
     approach started in M4.1, commits `f0e3d1d`, `8c25226`).
-- **D3: Added step M5.3, the system composition** (my decision)
+- **D3: Added step M5.4, the system composition** (my decision)
   - Decision: a step at the end of phase S that provides the product of components, shared objects, joint events and the
     assume-guarantee theorem, so the use cases (M6) can cite guarantees without opening any component.
   - Why: the framework of M3.2 describes one component and its environment, and the plan had no step that composes them.
-  - Risk and how to reverse: it may need rework once M4.1 to M5.2 show what a component looks like. It is scheduled after them
+  - Risk and how to reverse: it may need rework once M4.1 to M5.3 show what a component looks like. It is scheduled after them
     for that reason.
 - **D4: The session build timeout is 1000 s** (my decision, from the M4.1 report)
   - Decision: `CLAUDE.md` gives `-o timeout=1000` for the full build. The `timeout` option bounds the whole session, and the
     session needs about 65 s and is growing. The per-command timeout for `process_theories` (5 s) is unchanged.
   - Why: the old 60 s would kill a healthy build. A generous bound still catches a hang.
   - Risk and how to reverse: a looping proof is caught later. Lower the number in `CLAUDE.md`.
-- **D5: Framework changes are deferred to M5.3** (my decision, from the M4.1 report)
+- **D5: Framework changes are deferred to M5.4** (my decision, from the M4.1 report)
   - Decision: the M4.1 proposals (environment events as labelled steps with a sum event type, dropping the unused
     `reachable_state` premise, a library locale for "one keyed record changes" components) are not made now. M4.1 fitted
-    without change. They are reconsidered at M5.3, when the composition needs labelled environment events for joint events.
+    without change. They are reconsidered at M5.4, when the composition needs labelled environment events for joint events.
   - Why: changing the framework while components are being written would force reworking them. The need is concrete only at
     composition time.
-  - Risk and how to reverse: components may need a small adaptation at M5.3.
+  - Risk and how to reverse: components may need a small adaptation at M5.4.
 - **D6: The finalize cleanup list is a boundary event emitted by the finalizer** (my decision, M4.3)
   - Decision: the finalizer component fixes the cleanup list at its commit step and *emits* it (a new `Boundary_Events` type,
     added in M4.3); the cleanup tail's records belong to the removal component (M5.1). The contract already had
@@ -54,3 +54,34 @@ Entry format:
   - Why: the tail outlives the finalize and overlaps later operations (SIP-G10), so it is a separate activity, and its
     safety (DC-G2, DC-G3) is DC's.
   - Risk and how to reverse: the event type may need adjusting when DC is built. It is a types-only theory change.
+- **D7: The history half of SH-G1 becomes a new guarantee SH-G6** (my decision, M4 contract review)
+  - Decision: SH-G6 says the new generation blob is the history it read plus one entry for the snapshot. It is added to the SH
+    contract and the status table, not modelled yet, and scheduled with the create use case (M6.1), where the SH record gets a
+    history ghost. The system-level sound shard generation clause then cites SH-G6 and FN-G1.
+  - Why: the M4.1 component could not state it, it belongs to no other contract, and the delete (M5.1) and the sound shard
+    generation invariant both need it.
+  - Risk and how to reverse: the M5.1 delete may need it earlier. If so, M5.1 adds the ghost. Drop SH-G6 and state the half in FN if
+    that is a better home.
+- **D8: Composition needs n-ary joint events and shared views** (my decision, M4 contract review)
+  - Decision: M5.4 generalises the joint step to any number of participants (the RP commit has three sides: RP, FN and SIP), unifies
+    the root events of RP and FN in one `Boundary_Events` type, and models FN's shard-result view as shared state owned by SIP and read
+    by FN. FN-G2's text on the protected set defers to DC-G2, which owns it (fixed at the M5 contract review).
+  - Why: the M4 review found each of these as a mismatch between the components and the framework.
+  - Risk and how to reverse: M5.4 is the right place because the composition is where they become concrete.
+- **D9: Shared ghosts move into a basics theory when the delete needs them** (my decision, M4 contract review)
+  - Decision: the UUID supply and overwrite flag, duplicated as ghosts in the components, are extracted into one basics theory by
+    the first component that would otherwise add a third copy (M5.1), which migrates the existing components in a
+    meaning-preserving commit.
+  - Why: the M4-R report found them as the next duplication and proposed one ghost record.
+  - Risk and how to reverse: a meaning-preserving refactor of finished components. Revert the commits.
+- **D10: Components do not prove a refinement to a separate contract machine** (my decision, M4 contract review)
+  - Decision: for SH, RP and FN the guarantees plus the boundary events are the contract. Step 6 of the framework guide
+    (contract refinement) is skipped, as it was for SIP. M5.4 reconsiders if the composition needs an abstract machine.
+  - Why: no component needed it, and a second abstract copy of each would be pure duplication.
+  - Risk and how to reverse: the system layer may want a smaller model of a component. Add the machine then.
+- **D11: The delete is split in two steps, and the M5 steps are renumbered** (my decision, before M5.1)
+  - Decision: M5.1 is the delete up to `Delete_done` (plus the SIP no-op branch for a covered delete), M5.2 the removal tails (finalize
+    tail and delete tail, the protected set, shared blobs), M5.3 restore, M5.4 the system composition (it was M5.3, and restore was
+    M5.2). Living documents are renumbered. Closed reports and briefs keep the old numbers.
+  - Why: one step for the delete, its protected set, the shared blobs and both tails is too large for one agent.
+  - Risk and how to reverse: reports of closed steps cite the old numbers (the mapping is in `steps/README.md`).
