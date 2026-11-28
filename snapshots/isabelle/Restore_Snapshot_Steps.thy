@@ -459,7 +459,8 @@ lemma restore_guarantee_one_run:
             \<and> (restore_run_wellformed run \<longrightarrow>
                  restore_run_protects (restore_store shared) run'
                    \<subseteq> restore_run_protects (restore_store shared) run)"
-  shows "restore_guarantee local' shared'"
+  shows "restore_guarantee local' shared'
+         \<and> restore_protects local' shared' \<subseteq> restore_protects local shared"
 proof -
   from guarantee have wellformed: "restore_runs_wellformed local"
     and present: "restore_protects_present local shared"
@@ -506,7 +507,8 @@ qed
 lemma restore_read_snapshot_info_guarantee:
   assumes "restore_guarantee local shared"
     and "restore_read_snapshot_info key local shared local' shared'"
-  shows "restore_guarantee local' shared'"
+  shows "restore_guarantee local' shared'
+         \<and> restore_protects local' shared' \<subseteq> restore_protects local shared"
 proof -
   from assms(2) obtain run content where has_run: "restore_runs local key = Some run"
     and position: "restore_run_master run = Read_snapshot_info"
@@ -545,7 +547,8 @@ qed
 lemma restore_read_global_metadata_guarantee:
   assumes "restore_guarantee local shared"
     and "restore_read_global_metadata key local shared local' shared'"
-  shows "restore_guarantee local' shared'"
+  shows "restore_guarantee local' shared'
+         \<and> restore_protects local' shared' \<subseteq> restore_protects local shared"
 proof -
   from assms(2) obtain run content where has_run: "restore_runs local key = Some run"
     and position: "restore_run_master run = Read_global_metadata"
@@ -578,7 +581,8 @@ qed
 lemma restore_read_index_metadata_guarantee:
   assumes "restore_guarantee local shared"
     and "restore_read_index_metadata key index local shared local' shared'"
-  shows "restore_guarantee local' shared'"
+  shows "restore_guarantee local' shared'
+         \<and> restore_protects local' shared' \<subseteq> restore_protects local shared"
 proof -
   from assms(2) obtain run outstanding uuid content where has_run: "restore_runs local key = Some run"
     and position: "restore_run_master run = Read_index_metadata outstanding"
@@ -611,7 +615,8 @@ qed
 lemma restore_start_shards_guarantee:
   assumes "restore_guarantee local shared"
     and "restore_start_shards key local shared local' shared'"
-  shows "restore_guarantee local' shared'"
+  shows "restore_guarantee local' shared'
+         \<and> restore_protects local' shared' \<subseteq> restore_protects local shared"
 proof -
   from assms(2) obtain run where has_run: "restore_runs local key = Some run"
     and position: "restore_run_master run = Read_index_metadata {}"
@@ -653,7 +658,8 @@ qed
 lemma restore_read_shard_snapshot_guarantee:
   assumes "restore_guarantee local shared"
     and "restore_read_shard_snapshot key index shard local shared local' shared'"
-  shows "restore_guarantee local' shared'"
+  shows "restore_guarantee local' shared'
+         \<and> restore_protects local' shared' \<subseteq> restore_protects local shared"
 proof -
   from assms(2) obtain run files where has_run: "restore_runs local key = Some run"
     and position: "restore_run_shards run (index, shard) = Some Load_shard_snapshot"
@@ -715,7 +721,8 @@ qed
 lemma restore_read_data_blob_guarantee:
   assumes "restore_guarantee local shared"
     and "restore_read_data_blob key index shard uuid local shared local' shared'"
-  shows "restore_guarantee local' shared'"
+  shows "restore_guarantee local' shared'
+         \<and> restore_protects local' shared' \<subseteq> restore_protects local shared"
 proof -
   from assms(2) obtain run outstanding content where has_run: "restore_runs local key = Some run"
     and position: "restore_run_shards run (index, shard) = Some (Restore_files outstanding)"
@@ -776,7 +783,8 @@ qed
 
 lemma restore_finish_guarantee:
   assumes "restore_guarantee local shared" and "restore_finish key local shared local' shared'"
-  shows "restore_guarantee local' shared'"
+  shows "restore_guarantee local' shared'
+         \<and> restore_protects local' shared' \<subseteq> restore_protects local shared"
 proof -
   from assms(2) obtain run where has_run: "restore_runs local key = Some run"
     and shared': "shared' = shared"
@@ -845,36 +853,66 @@ proof -
   ultimately show ?thesis by (simp add: restore_guarantee_def)
 qed
 
+text \<open>
+  Every step other than a start keeps the guarantee and does not grow the footprint (D14: the
+  footprint only shrinks as the restores advance).
+\<close>
+
+lemma restore_step_guarantee_and_footprint:
+  assumes "restore_guarantee local shared" and "restore_step local shared event local' shared'"
+    and "\<And>snapshot. event \<noteq> Some (Restore_marker_sent (Restore_in_use snapshot))"
+  shows "restore_guarantee local' shared'
+         \<and> restore_protects local' shared' \<subseteq> restore_protects local shared"
+  using assms(2)
+proof (cases rule: restore_step_cases)
+  case (start snapshot indices include_global_state expected)
+  with assms(3) show ?thesis by blast
+next
+  case (finish key run)
+  from restore_finish_guarantee[OF assms(1) finish(2)]
+  show ?thesis .
+next
+  case (snapshot_info key)
+  from restore_read_snapshot_info_guarantee[OF assms(1) snapshot_info(2)]
+  show ?thesis .
+next
+  case (global_metadata key)
+  from restore_read_global_metadata_guarantee[OF assms(1) global_metadata(2)]
+  show ?thesis .
+next
+  case (index_metadata key index)
+  from restore_read_index_metadata_guarantee[OF assms(1) index_metadata(2)]
+  show ?thesis .
+next
+  case (start_shards key)
+  from restore_start_shards_guarantee[OF assms(1) start_shards(2)]
+  show ?thesis .
+next
+  case (shard_snapshot key index shard)
+  from restore_read_shard_snapshot_guarantee[OF assms(1) shard_snapshot(2)]
+  show ?thesis .
+next
+  case (data_blob key index shard uuid)
+  from restore_read_data_blob_guarantee[OF assms(1) data_blob(2)]
+  show ?thesis .
+qed
+
 text \<open>The local-step obligation: every step keeps the guarantee.\<close>
 
 lemma restore_step_guarantee:
   assumes "restore_guarantee local shared" and "restore_step local shared event local' shared'"
   shows "restore_guarantee local' shared'"
-  using assms(2)
-proof (cases rule: restore_step_cases)
-  case (start snapshot indices include_global_state expected)
-  with assms(1) show ?thesis by (blast intro: restore_start_guarantee)
+proof (cases "\<exists>snapshot. event = Some (Restore_marker_sent (Restore_in_use snapshot))")
+  case True
+  with assms(2) show ?thesis
+  proof (cases rule: restore_step_cases)
+    case (start snapshot indices include_global_state expected)
+    with assms(1) show ?thesis by (blast intro: restore_start_guarantee)
+  qed auto
 next
-  case (finish key run)
-  with assms(1) show ?thesis by (blast intro: restore_finish_guarantee)
-next
-  case (snapshot_info key)
-  with assms(1) show ?thesis by (blast intro: restore_read_snapshot_info_guarantee)
-next
-  case (global_metadata key)
-  with assms(1) show ?thesis by (blast intro: restore_read_global_metadata_guarantee)
-next
-  case (index_metadata key index)
-  with assms(1) show ?thesis by (blast intro: restore_read_index_metadata_guarantee)
-next
-  case (start_shards key)
-  with assms(1) show ?thesis by (blast intro: restore_start_shards_guarantee)
-next
-  case (shard_snapshot key index shard)
-  with assms(1) show ?thesis by (blast intro: restore_read_shard_snapshot_guarantee)
-next
-  case (data_blob key index shard uuid)
-  with assms(1) show ?thesis by (blast intro: restore_read_data_blob_guarantee)
+  case False
+  with restore_step_guarantee_and_footprint[OF assms]
+  show ?thesis by blast
 qed
 
 end
