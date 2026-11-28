@@ -1,6 +1,7 @@
 # Restore (RS)
 
-Status: draft. Subsystem layer. A read-only subsystem.
+Status: partly modelled (no `RestoreInProgress`, no failed read, no delete to race). Subsystem layer. A read-only subsystem.
+Per-row status: [status.md](status.md).
 
 ## Java
 
@@ -70,12 +71,22 @@ delete of the *same* snapshot is prevented by SIP-G7, not by the blob layer.
 
 ## Existing model
 
-`Restore_Service.thy` (`start_restore`, `start_restore_shards`), the read rules in `Blob_Store_Repository.thy`, the
-definitions `restorable` and `restorable_data` in `Repository_Data.thy`, `Restore_Invariants.thy`, and the theorems
-`created_snapshot_restorable` and `restore_reads_succeed`.
+`Restore_Service.thy` (`start_restore`, `start_restore_shards`), the read rules `read_snapshot_info`,
+`read_global_metadata`, `read_index_metadata`, `read_shard_snapshot`, `read_data_blob` in
+`Blob_Store_Repository_Restore_Reads.thy` (the records `restore_snapshot` and `restore_shard` are in
+`Blob_Store_Repository.thy`), the definitions `restorable` and `restorable_data` in `Repository_Data.thy`,
+`restore_read_blob` and its disjointness from `cleanup_blob` in `Repository_Data_Cleanup.thy`, the clauses of
+`Restore_Invariants.thy` (`restore_snapshot_integrity`, `restore_shard_integrity`), and the theorems
+`created_snapshot_restorable` and `restore_reads_succeed`. RS-G1 to RS-G3 are proved; RS-G2 with `delete_started`
+empty. The shard-level `snap-` read is of the shard's own `snap-` blob only, so the shard generation blob is not read,
+as in the Java.
 
 ## Open questions
 
-- The searchable-snapshot read path is not modelled, only the in-use marker (SIP-G7).
+- The searchable-snapshot read path is not modelled, and neither is the in-use marker: `RestoreInProgress` is replaced by
+  one record per shard (`start_restore_shards`). RS-R2 and DC-R3 hold in M2 only because no delete exists (M3).
+- The restore reads every stored file: the local diff against the target shard is not modelled, so the model's reads are a
+  superset of the Java's. Safe, since RS-G2 covers all of them.
+- The snapshot is chosen by id, the Java chooses it by name.
 - Whether the Java guards every restore with `RestoreInProgress`, or only those that go through `RestoreService`
   (mounting, recovery from a snapshot).
