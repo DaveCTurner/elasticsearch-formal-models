@@ -1,6 +1,6 @@
 # Root protocol (RP)
 
-Status: draft. Subsystem layer.
+Status: partly modelled (the writer side, for one master). Subsystem layer. Per-row status: [status.md](status.md).
 
 ## Java
 
@@ -41,6 +41,11 @@ model excludes that step, A10.) 3. Cluster-state task, atomically: require `gene
 `generation := g_new`, apply the caller's state filter, and re-base the expected generation of other
 operations. Before any of this, when `pending > generation`, **resolve the root generation** (RP-G7).
 
+Two details of the Java that the list leaves out. Step 2 also fails with `IllegalArgumentException` when
+`latestKnownRepoGen >= g_new` (BSR 3182-3189), a local check the model does not have. And the Java's step 1 reads
+`pending` from the repository object's cached metadata, not from the state the task modifies (BSR 3093, JAVA-6), so the
+model, which reads the cluster state, is stronger than the Java in RP-G1.
+
 ## Guarantees
 
 - **RP-G1 (unique claims).** Each generation number is claimed by at most one write, because step 1 is a
@@ -66,8 +71,11 @@ operations. Before any of this, when `pending > generation`, **resolve the root 
 - **RP-G8 (readers).** The master reads exactly the safe generation and never lists (in the normal consistent
   mode). Outside readers, and the master in best-effort mode, find a root **by listing** the repository root and
   taking the highest `index-<generation>` they see, which may be a generation that was written but not
-  committed. Every generation they can read is intact once the writer's obligation RP-R3 held. `index.latest` is
-  excluded from the model (A10).
+  committed. Every snapshot in a generation they can read stays restorable until a delete of it starts: its restore blobs are
+  present once the writer's obligation RP-R3 held (`finalized_snapshot_blobs_present`). The generation is *intact* (every
+  referenced blob present, shard generation blobs included) only while it is the safe generation: the finalize cleanup
+  removes obsolete shard generation blobs while an older root may still be present, and a restore never reads them
+  (RS-G3). `index.latest` is excluded from the model (A10).
 
 ## Rely conditions
 
@@ -99,10 +107,16 @@ must decide whether a rejected write counts as a written generation (the M2.5 re
 
 ## Existing model
 
-`Blob_Store_Repository.thy` (`write_index_gen` positions and the rules from `start_write_index_gen` to
-`set_safe_generation`), `Cluster_State.thy` (the tasks), the clauses of `Generation_Invariants.thy`,
-`Integrity_*` and `Restore_Finalized_Snapshots.thy` (`written_data_keeps_finalized`), and the theorems
-`generation_monotonic`, `no_lost_updates`, `index_blobs_write_once`. RP-G7 is not modelled yet.
+`Blob_Store_Repository.thy` (the `write_index_gen` record, whose positions are `Set_pending_generation`,
+`Ensure_safe_generation_exists` / `Mark_repo_corrupted`, `Write_index_blob`, `Set_safe_generation`),
+`Blob_Store_Repository_Write_Index_Gen.thy` (the rules from `start_write_index_gen` to `set_safe_generation`),
+`Cluster_State.thy` (the tasks), the clauses of `Generation_Invariants.thy`, `Integrity_*`, `Restore_Invariants.thy`
+and `Restore_Finalization_History.thy` (`written_data_keeps_finalized`, the ghosts `written_repository_data` and
+`finalization_generations`), and the theorems `generation_monotonic`, `generation_read_never_decreases`,
+`no_lost_updates`, `index_blobs_write_once`, `repository_never_corrupted`. RP-G1 to RP-G3, RP-G5 and RP-G6 are
+proved for one master. RP-G4's rejection and re-basing, RP-G7, outside readers and every zombie case are not modelled.
+The ghost `written_repository_data` is set when the root blob is written, before step 3, so a rejected write would count
+as a written generation: that is the decision the open question below leaves to the fault milestone.
 
 ## Open questions
 
@@ -110,4 +124,10 @@ must decide whether a rejected write counts as a written generation (the M2.5 re
 - `index.latest` and `SUPPORT_URL_REPO`: **excluded from the model until much later** (A10). A stuck master can
   overwrite `index.latest` with an older number, so it is not a sound way for a reader to find the root. The model
   has no rule, blob name or content for it.
-- The reset of `generation` in the unknown and empty cases in step 1 (MT, A8).
+- The reset of `generation` in the unknown and empty cases in step 1 (MT, A8). `reset_step` is empty in the model, so
+  `generation_monotonic` has no exception.
+- The zombie master's root blob is written before step 3 rejects it (above). Proofs of RP-G6 use that the safe
+  generation equals the finalize's expected generation throughout (`operation_generations`), which a zombie breaks.
+  The fault milestone either excludes rejected writes from the ghost or moves the check before the write; the contract
+  should then state which (M5).
+- RP-G4 is stated, never exercised: no step of the model fails step 3.
