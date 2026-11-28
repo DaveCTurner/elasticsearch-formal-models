@@ -59,3 +59,32 @@ layer needs it. Each subsystem is proved on its own side.
 - Refinement in the other direction, liveness and fairness: this is a forward simulation for safety only.
 - A composite of more than two sides, and the environment's own state (the rely is a relation on `'shared`, indexed by the local state, which it never changes).
 - Several instances of one subsystem: use one local state that holds the records, keyed as the model keys them.
+
+## The recipe as the components apply it
+
+The shard snapshotter, the root protocol and the finalizer (`Shard_Snapshotter_*`, `Root_Protocol_*`, `Finalizer_*`) are built alike. A
+component imports only data-level theories (`Contract_Events`, `Boundary_Events`, `Repository_Data*`, `Cluster_State`) and no monolithic
+theory (`doc/decisions.md` D1, D2). Its five theories, in dependency order:
+
+1. `<Component>_Contract.thy`: the footprint, then the machine. The overview at the head lists the local state, the shared state read
+   and written (the footprint), the boundary events, and what is not modelled (failure outcomes, the contract ids left out). Positions of one Java
+   call are a datatype with one constructor per effect on a shared object (`Read_history`, `Claim_generation`, `Await_publication`); the
+   constructors are named so that they do not clash with the monolith's. The local state and the shared state are records whose fields
+   carry the component prefix (`root_store`, `shard_store`, `finalize_store`). One definition per rule, `<verb>_<what>` with the component prefix
+   where the Java name would clash (`root_get_repository_data`), each commented with the Java method, lines and the reason for its atomicity.
+   Then the labelled step (`*_step`, event `None` for an internal step), `*_initial`, the rely, the guarantee, and
+   `interpretation <component> labelled_rely_guarantee`.
+2. The rely: one definition per condition named `rely_<component>_<what>` (`rely_shard_confined`, `rely_root_roots_stay`,
+   `rely_finalize_expected_stays`), the comment citing the contract ids (`XX-R<n>`) and the component that discharges it, and the conjunction
+   `*_rely`. The rely takes the local state first.
+3. The guarantee: one definition per clause, marked local, shared or mixed in its comment, and the conjunction `*_guarantee`. A clause about
+   a record in flight is a `*_ok` or `*_sound` predicate on the record and the shared state.
+4. `<Component>_Rely.thy`: `*_guarantee_after_rely`, the environment obligation for any step that satisfies the rely, reachable or not,
+   proved before the rules so that it fixes what the rely must say. `<Component>_Steps.thy` (and `_Writes.thy` when long): a generic lemma
+   for "one record changes and the store extends" or "the position changes and the store does not", then one `<rule>_guarantee` lemma per rule
+   and `*_step_guarantee`.
+5. `<Component>_Guarantees.thy`: the three obligations, `*_guarantee_holds`, and the named guarantees of the contract (`sh_g1_...`,
+   `rp_g5_...`, `fn_g2_...`) as consequences, each citing its id. A guarantee that is not modelled is named in the overview.
+
+Lemmas that several components need go in a basics theory named for what it holds (`Repository_Data_References`). Split a theory at
+about 700 lines. Avoid the keywords `record` and `write` as variables and fact names.
