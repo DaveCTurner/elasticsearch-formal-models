@@ -12,11 +12,15 @@ text \<open>
 text \<open>
   @{text SnapshotsService.createSnapshot} (@{text "SnapshotsService.java:324"}), a master-service
   task. The snapshot has a fresh id, which the model takes as a snapshot that is neither in
-  progress nor finalized. The shard of the snapshot is assigned the shard generation that the
-  repository data of the safe generation records, or @{const New_shard_generation} if it has
-  none. The Java reads the repository data before it submits the task and the task checks that
-  the generation it read is still the current one, so the model reads the safe generation's data
-  in the same step. Only one snapshot is in progress at a time, and it has one shard.
+  progress, nor finalized, nor in the repository data of the safe generation. The task hands the
+  shard to a data node with the shard generation to build on, in the shard's
+  @{text ShardSnapshotStatus}: the generation that the repository data of the safe generation
+  records for the shard, which names the shard generation blob the data node will read, or
+  @{const New_shard_generation} if the data records none (the Java takes it from
+  @{text ShardGenerations} when it builds the shard statuses). The Java reads the repository data
+  before it submits the task and the task checks that the generation it read is still the
+  current one, so the model reads the safe generation's data in the same step. Snapshots follow
+  one another: only one snapshot is in progress at a time, and it has one shard.
 \<close>
 
 definition start_snapshot :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
@@ -26,6 +30,7 @@ definition start_snapshot :: "repository_state \<Rightarrow> repository_state \<
        \<and> snapshot \<notin> finalized state
        \<and> repository_data_at (blob_store state) (generation (repository_metadata state))
          = Some repository_data
+       \<and> snapshot \<notin> snapshots repository_data
        \<and> (True, in_progress') =
            create_snapshot_task
                snapshot
