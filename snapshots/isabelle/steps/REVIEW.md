@@ -71,6 +71,12 @@ Work through these in order of payoff, and stop when the value drops.
 - Do not trim the earlier step reports or the plan to make them shorter. Update them only where they
   have become wrong.
 
+## No smoke tests
+
+Do not build scratch sessions that exhibit a run to show the rules still fire, and do not prove
+reachability of any state. Fidelity to the Java is the argument against vacuity (COMMON.md). The
+statement comparison above is the evidence that meaning is preserved.
+
 ## Not in scope
 
 New features, new rules or fault modes, new headline theorems, changes to the plan's design

@@ -39,6 +39,13 @@ they point to. Do only your step. Other steps are done by other agents, in order
   to `JAVA_ISSUES.md` using its template.
 - **Documentation in the theories.** Every definition that is not obviously a Java concept gets a
   short explanatory comment. Each rule says which Java method and phase it models.
+- **No smoke tests, no non-vacuity demonstrations, no liveness.** Do not build scratch sessions or
+  theories that exhibit an explicit run, prove that a state is reachable, or show that the rules "can
+  fire", and do not discard such work afterwards. At this stage fidelity to the Java, which we know mostly
+  works, is the argument that the model is not vacuous. The modelling effort is for **safety**. Liveness
+  (that something eventually happens, that a snapshot finishes) is much harder than safety, and in practice
+  safety modelling finds the more interesting bugs. If a theorem looks suspiciously easy, say so in the
+  report and stop there.
 - **Nitpick first.** Before proving a non-trivial invariant, run Nitpick or Quickcheck on it
   against the step relation.
 - **Proof effort.** If a proof is hard, first ask whether the invariant is wrong (it often is).

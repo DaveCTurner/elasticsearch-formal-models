@@ -483,7 +483,9 @@ are the cheapest place to discover that it is wrong.
   mostly works, so a model that follows the code's ordering of effects closely
   should be able to prove its properties, and a proof that goes through easily
   on an over-simplified model is a warning. We deliberately do not add separate
-  reachability lemmas for now. Revisit if a theorem looks suspiciously easy.
+  reachability lemmas, smoke tests or scratch demonstrations that the rules can fire, and no
+  liveness work: the modelling effort is for safety, which finds the more interesting bugs. Say so in a
+  step's report if a theorem looks suspiciously easy.
 - **The code changes.** Pin a commit. Treat drift as a re-validation task and
   keep the traceability table current.
 - **The properties as stated are false.** Possible, and it would be a result:
