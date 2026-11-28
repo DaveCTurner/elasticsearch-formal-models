@@ -5,7 +5,8 @@ Status: draft. Subsystem layer. Built in a later milestone.
 ## Java
 
 A repository registered **read-only** in another cluster: `BlobStoreRepository` with `isReadOnly()`,
-`getRepositoryData` in best-effort mode (listing, or `index.latest` when listing is unsupported), and the same
+`getRepositoryData` in best-effort mode (it lists the root; the Java falls back to `index.latest` when listing is
+unsupported, which the model excludes, A10), and the same
 restore path as RS.
 
 ## Owns
@@ -16,14 +17,17 @@ observed cluster's.
 ## The view from outside
 
 An actor with no access to the writing cluster's cluster state and no write access to the repository. It
-discovers a generation by listing the root or by reading `index.latest`, reads the data of that generation, and
+discovers a generation by listing the root, reads the data of that generation, and
 may much later read the blobs of a snapshot in it.
 
 ## Events in
 
-- **`observe`**: find a generation `g` by listing (a stale listing is allowed, A8 applies only to the writing
-  cluster's recovery) or from `index.latest`, which is best effort and may be **any generation ever written**, not
-  only the latest, since a stuck master can overwrite it with an older number.
+- **`observe`**: find a generation `g` **by listing the repository root** and taking the highest
+  `index-<generation>` in the listing. A stale listing is allowed (A8 applies only to the writing cluster's
+  recovery), so `g` is a generation that was written and was present at some time, not necessarily the latest and
+  possibly written but not committed. Under A10 this finds a *valid* root: reading it either fails cleanly (the
+  blob has been removed since) or returns data that is intact (RP-G8). `index.latest` is excluded from the model
+  until much later.
 - **`read_data(g)`**: read `index-g`.
 - **`restore(S)`** later, with the data it read.
 
@@ -73,6 +77,7 @@ planned. The M2.5 history ghost `written_repository_data` is what `observe` rang
 
 ## Open questions
 
-- Whether `index.latest` can be older than the oldest generation that still has a root blob, and whether a read
-  of an absent root is always a clean failure on every repository type.
+- `index.latest` (the Java fallback when listing is unsupported, for example a URL repository) is excluded until
+  much later because a stuck master can overwrite it with an older number (A10). Whether a read of an absent root
+  is always a clean failure on every repository type.
 - The best-effort listing on a store with a weaker listing guarantee than A8.

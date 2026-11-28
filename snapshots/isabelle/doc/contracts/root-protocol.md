@@ -10,7 +10,7 @@ Notes: `steps/M0-java-notes.md` sections 3 and 4. Upstream: issue #165731 (JAVA-
 
 ## Owns
 
-The root generation blobs `index-<generation>`, `index.latest`, and the two numbers `generation` (safe) and
+The root generation blobs `index-<generation>` (and `index.latest`, which the model excludes, A10), and the two numbers `generation` (safe) and
 `pending_generation` in `RepositoryMetadata`.
 
 ## The view from outside
@@ -36,8 +36,8 @@ they can find.
 
 0. Local check: the data being built on has generation `g`. 1. Cluster-state task: `pending := pending + 1`,
 giving `g_new`. 2. On a snapshot thread: `blob_exists(index-g)` (the corruption detector: if absent, mark the
-repository corrupted and fail), then create-if-absent write of `index-g_new`, then best-effort overwrite of
-`index.latest`. 3. Cluster-state task, atomically: require `generation == g` and `pending == g_new`, then
+repository corrupted and fail), then create-if-absent write of `index-g_new`. (The Java also overwrites `index.latest` here, best effort. The
+model excludes that step, A10.) 3. Cluster-state task, atomically: require `generation == g` and `pending == g_new`, then
 `generation := g_new`, apply the caller's state filter, and re-base the expected generation of other
 operations. Before any of this, when `pending > generation`, **resolve the root generation** (RP-G7).
 
@@ -63,10 +63,11 @@ operations. Before any of this, when `pending > generation`, **resolve the root 
   corruption and blocks writes. The next write therefore never builds on data older than what a reader of
   another cluster may already have seen. **This is a required Java change** (the issue is open). Needed from
   the fault milestone.
-- **RP-G8 (readers).** The master reads exactly the safe generation, never lists and never reads `index.latest`
-  (in the normal consistent mode). Outside readers, and the master in best-effort mode, read the highest listed
-  generation or `index.latest`, which may be any generation ever written, including one written but not
-  committed. Every generation they can read is intact once the writer's obligation RP-R3 held.
+- **RP-G8 (readers).** The master reads exactly the safe generation and never lists (in the normal consistent
+  mode). Outside readers, and the master in best-effort mode, find a root **by listing** the repository root and
+  taking the highest `index-<generation>` they see, which may be a generation that was written but not
+  committed. Every generation they can read is intact once the writer's obligation RP-R3 held. `index.latest` is
+  excluded from the model (A10).
 
 ## Rely conditions
 
@@ -106,5 +107,8 @@ must decide whether a rejected write counts as a written generation (the M2.5 re
 ## Open questions
 
 - Which writes count toward "written generations" when a zombie's step 3 fails (above).
-- `index.latest` content and `SUPPORT_URL_REPO` (modelled as always written).
+- `index.latest` and `SUPPORT_URL_REPO`: **excluded from the model until much later** (A10). A stuck master can
+  overwrite `index.latest` with an older number, so it is not a sound way for a reader to find the root. The model
+  currently still writes it in one rule; removing that rule, its content constructor and the clauses that mention it
+  is a scheduled change that touches no theorem, since nothing reads or references it.
 - The reset of `generation` in the unknown and empty cases in step 1 (MT, A8).

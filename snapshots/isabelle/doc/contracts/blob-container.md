@@ -55,7 +55,9 @@ The proofs distinguish these, and every other contract uses the classes:
 - **Derived names**: root `snap-<snapshot uuid>.dat` and `meta-<snapshot uuid>.dat`, shard-level
   `snap-<snapshot uuid>.dat`. The name comes from the snapshot id, written with overwrite allowed
   (JAVA-5, A9). They are safe only while a snapshot id is not reused concurrently (FN-R3).
-- **`index.latest`**: overwritten in place, best effort, read only by outside readers.
+- **`index.latest`**: overwritten in place, best effort, read only by outside readers. **Excluded from the model
+  until much later** (A10): because of the stale-master problem, a stuck master can overwrite it with an older
+  number. Remote readers are assumed to find a valid root by listing.
 
 The kinds a restore reads and the kinds a cleanup removes are disjoint (restore reads the derived-name
 blobs, index metadata blobs, and data blobs; the finalize cleanup removes root generation blobs and

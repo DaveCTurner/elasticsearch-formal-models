@@ -66,6 +66,10 @@ detailed model.
 Not yet covered, to be added when their milestone is planned: clone (`cloneShardSnapshot`), the
 repository lifecycle (`RepositoriesService`), format versions and rolling upgrade.
 
+**Excluded from the model until much later:** `index.latest`. A stuck master can overwrite it with an older
+number, so it is not a sound way for a reader to find the root. Remote readers are assumed to find a valid root by
+listing (assumption A10 in `../../README.md` section 5, blob-container.md, root-protocol.md, remote-reader.md).
+
 **Deliberately deferred until much later:** the full-cluster restart, in which the cluster state keeps
 `RepositoryMetadata` but loses the in-progress work queues, and which can only happen when a new master is
 elected (cluster-state.md CS-G5, master-takeover.md MT-G6, JAVA-7). It is suspected to expose genuine Java bugs
