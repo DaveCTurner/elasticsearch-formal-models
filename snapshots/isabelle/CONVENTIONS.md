@@ -76,10 +76,14 @@ snapshots/isabelle/
                           Integrity_Data_Node_Writes (the data node's blob writes),
                           Integrity_Data_Node_Report (the data node's report to the master),
                           Integrity_Finalize (the master's finalize),
-                          Integrity_Write_Index_Gen (the root-blob protocol), Protection_Invariants
-                          (the clauses that no pending cleanup lists a blob that a readable
-                          generation or an operation in flight needs, with their preservation
-                          lemmas) and Integrity_Step (the preservation lemma for every step).
+                          Integrity_Write_Index_Gen (the root-blob protocol) and Integrity_Step
+                          (the preservation lemma for every step). The protection family (no
+                          pending cleanup lists a blob that a readable generation or an operation
+                          in flight needs) is its own chain: Protection_Invariants (the protected
+                          blobs, the clauses, helper lemmas), Protection_Data_Node,
+                          Protection_Finalize, Protection_Write_Index_Gen, Protection_Cleanup (the
+                          preservation lemmas by group of rules) and Protection_Step (the lemma for
+                          every step); Integrity_Step comes after it.
                           The sound shard generation family is a chain of five theories:
                           Shard_Generation_Invariants (definitions, data-level facts, clauses),
                           Shard_Generation_Steps (what every step does to the blobs and the UUIDs),

@@ -1,5 +1,5 @@
 theory System_Invariant
-  imports Generation_Preservation Protection_Invariants Restore_Step Repository_Data_Consistency
+  imports Generation_Preservation Protection_Step Restore_Step Repository_Data_Consistency
     Shard_Generation_Preservation Snapshot_Immutability
 begin
 

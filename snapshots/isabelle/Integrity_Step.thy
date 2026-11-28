@@ -1,5 +1,5 @@
 theory Integrity_Step
-  imports Protection_Invariants
+  imports Protection_Step
 begin
 
 section \<open>Preservation of the integrity invariant by every step\<close>
