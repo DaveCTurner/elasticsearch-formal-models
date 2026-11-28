@@ -96,3 +96,16 @@ cluster-state update that starts it, and creates need that thread to compute the
    state, which cannot see that tail. Needs the fencing question answered (what stops a deposed master's tail?) or an assumption.
 
 Not modelled before the takeover milestone. Cross-reference: `JAVA_ISSUES.md` JAVA-10, README A11.
+
+## Stale delete write after re-election (maintainer, M5.6; candidate JAVA-11, not yet an issue entry)
+
+The maintainer's view: a delete's fencing is not satisfactory. It does a long computation and then a RepositoryData write (`writeIndexGen`). The node can lose and regain mastership during
+the computation (A, then B, then A again), and the write then succeeds, because the check is "I am master" and not "I am master in the same term as when I started".
+
+What remains to protect the repository is the commit task's expected-generation check (`generation == expected`, `pending == new`). It does not cover a stale delete if the repository
+generation did not change while the other master ran, for example because creates by the other master are in the cluster state but not yet finalized. The stale delete then commits data it
+computed without those entries (it may drop an index id a queued create is about to use, the JAVA-10 shape, or the shard blobs of a snapshot that has since started).
+
+To establish for the takeover milestone (M11): whether the delete re-checks its entry or the term before its final write, what the report back to the cluster state does when its entry no longer
+matches, and whether the expected-generation check alone gives the intended safety. Model: zombie masters and ambiguous outcomes (M7 onward) and the A9 and RP-G6 conditions are the hooks. When the
+Java is read, add the JAVA_ISSUES.md entry (next number) with the interleaving.
