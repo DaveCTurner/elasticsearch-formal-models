@@ -23,13 +23,13 @@ begin
 subsection \<open>The environment steps satisfy the relies\<close>
 
 lemma shard_environment:
-  assumes "others_step Shard_component sys sys'"
+  assumes "others_step Shard_component sys sys'" and "live_set sys"
   shows "shard_rely
              (system_shard sys)
              (shard_view (system_common sys))
              (shard_view (system_common sys'))"
-  using obligation_shard_history_stays[OF assms] obligation_shard_confined[OF assms]
-    obligation_shard_markers[OF assms] obligation_shard_fresh[OF assms]
+  using obligation_shard_history_stays[OF assms(1)] obligation_shard_confined[OF assms(1)]
+    obligation_shard_markers[OF assms(1,2)] obligation_shard_fresh[OF assms(1)]
   by (simp add: shard_rely_def)
 
 lemma root_environment:
@@ -65,14 +65,14 @@ lemma delete_environment:
   by (simp add: delete_rely_def)
 
 lemma removal_environment:
-  assumes "others_step Removal_component sys sys'"
+  assumes "others_step Removal_component sys sys'" and "live_set sys"
   shows "system_removal.removal_rely
              (system_removal sys)
              (removal_shared_of sys)
              (removal_shared_of sys')"
-  using obligation_removal_listed_blobs_unprotected[OF assms]
-    obligation_removal_container_blobs_unprotected[OF assms]
-    obligation_removal_containers_unwritten[OF assms]
+  using obligation_removal_listed_blobs_unprotected[OF assms(2,1)]
+    obligation_removal_container_blobs_unprotected[OF assms(2,1)]
+    obligation_removal_containers_unwritten[OF assms(2,1)]
   by (simp add: system_removal.removal_rely_def)
 
 lemma restore_environment:
@@ -106,16 +106,19 @@ next
 qed
 
 lemma shard_closure:
-  assumes "system_reachable sys" and "system_guarantee sys" and "system_step participants sys sys'"
+  assumes "system_reachable sys" and "system_guarantee sys" and "live_set sys" and "system_step
+                                                                                        participants
+                                                                                        sys
+                                                                                        sys'"
   shows "shard_guarantee (system_shard sys') (shard_view (system_common sys'))"
 proof (cases "Shard_component \<in> participants")
   case True
   with assms show ?thesis by (auto simp: system_guarantee_def intro: shard_moved)
 next
   case False
-  from others_step_intro[OF assms False] have "others_step Shard_component sys sys'" .
-  from shard_guarantee_after_rely[OF _ shard_environment[OF this]] assms False
-    system_step_frame_locals[OF assms(3)]
+  from others_step_intro[OF assms(1,2,4) False] have "others_step Shard_component sys sys'" .
+  from shard_guarantee_after_rely[OF _ shard_environment[OF this assms(3)]] assms False
+    system_step_frame_locals[OF assms(4)]
   show ?thesis by (auto simp: system_guarantee_def)
 qed
 
@@ -162,16 +165,19 @@ next
 qed
 
 lemma removal_closure:
-  assumes "system_reachable sys" and "system_guarantee sys" and "system_step participants sys sys'"
+  assumes "system_reachable sys" and "system_guarantee sys" and "live_set sys" and "system_step
+                                                                                        participants
+                                                                                        sys
+                                                                                        sys'"
   shows "system_removal.removal_guarantee (system_removal sys') (removal_shared_of sys')"
 proof (cases "Removal_component \<in> participants")
   case True
   with assms show ?thesis by (auto simp: system_guarantee_def intro: removal_moved)
 next
   case False
-  from others_step_intro[OF assms False] have "others_step Removal_component sys sys'" .
-  from system_removal.removal_guarantee_after_rely[OF _ removal_environment[OF this]] assms False
-    system_step_frame_locals[OF assms(3)]
+  from others_step_intro[OF assms(1,2,4) False] have "others_step Removal_component sys sys'" .
+  from system_removal.removal_guarantee_after_rely[OF _ removal_environment[OF this assms(3)]] assms False
+    system_step_frame_locals[OF assms(4)]
   show ?thesis by (auto simp: system_guarantee_def)
 qed
 
@@ -197,12 +203,29 @@ text \<open>
 \<close>
 
 theorem system_closure:
-  assumes "system_reachable sys" and "system_guarantee sys" and "system_step participants sys sys'"
+  assumes "system_reachable sys" and "system_guarantee sys" and "live_set sys"
+    and "system_step participants sys sys'"
   shows "system_guarantee sys'"
-  using sip_closure[OF assms] shard_closure[OF assms] root_closure[OF assms]
-    finalize_closure[OF assms] delete_closure[OF assms] removal_closure[OF assms]
-    restore_closure[OF assms]
-  by (simp add: system_guarantee_def)
+proof -
+  from assms(1,2,4) have "sip_guarantee (system_sip sys') ()" by (rule sip_closure)
+  moreover from assms have "shard_guarantee (system_shard sys') (shard_view (system_common sys'))"
+    by (rule shard_closure)
+  moreover from assms(1,2,4) have "root_guarantee (system_root sys') (root_view (system_common sys'))"
+    by (rule root_closure)
+  moreover from assms(1,2,4)
+  have "finalizer_guarantee (system_finalize sys') (finalize_view (system_common sys'))"
+    by (rule finalize_closure)
+  moreover from assms(1,2,4)
+  have "delete_guarantee (system_delete sys') (delete_view (system_common sys'))"
+    by (rule delete_closure)
+  moreover from assms
+  have "system_removal.removal_guarantee (system_removal sys') (removal_shared_of sys')"
+    by (rule removal_closure)
+  moreover from assms(1,2,4)
+  have "restore_guarantee (system_restore sys') (restore_view (system_common sys'))"
+    by (rule restore_closure)
+  ultimately show ?thesis by (simp add: system_guarantee_def)
+qed
 
 lemma system_guarantee_initial: "system_initial sys \<Longrightarrow> system_guarantee sys"
   unfolding system_initial_def system_guarantee_def
@@ -215,18 +238,30 @@ lemma system_guarantee_initial: "system_initial sys \<Longrightarrow> system_gua
     restore_guarantee_initial[unfolded restore.guarantee_initial_def]
   by blast
 
-text \<open>The guarantee of every component holds in every reachable state of the system.\<close>
+text \<open>
+  The guarantee of every component and the live set hold in every reachable state of the system.
+  They are proved together: the closure step needs the live set (through the obligations) and the
+  preservation of the live set needs the guarantees.
+\<close>
 
-theorem system_guarantee_holds: "system_reachable sys \<Longrightarrow> system_guarantee sys"
+theorem system_guarantee_and_live_set:
+  "system_reachable sys \<Longrightarrow> system_guarantee sys \<and> live_set sys"
 proof (induction rule: system.reachable.induct)
   case (reachable_initial state)
-  then show ?case by (rule system_guarantee_initial)
+  then show ?case by (simp add: system_guarantee_initial live_set_initial)
 next
   case (reachable_step state state')
-  then obtain participants where "system_step participants state state'"
+  then obtain participants where step: "system_step participants state state'"
     by (auto simp: system_any_step_def)
-  with reachable_step show ?case by (auto intro: system_closure)
+  from reachable_step have reachable: "system_reachable state" and guarantee: "system_guarantee state"
+    and live: "live_set state" by auto
+  from system_closure[OF reachable guarantee live step]
+    obligation_live_set_preserved[OF reachable guarantee live step]
+  show ?case by simp
 qed
+
+theorem system_guarantee_holds: "system_reachable sys \<Longrightarrow> system_guarantee sys"
+  using system_guarantee_and_live_set by blast
 
 end
 

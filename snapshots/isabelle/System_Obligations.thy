@@ -1,5 +1,5 @@
 theory System_Obligations
-  imports System_Discharge
+  imports System_Discharge System_Live_Set
 begin
 
 section \<open>The obligations: the rely conjuncts that cross components\<close>
@@ -32,9 +32,17 @@ text \<open>
   an obligation too.
 \<close>
 
+text \<open>
+  The live set (@{text System_Live_Set}) is what the six obligations need: each takes it as a
+  premise. The closure proves it together with the guarantees in one induction
+  (@{text System_Closure}), because the obligations need it and its preservation needs the
+  guarantees. Its preservation by every step is the last hypothesis of the locale, and the work of
+  the proof that remains.
+\<close>
+
 locale system_obligations =
   assumes obligation_marker_published:
-    "\<lbrakk> system_reachable sys; system_guarantee sys; marker_published sys sys' \<rbrakk> \<Longrightarrow>
+    "\<lbrakk> system_reachable sys; system_guarantee sys; live_set sys; marker_published sys sys' \<rbrakk> \<Longrightarrow>
        (\<forall>marker_snapshot index shard previous.
           Init_marker marker_snapshot index shard previous \<in> system_markers (system_common sys')
           \<longrightarrow> Init_marker marker_snapshot index shard previous \<notin> system_markers (system_common sys)
@@ -44,25 +52,25 @@ locale system_obligations =
                \<in> system_markers (system_common sys')
              \<longrightarrow> shard_generation_blob_ok (system_store (system_common sys)) index shard uuid)"
     and obligation_removal_listed_blobs_unprotected:
-    "others_step Removal_component sys sys' \<Longrightarrow>
+    "\<lbrakk> live_set sys; others_step Removal_component sys sys' \<rbrakk> \<Longrightarrow>
        system_removal.rely_removal_listed_blobs_unprotected
            (system_removal sys)
            (removal_shared_of sys)
            (removal_shared_of sys')"
     and obligation_removal_container_blobs_unprotected:
-    "others_step Removal_component sys sys' \<Longrightarrow>
+    "\<lbrakk> live_set sys; others_step Removal_component sys sys' \<rbrakk> \<Longrightarrow>
        system_removal.rely_removal_container_blobs_unprotected
            (system_removal sys)
            (removal_shared_of sys)
            (removal_shared_of sys')"
     and obligation_removal_containers_unwritten:
-    "others_step Removal_component sys sys' \<Longrightarrow>
+    "\<lbrakk> live_set sys; others_step Removal_component sys sys' \<rbrakk> \<Longrightarrow>
        system_removal.rely_removal_containers_unwritten
            (system_removal sys)
            (removal_shared_of sys)
            (removal_shared_of sys')"
     and obligation_removal_finalize_list_unprotected:
-    "\<lbrakk> system_reachable sys; system_guarantee sys;
+    "\<lbrakk> system_reachable sys; system_guarantee sys; live_set sys;
        system_finalize sys = Some (Emit_cleanup_list
                                        snapshot_id
                                        expected
@@ -72,11 +80,14 @@ locale system_obligations =
                                        cleanup_list) \<rbrakk> \<Longrightarrow>
        cleanup_list \<inter> system_protected (removal_shared_of sys) = {}"
     and obligation_removal_delete_list_unprotected:
-    "\<lbrakk> system_reachable sys; system_guarantee sys;
+    "\<lbrakk> system_reachable sys; system_guarantee sys; live_set sys;
        system_delete sys = Some (Emit_removal_list run rewrite_map new_data published removals) \<rbrakk> \<Longrightarrow>
        fst removals \<inter> system_protected (removal_shared_of sys) = {}
        \<and> container_blobs (system_store (system_common sys)) (snd removals)
            \<inter> system_protected (removal_shared_of sys) = {}"
+    and obligation_live_set_preserved:
+    "\<lbrakk> system_reachable sys; system_guarantee sys; live_set sys; system_step participants sys sys' \<rbrakk> \<Longrightarrow>
+       live_set sys'"
 
 context system_obligations
 begin
@@ -90,7 +101,7 @@ text \<open>
 \<close>
 
 lemma obligation_shard_markers:
-  assumes "others_step Shard_component sys sys'"
+  assumes "others_step Shard_component sys sys'" and "live_set sys"
   shows "rely_shard_markers
              (system_shard sys)
              (shard_view (system_common sys))
@@ -114,7 +125,7 @@ proof -
     assume new: "Init_marker marker_snapshot index shard previous \<in> shard_markers (shard_view (system_common sys'))"
       "Init_marker marker_snapshot index shard previous \<notin> shard_markers (shard_view (system_common sys))"
     then have published: "marker_published sys sys'" using markers by auto
-    from obligation_marker_published[OF reachable guarantee published] new
+    from obligation_marker_published[OF reachable guarantee \<open>live_set sys\<close> published] new
     have "system_store (system_common sys) (Shard_snapshot_blob index shard marker_snapshot) = None"
       by auto
     with marker_published_adds(2)[OF published]
@@ -148,7 +159,7 @@ proof -
     next
       case False
       with markers have published: "marker_published sys sys'" by blast
-      from obligation_marker_published[OF reachable guarantee published] marker
+      from obligation_marker_published[OF reachable guarantee \<open>live_set sys\<close> published] marker
       have "shard_generation_blob_ok (system_store (system_common sys)) index shard uuid" by auto
       with marker_published_adds(2)[OF published] show ?thesis by simp
     qed
