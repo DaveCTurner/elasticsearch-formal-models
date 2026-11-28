@@ -319,6 +319,33 @@ lemma referenced_blobs_add_snapshot:
   by (auto simp: referenced_blobs_def snapshot_references_def shard_generation_blobs_def
       add_snapshot_def snapshot_metadata_blobs_def snapshot_shard_blobs_def split: if_splits option.splits)
 
+text \<open>
+  A @{type repository_data} keeps the snapshots of an older one: each snapshot of the older data is
+  in the newer, with the same shards and the same direct references. The older snapshots then
+  keep every blob they referenced.
+\<close>
+
+definition keeps_snapshots :: "repository_data \<Rightarrow> repository_data \<Rightarrow> bool"
+  where "keeps_snapshots old new =
+    (\<forall>other \<in> snapshots old.
+       other \<in> snapshots new
+       \<and> snapshot_shards new other = snapshot_shards old other
+       \<and> snapshot_references new other = snapshot_references old other)"
+
+lemma keeps_snapshots_snapshots: "keeps_snapshots old new \<Longrightarrow> snapshots old \<subseteq> snapshots new"
+  by (auto simp: keeps_snapshots_def)
+
+text \<open>
+  Adding a snapshot whose id is new keeps every earlier snapshot. If the id were already in the
+  data, the new snapshot's shards and index metadata would replace the earlier ones.
+\<close>
+
+lemma add_snapshot_keeps_snapshots:
+  assumes "snapshot \<notin> snapshots repository_data"
+  shows "keeps_snapshots repository_data (add_snapshot snapshot generations metas repository_data)"
+  using assms
+  by (auto simp: keeps_snapshots_def add_snapshot_def snapshot_references_def)
+
 subsection \<open>Shard blobs that are complete\<close>
 
 text \<open>
@@ -496,6 +523,21 @@ definition restorable_data ::
      \<and> snapshot_references repository_data snapshot \<subseteq> present_blobs repository_store
      \<and> (\<forall>index shard. (index, shard) \<in> snapshot_shards repository_data snapshot
           \<longrightarrow> shard_snapshot_blob_ok repository_store index shard snapshot))"
+
+text \<open>A snapshot that was restorable in older data is restorable in newer data that keeps it.\<close>
+
+lemma restorable_data_keeps_snapshots:
+  assumes "restorable_data repository_store old snapshot"
+    and "keeps_snapshots old new"
+  shows "restorable_data repository_store new snapshot"
+proof -
+  from assms(1) have member: "snapshot \<in> snapshots old" by (simp add: restorable_data_def)
+  from assms(2) member have "snapshot \<in> snapshots new"
+    and "snapshot_shards new snapshot = snapshot_shards old snapshot"
+    and "snapshot_references new snapshot = snapshot_references old snapshot"
+    by (auto simp: keeps_snapshots_def)
+  with assms(1) show ?thesis by (simp add: restorable_data_def)
+qed
 
 text \<open>
   A snapshot is restorable at a generation when it is in the data of that generation's root blob and

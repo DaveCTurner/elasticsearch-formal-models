@@ -199,9 +199,9 @@ definition finalized_in_repository :: "system_state \<Rightarrow> bool"
 
 text \<open>
   The @{type repository_data} that the root-blob protocol is writing for a finalize holds the
-  finalizing snapshot and every snapshot that the data at the expected generation holds, and a
-  generation it has claimed is not the empty one. Then the root blob it writes, once the safe
-  generation moves to it, loses no snapshot.
+  finalizing snapshot and keeps every snapshot that the data at the expected generation holds,
+  with its shards and references, and a generation it has claimed is not the empty one. Then the
+  root blob it writes, once the safe generation moves to it, loses no snapshot and changes none.
 \<close>
 
 definition protocol_extends_data ::
@@ -211,7 +211,7 @@ definition protocol_extends_data ::
         \<longrightarrow> snapshot \<in> snapshots repository_data
           \<and> (\<exists>existing. repository_data_at (blob_store state) (expected_generation position)
                          = Some existing
-                        \<and> snapshots existing \<subseteq> snapshots repository_data))
+                        \<and> keeps_snapshots existing repository_data))
      \<and> (\<forall>new. claimed_generation position = Some new \<longrightarrow> empty_repo_gen < new))"
 
 primrec finalize_data_extends :: "system_state \<Rightarrow> finalize_snapshot \<Rightarrow> bool"

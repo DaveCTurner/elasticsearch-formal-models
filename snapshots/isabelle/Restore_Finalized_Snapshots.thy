@@ -27,20 +27,20 @@ proof -
           \<Longrightarrow> snapshot \<in> snapshots repository_data
             \<and> (\<exists>existing. repository_data_at (blob_store state') (expected_generation position)
                            = Some existing
-                          \<and> snapshots existing \<subseteq> snapshots repository_data)"
+                          \<and> keeps_snapshots existing repository_data)"
   proof -
     fix repository_data
     assume "operation_repository_data position = Some repository_data"
     with assms(1) obtain existing where
       "snapshot \<in> snapshots repository_data"
       "repository_data_at (blob_store state) (expected_generation position) = Some existing"
-      "snapshots existing \<subseteq> snapshots repository_data"
+      "keeps_snapshots existing repository_data"
       by (auto simp: protocol_extends_data_def)
     with repository_data_at_extends[OF assms(2)] show
       "snapshot \<in> snapshots repository_data
        \<and> (\<exists>existing. repository_data_at (blob_store state') (expected_generation position)
                       = Some existing
-                     \<and> snapshots existing \<subseteq> snapshots repository_data)"
+                     \<and> keeps_snapshots existing repository_data)"
       by blast
   qed
   moreover from assms(1,5) have "\<forall>new. claimed_generation position' = Some new \<longrightarrow> empty_repo_gen < new"
@@ -102,16 +102,18 @@ lemma set_safe_generation_preserves_finalize_extends_repository:
 
 text \<open>
   Once the finalize has its @{type repository_data}, it is the existing data of the expected
-  generation with the snapshot added, so it holds the snapshot and everything the existing data
-  held.
+  generation with the snapshot added. The snapshot is in progress, so it is not in the existing
+  data, which is the data of the safe generation, and the new data keeps each earlier snapshot.
 \<close>
 
 lemma start_write_index_gen_preserves_finalize_extends_repository:
-  assumes "integrity_invariant state"
+  assumes "generation_invariant state"
+    and "integrity_invariant state"
+    and "in_progress_not_in_repository state"
     and "start_write_index_gen state state'"
   shows "finalize_extends_repository state'"
 proof -
-  from assms(2) obtain snapshot generations expected existing metas where
+  from assms(4) obtain snapshot generations expected existing metas where
     in_flight: "in_flight state = Some (Write_metadata_blobs
                                             snapshot
                                             generations
@@ -126,11 +128,16 @@ proof -
                                expected))
      \<rparr>"
     by (auto simp: start_write_index_gen_def)
-  from assms(1) in_flight
-  have "repository_data_at (blob_store state) expected = Some existing"
-    by (auto simp: integrity_invariant_def operation_integrity_def)
-  then show ?thesis
-    using state'
+  from assms(2) in_flight
+  have existing: "repository_data_at (blob_store state) expected = Some existing"
+    and progress: "snapshots_in_progress state snapshot \<noteq> None"
+    by (auto simp: integrity_invariant_def operation_integrity_def in_progress_matches_def)
+  from generation_invariant_operation[OF assms(1) in_flight]
+  have "generation (repository_metadata state) = expected" by simp
+  with assms(3) progress existing have "snapshot \<notin> snapshots existing"
+    by (auto simp: in_progress_not_in_repository_def)
+  from add_snapshot_keeps_snapshots[OF this, of generations metas] existing state'
+  show ?thesis
     by (auto simp: finalize_extends_repository_def protocol_extends_data_def add_snapshot_def)
 qed
 
@@ -385,7 +392,7 @@ proof -
     from assms(3) in_flight data claimed obtain existing where
       member: "snapshot \<in> snapshots repository_data"
       and existing: "repository_data_at (blob_store state) expected = Some existing"
-      and covers: "snapshots existing \<subseteq> snapshots repository_data"
+      and keeps: "keeps_snapshots existing repository_data"
       and not_empty: "empty_repo_gen < new"
       by (auto simp: finalize_extends_repository_def protocol_extends_data_def)
     from written same not_empty
@@ -407,7 +414,9 @@ proof -
         with assms(2) unchanged existing obtain old where
           "repository_data_at (blob_store state) expected = Some old" "other \<in> snapshots old"
           by (auto simp: finalized_in_repository_def)
-        with existing covers have "other \<in> snapshots repository_data" by auto
+        with existing keeps_snapshots_snapshots[OF keeps]
+        have "other \<in> snapshots repository_data"
+          by auto
         with state' metadata store read show ?thesis by auto
       qed
     qed
@@ -636,12 +645,13 @@ lemma system_step_preserves_finalize_extends_repository:
   assumes "generation_invariant state"
     and "integrity_invariant state"
     and "finalize_extends_repository state"
+    and "in_progress_not_in_repository state"
     and "system_step state state'"
     and "\<not> blob_overwritten state'"
   shows "finalize_extends_repository state'"
 proof -
-  note extends = system_step_store_extends[OF assms(4,5)]
-  from assms(4) show ?thesis
+  note extends = system_step_store_extends[OF assms(5,6)]
+  from assms(5) show ?thesis
     unfolding system_step_def
   proof (elim disjE)
     assume "start_snapshot state state'"
@@ -683,7 +693,7 @@ proof -
   next
     assume "start_write_index_gen state state'"
     then show ?thesis
-      by (rule start_write_index_gen_preserves_finalize_extends_repository[OF assms(2)])
+      by (rule start_write_index_gen_preserves_finalize_extends_repository[OF assms(1,2,4)])
   next
     assume "set_pending_generation state state'"
     then show ?thesis
