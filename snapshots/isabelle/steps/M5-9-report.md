@@ -13,14 +13,18 @@ Done and committed: the hypothesis `obligation_live_set_preserved` split per cla
 - **Component change (D26):** `Delete_Snapshots_Contract` adds `rewrite_blobs_in_shards` to `delete_position_ok` at `Await_publication`, `Report_deleted`, `Emit_removal_list`, proved at the build
   (`delete_send_write_index_gen_guarantee`) from `shard_progress_ok` and `listing_ok`, carried by `delete_position_ok_after_rely` and the two later rules. Without it nothing excluded a root blob
   among the shard blobs of the list.
-- **L1 not proved.** The snapshot-id part looks provable from the create guard and `delete_request_allowed`, but the UUID part needs a fact about the store that no guarantee gives:
-  every UUID named in the shard generations of a stored root data blob is in `chosen_uuids` (the cleanup list of a finalize names shard generation blobs of the old data, which may be absent by then,
-  and the `Emit_cleanup_list` position forgets that the old data's references were present). Plan: derive "UUIDs of data in the store are chosen" from RP-R3 (`root_write_ok`: references present when
-  written) and `chosen_uuids` only growing, or add `finalize_uuids_used` to `finalize_position_ok` from the `Write_snapshot_metadata` position (same style as `rewrite_blobs_in_shards`), and likewise for
-  the delete's lists (`shard_removal_blobs` of listed names, `listing_ok` already gives used UUIDs but is forgotten after the build).
+- **L1 split (D27) into L1a, L1b.** **L1a (used UUIDs) proved**: `live_used_uuids_step`. The cleanup-list problem was solved in the components (D27): `finalize_position_ok` carries
+  `shard_generations_used` and `delete_position_ok` carries `delete_list_uuids_used` from the position where the data is read or built to the emission (fix chosen over a store-wide invariant).
+  **L1b (fresh snapshot ids) not proved.** Auxiliary clause proved: `live_entries_created` (the entries' ids are in `system_created`; `live_entries_created_step`, `sip_step_entry_snapshots`), a sixth
+  conjunct of `live_set`. Still needed for L1b: (S1) a stored blob named after a snapshot has a created id (needs markers and shard records linked to entries; writers' new blobs); (S3) a
+  `snap-S`/`meta-S` blob is present only when S has no entry or the finalize holds S, and a delete's listed root blobs and shard snapshot blobs keep `S` outside the entries from the listing on
+  (the delete excludes in-flight shard writes; creates take fresh ids). `obligation_live_set_preserved_l1` (now about `live_fresh_snapshots`) and `_l3` remain locale hypotheses.
 - **L3 not proved.** Needs (as the M5.8 report says) that entries only gain indices through a create (a lemma over the 13 rules of `sip_step`), shard records' indices come from entries, and the clause
   that a record's containers avoid the data indices at the safe generation, preserved by the finalize and the delete commits.
 - **L2 not started**, and no obligation derived.
+- **Per-kind identifier supplies (coordinator's design input):** not applied, D28. Snapshot ids (`system_created`) and blob UUIDs (`chosen_uuids`) are already separate supplies and L1 is split by kind
+  (L1a, L1b); the UUID difficulty was a missing guarantee of the components, not a supply problem, and is closed by D27. Index ids have no supply to split: L3 is about *reused* index ids (A11 guards the create),
+  so a minted-once ghost for indices would not shorten it; its clauses are about where an id is named (entries, records, finalize, delete), which a ghost does not give.
 
 ## Findings
 - No Java discrepancy found. The L4 proof needed no assumption beyond the guarantees; the delete's forgetting of its listing evidence is a modelling gap, closed by D26.

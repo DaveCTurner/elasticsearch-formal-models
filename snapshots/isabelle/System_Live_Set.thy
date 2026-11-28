@@ -1112,6 +1112,90 @@ proof -
   qed
 qed
 
+subsection \<open>The entries of the master name only snapshots that a create has used\<close>
+
+text \<open>
+  A step of the master adds a snapshot id to its entries only for a create, and the create takes an id
+  that is outside @{text system_created} and adds it (the rule @{text sip_alone}). So the ids of the
+  entries are always among the created ones.
+\<close>
+
+lemma start_queued_shards_snapshots:
+  "map snapshot (start_queued_shards start_generation started entries_list) = map snapshot entries_list"
+  by (induct entries_list arbitrary: started) (simp_all add: Let_def)
+
+lemma hand_over_shard_snapshots:
+  "map snapshot (hand_over_shard key shard_generation entries_list) = map snapshot entries_list"
+  by (induct entries_list) simp_all
+
+lemma entry_snapshots_map: "entry_snapshots state = set (map snapshot (entries state))"
+  by (simp add: entry_snapshots_def)
+
+lemma rebase_entries_snapshots: "map snapshot (rebase_entries old_gen new_gen entries_list) = map snapshot entries_list"
+  by (simp add: rebase_entries_def comp_def)
+
+lemma rewrite_generations_snapshot: "snapshot (rewrite_generations finished entry) = snapshot entry"
+  by (simp add: rewrite_generations_def)
+
+lemma sip_step_entry_snapshots:
+  assumes "sip_step state event state'"
+  shows "entry_snapshots state' \<subseteq> entry_snapshots state
+         \<union> (case event of Some (Create_snapshot snapshot_id keys) \<Rightarrow> {snapshot_id} | _ \<Rightarrow> {})"
+  using assms
+proof (cases rule: sip_step.cases)
+  case (create_snapshot snapshot_id keys)
+  then show ?thesis by (auto simp: entry_snapshots_map)
+next
+  case (update_shard_snapshot_status snapshot_id index shard generation before entry after previous)
+  then show ?thesis
+    by (auto simp: entry_snapshots_map hand_over_shard_snapshots[of _ _ after]
+        hand_over_shard_snapshots[of _ _ "[]"])
+next
+  case (finalize_snapshot_done snapshot_id generation before entry after)
+  then show ?thesis
+    by (auto simp: entry_snapshots_map finalize_snapshot_state_def Let_def rebase_entries_snapshots
+        rewrite_generations_snapshot comp_def)
+next
+  case (finish_delete_snapshots generation new_shard_generations before deletion after)
+  then show ?thesis
+    by (auto simp: entry_snapshots_map finish_delete_state_def Let_def rebase_entries_snapshots
+        start_queued_shards_snapshots)
+qed (auto simp: entry_snapshots_map)
+
+definition live_entries_created :: "system \<Rightarrow> bool"
+  where "live_entries_created sys = (entry_snapshots (system_sip sys) \<subseteq> system_created sys)"
+
+lemma live_entries_created_initial:
+  assumes "system_initial sys"
+  shows "live_entries_created sys"
+  using assms
+  by (simp add: live_entries_created_def entry_snapshots_def system_initial_def sip_initial_def
+      initial_sip_state_def)
+
+lemma system_step_sip_created:
+  assumes "system_step participants sys sys'"
+  shows "(system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys)
+         \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
+                    \<and> system_created sys' = system_created sys \<union> event_snapshots event)"
+  using assms by (cases rule: system_step.cases) (auto simp: event_snapshots_def)
+
+lemma live_entries_created_step:
+  assumes "live_entries_created sys" and "system_step participants sys sys'"
+  shows "live_entries_created sys'"
+  using system_step_sip_created[OF assms(2)]
+proof
+  assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
+  with assms(1) show ?thesis by (simp add: live_entries_created_def)
+next
+  assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
+                  \<and> system_created sys' = system_created sys \<union> event_snapshots event"
+  then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
+    and created: "system_created sys' = system_created sys \<union> event_snapshots event" by blast
+  from sip_step_entry_snapshots[OF step] assms(1) created
+  show ?thesis
+    by (auto simp: live_entries_created_def event_snapshots_def split: option.splits sip_event.splits)
+qed
+
 subsection \<open>The live set\<close>
 
 text \<open>
@@ -1125,7 +1209,8 @@ definition live_set :: "system \<Rightarrow> bool"
      \<and> live_fresh_snapshots sys
      \<and> live_containers sys
      \<and> live_root_blobs sys
-     \<and> live_publications sys)"
+     \<and> live_publications sys
+     \<and> live_entries_created sys)"
 
 lemma live_set_initial:
   assumes "system_initial sys"
@@ -1135,7 +1220,7 @@ proof -
     by (simp add: system_initial_def system_removal.removal_initial_def)
   then show ?thesis
     by (simp add: live_set_def live_used_uuids_def live_fresh_snapshots_def live_containers_def
-        live_root_blobs_def
+        live_root_blobs_def live_entries_created_initial[OF assms]
         live_publications_initial[OF assms])
 qed
 

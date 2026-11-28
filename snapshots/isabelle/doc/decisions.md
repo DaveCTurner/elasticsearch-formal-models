@@ -217,3 +217,8 @@ Entry format:
   - Decision: M5.7 to M5.9 were not meaningful subdivisions; they were continuations of M5.6 with an unchanged goal. The step index shows one row, M5.6, in progress, with the three briefs as attempts. COMMON.md now says: continue an unfinished step under the same id, and split only for a real subdivision of the work with its own deliverable.
   - Why: user: it is hard to keep track if each milestone keeps adding more.
   - Risk and how to reverse: the briefs and reports keep their M5-7/8/9 names, which are now attempt names; the mapping is in the M5.6 row.
+
+- **D28: The identifier supplies are not split further** (my decision, M5.9, on the coordinator's design input)
+  - Decision: snapshot ids keep `system_created`, blob UUIDs keep `chosen_uuids`; L1 is already per kind (L1a, L1b, D27). No ghost for index ids.
+  - Why: the UUID obstacle was a missing carried fact in the components (D27), which a per-kind supply would not have supplied; index ids are reused (A11/JAVA-10), so the L3 clauses are about where an id is named, not whether it was minted.
+  - Risk and how to reverse: none; a per-kind index ghost can be added later as an extra conjunct if L3's proof shows a use.
