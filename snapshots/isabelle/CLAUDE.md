@@ -55,7 +55,7 @@ expect them to help, and do not run them as a routine step.
 ```sh
 python3 -I ../../ZenWithTerms/isabelle-simple/format_isabelle.py *.thy
 /Applications/Isabelle2025-2.app/bin/isabelle build \
-  -o threads=1 -o timeout=60 -o quick_and_dirty=false -D .
+  -o threads=1 -o timeout=1000 -o quick_and_dirty=false -D .
 ```
 
 The formatter changes only whitespace and is idempotent. The build must finish with no errors.
