@@ -4,6 +4,7 @@ session Snapshots = HOL +
     "Identifiers"
     "Transition_System"
     "Rely_Guarantee"
+    "Contract_Events"
     "Blob_Container"
     "Repository_Data"
     "Repository_Data_Cleanup"
