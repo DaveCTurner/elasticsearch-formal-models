@@ -27,25 +27,25 @@ names and invariants earlier ones chose.
 | M3.2 | M3-2.md | Contract framework: events, environment under rely, guarantee locale; the shared event | todo |
 | M3.3 | M3-3.md | Fault-capable interfaces (alphabets with failure and ambiguous outcomes), reliable semantics | todo |
 | M3.4 | M3-4.md | The blob-free SIP machine alone with its exclusion invariants | todo |
-| M3a-R | M3a-R.md | Review and refactor M3a | todo |
-| M3a-C | M3a-C.md | Contract review of M3a | todo |
-| M3.5 | M3-5.md | Shard snapshotter against its contract under rely (decision gate) | todo |
-| M3.6 | M3-6.md | Root protocol as a contract with callers FN and DC | todo |
-| M3.7 | M3-7.md | Finalizer with RP as a black box, index-metadata dedup, idempotent `add_snapshot` | todo |
-| M3b-R | M3b-R.md | Review and refactor M3b | todo |
-| M3b-C | M3b-C.md | Contract review of M3b | todo |
-| M3.8 | M3-8.md | Delete and the removal tails, protected set owned by DC | todo |
-| M3.9 | M3-9.md | Restore with the in-use rule | todo |
-| M3c-R | M3c-R.md | Review and refactor M3c | todo |
-| M3c-C | M3c-C.md | Contract review of M3c | todo |
-| M4.1 | M4-1.md | Use case: create a snapshot, from the contracts | todo |
-| M4.2 | M4-2.md | Use case: delete, `delete_is_all_or_nothing`, non-vacuous `delete_started` | todo |
-| M4.3 | M4-3.md | Use case: concurrent snapshots | todo |
-| M4.4 | M4-4.md | Use case: snapshot and delete concurrently, abort, dedup-versus-delete | todo |
-| M4.5 | M4-5.md | Use case: restore alongside create and delete | todo |
-| M4.6 | M4-6.md | Headline theorems at the system layer; fate of the monolith's global invariant | todo |
+| M3-R | M3-R.md | Review and refactor M3 | todo |
+| M3-C | M3-C.md | Contract review of M3 | todo |
+| M4.1 | M4-1.md | Shard snapshotter against its contract under rely (decision gate) | todo |
+| M4.2 | M4-2.md | Root protocol as a contract with callers FN and DC | todo |
+| M4.3 | M4-3.md | Finalizer with RP as a black box, index-metadata dedup, idempotent `add_snapshot` | todo |
 | M4-R | M4-R.md | Review and refactor M4 | todo |
 | M4-C | M4-C.md | Contract review of M4 | todo |
+| M5.1 | M5-1.md | Delete and the removal tails, protected set owned by DC | todo |
+| M5.2 | M5-2.md | Restore with the in-use rule | todo |
+| M5-R | M5-R.md | Review and refactor M5 | todo |
+| M5-C | M5-C.md | Contract review of M5 | todo |
+| M6.1 | M6-1.md | Use case: create a snapshot, from the contracts | todo |
+| M6.2 | M6-2.md | Use case: delete, `delete_is_all_or_nothing`, non-vacuous `delete_started` | todo |
+| M6.3 | M6-3.md | Use case: concurrent snapshots | todo |
+| M6.4 | M6-4.md | Use case: snapshot and delete concurrently, abort, dedup-versus-delete | todo |
+| M6.5 | M6-5.md | Use case: restore alongside create and delete | todo |
+| M6.6 | M6-6.md | Headline theorems at the system layer; fate of the monolith's global invariant | todo |
+| M6-R | M6-R.md | Review and refactor M6 | todo |
+| M6-C | M6-C.md | Contract review of M6 | todo |
 
 Status values: todo, running, done (with commit hash), blocked (see `<id>-notes.md`).
 
@@ -58,4 +58,21 @@ M1's theorems are proved: `repository_never_corrupted`, `index_blobs_write_once`
 
 M2 is closed and tagged `m2` (after its review step M2-R, see [M2-R-report.md](M2-R-report.md)). Between M2 and M3 two things happen: step H1 above, and a re-plan of M3 onward on the subsystem contracts in [../doc/contracts/](../doc/contracts/README.md).
 
-Every milestone ends with `M<n>-R` (code review) then `M<n>-C` (contract review, [CONTRACT-REVIEW.md](CONTRACT-REVIEW.md)). The plan from M3 onward (phases S, U and F) is DESIGN.md section 18. Briefs are written one step at a time, after reading the previous report.
+Every milestone ends with `M<n>-R` (code review) then `M<n>-C` (contract review, [CONTRACT-REVIEW.md](CONTRACT-REVIEW.md)). The plan from M3 onward (phase S: M3 to M5, phase U: M6, phase F: M7 onward) is DESIGN.md section 18. Briefs are written one step at a time, after reading the previous report.
+
+## Numbering
+
+Two levels: milestone `M<n>`, step `M<n>.<k>`. Closed steps' briefs and reports keep the numbers they were written
+with. The plan was renumbered once, after M2 and M3.1 had started. Earlier names map to the current ones as follows:
+
+| Earlier name | Now |
+| --- | --- |
+| M3 (delete), in documents written before the S-U-F plan | M5 (M5.1) |
+| M4 (scheduling and concurrency), before the S-U-F plan | M3.4 and M6 |
+| M3a (foundations and scheduling) | M3 |
+| M3b (the data path), steps M3.5 to M3.7 | M4, steps M4.1 to M4.3 |
+| M3c (removal and reading), steps M3.8 and M3.9 | M5, steps M5.1 and M5.2 |
+| M4 (use cases), steps M4.1 to M4.6 | M6, steps M6.1 to M6.6 |
+| M5 (faults) and later, M5 to M14 | M7 to M16 (shifted by two) |
+
+`steps/M2-C.md`, the M2 reports and the M3-1 brief use the earlier names (M3.1 is unchanged).
