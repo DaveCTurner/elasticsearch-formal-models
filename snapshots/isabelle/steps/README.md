@@ -23,7 +23,7 @@ names and invariants earlier ones chose.
 | M2-R | M2-R.md | Review and refactor M2 | done (b2157d7) |
 | H1 | [H1.md](H1.md) | Exclude `index.latest` from the model (assumption A10), between M2 and M3 | done (672e889) |
 | M3.1 | [M3-1.md](M3-1.md) | Snapshot names; the shard generation blob keyed by name (refinement, no delete yet) | todo |
-| M2-C | [M2-C.md](M2-C.md) | Contract review of M2 (docs only; creates `doc/contracts/status.md`) | todo |
+| M2-C | [M2-C.md](M2-C.md) | Contract review of M2 (docs only; creates `doc/contracts/status.md`) | done (13947ab) |
 | M3.2 | M3-2.md | Delete rules: rewrite shard blobs, publish, report, remove | todo |
 | M3.3 | M3-3.md | Protection proofs DC-G1, DC-G2, DC-G4, DC-G6 | todo |
 | M3.4 | M3-4.md | `delete_is_all_or_nothing`, `delete_started`, in-use rule | todo |
