@@ -5,6 +5,14 @@ begin
 section \<open>The environment keeps the guarantee\<close>
 
 text \<open>
+  The environment obligation of the framework: any step that satisfies the rely keeps the
+  guarantee, whether or not the state is reachable (@{text shard_guarantee_after_rely}). The
+  rely says what survives: the blobs a record relies on are not removed, nothing is written in a
+  shard container, a marker of a recorded shard stays until its report, and used UUIDs stay used.
+  The lemmas below first turn that into statements about single blobs.
+\<close>
+
+text \<open>
   A shard generation blob that the environment does not remove, and whose data blobs it does not
   remove, is still complete. The environment writes nothing in a shard container, so what stays
   has its content.

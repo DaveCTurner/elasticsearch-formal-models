@@ -8,7 +8,7 @@ text \<open>
   The three obligations of the framework, the guarantee in every reachable state, and the named
   guarantees FN-G1, FN-G2, FN-G4 and FN-G5 of the contract as consequences of it. FN-G3 (a failure
   leaves only orphans) is not modelled: no write fails. FN-G4 is
-  @{thm fn_g4_add_snapshot_idempotent}, proved in the previous theory.
+  @{thm fn_g4_add_snapshot_idempotent}, proved in @{text Finalizer_Steps}.
 \<close>
 
 subsection \<open>The three obligations and the guarantee in every reachable state\<close>

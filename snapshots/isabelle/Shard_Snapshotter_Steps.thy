@@ -2,7 +2,7 @@ theory Shard_Snapshotter_Steps
   imports Shard_Snapshotter_Contract
 begin
 
-section \<open>The shard rules keep the guarantee: the generic step lemmas and the first rules\<close>
+section \<open>The shard rules keep the guarantee: the generic step lemmas and the rules that start, read and write the generation\<close>
 
 text \<open>
   The local-step obligation of the shard snapshotter's contract. A rule changes one record and the
