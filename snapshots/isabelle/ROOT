@@ -25,5 +25,6 @@ session Snapshots = HOL +
     "Restore_Finalized_Snapshots"
     "Restore_Step"
     "Repository_Data_Consistency"
+    "Shard_Generation_Invariants"
     "System_Invariant"
     "Safety"
