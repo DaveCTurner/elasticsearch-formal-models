@@ -84,3 +84,7 @@ Write `snapshots/isabelle/steps/<id>-report.md` (under 60 lines) containing:
 
 Your final message back to the orchestrator is at most 200 words: whether the step is done and
 committed, the commit hash, and the three most important things to know.
+
+## Do not split a step that has not been split by the work itself
+
+If a step is not finished, continue it (resume the same agent where possible, or start a fresh one with the **same goal and the same step id**). Do not add a new step id for "the rest". Split a step only when the work has a meaningful subdivision with its own deliverable (for example two components, or two independent theorems), and say what the subdivision is. Stopping early because the next clause is large is not a reason; stop only at a genuine blocker, and report it as one.

@@ -213,3 +213,7 @@ Entry format:
   - Why: the option "derive from RP-R3" needs a store-wide invariant on every stored root data blob, which in turn needs the writers' guarantees about data written; the components already hold the evidence at the
     position where the data is read or built, and only forgot it afterwards, so carrying it is a conjunct per position (the same shape as `rewrite_blobs_in_shards`, D26).
   - Risk and how to reverse: none for the model (consequences of the rules).
+- **D28: Unfinished steps are continued, not split into new step ids** (user direction)
+  - Decision: M5.7 to M5.9 were not meaningful subdivisions; they were continuations of M5.6 with an unchanged goal. The step index shows one row, M5.6, in progress, with the three briefs as attempts. COMMON.md now says: continue an unfinished step under the same id, and split only for a real subdivision of the work with its own deliverable.
+  - Why: user: it is hard to keep track if each milestone keeps adding more.
+  - Risk and how to reverse: the briefs and reports keep their M5-7/8/9 names, which are now attempt names; the mapping is in the M5.6 row.
