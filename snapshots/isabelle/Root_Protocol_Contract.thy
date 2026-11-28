@@ -225,7 +225,7 @@ definition root_set_safe_generation ::
        \<and> shared' = shared\<lparr>root_metadata := metadata'\<rparr>)"
 
 text \<open>
-  The master's reader, @{text getRepositoryData} in the consistent mode (@{text "BlobStoreRepository.java"},
+  The master's reader, @{text getRepositoryData} in the consistent mode (@{text "BlobStoreRepository.java:2557-2597"},
   RP-G8 case (a)): it reads exactly the root blob of the safe generation, never lists. The empty
   generation has no blob and reads as the empty data. The read changes nothing, so it is a
   relation between the shared state and the data returned, not a step.
