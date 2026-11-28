@@ -1,7 +1,7 @@
 # Subsystem contracts
 
-Status: **draft, reviewed once against the model at M2** (see [status.md](status.md), which has one row for every
-guarantee and rely condition, and `steps/M2-C-report.md`). The model is not built on these documents: it was built
+Status: **draft, reviewed against the model at M2 and M3** (see [status.md](status.md), which has one row for every
+guarantee and rely condition, and `steps/M2-C-report.md`, `steps/M3-C-report.md`). The model is not built on these documents: it was built
 first and the contracts are tested against it at the end of each milestone.
 
 The snapshot machinery is a set of subsystems that mostly work independently and meet at narrow
