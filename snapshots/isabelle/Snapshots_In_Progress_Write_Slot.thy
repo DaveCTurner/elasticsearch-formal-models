@@ -9,7 +9,7 @@ text \<open>
   that puts the six together.
 \<close>
 
-subsection \<open>Preservation, clause by clause (continued)\<close>
+subsection \<open>Preservation of the other clauses\<close>
 
 lemma init_not_completed: "shards entry key = Some (Shard_init generation) \<Longrightarrow> \<not> completed entry"
 proof

@@ -10,14 +10,14 @@ text \<open>
   over them in the subsystem theories, and the contracts list them under their @{text "Events in"}
   and @{text "Events out"}.
 
-  Every failure constructor exists in the type from the start so that the interfaces do not change
-  when failures are modelled. Failure constructors are not taken: no step of the model produces
-  one, so the later phase that widens the implementations adds the steps that do, and leaves the
-  types as they are. The internal responses of the blob container are not widened here.
+  Every type carries the failure outcomes that the Java reports, so that the interfaces do not
+  change when failures are modelled. Failure constructors are not taken: no step of the model
+  produces one. Not modelled: the internal responses of the blob container have no failure
+  outcome.
 
   The Java passes the identity of a data node with some of these events (the node that holds the
-  primary of a shard, the node that reports). There is no node identifier type yet, so no event
-  carries one. It is added to the events when the data node is modelled as a separate actor.
+  primary of a shard, the node that reports). Not modelled: the model has no node identifier type,
+  so no event carries one.
 \<close>
 
 subsection \<open>Snapshots in progress and the shard snapshotter\<close>
@@ -37,8 +37,8 @@ datatype shard_marker =
 text \<open>
   The outcome of a shard snapshot, as the data node reports it to the master. The data node chooses
   the new shard generation. @{text Shard_snapshot_failure} (the upload or the shard-level
-  @{text "snap-"} write failed, or the shard snapshot was aborted) is not taken: the later phase
-  that models failures produces it, and the master then marks the shard failed.
+  @{text "snap-"} write failed, or the shard snapshot was aborted) is not taken: the master would
+  mark the shard failed.
 \<close>
 
 datatype shard_snapshot_outcome = Shard_snapshot_success shard_generation | Shard_snapshot_failure
@@ -60,7 +60,7 @@ datatype finalize_request = Finalize_start snapshot_id generation
 text \<open>
   The result of a finalization. @{text Finalize_done} carries the new safe generation and is
   reported when the new root is committed, before the cleanup runs. @{text Finalize_failed} is not
-  taken: the later phase that models failures produces it. It is possibly ambiguous, since the root
+  taken. It is possibly ambiguous, since the root
   blob may have landed before the failure (FN-G3): a failed finalize does not say that the
   repository is unchanged.
 \<close>
@@ -79,8 +79,7 @@ datatype root_write_request = Write_index_gen repository_data generation
 
 text \<open>
   The result of a root write. @{text Published} carries the new safe generation.
-  @{text Publish_failed} is not taken: the later phase that models failures produces it. It is
-  possibly ambiguous, since the root blob @{text "index-<new generation>"} may have been written
+  @{text Publish_failed} is not taken. It is possibly ambiguous, since the root blob @{text "index-<new generation>"} may have been written
   before the failure (RP): a caller that sees it must not assume the repository is unchanged.
 \<close>
 
@@ -97,8 +96,8 @@ datatype delete_request = Delete_start "snapshot_id set" generation
 
 text \<open>
   The result of a delete. @{text Delete_done} is reported after the new root is committed, before
-  the removals run. @{text Delete_failed} is not taken: the later phase that models failures
-  produces it, and like a failed finalize it is possibly ambiguous when it follows the root write.
+  the removals run. @{text Delete_failed} is not taken. Like a failed finalize it is possibly
+  ambiguous when it follows the root write.
 \<close>
 
 datatype delete_response = Delete_done | Delete_failed
@@ -120,7 +119,7 @@ text \<open>
   precondition did not hold: the state is unchanged. @{text Task_ambiguous} is
   @{text FailedToCommitClusterStateException} or @{text NotMasterException}: the update may still
   take effect, and it always accompanies a master change. The model takes only
-  @{text Task_applied} in the happy path; the later phase that models failures takes the others.
+  @{text Task_applied}.
 \<close>
 
 datatype task_result = Task_applied | Task_failed | Task_ambiguous

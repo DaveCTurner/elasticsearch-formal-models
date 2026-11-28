@@ -53,7 +53,9 @@ text \<open>
   which includes every reuse the Java makes: whether the Java's comparison by name, size and
   checksum is sound is not modelled. The blob is the history with one entry added, for the new
   snapshot's name (@{text "SnapshotFiles(snapshotId.getName(), ...)"}, @{text "BlobStoreRepository.java:3683"}),
-  holding the reused and the new files. Only the stored new files are uploaded, so only they are
+  holding the reused and the new files. The Java aborts the shard snapshot if the history already
+  holds the name; the rule has no such guard, because @{text write_shard_generation_blob_name_unused}
+  shows that case unreachable. Only the stored new files are uploaded, so only they are
   outstanding.
 \<close>
 

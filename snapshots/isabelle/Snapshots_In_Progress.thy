@@ -12,9 +12,9 @@ text \<open>
   blob in it. This machine is its own contract at this layer, so there is no separate contract
   machine and no refinement proof.
 
-  The Java is read in @{text "steps/M3-4-java-notes.md"}. The machine is the happy path: no shard
-  fails, is aborted or is missing, no node leaves, there is one master, and a delete never covers a
-  snapshot that is in progress (that abort belongs to the use cases).
+  Java methods and line ranges are in @{text "TRACEABILITY.md"}. The machine is the happy path: no
+  shard fails, is aborted or is missing, no node leaves, there is one master, and a delete never
+  covers a snapshot that is in progress (the abort of a snapshot by a delete is not modelled).
 
   \<^descr>[Shared state.] There is none. Everything the machine reads or writes is its own: the
   entries, the delete and cleanup entries, the in-use markers of restores, the write slot, the safe
