@@ -277,3 +277,9 @@ Entry format:
     interval between the register commit and the safe-generation update. Both are real work, and the choice of fix is the maintainers'.
   - Risk and how to reverse: if upstream adopts the delete-side fix, the traces differ (creates may reuse the id, the container is kept), so L3 and the A11 guard are reworked: the guard becomes a
     filter on the delete's dropped containers at the commit, and the create rule gains `resolve_new_indices`. Reverse by rewriting A11 and the guard.
+- **D38: The model assumes the delete-side fix for JAVA-10; supersedes D37** (user direction, an Elasticsearch maintainer)
+  - Decision: the maintainer prefers the delete-side fix (re-check the cluster state at the `RepositoryData` write and preserve index ids mentioned in `SnapshotsInProgress`) and sees problems with doing
+    the check at create time. A11 in README is rewritten. The model drops the create-side guard (M5.8), filters the delete's dropped containers at the commit, and gives creates the Java's
+    resolution of index ids (an existing id from the safe data, else fresh, A3 for index ids).
+  - Why: user direction. It is also a fix that does not depend on the create's view being current.
+  - Risk and how to reverse: rework of what L3 was built on (it was proved partly on the guard). The new L3 should be easier: a dropped container is named by no entry at the commit, and a later create cannot name it.
