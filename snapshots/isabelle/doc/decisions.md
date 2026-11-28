@@ -248,3 +248,17 @@ Entry format:
     in a dropped container, and nothing for the finalize's list (it names no snapshot).
   - Why: this is the argument that a listed blob stays unreachable: its snapshot id was minted once and no later create mints it again (A3).
   - Risk and how to reverse: none; the clause is a consequence of the rules. L3 is still a locale hypothesis, so L1b is proved under it.
+
+- **D34: A finalize or delete that has reported names no index in L3** (my decision, M5.6, a false statement corrected)
+  - Decision: `finalize_indices` and `delete_indices` are empty at `Emit_cleanup_list` and `Emit_removal_list`.
+  - Why: the clause was false. A finalize F reports, the master frees the write slot, a delete D of the snapshots that hold index X runs to its end while F's list is still to be handed over, and D's list names the
+    container of X; F's new data still names X. F at that position writes nothing and protects nothing (`finalizer_emit_protects`), so nothing is lost: the clause only has to cover the positions that write or protect.
+    The same holds for a delete that has reported and a later delete.
+  - Risk and how to reverse: none; the obligations of the tails read the footprints, which are empty at those positions.
+
+- **D35: The A11 guard covers the interval in which the master has started a delete that has no request yet** (my decision, M5.6, a gap in the guard found while proving L3)
+  - Decision: the create rule's guard uses `delete_guard_indices`: with no delete in flight (`system_delete = None`) it is `started_delete_dropped_indices`, the containers that the delete with a `Delete_started` entry will drop from
+    the data of the safe generation, which is the expression the delete's guard has at its start. With a delete in flight it is `delete_dropped_indices` as before.
+  - Why: between the master's start of the delete (SIP `Delete_started`) and its request to the delete (`begin_delete_snapshots`) a create can resolve an index id against the safe data and reuse an id that the delete then drops,
+    which is the trace of JAVA-10 (the model had the guard only from the delete's position on). The guard only removes steps. The proof that every entry avoids the containers a record takes needs it.
+  - Risk and how to reverse: none (more guard only), and it is the same assumption as A11, now for the whole executing interval.

@@ -60,7 +60,10 @@ definition shard_record_indices :: "shard_records \<Rightarrow> index_id set"
 
 text \<open>
   The indices the finalize in flight writes metadata for, or has put in its new data: the indices
-  of its shard results until the data is built, and of the new data after.
+  of its shard results until the data is built, and of the new data until it has reported. Once it has
+  reported, the finalize only hands its list over: it writes nothing and protects nothing, so it names
+  no index (a delete that runs while the list is still to be handed over may drop an index that its
+  new data named).
 \<close>
 
 definition finalize_indices :: "finalize_local \<Rightarrow> index_id set"
@@ -82,11 +85,11 @@ definition finalize_indices :: "finalize_local \<Rightarrow> index_id set"
                  new_data
                  published
                  cleanup_list) \<Rightarrow>
-         data_indices new_data)"
+         {})"
 
 text \<open>
   The indices of the data a delete in flight reads and writes: its old data once it has it, and its
-  new data once it has built it.
+  new data once it has built it, until it has reported. After the report it only hands its list over.
 \<close>
 
 definition delete_indices :: "delete_local \<Rightarrow> index_id set"
@@ -101,8 +104,7 @@ definition delete_indices :: "delete_local \<Rightarrow> index_id set"
          data_indices (run_old run) \<union> data_indices new_data
      | Some (Report_deleted run rewrite_map new_data published removals) \<Rightarrow>
          data_indices (run_old run) \<union> data_indices new_data
-     | Some (Emit_removal_list run rewrite_map new_data published removals) \<Rightarrow>
-         data_indices (run_old run) \<union> data_indices new_data)"
+     | Some (Emit_removal_list run rewrite_map new_data published removals) \<Rightarrow> {})"
 
 subsection \<open>The clauses\<close>
 
