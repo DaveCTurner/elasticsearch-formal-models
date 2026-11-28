@@ -105,7 +105,7 @@ snapshot), `Blob_Store_Repository_Snapshot_Shard.thy` (the rules `read_shard_gen
 generation blob lists the files of every recorded shard snapshot and only present data blobs). SH-G1, SH-G2, the
 different-shard half of SH-G4 and the order of the writes (generation blob, then data blobs, then `snap-`) are
 proved or built into the rules. SH-G3, the same-container half of SH-G4 and every zombie case are not modelled,
-because no write has a failure outcome. The model's generation blob lists data files, not per-snapshot entries
+because no write has a failure outcome. The model's generation blob has one entry per snapshot, keyed by name
 (status.md, SH-G1).
 
 ## Open questions
@@ -113,7 +113,6 @@ because no write has a failure outcome. The model's generation blob lists data f
 - The Java's recovery path when the history blob is missing (not modelled; SH-R1 says it cannot happen).
 - Multi-part files and the verification read after upload (not modelled).
 - Whether `snap-S` can be written by a zombie *after* the master has deleted `S` (SH-R3, JAVA-5, DC).
-- The generation blob per snapshot name, so that SH-G1 can be proved as written (M3.1).
 - SH-R1 is discharged in M2 only by construction (no delete) and by the finalize cleanup's protected set. A delete must
   keep the history files of an in-flight record out of its removal list (see delete-and-cleanup.md).
 - The thread-pool limit on concurrent shard snapshots is not modelled (the shards of one snapshot run in any

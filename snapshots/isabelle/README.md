@@ -276,8 +276,9 @@ The statements are in `Safety.thy`.
   lowers the safe generation, and `mark_repo_corrupted` is unreachable, so the theorem says the
   generation never decreases, without exception. This is weaker than the sketch only in that the
   exceptional step does not exist yet.
-- The shard generation blob lists data files, not snapshots, and the lower bound of the sound
-  shard generation invariant is on files (DESIGN.md section 15).
+- The shard generation blob is a map from snapshot name to data files, as `BlobStoreIndexShardSnapshots`
+  is, and the lower bound of the sound shard generation invariant is per snapshot, an inclusion
+  (DESIGN.md section 15). The shard-state identifier is left out.
 
 ## 5. Assumptions (the explicit list)
 

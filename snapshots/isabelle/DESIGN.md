@@ -660,14 +660,14 @@ Supporting invariants (needed by the proofs anyway, so named and proved):
   `SnapshotNameAlreadyInUse` guarantee).
 - **Shard generation blobs are *sound*, not exact.** A shard generation blob
   may list *more* shard snapshots than `repository_data` does. (The model's
-  blob content is currently the set of *data files* of the shard's snapshots, so
-  the lower bound in item 1 below is stated on the data files of the snapshots the
-  data records, and the model proves the inclusion `shard_snapshots_listed`. The
+  blob content is a map from snapshot name to the snapshot's data files, as the
   Java's `BlobStoreIndexShardSnapshots` is a list of entries **keyed by snapshot
-  name**, and the model is to be refined to that (step M3.1), which is what a
-  delete needs to rewrite the blob without a snapshot's entry. No extra entries arise yet, because the
-  model has no delete, no failed shard and no ambiguous write; every clause is
-  an inclusion so that those rules can be added without restating it.) This is the
+  name**; the shard-state identifier is left out. The lower bound in item 1 is per
+  snapshot, by name, and the model proves the inclusion `shard_snapshots_listed`.
+  Names of the entries are bounded above by the recorded snapshots
+  (`shard_names_recorded`), which holds only while the model has no delete, no
+  failed shard and no ambiguous write; those rules must relax it. Every other
+  clause is an inclusion so that those rules can be added without restating it.) This is the
   normal case, not an anomaly: the shard generation blob is written in step 5
   of section 7 before the snapshot is finalized, and orphans or pending-deletion
   entries can remain after failures and ambiguous writes. So the invariant is
