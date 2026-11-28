@@ -529,17 +529,14 @@ lemma start_snapshot_preserves_in_progress_not_in_repository:
     and "start_snapshot state state'"
   shows "in_progress_not_in_repository state'"
 proof -
-  from assms(2) obtain snapshot index shard repository_data in_progress' where
+  from assms(2) obtain snapshot shards repository_data in_progress' where
     empty: "\<forall>other. snapshots_in_progress state other = None"
     and read: "repository_data_at (blob_store state) (generation (repository_metadata state))
                = Some repository_data"
     and fresh: "snapshot \<notin> snapshots repository_data"
     and task: "(True, in_progress') = create_snapshot_task
                                           snapshot
-                                          (Map.empty((index, shard) \<mapsto> Shard_init
-                                             (case shard_generations repository_data index shard of
-                                                Some previous \<Rightarrow> previous
-                                              | None \<Rightarrow> New_shard_generation)))
+                                          (initial_shard_statuses repository_data shards)
                                           (snapshots_in_progress state)"
     and state': "state' = state\<lparr>snapshots_in_progress := in_progress'\<rparr>"
     by (auto simp: start_snapshot_def)

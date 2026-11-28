@@ -10,23 +10,40 @@ text \<open>
 \<close>
 
 text \<open>
+  The shard statuses a new snapshot starts with (@{text "SnapshotsService.java:324"}): one
+  @{const Shard_init} status for each shard the snapshot covers, carrying the shard generation to
+  build on. It is the generation that the repository data records for the shard, which names the
+  shard generation blob the data node will read, or @{const New_shard_generation} if the data
+  records none (the Java takes it from @{text ShardGenerations} when it builds the shard
+  statuses). The shards of one snapshot are independent: one shard may have a history while
+  another has none.
+\<close>
+
+definition initial_shard_statuses ::
+  "repository_data \<Rightarrow> (index_id \<times> shard_id) set \<Rightarrow> shard_statuses"
+  where "initial_shard_statuses repository_data shards key =
+    (if key \<in> shards
+     then Some (Shard_init (case shard_generations repository_data (fst key) (snd key) of
+                              Some previous \<Rightarrow> previous
+                            | None \<Rightarrow> New_shard_generation))
+     else None)"
+
+text \<open>
   @{text SnapshotsService.createSnapshot} (@{text "SnapshotsService.java:324"}), a master-service
   task. The snapshot has a fresh id, which the model takes as a snapshot that is neither in
-  progress, nor finalized, nor in the repository data of the safe generation. The task hands the
-  shard to a data node with the shard generation to build on, in the shard's
-  @{text ShardSnapshotStatus}: the generation that the repository data of the safe generation
-  records for the shard, which names the shard generation blob the data node will read, or
-  @{const New_shard_generation} if the data records none (the Java takes it from
-  @{text ShardGenerations} when it builds the shard statuses). The Java reads the repository data
-  before it submits the task and the task checks that the generation it read is still the
-  current one, so the model reads the safe generation's data in the same step. Snapshots follow
-  one another: only one snapshot is in progress at a time, and it has one shard.
+  progress, nor finalized, nor in the repository data of the safe generation. The snapshot covers
+  a finite set of shards of any indices, and the task hands each of them to a data node, in its
+  @{text ShardSnapshotStatus}. The Java reads the repository data before it submits the task and
+  the task checks that the generation it read is still the current one, so the model reads the
+  safe generation's data in the same step. Snapshots follow one another: only one snapshot is in
+  progress at a time.
 \<close>
 
 definition start_snapshot :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
   where "start_snapshot state state' =
-    (\<exists>snapshot index shard repository_data in_progress'.
-       (\<forall>other. snapshots_in_progress state other = None)
+    (\<exists>snapshot shards repository_data in_progress'.
+       finite shards
+       \<and> (\<forall>other. snapshots_in_progress state other = None)
        \<and> snapshot \<notin> finalized state
        \<and> repository_data_at (blob_store state) (generation (repository_metadata state))
          = Some repository_data
@@ -34,10 +51,7 @@ definition start_snapshot :: "repository_state \<Rightarrow> repository_state \<
        \<and> (True, in_progress') =
            create_snapshot_task
                snapshot
-               (Map.empty((index, shard) \<mapsto>
-                  Shard_init (case shard_generations repository_data index shard of
-                                Some previous \<Rightarrow> previous
-                              | None \<Rightarrow> New_shard_generation)))
+               (initial_shard_statuses repository_data shards)
                (snapshots_in_progress state)
        \<and> state' = state\<lparr>snapshots_in_progress := in_progress'\<rparr>)"
 

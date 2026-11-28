@@ -145,9 +145,10 @@ qed
 
 text \<open>
   Starting a snapshot adds the only entry of @{const snapshots_in_progress}. No operation is in
-  flight then, because an operation in flight has its snapshot in progress. The shard has the
-  generation that the safe generation's repository data records, whose blob is complete because the
-  safe generation is intact.
+  flight then, because an operation in flight has its snapshot in progress, and no shard record
+  either. Each shard of the snapshot is assigned the generation that the safe generation's
+  repository data records for it, whose blob is complete because the safe generation is intact, or
+  no generation, and no shard has reported.
 \<close>
 
 lemma start_snapshot_preserves_integrity_invariant:
@@ -155,29 +156,20 @@ lemma start_snapshot_preserves_integrity_invariant:
     and "start_snapshot state state'"
   shows "integrity_invariant state'"
 proof -
-  from assms(2) obtain snapshot index shard repository_data in_progress' where
+  from assms(2) obtain snapshot shards repository_data in_progress' where
     empty: "\<forall>other. snapshots_in_progress state other = None"
     and fresh: "snapshot \<notin> finalized state"
     and read: "repository_data_at (blob_store state) (generation (repository_metadata state))
                = Some repository_data"
     and task: "(True, in_progress') = create_snapshot_task
                                           snapshot
-                                          (Map.empty((index, shard) \<mapsto>
-                                             Shard_init (case shard_generations
-                                                                  repository_data
-                                                                  index
-                                                                  shard of
-                                                           Some previous \<Rightarrow> previous | None \<Rightarrow> New_shard_generation)))
+                                          (initial_shard_statuses repository_data shards)
                                           (snapshots_in_progress state)"
     and state': "state' = state\<lparr>snapshots_in_progress := in_progress'\<rparr>"
     by (auto simp: start_snapshot_def)
-  obtain previous where
-    previous: "previous = (case shard_generations repository_data index shard of
-                             Some previous \<Rightarrow> previous | None \<Rightarrow> New_shard_generation)"
-    by blast
   from task empty have in_progress': "in_progress' = (snapshots_in_progress state)
-      (snapshot \<mapsto> Map.empty((index, shard) \<mapsto> Shard_init previous))"
-    by (simp add: create_snapshot_task_def previous)
+      (snapshot \<mapsto> initial_shard_statuses repository_data shards)"
+    by (simp add: create_snapshot_task_def)
   from assms(1) obtain
     intact0: "safe_generation_intact state"
     and corrupted0: "generation_not_corrupted state"
@@ -210,20 +202,28 @@ proof -
   qed
   have present: "reachable_blobs (blob_store state) repository_data \<subseteq> present_blobs (blob_store state)"
     using intact0 read by (auto simp: safe_generation_intact_def intact_def)
-  have ok_previous: "\<forall>uuid. previous = Shard_generation uuid
+  have ok_previous: "\<forall>index shard uuid.
+                       initial_shard_statuses repository_data shards (index, shard)
+                         = Some (Shard_init (Shard_generation uuid))
                        \<longrightarrow> shard_generation_blob_ok (blob_store state) index shard uuid"
   proof (intro allI impI)
-    fix uuid
-    assume "previous = Shard_generation uuid"
+    fix index shard uuid
+    assume "initial_shard_statuses repository_data shards (index, shard)
+              = Some (Shard_init (Shard_generation uuid))"
     then have "shard_generations repository_data index shard = Some (Shard_generation uuid)"
-      by (cases "shard_generations repository_data index shard") (auto simp: previous)
+      by (cases "shard_generations repository_data index shard")
+        (auto simp: initial_shard_statuses_def split: if_splits)
     from shard_generation_blob_ok_reachable[OF present this] typed0
     show "shard_generation_blob_ok (blob_store state) index shard uuid"
       by (simp add: blobs_typed_def)
   qed
+  have no_success: "\<forall>index shard reported.
+                      initial_shard_statuses repository_data shards (index, shard)
+                        \<noteq> Some (Shard_success reported)"
+    by (simp add: initial_shard_statuses_def)
   have progress': "in_progress_integrity state'"
     unfolding in_progress_integrity_def state' in_progress'
-    using fresh empty ok_previous by auto
+    using fresh empty ok_previous no_success by auto
   have owned': "snapshot_blobs_owned state'"
   proof -
     from owned0 have

@@ -116,8 +116,8 @@ definition all_shards_succeeded :: "shard_statuses \<Rightarrow> bool"
 
 text \<open>
   @{text SnapshotsService.createSnapshot}, a master-service task: add the snapshot's entry. The
-  task fails if the snapshot is already in progress. Only the one entry the model needs is
-  created, with one shard.
+  task fails if the snapshot is already in progress. The entry holds the status of every shard of
+  the snapshot.
 \<close>
 
 definition create_snapshot_task ::
