@@ -1,6 +1,7 @@
 # Snapshots in progress (SIP)
 
-Status: draft; barely modelled (one snapshot at a time, M2). The scheduling layer: **no blobs appear in this document.**
+Status: partly modelled: the blob-free machine `Snapshots_In_Progress*.thy` proves SIP-G1 to G5, G7 and G10 on its own; SIP-G6, G8,
+abort and the link to the monolith are not built (M3 review). The scheduling layer: **no blobs appear in this document.**
 Per-row status: [status.md](status.md).
 
 ## Java
@@ -16,7 +17,7 @@ Per repository, the entries of the in-progress collections:
 - a snapshot entry: state (`INIT`, `STARTED`, `SUCCESS`, `FAILED`, `ABORTED`), and per shard a status
   (`INIT`, `SUCCESS`, `FAILED`, `ABORTED`, `MISSING`, `WAITING`, `QUEUED`, `PAUSED_FOR_NODE_REMOVAL`) carrying
   the node and the shard generation;
-- a deletion entry: state (`WAITING`, `STARTED`, `META_DATA`) and the snapshots it covers;
+- a deletion entry: state (`WAITING`, `STARTED`; the Java has no `META_DATA` state) and the snapshots it covers;
 - a repository cleanup entry;
 - the `repositoryStateId` each operation expects.
 
