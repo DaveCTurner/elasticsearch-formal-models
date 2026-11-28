@@ -270,3 +270,10 @@ Entry format:
     the index ids is `delete_dropped_indices` as before D35. The delete's data read happens later, asynchronously, and the window from that read to its commit is the confirmed JAVA-10 bug (issue 167974).
   - Why: the interval D35 guarded does not exist in the Java as far as a create is concerned. The guard removes steps only.
   - Risk and how to reverse: none (D35 was more guard than needed). The JAVA-10 note of D35 is corrected in `JAVA_ISSUES.md`, not rewritten.
+- **D37: JAVA-10's alternative fix (delete-side, at the commit) is recorded; the model keeps the create-side guard for now** (my decision, user's alternative fix)
+  - Decision: the maintainer proposed re-checking the cluster state at the RepositoryData write and removing from the drop set any index id in `SnapshotsInProgress`. It is recorded in JAVA-10
+    as an alternative fix. The model keeps A11 as the create-side guard until the maintainers choose a fix.
+  - Why: the live-set proof (L3) is built on the create-side guard. Modelling the delete-side fix needs a create rule that resolves index ids against the safe data and a decision on the
+    interval between the register commit and the safe-generation update. Both are real work, and the choice of fix is the maintainers'.
+  - Risk and how to reverse: if upstream adopts the delete-side fix, the traces differ (creates may reuse the id, the container is kept), so L3 and the A11 guard are reworked: the guard becomes a
+    filter on the delete's dropped containers at the commit, and the create rule gains `resolve_new_indices`. Reverse by rewriting A11 and the guard.
