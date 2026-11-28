@@ -1,47 +1,44 @@
 theory System_Live_Set
-  imports System_Writers
+  imports System_Snapshot_Links
 begin
 
-section \<open>The live set: what is on a removal list or in a dropped container is dead\<close>
+section \<open>The live set: what a removal list or a dropped container holds is unreachable\<close>
 
 text \<open>
-  Three of the obligations of the removal tails (the listed blobs and the blobs of a container
-  still to be dropped never become protected, and nothing is written into such a container) say
-  that what a removal can still remove is dead: no later footprint of any component can contain
-  it. That is a fact about the whole system, so it is stated as an invariant over system states,
-  the live set. It is a conjunction of named clauses, each a property of a removal record against
-  the other components' state.
+  Three of the obligations of the removal tails say that the blobs on a removal list and the blobs
+  of a container still to be dropped never become protected, and that nothing is written into such a
+  container. A blob is reachable when the data, an entry, a marker or the state of an operation in
+  flight reaches it. An unreachable blob becomes reachable again only through an operation that mints
+  an identifier equal to the one in its name, and each kind of identifier is minted at most once
+  (A3: snapshot ids, blob UUIDs). An index id is minted when a create resolves an index name that
+  has no live id in the safe data, which includes a name whose id a running delete is about to drop;
+  a create that reuses a live id only follows an id that is already reachable, and the guard A11 is
+  the condition that a create reuses only an id that stays live. So what a removal can still remove
+  stays unreachable. That is a fact
+  about the whole system, so it is stated as an invariant over system states, the live set. It is a
+  conjunction of named clauses, each a property of a removal record against the other components'
+  state.
 
-  \<^item> @{text live_used_uuids} (L1a): the UUIDs in a list are used UUIDs.
-  \<^item> @{text live_fresh_snapshots} (L1b): the snapshot
-    ids from which a listed name is derived (@{text "snap-<uuid>.dat"}, @{text "meta-<uuid>.dat"})
-    are ids that a create has used and that no entry of the master holds, so a create (which takes
-    an id that was never used, A3) and the shard snapshots that follow never mint a listed name.
+  \<^item> @{text live_used_uuids} (L1a): the UUIDs in a list are UUIDs that have been minted.
+  \<^item> @{text live_fresh_snapshots} (L1b): the snapshot ids from which a listed name is derived
+    (@{text "snap-<uuid>.dat"}, @{text "meta-<uuid>.dat"}, the shard-level snapshot blob) are ids that
+    a create has minted and that no entry of the master holds, so no later operation mints an id
+    equal to one in a listed name and nothing makes a listed name reachable again.
   \<^item> @{text live_containers} (L3): no entry, shard snapshot, finalize or delete names an index
     whose container a removal still has to drop (A11 for the creates).
   \<^item> @{text live_root_blobs} (L4): the root generation blobs on a list are below the safe
     generation, and generations only grow.
-
   \<^item> @{text live_publications}: a finalize or delete about to emit its list has published a
     generation that the master has already taken as its safe generation. It links a list in
     flight to the master so that L4 is preserved when the list is received.
+  \<^item> @{text live_entries_created}: the snapshot ids of the entries of the master are ids that a
+    create has minted.
 
   The clause that links the master's entries and markers to the store (L2) is not part of this
   definition yet.
 \<close>
 
 subsection \<open>The names the other components hold\<close>
-
-text \<open>The snapshot id that a blob name is derived from, for the names that are not UUID names.\<close>
-
-primrec blob_derived_snapshot :: "blob_name \<Rightarrow> snapshot_id option"
-  where "blob_derived_snapshot (Index_generation_blob blob_generation) = None"
-  | "blob_derived_snapshot (Snapshot_info_blob snapshot_id) = Some snapshot_id"
-  | "blob_derived_snapshot (Global_metadata_blob snapshot_id) = Some snapshot_id"
-  | "blob_derived_snapshot (Index_metadata_blob index uuid) = None"
-  | "blob_derived_snapshot (Shard_generation_blob index shard uuid) = None"
-  | "blob_derived_snapshot (Shard_snapshot_blob index shard snapshot_id) = Some snapshot_id"
-  | "blob_derived_snapshot (Data_blob index shard uuid) = None"
 
 text \<open>The blobs a removal record has to remove, or may have: its list and what it has left.\<close>
 
@@ -53,9 +50,6 @@ text \<open>The indices of the shards of the entries of the master.\<close>
 definition entry_indices :: "sip_state \<Rightarrow> index_id set"
   where "entry_indices state =
     {index. \<exists>entry \<in> set (entries state). \<exists>shard. shards entry (index, shard) \<noteq> None}"
-
-definition entry_snapshots :: "sip_state \<Rightarrow> snapshot_id set"
-  where "entry_snapshots state = snapshot ` set (entries state)"
 
 text \<open>The indices of the shard snapshots of the data node.\<close>
 
@@ -1110,90 +1104,6 @@ proof -
       qed
     qed auto
   qed
-qed
-
-subsection \<open>The entries of the master name only snapshots that a create has used\<close>
-
-text \<open>
-  A step of the master adds a snapshot id to its entries only for a create, and the create takes an id
-  that is outside @{text system_created} and adds it (the rule @{text sip_alone}). So the ids of the
-  entries are always among the created ones.
-\<close>
-
-lemma start_queued_shards_snapshots:
-  "map snapshot (start_queued_shards start_generation started entries_list) = map snapshot entries_list"
-  by (induct entries_list arbitrary: started) (simp_all add: Let_def)
-
-lemma hand_over_shard_snapshots:
-  "map snapshot (hand_over_shard key shard_generation entries_list) = map snapshot entries_list"
-  by (induct entries_list) simp_all
-
-lemma entry_snapshots_map: "entry_snapshots state = set (map snapshot (entries state))"
-  by (simp add: entry_snapshots_def)
-
-lemma rebase_entries_snapshots: "map snapshot (rebase_entries old_gen new_gen entries_list) = map snapshot entries_list"
-  by (simp add: rebase_entries_def comp_def)
-
-lemma rewrite_generations_snapshot: "snapshot (rewrite_generations finished entry) = snapshot entry"
-  by (simp add: rewrite_generations_def)
-
-lemma sip_step_entry_snapshots:
-  assumes "sip_step state event state'"
-  shows "entry_snapshots state' \<subseteq> entry_snapshots state
-         \<union> (case event of Some (Create_snapshot snapshot_id keys) \<Rightarrow> {snapshot_id} | _ \<Rightarrow> {})"
-  using assms
-proof (cases rule: sip_step.cases)
-  case (create_snapshot snapshot_id keys)
-  then show ?thesis by (auto simp: entry_snapshots_map)
-next
-  case (update_shard_snapshot_status snapshot_id index shard generation before entry after previous)
-  then show ?thesis
-    by (auto simp: entry_snapshots_map hand_over_shard_snapshots[of _ _ after]
-        hand_over_shard_snapshots[of _ _ "[]"])
-next
-  case (finalize_snapshot_done snapshot_id generation before entry after)
-  then show ?thesis
-    by (auto simp: entry_snapshots_map finalize_snapshot_state_def Let_def rebase_entries_snapshots
-        rewrite_generations_snapshot comp_def)
-next
-  case (finish_delete_snapshots generation new_shard_generations before deletion after)
-  then show ?thesis
-    by (auto simp: entry_snapshots_map finish_delete_state_def Let_def rebase_entries_snapshots
-        start_queued_shards_snapshots)
-qed (auto simp: entry_snapshots_map)
-
-definition live_entries_created :: "system \<Rightarrow> bool"
-  where "live_entries_created sys = (entry_snapshots (system_sip sys) \<subseteq> system_created sys)"
-
-lemma live_entries_created_initial:
-  assumes "system_initial sys"
-  shows "live_entries_created sys"
-  using assms
-  by (simp add: live_entries_created_def entry_snapshots_def system_initial_def sip_initial_def
-      initial_sip_state_def)
-
-lemma system_step_sip_created:
-  assumes "system_step participants sys sys'"
-  shows "(system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys)
-         \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
-                    \<and> system_created sys' = system_created sys \<union> event_snapshots event)"
-  using assms by (cases rule: system_step.cases) (auto simp: event_snapshots_def)
-
-lemma live_entries_created_step:
-  assumes "live_entries_created sys" and "system_step participants sys sys'"
-  shows "live_entries_created sys'"
-  using system_step_sip_created[OF assms(2)]
-proof
-  assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
-  with assms(1) show ?thesis by (simp add: live_entries_created_def)
-next
-  assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
-                  \<and> system_created sys' = system_created sys \<union> event_snapshots event"
-  then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
-    and created: "system_created sys' = system_created sys \<union> event_snapshots event" by blast
-  from sip_step_entry_snapshots[OF step] assms(1) created
-  show ?thesis
-    by (auto simp: live_entries_created_def event_snapshots_def split: option.splits sip_event.splits)
 qed
 
 subsection \<open>The live set\<close>
