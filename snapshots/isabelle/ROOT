@@ -7,6 +7,7 @@ session Snapshots = HOL +
     "Contract_Events"
     "Blob_Container"
     "Repository_Data"
+    "Boundary_Events"
     "Repository_Data_Cleanup"
     "Cluster_State"
     "Blob_Store_Repository"

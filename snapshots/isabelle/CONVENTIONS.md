@@ -39,6 +39,7 @@ snapshots/isabelle/
                           the three guarantee obligations and their induction principle
   Contract_Events.thy     labelled local steps, refinement of a contract machine, the joint step of an
                           event shared by two subsystems
+  Boundary_Events.thy     the events at the boundaries between subsystems, with their failure outcomes
   Map_Utilities.thy       map restriction, update and domain lemmas (only if shared by several theories)
 
   Blob_Container.thy      BlobContainer: blobs, operations and their outcomes
