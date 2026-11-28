@@ -37,6 +37,13 @@ text \<open>
   the task checks that the generation it read is still the current one, so the model reads the
   safe generation's data in the same step. Snapshots follow one another: only one snapshot is in
   progress at a time.
+
+  The task also rejects a snapshot whose name is already taken
+  (@{text "SnapshotsServiceUtils.ensureSnapshotNameAvailableInRepo"} against the data of the safe
+  generation and @{text ensureSnapshotNameNotRunning} against the snapshots in progress, both
+  throwing @{text SnapshotNameAlreadyInUseException}), so the new snapshot's name is not the name
+  of a snapshot in that data or in progress. A retried create that meets its own earlier execution
+  would fail here; the model does not retry a create.
 \<close>
 
 definition start_snapshot :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
@@ -48,6 +55,9 @@ definition start_snapshot :: "repository_state \<Rightarrow> repository_state \<
        \<and> repository_data_at (blob_store state) (generation (repository_metadata state))
          = Some repository_data
        \<and> snapshot \<notin> snapshots repository_data
+       \<and> snapshot_name_of snapshot \<notin> snapshot_name_of ` snapshots repository_data
+       \<and> (\<forall>other. snapshots_in_progress state other \<noteq> None
+              \<longrightarrow> snapshot_name_of other \<noteq> snapshot_name_of snapshot)
        \<and> (True, in_progress') =
            create_snapshot_task
                snapshot
