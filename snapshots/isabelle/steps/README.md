@@ -29,13 +29,14 @@ names and invariants earlier ones chose.
 | M3.4 | [M3-4.md](M3-4.md) | The blob-free SIP machine alone with its exclusion invariants | done (d5209ea) |
 | M3-R | [M3-R.md](M3-R.md) | Review and refactor M3 | done (b8d212b) |
 | M3-C | [M3-C.md](M3-C.md) | Contract review of M3 | done (cd7cca6) |
-| M4.1 | [M4-1.md](M4-1.md) | Shard snapshotter against its contract under rely (decision gate) | todo |
-| M4.2 | M4-2.md | Root protocol as a contract with callers FN and DC | todo |
-| M4.3 | M4-3.md | Finalizer with RP as a black box, index-metadata dedup, idempotent `add_snapshot` | todo |
+| M4.1 | [M4-1.md](M4-1.md) | The shard snapshotter as a primary component (no decision gate) | todo |
+| M4.2 | M4-2.md | Root protocol as a primary component with callers FN and DC | todo |
+| M4.3 | M4-3.md | Finalizer as a primary component, index-metadata dedup, idempotent `add_snapshot` | todo |
 | M4-R | M4-R.md | Review and refactor M4 | todo |
 | M4-C | M4-C.md | Contract review of M4 | todo |
 | M5.1 | M5-1.md | Delete and the removal tails, protected set owned by DC | todo |
 | M5.2 | M5-2.md | Restore with the in-use rule | todo |
+| M5.3 | M5-3.md | The system composition of the components and the assume-guarantee theorem | todo |
 | M5-R | M5-R.md | Review and refactor M5 | todo |
 | M5-C | M5-C.md | Contract review of M5 | todo |
 | M6.1 | M6-1.md | Use case: create a snapshot, from the contracts | todo |
@@ -43,7 +44,7 @@ names and invariants earlier ones chose.
 | M6.3 | M6-3.md | Use case: concurrent snapshots | todo |
 | M6.4 | M6-4.md | Use case: snapshot and delete concurrently, abort, dedup-versus-delete | todo |
 | M6.5 | M6-5.md | Use case: restore alongside create and delete | todo |
-| M6.6 | M6-6.md | Headline theorems at the system layer; fate of the monolith's global invariant | todo |
+| M6.6 | M6-6.md | Headline theorems at the system layer; retire the monolith | todo |
 | M6-R | M6-R.md | Review and refactor M6 | todo |
 | M6-C | M6-C.md | Contract review of M6 | todo |
 

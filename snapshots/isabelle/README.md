@@ -408,16 +408,17 @@ the model teaches us where the real joints are.
    failure outcomes from the start, so that phase F widens implementations without changing what the use cases
    depend on. M3: names and the per-snapshot shard blob (M3.1), the contract framework (M3.2), the fault-capable
    interfaces (M3.3) and the blob-free SIP machine (M3.4).
-5. **M4, the data path (phase S).** The shard snapshotter (M4.1, a decision gate: does extraction beat the monolithic
-   proofs?), the root protocol (M4.2) and the finalizer with index-metadata deduplication and an idempotent
-   `add_snapshot` (M4.3).
+5. **M4, the data path (phase S).** The shard snapshotter (M4.1), the root protocol (M4.2) and the finalizer with index-metadata
+   deduplication and an idempotent `add_snapshot` (M4.3), each as a primary component with its own state types,
+   rules and local invariants under an explicit rely. There is no monolith in the final model.
 6. **M5, removal and reading (phase S).** Delete and the removal tails, with the protected set owned by DC and no
-   retention window, JAVA-3 (M5.1), and restore with the in-use rule (M5.2).
+   retention window, JAVA-3 (M5.1), restore with the in-use rule (M5.2), and the system composition of the components
+   (M5.3).
 7. **M6, the use cases (phase U, happy path).** The use cases one by one, proved from the contracts alone, with the
    work on the relationships between subsystems: create (M6.1), delete (M6.2, `delete_is_all_or_nothing`, a
    non-vacuous `delete_started`), concurrent snapshots (M6.3), a snapshot and a delete concurrently with abort and
    the dedup-versus-delete race (M6.4, `scheduling_exclusion`), restore alongside (M6.5), and the headline theorems
-   at the system layer with a decision on the monolith's global invariant (M6.6). Budget most of the remaining
+   at the system layer, after which the monolith is retired (M6.6). Budget most of the remaining
    time here. A stall here still leaves M1 to M5 as a complete result.
 8. **M7, the faults begin (phase F): store outcomes, zombie masters and the two Java fixes.** The blob container
    fault model (ambiguous success, partial `delete_blobs_ignoring_if_not_exists`, partial blobs, DESIGN.md
