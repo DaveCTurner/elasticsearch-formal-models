@@ -1,6 +1,6 @@
 # Root protocol (RP)
 
-Status: partly modelled (the writer side, for one master). Subsystem layer. Per-row status: [status.md](status.md).
+Status: partly modelled (a primary component proves G1 to G6 and G8 for the writer side and one master; G7 and failures are not modelled). Subsystem layer. Per-row status: [status.md](status.md).
 
 ## Java
 
@@ -62,12 +62,19 @@ model, which reads the cluster state, is stronger than the Java in RP-G1.
   the generation's root blob is written.
 - **RP-G4 (atomic commit).** The safe generation, the caller's state filter and the re-basing change in one
   task. A write whose claim has been superseded fails in step 3 (`generation != g` or `pending != g_new`), so a
-  zombie master cannot commit.
+  zombie master cannot commit. The commit is a **joint event** with SIP (`Published`): RP's side is the register change
+  (`generation`, `pending`); the state filter and the re-basing of the expected generation of other operations are **SIP's side** of
+  the same step (SIP-G5), not RP's work, and the component leaves them out.
 - **RP-G5 (safe generation).** The safe generation never decreases, is never the corrupted sentinel, and its
   root blob is present and intact. The pending generation is never below it.
-- **RP-G6 (no lost updates).** The data written at any generation keeps every snapshot of the data at the
-  generation it was built on, with the same shards and references. So a finalized snapshot is in every
-  generation written from its finalization on, until a delete of it starts.
+- **RP-G6 (built on the safe generation).** The data a write publishes is exactly the data its caller sent, and the
+  caller built it on the safe generation's data: at the commit the safe generation is the expected one and the data written
+  at it is the data the caller read (component: `rp_g6_commit_built_on_safe`, with `start_carries_request` and
+  `internal_steps_carry_data`). RP does **not** promise that the published data keeps the snapshots of the data it was built on:
+  a delete removes snapshots, so that is false for it. "Keeps snapshots" is the caller's: FN-G1 for a finalize (it adds one and
+  keeps the rest), and for a delete DC's own statement of exactly which snapshots it removes (DC-G4). The system-level
+  consequence, that a finalized snapshot is in every generation written from its finalization on until a delete of it starts
+  (`no_lost_updates`), follows from RP-G6 and FN-G1 together and is proved at the system layer.
 - **RP-G7 (resolution, JAVA-6).** Before a write starts with `pending > generation`, the model resolves the
   state: list the root, take the greatest existing generation in `[generation, pending]`, read it and make it
   safe; copy it forward with create-if-absent until `generation == pending`; a generation above `pending` is
@@ -88,8 +95,10 @@ model, which reads the cluster state, is stronger than the Java in RP-G1.
 - **RP-R1 (register).** Atomic tasks, a superseded master's tasks fail. Discharged by: CS-G1, CS-G2.
 - **RP-R2 (conditional create).** A create-if-absent of an existing name does not change it. Discharged by:
   BC-G3 (and the assumption that every supported repository type provides it).
-- **RP-R3 (caller's obligation).** Every blob `RD'` references is present when step 2 writes, and stays present
-  until the commit. Discharged by: FN-G2 (finalize), DC-G1 (delete: the new data references only what remains),
+- **RP-R3 (caller's obligation).** Two obligations on the caller. (a) *Before the write:* every blob `RD'` references is
+  present when the request is made (the component checks it as a guard on the start rule, `reachable_blobs ⊆ present_blobs`);
+  step 2 then writes the root. (b) *Until the commit:* every such blob stays present (the environment
+  conjunct `rely_root_references_stay`). Discharged by: FN-G2 (finalize), DC-G1 (delete: the new data references only what remains),
   and DC-G2 (nothing removes them meanwhile).
 - **RP-R4 (the expected root is present).** `index-g` is present when step 2 checks. Discharged by: DC-G2
   (the finalize cleanup removes only roots below the safe generation, after the commit).
@@ -113,6 +122,18 @@ must decide whether a rejected write counts as a written generation (the M2.5 re
 
 ## Existing model
 
+**The component** (`Root_Protocol_Contract`, `_Rely`, `_Steps`, `_Guarantees`; imports `Contract_Events`, `Boundary_Events`, `Cluster_State`,
+`Repository_Data`, `Repository_Data_References`). Positions `Claim_generation`, `Ensure_root_exists`, `Mark_root_corrupted`, `Write_root_blob`,
+`Commit_root`; the rules are `root_start_write_index_gen` to `root_set_safe_generation` and the reader `root_get_repository_data` (a relation, not a step).
+Events: `Root_requested` labels the start, `Root_answered (Published g)` the commit (the joint event with SIP). Rely `root_rely`: `rely_root_register_unchanged`
+(RP-R1, RP-R5), `rely_root_roots_unwritten` (RP-R5), `rely_root_blobs_write_once` (RP-R2), `rely_root_roots_stay` and `rely_root_safe_data_stays` (RP-R4),
+`rely_root_references_stay` (RP-R3 b). Proved in every reachable state (`root_guarantee_holds`): RP-G1 `rp_g1_unique_claims`; RP-G2 `rp_g2_write_creates_root`,
+`root_index_blobs_write_once`; RP-G3 `rp_g3_write_before_reference`; RP-G4's task `rp_g4_atomic_commit`, `rp_g4_superseded_claim_fails` (the failed commit
+has no step, so the rejection is stated, not exercised); RP-G5 `rp_g5_safe_generation`, `rp_g5_corruption_detector_never_fires`, `root_generation_monotonic`;
+RP-G6 `rp_g6_commit_built_on_safe`; RP-G8 `rp_g8_master_read`. RP-G7 and every failure outcome are not modelled. FN's events `Root_write_sent` and
+`Root_published` are not yet connected to `Root_requested` and `Root_answered` (M5.3).
+
+**The monolith** (still the evidence for the system-level theorems): 
 `Blob_Store_Repository.thy` (the `write_index_gen` record, whose positions are `Set_pending_generation`,
 `Ensure_safe_generation_exists` / `Mark_repo_corrupted`, `Write_index_blob`, `Set_safe_generation`),
 `Blob_Store_Repository_Write_Index_Gen.thy` (the rules from `start_write_index_gen` to `set_safe_generation`),
@@ -137,3 +158,6 @@ as a written generation: that is the decision the open question below leaves to 
   The fault milestone either excludes rejected writes from the ghost or moves the check before the write; the contract
   should then state which (M7).
 - RP-G4 is stated, never exercised: no step of the model fails step 3.
+- Answered by M4.2: RP-G6 as first written (keeps snapshots) is false for a delete; restated above. The start guard `expected = generation` stands for the
+  re-basing of SIP-G5 (a stale expected generation ends in a failure that is not modelled).
+- The Java check `latestKnownRepoGen >= newGen` and the resets of `generation` are not in the component (M7).
