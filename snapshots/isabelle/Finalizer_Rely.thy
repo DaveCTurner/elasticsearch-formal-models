@@ -270,7 +270,7 @@ proof -
       and ok: "finalize_results_ok (finalize_store shared) snapshot results"
       and confined: "outstanding \<subseteq> snapshot_metadata_blobs snapshot metas"
       and absent: "\<forall>blob_name \<in> outstanding. finalize_store shared blob_name = None
-                                             \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> finalize_used_uuids shared)"
+                                             \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared)"
       and others: "snapshot_metadata_blobs snapshot metas - outstanding
                      \<subseteq> present_blobs (finalize_store shared)"
       unfolding Write_snapshot_metadata finalize_position_ok.simps by blast+
@@ -293,7 +293,7 @@ proof -
     have refs':
       "references_present (finalize_store shared') existing" by blast
     have absent': "\<forall>blob_name \<in> outstanding. finalize_store shared' blob_name = None
-                                             \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> finalize_used_uuids shared')"
+                                             \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared')"
     proof
       fix blob_name
       assume member: "blob_name \<in> outstanding"
@@ -302,10 +302,10 @@ proof -
       with unwritten absent member have "finalize_store shared' blob_name = None"
         by (auto simp: rely_finalize_metadata_unwritten_def)
       moreover from absent member fresh have
-        "\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> finalize_used_uuids shared'"
+        "\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared'"
         by (auto simp: rely_finalize_fresh_def)
       ultimately show "finalize_store shared' blob_name = None
-                       \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> finalize_used_uuids shared')" by blast
+                       \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared')" by blast
     qed
     have others': "snapshot_metadata_blobs snapshot metas - outstanding
                      \<subseteq> present_blobs (finalize_store shared')"
@@ -370,10 +370,10 @@ lemma finalizer_guarantee_after_rely:
 proof -
   from assms(2) have fresh: "rely_finalize_fresh shared shared'"
     by (simp add: finalizer_rely_def)
-  from assms(1) have overwritten: "\<not> finalize_overwritten shared"
+  from assms(1) have overwritten: "\<not> overwrote_blob shared"
     and positions: "\<forall>position. local = Some position \<longrightarrow> finalize_position_ok shared position"
     by (simp_all add: finalizer_guarantee_def)
-  from fresh overwritten have "\<not> finalize_overwritten shared'"
+  from fresh overwritten have "\<not> overwrote_blob shared'"
     by (auto simp: rely_finalize_fresh_def)
   moreover from fresh have "finalize_uuid_blobs_used shared'"
     by (auto simp: rely_finalize_fresh_def finalize_uuid_blobs_used_def)

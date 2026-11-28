@@ -1,5 +1,5 @@
 theory Finalizer_Contract
-  imports Contract_Events Boundary_Events Repository_Data_Cleanup Repository_Data_References
+  imports Contract_Events Boundary_Events Repository_Data_Cleanup Repository_Data_References Repository_Ghosts
 begin
 
 section \<open>The finalizer as a component: state, rules, rely and guarantee\<close>
@@ -73,10 +73,8 @@ text \<open>The local state: the finalize in flight, at most one (SIP-G5).\<clos
 
 type_synonym finalize_local = "finalize_position option"
 
-record finalize_shared =
+record finalize_shared = repository_ghosts +
   finalize_store :: repository_blob_store
-  finalize_used_uuids :: "uuid set"
-  finalize_overwritten :: bool
   finalize_results :: "snapshot_id \<Rightarrow> shard_results"
 
 text \<open>
@@ -218,7 +216,7 @@ definition finalize_read_existing_data ::
                  read_blob (Index_generation_blob expected) (finalize_store shared))
        \<and> (\<forall>index. (metas index \<noteq> None) = (\<exists>shard. results (index, shard) \<noteq> None))
        \<and> (\<forall>index uuid. (index, uuid) \<in> fresh_index_metadata existing metas
-             \<longrightarrow> uuid \<notin> finalize_used_uuids shared)
+             \<longrightarrow> uuid \<notin> chosen_uuids shared)
        \<and> local' = Some (Write_snapshot_metadata
                             snapshot
                             results
@@ -227,9 +225,9 @@ definition finalize_read_existing_data ::
                             metas
                             (new_metadata_blobs snapshot existing metas))
        \<and> shared' = shared\<lparr>
-         finalize_store      := repository_store',
-         finalize_used_uuids := finalize_used_uuids shared
-                                \<union> {uuid. \<exists>index. (index, uuid) \<in> fresh_index_metadata existing metas}
+         finalize_store := repository_store',
+         chosen_uuids   := chosen_uuids shared
+                                  \<union> {uuid. \<exists>index. (index, uuid) \<in> fresh_index_metadata existing metas}
        \<rparr>)"
 
 text \<open>
@@ -257,9 +255,9 @@ definition finalize_write_metadata_blob ::
                             metas
                             (outstanding - {blob_name}))
        \<and> shared' = shared\<lparr>
-         finalize_store       := repository_store',
-         finalize_overwritten := (finalize_overwritten shared
-                                  \<or> finalize_store shared blob_name \<noteq> None)
+         finalize_store := repository_store',
+         overwrote_blob := (overwrote_blob shared
+                            \<or> finalize_store shared blob_name \<noteq> None)
        \<rparr>)"
 
 text \<open>
@@ -384,8 +382,8 @@ definition finalizer_initial :: "finalize_local \<Rightarrow> finalize_shared \<
   where "finalizer_initial local shared =
     (local = None
      \<and> finalize_store shared = Map.empty
-     \<and> finalize_used_uuids shared = {}
-     \<and> \<not> finalize_overwritten shared)"
+     \<and> chosen_uuids shared = {}
+     \<and> \<not> overwrote_blob shared)"
 
 subsection \<open>The rely\<close>
 
@@ -563,10 +561,10 @@ text \<open>
 
 definition rely_finalize_fresh :: "finalize_shared \<Rightarrow> finalize_shared \<Rightarrow> bool"
   where "rely_finalize_fresh shared shared' =
-    (finalize_used_uuids shared \<subseteq> finalize_used_uuids shared'
-     \<and> (finalize_overwritten shared' \<longrightarrow> finalize_overwritten shared)
+    (chosen_uuids shared \<subseteq> chosen_uuids shared'
+     \<and> (overwrote_blob shared' \<longrightarrow> overwrote_blob shared)
      \<and> (\<forall>blob_name uuid. finalize_store shared' blob_name \<noteq> None
-          \<longrightarrow> blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> finalize_used_uuids shared'))"
+          \<longrightarrow> blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared'))"
 
 definition finalizer_rely :: "finalize_local \<Rightarrow> finalize_shared \<Rightarrow> finalize_shared \<Rightarrow> bool"
   where "finalizer_rely local shared shared' =
@@ -587,7 +585,7 @@ text \<open>The store holds a blob named by a UUID only for a UUID that has been
 definition finalize_uuid_blobs_used :: "finalize_shared \<Rightarrow> bool"
   where "finalize_uuid_blobs_used shared =
     (\<forall>blob_name uuid. finalize_store shared blob_name \<noteq> None \<longrightarrow> blob_uuid blob_name = Some uuid
-       \<longrightarrow> uuid \<in> finalize_used_uuids shared)"
+       \<longrightarrow> uuid \<in> chosen_uuids shared)"
 
 text \<open>
   What holds at each position (FN-G1, FN-G2, FN-G5).
@@ -622,7 +620,7 @@ primrec finalize_position_ok :: "finalize_shared \<Rightarrow> finalize_position
      \<and> finalize_results_ok (finalize_store shared) snapshot results
      \<and> outstanding \<subseteq> snapshot_metadata_blobs snapshot metas
      \<and> (\<forall>blob_name \<in> outstanding. finalize_store shared blob_name = None
-                                  \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> finalize_used_uuids shared))
+                                  \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared))
      \<and> snapshot_metadata_blobs snapshot metas - outstanding \<subseteq> present_blobs (finalize_store shared))"
   | "finalize_position_ok shared (Await_publication snapshot expected existing new_data) =
     (references_present (finalize_store shared) new_data
@@ -656,7 +654,7 @@ primrec finalize_position_ok :: "finalize_shared \<Rightarrow> finalize_position
 
 definition finalizer_guarantee :: "finalize_local \<Rightarrow> finalize_shared \<Rightarrow> bool"
   where "finalizer_guarantee local shared =
-    (\<not> finalize_overwritten shared
+    (\<not> overwrote_blob shared
      \<and> finalize_uuid_blobs_used shared
      \<and> (\<forall>position. local = Some position \<longrightarrow> finalize_position_ok shared position))"
 

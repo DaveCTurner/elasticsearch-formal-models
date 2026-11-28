@@ -113,7 +113,7 @@ proof -
                else (Blob_content (Repository_data_blob existing), repository_store') \<in>
                       read_blob (Index_generation_blob expected) (finalize_store shared)"
     and fresh: "\<forall>index uuid. (index, uuid) \<in> fresh_index_metadata existing metas
-                  \<longrightarrow> uuid \<notin> finalize_used_uuids shared"
+                  \<longrightarrow> uuid \<notin> chosen_uuids shared"
     and local': "local' = Some (Write_snapshot_metadata
                                     snapshot
                                     results
@@ -122,9 +122,9 @@ proof -
                                     metas
                                     (new_metadata_blobs snapshot existing metas))"
     and shared': "shared' = shared\<lparr>
-      finalize_store      := repository_store',
-      finalize_used_uuids := finalize_used_uuids shared
-                             \<union> {uuid. \<exists>index. (index, uuid) \<in> fresh_index_metadata existing metas}
+      finalize_store := repository_store',
+      chosen_uuids   := chosen_uuids shared
+                               \<union> {uuid. \<exists>index. (index, uuid) \<in> fresh_index_metadata existing metas}
     \<rparr>"
     by (auto simp: finalize_read_existing_data_def)
   from read read_blob_store have store: "repository_store' = finalize_store shared"
@@ -151,13 +151,13 @@ proof -
   qed
   from intact data have refs: "references_present (finalize_store shared) existing"
     by (auto simp: intact_def references_present_def)
-  from assms(1) have overwritten: "\<not> finalize_overwritten shared"
+  from assms(1) have overwritten: "\<not> overwrote_blob shared"
     and used: "finalize_uuid_blobs_used shared"
     by (simp_all add: finalizer_guarantee_def)
   have outstanding_absent: "\<forall>blob_name \<in> new_metadata_blobs snapshot existing metas.
       finalize_store shared blob_name = None
       \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid
-            \<longrightarrow> uuid \<in> finalize_used_uuids shared
+            \<longrightarrow> uuid \<in> chosen_uuids shared
                   \<union> {uuid. \<exists>index. (index, uuid) \<in> fresh_index_metadata existing metas})"
   proof
     fix blob_name
@@ -168,7 +168,7 @@ proof -
       by (auto simp: new_metadata_blobs_def)
     then show "finalize_store shared blob_name = None
                \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid
-                     \<longrightarrow> uuid \<in> finalize_used_uuids shared
+                     \<longrightarrow> uuid \<in> chosen_uuids shared
                            \<union> {uuid. \<exists>index. (index, uuid) \<in> fresh_index_metadata existing metas})"
     proof cases
       case 1 with info show ?thesis by simp
@@ -176,7 +176,7 @@ proof -
       case 2 with global show ?thesis by simp
     next
       case (3 index uuid)
-      with fresh have "uuid \<notin> finalize_used_uuids shared" by blast
+      with fresh have "uuid \<notin> chosen_uuids shared" by blast
       with used 3 have "finalize_store shared (Index_metadata_blob index uuid) = None"
         by (auto simp: finalize_uuid_blobs_used_def)
       with 3 show ?thesis by auto
@@ -243,8 +243,8 @@ proof -
                                     metas
                                     (outstanding - {blob_name}))"
     and shared': "shared' = shared\<lparr>
-      finalize_store       := repository_store',
-      finalize_overwritten := (finalize_overwritten shared \<or> finalize_store shared blob_name \<noteq> None)
+      finalize_store := repository_store',
+      overwrote_blob := (overwrote_blob shared \<or> finalize_store shared blob_name \<noteq> None)
     \<rparr>"
     by (auto simp: finalize_write_metadata_blob_def)
   from write_blob_overwrite[OF written]
@@ -257,12 +257,12 @@ proof -
     and ok: "finalize_results_ok (finalize_store shared) snapshot results"
     and confined: "outstanding \<subseteq> snapshot_metadata_blobs snapshot metas"
     and absent: "\<forall>blob_name \<in> outstanding. finalize_store shared blob_name = None
-                                           \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> finalize_used_uuids shared)"
+                                           \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared)"
     and others: "snapshot_metadata_blobs snapshot metas - outstanding
                    \<subseteq> present_blobs (finalize_store shared)"
     by (auto simp only: finalize_position_ok.simps)
   from absent member have blob_absent: "finalize_store shared blob_name = None"
-    and blob_used: "\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> finalize_used_uuids shared"
+    and blob_used: "\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared"
     by blast+
   have extends: "store_extends (finalize_store shared) repository_store'"
     using store blob_absent store_extends_write by simp
@@ -276,7 +276,7 @@ proof -
     using ok shard_snapshot_blob_ok_extends[OF extends] shard_generation_blob_ok_extends[OF extends]
     unfolding finalize_results_ok_def by blast
   have absent': "\<forall>other \<in> outstanding - {blob_name}. repository_store' other = None
-                                                     \<and> (\<forall>uuid. blob_uuid other = Some uuid \<longrightarrow> uuid \<in> finalize_used_uuids shared)"
+                                                     \<and> (\<forall>uuid. blob_uuid other = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared)"
     using absent store by auto
   have others': "snapshot_metadata_blobs snapshot metas - (outstanding - {blob_name})
                    \<subseteq> present_blobs repository_store'"
@@ -290,10 +290,10 @@ proof -
                                                      metas
                                                      (outstanding - {blob_name}))"
     using data' refs' ok' confined absent' others' shared' by auto
-  from assms(1) have overwritten: "\<not> finalize_overwritten shared"
+  from assms(1) have overwritten: "\<not> overwrote_blob shared"
     and used: "finalize_uuid_blobs_used shared"
     by (simp_all add: finalizer_guarantee_def)
-  have "\<not> finalize_overwritten shared'"
+  have "\<not> overwrote_blob shared'"
     using overwritten blob_absent shared' by simp
   moreover have "finalize_uuid_blobs_used shared'"
     using used blob_used shared' store by (auto simp: finalize_uuid_blobs_used_def split: if_splits)

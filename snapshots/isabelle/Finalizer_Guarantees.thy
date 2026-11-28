@@ -72,9 +72,9 @@ proof -
       and written: "(response, repository_store') \<in>
           write_blob False blob_name (metadata_blob_content blob_name) (finalize_store shared)"
       and shared': "shared' = shared\<lparr>
-        finalize_store       := repository_store',
-        finalize_overwritten := (finalize_overwritten shared
-                                 \<or> finalize_store shared blob_name \<noteq> None)
+        finalize_store := repository_store',
+        overwrote_blob := (overwrote_blob shared
+                           \<or> finalize_store shared blob_name \<noteq> None)
       \<rparr>"
       by (auto simp: finalize_write_metadata_blob_def)
     from write_blob_overwrite[OF written]
