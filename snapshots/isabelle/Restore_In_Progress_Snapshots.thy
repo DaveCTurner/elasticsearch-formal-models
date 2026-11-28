@@ -78,7 +78,8 @@ proof (intro allI impI)
     by (auto simp: safe_generation_intact_def intact_def)
   from repository_data_at_extends[OF assms(3) old] read assms(4)
   have "repository_data = old" by simp
-  with assms(1) old assms(5)[OF progress] show "snapshot \<notin> snapshots repository_data"
+  with assms(1) old assms(5)[OF progress]
+  show "snapshot_name_of snapshot \<notin> snapshot_name_of ` snapshots repository_data"
     by (auto simp: in_progress_not_in_repository_def)
 qed
 
@@ -91,7 +92,7 @@ proof -
     empty: "\<forall>other. snapshots_in_progress state other = None"
     and read: "repository_data_at (blob_store state) (generation (repository_metadata state))
                = Some repository_data"
-    and fresh: "snapshot \<notin> snapshots repository_data"
+    and fresh: "snapshot_name_of snapshot \<notin> snapshot_name_of ` snapshots repository_data"
     and task: "(True, in_progress') = create_snapshot_task
                                           snapshot
                                           (initial_shard_statuses repository_data shards)
@@ -107,7 +108,8 @@ proof -
     assume "snapshots_in_progress state' other \<noteq> None"
       and "repository_data_at (blob_store state') (generation (repository_metadata state'))
            = Some data"
-    with state' in_progress' read fresh show "other \<notin> snapshots data" by auto
+    with state' in_progress' read fresh
+    show "snapshot_name_of other \<notin> snapshot_name_of ` snapshots data" by auto
   qed
 qed
 

@@ -24,11 +24,10 @@ text \<open>
   \<^item> every index of a snapshot, that is every index of a shard it records, has an index metadata
     blob entry for the snapshot;
   \<^item> every index metadata blob entry is for a snapshot of the data and an index of one of its
-    recorded shards.
-
-  Snapshot ids are unique because the model keeps them in a set. The Java also keeps snapshot
-  names unique (@{text SnapshotNameAlreadyInUseException}); the model has no snapshot names,
-  so that check, and what it excludes (two distinct ids with one name), is not represented.
+    recorded shards;
+  \<^item> distinct snapshots have distinct names. Snapshot ids are unique because the model keeps them
+    in a set, and the Java also keeps snapshot names unique
+    (@{text SnapshotNameAlreadyInUseException}).
 \<close>
 
 definition repository_data_consistent :: "repository_data \<Rightarrow> bool"
@@ -46,7 +45,8 @@ definition repository_data_consistent :: "repository_data \<Rightarrow> bool"
      \<and> (\<forall>snapshot index uuid.
           index_meta_data_generations repository_data snapshot index = Some uuid
           \<longrightarrow> snapshot \<in> snapshots repository_data
-            \<and> (\<exists>shard. (index, shard) \<in> snapshot_shards repository_data snapshot)))"
+            \<and> (\<exists>shard. (index, shard) \<in> snapshot_shards repository_data snapshot))
+     \<and> inj_on snapshot_name_of (snapshots repository_data))"
 
 lemma empty_repository_data_consistent: "repository_data_consistent empty_repository_data"
   by (simp add: repository_data_consistent_def empty_repository_data_def)
@@ -56,12 +56,23 @@ subsection \<open>Adding a snapshot\<close>
 text \<open>
   @{const add_snapshot} gives consistent data by construction, provided the snapshot is new and the
   index metadata blobs are those of the indices of the snapshot's successful shards, which is what
-  the finalize chooses.
+  the finalize chooses. The snapshot's name must be new as well, which the start of the snapshot
+  checked.
 \<close>
+
+lemma add_snapshot_names_distinct:
+  assumes "inj_on snapshot_name_of (snapshots repository_data)"
+    and "snapshot_name_of snapshot \<notin> snapshot_name_of ` snapshots repository_data"
+  shows "inj_on snapshot_name_of (snapshots (add_snapshot snapshot generations metas repository_data))"
+proof -
+  from assms(2) have "snapshot \<notin> snapshots repository_data" by blast
+  with assms show ?thesis by (simp add: add_snapshot_def inj_on_insert)
+qed
 
 lemma add_snapshot_consistent:
   assumes "repository_data_consistent repository_data"
     and "snapshot \<notin> snapshots repository_data"
+    and "snapshot_name_of snapshot \<notin> snapshot_name_of ` snapshots repository_data"
     and "\<forall>index. (metas index \<noteq> None) = (\<exists>shard. generations (index, shard) \<noteq> None)"
   shows "repository_data_consistent (add_snapshot snapshot generations metas repository_data)"
 proof -
@@ -83,7 +94,9 @@ proof -
          \<Longrightarrow> other \<in> snapshots repository_data
            \<and> (\<exists>shard. (index, shard) \<in> snapshot_shards repository_data other)"
     unfolding repository_data_consistent_def by blast+
-  note metas_match = assms(3)
+  from assms(1) have names_distinct: "inj_on snapshot_name_of (snapshots repository_data)"
+    unfolding repository_data_consistent_def by blast
+  note metas_match = assms(4)
   show ?thesis
     unfolding repository_data_consistent_def
   proof (intro conjI allI impI ballI)
@@ -156,6 +169,13 @@ proof -
                                    (add_snapshot snapshot generations metas repository_data) other"
       using metadata_is_recorded metas_match[THEN spec, of index]
       by (cases "other = snapshot") (auto simp: add_snapshot_def)
+  next
+    show "inj_on snapshot_name_of (snapshots (add_snapshot
+                                                  snapshot
+                                                  generations
+                                                  metas
+                                                  repository_data))"
+      by (rule add_snapshot_names_distinct[OF names_distinct assms(3)])
   qed
 qed
 
@@ -417,13 +437,14 @@ proof -
     by (auto simp: integrity_invariant_def operation_integrity_def)
   from progress obtain statuses where "snapshots_in_progress state snapshot = Some statuses"
     by (auto simp: in_progress_matches_def)
-  with assms(3) read safe have new: "snapshot \<notin> snapshots existing"
+  with assms(3) read safe have name: "snapshot_name_of snapshot \<notin> snapshot_name_of ` snapshots existing"
     by (auto simp: restore_invariant_def in_progress_not_in_repository_def)
+  then have new: "snapshot \<notin> snapshots existing" by blast
   from assms(3) have "index_blobs_recorded state"
     by (simp add: restore_invariant_def finalization_history_def)
   from existing_data_consistent[OF written this read]
   have "repository_data_consistent existing" .
-  from add_snapshot_consistent[OF this new metas]
+  from add_snapshot_consistent[OF this new name metas]
   have "repository_data_consistent (add_snapshot snapshot generations metas existing)" .
   with assms(4) state' show ?thesis
     by (simp add: data_consistency_invariant_def written_data_consistent_def

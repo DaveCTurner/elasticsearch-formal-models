@@ -322,9 +322,12 @@ definition finalize_extends_repository :: "system_state \<Rightarrow> bool"
     (\<forall>operation. in_flight state = Some operation \<longrightarrow> finalize_data_extends state operation)"
 
 text \<open>
-  A snapshot in progress is not in the repository data of the safe generation: its id is new, and
-  the only rule that adds it to the data is the end of its own finalize, which also ends its
-  progress. Adding the snapshot to the data therefore leaves every earlier snapshot as it was.
+  A snapshot in progress is not in the repository data of the safe generation, and its name is not
+  the name of a snapshot there: its id and its name were new when it started, and the only rule
+  that adds it to the data is the end of its own finalize, which also ends its progress. Adding the
+  snapshot to the data therefore leaves every earlier snapshot as it was, and keeps the names
+  unique. (A name that is not in the data is in particular not the name of the snapshot itself, so
+  the snapshot is not in the data.)
 \<close>
 
 definition in_progress_not_in_repository :: "system_state \<Rightarrow> bool"
@@ -333,7 +336,7 @@ definition in_progress_not_in_repository :: "system_state \<Rightarrow> bool"
        snapshots_in_progress state snapshot \<noteq> None
        \<longrightarrow> repository_data_at (blob_store state) (generation (repository_metadata state))
            = Some repository_data
-       \<longrightarrow> snapshot \<notin> snapshots repository_data)"
+       \<longrightarrow> snapshot_name_of snapshot \<notin> snapshot_name_of ` snapshots repository_data)"
 
 definition restore_invariant :: "system_state \<Rightarrow> bool"
   where "restore_invariant state =
