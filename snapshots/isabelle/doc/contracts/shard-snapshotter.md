@@ -39,6 +39,9 @@ Java also sends the node; the model has no node identifier yet, so the event doe
 `report_shard_generation`: one task updates the shard's status (SIP's side) and removes the data node's record (SH's
 side). It is not two events. The contract of each side states what it needs of that step (SIP-G6 for the master,
 SH-G1 and SH-G3 for the data node).
+The SIP machine (`Snapshots_In_Progress`, `update_shard_snapshot_status`) has SIP's side only, as `Receive_shard_result`, and
+its rely (SIP-R1) assumes the result is truthful; the monolith has both sides in one step. Joining them is the system layer's
+job (`joint_event_step`, M6).
 
 ## Internal steps (not part of the interface)
 
