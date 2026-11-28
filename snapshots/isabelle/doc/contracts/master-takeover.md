@@ -103,3 +103,10 @@ A delete can start on master A, A can lose and regain mastership while the delet
 status not an issue). For the takeover milestone (M11) it is a **proof obligation**, not a defect: show that the delete's guarantees (DC-G4, DC-G5) hold for a delete whose master identity changed and
 returned during its run, with its entry in the cluster state as the only link. The argument to formalise: while the entry exists, the other master's creates behave as in the single-master case
 (shards queued while a delete executes, the A11 guard reads the cluster state), and the expected-generation check covers the other operations. Not modelled before M11.
+
+## Best-effort data after a master change is JAVA-6 (maintainer, M5.6)
+
+In `bestEffortConsistency` mode (unclean start after a master change, read-only, unknown generation) a create or other consistent update can read a written-but-uncommitted generation found by
+listing, with no comparison against the metadata. This is the same problem as JAVA-6: a satisfactory committed baseline `RepositoryData` must be established before anything is done. The model
+already assumes JAVA-6's fix from M7 (resolve the root generation before writes); the takeover milestone must also state that every operation starts from that committed baseline (`safe == pending`),
+which makes the create's read of current safe data hold after a master change. See JAVA-12 (case b is subsumed) and `steps/M5-6-create-data-version.md`.

@@ -26,7 +26,7 @@ Read at `~/src/elasticsearch` commit `0fe71f7576f3` (not the pinned `305a80f`; l
 - C1 Narrow race in `updateState`: it assigns `metadata` (l.~795) and only later `latestKnownRepoGen` (l.830). A create submitted on another thread between the two reads the **new** metadata
   (for `initialRepositoryMetadata`) and then the **old** generation's data. At execution the state equals the captured metadata, so the check passes and the create resolves against stale data
   (one commit behind). Needs the generation to change at that instant; whether `metadata` is volatile and the window real needs a closer look.
-- C2 `bestEffortConsistency` (`uncleanStart`, read-only, unknown generation, l.~802): the data is found by **listing** root blobs (`latestIndexBlobId`) and may be a generation that was written but
+- C2 (maintainer: this is the same problem as JAVA-6, a satisfactory committed baseline `RepositoryData` must be established before anything else; not a separate issue) `bestEffortConsistency` (`uncleanStart`, read-only, unknown generation, l.~802): the data is found by **listing** root blobs (`latestIndexBlobId`) and may be a generation that was written but
   not committed (pending). No code checks `repositoryData.getGenId() == initialRepositoryMetadata.generation()`. A create in this mode, after a master change, can resolve against uncommitted data.
   This belongs to the master-takeover milestone (JAVA-6 area, `doc/contracts/master-takeover.md`).
 - There is no assertion linking `repositoryData.getGenId()` to `initialRepositoryMetadata.generation()`; the guarantee rests on `latestKnownRepoGen` being derived from the same metadata.
