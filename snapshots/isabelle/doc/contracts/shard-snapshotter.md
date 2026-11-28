@@ -1,6 +1,6 @@
 # Shard snapshotter (SH)
 
-Status: partly modelled (failure outcomes and zombies are not). Subsystem layer. Per-row status: [status.md](status.md).
+Status: partly modelled (a primary component proves G1, G2, G4; failure outcomes, abort and zombies are not). Subsystem layer. Per-row status: [status.md](status.md).
 
 ## Java
 
@@ -10,7 +10,9 @@ Status: partly modelled (failure outcomes and zombies are not). Subsystem layer.
 ## Owns
 
 Nothing in shared state except the blobs it writes in its own shard container
-`indices/<index id>/<shard id>/`, and its local record of one shard snapshot in flight.
+`indices/<index id>/<shard id>/`, and its local record of one shard snapshot in flight. The component also reads and answers
+the `INIT` markers (the report removes the marker of its shard, which is SIP's side of the shared event) and carries two ghosts
+(the used-UUID set, for A3, and the overwrite flag, for "never overwrites"). The ghosts are proof aids, not Java state.
 
 ## The view from outside
 
@@ -22,7 +24,10 @@ blob) is internal. The contract below states the effect of the whole thing at th
 
 - **`INIT` marker(snapshot, index, shard, generation)** assigned to this node. `generation` is the
   previous shard generation or `_new` (SIP-G2).
-- Abort or node-removal pause for that marker.
+- Abort or node-removal pause for that marker (not modelled).
+
+In the component the `INIT` marker is not a labelled event: the master adding a marker is an environment step (a rely step), because the
+framework labels local steps only (`framework.md`, proposals for M5.3).
 
 ## Events out
 
@@ -53,15 +58,20 @@ the new `index-` blob as an orphan.
 
 ## Guarantees
 
-- **SH-G1 (success).** If it reports success with generation `g'` for snapshot `S`, shard `k`, started with
-  generation `g`: the blob `index-g'` is present and lists the history of `g` plus an entry for `S` (keyed by `S`'s name) with
-  `S`'s files; every stored
+- **SH-G1 (success).** If it reports success with generation `g'` for snapshot `S`, shard `k`: the blob `index-g'` is present and has an
+  entry for `S` (keyed by `S`'s name) whose files are exactly `S`'s files; every stored
   file of `S` is present, whether reused from the history or uploaded; the shard-level `snap-S` blob is
-  present and names those files; and every history file it lists is present.
+  present and names those files (the same files as the entry in `index-g'`); and every file `index-g'` lists is present.
+  **Where the other half lives.** That `index-g'` also lists the whole history of `g` (every earlier entry, unchanged) is not
+  a statement about the record: the record does not keep `g`'s history after the write, so the component cannot say it. It is
+  `shard_generation_invariant` (`shard_snapshots_listed`) of the monolith, a relation between SH's blob and the repository
+  data, and belongs to the finalizer's and the root protocol's contracts (FN-G1, RP-G6: the data that lists `g'` is built on the
+  safe data, whose shard generations are the ones the markers handed over, SIP-G2).
 - **SH-G2 (confinement).** It writes only inside the container of shard `k`. Every blob it writes has a
   fresh UUID name, except `snap-S`, whose name is derived from `S` (BC name classes). It never writes to a
   blob named in the history, and never overwrites any blob. Its only deletes are of data blobs it uploaded
-  itself in this shard snapshot.
+  itself in this shard snapshot. The report step writes no blob and deletes none: it only sends the result and removes the
+  marker (the system-level lemma `shard_result_accepted` needs this).
 - **SH-G3 (failure).** If it fails, the only blobs it leaves are unreferenced: new data blobs it did not
   delete, a new `index-g'` blob, perhaps `snap-S`. None is in the data of any generation, so none can make
   the repository corrupt. The failure reports the generation the master gave (`g`), not `g'`.
@@ -105,6 +115,17 @@ unreferenced until the `snap-` blob names them, and the `snap-` blob is written 
 
 ## Existing model
 
+**The component** (`Shard_Snapshotter_Contract`, `_Rely`, `_Steps`, `_Writes`, `_Guarantees`; imports data-level theories only). Positions
+`Read_history`, `Write_generation`, `Upload_data`, `Report_result`; rules `start_shard_snapshot`, `read_shard_generation_blob`,
+`write_generation_blob`, `upload_data_blob`, `write_shard_level_snapshot_blob`, `report_shard_result`. Under the rely `shard_rely`
+(conjuncts `rely_shard_history_stays` = SH-R1, `rely_shard_confined`, `rely_shard_markers` = SH-R2 and SH-R3, `rely_shard_fresh` = SH-R5) it proves
+`shard_guarantee` in every reachable state (`shard_guarantee_holds`): SH-G1 as `sh_g1_success_blobs` and `shard_result_accepted`,
+SH-G2 as `sh_g2_confinement`, SH-G4 (different shards) as `sh_g4_independence`; SH-R1 as a fact about the record is `in_flight_history_present`.
+SH-G5 is stated by the rule definitions (one named blob read, `index-<previous>`). SH-G3, the same-container half of SH-G4 and the
+zombie cases are not modelled. The report removes the marker (the monolith's `Shard_init` to `Shard_success`); SIP's side must show the same
+transition.
+
+**The monolith** (still the evidence for the system-level theorems): 
 `Blob_Store_Repository.thy` (the record `shard_in_flight`, a map keyed by (index, shard), one record per shard of the
 snapshot), `Blob_Store_Repository_Snapshot_Shard.thy` (the rules `read_shard_generation`,
 `write_shard_generation_blob`, `write_data_blob`, `write_shard_snapshot_blob`), `Snapshot_Shards_Service.thy`
@@ -118,6 +139,10 @@ because no write has a failure outcome. The model's generation blob has one entr
 (status.md, SH-G1).
 
 ## Open questions
+
+- Answered by M4.1: SH-G1's history half is not SH's (see SH-G1); the report writes no blob (SH-G2).
+- The two ghosts and the marker reads are in the component's footprint though not in **Owns**. Text fixed; whether the ghosts should
+  move into a shared basics record (FN carries the same two) is a framework proposal for M5.3.
 
 - The Java's recovery path when the history blob is missing (not modelled; SH-R1 says it cannot happen).
 - Multi-part files and the verification read after upload (not modelled).
