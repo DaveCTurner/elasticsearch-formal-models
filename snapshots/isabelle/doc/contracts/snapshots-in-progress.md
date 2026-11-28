@@ -35,7 +35,8 @@ Per repository, the entries of the in-progress collections:
 
 - **`INIT` marker(snapshot, shard, generation)**: published to the data node that holds the primary.
   Subsystem SH reacts to it.
-- **`finalize_start(snapshot, expected generation)`**: when every shard of a snapshot is complete.
+- **`finalize_start(snapshot, expected generation)`**: when every shard of a snapshot is complete. The shard results are read
+  from the cluster state by the finalizer (FN), not carried by the event.
 - **`delete_start(snapshots)`**, **`cleanup_start`**.
 - Abort of a snapshot (`ABORTED` shard markers).
 
@@ -44,7 +45,8 @@ Per repository, the entries of the in-progress collections:
 `delete_request` (`Delete_start snapshots expected_generation`). In: `shard_snapshot_result`
 (`Shard_snapshot_result snapshot index shard outcome`, with `outcome` = `Shard_snapshot_success generation` |
 `Shard_snapshot_failure`), `finalize_response` (`Finalize_done snapshot generation` | `Finalize_failed snapshot`),
-`delete_response` (`Delete_done` | `Delete_failed`), `restore_marker` (`Restore_in_use snapshot` | `Restore_finish
+`delete_response` (`Delete_done` | `Delete_failed`; the machine's own event `Receive_delete_done` widens `Delete_done` with the
+new safe generation and the new shard generations, which the Java has in the `RepositoryData` of the response), `restore_marker` (`Restore_in_use snapshot` | `Restore_finish
 snapshot`, set and cleared by RS), and `task_result` (`Task_applied` | `Task_failed` | `Task_ambiguous`) for its own
 cluster-state tasks. The failure constructors are in the types and are not taken in the happy path. The model's
 `INIT` marker carries the index as well as the shard (the text above omits it), and no event carries a node
@@ -84,8 +86,11 @@ identifier yet (added when the data node is a separate actor).
 - **SIP-G6 (stale result rejected).** A `shard_snapshot_result` is accepted only for the node that holds the
   shard's current `INIT` marker and only while the shard status is not complete. A late or duplicate result
   from a failed, aborted or replaced node is ignored and does not change the recorded generation (JAVA-2).
-- **SIP-G7 (in-use).** A snapshot that has a restore in progress, or backs a mounted searchable snapshot, is
-  not deleted.
+- **SIP-G7 (in-use).** A snapshot that has a restore in progress, is being cloned, or is protected as the source of a mounted
+  searchable snapshot is not deleted (`SDSB.checkConcurrentClonesAndRestores`), and a restore of a snapshot that a delete entry
+  (`WAITING` or `STARTED`) covers is refused (`RestoreService.ensureSnapshotNotDeleted`). Both checks are master-service tasks
+  on the same cluster state, so at most one of the two succeeds. A snapshot that is only in progress is not checked by the
+  delete. The model has the restore side only: restores and delete entries stay disjoint.
 - **SIP-G8 (terminal states).** `FAILED`, `ABORTED` and `MISSING` shard statuses are final. A node leaving
   fails its shard snapshots (`FAILED`, "node left the cluster during snapshot"). A pause for node removal
   followed by an abort resolves to `FAILED`.
@@ -115,26 +120,47 @@ master re-drives the entries (MT).
 
 ## Existing model
 
-`Cluster_State.thy` (a shard status `Shard_init | Shard_success`, one entry per (index, shard) of one snapshot at a time:
-`create_snapshot_task`, `report_shard_success_task`, `complete_snapshot_task`), `Snapshots_Service.thy` (`start_snapshot`,
-`start_finalize_snapshot`) and `Snapshot_Shards_Service.thy` (`start_snapshot_shard`, `report_shard_generation`), with
-the clause `in_progress_integrity` (at most one snapshot in progress). SIP-G1, SIP-G2, SIP-G5 and SIP-G9 (ids) are
-stated by construction. Queueing, deletions, abort, node events, the stale-result rule, snapshot names and
-`RestoreInProgress` are not modelled; the rely conditions of the other contracts that cite SIP-G3, SIP-G4, SIP-G6 and
-SIP-G7 are discharged by construction (status.md, last section).
+**The blob-free machine** (M3.4): `Snapshots_In_Progress.thy` (`sip_state`, `sip_event`, `sip_step` with 13 rules each naming its Java
+method, `sip_rely_input` for SIP-R1 to R3, and the instance `sip` of `labelled_rely_guarantee` with `'shared = unit`),
+`Snapshots_In_Progress_Queueing.thy` and `_Commit.thy` (`shard_queueing`, `generation_hand_over`), `_Exclusion.thy` and
+`_Write_Slot.thy` (`delete_excludes_work`, `write_slot_exclusion`, `operations_expect_safe_generation`,
+`cleanup_excludes_operations`, `restores_not_deleted`), `_Guarantees.thy` (`sip_guarantee`, `sip_guarantee_holds`, and
+`sip_g1_one_active_shard_snapshot`, `sip_g2_generation_hand_over`, `sip_g3_delete_excludes_work`,
+`sip_g4_cleanup_excludes_everything`, `sip_g5_one_root_writer`, `sip_g7_restore_and_delete_disjoint`,
+`sip_g10_finalize_done_removes_entry`). The machine is its own contract at this layer, so there is no separate contract machine
+and no refinement proof. It is **not yet connected to the monolith**: the system layer (M6) must replace the monolith's single
+`in_flight` snapshot by it. Not modelled in it: SIP-G6, SIP-G8, abort of a snapshot by a delete, nodes, shard statuses other than
+`INIT`, `SUCCESS` and `QUEUED`, clones, the concurrency limit, and every check that needs blobs (snapshot names, SIP-G9).
+
+**The monolith** (the one-snapshot model of M2, still what the other contracts are proved on): `Cluster_State.thy` (a shard status
+`Shard_init | Shard_success`, `create_snapshot_task`, `report_shard_success_task`, `complete_snapshot_task`),
+`Snapshots_Service.thy` (`start_snapshot`, with the name and id checks, `start_finalize_snapshot`) and
+`Snapshot_Shards_Service.thy` (`start_snapshot_shard`, `report_shard_generation`), with the clause `in_progress_integrity` (at most
+one snapshot in progress). There SIP-G1, SIP-G2 and SIP-G5 hold by construction, and SIP-G9 (ids and names) is
+`start_snapshot` with `repository_data_consistent`. The rely conditions of the other contracts that cite SIP guarantees hold
+because the monolith is sequential (status.md, last section), not because of the SIP machine.
 
 ## Open questions
 
-- The `META_DATA` deletion state and what exactly runs under it.
-- How `repositoryStateId` re-basing interacts with a queued delete (RP-G4).
-- Decided after the M2 review: SIP-G4 is about the repository cleanup operation only, and the finalize tail is outside
-  SIP (SIP-G10).
+- Resolved by M3 (Java reading, `steps/M3-4-java-notes.md`): the `META_DATA` deletion state does not exist (two states, `WAITING`
+  and `STARTED`); the cleanup is rejected and checks no snapshot entry and no delete entry; `repositoryStateId` re-basing happens in
+  the commit task of `BlobStoreRepository.writeIndexGen`, which sets the entries' expected generation to the new one in the same
+  task as the safe generation (it does not break a queued delete: a delete is only queued as `WAITING` and takes the generation
+  of the repository data when it is picked); "finalization done" for scheduling is `onResponse` of the finalize context, and
+  the entry is removed in the commit task, so SIP-G10 is right.
+- Decided after the M2 review: SIP-G4 is about the repository cleanup operation only, and the finalize tail is outside SIP
+  (SIP-G10). The tail is a record outside the machine; neither the Java nor the SIP machine has state for it.
+- Redundant delete: when a `STARTED` delete already covers all targets the Java does nothing. `delete_snapshots_new_entry`
+  allows a second entry (an over-approximation). Proposed: a guard, so that SIP-G3 can also say that the entries cover disjoint
+  snapshots; not decided.
+- A snapshot with no shards (all indices missing and partial, or no index) is completed on creation. A completed entry then
+  appears while a delete executes, and the next write task still picks the delete first. Not modelled (the machine's entries
+  always have shards).
 - `PAUSED_FOR_NODE_REMOVAL` resume: on which node, and with which generation.
-- The finalize cleanup tail is a record outside `in_flight`, so the next snapshot starts while it runs. SIP has no state for
-  it; the Java has none either (the cleanup is a snapshot-pool task after the response). Whether SIP-G4 must wait for
-  pending tails is the question above, and the model already runs a snapshot over a pending tail.
+- Whether the delete's commit task and its entry-removal task, which are two master tasks in the Java, may be merged as the model
+  does (`finish_delete_state`): safe while no step reads the state between them (the next write task is picked only after the
+  removal). Check when abort is added.
 - **Decided (M2 review, cut point accepted): `report_shard_generation` is the one event SIP and SH share.** It is a task that
   changes one shard's status and, in the same step, removes the data node's record. It is SIP's `shard_snapshot_result`
-  and SH's completion message, one event seen from both sides, and the model keeps it as one step. Both contracts say so.
-  The earlier note, kept for the record: the event The contract treats the report as a master event only: the record removal belongs to SH. Harmless, one
-  step, but the interface is wider than this document says (cut-point note in M2-C-report).
+  and SH's completion message, one event seen from both sides. The SIP machine has it as `Receive_shard_result`
+  (`update_shard_snapshot_status`), which does SIP's side only; joining the two sides is the system layer's job (M6).
