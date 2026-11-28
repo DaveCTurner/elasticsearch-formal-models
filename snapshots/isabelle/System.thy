@@ -31,7 +31,9 @@ definition initial_state :: "system_state \<Rightarrow> bool"
      \<and> delete_started state = {}
      \<and> \<not> index_blob_written_twice state
      \<and> \<not> blob_overwritten state
-     \<and> used_uuids state = {})"
+     \<and> used_uuids state = {}
+     \<and> written_repository_data state = Map.empty
+     \<and> finalization_generations state = Map.empty)"
 
 text \<open>
   A restore step is one step of a restore: the start of a restore or one of its reads. A restore
@@ -301,7 +303,9 @@ lemma initial_state_exists:
       delete_started              = {},
       index_blob_written_twice    = False,
       blob_overwritten            = False,
-      used_uuids                  = {}
+      used_uuids                  = {},
+      written_repository_data     = Map.empty,
+      finalization_generations    = Map.empty
     \<rparr>"
   by (simp add: initial_state_def)
 

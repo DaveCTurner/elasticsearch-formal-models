@@ -282,7 +282,11 @@ proof -
                                                              new))
                      | Already_exists \<Rightarrow> None),
       index_blob_written_twice := (index_blob_written_twice state
-                                   \<or> response = Already_exists)
+                                   \<or> response = Already_exists),
+      written_repository_data  := (case response of
+                                    Write_succeeded \<Rightarrow>
+                                      (written_repository_data state)(new \<mapsto> repository_data)
+                                  | Already_exists \<Rightarrow> written_repository_data state)
     \<rparr>"
     by (auto simp: write_index_blob_def)
   from generation_invariant_claim[OF assms(1) in_flight, of new]
@@ -528,14 +532,17 @@ proof -
     and task: "(succeeded, metadata')
                = set_safe_generation_task expected new (repository_metadata state)"
     and state': "state' = state\<lparr>
-      repository_metadata   := metadata',
-      in_flight             := None,
-      snapshots_in_progress := (if succeeded
-                                then complete_snapshot_task snapshot (snapshots_in_progress state)
-                                else snapshots_in_progress state),
-      finalized             := (if succeeded then insert snapshot (finalized state)
-                                else finalized state),
-      cleanup_in_flight     := cleanups
+      repository_metadata      := metadata',
+      in_flight                := None,
+      snapshots_in_progress    := (if succeeded
+                                   then complete_snapshot_task snapshot (snapshots_in_progress state)
+                                   else snapshots_in_progress state),
+      finalized                := (if succeeded then insert snapshot (finalized state)
+                                   else finalized state),
+      finalization_generations := (if succeeded
+                                then (finalization_generations state)(snapshot \<mapsto> new)
+                                else finalization_generations state),
+      cleanup_in_flight        := cleanups
     \<rparr>"
     by (auto simp: set_safe_generation_def)
   from generation_invariant_operation[OF assms(1) in_flight]

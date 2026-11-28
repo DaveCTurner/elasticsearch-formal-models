@@ -1235,15 +1235,15 @@ proof -
          = blob_store state (Index_generation_blob (generation (repository_metadata state)))"
       by (auto dest: blob_exists_store split: if_splits)
     from step show "generation (repository_metadata state') = generation (repository_metadata state)"
-      by (auto split: if_splits)
+      by (cases "expected = empty_repo_gen") auto
     from step show "shard_in_flight state' = shard_in_flight state"
-      by (auto split: if_splits)
+      by (cases "expected = empty_repo_gen") auto
     from step show "snapshots_in_progress state' = snapshots_in_progress state"
-      by (auto split: if_splits)
+      by (cases "expected = empty_repo_gen") auto
     from step show "cleanup_in_flight state' = cleanup_in_flight state"
-      by (auto split: if_splits)
+      by (cases "expected = empty_repo_gen") auto
     from step show "used_uuids state' = used_uuids state"
-      by (auto split: if_splits)
+      by (cases "expected = empty_repo_gen") auto
   qed
 qed
 
@@ -1280,7 +1280,11 @@ proof -
                                        Some (Write_index_gen snapshot
                                                (Write_index_latest repository_data expected new))
                                    | Already_exists \<Rightarrow> None),
-      index_blob_written_twice := (index_blob_written_twice state \<or> response = Already_exists)
+      index_blob_written_twice := (index_blob_written_twice state \<or> response = Already_exists),
+      written_repository_data  := (case response of
+                                    Write_succeeded \<Rightarrow>
+                                      (written_repository_data state)(new \<mapsto> repository_data)
+                                  | Already_exists \<Rightarrow> written_repository_data state)
     \<rparr>"
     unfolding write_index_blob_def by blast
   from generation_invariant_operation[OF assms(1) in_flight]
@@ -1371,22 +1375,25 @@ proof -
     and task: "(succeeded, metadata')
                = set_safe_generation_task expected new (repository_metadata state)"
     and state': "state' = state\<lparr>
-      repository_metadata   := metadata',
-      in_flight             := None,
-      snapshots_in_progress := (if succeeded
-                                then complete_snapshot_task snapshot (snapshots_in_progress state)
-                                else snapshots_in_progress state),
-      finalized             := (if succeeded then insert snapshot (finalized state)
-                                else finalized state),
-      cleanup_in_flight     := (if succeeded
-                                then add_cleanup
-                                       (cleanup_old_metadata_blobs
-                                            expected
-                                            new
-                                            (existing_repository_data (blob_store state) expected)
-                                            repository_data)
-                                       (cleanup_in_flight state)
-                                else cleanup_in_flight state)
+      repository_metadata      := metadata',
+      in_flight                := None,
+      snapshots_in_progress    := (if succeeded
+                                   then complete_snapshot_task snapshot (snapshots_in_progress state)
+                                   else snapshots_in_progress state),
+      finalized                := (if succeeded then insert snapshot (finalized state)
+                                   else finalized state),
+      finalization_generations := (if succeeded
+                                then (finalization_generations state)(snapshot \<mapsto> new)
+                                else finalization_generations state),
+      cleanup_in_flight        := (if succeeded
+                                   then add_cleanup
+                                          (cleanup_old_metadata_blobs
+                                               expected
+                                               new
+                                               (existing_repository_data (blob_store state) expected)
+                                               repository_data)
+                                          (cleanup_in_flight state)
+                                   else cleanup_in_flight state)
     \<rparr>"
     unfolding set_safe_generation_def by blast
   from generation_invariant_operation[OF assms(1) in_flight]
