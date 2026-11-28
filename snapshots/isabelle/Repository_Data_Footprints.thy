@@ -133,6 +133,22 @@ lemma blob_closure_union:
     blob_closure repository_store roots \<union> blob_closure repository_store other_roots"
   by (auto simp: blob_closure_def)
 
+lemma blob_closure_mono:
+  assumes "roots \<subseteq> roots'"
+  shows "blob_closure repository_store roots \<subseteq> blob_closure repository_store roots'"
+  using assms by (auto simp: blob_closure_def)
+
+text \<open>The metadata blobs of a snapshot name no blob, so they are their own closure.\<close>
+
+lemma blob_closure_metadata:
+  "blob_closure repository_store (snapshot_metadata_blobs snapshot metas)
+    = snapshot_metadata_blobs snapshot metas"
+  by (auto simp: blob_closure_def snapshot_metadata_blobs_def blob_children_def)
+
+lemma blob_shard_metadata:
+  "blob_name \<in> snapshot_metadata_blobs snapshot metas \<Longrightarrow> blob_shard blob_name = None"
+  by (auto simp: snapshot_metadata_blobs_def)
+
 lemma blob_closure_same:
   assumes "\<forall>blob_name \<in> roots. repository_store' blob_name = repository_store blob_name"
   shows "blob_closure repository_store' roots = blob_closure repository_store roots"
