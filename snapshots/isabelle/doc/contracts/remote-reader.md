@@ -1,6 +1,6 @@
 # Remote reader (RR)
 
-Status: draft. Subsystem layer. Built in a later milestone.
+Status: draft. Subsystem layer. Built in a later milestone (M6). Per-row status: [status.md](status.md).
 
 ## Java
 
@@ -73,7 +73,10 @@ writing cluster is covered by RP.
 ## Existing model
 
 None. A `remote_reader` actor and the theorem `remote_observed_snapshot_restorable` (README.md section 4) are
-planned. The M2.5 history ghost `written_repository_data` is what `observe` ranges over.
+planned. The M2.5 history ghost `written_repository_data` is what `observe` ranges over. The nearest proved facts are
+`finalized_snapshot_blobs_present` (the restore blobs of a finalized snapshot stay present, in the data it was finalized
+with), `no_lost_updates` and `written_data_keeps_finalized`. They do not say that an old *root* is intact, only that every
+snapshot of the data written at it is restorable (RP-G8 corrected).
 
 ## Open questions
 
