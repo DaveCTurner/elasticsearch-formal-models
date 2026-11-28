@@ -48,6 +48,7 @@ blob, partial delete) have no model yet: every operation has one outcome.
 | SIP-G6 | not modelled | none | No node failure, no late or duplicate result. `report_shard_generation` accepts a report for a `Shard_init` status with a record and does not check the node. M7. |
 | SIP-G7 | not modelled | none | `RestoreInProgress` is not modelled (`TRACEABILITY.md`, `start_restore_shards`). `delete_started` is empty. M3 with the delete. |
 | SIP-G8 | not modelled | none | No `FAILED`, `ABORTED`, `MISSING` status (`shard_snapshot_status` has `Shard_init` and `Shard_success`). M4 (abort), M7 (failure). |
+| SIP-G10 | not modelled | none | No guarantee in the model says nothing waits for a finalize tail, but the model runs a snapshot over a pending tail (`cleanup_in_flight` is outside `in_flight`). Added after the M2 review (accepted cut-point change). |
 | SIP-G9 | stated | `start_snapshot` requires the snapshot id absent from the data of the safe generation, from `finalized` and from those in progress (A3, JAVA-8) | Ids only. Snapshot names are not modelled, so `SnapshotNameAlreadyInUseException` is absent. The name part is M3.1. |
 | SIP-R1 | discharged | SH-G1 proved: `in_progress_integrity` (a `Shard_success` status has complete shard `snap-` and generation blobs) | |
 | SIP-R2 | discharged | FN-G1 proved for finalize. `delete_done` has no model | The delete half is M3. |
