@@ -232,6 +232,24 @@ definition restore_read :: "blob_name \<Rightarrow> blob_content \<Rightarrow> r
        \<and> shared' = shared\<lparr>restore_store := repository_store'\<rparr>)"
 
 text \<open>
+  The record of a restore that has just started: the master is about to read the root
+  @{text "snap-"} blob and no shard has started.
+\<close>
+
+definition restore_new_run ::
+  "snapshot_id \<Rightarrow> repository_data \<Rightarrow> bool \<Rightarrow> index_id set \<Rightarrow> restore_run"
+  where "restore_new_run snapshot repository_data include_global_state indices =
+    \<lparr>
+      restore_run_snapshot             = snapshot,
+      restore_run_data                 = repository_data,
+      restore_run_include_global_state = include_global_state,
+      restore_run_indices              = indices,
+      restore_run_master               = Read_snapshot_info,
+      restore_run_shards               = (\<lambda>shard_key. None),
+      restore_run_named                = (\<lambda>shard_key. {})
+    \<rparr>"
+
+text \<open>
   A restore starts (@{text "RestoreService.restoreSnapshot"}, @{text "RestoreService.java:354-425"},
   and the marker of @{text RestoreInProgress}): the master has read the repository data of the
   generation it believes is the safe one (the reply to @{text getRepositoryData}, merged with the
@@ -252,15 +270,7 @@ definition restore_start ::
        \<and> (\<forall>index \<in> indices. index_meta_data_generations repository_data snapshot index \<noteq> None)
        \<and> local' = local\<lparr>
            restore_runs := (restore_runs local)
-             (key \<mapsto> \<lparr>
-               restore_run_snapshot             = snapshot,
-               restore_run_data                 = repository_data,
-               restore_run_include_global_state = include_global_state,
-               restore_run_indices              = indices,
-               restore_run_master               = Read_snapshot_info,
-               restore_run_shards               = (\<lambda>shard_key. None),
-               restore_run_named                = (\<lambda>shard_key. {})
-             \<rparr>)
+             (key \<mapsto> restore_new_run snapshot repository_data include_global_state indices)
          \<rparr>
        \<and> shared' = shared)"
 
