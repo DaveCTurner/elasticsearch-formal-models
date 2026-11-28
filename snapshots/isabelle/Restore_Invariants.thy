@@ -245,6 +245,51 @@ definition finalized_in_repository :: "system_state \<Rightarrow> bool"
            = Some repository_data
          \<and> snapshot \<in> snapshots repository_data)"
 
+subsection \<open>The history of the root blobs\<close>
+
+text \<open>
+  Every finalized snapshot has a finalization generation, which lies above the empty generation and
+  is not above the safe generation: the safe generation moved to it when the finalize completed.
+\<close>
+
+definition finalizations_recorded :: "system_state \<Rightarrow> bool"
+  where "finalizations_recorded state =
+    ((\<forall>snapshot \<in> finalized state. finalization_generations state snapshot \<noteq> None)
+     \<and> (\<forall>snapshot finalization_gen. finalization_generations state snapshot = Some finalization_gen
+          \<longrightarrow> empty_repo_gen < finalization_gen
+            \<and> finalization_gen \<le> generation (repository_metadata state)))"
+
+text \<open>Every root blob in the store holds the data that the ghost history recorded for its generation.\<close>
+
+definition index_blobs_recorded :: "system_state \<Rightarrow> bool"
+  where "index_blobs_recorded state =
+    (\<forall>blob_generation repository_data.
+       blob_store state (Index_generation_blob blob_generation)
+         = Some (Repository_data_blob repository_data)
+       \<longrightarrow> written_repository_data state blob_generation = Some repository_data)"
+
+text \<open>No generation above the pending one has been written.\<close>
+
+definition written_not_above_pending :: "system_state \<Rightarrow> bool"
+  where "written_not_above_pending state =
+    (\<forall>blob_generation. blob_generation \<in> written_generations state
+       \<longrightarrow> blob_generation \<le> pending_generation (repository_metadata state))"
+
+text \<open>
+  A finalized snapshot is in the data written at every generation from its finalization generation
+  on, the written but uncommitted pending generation included. This is the clause behind
+  @{text no_lost_updates}. With the blob of the safe generation recorded it also says that a
+  finalized snapshot is in the data of the safe generation.
+\<close>
+
+definition written_data_keeps_finalized :: "system_state \<Rightarrow> bool"
+  where "written_data_keeps_finalized state =
+    (\<forall>snapshot finalization_gen written_generation.
+       finalization_generations state snapshot = Some finalization_gen
+       \<longrightarrow> finalization_gen \<le> written_generation
+       \<longrightarrow> written_generation \<in> written_generations state
+       \<longrightarrow> snapshot \<in> snapshots_in state written_generation)"
+
 text \<open>
   The @{type repository_data} that the root-blob protocol is writing for a finalize holds the
   finalizing snapshot and keeps every snapshot that the data at the expected generation holds,

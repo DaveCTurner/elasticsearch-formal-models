@@ -416,6 +416,26 @@ record repository_state =
   written_repository_data :: "generation \<Rightarrow> repository_data option"
   finalization_generations :: "snapshot_id \<Rightarrow> generation option"
 
+text \<open>
+  The history of the root blob, in the words of the headline theorem. A generation is written once
+  its root blob has been written, even if the safe generation has not reached it, or the cleanup has
+  deleted the blob since. @{text snapshots_in} are the snapshots in the data written at a generation
+  (none if nothing was written there). @{text finalization_generation} is the generation of the
+  root blob that first held a finalized snapshot, and is meaningful only for a finalized snapshot.
+\<close>
+
+definition written_generations :: "repository_state \<Rightarrow> generation set"
+  where "written_generations state = dom (written_repository_data state)"
+
+definition snapshots_in :: "repository_state \<Rightarrow> generation \<Rightarrow> snapshot_id set"
+  where "snapshots_in state root_generation =
+    (case written_repository_data state root_generation of
+       Some repository_data \<Rightarrow> snapshots repository_data
+     | None \<Rightarrow> {})"
+
+definition finalization_generation :: "repository_state \<Rightarrow> snapshot_id \<Rightarrow> generation"
+  where "finalization_generation state snapshot = the (finalization_generations state snapshot)"
+
 subsection \<open>Rules of @{text snapshotShard}\<close>
 
 text \<open>
