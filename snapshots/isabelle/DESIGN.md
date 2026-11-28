@@ -827,6 +827,17 @@ contract review `M<n>-C`, and is tagged `m<n>`. (An earlier draft grouped M3 to 
 is M6, and its M5 onward are shifted by two. Reports and briefs of closed steps keep the numbers they were written
 with, and the mapping is in `steps/README.md`.)
 
+### No monolith in the final model
+
+The monolithic model of M1 and M2 (one global state record, one step relation that is a disjunction of every rule, one
+global invariant) is **not acceptable in the final model, whatever its size**: the model must match how people reason
+about this system, which is in terms of its components and their interfaces (user direction, recorded in
+`doc/decisions.md`). So there is no fallback to factoring the monolith's proofs. Each subsystem is built as a **primary
+component**: its own state types, its own rules, its own local invariants proved under an explicit rely, and an interface of
+events and shared objects. The system is their composition (M5.3). The monolith theories stay in the repository, unchanged,
+as the source to port from, until the system layer reproduces the headline theorems and they are deleted (M6.6). The tags
+`m2` and `m3` keep them.
+
 ### Rules for the happy path that keep faults cheap later
 
 1. **Event alphabets include the failure outcomes.** The events at every interface carry the outcomes the Java has:
@@ -886,26 +897,31 @@ Each fault step in phase F ends with a short pass:
 
 ### M4: the data path (phase S)
 
-- **M4.1** The shard snapshotter (SH-G1 to SH-G5) against SH-R1 to SH-R5 as locale assumptions, using local clauses
-  only. **Decision gate**: judge it by lines and effort against M2's monolithic proofs, and by whether the
-  system-level proofs get smaller. If it pays, the remaining subsystems follow it. If not, we stay with the monolith
-  and factor its proofs by effect class (clause preservation proved once per kind of effect,
-  `system_step_blob_effect`, and not once per rule).
-- **M4.2** The root protocol (RP-G1 to RP-G6, the master's reader RP-G8) as a contract with callers FN and DC. Make RP's
-  contract the interface, not a copy, since delete is its second caller.
-- **M4.3** The finalizer (FN-G1 to FN-G5), with RP as a black box. Add the index-metadata deduplication that the model
+- **M4.1** The shard snapshotter (SH-G1 to SH-G5) as a **primary component** against SH-R1 to SH-R5: its own local state
+  (the data node's records), the blob container as shared state, the marker in and the result out as boundary events, and
+  rules defined directly over those types. It imports only data-level theories and never the monolith's state. The proofs
+  of the local steps are ported from the monolith. The step ends with a recipe for the other components to copy.
+- **M4.2** The root protocol (RP-G1 to RP-G6, the master's reader RP-G8) as a primary component, following the recipe of
+  M4.1. Make RP's contract the interface, not a copy, since delete is its second caller.
+- **M4.3** The finalizer (FN-G1 to FN-G5) as a primary component, with RP as a black box. Add the index-metadata deduplication that the model
   lacks (DC-G6 needs it) and the idempotent `add_snapshot` (FN-G4).
 - **M4-R, M4-C.**
 
 ### M5: removal and reading (phase S)
 
-- **M5.1** Delete and cleanup (DC-G1 to DC-G6): the finalize tail and the snapshot delete under one removal contract:
+- **M5.1** Delete and cleanup (DC-G1 to DC-G6), as a primary component: the finalize tail and the snapshot delete under one removal contract:
   compute the new data, rewrite the shard generation blobs under new names without the deleted snapshots' entries and
   the files only they used, publish through RP, report done, then remove from the list fixed at the commit step. The
   protected set is a system-layer clause owned by DC. No retention window (JAVA-3): if a proof needs one, stop and
   record it. Read the Java first for one open point: whether the finalize tail can overlap a delete (is "finalization
   done" `onResponse` or `onDone`?). Model what the Java does.
-- **M5.2** Restore (RS-G1 to RS-G5) with the in-use rule (SIP-G7), so `restore_reads_succeed` holds with deletes.
+- **M5.2** Restore (RS-G1 to RS-G5), as a primary component, with the in-use rule (SIP-G7), so `restore_reads_succeed` holds with deletes.
+- **M5.3** The system composition. The framework so far describes one component and its environment. The system is a product
+  of components (the SIP machine and the data-node, finalizer, root-protocol, removal and restore components) with the shared
+  objects (the blob container, the repository metadata register) and the joint events (`report_shard_generation` and the
+  other boundary events). Provide the composition and its theorem: if every component satisfies its guarantee under its rely,
+  and each component's guarantee implies the others' rely, then every guarantee holds in the composite. This is the
+  assume-guarantee closure the contract index describes as one system-level induction. No component's implementation is opened.
 - **M5-R, M5-C.**
 
 ### M6: the use cases (phase U)
@@ -922,8 +938,9 @@ Each use case is proved from the contracts alone.
   M2.2: a shard snapshot reuses a blob that a delete of an earlier snapshot would remove. `scheduling_exclusion` in its
   final form.
 - **M6.5** Restore alongside create and delete (the in-use rule).
-- **M6.6** The headline theorems at the system layer. Decide, with the evidence, whether to retire the monolith's global
-  invariant or keep it as a cross-check.
+- **M6.6** The headline theorems at the system layer, from the composition. Then **retire the monolith**: delete the
+  monolithic theories (the tags `m2` and `m3` keep them), after checking that every headline theorem of `Safety.thy` is
+  proved at the system layer.
 - **M6-R, M6-C.**
 
 ### M7 onward: the faults (phase F), in order of bug yield
