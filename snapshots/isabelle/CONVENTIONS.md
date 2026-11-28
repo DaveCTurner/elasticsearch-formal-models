@@ -74,6 +74,14 @@ snapshots/isabelle/
                           (the clauses that no pending cleanup lists a blob that a readable
                           generation or an operation in flight needs, with their preservation
                           lemmas) and Integrity_Step (the preservation lemma for every step).
+                          The sound shard generation family is a chain of five theories:
+                          Shard_Generation_Invariants (definitions, data-level facts, clauses),
+                          Shard_Generation_Steps (what every step does to the blobs and the UUIDs),
+                          Shard_Generation_Frames (transfer and frame lemmas),
+                          Shard_Generation_Master (the rules of the master) and
+                          Shard_Generation_Preservation (the rules of the data node and the lemma
+                          for every step). Repository_Data_Consistency and Snapshot_Immutability
+                          are single theories, each with its clauses and one lemma per rule.
   System_Invariant.thy    the conjunction of the families and its preservation by every step
   Safety.thy              the headline theorems of README.md section 4, derived from System_Invariant
 ```

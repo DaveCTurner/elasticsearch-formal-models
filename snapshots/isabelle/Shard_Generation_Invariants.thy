@@ -53,7 +53,12 @@ definition recorded_shard_generation ::
 text \<open>
   The lower bound. The listed data files include the files of the shard-level @{text "snap-"}
   blob of every snapshot the data records for the shard, and each of those blobs is present. A
-  superset of the files is allowed: nothing says the listed files are exactly those.
+  superset of the files is allowed: nothing says the listed files are exactly those. The model
+  cannot make the superset strict yet, because it has no delete and no failed shard. The operations
+  that will are a delete that rewrites the blob without the removed snapshot's files, a shard
+  snapshot that fails after writing its generation blob, and a write of the blob whose outcome is
+  ambiguous. The operations that follow must work against such a blob as against an exact one,
+  which is why the clause is an inclusion and never an equality.
 \<close>
 
 definition shard_snapshots_listed ::
