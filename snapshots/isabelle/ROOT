@@ -73,3 +73,4 @@ session Snapshots = HOL +
     "Finalizer_Steps"
     "Finalizer_Guarantees"
     "Delete_Snapshots_Contract"
+    "Delete_Snapshots_Rely"

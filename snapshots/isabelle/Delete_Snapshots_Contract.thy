@@ -30,7 +30,7 @@ text \<open>
   Abstractions. The legacy numeric naming of shard blobs, the read of the affected index metadata
   blobs for the shard count, temporary blobs, the Java's rewrite of shards that no removed snapshot
   covers (it writes an identical blob) and every failure outcome are not modelled: a list, read or
-  write that fails has no step, so @{const Delete_failed} is never produced. The shard rewrites of
+  write that fails has no step, so @{const Delete_failed} is never produced. The shard rewrite_map of
   one delete run concurrently in the Java and each takes one step per effect here, in any order.
 \<close>
 
@@ -59,7 +59,7 @@ datatype shard_progress =
 type_synonym shard_rewrites = "index_id \<times> shard_id \<Rightarrow> shard_progress option"
 
 text \<open>
-  What a delete has fixed by the time it rewrites shards: the snapshots to delete, the generation it
+  What a delete has fixed by the time it rewrite_map shards: the snapshots to delete, the generation it
   expects to be the safe one, the blobs listed in the repository root, the data it read and the index
   containers that exist (@{text SnapshotsDeletion}, @{text "BlobStoreRepository.java:1092-1181"}).
 \<close>
@@ -79,7 +79,7 @@ text \<open>
     container;
   \<^item> @{text Read_old_data}: holds the root listing, about to read the data;
   \<^item> @{text List_index_containers}: holds the data, about to list the index containers;
-  \<^item> @{text Rewrite_shards}: the shards the delete rewrites, each with its progress. When every shard
+  \<^item> @{text Rewrite_shards}: the shards the delete rewrite_map, each with its progress. When every shard
     is rewritten the new data is built and the request is sent;
   \<^item> @{text Await_publication}: the request is sent. Holds the new data;
   \<^item> @{text Report_deleted}: the new root is committed. Holds the generation it was published as and
@@ -151,24 +151,24 @@ definition initial_rewrites :: "repository_data \<Rightarrow> snapshot_id set \<
 text \<open>What the delete did to a shard's generation, once the shard is rewritten.\<close>
 
 definition rewrite_updates :: "shard_rewrites \<Rightarrow> index_id \<times> shard_id \<Rightarrow> shard_update option"
-  where "rewrite_updates rewrites key =
-    (case rewrites key of
+  where "rewrite_updates rewrite_map key =
+    (case rewrite_map key of
        Some (Shard_rewritten update retained blobs) \<Rightarrow> Some update
      | _ \<Rightarrow> None)"
 
 text \<open>The blobs of all the rewritten shards that the removal list takes.\<close>
 
 definition rewrite_removal_blobs :: "shard_rewrites \<Rightarrow> blob_name set"
-  where "rewrite_removal_blobs rewrites =
-    (\<Union>key. case rewrites key of
+  where "rewrite_removal_blobs rewrite_map =
+    (\<Union>key. case rewrite_map key of
               Some (Shard_rewritten update retained blobs) \<Rightarrow> blobs
             | _ \<Rightarrow> {})"
 
 text \<open>Every shard that has progress is rewritten.\<close>
 
 definition shards_rewritten :: "shard_rewrites \<Rightarrow> bool"
-  where "shards_rewritten rewrites =
-    (\<forall>key progress. rewrites key = Some progress
+  where "shards_rewritten rewrite_map =
+    (\<forall>key progress. rewrite_map key = Some progress
        \<longrightarrow> (\<exists>update retained blobs. progress = Shard_rewritten update retained blobs))"
 
 text \<open>
@@ -182,10 +182,10 @@ text \<open>
 
 definition delete_removals ::
   "delete_run \<Rightarrow> shard_rewrites \<Rightarrow> repository_data \<Rightarrow> generation \<Rightarrow> blob_name set \<times> index_id set"
-  where "delete_removals run rewrites new_data published =
+  where "delete_removals run rewrite_map new_data published =
     (stale_root_blobs new_data published (run_root_blobs run)
        \<union> unreferenced_index_metadata (run_old run) (run_targets run)
-       \<union> rewrite_removal_blobs rewrites,
+       \<union> rewrite_removal_blobs rewrite_map,
      removed_containers new_data (run_containers run))"
 
 text \<open>
@@ -306,15 +306,15 @@ text \<open>
 definition delete_list_shard ::
   "index_id \<times> shard_id \<Rightarrow> delete_local \<Rightarrow> delete_shared \<Rightarrow> delete_local \<Rightarrow> delete_shared \<Rightarrow> bool"
   where "delete_list_shard key local shared local' shared' =
-    (\<exists>run rewrites names repository_store'.
-       local = Some (Rewrite_shards run rewrites)
-       \<and> rewrites key = Some Shard_to_list
+    (\<exists>run rewrite_map names repository_store'.
+       local = Some (Rewrite_shards run rewrite_map)
+       \<and> rewrite_map key = Some Shard_to_list
        \<and> (names, repository_store') \<in>
            list_blobs_by_prefix
                (\<lambda>blob_name key'. blob_shard blob_name = Some key')
                key
                (delete_store shared)
-       \<and> local' = Some (Rewrite_shards run (rewrites(key \<mapsto> Shard_listed names)))
+       \<and> local' = Some (Rewrite_shards run (rewrite_map(key \<mapsto> Shard_listed names)))
        \<and> shared' = shared\<lparr>delete_store := repository_store'\<rparr>)"
 
 text \<open>
@@ -330,9 +330,9 @@ text \<open>
 definition delete_read_shard_generation ::
   "index_id \<times> shard_id \<Rightarrow> delete_local \<Rightarrow> delete_shared \<Rightarrow> delete_local \<Rightarrow> delete_shared \<Rightarrow> bool"
   where "delete_read_shard_generation key local shared local' shared' =
-    (\<exists>run rewrites names entries repository_store'.
-       local = Some (Rewrite_shards run rewrites)
-       \<and> rewrites key = Some (Shard_listed names)
+    (\<exists>run rewrite_map names entries repository_store'.
+       local = Some (Rewrite_shards run rewrite_map)
+       \<and> rewrite_map key = Some (Shard_listed names)
        \<and> (case shard_generations (run_old run) (fst key) (snd key) of
             Some New_shard_generation \<Rightarrow> entries_empty entries
             \<and> repository_store' = delete_store shared
@@ -342,7 +342,7 @@ definition delete_read_shard_generation ::
           | None \<Rightarrow> False)
        \<and> local' = Some (Rewrite_shards
                             run
-                            (rewrites(key \<mapsto>
+                            (rewrite_map(key \<mapsto>
                                (let retained = retain_entries
                                                  (surviving_names
                                                       (run_old run)
@@ -365,9 +365,9 @@ text \<open>
 definition delete_write_shard_generation ::
   "index_id \<times> shard_id \<Rightarrow> delete_local \<Rightarrow> delete_shared \<Rightarrow> delete_local \<Rightarrow> delete_shared \<Rightarrow> bool"
   where "delete_write_shard_generation key local shared local' shared' =
-    (\<exists>run rewrites names entries new_uuid response repository_store'.
-       local = Some (Rewrite_shards run rewrites)
-       \<and> rewrites key = Some (Shard_read names entries)
+    (\<exists>run rewrite_map names entries new_uuid response repository_store'.
+       local = Some (Rewrite_shards run rewrite_map)
+       \<and> rewrite_map key = Some (Shard_read names entries)
        \<and> new_uuid \<notin> chosen_uuids shared
        \<and> (response, repository_store') \<in>
            write_blob
@@ -378,7 +378,7 @@ definition delete_write_shard_generation ::
                (delete_store shared)
        \<and> local' = Some (Rewrite_shards
                             run
-                            (rewrites(key \<mapsto>
+                            (rewrite_map(key \<mapsto>
                                Shard_rewritten
                                    (Updated_shard_generation new_uuid)
                                    (retain_entries
@@ -414,12 +414,12 @@ definition delete_send_write_index_gen ::
   "repository_data \<Rightarrow> generation \<Rightarrow> delete_local \<Rightarrow> delete_shared \<Rightarrow> delete_local \<Rightarrow> delete_shared
     \<Rightarrow> bool"
   where "delete_send_write_index_gen new_data expected local shared local' shared' =
-    (\<exists>run rewrites.
-       local = Some (Rewrite_shards run rewrites)
-       \<and> shards_rewritten rewrites
+    (\<exists>run rewrite_map.
+       local = Some (Rewrite_shards run rewrite_map)
+       \<and> shards_rewritten rewrite_map
        \<and> expected = run_expected run
-       \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrites) (run_old run)
-       \<and> local' = Some (Await_publication run rewrites new_data)
+       \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)
+       \<and> local' = Some (Await_publication run rewrite_map new_data)
        \<and> shared' = shared)"
 
 text \<open>
@@ -434,18 +434,18 @@ text \<open>
 definition delete_receive_published ::
   "generation \<Rightarrow> delete_local \<Rightarrow> delete_shared \<Rightarrow> delete_local \<Rightarrow> delete_shared \<Rightarrow> bool"
   where "delete_receive_published new_generation local shared local' shared' =
-    (\<exists>run rewrites new_data.
-       local = Some (Await_publication run rewrites new_data)
+    (\<exists>run rewrite_map new_data.
+       local = Some (Await_publication run rewrite_map new_data)
        \<and> run_expected run < new_generation
        \<and> empty_repo_gen < new_generation
        \<and> delete_store shared (Index_generation_blob new_generation)
            = Some (Repository_data_blob new_data)
        \<and> local' = Some (Report_deleted
                             run
-                            rewrites
+                            rewrite_map
                             new_data
                             new_generation
-                            (delete_removals run rewrites new_data new_generation))
+                            (delete_removals run rewrite_map new_data new_generation))
        \<and> shared' = shared)"
 
 text \<open>
@@ -458,10 +458,10 @@ definition delete_report_done ::
   "generation \<Rightarrow> (index_id \<times> shard_id \<Rightarrow> shard_generation) \<Rightarrow> delete_local \<Rightarrow> delete_shared
     \<Rightarrow> delete_local \<Rightarrow> delete_shared \<Rightarrow> bool"
   where "delete_report_done new_generation shard_gens local shared local' shared' =
-    (\<exists>run rewrites new_data removals.
-       local = Some (Report_deleted run rewrites new_data new_generation removals)
+    (\<exists>run rewrite_map new_data removals.
+       local = Some (Report_deleted run rewrite_map new_data new_generation removals)
        \<and> shard_gens = delete_done_shard_generations new_data
-       \<and> local' = Some (Emit_removal_list run rewrites new_data new_generation removals)
+       \<and> local' = Some (Emit_removal_list run rewrite_map new_data new_generation removals)
        \<and> shared' = shared)"
 
 text \<open>
@@ -473,8 +473,8 @@ definition delete_emit_removal_list ::
   "blob_name set \<Rightarrow> index_id set \<Rightarrow> delete_local \<Rightarrow> delete_shared \<Rightarrow> delete_local \<Rightarrow> delete_shared
     \<Rightarrow> bool"
   where "delete_emit_removal_list blobs containers local shared local' shared' =
-    (\<exists>run rewrites new_data new_generation.
-       local = Some (Emit_removal_list run rewrites new_data new_generation (blobs, containers))
+    (\<exists>run rewrite_map new_data new_generation.
+       local = Some (Emit_removal_list run rewrite_map new_data new_generation (blobs, containers))
        \<and> local' = None
        \<and> shared' = shared)"
 
@@ -534,14 +534,14 @@ primrec delete_position_expected :: "delete_position \<Rightarrow> generation op
   where "delete_position_expected (List_root_blobs targets expected) = Some expected"
   | "delete_position_expected (Read_old_data targets expected root_blobs) = Some expected"
   | "delete_position_expected (List_index_containers targets expected root_blobs old) = Some expected"
-  | "delete_position_expected (Rewrite_shards run rewrites) = Some (run_expected run)"
-  | "delete_position_expected (Await_publication run rewrites new_data) = None"
-  | "delete_position_expected (Report_deleted run rewrites new_data published removals) = None"
-  | "delete_position_expected (Emit_removal_list run rewrites new_data published removals) = None"
+  | "delete_position_expected (Rewrite_shards run rewrite_map) = Some (run_expected run)"
+  | "delete_position_expected (Await_publication run rewrite_map new_data) = None"
+  | "delete_position_expected (Report_deleted run rewrite_map new_data published removals) = None"
+  | "delete_position_expected (Emit_removal_list run rewrite_map new_data published removals) = None"
 
 text \<open>
   The expected generation, until the request is sent (DC-R1, RP-G5, RP-R4): while the delete reads
-  the data and rewrites the shards it is the safe generation. Its root blob and every blob its data
+  the data and rewrite_map the shards it is the safe generation. Its root blob and every blob its data
   reaches that are present stay present, so the reads find their blobs. Discharged by RP-G5 (the
   safe generation is intact), DC-G2 (a removal skips the blobs of the safe generation, which also
   covers the tail of an earlier finalize or delete) and SIP-G3, SIP-G4, SIP-G5 (nothing else runs).
@@ -568,15 +568,15 @@ primrec delete_position_protected :: "repository_blob_store \<Rightarrow> delete
   | "delete_position_protected repository_store (Read_old_data targets expected root_blobs) = {}"
   | "delete_position_protected repository_store
        (List_index_containers targets expected root_blobs old) = {}"
-  | "delete_position_protected repository_store (Rewrite_shards run rewrites) =
-      written_shard_generation_blobs (rewrite_updates rewrites)"
-  | "delete_position_protected repository_store (Await_publication run rewrites new_data) =
+  | "delete_position_protected repository_store (Rewrite_shards run rewrite_map) =
+      written_shard_generation_blobs (rewrite_updates rewrite_map)"
+  | "delete_position_protected repository_store (Await_publication run rewrite_map new_data) =
       reachable_blobs repository_store new_data"
   | "delete_position_protected repository_store
-       (Report_deleted run rewrites new_data published removals)
+       (Report_deleted run rewrite_map new_data published removals)
      = insert (Index_generation_blob published) (reachable_blobs repository_store new_data)"
   | "delete_position_protected repository_store
-       (Emit_removal_list run rewrites new_data published removals) = {}"
+       (Emit_removal_list run rewrite_map new_data published removals) = {}"
 
 text \<open>
   DC-G2's counterpart in the rely, the blobs the delete adds to the protected set: nothing removes
@@ -727,45 +727,45 @@ primrec delete_position_ok :: "delete_shared \<Rightarrow> delete_position \<Rig
      \<and> repository_data_at (delete_store shared) expected = Some old
      \<and> references_present (delete_store shared) old
      \<and> delete_data_sound (delete_store shared) old)"
-  | "delete_position_ok shared (Rewrite_shards run rewrites) =
+  | "delete_position_ok shared (Rewrite_shards run rewrite_map) =
     (run_targets run \<noteq> {}
      \<and> run_targets run \<subseteq> snapshots (run_old run)
      \<and> repository_data_at (delete_store shared) (run_expected run) = Some (run_old run)
      \<and> references_present (delete_store shared) (run_old run)
      \<and> delete_data_sound (delete_store shared) (run_old run)
-     \<and> (\<forall>key \<in> shards_to_rewrite (run_old run) (run_targets run). rewrites key \<noteq> None)
-     \<and> (\<forall>key progress. rewrites key = Some progress
+     \<and> (\<forall>key \<in> shards_to_rewrite (run_old run) (run_targets run). rewrite_map key \<noteq> None)
+     \<and> (\<forall>key progress. rewrite_map key = Some progress
            \<longrightarrow> key \<in> shards_to_rewrite (run_old run) (run_targets run)
              \<and> shard_progress_ok shared run key progress))"
-  | "delete_position_ok shared (Await_publication run rewrites new_data) =
+  | "delete_position_ok shared (Await_publication run rewrite_map new_data) =
     (run_targets run \<subseteq> snapshots (run_old run)
-     \<and> (\<forall>key \<in> shards_to_rewrite (run_old run) (run_targets run). rewrites key \<noteq> None)
-     \<and> shards_rewritten rewrites
-     \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrites) (run_old run)
+     \<and> (\<forall>key \<in> shards_to_rewrite (run_old run) (run_targets run). rewrite_map key \<noteq> None)
+     \<and> shards_rewritten rewrite_map
+     \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)
      \<and> references_present (delete_store shared) new_data
      \<and> history_sound (delete_store shared) new_data
      \<and> (\<forall>published. removals_unreferenced
                         (delete_store shared)
                         new_data
-                        (delete_removals run rewrites new_data published)))"
-  | "delete_position_ok shared (Report_deleted run rewrites new_data published removals) =
+                        (delete_removals run rewrite_map new_data published)))"
+  | "delete_position_ok shared (Report_deleted run rewrite_map new_data published removals) =
     (empty_repo_gen < published
      \<and> run_expected run < published
      \<and> delete_store shared (Index_generation_blob published) = Some (Repository_data_blob new_data)
      \<and> run_targets run \<subseteq> snapshots (run_old run)
-     \<and> (\<forall>key \<in> shards_to_rewrite (run_old run) (run_targets run). rewrites key \<noteq> None)
-     \<and> shards_rewritten rewrites
-     \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrites) (run_old run)
+     \<and> (\<forall>key \<in> shards_to_rewrite (run_old run) (run_targets run). rewrite_map key \<noteq> None)
+     \<and> shards_rewritten rewrite_map
+     \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)
      \<and> references_present (delete_store shared) new_data
      \<and> history_sound (delete_store shared) new_data
-     \<and> removals = delete_removals run rewrites new_data published
+     \<and> removals = delete_removals run rewrite_map new_data published
      \<and> removals_unreferenced (delete_store shared) new_data removals)"
-  | "delete_position_ok shared (Emit_removal_list run rewrites new_data published removals) =
+  | "delete_position_ok shared (Emit_removal_list run rewrite_map new_data published removals) =
     (run_targets run \<subseteq> snapshots (run_old run)
-     \<and> (\<forall>key \<in> shards_to_rewrite (run_old run) (run_targets run). rewrites key \<noteq> None)
-     \<and> shards_rewritten rewrites
-     \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrites) (run_old run)
-     \<and> removals = delete_removals run rewrites new_data published)"
+     \<and> (\<forall>key \<in> shards_to_rewrite (run_old run) (run_targets run). rewrite_map key \<noteq> None)
+     \<and> shards_rewritten rewrite_map
+     \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)
+     \<and> removals = delete_removals run rewrite_map new_data published)"
 
 definition delete_guarantee :: "delete_local \<Rightarrow> delete_shared \<Rightarrow> bool"
   where "delete_guarantee local shared =
