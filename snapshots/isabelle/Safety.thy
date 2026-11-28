@@ -234,4 +234,35 @@ next
     by (auto simp: reset_step_def)
 qed
 
+section \<open>Supporting statements\<close>
+
+subsection \<open>Internal consistency of the repository data\<close>
+
+text \<open>
+  The data of every generation whose root blob has been written is internally consistent: the
+  shards a snapshot records have shard generations and the shard generations are exactly those of
+  the snapshots' shards, and the index metadata blobs are those of the snapshots' indices. This is
+  the data of every written generation, not only of the safe one: the generations whose root blob
+  the cleanup has since deleted and the pending generation, which is written before it is
+  committed. Snapshot ids are unique because the model keeps them in a set. The Java's check that
+  snapshot names are unique is not modelled (@{const repository_data_consistent}).
+\<close>
+
+theorem written_data_internally_consistent:
+  assumes "system.reachable state"
+    and "written_repository_data state root_generation = Some repository_data"
+  shows "repository_data_consistent repository_data"
+  using reachable_system_invariant[OF assms(1)] assms(2)
+  by (auto simp: system_invariant_def data_consistency_invariant_def written_data_consistent_def)
+
+text \<open>In particular the data a reader of the safe generation resolves is consistent.\<close>
+
+corollary safe_data_internally_consistent:
+  assumes "system.reachable state"
+    and "repository_data_at (blob_store state) (generation (repository_metadata state))
+         = Some repository_data"
+  shows "repository_data_consistent repository_data"
+  using reachable_system_invariant[OF assms(1)] assms(2)
+  by (auto simp: system_invariant_def restore_invariant_def intro: safe_data_consistent)
+
 end

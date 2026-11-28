@@ -53,7 +53,8 @@ snapshots/isabelle/
                           steps, the per-repository step lifted to the whole system
   Generation_Invariants.thy (clauses and helpers), Generation_Preservation.thy (one lemma per rule),
   Integrity_Invariants.thy, Restore_Invariants.thy,
-  Shard_Generation_Invariants.thy, Scheduling_Invariants.thy, Protection_Invariants.thy
+  Repository_Data_Consistency.thy, Shard_Generation_Invariants.thy, Snapshot_Immutability.thy,
+  Scheduling_Invariants.thy, Protection_Invariants.thy
                           the invariant, factored by property family (see below). This
                           family list is a first guess, and is revised when M3 and M4
                           show where the real boundaries are.

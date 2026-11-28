@@ -1,5 +1,5 @@
 theory System_Invariant
-  imports Generation_Preservation Protection_Invariants Restore_Step
+  imports Generation_Preservation Protection_Invariants Restore_Step Repository_Data_Consistency
 begin
 
 section \<open>The system invariant\<close>
@@ -11,11 +11,12 @@ definition system_invariant :: "system_state \<Rightarrow> bool"
     (generation_invariant state
      \<and> integrity_invariant state
      \<and> protection_invariant state
-     \<and> restore_invariant state)"
+     \<and> restore_invariant state
+     \<and> data_consistency_invariant state)"
 
 lemma system_invariant_initial: "initial_state state \<Longrightarrow> system_invariant state"
   by (simp add: system_invariant_def generation_invariant_initial integrity_invariant_initial
-      protection_invariant_initial restore_invariant_initial)
+      protection_invariant_initial restore_invariant_initial data_consistency_invariant_initial)
 
 lemma system_invariant_preserved:
   assumes "system_invariant state"
@@ -23,6 +24,7 @@ lemma system_invariant_preserved:
   shows "system_invariant state'"
   using assms system_step_preserves_generation_invariant system_step_preserves_integrity_invariant
     system_step_preserves_protection_invariant system_step_preserves_restore_invariant
+    system_step_preserves_data_consistency
   unfolding system_invariant_def by blast
 
 theorem reachable_system_invariant: "system.reachable state \<Longrightarrow> system_invariant state"
