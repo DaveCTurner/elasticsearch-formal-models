@@ -63,13 +63,13 @@ until the system layer uses it (M6).
 
 | Id | Status | Evidence | Note |
 | --- | --- | --- | --- |
-| SH-G1 | proved | `Integrity_Invariants`: `shard_snapshot_integrity` (`shard_position_integrity` at each position, `Report_shard_generation`: generation and `snap-` blobs complete), `in_progress_integrity`; `Shard_Generation_Invariants`: `shard_generation_invariant` (`shard_snapshots_listed`, `shard_generation_sound`); `Repository_Data`: `restorable` | The generation blob is a map from snapshot name to files: the new blob is the history plus an entry for `S` keyed by `S`'s name (`write_shard_generation_blob`), and the lower bound is per snapshot (`shard_snapshots_listed`, an inclusion). The shard-state identifier is not modelled. |
+| SH-G1 | proved | `Integrity_Invariants`: `shard_snapshot_integrity` (`shard_position_integrity` at each position, `Report_shard_generation`: generation and `snap-` blobs complete), `in_progress_integrity`; `Shard_Generation_Invariants`: `shard_generation_invariant` (`shard_snapshots_listed`, `shard_generation_sound`); `Repository_Data`: `restorable` | The generation blob is a map from snapshot name to files: the new blob is the history plus an entry for `S` keyed by `S`'s name (`write_shard_generation_blob`), and the lower bound is per snapshot (`shard_snapshots_listed`, an inclusion). The shard-state identifier is not modelled. `shard_names_recorded` bounds the entry names above (an upper bound on names only: a delete must relax it). The Java's local abort on a duplicate name has no guard: `Shard_Generation_Preservation.write_shard_generation_blob_name_unused` proves it unreachable (M3.1). |
 | SH-G2 | proved | `Integrity_Invariants`: `shard_record_own_shard`; `System`: `shard_step_frame`; `Repository_Data`: `blob_children_own_shard`; `Safety`: `blobs_never_overwritten`; `Generation_Invariants`: `uuids_used` | The shard rules have no delete step, so "its only deletes" is empty. `snap-S` is written with overwrite allowed and `blobs_never_overwritten` shows its target is absent (one snapshot of a shard at a time). |
 | SH-G3 | not modelled | none | No failure outcome of a write, no failure report, no delete of uploaded blobs. The orphan `index-g'` blob has no run that leaves it. M7 (faults). |
 | SH-G4 | proved | `System.shard_step_frame` (a step changes one key's record, blobs with `blob_shard = Some key`, that shard's status) | Only the half about different shards. Two snapshots of one shard, and a zombie with its replacement, do not exist (one snapshot at a time, no zombie). |
-| SH-G5 | stated | `read_shard_generation` reads only `index-<generation>` and no other shard rule reads a blob | No lemma. Stated by the rule definitions. |
-| SH-R1 | discharged | DC-G2 proved for the finalize cleanup: `Protection_Invariants`: `cleanup_blobs_removable`, `protected_blobs` (statuses' and records' generation blobs, the data of the safe generation); data blobs and `snap-` blobs are not of cleanup kind (`restore_read_blob_not_cleanup_blob`) | By construction for SIP-G3: no delete exists. The delete half is M5 (the contract's DC-G2 protected set must then cover the history files of in-flight records, see delete-and-cleanup.md). |
-| SH-R2 | discharged | SIP-G1, SIP-G2 | By construction (one snapshot in progress). M6. |
+| SH-G5 | stated | `read_shard_generation` reads only `index-<generation>` and no other shard rule reads a blob | No lemma. Stated by the rule definitions. Unchanged by M3.1 (the name check reads the history already read). |
+| SH-R1 | discharged | DC-G2 proved for the finalize cleanup: `Protection_Invariants`: `cleanup_blobs_removable`, `protected_blobs` (statuses' and records' generation blobs, the data of the safe generation); data blobs and `snap-` blobs are not of cleanup kind (`restore_read_blob_not_cleanup_blob`) | By construction for SIP-G3 in the monolith: no delete exists. The SIP machine proves SIP-G3 (`sip_g3_delete_excludes_work`) for an executing delete but is not connected, so this is not yet discharged by it (M6). The delete half is M5 (the contract's DC-G2 protected set must then cover the history files of in-flight records, see delete-and-cleanup.md). |
+| SH-R2 | discharged | SIP-G1, SIP-G2 | By construction in the monolith (one snapshot in progress). Both are now proved in the SIP machine (`sip_g1_one_active_shard_snapshot`, `sip_g2_generation_hand_over`), not yet connected: the monolith is the discharger until M6. |
 | SH-R3 | assumed | A3, JAVA-8; `start_snapshot` takes a fresh id | Across sessions it is not discharged (FN-R3). M7. |
 | SH-R4 | assumed | A9, BC-G2 | By construction. |
 | SH-R5 | assumed | A3; `uuids_used` records every generated UUID and rules choose outside it | |
@@ -83,10 +83,10 @@ until the system layer uses it (M6).
 | FN-G3 | not modelled | none | No failure of any write. M7. |
 | FN-G4 | not modelled | none | Idempotency of `add_snapshot` is not modelled: the id is fresh (`in_progress_not_in_repository`) so the case never occurs (`TRACEABILITY.md`, `start_write_index_gen`). Needed for MT-G1 (M11). |
 | FN-G5 | proved | `Protection_Invariants`: `cleanup_blobs_removable`, `cleanup_blobs_superseded`; the list is fixed in `set_safe_generation` (`Repository_Data_Cleanup`: `cleanup_old_metadata_blobs`) | Holds as written. The list is fixed at the commit step and never recomputed. The finalize context's obsolete generations (clones) are empty. |
-| FN-R1 | discharged | SH-G1 proved; DC-G2 (finalize cleanup) proved; SIP-G3 by construction | The delete half is M5. |
+| FN-R1 | discharged | SH-G1 proved; DC-G2 (finalize cleanup) proved; SIP-G3 by construction | The delete half is M5. SIP-G3 is proved in the SIP machine, not yet connected (M6). |
 | FN-R2 | discharged | RP-G1 to RP-G5 (all proved for one master) | |
 | FN-R3 | assumed | A3, JAVA-8 | Not discharged across sessions: open obligation (MT-G4). |
-| FN-R4 | discharged | SIP-G5 by construction | M5, M6. |
+| FN-R4 | discharged | SIP-G5 by construction | In the monolith (`in_flight` is an option). SIP-G5 is proved in the SIP machine (`sip_g5_one_root_writer`), not yet connected. M6. |
 | FN-R5 | assumed | A9 | |
 
 ## RP, root protocol (M2-C)
@@ -105,7 +105,7 @@ until the system layer uses it (M6).
 | RP-R2 | discharged | BC-G3 proved | Plus the assumption that every repository type has create-if-absent. |
 | RP-R3 | discharged | FN-G2 proved; DC-G1, DC-G2 proved for the finalize cleanup | The delete half (DC-G1 for a delete) is M5. |
 | RP-R4 | discharged | `cleanup_blobs_superseded` (listed roots are below the safe generation, which only grows) | |
-| RP-R5 | discharged | SIP-G5 by construction | M5, M6. |
+| RP-R5 | discharged | SIP-G5 by construction | As FN-R4. M6. |
 | RP-R6 | assumed | A8 | Unused until RP-G7. |
 | RP-R7 | discharged | CS-G3 not modelled | By construction (no ambiguity). M7. |
 
@@ -122,9 +122,9 @@ Only the finalize cleanup tail exists. DC-G3 to DC-G6 concern the snapshot delet
 | DC-G5 | not modelled | none | `delete_started` is empty. M5. |
 | DC-G6 | not modelled | none | No delete. The note of the M2.2 report (a data blob is named by several snapshots) is the shape. M5. |
 | DC-G7 | stated | no reader reads a root other than the safe one (`readable_generations`) | **Holds as written but is exercised only for the master.** The finalize cleanup deletes `index-<expected - 1 .. new - 1>` at once and no model reader minds. It becomes a real claim at RR (M8). JAVA-3 was extended. |
-| DC-R1 | discharged | SIP-G3, SIP-G4 not modelled | By construction (no delete). M5. |
+| DC-R1 | discharged | SIP-G3, SIP-G4 proved in the SIP machine only (`sip_g3_delete_excludes_work`, `sip_g4_cleanup_excludes_everything`) | By construction in the monolith (no delete). The machine's G3 covers an executing delete and says nothing about two delete entries (a redundant second entry is allowed). M5, M6. |
 | DC-R2 | discharged | RP-G4 stated | The finalize cleanup is created in the commit step. |
-| DC-R3 | discharged | SIP-G7 not modelled; RS-G3, `restore_read_blob_not_cleanup_blob` for the finalize cleanup | By construction. M5. |
+| DC-R3 | discharged | SIP-G7 proved in the SIP machine only (`sip_g7_restore_and_delete_disjoint`); RS-G3, `restore_read_blob_not_cleanup_blob` for the finalize cleanup | By construction. M5. |
 | DC-R4 | assumed | A3, JAVA-8 | Not discharged across sessions (FN-R3). |
 | DC-R5 | discharged | BC-G4 proved | |
 | DC-R6 | assumed | A3 | |
@@ -139,7 +139,7 @@ Only the finalize cleanup tail exists. DC-G3 to DC-G6 concern the snapshot delet
 | RS-G4 | stated | `restore_snapshots_in_flight` and `restore_shards_in_flight` are sets of records | Stated by the representation. No lemma. |
 | RS-G5 | assumed | A9, JAVA-5 | By construction: contents of derived-name blobs are abstract (`Snapshot_Immutability`). |
 | RS-R1 | discharged | FN-G1, RP-G6 proved | |
-| RS-R2 | discharged | SIP-G7 not modelled | By construction (no delete). M5. |
+| RS-R2 | discharged | SIP-G7 proved in the SIP machine only | By construction in the monolith (no delete). Not discharged by SIP until the system layer uses it (M6). |
 | RS-R3 | discharged | DC-G2 proved for the finalize cleanup, DC-G6 not modelled | The delete half is M5. |
 | RS-R4 | assumed | A9, BC-G2 | By construction. |
 | RS-R5 | discharged | RP-G8 stated (the master reads the safe generation) | |
@@ -180,12 +180,19 @@ Not built (M11). The Java has not been read for it.
 
 ## Rely conditions discharged by construction of the model
 
-These are the rows that M5 and M6 (and M7 for the fault ones) stop discharging for free:
+After M3 the SIP guarantees G1 to G5, G7 and G10 are proved in the SIP machine (`Snapshots_In_Progress_Guarantees`), which is not
+connected to the monolith. The rows below therefore **still hold only because the monolith is sequential**. None is marked
+discharged by SIP until the system layer (M6) puts the machine in the system and uses its guarantees.
 
-- SH-R1, FN-R1, RP-R3, RS-R3: the delete half. No delete runs, so SIP-G3 and DC-G1 to DC-G6 are not needed. M5.
-- SH-R2, FN-R4, RP-R5: serialisation (SIP-G1, SIP-G2, SIP-G5). One snapshot in progress, one `in_flight`. M5 (delete
-  excludes work), M6 (concurrent snapshots, queueing).
-- DC-R1, DC-R3, RS-R2, SIP-G7: no delete and no `RestoreInProgress`. M5.
+- SH-R1, FN-R1, RP-R3, RS-R3: the delete half. No delete runs in the monolith. The machine proves SIP-G3 for an executing delete.
+  Needed with the delete: DC-G1 to DC-G6 on the blob side (M5), the machine connected (M6).
+- SH-R2, FN-R4, RP-R5: serialisation (SIP-G1, SIP-G2, SIP-G5). One snapshot in progress, one `in_flight` in the monolith. Proved in
+  the machine. M6.
+- DC-R1, DC-R3, RS-R2, SIP-G7: no delete and no `RestoreInProgress` in the monolith. Proved in the machine (SIP-G3, SIP-G4, SIP-G7). M5, M6.
 - RP-R1, RP-R7, SIP-R3, CS-G1 to CS-G4: one master, no ambiguity, no session. M7.
 - BC-G2, SH-R4, FN-R5, RS-R4, RR-R5 (A9): a store that is a map of whole contents. M7 (faults).
 - SH-G1 and the cleanup and finalize guarantees hold with no failure outcome of any blob operation. M7.
+- SIP-R1, SIP-R2: the machine states them as `sip_rely_input`, a hypothesis of each rule that consumes an event. Their dischargers
+  (SH-G1, FN-G1, DC-G1) are proved on the monolith. M6 must show that the system's events satisfy the hypothesis.
+
+Undischarged across sessions (unchanged): FN-R3, DC-R4, SH-R3 (the #167743 shape). RR-R2 needs RP-G7 (M7, JAVA-6). RP-R6 and MT-R4 have no user.
