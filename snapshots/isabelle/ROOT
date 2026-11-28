@@ -3,6 +3,7 @@ session Snapshots = HOL +
   theories
     "Identifiers"
     "Transition_System"
+    "Rely_Guarantee"
     "Blob_Container"
     "Repository_Data"
     "Repository_Data_Cleanup"
