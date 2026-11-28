@@ -290,7 +290,7 @@ proof -
       in_flight                := (case response of
                                      Write_succeeded \<Rightarrow>
                                        Some (Write_index_gen snapshot
-                                               (Write_index_latest repository_data expected new))
+                                               (Set_safe_generation repository_data expected new))
                                    | Already_exists \<Rightarrow> None),
       index_blob_written_twice := (index_blob_written_twice state \<or> response = Already_exists),
       written_repository_data  := (case response of
@@ -321,31 +321,6 @@ proof -
                                  (Write_index_blob repository_data expected new)))"
       by (cases response) (simp_all add: state')
   qed (use store state' in simp_all)
-qed
-
-lemma write_index_latest_preserves_protection_invariant:
-  assumes "protection_invariant state"
-    and "write_index_latest state state'"
-  shows "protection_invariant state'"
-proof -
-  from assms(2) obtain snapshot repository_data expected new response repository_store' where
-    in_flight: "in_flight state = Some (Write_index_gen snapshot
-                                          (Write_index_latest repository_data expected new))"
-    and written: "(response, repository_store') \<in> write_blob
-                                                      False
-                                                      Index_latest_blob
-                                                      (Index_latest_generation new)
-                                                      (blob_store state)"
-    and state': "state' = state\<lparr>
-      blob_store := repository_store',
-      in_flight  := Some (Write_index_gen snapshot (Set_safe_generation repository_data expected new))
-    \<rparr>"
-    unfolding write_index_latest_def by blast
-  have store: "repository_store' = (blob_store state)(Index_latest_blob \<mapsto> Index_latest_generation new)"
-    using write_blob_overwrite[OF written] by simp
-  show ?thesis
-    by (rule protocol_move_preserves_protection_invariant[OF assms(1) in_flight])
-      (use store state' in simp_all)
 qed
 
 end

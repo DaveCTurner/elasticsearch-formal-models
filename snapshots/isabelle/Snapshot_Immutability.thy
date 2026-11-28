@@ -223,13 +223,6 @@ lemma ensure_safe_generation_exists_preserves_finalized_snapshots_immutable:
   by (rule finalized_snapshots_immutable_frame[OF assms(1)])
     (use assms(2) in \<open>auto simp: ensure_safe_generation_exists_def dest: blob_exists_store split: if_splits\<close>)
 
-lemma write_index_latest_preserves_finalized_snapshots_immutable:
-  assumes "finalized_snapshots_immutable state"
-    and "write_index_latest state state'"
-  shows "finalized_snapshots_immutable state'"
-  by (rule finalized_snapshots_immutable_frame[OF assms(1)])
-    (use assms(2) in \<open>auto simp: write_index_latest_def\<close>)
-
 lemma delete_old_metadata_blob_preserves_finalized_snapshots_immutable:
   assumes "finalized_snapshots_immutable state"
     and "delete_old_metadata_blob state state'"
@@ -285,7 +278,7 @@ proof -
       in_flight                := (case response of
                                      Write_succeeded \<Rightarrow>
                                        Some (Write_index_gen snapshot
-                                               (Write_index_latest repository_data expected new))
+                                               (Set_safe_generation repository_data expected new))
                                    | Already_exists \<Rightarrow> None),
       index_blob_written_twice := (index_blob_written_twice state \<or> response = Already_exists),
       written_repository_data  := (case response of
@@ -504,7 +497,6 @@ theorem system_step_preserves_finalized_snapshots_immutable:
       ensure_safe_generation_exists_preserves_finalized_snapshots_immutable[OF assms(2)]
       mark_repo_corrupted_preserves_finalized_snapshots_immutable[OF assms(1)]
       write_index_blob_preserves_finalized_snapshots_immutable[OF assms(1,2)]
-      write_index_latest_preserves_finalized_snapshots_immutable[OF assms(2)]
       set_safe_generation_preserves_finalized_snapshots_immutable[OF assms(1,2)]
       delete_old_metadata_blob_preserves_finalized_snapshots_immutable[OF assms(2)]
       restore_step_preserves_finalized_snapshots_immutable[OF assms(2)])

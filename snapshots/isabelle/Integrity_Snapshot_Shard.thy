@@ -498,7 +498,6 @@ primrec protocol_absent_names :: "write_index_gen \<Rightarrow> blob_name set"
   | "protocol_absent_names (Ensure_safe_generation_exists repository_data expected new) = {}"
   | "protocol_absent_names (Mark_repo_corrupted expected) = {Index_generation_blob expected}"
   | "protocol_absent_names (Write_index_blob repository_data expected new) = {}"
-  | "protocol_absent_names (Write_index_latest repository_data expected new) = {}"
   | "protocol_absent_names (Set_safe_generation repository_data expected new) = {}"
 
 text \<open>The blobs a finalize requires to stay absent: those it has still to write.\<close>

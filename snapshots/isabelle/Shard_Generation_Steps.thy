@@ -169,10 +169,6 @@ next
   then show ?thesis
     by (auto simp: write_index_blob_def dest: blob_exists_store read_blob_store split: if_splits)
 next
-  assume "write_index_latest state state'"
-  then show ?thesis
-    by (auto simp: write_index_latest_def dest: blob_exists_store read_blob_store split: if_splits)
-next
   assume "set_safe_generation state state'"
   then show ?thesis
     by (auto simp: set_safe_generation_def dest: blob_exists_store read_blob_store split: if_splits)
@@ -320,18 +316,6 @@ next
                                                   (blob_store state)"
     and state': "blob_store state' = repository_store'"
     by (auto simp: write_index_blob_def)
-  from write_blob_frame[OF written, of "Shard_generation_blob index shard uuid"] state' assms(3,4)
-  show ?thesis by simp
-next
-  assume "write_index_latest state state'"
-  then obtain repository_data expected new response repository_store' snapshot where
-    written: "(response, repository_store') \<in> write_blob
-                                                  False
-                                                  Index_latest_blob
-                                                  (Index_latest_generation new)
-                                                  (blob_store state)"
-    and state': "blob_store state' = repository_store'"
-    by (auto simp: write_index_latest_def)
   from write_blob_frame[OF written, of "Shard_generation_blob index shard uuid"] state' assms(3,4)
   show ?thesis by simp
 next

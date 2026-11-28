@@ -228,7 +228,7 @@ proof -
       in_flight                := (case response of
                                      Write_succeeded \<Rightarrow>
                                        Some (Write_index_gen snapshot
-                                               (Write_index_latest repository_data expected new))
+                                               (Set_safe_generation repository_data expected new))
                                    | Already_exists \<Rightarrow> None),
       index_blob_written_twice := (index_blob_written_twice state \<or> response = Already_exists),
       written_repository_data  := (case response of
@@ -248,46 +248,15 @@ proof -
     fix operation
     assume "in_flight state' = Some operation"
     with state' have operation_is:
-      "operation = Write_index_gen snapshot (Write_index_latest repository_data expected new)"
+      "operation = Write_index_gen snapshot (Set_safe_generation repository_data expected new)"
       by (auto split: write_response.splits)
-    from protocol_extends_data_move[OF old extends, of "Write_index_latest
+    from protocol_extends_data_move[OF old extends, of "Set_safe_generation
                                                             repository_data
                                                             expected
                                                             new"]
     show "finalize_data_extends state' operation"
       using operation_is by simp
   qed
-qed
-
-lemma write_index_latest_preserves_finalize_extends_repository:
-  assumes "finalize_extends_repository state"
-    and "write_index_latest state state'"
-  shows "finalize_extends_repository state'"
-proof -
-  from assms(2) obtain snapshot repository_data expected new response written_store where
-    in_flight: "in_flight state = Some (Write_index_gen snapshot
-                                          (Write_index_latest repository_data expected new))"
-    and write_result: "(response, written_store) \<in> write_blob
-                                                       False
-                                                       Index_latest_blob
-                                                       (Index_latest_generation new)
-                                                       (blob_store state)"
-    and state': "state' = state\<lparr>
-      blob_store := written_store,
-      in_flight  := Some (Write_index_gen snapshot
-                            (Set_safe_generation repository_data expected new))
-    \<rparr>"
-    by (auto simp: write_index_latest_def)
-  have extends: "store_extends (blob_store state) (blob_store state')"
-    using write_blob_store_extends[OF write_result] state' by simp
-  from assms(1) in_flight
-  have old: "protocol_extends_data state snapshot (Write_index_latest repository_data expected new)"
-    by (auto simp: finalize_extends_repository_def)
-  from protocol_extends_data_move[OF old extends, of "Set_safe_generation
-                                                          repository_data
-                                                          expected
-                                                          new"]
-  show ?thesis using state' by (auto simp: finalize_extends_repository_def)
 qed
 
 subsection \<open>Finalized snapshots stay in the repository\<close>
@@ -309,7 +278,7 @@ lemma system_step_generation_finalized:
       report_shard_generation_def start_finalize_snapshot_def get_repository_data_def
       write_metadata_blob_def start_write_index_gen_def set_pending_generation_def
       set_pending_generation_task_def ensure_safe_generation_exists_def write_index_blob_def
-      write_index_latest_def restore_step_def start_restore_def read_snapshot_info_def
+      restore_step_def start_restore_def read_snapshot_info_def
       read_global_metadata_def read_index_metadata_def start_restore_shards_def
       read_shard_snapshot_def read_data_blob_def delete_old_metadata_blob_def split: if_splits)
 
@@ -422,10 +391,6 @@ next
     assume "write_index_blob state state'"
     then show ?thesis
       by (rule write_index_blob_preserves_finalize_extends_repository[OF assms(3)])
-  next
-    assume "write_index_latest state state'"
-    then show ?thesis
-      by (rule write_index_latest_preserves_finalize_extends_repository[OF assms(3)])
   next
     assume "set_safe_generation state state'"
     then show ?thesis by (rule set_safe_generation_preserves_finalize_extends_repository)

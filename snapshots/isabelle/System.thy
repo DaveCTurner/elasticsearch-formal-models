@@ -287,7 +287,6 @@ definition system_step :: "system_state \<Rightarrow> system_state \<Rightarrow>
      \<or> ensure_safe_generation_exists state state'
      \<or> mark_repo_corrupted state state'
      \<or> write_index_blob state state'
-     \<or> write_index_latest state state'
      \<or> set_safe_generation state state'
      \<or> delete_old_metadata_blob state state'
      \<or> restore_step state state')"

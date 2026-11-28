@@ -45,7 +45,6 @@ primrec safe_blob_missing :: "repository_blob_store \<Rightarrow> write_index_ge
     (expected \<noteq> empty_repo_gen
      \<and> repository_store (Index_generation_blob expected) = None)"
   | "safe_blob_missing repository_store (Write_index_blob repository_data expected new) = True"
-  | "safe_blob_missing repository_store (Write_index_latest repository_data expected new) = True"
   | "safe_blob_missing repository_store (Set_safe_generation repository_data expected new) = True"
 
 definition protocol_integrity :: "system_state \<Rightarrow> write_index_gen \<Rightarrow> bool"

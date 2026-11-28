@@ -50,7 +50,6 @@ theorem system_step_preserves_protection_invariant:
       ensure_safe_generation_exists_preserves_protection_invariant
       mark_repo_corrupted_preserves_protection_invariant
       write_index_blob_preserves_protection_invariant
-      write_index_latest_preserves_protection_invariant
       set_safe_generation_preserves_protection_invariant
       delete_old_metadata_blob_preserves_protection_invariant
       restore_step_preserves_protection_invariant)

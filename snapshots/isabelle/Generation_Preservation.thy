@@ -358,7 +358,7 @@ proof -
       blob_store               := repository_store',
       in_flight                := (case response of
                        Write_succeeded \<Rightarrow>
-                         Some (Write_index_gen snapshot (Write_index_latest
+                         Some (Write_index_gen snapshot (Set_safe_generation
                                                              repository_data
                                                              expected
                                                              new))
@@ -412,60 +412,6 @@ proof -
     show "operation_generations state'"
       using state' response store claim generation
       by (auto simp: operation_generations_def)
-  qed
-qed
-
-lemma write_index_latest_preserves_generation_invariant:
-  assumes "generation_invariant state"
-    and "write_index_latest state state'"
-  shows "generation_invariant state'"
-proof -
-  from assms(2) obtain snapshot repository_data expected new response repository_store' where
-    in_flight: "in_flight state = Some (Write_index_gen snapshot
-                                          (Write_index_latest repository_data expected new))"
-    and written: "(response, repository_store') \<in> write_blob
-                                                      False
-                                                      Index_latest_blob
-                                                      (Index_latest_generation new)
-                                                      (blob_store state)"
-    and state': "state' = state\<lparr>
-      blob_store := repository_store',
-      in_flight  := Some (Write_index_gen snapshot (Set_safe_generation repository_data expected new))
-    \<rparr>"
-    by (auto simp: write_index_latest_def)
-  from write_blob_overwrite[OF written]
-  have store: "repository_store' = (blob_store state)(Index_latest_blob \<mapsto> Index_latest_generation new)"
-    by simp
-  from generation_invariant_operation[OF assms(1) in_flight]
-    generation_invariant_claim[OF assms(1) in_flight, of new]
-  have generation: "generation (repository_metadata state) = expected"
-    and claim: "pending_generation (repository_metadata state) = new
-                \<and> expected < new"
-    by simp_all
-  from assms(1) have
-    at_most: "generation_at_most_pending state"
-    and at_least: "pending_at_least_empty state"
-    and not_above: "index_blobs_not_above_pending state"
-    and twice: "\<not> index_blob_written_twice state"
-    by (simp_all add: generation_invariant_def no_index_blob_overwrite_def)
-  show ?thesis
-  proof (rule generation_invariant_protocol_step[OF assms(1) in_flight])
-    show "in_flight state' = None
-          \<or> (\<exists>position'. in_flight state' = Some (Write_index_gen snapshot position'))"
-      using state' by simp
-    show "shard_in_flight state' = shard_in_flight state" using state' by simp
-    show "used_uuids state' = used_uuids state" using state' by simp
-    show "stored_uuids (blob_store state') \<subseteq> stored_uuids (blob_store state)"
-      using state' store by (auto simp: stored_uuids_def)
-    show "\<not> index_blob_written_twice state'" using state' twice by simp
-    show "generation_at_most_pending state'"
-      using state' at_most by (simp add: generation_at_most_pending_def)
-    show "pending_at_least_empty state'"
-      using state' at_least by (simp add: pending_at_least_empty_def)
-    show "index_blobs_not_above_pending state'"
-      using state' store not_above by (auto simp: index_blobs_not_above_pending_def)
-    show "operation_generations state'"
-      using state' store claim generation by (auto simp: operation_generations_def)
   qed
 qed
 
@@ -596,7 +542,6 @@ theorem system_step_preserves_generation_invariant:
       ensure_safe_generation_exists_preserves_generation_invariant
       mark_repo_corrupted_preserves_generation_invariant
       write_index_blob_preserves_generation_invariant
-      write_index_latest_preserves_generation_invariant
       set_safe_generation_preserves_generation_invariant
       delete_old_metadata_blob_preserves_generation_invariant
       restore_step_preserves_generation_invariant)

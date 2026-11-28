@@ -495,7 +495,7 @@ proof -
       in_flight                := (case response of
                                      Write_succeeded \<Rightarrow>
                                        Some (Write_index_gen snapshot
-                                               (Write_index_latest repository_data expected new))
+                                               (Set_safe_generation repository_data expected new))
                                    | Already_exists \<Rightarrow> None),
       index_blob_written_twice := (index_blob_written_twice state \<or> response = Already_exists),
       written_repository_data  := (case response of
@@ -510,25 +510,6 @@ proof -
     using assms(1) consistent state'
     by (cases response)
       (auto simp: data_consistency_invariant_def written_data_consistent_def
-        operation_data_consistent_def)
-qed
-
-lemma write_index_latest_preserves_data_consistency:
-  assumes "data_consistency_invariant state"
-    and "write_index_latest state state'"
-  shows "data_consistency_invariant state'"
-proof -
-  from assms(2) obtain snapshot repository_data expected new response repository_store' where
-    in_flight: "in_flight state = Some (Write_index_gen snapshot
-                                          (Write_index_latest repository_data expected new))"
-    and state': "state' = state\<lparr>
-      blob_store := repository_store',
-      in_flight  := Some (Write_index_gen snapshot
-                            (Set_safe_generation repository_data expected new))
-    \<rparr>"
-    by (auto simp: write_index_latest_def)
-  with assms(1) show ?thesis
-    by (simp add: data_consistency_invariant_def written_data_consistent_def
         operation_data_consistent_def)
 qed
 
@@ -578,7 +559,6 @@ theorem system_step_preserves_data_consistency:
       ensure_safe_generation_exists_preserves_data_consistency[OF assms(4)]
       mark_repo_corrupted_preserves_data_consistency[OF assms(4)]
       write_index_blob_preserves_data_consistency[OF assms(4)]
-      write_index_latest_preserves_data_consistency[OF assms(4)]
       set_safe_generation_preserves_data_consistency[OF assms(4)]
       delete_old_metadata_blob_preserves_data_consistency[OF assms(4)]
       restore_step_preserves_data_consistency[OF assms(4)])

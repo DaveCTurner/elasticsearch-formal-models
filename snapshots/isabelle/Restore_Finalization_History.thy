@@ -213,14 +213,6 @@ lemma ensure_safe_generation_exists_preserves_finalization_history:
     (use assms(2) in \<open>auto simp: ensure_safe_generation_exists_def set_pending_generation_task_def
        dest: read_blob_store blob_exists_store write_blob_root_blob split: if_splits\<close>)
 
-lemma write_index_latest_preserves_finalization_history:
-  assumes "finalization_history state"
-    and "write_index_latest state state'"
-  shows "finalization_history state'"
-  by (rule finalization_history_frame[OF assms(1)])
-    (use assms(2) in \<open>auto simp: write_index_latest_def set_pending_generation_task_def
-       dest: read_blob_store blob_exists_store write_blob_root_blob split: if_splits\<close>)
-
 lemma delete_old_metadata_blob_preserves_finalization_history:
   assumes "finalization_history state"
     and "delete_old_metadata_blob state state'"
@@ -332,7 +324,7 @@ proof -
       in_flight                := (case response of
                                      Write_succeeded \<Rightarrow>
                                        Some (Write_index_gen snapshot
-                                               (Write_index_latest repository_data expected new))
+                                               (Set_safe_generation repository_data expected new))
                                    | Already_exists \<Rightarrow> None),
       index_blob_written_twice := (index_blob_written_twice state \<or> response = Already_exists),
       written_repository_data  := (case response of
@@ -588,9 +580,6 @@ next
   assume "write_index_blob state state'"
   then show ?thesis
     by (rule write_index_blob_preserves_finalization_history[OF assms(1,4,3)]) 
-next
-  assume "write_index_latest state state'"
-  then show ?thesis by (rule write_index_latest_preserves_finalization_history[OF assms(4)])
 next
   assume "set_safe_generation state state'"
   then show ?thesis

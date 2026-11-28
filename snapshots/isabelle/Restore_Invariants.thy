@@ -99,10 +99,6 @@ next
   then show ?thesis
     unfolding write_index_blob_def by (auto intro: write_blob_store_extends)
 next
-  assume "write_index_latest state state'"
-  then show ?thesis
-    unfolding write_index_latest_def by (auto intro: write_blob_store_extends)
-next
   assume "set_safe_generation state state'"
   then show ?thesis by (auto simp: set_safe_generation_def store_extends_refl)
 next
@@ -370,7 +366,7 @@ lemma system_step_restore_records:
       report_shard_generation_def start_finalize_snapshot_def get_repository_data_def
       write_metadata_blob_def start_write_index_gen_def set_pending_generation_def
       ensure_safe_generation_exists_def mark_repo_corrupted_def write_index_blob_def
-      write_index_latest_def set_safe_generation_def delete_old_metadata_blob_def
+      set_safe_generation_def delete_old_metadata_blob_def
       split: if_splits)
 
 text \<open>

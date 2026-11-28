@@ -114,7 +114,7 @@ definition write_index_blob :: "repository_state \<Rightarrow> repository_state 
          in_flight                := (case response of
                                         Write_succeeded \<Rightarrow>
                                           Some (Write_index_gen snapshot
-                                                  (Write_index_latest repository_data expected new))
+                                                  (Set_safe_generation repository_data expected new))
                                       | Already_exists \<Rightarrow> None),
          index_blob_written_twice := (index_blob_written_twice state
                                       \<or> response = Already_exists),
@@ -122,31 +122,6 @@ definition write_index_blob :: "repository_state \<Rightarrow> repository_state 
                                         Write_succeeded \<Rightarrow>
                                           (written_repository_data state)(new \<mapsto> repository_data)
                                       | Already_exists \<Rightarrow> written_repository_data state)
-       \<rparr>)"
-
-text \<open>
-  @{text maybeWriteIndexLatest} (@{text "BlobStoreRepository.java:3301-3322"}): a best-effort
-  overwrite of @{text "index.latest"}. The Java catches and ignores every failure, so the response
-  does not matter. The Java writes it only if @{text SUPPORT_URL_REPO} is set (the default), and
-  the model always writes it.
-\<close>
-
-definition write_index_latest :: "repository_state \<Rightarrow> repository_state \<Rightarrow> bool"
-  where "write_index_latest state state' =
-    (\<exists>snapshot repository_data expected new response repository_store'.
-       in_flight state = Some (Write_index_gen snapshot
-                                 (Write_index_latest repository_data expected new))
-       \<and> (response, repository_store') \<in> write_blob
-                                             False
-                                             Index_latest_blob
-                                             (Index_latest_generation new)
-                                             (blob_store state)
-       \<and> state' = state\<lparr>
-         blob_store := repository_store',
-         in_flight  := Some (Write_index_gen snapshot (Set_safe_generation
-                                                           repository_data
-                                                           expected
-                                                           new))
        \<rparr>)"
 
 text \<open>

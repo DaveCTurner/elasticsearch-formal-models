@@ -196,42 +196,6 @@ proof -
   qed
 qed
 
-lemma write_index_latest_preserves_shard_generation_invariant:
-  assumes "base_invariant state"
-    and "shard_generation_invariant state"
-    and "write_index_latest state state'"
-  shows "shard_generation_invariant state'"
-proof -
-  have step: "system_step state state'" using assms(3) by (simp add: system_step_def)
-  show ?thesis
-  proof (rule shard_generation_invariant_frame[OF assms(1,2) step])
-    show "written_repository_data state' = written_repository_data state"
-      using assms(3) by (auto simp: write_index_latest_def)
-    show "snapshots_in_progress state' = snapshots_in_progress state"
-      using assms(3) by (auto simp: write_index_latest_def)
-    show "shard_in_flight state' = shard_in_flight state"
-      using assms(3) by (auto simp: write_index_latest_def)
-    show "\<not> set_safe_generation state state'"
-    proof
-      assume "set_safe_generation state state'"
-      then obtain snapshot repository_data expected new where
-        "in_flight state = Some (Write_index_gen snapshot
-                                   (Set_safe_generation repository_data expected new))"
-        "in_flight state' = None"
-        by (rule set_safe_generation_in_flight)
-      with assms(3) show False by (auto simp: write_index_latest_def)
-    qed
-  next
-    fix snapshot protocol repository_data
-    assume "in_flight state' = Some (Write_index_gen snapshot protocol)"
-      and "operation_repository_data protocol = Some repository_data"
-    with assms(3) show "\<exists>snapshot0 protocol0.
-                          in_flight state = Some (Write_index_gen snapshot0 protocol0)
-                          \<and> operation_repository_data protocol0 = Some repository_data"
-      by (auto simp: write_index_latest_def)
-  qed
-qed
-
 lemma delete_old_metadata_blob_preserves_shard_generation_invariant:
   assumes "base_invariant state"
     and "shard_generation_invariant state"
@@ -489,7 +453,7 @@ proof -
       in_flight                := (case response of
                                      Write_succeeded \<Rightarrow>
                                        Some (Write_index_gen snapshot
-                                               (Write_index_latest repository_data expected new))
+                                               (Set_safe_generation repository_data expected new))
                                    | Already_exists \<Rightarrow> None),
       index_blob_written_twice := (index_blob_written_twice state \<or> response = Already_exists),
       written_repository_data  := (case response of

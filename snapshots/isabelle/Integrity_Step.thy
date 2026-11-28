@@ -410,7 +410,6 @@ theorem system_step_preserves_integrity_invariant:
       ensure_safe_generation_exists_preserves_integrity_invariant
       mark_repo_corrupted_preserves_integrity_invariant
       write_index_blob_preserves_integrity_invariant
-      write_index_latest_preserves_integrity_invariant
       set_safe_generation_preserves_integrity_invariant
       delete_old_metadata_blob_preserves_integrity_invariant
       restore_step_preserves_integrity_invariant)

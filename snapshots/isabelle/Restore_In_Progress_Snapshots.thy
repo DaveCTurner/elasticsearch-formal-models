@@ -53,7 +53,7 @@ next
         start_finalize_snapshot_def get_repository_data_def
         write_metadata_blob_def start_write_index_gen_def set_pending_generation_def
         ensure_safe_generation_exists_def mark_repo_corrupted_def write_index_blob_def
-        write_index_latest_def restore_step_def start_restore_def read_snapshot_info_def
+        restore_step_def start_restore_def read_snapshot_info_def
         read_global_metadata_def read_index_metadata_def start_restore_shards_def
         read_shard_snapshot_def read_data_blob_def delete_old_metadata_blob_def split: if_splits)
   with assms(4) show ?thesis by simp

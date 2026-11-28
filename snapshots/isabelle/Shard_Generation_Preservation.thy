@@ -720,7 +720,6 @@ theorem system_step_preserves_shard_generation_invariant:
       ensure_safe_generation_exists_preserves_shard_generation_invariant[OF assms(1,2)]
       mark_repo_corrupted_preserves_shard_generation_invariant[OF assms(1,2)]
       write_index_blob_preserves_shard_generation_invariant[OF assms(1,2)]
-      write_index_latest_preserves_shard_generation_invariant[OF assms(1,2)]
       set_safe_generation_preserves_shard_generation_invariant[OF assms(1,2)]
       delete_old_metadata_blob_preserves_shard_generation_invariant[OF assms(1,2)]
       restore_step_preserves_shard_generation_invariant[OF assms(1,2)])

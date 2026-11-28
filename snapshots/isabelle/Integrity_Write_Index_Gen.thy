@@ -276,7 +276,7 @@ proof -
       blob_store               := repository_store',
       in_flight                := (case response of
                        Write_succeeded \<Rightarrow>
-                         Some (Write_index_gen snapshot (Write_index_latest
+                         Some (Write_index_gen snapshot (Set_safe_generation
                                                              repository_data
                                                              expected
                                                              new))
@@ -341,7 +341,7 @@ proof -
     from reachable_blobs_present_extends[OF extends refs]
     have refs': "reachable_blobs (blob_store state') repository_data
                   \<subseteq> present_blobs (blob_store state')" .
-    have "protocol_integrity state' (Write_index_latest repository_data expected new)"
+    have "protocol_integrity state' (Set_safe_generation repository_data expected new)"
       using refs' store' by (simp add: protocol_integrity_def)
     then show ?thesis using state' response old unchanged(1)
       by (simp add: operation_integrity_def)
@@ -375,101 +375,6 @@ text \<open>
   The best-effort write of @{text "index.latest"} overwrites a blob that no snapshot references, so
   it keeps the store growing in the sense of @{const store_extends}.
 \<close>
-
-lemma write_index_latest_preserves_integrity_invariant:
-  assumes "integrity_invariant state"
-    and "write_index_latest state state'"
-  shows "integrity_invariant state'"
-proof -
-  from assms(2) obtain snapshot repository_data expected new response repository_store' where
-    in_flight: "in_flight state = Some (Write_index_gen snapshot
-                                          (Write_index_latest repository_data expected new))"
-    and written: "(response, repository_store') \<in> write_blob
-                                                      False
-                                                      Index_latest_blob
-                                                      (Index_latest_generation new)
-                                                      (blob_store state)"
-    and state': "state' = state\<lparr>
-      blob_store := repository_store',
-      in_flight  := Some (Write_index_gen snapshot (Set_safe_generation repository_data expected new))
-    \<rparr>"
-    by (auto simp: write_index_latest_def)
-  from write_blob_overwrite[OF written]
-  have store: "repository_store' = (blob_store state)(Index_latest_blob \<mapsto> Index_latest_generation new)"
-    by simp
-  from assms(1) obtain
-    corrupted0: "generation_not_corrupted state"
-    and operation0: "operation_integrity state"
-    and typed0: "blobs_typed state"
-    and owned0: "snapshot_blobs_owned state"
-    and overwrite0: "no_blob_overwrite state"
-    by (rule integrity_invariantE)
-  from operation0 in_flight have old: "(\<exists>statuses. snapshots_in_progress state snapshot = Some statuses
-                                                   \<and> all_shards_succeeded statuses)
-                                       \<and> protocol_integrity state (Write_index_latest
-                                                                       repository_data
-                                                                       expected
-                                                                       new)"
-    by (simp add: operation_integrity_def)
-  have store': "blob_store state' = (blob_store state)(Index_latest_blob \<mapsto> Index_latest_generation new)"
-    using state' store by simp
-  have extends: "store_extends (blob_store state) (blob_store state')"
-    using store' store_extends_write_latest by simp
-  have unchanged: "snapshots_in_progress state' = snapshots_in_progress state"
-    "finalized state' = finalized state" "shard_in_flight state' = shard_in_flight state"
-    "generation (repository_metadata state') = generation (repository_metadata state)"
-    "blob_overwritten state' = blob_overwritten state"
-    using state' by simp_all
-  have written_names: "\<And>name. blob_store state name = None \<Longrightarrow> blob_store state' name \<noteq> None
-                         \<Longrightarrow> master_blob name"
-    using store' by (auto split: if_splits)
-  from master_write_integrity[OF assms(1) extends written_names unchanged(1,2,3,4)]
-  have intact': "safe_generation_intact state'" and progress': "in_progress_integrity state'"
-    and shard': "shard_snapshot_integrity state'" by simp_all
-  have corrupted': "generation_not_corrupted state'"
-    using corrupted0 unchanged(4) by (simp add: generation_not_corrupted_def)
-  have typed': "blobs_typed state'"
-    using typed0 store' by (auto simp: blobs_typed_def content_fits_def split: if_splits)
-  have operation': "operation_integrity state'"
-  proof -
-    from old obtain refs: "reachable_blobs (blob_store state) repository_data
-                            \<subseteq> present_blobs (blob_store state)"
-      and root: "blob_store state (Index_generation_blob new) = Some (Repository_data_blob repository_data)"
-      by (auto simp: protocol_integrity_def)
-    from reachable_blobs_present_extends[OF extends refs]
-    have refs': "reachable_blobs (blob_store state') repository_data
-                  \<subseteq> present_blobs (blob_store state')" .
-    from root store' have root': "blob_store state' (Index_generation_blob new)
-                                   = Some (Repository_data_blob repository_data)"
-      by simp
-    have "protocol_integrity state' (Set_safe_generation repository_data expected new)"
-      using refs' root' by (simp add: protocol_integrity_def)
-    then show ?thesis using state' old unchanged(1) by (simp add: operation_integrity_def)
-  qed
-  have owned': "snapshot_blobs_owned state'"
-  proof (rule snapshot_blobs_owned_step[OF owned0])
-    fix blob_name snapshot'
-    assume "blob_snapshot blob_name = Some snapshot'"
-    then show "blob_store state' blob_name = blob_store state blob_name"
-      using store' by (cases blob_name) auto
-  next
-    show "snapshots_in_progress state' = snapshots_in_progress state" using unchanged by simp
-    show "finalized state' = finalized state" using unchanged by simp
-    show "in_flight state' = None \<Longrightarrow> in_flight state = None" using state' by simp
-  next
-    fix key operation
-    assume "shard_in_flight state key = Some operation" "shard_snapshot_written operation"
-    then show "\<exists>operation'. shard_in_flight state' key = Some operation'
-                            \<and> shard_snapshot_target operation' = shard_snapshot_target operation
-                            \<and> shard_snapshot_written operation'"
-      using unchanged by simp
-  qed
-  have overwrite': "no_blob_overwrite state'"
-    using overwrite0 unchanged(5) by (simp add: no_blob_overwrite_def)
-  from intact' corrupted' operation' shard' progress' typed' owned' overwrite'
-  show ?thesis
-    by (rule integrity_invariantI)
-qed
 
 text \<open>
   When the last step of @{text writeIndexGen} runs, the finalizing snapshot is the only one in

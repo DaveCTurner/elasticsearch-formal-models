@@ -44,10 +44,8 @@ datatype write_index_gen =
     \<comment> \<open>the safe generation's blob was found missing, about to run @{text markRepoCorrupted}\<close>
   | Write_index_blob repository_data generation generation
     \<comment> \<open>about to write @{text "index-<new_generation>"}\<close>
-  | Write_index_latest repository_data generation generation
-    \<comment> \<open>root blob written, about to write @{text "index.latest"}\<close>
   | Set_safe_generation repository_data generation generation
-    \<comment> \<open>both writes done, about to run step 3\<close>
+    \<comment> \<open>root blob written, about to run step 3\<close>
 
 text \<open>The generation the writer believes is the safe one.\<close>
 
@@ -56,7 +54,6 @@ primrec expected_generation :: "write_index_gen \<Rightarrow> generation"
   | "expected_generation (Ensure_safe_generation_exists repository_data expected new) = expected"
   | "expected_generation (Mark_repo_corrupted expected) = expected"
   | "expected_generation (Write_index_blob repository_data expected new) = expected"
-  | "expected_generation (Write_index_latest repository_data expected new) = expected"
   | "expected_generation (Set_safe_generation repository_data expected new) = expected"
 
 text \<open>The generation the operation has claimed in step 1, once it has claimed one.\<close>
@@ -66,7 +63,6 @@ primrec claimed_generation :: "write_index_gen \<Rightarrow> generation option"
   | "claimed_generation (Ensure_safe_generation_exists repository_data expected new) = Some new"
   | "claimed_generation (Mark_repo_corrupted expected) = None"
   | "claimed_generation (Write_index_blob repository_data expected new) = Some new"
-  | "claimed_generation (Write_index_latest repository_data expected new) = Some new"
   | "claimed_generation (Set_safe_generation repository_data expected new) = Some new"
 
 text \<open>The @{type repository_data} the operation is writing, while it still needs it.\<close>
@@ -79,8 +75,6 @@ primrec operation_repository_data :: "write_index_gen \<Rightarrow> repository_d
   | "operation_repository_data (Mark_repo_corrupted expected) = None"
   | "operation_repository_data (Write_index_blob repository_data expected new) =
     Some repository_data"
-  | "operation_repository_data (Write_index_latest repository_data expected new) =
-    Some repository_data"
   | "operation_repository_data (Set_safe_generation repository_data expected new) =
     Some repository_data"
 
@@ -91,7 +85,6 @@ primrec index_blob_unwritten :: "write_index_gen \<Rightarrow> bool"
   | "index_blob_unwritten (Ensure_safe_generation_exists repository_data expected new) = True"
   | "index_blob_unwritten (Mark_repo_corrupted expected) = False"
   | "index_blob_unwritten (Write_index_blob repository_data expected new) = True"
-  | "index_blob_unwritten (Write_index_latest repository_data expected new) = False"
   | "index_blob_unwritten (Set_safe_generation repository_data expected new) = False"
 
 text \<open>Positions after the root blob has been written.\<close>
@@ -101,7 +94,6 @@ primrec index_blob_written :: "write_index_gen \<Rightarrow> bool"
   | "index_blob_written (Ensure_safe_generation_exists repository_data expected new) = False"
   | "index_blob_written (Mark_repo_corrupted expected) = False"
   | "index_blob_written (Write_index_blob repository_data expected new) = False"
-  | "index_blob_written (Write_index_latest repository_data expected new) = True"
   | "index_blob_written (Set_safe_generation repository_data expected new) = True"
 
 subsection \<open>The finalize in flight\<close>
