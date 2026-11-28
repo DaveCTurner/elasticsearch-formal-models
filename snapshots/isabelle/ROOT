@@ -68,3 +68,4 @@ session Snapshots = HOL +
     "Finalizer_Contract"
     "Finalizer_Rely"
     "Finalizer_Steps"
+    "Finalizer_Guarantees"

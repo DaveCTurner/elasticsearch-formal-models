@@ -288,7 +288,8 @@ definition finalize_send_write_index_gen ::
 text \<open>
   The result of the root protocol (@{text "BlobStoreRepository.java:2135"}): the event
   @{const Published}. What the finalizer needs of the root protocol (FN-R2) is the guard: the
-  generation is above the expected one and its root blob holds the data that was sent. The cleanup
+  generation is above the expected one and above the empty generation, and its root blob holds the
+  data that was sent. The cleanup
   list is fixed here, from the expected and new generations and the existing and new data
   (@{text "cleanupOldMetadata"}, @{text "lines 2224-2262"}); the Java computes it after reporting
   done, in local computation that nothing can interfere with. The list is then carried unchanged.
@@ -300,6 +301,7 @@ definition finalize_receive_published ::
     (\<exists>snapshot expected existing new_data.
        local = Some (Await_publication snapshot expected existing new_data)
        \<and> expected < new_generation
+       \<and> empty_repo_gen < new_generation
        \<and> finalize_store shared (Index_generation_blob new_generation)
            = Some (Repository_data_blob new_data)
        \<and> local' = Some (Report_finalized
@@ -640,7 +642,8 @@ primrec finalize_position_ok :: "finalize_shared \<Rightarrow> finalize_position
                                       published
                                       cleanup_list)
      =
-    (finalize_store shared (Index_generation_blob published) = Some (Repository_data_blob new_data)
+    (empty_repo_gen < published
+     \<and> finalize_store shared (Index_generation_blob published) = Some (Repository_data_blob new_data)
      \<and> finalize_references_present (finalize_store shared) new_data
      \<and> snapshot \<in> snapshots new_data
      \<and> keeps_snapshots existing new_data

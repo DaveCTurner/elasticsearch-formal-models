@@ -339,6 +339,7 @@ proof (rule finalizer_guarantee_with_position[OF assms(1)])
   assume position': "local' = Some position"
   from assms(2) obtain snapshot expected existing new_data where
     position0: "local = Some (Await_publication snapshot expected existing new_data)"
+    and above: "empty_repo_gen < new_generation"
     and blob: "finalize_store shared (Index_generation_blob new_generation)
                  = Some (Repository_data_blob new_data)"
     and local': "local' = Some (Report_finalized
@@ -357,7 +358,7 @@ proof (rule finalizer_guarantee_with_position[OF assms(1)])
   have "finalize_references_present (finalize_store shared) new_data"
     "snapshot \<in> snapshots new_data" "keeps_snapshots existing new_data"
     by (simp_all only: finalize_position_ok.simps)
-  with blob position' local' show "finalize_position_ok shared position" by (auto simp: finalize_position_ok.simps)
+  with above blob position' local' show "finalize_position_ok shared position" by (auto simp: finalize_position_ok.simps)
 qed
 
 lemma finalize_report_done_guarantee:

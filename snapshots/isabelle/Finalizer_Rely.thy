@@ -374,7 +374,8 @@ proof -
       blob: "finalize_store shared (Index_generation_blob published)
                = Some (Repository_data_blob new_data)"
       and refs: "finalize_references_present (finalize_store shared) new_data"
-      and rest: "snapshot \<in> snapshots new_data
+      and rest: "empty_repo_gen < published
+                 \<and> snapshot \<in> snapshots new_data
                  \<and> keeps_snapshots existing new_data
                  \<and> cleanup_list = cleanup_old_metadata_blobs expected published existing new_data"
       unfolding Report_finalized finalize_position_ok.simps by blast+
