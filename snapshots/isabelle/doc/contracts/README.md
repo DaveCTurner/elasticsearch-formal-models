@@ -51,6 +51,8 @@ detailed model.
 
 ## Index
 
+The Isabelle machinery for stating a subsystem step is described in [framework.md](framework.md).
+
 The status of every guarantee and rely condition, with the evidence, is in [status.md](status.md).
 
 | Subsystem | Document | Id | Java | Layer |

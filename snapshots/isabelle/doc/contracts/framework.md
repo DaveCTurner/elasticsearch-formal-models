@@ -1,0 +1,49 @@
+# The contract framework
+
+How a subsystem step is set up in Isabelle. The theories are `Rely_Guarantee.thy` and `Contract_Events.thy`. They
+import `Transition_System` only and hold no snapshot content. Local state (`'local`), shared state (`'shared`) and
+events (`'event`) are type parameters.
+
+## The statement
+
+A subsystem step says: the implementation model satisfies this guarantee, under this rely, in this environment. The
+composite state is the pair `(local, shared)`. A composite step is a local step, or an environment step that
+satisfies the rely and leaves `local` alone. The frame comes from the pair.
+
+## Steps, in the order to follow
+
+1. **Local state and local step.** Define the local state (the in-flight records) and the labelled step
+   `labelled_step local shared event local' shared'`, where `event :: 'event option` is `None` for an internal step
+   and `Some e` for a step that emits an event of the contract. One shared-object effect per step (DESIGN.md
+   section 3.1). Define `initial local shared`.
+2. **Rely.** Define `rely :: 'shared => 'shared => bool`: what the environment may do to the blob container and the
+   cluster-state register, written from the rely conditions `XX-R<n>` of the contract. Cite their ids.
+3. **Instantiate the locale.** `interpretation labelled_rely_guarantee initial labelled_step rely` (the
+   unlabelled form is `rely_guarantee initial local_step rely` if the subsystem has no events, as for the SIP
+   machine). It provides `composite_step`, `system.reachable` and `reachable_state local shared`.
+4. **Guarantee as local and shared parts.** State the guarantee `guarantee local shared` as a conjunction of
+   named clauses, each marked: only local, only shared, or mixed. Show `rely_preserves shared_part` for each shared
+   part. The environment obligation is then one of the lemmas `environment_step_local_only`,
+   `environment_step_shared_only`, `environment_step_local_and_shared`, `environment_step_with_mixed_part`.
+5. **Three obligations.** Prove `guarantee_initial guarantee`, `guarantee_local_step guarantee` and
+   `guarantee_environment_step guarantee` separately. Each may assume `reachable_state local shared` and the
+   guarantee in the pre-state. Conclude with `guarantee_holds`.
+6. **Refinement of the contract.** Interpret `contract_refinement` with the contract's `contract_initial`,
+   `contract_step` (the contract's events, with the guarantee as the effect) and the refinement relation
+   `abstraction local shared contract_state`. Prove `refines_initial`, `refines_internal`, `refines_visible` and
+   `refines_environment` (the relation survives every rely step). `refinement_holds` gives, for every reachable
+   state, a reachable contract state related to it. Use the guarantee from step 5.
+
+## Events of two subsystems
+
+A shared event such as `report_shard_generation` is a labelled step with that event in each subsystem, with its own
+side of the effect. `joint_event_step first_side second_side` says both sides happen at once with the same shared
+effect, and `joint_event_step_first_side` and `joint_event_step_second_side` give each side back. Only the system
+layer needs it. Each subsystem is proved on its own side.
+
+## Left out
+
+- Fault outcomes in the alphabets (M3.3 widens the interface types in place).
+- Refinement in the other direction, liveness and fairness: this is a forward simulation for safety only.
+- A composite of more than two sides, and the environment's own state (the rely is a relation on `'shared` only).
+- Several instances of one subsystem: use one local state that holds the records, keyed as the model keys them.

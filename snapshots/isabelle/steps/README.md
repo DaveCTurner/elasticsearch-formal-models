@@ -24,7 +24,7 @@ names and invariants earlier ones chose.
 | H1 | [H1.md](H1.md) | Exclude `index.latest` from the model (assumption A10), between M2 and M3 | done (672e889) |
 | M3.1 | [M3-1.md](M3-1.md) | Snapshot names; the shard generation blob keyed by name (refinement, no delete yet) | done (fad7c95) |
 | M2-C | [M2-C.md](M2-C.md) | Contract review of M2 (docs only; creates `doc/contracts/status.md`) | done (13947ab) |
-| M3.2 | M3-2.md | Contract framework: events, environment under rely, guarantee locale; the shared event | todo |
+| M3.2 | [M3-2.md](M3-2.md) | Contract framework: events, environment under rely, guarantee locale; the shared event | done (1f53015) |
 | M3.3 | M3-3.md | Fault-capable interfaces (alphabets with failure and ambiguous outcomes), reliable semantics | todo |
 | M3.4 | M3-4.md | The blob-free SIP machine alone with its exclusion invariants | todo |
 | M3-R | M3-R.md | Review and refactor M3 | todo |

@@ -35,6 +35,10 @@ snapshots/isabelle/
 
   Identifiers.thy         snapshot_id, index_id, shard_id, node_id, fresh UUID supply (A3)
   Transition_System.thy   generic locale: step relation, reachable, invariant-by-induction rule
+  Rely_Guarantee.thy      a subsystem under a rely condition: local and shared state, composite steps,
+                          the three guarantee obligations and their induction principle
+  Contract_Events.thy     labelled local steps, refinement of a contract machine, the joint step of an
+                          event shared by two subsystems
   Map_Utilities.thy       map restriction, update and domain lemmas (only if shared by several theories)
 
   Blob_Container.thy      BlobContainer: blobs, operations and their outcomes
