@@ -1,6 +1,6 @@
 # Shard snapshotter (SH)
 
-Status: draft. Subsystem layer.
+Status: partly modelled (failure outcomes and zombies are not). Subsystem layer. Per-row status: [status.md](status.md).
 
 ## Java
 
@@ -31,7 +31,7 @@ blob) is internal. The contract below states the effect of the whole thing at th
 
 ## Internal steps (not part of the interface)
 
-In the order of the Java: read `index-<generation>` (unless `_new`); diff the files (local); write the new
+In the order of the Java: read `index-<generation>` (unless `_new`; the Java LISTs the container when the generation is null and has a recovery path when the blob is missing, neither modelled); abort locally if the history already holds a snapshot with the same *name*; diff the files (local); write the new
 `index-<new generation>` blob, **before any data blob**; write the new `__<uuid>` data blobs concurrently,
 in any order; write the shard-level `snap-<snapshot uuid>.dat`; report. On failure of the upload or the
 `snap-` write, delete the data blobs this shard snapshot uploaded, ignoring failure of that delete, and leave
@@ -84,14 +84,25 @@ unreferenced until the `snap-` blob names them, and the `snap-` blob is written 
 
 ## Existing model
 
-`Blob_Store_Repository.thy` (the in-flight record and the rules `read_shard_generation`,
+`Blob_Store_Repository.thy` (the record `shard_in_flight`, a map keyed by (index, shard), one record per shard of the
+snapshot), `Blob_Store_Repository_Snapshot_Shard.thy` (the rules `read_shard_generation`,
 `write_shard_generation_blob`, `write_data_blob`, `write_shard_snapshot_blob`), `Snapshot_Shards_Service.thy`
-(`start_snapshot_shard`, `report_shard_generation`), and the integrity clauses `shard_snapshot_integrity`
-and `shard_record_own_shard`. These are the implementation model: proving SH-G1 to SH-G5 from them under
-SH-R1 to SH-R5 is a refinement of this contract, and is mostly the existing local invariants.
+(`start_snapshot_shard`, `report_shard_generation`), and the clauses `shard_snapshot_integrity`,
+`shard_record_own_shard` and `in_progress_integrity` (`Integrity_Invariants.thy`), the frame lemma
+`System.shard_step_frame`, and the five theories `Shard_Generation_*` (`shard_generation_invariant`, which says the
+generation blob lists the files of every recorded shard snapshot and only present data blobs). SH-G1, SH-G2, the
+different-shard half of SH-G4 and the order of the writes (generation blob, then data blobs, then `snap-`) are
+proved or built into the rules. SH-G3, the same-container half of SH-G4 and every zombie case are not modelled,
+because no write has a failure outcome. The model's generation blob lists data files, not per-snapshot entries
+(status.md, SH-G1).
 
 ## Open questions
 
 - The Java's recovery path when the history blob is missing (not modelled; SH-R1 says it cannot happen).
 - Multi-part files and the verification read after upload (not modelled).
 - Whether `snap-S` can be written by a zombie *after* the master has deleted `S` (SH-R3, JAVA-5, DC).
+- The generation blob per snapshot name, so that SH-G1 can be proved as written (M3.1).
+- SH-R1 is discharged in M2 only by construction (no delete) and by the finalize cleanup's protected set. A delete must
+  keep the history files of an in-flight record out of its removal list (see delete-and-cleanup.md).
+- The thread-pool limit on concurrent shard snapshots is not modelled (the shards of one snapshot run in any
+  interleaving).
