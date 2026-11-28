@@ -56,7 +56,6 @@ section "Tasks and records" at the end.
 | `ensure_safe_generation_exists` | BSR 3335-3369, call at 3193 | one `blobExists` effect, after step 1 and before the write | The listing of the last writer before `markRepoCorrupted` (3342-3349) is not modelled. | none |
 | `mark_repo_corrupted` | BSR 2900-2950 | one master-service task | The operation always fails afterwards. Proved unreachable. | none |
 | `write_index_blob` | BSR 3196-3202 (`writeAtomic`, `failIfAlreadyExists=true`) | one conditional create | An ambiguous write (took effect, reported failure) is not modelled. | none |
-| `write_index_latest` | BSR 3301-3322 (`maybeWriteIndexLatest`) | one atomic overwrite; failures ignored | Always written, where the Java writes only if `SUPPORT_URL_REPO` (default true). The model never reads `index.latest`: the master in consistent mode does not. | none |
 | `set_safe_generation` | BSR 3221-3263 (step 3); the cleanup list is BSR 2224-2262 (`cleanupOldMetadata`, list computed at 2231-2262) | one master-service task; the list is local computation after the reply to the caller and merges into this step (DESIGN.md section 3.1) | Applies the finalize state filter (3246-3250), sets `finalized` and, on success, creates the cleanup record with the list fixed from the old data (read from the blob at the expected generation, which is the Java's local `existingRepositoryData`, immutable) and the new data (`cleanup_old_metadata_blobs`). The root range is `max(max(expected-1,0), new-1000)` up to `new-1` as in the Java. The finalize context's obsolete generations (`FinalizeSnapshotContext.obsoleteShardGenerations`, from clones and replaced statuses) are always empty here. An empty list makes no record, as the Java starts no task. The re-basing of other operations' `repositoryStateId` (3395-3425) is not modelled, because no other operation exists. **open**: the repository UUID update (3241-3245) is ignored. | none |
 
 ## `Blob_Store_Repository_Finalize.thy`: cleanup after finalize
@@ -95,7 +94,7 @@ section "Tasks and records" at the end.
 | Model | Java | Reason |
 | --- | --- | --- |
 | `repository_store`, `root_generation` as variable names | local variables | `blob_store`, `generation`, `repository_metadata`, `snapshots` and `shard_generations` are record selectors, so variables use other names (see the overview of `Blob_Store_Repository.thy`). |
-| `Index_generation_blob`, `Index_latest_blob`, `Snapshot_info_blob`, ... | blob file names | One constructor per kind of blob name, instead of strings. |
+| `Index_generation_blob`, `Snapshot_info_blob`, ... | blob file names | One constructor per kind of blob name, instead of strings. |
 
 ## Open questions
 
@@ -104,3 +103,7 @@ section "Tasks and records" at the end.
 - JAVA-5 and JAVA-6 (JAVA_ISSUES.md) are candidates that touch the rules `write_metadata_blob` and `set_pending_generation`.
 - `delete_old_metadata_blob` deletes one blob per step in any order, where the Java deletes the whole list in one bulk call that only logs a failure. The model is finer, which covers every order the bulk delete may take, but a failed or partial bulk delete is not modelled.
 - The ghosts `written_repository_data`, `finalization_generations` and `finalized` have no Java counterpart. No rule reads them in a guard; they only record the history that `no_lost_updates` and `generation_monotonic` are stated over.
+
+## Excluded
+
+- `maybeWriteIndexLatest` (BSR 3301-3322): the best-effort overwrite of `index.latest` after the write of `index-<generation>`. A stuck master can overwrite `index.latest` with an older number, so it is not a sound way for a reader to find the root (assumption A10). Remote readers find the root by listing. The model has no rule, blob name or blob content for it.

@@ -109,6 +109,5 @@ must decide whether a rejected write counts as a written generation (the M2.5 re
 - Which writes count toward "written generations" when a zombie's step 3 fails (above).
 - `index.latest` and `SUPPORT_URL_REPO`: **excluded from the model until much later** (A10). A stuck master can
   overwrite `index.latest` with an older number, so it is not a sound way for a reader to find the root. The model
-  currently still writes it in one rule; removing that rule, its content constructor and the clauses that mention it
-  is a scheduled change that touches no theorem, since nothing reads or references it.
+  has no rule, blob name or content for it.
 - The reset of `generation` in the unknown and empty cases in step 1 (MT, A8).
