@@ -284,3 +284,20 @@ Entry format:
   - Why: user direction. It is also a fix that does not depend on the create's view being current.
   - Addendum (user): the create is assumed to resolve against the safe `RepositoryData` current when its cluster-state task runs. If the Java does not guarantee that, it is a separate bug.
   - Risk and how to reverse: rework of what L3 was built on (it was proved partly on the guard). The new L3 should be easier: a dropped container is named by no entry at the commit, and a later create cannot name it.
+
+- **D39: The create-side A11 guard is removed; the delete's commit preserves the index ids of the entries; creates resolve index ids as the Java does** (user direction, D38; encoding)
+  - Decision: `delete_dropped_indices`, `removal_dropped_indices`, `present_indices`, `remaining_indices` (System_Steps) and the guard conjunct of `sip_alone` are removed, with D36's `sip_create_ready` (it only existed
+    for the interval the guard had to cover). The delete's event `Delete_published result preserved` carries the index ids that `SnapshotsInProgress` mentions at the commit; `delete_removals` excludes them from the
+    containers to drop (`removed_containers .. - preserved`), and the rule `root_publish_delete` fixes `preserved = entry_indices (system_sip sys)`. The delete does not import SIP: the set is an event parameter.
+    `delete_position_ok` says `exists preserved. removals = delete_removals ... preserved` after the commit, and the unreferenced property `forall published preserved` before it.
+    A create takes index ids by `create_indices_ok`: each is an id of the safe data (the data at the master's safe generation, read at the step), an id of an entry, or an id outside the new ghost
+    `system_minted_indices` (A3 for index ids, A11), which the create extends.
+  - Why: the maintainer's chosen fix (D38). The create reads the safe data current at its step (maintainer's answer to the question whether it can read the old data after the commit).
+  - Risk and how to reverse: L3 is restated (below); the earlier proofs that did not use the guard were unaffected (L4, L1a, L1b built unchanged apart from the arity of `delete_removals`).
+
+- **D40: A create does not run between the commit in the register and the master's update of its safe generation** (user direction, maintainer's answer, encoding)
+  - Decision: `create_indices_ok` also requires `generation (system_metadata ..) = safe_generation (system_sip ..)` for a create that takes index ids. In the model the commit in the register (`root_publish_*`) and the master's update of
+    the safe generation (`finalize_report`, `delete_report`) are separate steps; between them the safe data the master holds is the old data while the register has the new generation, and a create there would read stale data.
+  - Why: the Java commits the root generation in one cluster-state task and a create is a cluster-state task that reads the safe data current at that time (maintainer), so the interval is not visible to a create. The guard removes steps only.
+  - Risk and how to reverse: none. If the Java reads the data before the task (the cached `RepositoryData` captured at submission, `SnapshotsService.java:372-390`, with a resubmission when the repository metadata changed,
+    lines 2073-2093), a create can in principle resolve against data that is one commit behind; that is not part of JAVA-10 and is a candidate separate issue (reported in the M5-9 report, not added to `JAVA_ISSUES.md`).

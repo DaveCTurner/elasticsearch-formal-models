@@ -134,8 +134,8 @@ proof -
     assume "delete_send_write_index_gen new_data expected local shared local' shared'"
     then show ?thesis by (auto simp: delete_send_write_index_gen_def)
   next
-    fix new_generation
-    assume "delete_receive_published new_generation local shared local' shared'"
+    fix new_generation preserved
+    assume "delete_receive_published new_generation preserved local shared local' shared'"
     then show ?thesis by (auto simp: delete_receive_published_def)
   next
     fix new_generation shard_gens
@@ -271,7 +271,7 @@ theorem dc_g4_removal_after_publication:
   obtains run rewrite_map new_data published where
     "local = Some (Emit_removal_list run rewrite_map new_data published (blobs, containers))"
     "empty_repo_gen < published" "run_expected run < published"
-    "(blobs, containers) = delete_removals run rewrite_map new_data published"
+    "\<exists>preserved. (blobs, containers) = delete_removals run rewrite_map new_data published preserved"
 proof -
   from assms(2) obtain run rewrite_map new_data published where
     position: "local = Some (Emit_removal_list
@@ -283,7 +283,8 @@ proof -
     by (auto simp: delete_step_def delete_emit_removal_list_def)
   from delete_guarantee_position[OF delete_guarantee_holds[OF assms(1)] position]
   obtain positive: "empty_repo_gen < published" "run_expected run < published"
-    and list: "(blobs, containers) = delete_removals run rewrite_map new_data published"
+    and list: "\<exists>preserved. (blobs, containers)
+                           = delete_removals run rewrite_map new_data published preserved"
     by (auto simp only: delete_position_ok.simps)
   from position positive list show thesis by (rule that)
 qed
@@ -297,7 +298,7 @@ theorem dc_g4_list_fixed_by_publication:
   assumes "delete_step
                local
                shared
-               (Some (Delete_published (Published new_generation)))
+               (Some (Delete_published (Published new_generation) preserved))
                local'
                shared'"
   obtains run rewrite_map new_data where
@@ -307,7 +308,7 @@ theorem dc_g4_list_fixed_by_publication:
                         rewrite_map
                         new_data
                         new_generation
-                        (delete_removals run rewrite_map new_data new_generation))"
+                        (delete_removals run rewrite_map new_data new_generation preserved))"
   using assms by (auto simp: delete_step_def delete_receive_published_def)
 
 theorem dc_g4_list_carried:
@@ -333,7 +334,7 @@ theorem dc_g5_published_data:
     and "delete_step
              local
              shared
-             (Some (Delete_published (Published new_generation)))
+             (Some (Delete_published (Published new_generation) preserved))
              local'
              shared'"
   obtains run rewrite_map new_data where
@@ -473,17 +474,17 @@ text \<open>
 theorem dc_g6_removals_unreferenced:
   assumes "delete.reachable_state local shared"
     and "local = Some (Report_deleted run rewrite_map new_data published removals)"
-  shows "removals = delete_removals run rewrite_map new_data published"
+  shows "\<exists>preserved. removals = delete_removals run rewrite_map new_data published preserved"
     and "removals_unreferenced (delete_store shared) new_data removals"
     and "delete_store shared (Index_generation_blob published) = Some (Repository_data_blob new_data)"
 proof -
   from delete_guarantee_position[OF delete_guarantee_holds[OF assms(1)] assms(2)]
   obtain
-    list: "removals = delete_removals run rewrite_map new_data published"
+    list: "\<exists>preserved. removals = delete_removals run rewrite_map new_data published preserved"
     and unreferenced: "removals_unreferenced (delete_store shared) new_data removals"
     and blob: "delete_store shared (Index_generation_blob published) = Some (Repository_data_blob new_data)"
     by (auto simp only: delete_position_ok.simps)
-  show "removals = delete_removals run rewrite_map new_data published" by (rule list)
+  show "\<exists>preserved. removals = delete_removals run rewrite_map new_data published preserved" by (rule list)
   show "removals_unreferenced (delete_store shared) new_data removals" by (rule unreferenced)
   show "delete_store shared (Index_generation_blob published) = Some (Repository_data_blob new_data)"
     by (rule blob)
@@ -497,11 +498,11 @@ text \<open>
 theorem dc_g1_removals_fixed:
   assumes "delete.reachable_state local shared"
     and "local = Some (Emit_removal_list run rewrite_map new_data published removals)"
-  shows "removals = delete_removals run rewrite_map new_data published"
+  shows "\<exists>preserved. removals = delete_removals run rewrite_map new_data published preserved"
 proof -
   from delete_guarantee_position[OF delete_guarantee_holds[OF assms(1)] assms(2)]
   obtain
-    list: "removals = delete_removals run rewrite_map new_data published"
+    list: "\<exists>preserved. removals = delete_removals run rewrite_map new_data published preserved"
     by (auto simp only: delete_position_ok.simps)
   show ?thesis by (rule list)
 qed

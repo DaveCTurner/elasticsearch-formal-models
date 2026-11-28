@@ -441,8 +441,8 @@ next
   assume "delete_send_write_index_gen new_data expected local shared local' shared'"
   then show ?thesis by (auto simp: delete_send_write_index_gen_def)
 next
-  fix new_generation
-  assume "delete_receive_published new_generation local shared local' shared'"
+  fix new_generation preserved
+  assume "delete_receive_published new_generation preserved local shared local' shared'"
   then show ?thesis by (auto simp: delete_receive_published_def)
 next
   fix new_generation shard_gens

@@ -294,7 +294,8 @@ lemma delete_removals_unreferenced:
                   run
                   rewrite_map
                   (remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run))
-                  published)"
+                  published
+                  preserved)"
   unfolding removals_unreferenced_def
 proof (intro allI impI)
   fix blob_name
@@ -305,7 +306,8 @@ proof (intro allI impI)
                                             (run_targets run)
                                             (rewrite_updates rewrite_map)
                                             (run_old run))
-                                       published)
+                                       published
+                                       preserved)
                   \<or> (\<exists>index. blob_index blob_name = Some index
                              \<and> index \<in> snd (delete_removals
                                                 run
@@ -314,7 +316,8 @@ proof (intro allI impI)
                                                      (run_targets run)
                                                      (rewrite_updates rewrite_map)
                                                      (run_old run))
-                                                published))"
+                                                published
+                                                preserved))"
   let ?new = "remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)"
   from member consider
       (stale) "blob_name \<in> stale_root_blobs ?new published (run_root_blobs run)"
@@ -469,10 +472,15 @@ proof (rule delete_guarantee_with_position[OF assms(1)])
           \<longrightarrow> shard_progress_ok shared run key progress"
     using progress by blast
   from position' local' have position_def: "position = Await_publication run rewrite_map new_data" by simp
-  have removals: "\<forall>published. removals_unreferenced
-                                  (delete_store shared)
-                                  new_data
-                                  (delete_removals run rewrite_map new_data published)"
+  have removals: "\<forall>published preserved. removals_unreferenced
+                                            (delete_store shared)
+                                            new_data
+                                            (delete_removals
+                                                 run
+                                                 rewrite_map
+                                                 new_data
+                                                 published
+                                                 preserved)"
     unfolding new_data by (intro allI delete_removals_unreferenced[OF history progress_ok])
   have names: "inj_on snapshot_name_of (snapshots new_data)"
     using sound unfolding new_data delete_data_sound_def
@@ -565,7 +573,7 @@ qed
 
 lemma delete_receive_published_guarantee:
   assumes "delete_guarantee local shared"
-    and "delete_receive_published new_generation local shared local' shared'"
+    and "delete_receive_published new_generation preserved local shared local' shared'"
   shows "delete_guarantee local' shared'"
 proof (rule delete_guarantee_with_position[OF assms(1)])
   from assms(2) show "shared' = shared" by (auto simp: delete_receive_published_def)
@@ -580,7 +588,12 @@ proof (rule delete_guarantee_with_position[OF assms(1)])
                                     rewrite_map
                                     new_data
                                     new_generation
-                                    (delete_removals run rewrite_map new_data new_generation))"
+                                    (delete_removals
+                                         run
+                                         rewrite_map
+                                         new_data
+                                         new_generation
+                                         preserved))"
     by (auto simp: delete_receive_published_def)
   from delete_guarantee_position[OF assms(1) position]
   obtain
@@ -594,10 +607,15 @@ proof (rule delete_guarantee_with_position[OF assms(1)])
               = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)"
     and refs: "references_present (delete_store shared) new_data"
     and history: "history_sound (delete_store shared) new_data"
-    and removals: "\<forall>published. removals_unreferenced
-                                   (delete_store shared)
-                                   new_data
-                                   (delete_removals run rewrite_map new_data published)"
+    and removals: "\<forall>published preserved. removals_unreferenced
+                                             (delete_store shared)
+                                             new_data
+                                             (delete_removals
+                                                  run
+                                                  rewrite_map
+                                                  new_data
+                                                  published
+                                                  preserved)"
     by (auto simp only: delete_position_ok.simps)
   from position' local' have position_def:
     "position = Report_deleted
@@ -605,10 +623,10 @@ proof (rule delete_guarantee_with_position[OF assms(1)])
                     rewrite_map
                     new_data
                     new_generation
-                    (delete_removals run rewrite_map new_data new_generation)" by simp
+                    (delete_removals run rewrite_map new_data new_generation preserved)" by simp
   show "delete_position_ok shared position"
     using above blob member names complete rewritten in_shards used new refs history removals
-    by (simp add: position_def)
+    by (auto simp: position_def delete_position_ok.simps)
 qed
 
 lemma delete_report_done_guarantee:
@@ -633,7 +651,8 @@ proof (rule delete_guarantee_with_position[OF assms(1)])
     and used: "delete_list_uuids_used shared run rewrite_map"
     and new: "new_data
               = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)"
-    and removals: "removals = delete_removals run rewrite_map new_data new_generation"
+    and removals: "\<exists>preserved. removals
+                               = delete_removals run rewrite_map new_data new_generation preserved"
     by (auto simp only: delete_position_ok.simps)
   from position' local' have position_def:
     "position = Emit_removal_list run rewrite_map new_data new_generation removals" by simp
@@ -695,8 +714,8 @@ next
   from delete_send_write_index_gen_guarantee[OF assms(1) this]
   show ?thesis .
 next
-  fix new_generation
-  assume "delete_receive_published new_generation local shared local' shared'"
+  fix new_generation preserved
+  assume "delete_receive_published new_generation preserved local shared local' shared'"
   from delete_receive_published_guarantee[OF assms(1) this]
   show ?thesis .
 next

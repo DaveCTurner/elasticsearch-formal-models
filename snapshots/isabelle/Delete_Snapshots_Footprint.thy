@@ -451,7 +451,7 @@ qed
 text \<open>The commit adds the root blob that holds the new data to the footprint, and nothing else.\<close>
 
 lemma delete_protects_receive_published:
-  assumes "delete_receive_published new_generation local shared local' shared'"
+  assumes "delete_receive_published new_generation preserved local shared local' shared'"
   shows "delete_protects local' shared'
           = delete_protects local shared \<union> {Index_generation_blob new_generation}"
   using assms

@@ -484,7 +484,8 @@ lemma delete_removals_root_below:
                                                           run
                                                           rewrite_map
                                                           new_data
-                                                          published)"
+                                                          published
+                                                          preserved)"
   shows "root_generation < published"
   using assms
   by (auto simp: delete_removals_def stale_root_blobs_def unreferenced_index_metadata_def
@@ -684,11 +685,12 @@ proof -
                                                  published
                                                  (blobs, containers))"
         using delete_step_removal_emitted by blast
-      from assms(1) position have
-        removals: "(blobs, containers) = delete_removals run rewrite_map new_data published"
+      from assms(1) position obtain preserved where
+        removals: "(blobs, containers)
+                   = delete_removals run rewrite_map new_data published preserved"
         and in_shards: "rewrite_blobs_in_shards rewrite_map"
         by (auto simp: system_guarantee_def delete_guarantee_def)
-      from removals have "blobs = fst (delete_removals run rewrite_map new_data published)"
+      from removals have "blobs = fst (delete_removals run rewrite_map new_data published preserved)"
         by (metis fst_conv)
       with delete_removals_root_below[OF in_shards]
       have below:
@@ -843,7 +845,7 @@ lemma cleanup_blob_uuid:
       obsolete_shard_generation_blobs_def)
 
 lemma delete_removals_uuid:
-  assumes "blob_name \<in> fst (delete_removals run rewrite_map new_data published)"
+  assumes "blob_name \<in> fst (delete_removals run rewrite_map new_data published preserved)"
     and "blob_uuid blob_name = Some uuid"
   shows "blob_name \<in> unreferenced_index_metadata (run_old run) (run_targets run)
                      \<union> rewrite_removal_blobs rewrite_map"
@@ -1008,11 +1010,17 @@ proof -
                                                  published
                                                  (blobs, containers))"
         using delete_step_removal_emitted by blast
-      from assms(1) position have
-        removals: "(blobs, containers) = delete_removals run rewrite_map new_data published"
+      from assms(1) position obtain preserved where
+        removals: "(blobs, containers)
+                   = delete_removals run rewrite_map new_data published preserved"
         and used: "delete_list_uuids_used (delete_view (system_common sys)) run rewrite_map"
         by (auto simp: system_guarantee_def delete_guarantee_def)
-      from removals have blobs: "blobs = fst (delete_removals run rewrite_map new_data published)"
+      from removals have blobs: "blobs = fst (delete_removals
+                                                  run
+                                                  rewrite_map
+                                                  new_data
+                                                  published
+                                                  preserved)"
         by (metis fst_conv)
       have blobs_ok: "\<And>blob_name uuid. blob_name \<in> blobs \<Longrightarrow> blob_uuid blob_name = Some uuid \<Longrightarrow>
           uuid \<in> chosen_uuids (system_common sys')"
@@ -1121,7 +1129,7 @@ lemma cleanup_blob_not_derived:
   by (auto simp: cleanup_old_metadata_blobs_def obsolete_root_blobs_def obsolete_shard_generation_blobs_def)
 
 lemma delete_removals_derived:
-  assumes "blob_name \<in> fst (delete_removals run rewrite_map new_data published)"
+  assumes "blob_name \<in> fst (delete_removals run rewrite_map new_data published preserved)"
     and "blob_derived_snapshot blob_name = Some snapshot_id"
   shows "blob_name \<in> delete_position_listed (Emit_removal_list
                                                  run
@@ -1315,10 +1323,15 @@ proof -
                                                  published
                                                  (blobs, containers))"
         using delete_step_removal_emitted by blast
-      from assms(1) position have removals: "(blobs, containers)
-                                             = delete_removals run rewrite_map new_data published"
+      from assms(1) position obtain preserved where removals: "(blobs, containers)
+                                             = delete_removals
+                                                   run
+                                                   rewrite_map
+                                                   new_data
+                                                   published
+                                                   preserved"
         by (auto simp: system_guarantee_def delete_guarantee_def)
-      then have blobs: "blobs = fst (delete_removals run rewrite_map new_data published)" by (metis fst_conv)
+      then have blobs: "blobs = fst (delete_removals run rewrite_map new_data published preserved)" by (metis fst_conv)
       show ?thesis
         unfolding live_fresh_snapshots_def
       proof (intro ballI allI impI)
@@ -1332,8 +1345,9 @@ proof -
         proof
           assume eq: "removal_record_blobs record' = blobs"
           from member eq have "blob_name \<in> blobs" by simp
-          with blobs delete_removals_derived[OF _ derived, of run rewrite_map new_data published
-              "(blobs, containers)"] have "blob_name \<in> delete_position_listed
+          with blobs delete_removals_derived[where run=run and rewrite_map=rewrite_map and new_data=new_data
+              and published=published and preserved=preserved and removals="(blobs, containers)",
+              OF _ derived] have "blob_name \<in> delete_position_listed
               (Emit_removal_list run rewrite_map new_data published (blobs, containers))" by simp
           with assms(4) position derived have "snapshot_id \<in> system_created sys
                                                \<and> snapshot_id \<notin> entry_snapshots (system_sip sys)"

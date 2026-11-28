@@ -74,7 +74,8 @@ definition system_initial :: "system \<Rightarrow> bool"
     \<and> system_removal.removal_initial (system_removal sys) (removal_shared_of sys)
     \<and> restore_initial (system_restore sys) (restore_view (system_common sys))
     \<and> system_results (system_common sys) = (\<lambda>snapshot_id index_shard. None)
-    \<and> system_created sys = {}"
+    \<and> system_created sys = {}
+    \<and> system_minted_indices sys = {}"
 
 text \<open>
   The guarantee of the system is the conjunction of the guarantees of the components, each on its
@@ -119,12 +120,19 @@ text \<open>
   create gets a new id. The fix is a change to the Java; at the pinned commit the id comes from the
   request, so a retry reuses it.
 
-  A11 (JAVA-10) is the guard on the index ids of the same event: the rule @{text sip_alone} also
-  requires the indices of the shards of a create to avoid the containers that the delete in flight
-  will drop (@{text delete_dropped_indices}) and the containers that a removal still has to drop
-  (@{text removal_dropped_indices}). At the pinned commit a create resolves an index id against the
-  safe data, which still names an index that a running delete is about to remove, so the model
-  needs this guard to be assumed fixed in the Java. The guards remove steps only.
+  The index ids of a create are resolved as the Java does (@{text RepositoryData.resolveNewIndices},
+  @{text "RepositoryData.java:584-598"}): an index name that is in the safe data keeps the id of
+  that data, a name that an entry in flight has takes that entry's id, and any other name gets a
+  fresh id. The model has index ids, not names, so the rule @{text sip_alone} requires each index id
+  of a create to be an id of the safe data, an id of an entry, or an id outside
+  @{text system_minted_indices} (A3 for index ids), and adds the ids of the create to that ghost.
+  A11 (JAVA-10, delete-side fix): the create may therefore reuse the id of an index that a running
+  delete is about to drop, and the delete's commit preserves every index id of the entries at that
+  moment (@{text Delete_published}). The commit of a root generation is one cluster-state task, and
+  a create that resolved its ids against the data before it is resubmitted with the new data
+  (@{text "SnapshotsService.java:2073-2093"}), so no create resolves against the old safe data once
+  the register has the new generation: the rule does not take a create between the commit in the
+  register and the master's update of its safe generation.
 \<close>
 
 definition event_snapshots :: "sip_event option \<Rightarrow> snapshot_id set"
@@ -143,76 +151,34 @@ definition event_indices :: "sip_event option \<Rightarrow> index_id set"
        Some (Create_snapshot _ keys) \<Rightarrow> fst ` keys
      | _ \<Rightarrow> {})"
 
-text \<open>
-  The index ids of the containers that hold a blob.
-\<close>
+text \<open>The indices of the shards of the entries of the master.\<close>
 
-definition present_indices :: "repository_blob_store \<Rightarrow> index_id set"
-  where "present_indices repository_store =
-    {index. \<exists>blob_name. repository_store blob_name \<noteq> None \<and> blob_index blob_name = Some index}"
+definition entry_indices :: "sip_state \<Rightarrow> index_id set"
+  where "entry_indices state =
+    {index. \<exists>entry \<in> set (entries state). \<exists>shard. shards entry (index, shard) \<noteq> None}"
 
-text \<open>
-  The index containers that the delete in flight will drop, as far as the delete has fixed them
-  (JAVA-10, A11). The delete drops a listed container that the new data does not name
-  (@{const removed_containers}). Once it has listed the containers (@{text Rewrite_shards}) the
-  set is the listing without the indices of the data without the targets; before that, the
-  listing is not known, and the model takes the containers that are present now, without the
-  indices of the data that the delete read (or will read, at the expected generation) without the
-  targets. After the new data is built, and after it is reported, the set is fixed. A model of a
-  delete that does not exist is empty.
-\<close>
+text \<open>The indices of the repository data of a generation (none if the blob is absent).\<close>
 
-definition remaining_indices ::
-  "snapshot_id set \<Rightarrow> repository_data \<Rightarrow> index_id set"
-  where "remaining_indices targets old =
-    data_indices (remove_snapshots targets (\<lambda>shard_key. None) old)"
-
-definition delete_dropped_indices :: "repository_blob_store \<Rightarrow> delete_local \<Rightarrow> index_id set"
-  where "delete_dropped_indices repository_store position =
-    (case position of
-       None \<Rightarrow> {}
-     | Some (List_root_blobs targets expected) \<Rightarrow>
-         present_indices repository_store
-           - (case repository_data_at repository_store expected of
-                Some old \<Rightarrow> remaining_indices targets old
-              | None \<Rightarrow> {})
-     | Some (Read_old_data targets expected root_blobs) \<Rightarrow>
-         present_indices repository_store
-           - (case repository_data_at repository_store expected of
-                Some old \<Rightarrow> remaining_indices targets old
-              | None \<Rightarrow> {})
-     | Some (List_index_containers targets expected root_blobs old) \<Rightarrow>
-         present_indices repository_store - remaining_indices targets old
-     | Some (Rewrite_shards run rewrite_map) \<Rightarrow>
-         run_containers run - remaining_indices (run_targets run) (run_old run)
-     | Some (Await_publication run rewrite_map new_data) \<Rightarrow>
-         removed_containers new_data (run_containers run)
-     | Some (Report_deleted run rewrite_map new_data published removals) \<Rightarrow> snd removals
-     | Some (Emit_removal_list run rewrite_map new_data published removals) \<Rightarrow> snd removals)"
+definition safe_data_indices :: "repository_blob_store \<Rightarrow> generation \<Rightarrow> index_id set"
+  where "safe_data_indices repository_store safe =
+    (case repository_data_at repository_store safe of
+       Some repository_data \<Rightarrow> data_indices repository_data
+     | None \<Rightarrow> {})"
 
 text \<open>
-  The master starts a delete and sends it its request in one master-service task as far as a create
-  is concerned: a create needs the master-service thread to compute its ids, so none runs between the
-  start of the delete (its entry is @{const Delete_started}, the slot is free) and the delete's
-  request, which takes the slot. The rule @{text sip_alone} therefore does not take a create while a
-  delete is started and the slot is not yet held by it.
+  The index ids a create may take: each is an id of the safe data, an id of an entry in flight, or
+  fresh (never minted, A3 for index ids). A create does not run between the commit of a root
+  generation in the register and the master's update of its safe generation.
 \<close>
 
-definition sip_create_ready :: "sip_state \<Rightarrow> sip_event option \<Rightarrow> bool"
-  where "sip_create_ready state event =
-    (case event of
-       Some (Create_snapshot _ _) \<Rightarrow>
-         \<not> executing_deletion (deletions state)
-       \<or> (\<exists>expected. write_task state = Write_deleting expected)
-     | _ \<Rightarrow> True)"
-
-text \<open>
-  The index containers that a removal still has to drop.
-\<close>
-
-definition removal_dropped_indices :: "removal_local \<Rightarrow> index_id set"
-  where "removal_dropped_indices local =
-    (\<Union>record \<in> ran (removal_records local). removal_containers_left record)"
+definition create_indices_ok :: "system \<Rightarrow> sip_event option \<Rightarrow> bool"
+  where "create_indices_ok sys event =
+    ((\<forall>index \<in> event_indices event.
+        index \<in> safe_data_indices (system_store (system_common sys)) (safe_generation (system_sip sys))
+        \<or> index \<in> entry_indices (system_sip sys)
+        \<or> index \<notin> system_minted_indices sys)
+     \<and> (event_indices event \<noteq> {}
+         \<longrightarrow> generation (system_metadata (system_common sys)) = safe_generation (system_sip sys)))"
 
 text \<open>
   The result that the master records when it accepts a shard's report: the generation the shard
@@ -238,16 +204,12 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
     sip_alone:
       "\<lbrakk> sip_step (system_sip sys) event sip_after;
          sip_local_event (system_sip sys) event;
-         sip_create_ready (system_sip sys) event;
          event_snapshots event \<inter> system_created sys = {};
-         event_indices event
-           \<inter> (delete_dropped_indices (system_store (system_common sys)) (system_delete sys)
-                \<union> removal_dropped_indices (system_removal sys))
-       =
-        {};
+         create_indices_ok sys event;
          sys' = sys\<lparr>
-           system_sip     := sip_after,
-           system_created := system_created sys \<union> event_snapshots event
+           system_sip            := sip_after,
+           system_created        := system_created sys \<union> event_snapshots event,
+           system_minted_indices := system_minted_indices sys \<union> event_indices event
          \<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Sip_component} sys sys'"
   | publish_markers:
@@ -400,7 +362,7 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
          delete_step
              (system_delete sys)
              (delete_view (system_common sys))
-             (Some (Delete_published result))
+             (Some (Delete_published result (entry_indices (system_sip sys))))
              delete_after (delete_view (system_common sys));
          sys' = sys\<lparr>
            system_root   := root_after,

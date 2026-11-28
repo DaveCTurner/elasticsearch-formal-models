@@ -74,6 +74,7 @@ record system =
   system_removal :: removal_local
   system_restore :: restore_local
   system_created :: "snapshot_id set"
+  system_minted_indices :: "index_id set"
   system_common :: system_shared
 
 text \<open>
@@ -83,6 +84,11 @@ text \<open>
   and the names derived from it (@{text "snap-<uuid>.dat"}, @{text "meta-<uuid>.dat"}) are never
   written again after the snapshot has gone. The create rule of the system chooses an id outside
   this set (@{text System_Steps}). It is not in the shared part, since no component reads it.
+
+  @{text system_minted_indices} is the same kind of ghost for index ids (A3 for index ids): the index
+  ids that a create has ever taken as new. A create resolves an index name as the Java does
+  (@{text RepositoryData.resolveNewIndices}): the id in the safe data if the name is there, the id of
+  an entry in flight if one has the name, and otherwise a fresh id, which is outside this set.
 \<close>
 
 subsection \<open>The view the protected set reads\<close>

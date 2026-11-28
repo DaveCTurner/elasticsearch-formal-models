@@ -112,7 +112,7 @@ text \<open>
 datatype delete_event =
     Delete_requested delete_request
   | Delete_write_sent root_write_request
-  | Delete_published root_write_result
+  | Delete_published root_write_result "index_id set"
   | Delete_reported delete_response
   | Removal_emitted delete_cleanup_request
 
@@ -181,12 +181,13 @@ text \<open>
 \<close>
 
 definition delete_removals ::
-  "delete_run \<Rightarrow> shard_rewrites \<Rightarrow> repository_data \<Rightarrow> generation \<Rightarrow> blob_name set \<times> index_id set"
-  where "delete_removals run rewrite_map new_data published =
+  "delete_run \<Rightarrow> shard_rewrites \<Rightarrow> repository_data \<Rightarrow> generation \<Rightarrow> index_id set
+    \<Rightarrow> blob_name set \<times> index_id set"
+  where "delete_removals run rewrite_map new_data published preserved =
     (stale_root_blobs new_data published (run_root_blobs run)
        \<union> unreferenced_index_metadata (run_old run) (run_targets run)
        \<union> rewrite_removal_blobs rewrite_map,
-     removed_containers new_data (run_containers run))"
+     removed_containers new_data (run_containers run) - preserved)"
 
 text \<open>
   The shard generations the response carries: for each shard the generation of the new data,
@@ -429,11 +430,17 @@ text \<open>
   sent. The removal list is fixed here, from the old and new data and the generation
   (@{text "cleanupUnlinkedRootAndIndicesBlobs"}, @{text "cleanupUnlinkedShardLevelBlobs"}), and
   carried unchanged.
+
+  A11 (JAVA-10, delete-side fix): the commit is a cluster-state task, which re-checks the cluster
+  state. The event carries the index ids that @{text SnapshotsInProgress} mentions at that moment
+  (the @{text preserved} set), and the containers to drop exclude them: such an index keeps its
+  objects (they leak, accepted). The delete does not read the master's state: the set arrives as
+  a parameter of the event, which the system fixes to the indices of the entries.
 \<close>
 
 definition delete_receive_published ::
-  "generation \<Rightarrow> delete_local \<Rightarrow> delete_shared \<Rightarrow> delete_local \<Rightarrow> delete_shared \<Rightarrow> bool"
-  where "delete_receive_published new_generation local shared local' shared' =
+  "generation \<Rightarrow> index_id set \<Rightarrow> delete_local \<Rightarrow> delete_shared \<Rightarrow> delete_local \<Rightarrow> delete_shared \<Rightarrow> bool"
+  where "delete_receive_published new_generation preserved local shared local' shared' =
     (\<exists>run rewrite_map new_data.
        local = Some (Await_publication run rewrite_map new_data)
        \<and> run_expected run < new_generation
@@ -445,7 +452,7 @@ definition delete_receive_published ::
                             rewrite_map
                             new_data
                             new_generation
-                            (delete_removals run rewrite_map new_data new_generation))
+                            (delete_removals run rewrite_map new_data new_generation preserved))
        \<and> shared' = shared)"
 
 text \<open>
@@ -496,9 +503,9 @@ definition delete_step ::
      \<or> (\<exists>new_data expected.
           event = Some (Delete_write_sent (Write_index_gen new_data expected))
           \<and> delete_send_write_index_gen new_data expected local shared local' shared')
-     \<or> (\<exists>new_generation.
-          event = Some (Delete_published (Published new_generation))
-          \<and> delete_receive_published new_generation local shared local' shared')
+     \<or> (\<exists>new_generation preserved.
+          event = Some (Delete_published (Published new_generation) preserved)
+          \<and> delete_receive_published new_generation preserved local shared local' shared')
      \<or> (\<exists>new_generation shard_gens.
           event = Some (Delete_reported (Delete_done new_generation shard_gens))
           \<and> delete_report_done new_generation shard_gens local shared local' shared')
@@ -768,10 +775,10 @@ primrec delete_position_ok :: "delete_shared \<Rightarrow> delete_position \<Rig
      \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)
      \<and> references_present (delete_store shared) new_data
      \<and> history_sound (delete_store shared) new_data
-     \<and> (\<forall>published. removals_unreferenced
-                        (delete_store shared)
-                        new_data
-                        (delete_removals run rewrite_map new_data published)))"
+     \<and> (\<forall>published preserved. removals_unreferenced
+                                  (delete_store shared)
+                                  new_data
+                                  (delete_removals run rewrite_map new_data published preserved)))"
   | "delete_position_ok shared (Report_deleted run rewrite_map new_data published removals) =
     (empty_repo_gen < published
      \<and> run_expected run < published
@@ -785,7 +792,7 @@ primrec delete_position_ok :: "delete_shared \<Rightarrow> delete_position \<Rig
      \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)
      \<and> references_present (delete_store shared) new_data
      \<and> history_sound (delete_store shared) new_data
-     \<and> removals = delete_removals run rewrite_map new_data published
+     \<and> (\<exists>preserved. removals = delete_removals run rewrite_map new_data published preserved)
      \<and> removals_unreferenced (delete_store shared) new_data removals)"
   | "delete_position_ok shared (Emit_removal_list run rewrite_map new_data published removals) =
     (empty_repo_gen < published
@@ -796,7 +803,7 @@ primrec delete_position_ok :: "delete_shared \<Rightarrow> delete_position \<Rig
      \<and> rewrite_blobs_in_shards rewrite_map
      \<and> delete_list_uuids_used shared run rewrite_map
      \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)
-     \<and> removals = delete_removals run rewrite_map new_data published)"
+     \<and> (\<exists>preserved. removals = delete_removals run rewrite_map new_data published preserved))"
 
 definition delete_guarantee :: "delete_local \<Rightarrow> delete_shared \<Rightarrow> bool"
   where "delete_guarantee local shared =

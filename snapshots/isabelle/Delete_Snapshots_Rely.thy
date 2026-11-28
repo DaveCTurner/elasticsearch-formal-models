@@ -335,6 +335,18 @@ lemma delete_list_uuids_used_rely:
   shows "delete_list_uuids_used shared' run rewrite_map"
   using assms by (auto simp: delete_list_uuids_used_def rely_delete_fresh_def)
 
+lemma delete_position_ok_emit_rely:
+  assumes "delete_position_ok shared (Emit_removal_list run rewrite_map new_data published removals)"
+    and "rely_delete_fresh shared shared'"
+  shows "delete_position_ok shared' (Emit_removal_list run rewrite_map new_data published removals)"
+proof -
+  from assms(1) have used: "delete_list_uuids_used shared run rewrite_map"
+    by (simp add: delete_position_ok.simps)
+  from delete_list_uuids_used_rely[OF used assms(2)] assms(1)
+  show ?thesis
+    by (auto simp: delete_position_ok.simps)
+qed
+
 lemma delete_position_ok_after_rely:
   assumes "delete_position_ok shared position"
     and "local = Some position"
@@ -579,10 +591,15 @@ proof -
                 = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)"
       and refs: "references_present (delete_store shared) new_data"
       and history: "history_sound (delete_store shared) new_data"
-      and removals: "\<forall>published. removals_unreferenced
-                                     (delete_store shared)
-                                     new_data
-                                     (delete_removals run rewrite_map new_data published)"
+      and removals: "\<forall>published preserved. removals_unreferenced
+                                               (delete_store shared)
+                                               new_data
+                                               (delete_removals
+                                                    run
+                                                    rewrite_map
+                                                    new_data
+                                                    published
+                                                    preserved)"
       unfolding Await_publication delete_position_ok.simps by blast+
     from protected Await_publication have reach:
       "\<forall>blob_name \<in> reachable_blobs (delete_store shared) new_data.
@@ -597,10 +614,15 @@ proof -
       by blast+
     from history_sound_stays[OF history blobs_kept_mono[OF kept referenced_blobs_reachable]]
     have history': "history_sound (delete_store shared') new_data" .
-    from removals have "\<forall>published. removals_unreferenced
-                                        (delete_store shared')
-                                        new_data
-                                        (delete_removals run rewrite_map new_data published)"
+    from removals have "\<forall>published preserved. removals_unreferenced
+                                                  (delete_store shared')
+                                                  new_data
+                                                  (delete_removals
+                                                       run
+                                                       rewrite_map
+                                                       new_data
+                                                       published
+                                                       preserved)"
       using removals_unreferenced_stays[OF same] by blast
     with member names complete rewritten in_shards delete_list_uuids_used_rely[OF used fresh] new refs' history'
     show ?thesis by (simp add: Await_publication)
@@ -619,7 +641,7 @@ proof -
                 = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)"
       and refs: "references_present (delete_store shared) new_data"
       and history: "history_sound (delete_store shared) new_data"
-      and list: "removals = delete_removals run rewrite_map new_data published"
+      and list: "\<exists>preserved. removals = delete_removals run rewrite_map new_data published preserved"
       and unreferenced: "removals_unreferenced (delete_store shared) new_data removals"
       unfolding Report_deleted delete_position_ok.simps by blast+
     from protected Report_deleted blob have
@@ -647,10 +669,15 @@ proof -
       by (simp add: Report_deleted)
   next
     case (Emit_removal_list run rewrite_map new_data published removals)
-    with assms(1) have "delete_list_uuids_used shared run rewrite_map" by simp
-    from delete_list_uuids_used_rely[OF this fresh] assms(1) Emit_removal_list
-    show ?thesis
-      by simp
+    note p = Emit_removal_list
+    from assms(1) have ok: "delete_position_ok shared (Emit_removal_list
+                                                           run
+                                                           rewrite_map
+                                                           new_data
+                                                           published
+                                                           removals)"
+      by (simp only: p)
+    show ?thesis by (simp only: p) (rule delete_position_ok_emit_rely[OF ok fresh])
   qed
 qed
 
