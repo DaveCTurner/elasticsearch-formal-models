@@ -1,7 +1,8 @@
 # Subsystem contracts
 
-Status: **draft, for review of the cut points**. Nothing in the Isabelle model is built on these
-documents yet.
+Status: **draft, reviewed once against the model at M2** (see [status.md](status.md), which has one row for every
+guarantee and rely condition, and `steps/M2-C-report.md`). The model is not built on these documents: it was built
+first and the contracts are tested against it at the end of each milestone.
 
 The snapshot machinery is a set of subsystems that mostly work independently and meet at narrow
 interfaces. For example `doShardSnapshot` generates UUIDs and uploads blobs concurrently, which is many
@@ -49,6 +50,8 @@ model is shown to *refine* the contract, under the rely conditions. The system l
 detailed model.
 
 ## Index
+
+The status of every guarantee and rely condition, with the evidence, is in [status.md](status.md).
 
 | Subsystem | Document | Id | Java | Layer |
 | --- | --- | --- | --- | --- |
