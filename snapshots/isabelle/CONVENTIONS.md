@@ -40,6 +40,19 @@ snapshots/isabelle/
   Contract_Events.thy     labelled local steps, refinement of a contract machine, the joint step of an
                           event shared by two subsystems
   Boundary_Events.thy     the events at the boundaries between subsystems, with their failure outcomes
+  Snapshots_In_Progress.thy   the blob-free scheduling layer of one repository (SnapshotsInProgress,
+                          SnapshotDeletionsInProgress, RepositoryCleanupInProgress, the in-use markers
+                          of restores, the write slot): state, events and rules, the environment's
+                          rely conditions, and the instance of the labelled rely-guarantee locale
+  Snapshots_In_Progress_Queueing.thy, Snapshots_In_Progress_Commit.thy
+                          queueing of shard snapshots and the hand-over of generations (SIP-G1,
+                          SIP-G2): the clauses and their preservation by creation, a shard result,
+                          the commit of a finalization and the end of an executing delete
+  Snapshots_In_Progress_Exclusion.thy, Snapshots_In_Progress_Write_Slot.thy
+                          what cannot run together (SIP-G3, SIP-G4, SIP-G5, SIP-G7): the delete
+                          entries, the write slot, the repository cleanup and the restores
+  Snapshots_In_Progress_Guarantees.thy   the guarantee, the three obligations of the framework and
+                          the named guarantees of the contract for every reachable state
   Map_Utilities.thy       map restriction, update and domain lemmas (only if shared by several theories)
 
   Blob_Container.thy      BlobContainer: blobs, operations and their outcomes
