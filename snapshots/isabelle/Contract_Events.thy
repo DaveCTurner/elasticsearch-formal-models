@@ -29,7 +29,7 @@ text \<open>
 locale labelled_rely_guarantee =
   fixes initial :: "'local \<Rightarrow> 'shared \<Rightarrow> bool"
     and labelled_step :: "'local \<Rightarrow> 'shared \<Rightarrow> 'event option \<Rightarrow> 'local \<Rightarrow> 'shared \<Rightarrow> bool"
-    and rely :: "'shared \<Rightarrow> 'shared \<Rightarrow> bool"
+    and rely :: "'local \<Rightarrow> 'shared \<Rightarrow> 'shared \<Rightarrow> bool"
 begin
 
 definition local_step :: "'local \<Rightarrow> 'shared \<Rightarrow> 'local \<Rightarrow> 'shared \<Rightarrow> bool"
@@ -53,7 +53,7 @@ text \<open>
 locale contract_refinement = labelled_rely_guarantee initial labelled_step rely
   for initial :: "'local \<Rightarrow> 'shared \<Rightarrow> bool"
     and labelled_step :: "'local \<Rightarrow> 'shared \<Rightarrow> 'event option \<Rightarrow> 'local \<Rightarrow> 'shared \<Rightarrow> bool"
-    and rely :: "'shared \<Rightarrow> 'shared \<Rightarrow> bool" +
+    and rely :: "'local \<Rightarrow> 'shared \<Rightarrow> 'shared \<Rightarrow> bool" +
   fixes contract_initial :: "'contract_state \<Rightarrow> bool"
     and contract_step :: "'contract_state \<Rightarrow> 'event \<Rightarrow> 'contract_state \<Rightarrow> bool"
     and abstraction :: "'local \<Rightarrow> 'shared \<Rightarrow> 'contract_state \<Rightarrow> bool"
@@ -88,7 +88,7 @@ definition refines_environment :: "('local \<Rightarrow> 'shared \<Rightarrow> b
   where "refines_environment guarantee \<longleftrightarrow>
     (\<forall>local shared shared' contract_state.
       reachable_state local shared \<longrightarrow> guarantee local shared \<longrightarrow>
-      abstraction local shared contract_state \<longrightarrow> rely shared shared' \<longrightarrow>
+      abstraction local shared contract_state \<longrightarrow> rely local shared shared' \<longrightarrow>
       abstraction local shared' contract_state)"
 
 theorem refinement_holds:

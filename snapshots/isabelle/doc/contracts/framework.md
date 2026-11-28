@@ -8,7 +8,7 @@ events (`'event`) are type parameters.
 
 A subsystem step says: the implementation model satisfies this guarantee, under this rely, in this environment. The
 composite state is the pair `(local, shared)`. A composite step is a local step, or an environment step that
-satisfies the rely and leaves `local` alone. The frame comes from the pair.
+satisfies the rely and leaves `local` alone. The rely may depend on the current local state. The frame comes from the pair.
 
 ## Steps, in the order to follow
 
@@ -16,13 +16,15 @@ satisfies the rely and leaves `local` alone. The frame comes from the pair.
    `labelled_step local shared event local' shared'`, where `event :: 'event option` is `None` for an internal step
    and `Some e` for a step that emits an event of the contract. One shared-object effect per step (DESIGN.md
    section 3.1). Define `initial local shared`.
-2. **Rely.** Define `rely :: 'shared => 'shared => bool`: what the environment may do to the blob container and the
-   cluster-state register, written from the rely conditions `XX-R<n>` of the contract. Cite their ids.
+2. **Rely.** Define `rely :: 'local => 'shared => 'shared => bool`: what the environment may do to the blob container and the
+   cluster-state register, written from the rely conditions `XX-R<n>` of the contract. Cite their ids. The local state is the first argument so that a condition about the subsystem's own
+   records (SH-R1: the blobs this shard snapshot's history lists stay) can be stated. A rely that does not care about
+   the local state ignores its first argument.
 3. **Instantiate the locale.** `interpretation labelled_rely_guarantee initial labelled_step rely` (the
    unlabelled form is `rely_guarantee initial local_step rely` if the subsystem has no events, as for the SIP
    machine). It provides `composite_step`, `system.reachable` and `reachable_state local shared`.
 4. **Guarantee as local and shared parts.** State the guarantee `guarantee local shared` as a conjunction of
-   named clauses, each marked: only local, only shared, or mixed. Show `rely_preserves shared_part` for each shared
+   named clauses, each marked: only local, only shared, or mixed. Show `rely_preserves shared_part` (preserved by the rely for every local state) for each shared
    part. The environment obligation is then one of the lemmas `environment_step_local_only`,
    `environment_step_shared_only`, `environment_step_local_and_shared`, `environment_step_with_mixed_part`.
 5. **Three obligations.** Prove `guarantee_initial guarantee`, `guarantee_local_step guarantee` and
@@ -45,5 +47,5 @@ layer needs it. Each subsystem is proved on its own side.
 
 - Fault outcomes in the alphabets (M3.3 widens the interface types in place).
 - Refinement in the other direction, liveness and fairness: this is a forward simulation for safety only.
-- A composite of more than two sides, and the environment's own state (the rely is a relation on `'shared` only).
+- A composite of more than two sides, and the environment's own state (the rely is a relation on `'shared`, indexed by the local state, which it never changes).
 - Several instances of one subsystem: use one local state that holds the records, keyed as the model keys them.

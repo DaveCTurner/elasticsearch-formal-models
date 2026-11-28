@@ -9,7 +9,10 @@ text \<open>
   local step relation that may read and change the shared state (the blob container and the
   cluster-state register). Its environment is every other actor. The only thing known about the
   environment is the rely relation: an environment move changes the shared state from one value to
-  another related by @{text rely}, and leaves the local state alone.
+  another related by @{text rely}, and leaves the local state alone. Whether a move is allowed may
+  depend on the current local state (for instance, the environment must not remove the blobs that
+  this subsystem's own records list). A rely that does not care about the local state ignores its
+  first argument.
 
   The composite state is the pair of local state and shared state. The frame of both kinds of step
   comes from the pair: an environment step keeps the local component, and a local step changes the
@@ -31,7 +34,7 @@ text \<open>
 locale rely_guarantee =
   fixes initial :: "'local \<Rightarrow> 'shared \<Rightarrow> bool"
     and local_step :: "'local \<Rightarrow> 'shared \<Rightarrow> 'local \<Rightarrow> 'shared \<Rightarrow> bool"
-    and rely :: "'shared \<Rightarrow> 'shared \<Rightarrow> bool"
+    and rely :: "'local \<Rightarrow> 'shared \<Rightarrow> 'shared \<Rightarrow> bool"
 begin
 
 text \<open>
@@ -44,7 +47,7 @@ definition composite_step :: "'local \<times> 'shared \<Rightarrow> 'local \<tim
     (case composite of (local, shared) \<Rightarrow>
       case composite' of (local', shared') \<Rightarrow>
         local_step local shared local' shared'
-                         \<or> (local' = local \<and> rely shared shared'))"
+                         \<or> (local' = local \<and> rely local shared shared'))"
 
 sublocale system: transition_system "\<lambda>composite. case composite of (local, shared) \<Rightarrow> initial local shared"
   composite_step .
@@ -59,12 +62,12 @@ lemma local_step_composite:
 text \<open>An environment step satisfying the rely is a composite step that keeps the local state.\<close>
 
 lemma environment_step_composite:
-  "rely shared shared' \<Longrightarrow> composite_step (local, shared) (local, shared')"
+  "rely local shared shared' \<Longrightarrow> composite_step (local, shared) (local, shared')"
   by (simp add: composite_step_def)
 
 lemma composite_step_cases:
   assumes "composite_step (local, shared) (local', shared')"
-  obtains "local_step local shared local' shared'" | "local' = local" "rely shared shared'"
+  obtains "local_step local shared local' shared'" | "local' = local" "rely local shared shared'"
   using assms by (auto simp: composite_step_def)
 
 subsection \<open>The three obligations\<close>
@@ -80,7 +83,7 @@ definition guarantee_local_step :: "('local \<Rightarrow> 'shared \<Rightarrow> 
 definition guarantee_environment_step :: "('local \<Rightarrow> 'shared \<Rightarrow> bool) \<Rightarrow> bool"
   where "guarantee_environment_step guarantee \<longleftrightarrow>
     (\<forall>local shared shared'. reachable_state local shared \<longrightarrow> guarantee local shared \<longrightarrow>
-      rely shared shared' \<longrightarrow> guarantee local shared')"
+      rely local shared shared' \<longrightarrow> guarantee local shared')"
 
 text \<open>The induction principle: the three obligations give the guarantee in every reachable state.\<close>
 
@@ -115,13 +118,14 @@ text \<open>
   A guarantee is often a conjunction of a part about the local state, a part about the shared
   state, and parts that mention both. An environment step cannot change the local state, so any
   part that mentions only the local state is preserved by it without the rely. A part that mentions
-  only the shared state is preserved when the rely preserves it (@{text rely_preserves}). A part that
+  only the shared state is preserved when the rely preserves it for every local state
+  (@{text rely_preserves}). A part that
   mentions both must be proved directly.
 \<close>
 
 definition rely_preserves :: "('shared \<Rightarrow> bool) \<Rightarrow> bool"
   where "rely_preserves shared_part \<longleftrightarrow>
-    (\<forall>shared shared'. shared_part shared \<longrightarrow> rely shared shared' \<longrightarrow> shared_part shared')"
+    (\<forall>local shared shared'. shared_part shared \<longrightarrow> rely local shared shared' \<longrightarrow> shared_part shared')"
 
 lemma environment_step_local_only:
   "guarantee_environment_step (\<lambda>local _. local_part local)"
@@ -145,7 +149,7 @@ text \<open>
 lemma environment_step_with_mixed_part:
   assumes "rely_preserves shared_part"
     and "\<And>local shared shared'. reachable_state local shared \<Longrightarrow> local_part local \<Longrightarrow> shared_part shared \<Longrightarrow>
-      mixed_part local shared \<Longrightarrow> rely shared shared' \<Longrightarrow> mixed_part local shared'"
+      mixed_part local shared \<Longrightarrow> rely local shared shared' \<Longrightarrow> mixed_part local shared'"
   shows "guarantee_environment_step
     (\<lambda>local shared. local_part local \<and> shared_part shared \<and> mixed_part local shared)"
   using assms by (auto simp: guarantee_environment_step_def rely_preserves_def)
