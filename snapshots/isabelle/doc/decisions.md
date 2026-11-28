@@ -282,4 +282,5 @@ Entry format:
     the check at create time. A11 in README is rewritten. The model drops the create-side guard (M5.8), filters the delete's dropped containers at the commit, and gives creates the Java's
     resolution of index ids (an existing id from the safe data, else fresh, A3 for index ids).
   - Why: user direction. It is also a fix that does not depend on the create's view being current.
+  - Addendum (user): the create is assumed to resolve against the safe `RepositoryData` current when its cluster-state task runs. If the Java does not guarantee that, it is a separate bug.
   - Risk and how to reverse: rework of what L3 was built on (it was proved partly on the guard). The new L3 should be easier: a dropped container is named by no entry at the commit, and a later create cannot name it.
