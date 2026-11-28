@@ -232,19 +232,6 @@ definition restore_shard_integrity :: "system_state \<Rightarrow> bool"
   where "restore_shard_integrity state =
     (\<forall>restore_record \<in> restore_shards_in_flight state. restore_shard_integrity_at state restore_record)"
 
-text \<open>
-  A finalized snapshot is in the repository data of the safe generation. This is what makes a
-  created snapshot restorable: with the safe generation intact, every snapshot in its data is.
-\<close>
-
-definition finalized_in_repository :: "system_state \<Rightarrow> bool"
-  where "finalized_in_repository state =
-    (\<forall>snapshot \<in> finalized state.
-       \<exists>repository_data.
-         repository_data_at (blob_store state) (generation (repository_metadata state))
-           = Some repository_data
-         \<and> snapshot \<in> snapshots repository_data)"
-
 subsection \<open>The history of the root blobs\<close>
 
 text \<open>
@@ -289,6 +276,19 @@ definition written_data_keeps_finalized :: "system_state \<Rightarrow> bool"
        \<longrightarrow> finalization_gen \<le> written_generation
        \<longrightarrow> written_generation \<in> written_generations state
        \<longrightarrow> snapshot \<in> snapshots_in state written_generation)"
+
+text \<open>
+  The four clauses about the history of the root blobs. Together they say that a finalized snapshot
+  is in every generation written from its finalization generation on, and that the safe generation
+  is one of those.
+\<close>
+
+definition finalization_history :: "system_state \<Rightarrow> bool"
+  where "finalization_history state =
+    (finalizations_recorded state
+     \<and> index_blobs_recorded state
+     \<and> written_not_above_pending state
+     \<and> written_data_keeps_finalized state)"
 
 text \<open>
   The @{type repository_data} that the root-blob protocol is writing for a finalize holds the
@@ -343,14 +343,16 @@ definition restore_invariant :: "system_state \<Rightarrow> bool"
   where "restore_invariant state =
     (restore_snapshot_integrity state
      \<and> restore_shard_integrity state
-     \<and> finalized_in_repository state
      \<and> finalize_extends_repository state
-     \<and> in_progress_not_in_repository state)"
+     \<and> in_progress_not_in_repository state
+     \<and> finalization_history state)"
 
 lemma restore_invariant_initial: "initial_state state \<Longrightarrow> restore_invariant state"
   by (simp add: initial_state_def restore_invariant_def restore_snapshot_integrity_def
-      restore_shard_integrity_def finalized_in_repository_def finalize_extends_repository_def
-      in_progress_not_in_repository_def)
+      restore_shard_integrity_def finalize_extends_repository_def
+      in_progress_not_in_repository_def finalization_history_def finalizations_recorded_def
+      index_blobs_recorded_def written_not_above_pending_def written_data_keeps_finalized_def
+      written_generations_def)
 
 subsection \<open>Preservation by each rule\<close>
 

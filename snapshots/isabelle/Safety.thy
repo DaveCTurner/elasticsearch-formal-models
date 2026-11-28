@@ -73,16 +73,19 @@ theorem created_snapshot_restorable:
   shows "restorable (blob_store state) (generation (repository_metadata state)) snapshot"
 proof -
   note invariant = reachable_system_invariant[OF assms(1)]
-  from invariant assms(2) obtain repository_data where
+  from invariant have integrity: "integrity_invariant state"
+    and history: "finalization_history state"
+    by (simp_all add: system_invariant_def restore_invariant_def)
+  from finalized_in_safe_data[OF integrity history assms(2)]
+  obtain repository_data where
     read: "repository_data_at (blob_store state) (generation (repository_metadata state))
            = Some repository_data"
     and member: "snapshot \<in> snapshots repository_data"
-    by (auto simp: system_invariant_def restore_invariant_def finalized_in_repository_def)
-  from invariant have "intact (blob_store state) (generation (repository_metadata state))"
+    by blast
+  from integrity have "intact (blob_store state) (generation (repository_metadata state))"
     and "\<forall>blob_name content. blob_store state blob_name = Some content
            \<longrightarrow> content_fits blob_name content"
-    by (auto simp: system_invariant_def integrity_invariant_def safe_generation_intact_def
-        blobs_typed_def)
+    by (auto simp: integrity_invariant_def safe_generation_intact_def blobs_typed_def)
   from intact_restorable[OF this(1) read member this(2)]
   show ?thesis .
 qed
@@ -102,5 +105,133 @@ theorem restore_reads_succeed:
   using reachable_system_invariant[OF assms] restore_snapshot_next_reads_present
     restore_shard_next_reads_present
   by (auto simp: system_invariant_def restore_invariant_def)
+
+text \<open>
+  No snapshot is lost. A finalized snapshot is in the data written at every generation from the
+  one at which it was finalized, until a delete of it starts. A generation is written once its root
+  blob has been written, so this covers the pending generation, written but not yet committed,
+  which a reader that lists the repository directly may read, and generations whose root blob the
+  cleanup has since deleted. A writer building on stale data would drop snapshots while every blob
+  still looked intact. @{const delete_started} is always empty, because deletes of snapshots are not
+  modelled, so the premise that no delete has started holds vacuously.
+\<close>
+
+theorem no_lost_updates:
+  assumes "system.reachable state"
+    and "snapshot \<in> finalized state"
+    and "snapshot \<notin> delete_started state"
+  shows "\<forall>root_generation \<ge> finalization_generation state snapshot.
+           root_generation \<in> written_generations state
+           \<longrightarrow> snapshot \<in> snapshots_in state root_generation"
+proof -
+  from reachable_system_invariant[OF assms(1)] have history: "finalization_history state"
+    by (simp add: system_invariant_def restore_invariant_def)
+  then have recorded: "finalizations_recorded state"
+    and keeps: "written_data_keeps_finalized state"
+    by (simp_all add: finalization_history_def)
+  from recorded assms(2) obtain finalization_gen where
+    fin: "finalization_generations state snapshot = Some finalization_gen"
+    by (auto simp: finalizations_recorded_def)
+  then have "finalization_generation state snapshot = finalization_gen"
+    by (simp add: finalization_generation_def)
+  with keeps fin show ?thesis
+    unfolding written_data_keeps_finalized_def by blast
+qed
+
+text \<open>
+  The steps that are allowed to lower the safe generation. The Java has such paths: the cluster-state
+  task of @{text writeIndexGen} resets @{text generation} to @{const empty_repo_gen} when the
+  expected generation is empty and to the expected generation when the metadata is uninitialised or
+  the repository is in best-effort mode, and @{text initializeRepoGenerationTracking} sets it to the
+  generation loaded from the container when it is unknown (steps/M0-java-notes.md section 3). The
+  model has no rule that does any of this: it starts from the empty generation and every rule that
+  moves the safe generation moves it up. The corruption detector @{text markRepoCorrupted} does set
+  it to the corrupted sentinel, but it is unreachable. So the relation is empty. A later rule that
+  can lower the safe generation must be added to it, and the theorem below then says exactly which
+  steps escape the monotonicity.
+\<close>
+
+definition reset_step :: "system_state \<Rightarrow> system_state \<Rightarrow> bool"
+  where "reset_step state state' = False"
+
+lemma set_safe_generation_keeps_generation_monotonic:
+  assumes "generation_invariant state"
+    and "set_safe_generation state state'"
+  shows "generation (repository_metadata state) \<le> generation (repository_metadata state')"
+proof -
+  from assms(2) obtain snapshot repository_data expected new where
+    in_flight: "in_flight state = Some (Write_index_gen snapshot
+                                          (Set_safe_generation repository_data expected new))"
+    by (auto simp: set_safe_generation_def)
+  from generation_invariant_claim[OF assms(1) in_flight, of new]
+    generation_invariant_operation[OF assms(1) in_flight]
+  have "expected < new" and "generation (repository_metadata state) = expected" by simp_all
+  with assms(2) in_flight show ?thesis
+    by (auto simp: set_safe_generation_def set_safe_generation_task_def split: if_splits)
+qed
+
+text \<open>
+  The safe generation never decreases, except by a step of @{const reset_step}, which the model
+  does not have. The pending generation is never below the safe one in a reachable state
+  (@{thm pending_generation_at_least_generation}).
+\<close>
+
+theorem generation_monotonic:
+  assumes "system.reachable state"
+    and "system_step state state'"
+  shows "generation (repository_metadata state) \<le> generation (repository_metadata state')
+         \<or> reset_step state state'"
+proof -
+  note invariant = reachable_system_invariant[OF assms(1)]
+  then have generation_invariant: "generation_invariant state"
+    and integrity: "integrity_invariant state"
+    by (simp_all add: system_invariant_def)
+  show ?thesis
+  proof (cases "mark_repo_corrupted state state'")
+    case True
+    with mark_repo_corrupted_impossible[OF generation_invariant integrity]
+    show ?thesis by blast
+  next
+    case not_corrupted: False
+    show ?thesis
+    proof (cases "set_safe_generation state state'")
+      case True
+      with set_safe_generation_keeps_generation_monotonic[OF generation_invariant]
+      show ?thesis
+        by blast
+    next
+      case False
+      from system_step_generation_finalized[OF assms(2) False not_corrupted]
+      show ?thesis by simp
+    qed
+  qed
+qed
+
+text \<open>
+  The generation the elected master reads, the safe generation, never goes backwards along a run:
+  for two states of one run, the later one reads a generation at least as high as the earlier one.
+\<close>
+
+lemma reachable_run:
+  assumes "system.reachable state"
+    and "system_step\<^sup>*\<^sup>* state state'"
+  shows "system.reachable state'"
+  using assms(2,1) by (induction rule: rtranclp_induct) (auto intro: system.reachable_step)
+
+theorem generation_read_never_decreases:
+  assumes "system.reachable state"
+    and "system_step\<^sup>*\<^sup>* state state'"
+  shows "generation (repository_metadata state) \<le> generation (repository_metadata state')"
+  using assms(2,1)
+proof (induction rule: rtranclp_induct)
+  case base
+  then show ?case by simp
+next
+  case (step intermediate final)
+  from reachable_run[OF step.prems step.hyps(1)] have "system.reachable intermediate" .
+  from generation_monotonic[OF this step.hyps(2)] step.IH[OF step.prems]
+  show ?case
+    by (auto simp: reset_step_def)
+qed
 
 end

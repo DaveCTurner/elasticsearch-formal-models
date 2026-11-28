@@ -18,14 +18,13 @@ proof -
     by (simp add: integrity_invariant_def no_blob_overwrite_def)
   from assms(4) have
     records: "restore_snapshot_integrity state" "restore_shard_integrity state"
-    and finalized: "finalized_in_repository state"
     and extends: "finalize_extends_repository state"
     and not_in_repository: "in_progress_not_in_repository state"
+    and history: "finalization_history state"
     by (simp_all add: restore_invariant_def)
   show ?thesis
     using system_step_preserves_restore_records_integrity[OF assms(3,2) records assms(5) no_overwrite]
-      system_step_preserves_finalized_in_repository[OF assms(1,2,3) finalized extends assms(5)
-        no_overwrite]
+      system_step_preserves_finalization_history[OF assms(1,2) extends history assms(5)]
       system_step_preserves_finalize_extends_repository[OF assms(1,2) extends not_in_repository
         assms(5) no_overwrite assms(3)]
       system_step_preserves_in_progress_not_in_repository[OF assms(1,2,3) not_in_repository assms(5)
