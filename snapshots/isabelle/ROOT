@@ -55,3 +55,4 @@ session Snapshots = HOL +
     "Snapshots_In_Progress_Commit"
     "Snapshots_In_Progress_Exclusion"
     "Snapshots_In_Progress_Write_Slot"
+    "Snapshots_In_Progress_Guarantees"
