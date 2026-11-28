@@ -30,5 +30,6 @@ session Snapshots = HOL +
     "Shard_Generation_Frames"
     "Shard_Generation_Master"
     "Shard_Generation_Preservation"
+    "Snapshot_Immutability"
     "System_Invariant"
     "Safety"
