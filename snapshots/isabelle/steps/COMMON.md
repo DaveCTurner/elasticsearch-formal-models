@@ -85,6 +85,8 @@ Write `snapshots/isabelle/steps/<id>-report.md` (under 60 lines) containing:
 Your final message back to the orchestrator is at most 200 words: whether the step is done and
 committed, the commit hash, and the three most important things to know.
 
-## Do not split a step that has not been split by the work itself
+## Size is not a reason to stop (D28, D30)
 
-If a step is not finished, continue it (resume the same agent where possible, or start a fresh one with the **same goal and the same step id**). Do not add a new step id for "the rest". Split a step only when the work has a meaningful subdivision with its own deliverable (for example two components, or two independent theorems), and say what the subdivision is. Stopping early because the next clause is large is not a reason; stop only at a genuine blocker, and report it as one.
+If a step is not finished, continue it under the same id (resume the same agent where possible, or start a fresh one with the same goal). Split a step only when the work has a meaningful
+subdivision with its own deliverable. **A proof of a couple of thousand lines, or a case split over thirty rules, is normal here and is never a reason to stop, defer a clause or restructure
+instead of proving.** Stop only at a genuine blocker (a false statement, a missing fact that needs a design decision, a Java question), and report it as that. A clean build is a commit point, not a stopping point.

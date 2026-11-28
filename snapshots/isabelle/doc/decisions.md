@@ -218,7 +218,12 @@ Entry format:
   - Why: user: it is hard to keep track if each milestone keeps adding more.
   - Risk and how to reverse: the briefs and reports keep their M5-7/8/9 names, which are now attempt names; the mapping is in the M5.6 row.
 
-- **D28: The identifier supplies are not split further** (my decision, M5.9, on the coordinator's design input)
+- **D29: The identifier supplies are not split further** (my decision, M5.9, on the coordinator's design input)
   - Decision: snapshot ids keep `system_created`, blob UUIDs keep `chosen_uuids`; L1 is already per kind (L1a, L1b, D27). No ghost for index ids.
   - Why: the UUID obstacle was a missing carried fact in the components (D27), which a per-kind supply would not have supplied; index ids are reused (A11/JAVA-10), so the L3 clauses are about where an id is named, not whether it was minted.
   - Risk and how to reverse: none; a per-kind index ghost can be added later as an extra conjunct if L3's proof shows a use.
+- **D30: "Large" is not a reason to stop** (user direction)
+  - Decision: a proof of a couple of thousand lines with a 30-way case split is normal in this model. Agents must not stop, split a step or defer a clause because it is large. The only
+    acceptable stops are a genuine blocker (a false statement, a missing fact that needs a design decision, a Java question) reported as such, or the step being finished.
+  - Why: user: that is expected here and is not a reason to stop.
+  - Risk and how to reverse: a very long single session; agents commit after every build, so nothing is lost.
