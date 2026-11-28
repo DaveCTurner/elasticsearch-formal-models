@@ -85,3 +85,17 @@ Entry format:
     M5.2). Living documents are renumbered. Closed reports and briefs keep the old numbers.
   - Why: one step for the delete, its protected set, the shared blobs and both tails is too large for one agent.
   - Risk and how to reverse: reports of closed steps cite the old numbers (the mapping is in `steps/README.md`).
+- **D12: The delete's soundness hypothesis becomes a rely condition DC-R7** (my decision, M5.1 report)
+  - Decision: the delete's guard "the data it reads has a sound shard history" is stated in the DC contract as DC-R7, discharged at the
+    system layer by SH-G6 with FN-G1 and, for earlier deletes, DC-G5. It is added to the status table as stated and undischarged.
+  - Why: the M5.1 component needs it, no contract stated it, and a rely condition with no named discharger is exactly what the
+    contract review is meant to prevent.
+  - Risk and how to reverse: if the system layer cannot discharge it, the delete's start rule is too strong. Weaken the guard and the
+    delete's proof of the rewritten blob.
+- **D13: Index ids are generated fresh, as part of A3** (my decision, M5.1 report; to be confirmed against the Java in M5.2)
+  - Decision: the removal of a whole shard or index container (the delete drops them whole) needs index ids not to be reused. A3 is
+    extended to say that an index id is a fresh random UUID when an index first enters the repository data, if the Java confirms it
+    (M5.2 reads it and records the result in its report).
+  - Why: M5.1 found that nothing states it, and dropping a container that a later index of the same id would use is the same shape
+    as the stale create retry of JAVA-8.
+  - Risk and how to reverse: if the Java reuses an index id, this is a Java issue and a JAVA_ISSUES entry is added.
