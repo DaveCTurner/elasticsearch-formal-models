@@ -15,11 +15,11 @@ text \<open>
 subsection \<open>The reference graph under the rely\<close>
 
 lemma kept_content:
-  assumes "rely_blobs_write_once shared shared'"
+  assumes "rely_root_blobs_write_once shared shared'"
     and "root_store shared blob_name \<noteq> None"
     and "root_store shared' blob_name \<noteq> None"
   shows "root_store shared' blob_name = root_store shared blob_name"
-  using assms by (auto simp: rely_blobs_write_once_def)
+  using assms by (auto simp: rely_root_blobs_write_once_def)
 
 text \<open>
   Data whose references are present, and whose references the environment does not remove,
@@ -28,7 +28,7 @@ text \<open>
 
 lemma reachable_stays:
   assumes "references_present (root_store shared) repository_data"
-    and "rely_blobs_write_once shared shared'"
+    and "rely_root_blobs_write_once shared shared'"
     and "\<forall>blob_name \<in> reachable_blobs (root_store shared) repository_data.
            root_store shared blob_name \<noteq> None \<longrightarrow> root_store shared' blob_name \<noteq> None"
   shows "reachable_blobs (root_store shared') repository_data
@@ -56,15 +56,15 @@ lemma root_safe_generation_intact_after_rely:
 proof (cases "generation (root_metadata shared) = empty_repo_gen")
   case True
   with assms(2) show ?thesis
-    by (simp add: root_safe_generation_intact_def root_rely_def rely_register_unchanged_def
+    by (simp add: root_safe_generation_intact_def root_rely_def rely_root_register_unchanged_def
         intact_empty_repo_gen)
 next
   case False
   from assms(2) have register: "root_metadata shared' = root_metadata shared"
-    and once: "rely_blobs_write_once shared shared'"
-    and roots: "rely_roots_stay shared shared'"
-    and safe: "rely_safe_data_stays shared shared'"
-    by (simp_all add: root_rely_def rely_register_unchanged_def)
+    and once: "rely_root_blobs_write_once shared shared'"
+    and roots: "rely_root_roots_stay shared shared'"
+    and safe: "rely_root_safe_data_stays shared shared'"
+    by (simp_all add: root_rely_def rely_root_register_unchanged_def)
   let ?root_generation = "generation (root_metadata shared)"
   from assms(1) obtain repository_data where
     data: "repository_data_at (root_store shared) ?root_generation = Some repository_data"
@@ -73,13 +73,13 @@ next
   from root_blob_data[OF data False] have blob:
     "root_store shared (Index_generation_blob ?root_generation) = Some (Repository_data_blob repository_data)" .
   from roots blob have "root_store shared' (Index_generation_blob ?root_generation) \<noteq> None"
-    by (auto simp: rely_roots_stay_def)
+    by (auto simp: rely_root_roots_stay_def)
   from kept_content[OF once _ this] blob have blob':
     "root_store shared' (Index_generation_blob ?root_generation) = Some (Repository_data_blob repository_data)"
     by simp
   from safe data have "\<forall>blob_name \<in> reachable_blobs (root_store shared) repository_data.
                          root_store shared blob_name \<noteq> None \<longrightarrow> root_store shared' blob_name \<noteq> None"
-    by (simp add: rely_safe_data_stays_def safe_generation_blobs_def)
+    by (simp add: rely_root_safe_data_stays_def safe_generation_blobs_def)
   from reachable_stays[OF refs once this] have
     "references_present (root_store shared') repository_data" by simp
   with blob' False register show ?thesis
@@ -95,17 +95,17 @@ lemma root_write_ok_after_rely:
   shows "root_write_ok (root_store shared') (root_metadata shared') operation"
 proof -
   from assms(3) have register: "root_metadata shared' = root_metadata shared"
-    and unwritten: "rely_roots_unwritten shared shared'"
-    and once: "rely_blobs_write_once shared shared'"
-    and roots: "rely_roots_stay shared shared'"
-    and refs: "rely_references_stay local shared shared'"
-    by (simp_all add: root_rely_def rely_register_unchanged_def)
+    and unwritten: "rely_root_roots_unwritten shared shared'"
+    and once: "rely_root_blobs_write_once shared shared'"
+    and roots: "rely_root_roots_stay shared shared'"
+    and refs: "rely_root_references_stay local shared shared'"
+    by (simp_all add: root_rely_def rely_root_register_unchanged_def)
   have below: "\<And>bound. roots_below (root_store shared) bound \<Longrightarrow> roots_below (root_store shared') bound"
-    using unwritten unfolding roots_below_def rely_roots_unwritten_def by metis
+    using unwritten unfolding roots_below_def rely_root_roots_unwritten_def by metis
   have references: "\<And>repository_data. root_write_data operation = Some repository_data
       \<Longrightarrow> references_present (root_store shared) repository_data
       \<Longrightarrow> references_present (root_store shared') repository_data"
-    using refs assms(2) reachable_stays[OF _ once] by (auto simp: rely_references_stay_def)
+    using refs assms(2) reachable_stays[OF _ once] by (auto simp: rely_root_references_stay_def)
   show ?thesis
   proof (cases operation)
     case (Claim_generation repository_data expected)
@@ -129,7 +129,7 @@ proof -
       and refs: "references_present (root_store shared) repository_data"
       by blast+
     from roots blob ordered have "root_store shared' (Index_generation_blob new) \<noteq> None"
-      by (auto simp: rely_roots_stay_def)
+      by (auto simp: rely_root_roots_stay_def)
     from kept_content[OF once _ this] blob have blob':
       "root_store shared' (Index_generation_blob new) = Some (Repository_data_blob repository_data)"
       by simp
@@ -149,12 +149,12 @@ lemma root_guarantee_after_rely:
   shows "root_guarantee local shared'"
 proof -
   from assms(2) have register: "root_metadata shared' = root_metadata shared"
-    and unwritten: "rely_roots_unwritten shared shared'"
-    and once: "rely_blobs_write_once shared shared'"
-    by (simp_all add: root_rely_def rely_register_unchanged_def)
+    and unwritten: "rely_root_roots_unwritten shared shared'"
+    and once: "rely_root_blobs_write_once shared shared'"
+    by (simp_all add: root_rely_def rely_root_register_unchanged_def)
   have present: "\<And>root_generation. root_store shared' (Index_generation_blob root_generation) \<noteq> None
       \<Longrightarrow> root_store shared (Index_generation_blob root_generation) \<noteq> None"
-    using unwritten by (auto simp: rely_roots_unwritten_def)
+    using unwritten by (auto simp: rely_root_roots_unwritten_def)
   from assms(1) have ordered: "generations_ordered (root_metadata shared)"
     and above: "roots_not_above_pending local shared"
     and written: "roots_are_written_data local shared"

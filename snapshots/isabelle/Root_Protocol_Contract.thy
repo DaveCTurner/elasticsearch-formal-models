@@ -277,13 +277,13 @@ text \<open>
   SIP-G5 (the one write at a time is this component's) and CS-G1.
 \<close>
 
-definition rely_register_unchanged :: "root_shared \<Rightarrow> root_shared \<Rightarrow> bool"
-  where "rely_register_unchanged shared shared' = (root_metadata shared' = root_metadata shared)"
+definition rely_root_register_unchanged :: "root_shared \<Rightarrow> root_shared \<Rightarrow> bool"
+  where "rely_root_register_unchanged shared shared' = (root_metadata shared' = root_metadata shared)"
 
 text \<open>RP-R5 (one writer): the environment writes no root blob @{text "index-<generation>"}. Discharged by SIP-G5, FN (writes metadata blobs only).\<close>
 
-definition rely_roots_unwritten :: "root_shared \<Rightarrow> root_shared \<Rightarrow> bool"
-  where "rely_roots_unwritten shared shared' =
+definition rely_root_roots_unwritten :: "root_shared \<Rightarrow> root_shared \<Rightarrow> bool"
+  where "rely_root_roots_unwritten shared shared' =
     (\<forall>root_generation. root_store shared (Index_generation_blob root_generation) = None
        \<longrightarrow> root_store shared' (Index_generation_blob root_generation) = None)"
 
@@ -293,8 +293,8 @@ text \<open>
   no-overwrite guarantees of SH, FN and the delete.
 \<close>
 
-definition rely_blobs_write_once :: "root_shared \<Rightarrow> root_shared \<Rightarrow> bool"
-  where "rely_blobs_write_once shared shared' =
+definition rely_root_blobs_write_once :: "root_shared \<Rightarrow> root_shared \<Rightarrow> bool"
+  where "rely_root_blobs_write_once shared shared' =
     (\<forall>blob_name. root_store shared blob_name \<noteq> None
        \<longrightarrow> root_store shared' blob_name = root_store shared blob_name
          \<or> root_store shared' blob_name = None)"
@@ -306,8 +306,8 @@ text \<open>
   commit.
 \<close>
 
-definition rely_roots_stay :: "root_shared \<Rightarrow> root_shared \<Rightarrow> bool"
-  where "rely_roots_stay shared shared' =
+definition rely_root_roots_stay :: "root_shared \<Rightarrow> root_shared \<Rightarrow> bool"
+  where "rely_root_roots_stay shared shared' =
     (\<forall>root_generation \<ge> generation (root_metadata shared).
        root_store shared (Index_generation_blob root_generation) \<noteq> None
        \<longrightarrow> root_store shared' (Index_generation_blob root_generation) \<noteq> None)"
@@ -329,8 +329,8 @@ text \<open>
   safe generation).
 \<close>
 
-definition rely_safe_data_stays :: "root_shared \<Rightarrow> root_shared \<Rightarrow> bool"
-  where "rely_safe_data_stays shared shared' =
+definition rely_root_safe_data_stays :: "root_shared \<Rightarrow> root_shared \<Rightarrow> bool"
+  where "rely_root_safe_data_stays shared shared' =
     (\<forall>blob_name \<in> safe_generation_blobs (root_store shared) (generation (root_metadata shared)).
        root_store shared blob_name \<noteq> None \<longrightarrow> root_store shared' blob_name \<noteq> None)"
 
@@ -340,8 +340,8 @@ text \<open>
   (finalize), DC-G1 and DC-G2 (delete: nothing removes them meanwhile).
 \<close>
 
-definition rely_references_stay :: "root_local \<Rightarrow> root_shared \<Rightarrow> root_shared \<Rightarrow> bool"
-  where "rely_references_stay local shared shared' =
+definition rely_root_references_stay :: "root_local \<Rightarrow> root_shared \<Rightarrow> root_shared \<Rightarrow> bool"
+  where "rely_root_references_stay local shared shared' =
     (\<forall>operation repository_data.
        root_operation local = Some operation \<longrightarrow> root_write_data operation = Some repository_data
        \<longrightarrow> (\<forall>blob_name \<in> reachable_blobs (root_store shared) repository_data.
@@ -349,12 +349,12 @@ definition rely_references_stay :: "root_local \<Rightarrow> root_shared \<Right
 
 definition root_rely :: "root_local \<Rightarrow> root_shared \<Rightarrow> root_shared \<Rightarrow> bool"
   where "root_rely local shared shared' =
-    (rely_register_unchanged shared shared'
-     \<and> rely_roots_unwritten shared shared'
-     \<and> rely_blobs_write_once shared shared'
-     \<and> rely_roots_stay shared shared'
-     \<and> rely_safe_data_stays shared shared'
-     \<and> rely_references_stay local shared shared')"
+    (rely_root_register_unchanged shared shared'
+     \<and> rely_root_roots_unwritten shared shared'
+     \<and> rely_root_blobs_write_once shared shared'
+     \<and> rely_root_roots_stay shared shared'
+     \<and> rely_root_safe_data_stays shared shared'
+     \<and> rely_root_references_stay local shared shared')"
 
 interpretation root_protocol:
   labelled_rely_guarantee root_initial root_protocol_step root_rely .

@@ -91,10 +91,10 @@ proof -
 qed
 
 lemma rely_kept:
-  assumes "rely_confined shared shared'" and "blob_shard blob_name \<noteq> None"
+  assumes "rely_shard_confined shared shared'" and "blob_shard blob_name \<noteq> None"
     and "shared_store shared' blob_name \<noteq> None"
   shows "shared_store shared' blob_name = shared_store shared blob_name"
-  using assms unfolding rely_confined_def by metis
+  using assms unfolding rely_shard_confined_def by metis
 
 text \<open>
   The clause of a record's position is kept by a rely step: the marker stays, and the blobs the
@@ -103,21 +103,21 @@ text \<open>
 
 lemma position_after_rely:
   assumes "shard_position_ok shared operation"
-    and "rely_history_stays records shared shared'" and "rely_confined shared shared'"
-    and "rely_markers records shared shared'"
+    and "rely_shard_history_stays records shared shared'" and "rely_shard_confined shared shared'"
+    and "rely_shard_markers records shared shared'"
     and "records key = Some operation"
   shows "shard_position_ok shared' operation"
 proof -
   have conf: "\<forall>blob_name. blob_shard blob_name \<noteq> None \<longrightarrow>
       shared_store shared' blob_name = shared_store shared blob_name
       \<or> shared_store shared' blob_name = None"
-    using assms(3) by (simp add: rely_confined_def)
+    using assms(3) by (simp add: rely_shard_confined_def)
   have stays: "\<forall>blob_name \<in> record_relied_blobs (shared_store shared) operation.
       shared_store shared blob_name \<noteq> None \<longrightarrow> shared_store shared' blob_name \<noteq> None"
-    using assms(2,5) unfolding rely_history_stays_def by blast
+    using assms(2,5) unfolding rely_shard_history_stays_def by blast
   have assigned: "\<And>snapshot index shard. shard_position_target operation = (snapshot, index, shard)
       \<Longrightarrow> shard_assigned shared snapshot index shard \<Longrightarrow> shard_assigned shared' snapshot index shard"
-    using assms(4,5) unfolding rely_markers_def shard_assigned_def by blast
+    using assms(4,5) unfolding rely_shard_markers_def shard_assigned_def by blast
   show ?thesis
   proof (cases operation)
     case (Read_history snapshot index shard previous)
@@ -203,13 +203,13 @@ qed
 
 lemma entries_agree_after_rely:
   assumes "record_entries_agree (shared_store shared) operation"
-    and "rely_history_stays records shared shared'" and "rely_confined shared shared'"
+    and "rely_shard_history_stays records shared shared'" and "rely_shard_confined shared shared'"
     and "records key = Some operation"
   shows "record_entries_agree (shared_store shared') operation"
 proof -
   have stays: "\<forall>blob_name \<in> record_relied_blobs (shared_store shared) operation.
       shared_store shared blob_name \<noteq> None \<longrightarrow> shared_store shared' blob_name \<noteq> None"
-    using assms(2,4) unfolding rely_history_stays_def by blast
+    using assms(2,4) unfolding rely_shard_history_stays_def by blast
   show ?thesis
   proof (cases operation)
     case (Upload_data snapshot index shard new files outstanding)
@@ -254,10 +254,10 @@ proof -
     and uuids: "shard_blobs_uuids_used shared"
     and no_overwrite: "\<not> shared_overwritten shared"
     by (simp_all add: shard_guarantee_def)
-  from assms(2) have history: "rely_history_stays records shared shared'"
-    and confined: "rely_confined shared shared'"
-    and markers: "rely_markers records shared shared'"
-    and fresh: "rely_fresh shared shared'"
+  from assms(2) have history: "rely_shard_history_stays records shared shared'"
+    and confined: "rely_shard_confined shared shared'"
+    and markers: "rely_shard_markers records shared shared'"
+    and fresh: "rely_shard_fresh shared shared'"
     by (simp_all add: shard_rely_def)
   have sound': "\<And>key operation. records key = Some operation
         \<Longrightarrow> shard_record_sound key operation shared'"
@@ -270,7 +270,7 @@ proof -
       and chosen: "shard_position_uuids operation \<subseteq> shared_used_uuids shared"
       by (simp_all add: shard_record_sound_def)
     from fresh chosen have "shard_position_uuids operation \<subseteq> shared_used_uuids shared'"
-      by (auto simp: rely_fresh_def)
+      by (auto simp: rely_shard_fresh_def)
     with own position_after_rely[OF position history confined markers key]
       entries_agree_after_rely[OF entries history confined key]
     show "shard_record_sound key operation shared'" by (simp add: shard_record_sound_def)
@@ -293,12 +293,12 @@ proof -
     next
       case False
       with markers marker' have "shared_store shared' (Shard_snapshot_blob index shard snapshot) = None"
-        unfolding rely_markers_def by blast
+        unfolding rely_shard_markers_def by blast
       with present' show ?thesis by simp
     qed
   qed
   have generations': "pending_generations_ok shared'"
-    using markers unfolding pending_generations_ok_def rely_markers_def by blast
+    using markers unfolding pending_generations_ok_def rely_shard_markers_def by blast
   have uuids': "shard_blobs_uuids_used shared'"
     unfolding shard_blobs_uuids_used_def
   proof (intro allI impI)
@@ -309,9 +309,9 @@ proof -
     have "shared_store shared blob_name \<noteq> None" by simp
     with uuids shard named have "uuid \<in> shared_used_uuids shared"
       by (auto simp: shard_blobs_uuids_used_def)
-    with fresh show "uuid \<in> shared_used_uuids shared'" by (auto simp: rely_fresh_def)
+    with fresh show "uuid \<in> shared_used_uuids shared'" by (auto simp: rely_shard_fresh_def)
   qed
-  from fresh no_overwrite have "\<not> shared_overwritten shared'" by (auto simp: rely_fresh_def)
+  from fresh no_overwrite have "\<not> shared_overwritten shared'" by (auto simp: rely_shard_fresh_def)
   with sound' owned' generations' uuids' show ?thesis by (auto simp: shard_guarantee_def)
 qed
 

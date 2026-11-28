@@ -357,8 +357,8 @@ text \<open>
   start of the shard snapshot until its result is accepted, which removes the record.
 \<close>
 
-definition rely_history_stays :: "shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_shared \<Rightarrow> bool"
-  where "rely_history_stays records shared shared' =
+definition rely_shard_history_stays :: "shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_shared \<Rightarrow> bool"
+  where "rely_shard_history_stays records shared shared' =
     (\<forall>key operation. records key = Some operation \<longrightarrow>
        (\<forall>blob_name \<in> record_relied_blobs (shared_store shared) operation.
           shared_store shared blob_name \<noteq> None \<longrightarrow> shared_store shared' blob_name \<noteq> None))"
@@ -370,8 +370,8 @@ text \<open>
   writes of other shard snapshots are local steps and not the environment's.
 \<close>
 
-definition rely_confined :: "shard_shared \<Rightarrow> shard_shared \<Rightarrow> bool"
-  where "rely_confined shared shared' =
+definition rely_shard_confined :: "shard_shared \<Rightarrow> shard_shared \<Rightarrow> bool"
+  where "rely_shard_confined shared shared' =
     (\<forall>blob_name. blob_shard blob_name \<noteq> None \<longrightarrow>
        shared_store shared' blob_name = shared_store shared blob_name
        \<or> shared_store shared' blob_name = None)"
@@ -383,8 +383,8 @@ text \<open>
   marker names a previous generation whose blob is intact.
 \<close>
 
-definition rely_markers :: "shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_shared \<Rightarrow> bool"
-  where "rely_markers records shared shared' =
+definition rely_shard_markers :: "shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_shared \<Rightarrow> bool"
+  where "rely_shard_markers records shared shared' =
     ((\<forall>snapshot index shard previous.
         Init_marker snapshot index shard previous \<in> shared_markers shared'
         \<longrightarrow> Init_marker snapshot index shard previous \<notin> shared_markers shared
@@ -402,17 +402,17 @@ text \<open>
   overwrite a blob (the overwrite ghost stays false).
 \<close>
 
-definition rely_fresh :: "shard_shared \<Rightarrow> shard_shared \<Rightarrow> bool"
-  where "rely_fresh shared shared' =
+definition rely_shard_fresh :: "shard_shared \<Rightarrow> shard_shared \<Rightarrow> bool"
+  where "rely_shard_fresh shared shared' =
     (shared_used_uuids shared \<subseteq> shared_used_uuids shared'
      \<and> (shared_overwritten shared' \<longrightarrow> shared_overwritten shared))"
 
 definition shard_rely :: "shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_shared \<Rightarrow> bool"
   where "shard_rely records shared shared' =
-    (rely_history_stays records shared shared'
-     \<and> rely_confined shared shared'
-     \<and> rely_markers records shared shared'
-     \<and> rely_fresh shared shared')"
+    (rely_shard_history_stays records shared shared'
+     \<and> rely_shard_confined shared shared'
+     \<and> rely_shard_markers records shared shared'
+     \<and> rely_shard_fresh shared shared')"
 
 interpretation shard_snapshotter:
   labelled_rely_guarantee shard_initial shard_snapshotter_step shard_rely .

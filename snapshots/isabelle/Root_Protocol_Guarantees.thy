@@ -279,7 +279,7 @@ proof (cases rule: root_protocol.composite_step_cases)
     by (auto simp: root_protocol.local_step_def)
 next
   case 2
-  then show ?thesis by (simp add: root_rely_def rely_register_unchanged_def)
+  then show ?thesis by (simp add: root_rely_def rely_root_register_unchanged_def)
 qed
 
 text \<open>
