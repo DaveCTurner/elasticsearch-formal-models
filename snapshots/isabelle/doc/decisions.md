@@ -233,3 +233,10 @@ Entry format:
     is writing, which with `queued_shards_follow_active` means there is no entry, and the entries created during the delete are queued until it ends.
   - Why: L1b and L3 need that while a delete runs no shard snapshot of an entry has written a blob, so a blob a delete lists is not that of an entry.
   - Risk and how to reverse: none, a consequence of the rules.
+
+- **D32: The links between entries, markers, the finalize and the store are system-level clauses in `System_Snapshot_Links`, apart from what a component already states** (my decision, M5.6)
+  - Decision: `snapshot_links` (a conjunct of `live_set`) holds `live_entries_created`, `link_finalize_created`, `link_finalize_slot`, `link_delete_slot`, `link_markers` and `link_store`, proved preserved by every step
+    (`snapshot_links_step`). The data node's side needed no new clause: every position of a shard snapshot already says `shard_assigned` (a marker names it), so `shard_record_marker` reads it from the guarantee.
+  - Why: each link relates the master's entries (no component state of its own beyond SIP's guarantee) to the finalize, the markers and the store; none belongs to one component's guarantee. The M5-9 design note on L2 asks for the
+    components to state what they can, and these are the ones that remain.
+  - Risk and how to reverse: none, consequences of the rules.

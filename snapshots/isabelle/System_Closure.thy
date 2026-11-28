@@ -256,13 +256,13 @@ next
   from reachable_step have reachable: "system_reachable state" and guarantee: "system_guarantee state"
     and live: "live_set state" by auto
   from live have roots: "live_root_blobs state" and publications: "live_publications state"
-    and uuids: "live_used_uuids state" and created: "live_entries_created state"
+    and uuids: "live_used_uuids state" and links: "snapshot_links state"
     by (simp_all add: live_set_def)
   from system_closure[OF reachable guarantee live step]
     obligation_live_set_preserved_l1[OF reachable guarantee live step]
     obligation_live_set_preserved_l3[OF reachable guarantee live step]
     live_used_uuids_step[OF guarantee uuids step]
-    live_entries_created_step[OF created step]
+    snapshot_links_step[OF guarantee links step]
     live_root_blobs_step[OF guarantee publications roots step]
     live_publications_step[OF guarantee publications step]
   show ?case by (simp add: live_set_def)

@@ -342,6 +342,65 @@ next
   with assms(2) show ?thesis unfolding report_shard_result_def by auto
 qed
 
+subsection \<open>The cleanup lists leave the finalize and the delete at the report\<close>
+
+text \<open>
+  The finalize and the delete reach the position that emits their list only by reporting to the
+  master, with the generation they published.
+\<close>
+
+lemma finalizer_step_emit:
+  assumes "finalizer_step local shared event local' shared'"
+    and "local' = Some (Emit_cleanup_list
+                            snapshot_id
+                            expected
+                            existing
+                            new_data
+                            published
+                            cleanup_list)"
+  shows "local = Some (Report_finalized
+                           snapshot_id
+                           expected
+                           existing
+                           new_data
+                           published
+                           cleanup_list)
+         \<and> event = Some (Finalize_reported (Finalize_done snapshot_id published))"
+  using assms
+  by (auto simp: finalizer_step_def finalize_report_done_def finalize_read_existing_data_def
+      finalize_write_metadata_blob_def finalize_start_def finalize_send_write_index_gen_def
+      finalize_receive_published_def finalize_emit_cleanup_list_def)
+
+lemma finalizer_step_cleanup_emitted:
+  assumes "finalizer_step local shared (Some (Cleanup_emitted (Cleanup_list blobs))) local' shared'"
+  shows "\<exists>snapshot_id expected existing new_data published.
+           local = Some (Emit_cleanup_list snapshot_id expected existing new_data published blobs)"
+  using assms
+  by (auto simp: finalizer_step_def finalize_emit_cleanup_list_def)
+
+lemma delete_step_emit:
+  assumes "delete_step local shared event local' shared'"
+    and "local' = Some (Emit_removal_list run rewrite_map new_data published removals)"
+  shows "local = Some (Report_deleted run rewrite_map new_data published removals)
+         \<and> (\<exists>shard_generations. event = Some (Delete_reported (Delete_done published shard_generations)))"
+  using assms
+  by (auto simp: delete_step_def delete_report_done_def delete_list_root_blobs_def
+      delete_read_old_data_def delete_list_index_containers_def delete_list_shard_def
+      delete_read_shard_generation_def delete_write_shard_generation_def delete_start_def
+      delete_send_write_index_gen_def delete_receive_published_def delete_emit_removal_list_def)
+
+lemma delete_step_removal_emitted:
+  assumes "delete_step
+               local
+               shared
+               (Some (Removal_emitted (Delete_cleanup_list blobs containers)))
+               local'
+               shared'"
+  shows "\<exists>run rewrite_map new_data published.
+           local = Some (Emit_removal_list run rewrite_map new_data published (blobs, containers))"
+  using assms
+  by (auto simp: delete_step_def delete_emit_removal_list_def)
+
 subsection \<open>The write slot, the finalize and the delete\<close>
 
 text \<open>
@@ -436,7 +495,8 @@ lemma finalizer_step_position:
   assumes "finalizer_step local shared event local' shared'" and "local' = Some position'"
   shows "(\<exists>position. local = Some position
                      \<and> finalize_position_snapshot position = finalize_position_snapshot position'
-                     \<and> (\<not> finalize_position_emitting position' \<longrightarrow> \<not> finalize_position_emitting position))
+                     \<and> (\<not> finalize_position_emitting position' \<longrightarrow> \<not> finalize_position_emitting position)
+                     \<and> (\<forall>request. event \<noteq> Some (Finalize_requested request)))
          \<or> (\<exists>expected. event = Some (Finalize_requested (Finalize_start
                                                           (finalize_position_snapshot position') expected))
                        \<and> \<not> finalize_position_emitting position')"
@@ -495,6 +555,1211 @@ proof (cases rule: sip_step.cases)
   with assms(1) show ?thesis
     by (auto simp: distinct_snapshots_def entry_snapshots_map finalize_snapshot_state_def Let_def
         rebase_entries_snapshots comp_def rewrite_generations_snapshot)
+qed
+
+subsection \<open>The finalize in flight is for a created snapshot\<close>
+
+definition link_finalize_created :: "system \<Rightarrow> bool"
+  where "link_finalize_created sys =
+    (\<forall>position. system_finalize sys = Some position
+       \<longrightarrow> finalize_position_snapshot position \<in> system_created sys)"
+
+lemma link_finalize_created_initial:
+  assumes "system_initial sys"
+  shows "link_finalize_created sys"
+  using assms by (simp add: link_finalize_created_def system_initial_def finalizer_initial_def)
+
+lemma link_finalize_created_step:
+  assumes "live_entries_created sys" and "link_finalize_created sys"
+    and "system_step participants sys sys'"
+  shows "link_finalize_created sys'"
+proof -
+  from system_step_sip_created[OF assms(3)] have grows: "system_created sys \<subseteq> system_created sys'"
+    by auto
+  show ?thesis
+    unfolding link_finalize_created_def
+  proof (intro allI impI)
+    fix position'
+    assume new: "system_finalize sys' = Some position'"
+    show "finalize_position_snapshot position' \<in> system_created sys'"
+    proof (cases "Finalize_component \<in> participants")
+      case False
+      with assms(3) new have "system_finalize sys = Some position'"
+        using system_step_frame_locals by auto
+      with assms(2) grows show ?thesis by (auto simp: link_finalize_created_def)
+    next
+      case True
+      from assms(3) True new show ?thesis
+      proof (cases rule: system_step.cases)
+        case (finalize_request request sip_after finalize_after)
+        from finalize_request have sstep: "sip_step
+                                               (system_sip sys)
+                                               (Some (Send_finalize_request request))
+                                               sip_after"
+          and fstep: "finalizer_step
+                          (system_finalize sys)
+                          (finalize_view (system_common sys))
+                          (Some (Finalize_requested request))
+                          finalize_after
+                          (finalize_view (system_common sys))"
+          and eq: "sys' = sys\<lparr>system_sip := sip_after, system_finalize := finalize_after\<rparr>"
+          by blast+
+        from new eq have after: "finalize_after = Some position'" by simp
+        from fstep after have origin: "(\<exists>position. system_finalize sys = Some position
+                                                   \<and> finalize_position_snapshot position = finalize_position_snapshot position')
+                                       \<or> (\<exists>expected. Some (Finalize_requested request) = Some (Finalize_requested
+                                             (Finalize_start (finalize_position_snapshot position') expected)))"
+          using finalizer_step_position by blast
+        show ?thesis
+        proof (cases request)
+          case (Finalize_start snapshot_id expected)
+          from sip_step_finalize_request_entry[OF sstep[unfolded Finalize_start]] assms(1)
+          have created: "snapshot_id \<in> system_created sys" by (auto simp: live_entries_created_def)
+          from origin Finalize_start assms(2) created grows
+          show ?thesis
+            by (auto simp: link_finalize_created_def)
+        qed
+      qed (use assms(2) grows new in \<open>auto dest: finalizer_step_position simp: link_finalize_created_def\<close>)
+    qed
+  qed
+qed
+
+lemma sip_step_finalizing_stays:
+  assumes "sip_step state event state'" and "write_task state = Write_finalizing snapshot_id expected"
+  shows "write_task state' = write_task state
+         \<or> (\<exists>published. event = Some (Receive_finalize_response (Finalize_done snapshot_id published)))"
+  using assms
+  by (cases rule: sip_step.cases) (auto simp: finalize_snapshot_state_def finish_delete_state_def Let_def)
+
+lemma sip_step_deleting_stays:
+  assumes "sip_step state event state'" and "write_task state = Write_deleting expected"
+  shows "write_task state' = write_task state
+         \<or> (\<exists>published reported_shards. event = Some (Receive_delete_done published reported_shards))"
+  using assms
+  by (cases rule: sip_step.cases) (auto simp: finalize_snapshot_state_def finish_delete_state_def Let_def)
+
+lemma sip_step_finalize_request_slot:
+  assumes "sip_step
+               state
+               (Some (Send_finalize_request (Finalize_start snapshot_id expected)))
+               state'"
+  shows "write_task state' = Write_finalizing snapshot_id expected"
+  using assms by (cases rule: sip_step.cases) auto
+
+lemma sip_step_delete_request_slot:
+  assumes "sip_step state (Some (Send_delete_request (Delete_start targets expected))) state'"
+  shows "write_task state' = Write_deleting expected"
+  using assms by (cases rule: sip_step.cases) auto
+
+subsection \<open>The write slot holds the finalize or the delete in flight\<close>
+
+text \<open>
+  A finalize that has not reported to the master holds the write slot for its snapshot, and a
+  finalize that has reported is for a snapshot that has left the entries. A delete that has not
+  reported holds the slot.
+\<close>
+
+definition link_finalize_slot :: "system \<Rightarrow> bool"
+  where "link_finalize_slot sys =
+    (\<forall>position. system_finalize sys = Some position
+       \<longrightarrow> (if finalize_position_emitting position
+            then finalize_position_snapshot position \<notin> entry_snapshots (system_sip sys)
+            else \<exists>expected. write_task (system_sip sys)
+                          = Write_finalizing (finalize_position_snapshot position) expected))"
+
+definition link_delete_slot :: "system \<Rightarrow> bool"
+  where "link_delete_slot sys =
+    (\<forall>position. system_delete sys = Some position \<longrightarrow> \<not> delete_position_emitting position
+       \<longrightarrow> (\<exists>expected. write_task (system_sip sys) = Write_deleting expected))"
+
+lemma link_slots_initial:
+  assumes "system_initial sys"
+  shows "link_finalize_slot sys" and "link_delete_slot sys"
+  using assms
+  by (simp_all add: link_finalize_slot_def link_delete_slot_def system_initial_def finalizer_initial_def
+      delete_initial_def)
+
+lemma system_step_sip_events:
+  assumes "system_step participants sys sys'"
+  shows "(system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys)
+         \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
+                    \<and> system_created sys' = system_created sys \<union> event_snapshots event
+                    \<and> event_snapshots event \<inter> system_created sys = {}
+                    \<and> (\<forall>snapshot_id expected. event = Some (Send_finalize_request (Finalize_start snapshot_id expected))
+                         \<longrightarrow> Finalize_component \<in> participants)
+                    \<and> (\<forall>snapshot_id published. event = Some (Receive_finalize_response
+                                                          (Finalize_done snapshot_id published))
+                         \<longrightarrow> Finalize_component \<in> participants)
+                    \<and> (\<forall>targets expected. event = Some (Send_delete_request (Delete_start targets expected))
+                         \<longrightarrow> Delete_component \<in> participants)
+                    \<and> (\<forall>published reported_shards. event = Some (Receive_delete_done published reported_shards)
+                         \<longrightarrow> Delete_component \<in> participants))"
+  using assms
+  by (cases rule: system_step.cases) (auto simp: event_snapshots_def sip_local_event_def)
+
+lemma finalizer_step_emitting:
+  assumes "finalizer_step local shared event local' shared'" and "local' = Some position'"
+    and "finalize_position_emitting position'"
+  shows "\<exists>published. event = Some (Finalize_reported (Finalize_done (finalize_position_snapshot position')
+                                                                    published))"
+proof (cases position')
+  case (Emit_cleanup_list snapshot_id expected existing new_data published cleanup_list)
+  with finalizer_step_emit[OF assms(1)] assms(2) show ?thesis by auto
+qed (use assms(3) in auto)
+
+lemma link_finalize_slot_step:
+  assumes "system_guarantee sys" and "link_finalize_created sys" and "link_finalize_slot sys"
+    and "system_step participants sys sys'"
+  shows "link_finalize_slot sys'"
+proof (cases "Finalize_component \<in> participants")
+  case False
+  from assms(4) False have same_finalize: "system_finalize sys' = system_finalize sys"
+    using system_step_frame_locals by auto
+  show ?thesis
+    unfolding link_finalize_slot_def
+  proof (intro allI impI)
+    fix position
+    assume position: "system_finalize sys' = Some position"
+    with same_finalize have old: "system_finalize sys = Some position" by simp
+    from assms(3) old have slot: "if finalize_position_emitting position
+          then finalize_position_snapshot position \<notin> entry_snapshots (system_sip sys)
+          else \<exists>expected. write_task (system_sip sys)
+                        = Write_finalizing (finalize_position_snapshot position) expected"
+      by (simp add: link_finalize_slot_def)
+    from assms(2) old have created: "finalize_position_snapshot position \<in> system_created sys"
+      by (simp add: link_finalize_created_def)
+    from system_step_sip_events[OF assms(4)] show
+      "if finalize_position_emitting position
+       then finalize_position_snapshot position \<notin> entry_snapshots (system_sip sys')
+       else \<exists>expected. write_task (system_sip sys')
+                      = Write_finalizing (finalize_position_snapshot position) expected"
+    proof
+      assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
+      with slot show ?thesis by simp
+    next
+      assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
+                      \<and> system_created sys' = system_created sys \<union> event_snapshots event
+                      \<and> event_snapshots event \<inter> system_created sys = {}
+                      \<and> (\<forall>snapshot_id expected. event = Some (Send_finalize_request (Finalize_start snapshot_id expected))
+                           \<longrightarrow> Finalize_component \<in> participants)
+                      \<and> (\<forall>snapshot_id published. event = Some (Receive_finalize_response
+                                                            (Finalize_done snapshot_id published))
+                           \<longrightarrow> Finalize_component \<in> participants)
+                      \<and> (\<forall>targets expected. event = Some (Send_delete_request (Delete_start targets expected))
+                           \<longrightarrow> Delete_component \<in> participants)
+                      \<and> (\<forall>published reported_shards. event = Some (Receive_delete_done published reported_shards)
+                           \<longrightarrow> Delete_component \<in> participants)"
+      then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
+        and fresh: "event_snapshots event \<inter> system_created sys = {}"
+        and no_finalize: "\<And>published. event \<noteq> Some (Receive_finalize_response
+                                            (Finalize_done (finalize_position_snapshot position) published))"
+        using False by blast
+      show ?thesis
+      proof (cases "finalize_position_emitting position")
+        case True
+        from slot True have absent: "finalize_position_snapshot position \<notin> entry_snapshots (system_sip sys)"
+          by simp
+        from sip_step_entry_snapshots[OF step] fresh created absent
+        show ?thesis
+          using True by (auto split: option.splits sip_event.splits simp: event_snapshots_def)
+      next
+        case not_emitting: False
+        from slot not_emitting obtain expected where
+          wt: "write_task (system_sip sys) = Write_finalizing (finalize_position_snapshot position) expected"
+          by auto
+        from sip_step_finalizing_stays[OF step wt] no_finalize not_emitting wt
+        show ?thesis by auto
+      qed
+    qed
+  qed
+next
+  case True
+  from assms(1) have distinct: "distinct_snapshots (system_sip sys)"
+    by (simp add: system_guarantee_def sip_guarantee_def)
+  show ?thesis
+    unfolding link_finalize_slot_def
+  proof (intro allI impI)
+    fix position'
+    assume new: "system_finalize sys' = Some position'"
+    have internal: "\<And>shared1 event shared2 finalize_after.
+        finalizer_step (system_finalize sys) shared1 event finalize_after shared2
+        \<Longrightarrow> finalize_after = Some position'
+        \<Longrightarrow> (\<forall>request. event \<noteq> Some (Finalize_requested request))
+        \<Longrightarrow> (\<forall>reported. event \<noteq> Some (Finalize_reported reported))
+        \<Longrightarrow> \<not> finalize_position_emitting position'
+          \<and> (\<exists>expected. write_task (system_sip sys)
+                        = Write_finalizing (finalize_position_snapshot position') expected)"
+    proof -
+      fix shared1 event shared2 finalize_after
+      assume step: "finalizer_step (system_finalize sys) shared1 event finalize_after shared2"
+        and after: "finalize_after = Some position'"
+        and no_request: "\<forall>request. event \<noteq> Some (Finalize_requested request)"
+        and no_report: "\<forall>reported. event \<noteq> Some (Finalize_reported reported)"
+      from finalizer_step_position[OF step after] no_request
+      obtain position where
+        old: "system_finalize sys = Some position"
+        and snap: "finalize_position_snapshot position = finalize_position_snapshot position'"
+        and keep: "\<not> finalize_position_emitting position' \<longrightarrow> \<not> finalize_position_emitting position"
+        by blast
+      have not_emitting: "\<not> finalize_position_emitting position'"
+      proof
+        assume "finalize_position_emitting position'"
+        from finalizer_step_emitting[OF step after this] no_report
+        show False by auto
+      qed
+      with keep have "\<not> finalize_position_emitting position" by simp
+      with assms(3) old snap show "\<not> finalize_position_emitting position'
+                                   \<and> (\<exists>expected. write_task (system_sip sys)
+                                                 = Write_finalizing (finalize_position_snapshot position') expected)"
+        using not_emitting by (auto simp: link_finalize_slot_def)
+    qed
+    from assms(4) True new show "if finalize_position_emitting position'
+        then finalize_position_snapshot position' \<notin> entry_snapshots (system_sip sys')
+        else \<exists>expected. write_task (system_sip sys')
+                       = Write_finalizing (finalize_position_snapshot position') expected"
+    proof (cases rule: system_step.cases)
+      case (finalize_alone finalize_after shared_after)
+      with internal new show ?thesis by auto
+    next
+      case (root_request_finalize request finalize_after root_after)
+      with internal new show ?thesis by auto
+    next
+      case (root_publish_finalize result root_after shared_after finalize_after)
+      with internal new show ?thesis by auto
+    next
+      case (finalize_request request sip_after finalize_after)
+      from finalize_request have sstep: "sip_step
+                                             (system_sip sys)
+                                             (Some (Send_finalize_request request))
+                                             sip_after"
+        and fstep: "finalizer_step
+                        (system_finalize sys)
+                        (finalize_view (system_common sys))
+                        (Some (Finalize_requested request))
+                        finalize_after
+                        (finalize_view (system_common sys))"
+        and eq: "sys' = sys\<lparr>system_sip := sip_after, system_finalize := finalize_after\<rparr>"
+        by blast+
+      from new eq have after: "finalize_after = Some position'" by simp
+      from finalizer_step_position[OF fstep after]
+      obtain expected where
+        req: "request = Finalize_start (finalize_position_snapshot position') expected"
+        and not_emitting: "\<not> finalize_position_emitting position'"
+        by auto
+      from sip_step_finalize_request_slot[OF sstep[unfolded req]] eq not_emitting
+      show ?thesis by simp
+    next
+      case (finalize_report response finalize_after sip_after)
+      from finalize_report have sstep: "sip_step
+                                            (system_sip sys)
+                                            (Some (Receive_finalize_response response))
+                                            sip_after"
+        and fstep: "finalizer_step
+                        (system_finalize sys)
+                        (finalize_view (system_common sys))
+                        (Some (Finalize_reported response))
+                        finalize_after
+                        (finalize_view (system_common sys))"
+        and eq: "sys' = sys\<lparr>system_sip := sip_after, system_finalize := finalize_after\<rparr>"
+        by blast+
+      from new eq have after: "finalize_after = Some position'" by simp
+      obtain snapshot_id published where response: "response = Finalize_done snapshot_id published"
+        by (cases response) (use fstep in \<open>auto simp: finalizer_step_def\<close>)
+      with fstep after have emitting: "finalize_position_emitting position'
+                                       \<and> finalize_position_snapshot position' = snapshot_id"
+        by (auto simp: finalizer_step_def finalize_report_done_def)
+      from sip_step_finalize_done_removes[OF distinct sstep[unfolded response]] emitting eq
+      show ?thesis
+        by simp
+    next
+      case (finalize_list request finalize_after removal_after)
+      from finalize_list have fstep: "finalizer_step
+                                          (system_finalize sys)
+                                          (finalize_view (system_common sys))
+                                          (Some (Cleanup_emitted request))
+                                          finalize_after
+                                          (finalize_view (system_common sys))"
+        and eq: "sys' = sys\<lparr>system_finalize := finalize_after, system_removal := removal_after\<rparr>"
+        by blast+
+      from new eq have "finalize_after = Some position'" by simp
+      with fstep show ?thesis
+        by (cases request) (auto simp: finalizer_step_def finalize_emit_cleanup_list_def)
+    qed auto
+  qed
+qed
+
+lemma link_delete_slot_step:
+  assumes "link_delete_slot sys" and "system_step participants sys sys'"
+  shows "link_delete_slot sys'"
+proof (cases "Delete_component \<in> participants")
+  case False
+  from assms(2) False have same_delete: "system_delete sys' = system_delete sys"
+    using system_step_frame_locals by auto
+  show ?thesis
+    unfolding link_delete_slot_def
+  proof (intro allI impI)
+    fix position
+    assume position: "system_delete sys' = Some position" and not_emitting: "\<not> delete_position_emitting position"
+    with same_delete have old: "system_delete sys = Some position" by simp
+    from assms(1) old not_emitting obtain expected where wt: "write_task (system_sip sys) = Write_deleting expected"
+      by (auto simp: link_delete_slot_def)
+    from system_step_sip_events[OF assms(2)] show "\<exists>expected. write_task (system_sip sys') = Write_deleting expected"
+    proof
+      assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
+      with wt show ?thesis by simp
+    next
+      assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
+                      \<and> system_created sys' = system_created sys \<union> event_snapshots event
+                      \<and> event_snapshots event \<inter> system_created sys = {}
+                      \<and> (\<forall>snapshot_id expected. event = Some (Send_finalize_request (Finalize_start snapshot_id expected))
+                           \<longrightarrow> Finalize_component \<in> participants)
+                      \<and> (\<forall>snapshot_id published. event = Some (Receive_finalize_response
+                                                            (Finalize_done snapshot_id published))
+                           \<longrightarrow> Finalize_component \<in> participants)
+                      \<and> (\<forall>targets expected. event = Some (Send_delete_request (Delete_start targets expected))
+                           \<longrightarrow> Delete_component \<in> participants)
+                      \<and> (\<forall>published reported_shards. event = Some (Receive_delete_done published reported_shards)
+                           \<longrightarrow> Delete_component \<in> participants)"
+      then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
+        and no_done: "\<And>published reported_shards. event \<noteq> Some (Receive_delete_done published reported_shards)"
+        using False by blast
+      from sip_step_deleting_stays[OF step wt] no_done wt
+      show ?thesis by auto
+    qed
+  qed
+next
+  case True
+  show ?thesis
+    unfolding link_delete_slot_def
+  proof (intro allI impI)
+    fix position'
+    assume new: "system_delete sys' = Some position'" and not_emitting: "\<not> delete_position_emitting position'"
+    have internal: "\<And>shared1 event shared2 delete_after.
+        delete_step (system_delete sys) shared1 event delete_after shared2
+        \<Longrightarrow> delete_after = Some position'
+        \<Longrightarrow> (\<forall>targets expected. event \<noteq> Some (Delete_requested (Delete_start targets expected)))
+        \<Longrightarrow> \<exists>expected. write_task (system_sip sys) = Write_deleting expected"
+    proof -
+      fix shared1 event shared2 delete_after
+      assume step: "delete_step (system_delete sys) shared1 event delete_after shared2"
+        and after: "delete_after = Some position'"
+        and no_request: "\<forall>targets expected. event \<noteq> Some (Delete_requested (Delete_start targets expected))"
+      from delete_step_position[OF step after not_emitting] no_request
+      obtain position where
+        "system_delete sys = Some position" "\<not> delete_position_emitting position" by blast
+      with assms(1) show "\<exists>expected. write_task (system_sip sys) = Write_deleting expected"
+        by (auto simp: link_delete_slot_def)
+    qed
+    from assms(2) True new show "\<exists>expected. write_task (system_sip sys') = Write_deleting expected"
+    proof (cases rule: system_step.cases)
+      case (delete_alone delete_after shared_after)
+      with internal new show ?thesis by auto
+    next
+      case (root_request_delete request delete_after root_after)
+      with internal new show ?thesis by auto
+    next
+      case (root_publish_delete result root_after delete_after)
+      with internal new show ?thesis by auto
+    next
+      case (delete_request request sip_after delete_after)
+      from delete_request have sstep: "sip_step
+                                           (system_sip sys)
+                                           (Some (Send_delete_request request))
+                                           sip_after"
+        and dstep: "delete_step
+                        (system_delete sys)
+                        (delete_view (system_common sys))
+                        (Some (Delete_requested request))
+                        delete_after
+                        (delete_view (system_common sys))"
+        and eq: "sys' = sys\<lparr>system_sip := sip_after, system_delete := delete_after\<rparr>"
+        by blast+
+      from new eq have after: "delete_after = Some position'" by simp
+      obtain targets expected where request: "request = Delete_start targets expected"
+        by (cases request) auto
+      from sip_step_delete_request_slot[OF sstep[unfolded request]] eq
+      show ?thesis by simp
+    next
+      case (delete_report reported_generation reported_shards delete_after sip_after)
+      from delete_report have dstep: "delete_step
+                                          (system_delete sys)
+                                          (delete_view (system_common sys))
+                                          (Some (Delete_reported (Delete_done reported_generation reported_shards)))
+                                          delete_after
+                                          (delete_view (system_common sys))"
+        and eq: "sys' = sys\<lparr>system_sip := sip_after, system_delete := delete_after\<rparr>"
+        by blast+
+      from new eq have "delete_after = Some position'" by simp
+      with dstep not_emitting show ?thesis
+        by (auto simp: delete_step_def delete_report_done_def delete_list_root_blobs_def
+            delete_read_old_data_def delete_list_index_containers_def delete_list_shard_def
+            delete_read_shard_generation_def delete_write_shard_generation_def delete_start_def
+            delete_send_write_index_gen_def delete_receive_published_def delete_emit_removal_list_def)
+    next
+      case (delete_list request delete_after removal_after)
+      from delete_list have dstep: "delete_step
+                                        (system_delete sys)
+                                        (delete_view (system_common sys))
+                                        (Some (Removal_emitted request))
+                                        delete_after
+                                        (delete_view (system_common sys))"
+        and eq: "sys' = sys\<lparr>system_delete := delete_after, system_removal := removal_after\<rparr>"
+        by blast+
+      from new eq have "delete_after = Some position'" by simp
+      with dstep show ?thesis
+        by (cases request) (auto simp: delete_step_def delete_emit_removal_list_def)
+    qed auto
+  qed
+qed
+
+subsection \<open>The markers name entries whose shards have started\<close>
+
+text \<open>
+  A marker is published for a shard of an entry that has started it (@{text publish_markers}), so
+  the marker names a created snapshot, and the entry of that snapshot has the shard started or done
+  for as long as the marker stands (an entry's shard never goes back to the queue).
+\<close>
+
+definition link_markers :: "system \<Rightarrow> bool"
+  where "link_markers sys =
+    (\<forall>snapshot_id index shard previous.
+       Init_marker snapshot_id index shard previous \<in> system_markers (system_common sys)
+       \<longrightarrow> snapshot_id \<in> system_created sys
+         \<and> (\<forall>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
+              \<longrightarrow> nonqueued entry (index, shard)))"
+
+lemma link_markers_initial:
+  assumes "system_initial sys"
+  shows "link_markers sys"
+proof -
+  from assms have "system_markers (system_common sys) = {}"
+    by (simp add: system_initial_def shard_initial_def shard_view_def)
+  then show ?thesis by (simp add: link_markers_def)
+qed
+
+lemma system_markers_step:
+  assumes "system_step participants sys sys'"
+    and "marker \<in> system_markers (system_common sys')"
+  shows "marker \<in> system_markers (system_common sys)
+         \<or> (\<exists>entry index shard previous.
+              entry \<in> set (entries (system_sip sys))
+              \<and> shards entry (index, shard) = Some (Snapshots_In_Progress.Shard_init previous)
+              \<and> marker = Init_marker (snapshot entry) index shard previous)"
+proof (cases "Shard_component \<in> participants")
+  case False
+  from system_step_markers[OF assms(1) False] assms(2)
+  show ?thesis
+    by (auto simp: marker_published_def)
+next
+  case True
+  from assms(1) True show ?thesis
+  proof (cases rule: system_step.cases)
+    case (shard_alone shard_after shared_after)
+    from shard_alone have step: "shard_snapshotter_step
+                                     (system_shard sys)
+                                     (shard_view (system_common sys))
+                                     None
+                                     shard_after
+                                     shared_after"
+      and eq: "sys' = sys\<lparr>
+        system_shard  := shard_after,
+        system_common := shard_inject shared_after (system_common sys)
+      \<rparr>"
+      by blast+
+    from step_frame[OF step] have "shard_markers shared_after \<subseteq> shard_markers (shard_view (system_common sys))"
+      by blast
+    with assms(2) eq show ?thesis by (auto simp: shard_inject_def shard_view_def)
+  next
+    case (shard_result result shard_after shared_after sip_after)
+    from shard_result have step: "shard_snapshotter_step
+                                      (system_shard sys)
+                                      (shard_view (system_common sys))
+                                      (Some result)
+                                      shard_after
+                                      shared_after"
+      and eq: "sys' = sys\<lparr>
+        system_sip    := sip_after,
+        system_shard  := shard_after,
+        system_common := (shard_inject shared_after (system_common sys))\<lparr>
+          system_results := record_shard_result result (system_results (system_common sys))\<rparr>
+      \<rparr>"
+      by blast+
+    from step_frame[OF step] have "shard_markers shared_after \<subseteq> shard_markers (shard_view (system_common sys))"
+      by blast
+    with assms(2) eq show ?thesis by (auto simp: shard_inject_def shard_view_def)
+  qed auto
+qed
+
+lemma link_markers_step:
+  assumes "system_guarantee sys" and "live_entries_created sys" and "link_markers sys"
+    and "system_step participants sys sys'"
+  shows "link_markers sys'"
+proof -
+  from assms(1) have distinct: "distinct_snapshots (system_sip sys)"
+    by (simp add: system_guarantee_def sip_guarantee_def)
+  show ?thesis
+    unfolding link_markers_def
+  proof (intro allI impI)
+    fix snapshot_id index shard previous
+    assume marker: "Init_marker snapshot_id index shard previous \<in> system_markers (system_common sys')"
+    have facts: "snapshot_id \<in> system_created sys
+                 \<and> (\<forall>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
+                      \<longrightarrow> nonqueued entry (index, shard))"
+      using system_markers_step[OF assms(4) marker]
+    proof
+      assume "Init_marker snapshot_id index shard previous \<in> system_markers (system_common sys)"
+      with assms(3) show ?thesis by (auto simp: link_markers_def)
+    next
+      assume "\<exists>entry index' shard' previous'. entry \<in> set (entries (system_sip sys))
+                                              \<and> shards entry (index', shard') = Some (Snapshots_In_Progress.Shard_init previous')
+                                              \<and> Init_marker snapshot_id index shard previous = Init_marker
+                                                                                                   (snapshot entry)
+                                                                                                   index'
+                                                                                                   shard'
+                                                                                                   previous'"
+      then obtain entry where member: "entry \<in> set (entries (system_sip sys))"
+        and init: "shards entry (index, shard) = Some (Snapshots_In_Progress.Shard_init previous)"
+        and named: "snapshot_id = snapshot entry" by auto
+      from assms(2) member named have "snapshot_id \<in> system_created sys"
+        by (auto simp: live_entries_created_def entry_snapshots_def)
+      moreover have "\<forall>other \<in> set (entries (system_sip sys)). snapshot other = snapshot_id
+                       \<longrightarrow> nonqueued other (index, shard)"
+      proof (intro ballI impI)
+        fix other
+        assume "other \<in> set (entries (system_sip sys))" and "snapshot other = snapshot_id"
+        with named member distinct have "other = entry"
+          by (auto simp: distinct_snapshots_def distinct_map inj_on_def)
+        with init show "nonqueued other (index, shard)" by (auto simp: nonqueued_def)
+      qed
+      ultimately show ?thesis by blast
+    qed
+    from facts have created: "snapshot_id \<in> system_created sys"
+      and started: "\<forall>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
+                       \<longrightarrow> nonqueued entry (index, shard)" by blast+
+    from system_step_sip_events[OF assms(4)] show
+      "snapshot_id \<in> system_created sys'
+       \<and> (\<forall>entry \<in> set (entries (system_sip sys')). snapshot entry = snapshot_id
+            \<longrightarrow> nonqueued entry (index, shard))"
+    proof
+      assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
+      with created started show ?thesis by simp
+    next
+      assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
+                      \<and> system_created sys' = system_created sys \<union> event_snapshots event
+                      \<and> event_snapshots event \<inter> system_created sys = {}
+                      \<and> (\<forall>snapshot_id expected. event = Some (Send_finalize_request (Finalize_start snapshot_id expected))
+                           \<longrightarrow> Finalize_component \<in> participants)
+                      \<and> (\<forall>snapshot_id published. event = Some (Receive_finalize_response
+                                                            (Finalize_done snapshot_id published))
+                           \<longrightarrow> Finalize_component \<in> participants)
+                      \<and> (\<forall>targets expected. event = Some (Send_delete_request (Delete_start targets expected))
+                           \<longrightarrow> Delete_component \<in> participants)
+                      \<and> (\<forall>published reported_shards. event = Some (Receive_delete_done published reported_shards)
+                           \<longrightarrow> Delete_component \<in> participants)"
+      then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
+        and created': "system_created sys' = system_created sys \<union> event_snapshots event"
+        and fresh: "event_snapshots event \<inter> system_created sys = {}" by blast
+      show ?thesis
+      proof (intro conjI ballI impI)
+        from created created' show "snapshot_id \<in> system_created sys'" by auto
+      next
+        fix entry'
+        assume member: "entry' \<in> set (entries (system_sip sys'))" and named: "snapshot entry' = snapshot_id"
+        from sip_step_entries_grow[OF step member]
+        show "nonqueued entry' (index, shard)"
+        proof
+          assume "\<exists>entry \<in> set (entries (system_sip sys)). entry_grows entry entry'"
+          then obtain entry where "entry \<in> set (entries (system_sip sys))" "entry_grows entry entry'" by blast
+          with started named show ?thesis by (auto simp: entry_grows_def)
+        next
+          assume "\<exists>new_snapshot keys. event = Some (Create_snapshot new_snapshot keys)
+                                      \<and> snapshot entry' = new_snapshot"
+          with fresh named created show ?thesis by (auto simp: event_snapshots_def)
+        qed
+      qed
+    qed
+  qed
+qed
+
+subsection \<open>The blobs named after a snapshot\<close>
+
+text \<open>
+  A finalize that is in flight keeps its snapshot until it ends, and it ends only from the position
+  that emits its list.
+\<close>
+
+lemma system_step_finalize_position:
+  assumes "system_step participants sys sys'" and "system_finalize sys = Some position"
+  shows "(\<exists>position'. system_finalize sys' = Some position'
+                      \<and> finalize_position_snapshot position' = finalize_position_snapshot position)
+         \<or> (system_finalize sys' = None \<and> finalize_position_emitting position)"
+proof (cases "Finalize_component \<in> participants")
+  case False
+  with assms show ?thesis using system_step_frame_locals by auto
+next
+  case True
+  have internal: "\<And>shared1 event shared2 finalize_after.
+      finalizer_step (system_finalize sys) shared1 event finalize_after shared2
+      \<Longrightarrow> (\<forall>request. event \<noteq> Some (Finalize_requested request))
+      \<Longrightarrow> (\<forall>request. event \<noteq> Some (Cleanup_emitted request))
+      \<Longrightarrow> \<exists>position'. finalize_after = Some position'
+                    \<and> finalize_position_snapshot position' = finalize_position_snapshot position"
+  proof -
+    fix shared1 event shared2 finalize_after
+    assume step: "finalizer_step (system_finalize sys) shared1 event finalize_after shared2"
+      and no_request: "\<forall>request. event \<noteq> Some (Finalize_requested request)"
+      and no_emit: "\<forall>request. event \<noteq> Some (Cleanup_emitted request)"
+    from step assms(2) no_request no_emit show "\<exists>position'. finalize_after = Some position'
+                                                            \<and> finalize_position_snapshot position' = finalize_position_snapshot position"
+      by (auto simp: finalizer_step_def finalize_read_existing_data_def finalize_write_metadata_blob_def
+          finalize_start_def finalize_send_write_index_gen_def finalize_receive_published_def
+          finalize_report_done_def finalize_emit_cleanup_list_def split: finalize_position.splits)
+  qed
+  from assms(1) True show ?thesis
+  proof (cases rule: system_step.cases)
+    case (finalize_alone finalize_after shared_after)
+    with internal show ?thesis by auto
+  next
+    case (root_request_finalize request finalize_after root_after)
+    with internal show ?thesis by auto
+  next
+    case (root_publish_finalize result root_after shared_after finalize_after)
+    with internal show ?thesis by auto
+  next
+    case (finalize_request request sip_after finalize_after)
+    from finalize_request have fstep: "finalizer_step
+                                           (system_finalize sys)
+                                           (finalize_view (system_common sys))
+                                           (Some (Finalize_requested request))
+                                           finalize_after
+                                           (finalize_view (system_common sys))"
+      by blast
+    with assms(2) show ?thesis by (auto simp: finalizer_step_def finalize_start_def)
+  next
+    case (finalize_report response finalize_after sip_after)
+    from finalize_report have fstep: "finalizer_step
+                                          (system_finalize sys)
+                                          (finalize_view (system_common sys))
+                                          (Some (Finalize_reported response))
+                                          finalize_after
+                                          (finalize_view (system_common sys))"
+      and eq: "sys' = sys\<lparr>system_sip := sip_after, system_finalize := finalize_after\<rparr>"
+      by blast+
+    from internal[OF fstep] eq show ?thesis by auto
+  next
+    case (finalize_list request finalize_after removal_after)
+    from finalize_list have fstep: "finalizer_step
+                                        (system_finalize sys)
+                                        (finalize_view (system_common sys))
+                                        (Some (Cleanup_emitted request))
+                                        finalize_after
+                                        (finalize_view (system_common sys))"
+      and eq: "sys' = sys\<lparr>system_finalize := finalize_after, system_removal := removal_after\<rparr>"
+      by blast+
+    from fstep assms(2) eq show ?thesis
+      by (cases request)
+         (auto simp: finalizer_step_def finalize_emit_cleanup_list_def split: finalize_position.splits)
+  qed auto
+qed
+
+text \<open>
+  The entries of a step: an id that was minted before is held by an entry after the step only if it
+  was held before, and a shard that had started has still started.
+\<close>
+
+lemma step_entries_started:
+  assumes "snapshot_id \<in> system_created sys"
+    and "\<forall>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id \<longrightarrow> nonqueued entry key"
+    and "system_step participants sys sys'"
+  shows "snapshot_id \<in> system_created sys'"
+    and "\<forall>entry \<in> set (entries (system_sip sys')). snapshot entry = snapshot_id \<longrightarrow> nonqueued entry key"
+proof -
+  from system_step_sip_events[OF assms(3)] have
+    "snapshot_id \<in> system_created sys'
+     \<and> (\<forall>entry \<in> set (entries (system_sip sys')). snapshot entry = snapshot_id \<longrightarrow> nonqueued entry key)"
+  proof
+    assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
+    with assms(1,2) show ?thesis by simp
+  next
+    assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
+                    \<and> system_created sys' = system_created sys \<union> event_snapshots event
+                    \<and> event_snapshots event \<inter> system_created sys = {}
+                    \<and> (\<forall>snapshot_id expected. event = Some (Send_finalize_request (Finalize_start snapshot_id expected))
+                         \<longrightarrow> Finalize_component \<in> participants)
+                    \<and> (\<forall>snapshot_id published. event = Some (Receive_finalize_response
+                                                          (Finalize_done snapshot_id published))
+                         \<longrightarrow> Finalize_component \<in> participants)
+                    \<and> (\<forall>targets expected. event = Some (Send_delete_request (Delete_start targets expected))
+                         \<longrightarrow> Delete_component \<in> participants)
+                    \<and> (\<forall>published reported_shards. event = Some (Receive_delete_done published reported_shards)
+                         \<longrightarrow> Delete_component \<in> participants)"
+    then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
+      and created': "system_created sys' = system_created sys \<union> event_snapshots event"
+      and fresh: "event_snapshots event \<inter> system_created sys = {}" by blast
+    show ?thesis
+    proof (intro conjI ballI impI)
+      from assms(1) created' show "snapshot_id \<in> system_created sys'" by auto
+    next
+      fix entry'
+      assume member: "entry' \<in> set (entries (system_sip sys'))" and named: "snapshot entry' = snapshot_id"
+      from sip_step_entries_grow[OF step member] show "nonqueued entry' key"
+      proof
+        assume "\<exists>entry \<in> set (entries (system_sip sys)). entry_grows entry entry'"
+        then obtain entry where member_old: "entry \<in> set (entries (system_sip sys))"
+          and grows: "entry_grows entry entry'" by blast
+        from grows have same_name: "snapshot entry = snapshot entry'" and
+          carry: "\<forall>k. nonqueued entry k \<longrightarrow> nonqueued entry' k" by (simp_all add: entry_grows_def)
+        from assms(2) member_old same_name named have "nonqueued entry key" by simp
+        with carry show ?thesis by blast
+      next
+        assume "\<exists>new_snapshot keys. event = Some (Create_snapshot new_snapshot keys)
+                                    \<and> snapshot entry' = new_snapshot"
+        with fresh named assms(1) show ?thesis by (auto simp: event_snapshots_def)
+      qed
+    qed
+  qed
+  then show "snapshot_id \<in> system_created sys'"
+    and "\<forall>entry \<in> set (entries (system_sip sys')). snapshot entry = snapshot_id \<longrightarrow> nonqueued entry key"
+    by blast+
+qed
+
+text \<open>
+  An id that was minted and is held by an entry after a step was held before it, or the step is not a
+  create of it.
+\<close>
+
+lemma step_entry_snapshots:
+  assumes "snapshot_id \<in> system_created sys" and "snapshot_id \<in> entry_snapshots (system_sip sys')"
+    and "system_step participants sys sys'"
+  shows "snapshot_id \<in> entry_snapshots (system_sip sys)"
+  using system_step_sip_events[OF assms(3)]
+proof
+  assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
+  with assms(2) show ?thesis by simp
+next
+  assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
+                  \<and> system_created sys' = system_created sys \<union> event_snapshots event
+                  \<and> event_snapshots event \<inter> system_created sys = {}
+                  \<and> (\<forall>snapshot_id expected. event = Some (Send_finalize_request (Finalize_start snapshot_id expected))
+                       \<longrightarrow> Finalize_component \<in> participants)
+                  \<and> (\<forall>snapshot_id published. event = Some (Receive_finalize_response
+                                                        (Finalize_done snapshot_id published))
+                       \<longrightarrow> Finalize_component \<in> participants)
+                  \<and> (\<forall>targets expected. event = Some (Send_delete_request (Delete_start targets expected))
+                       \<longrightarrow> Delete_component \<in> participants)
+                  \<and> (\<forall>published reported_shards. event = Some (Receive_delete_done published reported_shards)
+                       \<longrightarrow> Delete_component \<in> participants)"
+  then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
+    and fresh: "event_snapshots event \<inter> system_created sys = {}" by blast
+  from sip_step_entry_snapshots[OF step] assms(1,2) fresh
+  show ?thesis
+    by (auto split: option.splits sip_event.splits simp: event_snapshots_def)
+qed
+
+text \<open>
+  A finalize that holds a snapshot keeps holding it while an entry has the snapshot, because its
+  list is emitted only once the snapshot has left the entries.
+\<close>
+
+lemma finalize_holds_after:
+  assumes "system_guarantee sys" and "link_finalize_slot sys"
+    and "system_finalize sys = Some position"
+    and "finalize_position_snapshot position \<in> system_created sys"
+    and "system_step participants sys sys'"
+    and "finalize_position_snapshot position \<in> entry_snapshots (system_sip sys')"
+  shows "\<exists>position'. system_finalize sys' = Some position'
+                     \<and> finalize_position_snapshot position' = finalize_position_snapshot position"
+proof -
+  from system_step_finalize_position[OF assms(5,3)]
+  show ?thesis
+  proof
+    assume "\<exists>position'. system_finalize sys' = Some position'
+                        \<and> finalize_position_snapshot position' = finalize_position_snapshot position"
+    then show ?thesis .
+  next
+    assume "system_finalize sys' = None \<and> finalize_position_emitting position"
+    with assms(2,3) have "finalize_position_snapshot position \<notin> entry_snapshots (system_sip sys)"
+      by (auto simp: link_finalize_slot_def)
+    with step_entry_snapshots[OF assms(4,6,5)] show ?thesis by blast
+  qed
+qed
+
+lemma finalizer_step_new_snapshot_blob:
+  assumes "finalizer_guarantee local shared" and "finalizer_step local shared event local' shared'"
+    and "finalize_store shared' blob_name \<noteq> finalize_store shared blob_name"
+    and "blob_derived_snapshot blob_name = Some snapshot_id"
+  shows "\<exists>position. local = Some position
+                    \<and> finalize_position_snapshot position = snapshot_id
+                    \<and> (blob_name = Snapshot_info_blob snapshot_id
+                       \<or> blob_name = Global_metadata_blob snapshot_id)"
+  using assms(2) unfolding finalizer_step_def
+proof (elim disjE conjE exE)
+  assume "finalize_read_existing_data local shared local' shared'"
+  with assms(3) show ?thesis
+    by (auto simp: finalize_read_existing_data_def dest!: read_blob_store split: if_splits option.splits)
+next
+  assume write_step: "finalize_write_metadata_blob local shared local' shared'"
+  from write_step obtain snapshot results expected existing metas outstanding written response repository_store' where
+    position: "local = Some (Write_snapshot_metadata
+                                 snapshot
+                                 results
+                                 expected
+                                 existing
+                                 metas
+                                 outstanding)"
+    and member: "written \<in> outstanding"
+    and written: "(response, repository_store') \<in> write_blob
+                                                      False
+                                                      written
+                                                      (metadata_blob_content written)
+                                                      (finalize_store shared)"
+    and "finalize_store shared' = repository_store'"
+    unfolding finalize_write_metadata_blob_def by auto
+  from assms(1) position have "outstanding \<subseteq> snapshot_metadata_blobs snapshot metas"
+    by (auto simp: finalizer_guarantee_def)
+  with member have in_metadata: "written \<in> snapshot_metadata_blobs snapshot metas" by blast
+  from write_blob_overwrite[OF written] \<open>finalize_store shared' = repository_store'\<close> assms(3)
+  have "blob_name = written" by (auto split: if_splits)
+  with in_metadata assms(4) position show ?thesis
+    by (auto simp: snapshot_metadata_blobs_def)
+next
+  fix snapshot expected
+  assume "finalize_start snapshot expected local shared local' shared'"
+  with assms(3) show ?thesis by (auto simp: finalize_start_def)
+next
+  fix new_data expected
+  assume "finalize_send_write_index_gen new_data expected local shared local' shared'"
+  with assms(3) show ?thesis by (auto simp: finalize_send_write_index_gen_def)
+next
+  fix new_generation
+  assume "finalize_receive_published new_generation local shared local' shared'"
+  with assms(3) show ?thesis by (auto simp: finalize_receive_published_def)
+next
+  fix snapshot new_generation
+  assume "finalize_report_done snapshot new_generation local shared local' shared'"
+  with assms(3) show ?thesis by (auto simp: finalize_report_done_def)
+next
+  fix cleanup_list
+  assume "finalize_emit_cleanup_list cleanup_list local shared local' shared'"
+  with assms(3) show ?thesis by (auto simp: finalize_emit_cleanup_list_def)
+qed
+
+lemma store_new_blob:
+  assumes "system_guarantee sys" and "system_step participants sys sys'"
+    and "system_store (system_common sys) blob_name = None"
+    and "system_store (system_common sys') blob_name \<noteq> None"
+    and "blob_derived_snapshot blob_name = Some snapshot_id"
+  shows "(\<exists>index shard operation. system_shard sys (index, shard) = Some operation
+                                  \<and> shard_position_target operation = (snapshot_id, index, shard)
+                                  \<and> blob_name = Shard_snapshot_blob index shard snapshot_id)
+         \<or> (\<exists>position. system_finalize sys = Some position
+                       \<and> finalize_position_snapshot position = snapshot_id
+                       \<and> (blob_name = Snapshot_info_blob snapshot_id
+                          \<or> blob_name = Global_metadata_blob snapshot_id))"
+proof -
+  from system_step_store(2)[OF assms(1,2)] assms(3,4)
+  have
+    "new_blob_written participants (system_common sys) (system_common sys') blob_name" by blast
+  with assms(5) have kind: "(Shard_component \<in> participants \<and> blob_shard blob_name \<noteq> None)
+                            \<or> (Finalize_component \<in> participants \<and> is_metadata_blob blob_name)"
+    by (cases blob_name) (auto simp: new_blob_written_def)
+  from assms(1) have shard_g: "shard_guarantee (system_shard sys) (shard_view (system_common sys))"
+    and finalize_g: "finalizer_guarantee (system_finalize sys) (finalize_view (system_common sys))"
+    by (simp_all add: system_guarantee_def)
+  from kind show ?thesis
+  proof
+    assume "Shard_component \<in> participants \<and> blob_shard blob_name \<noteq> None"
+    then have shard_in: "Shard_component \<in> participants" by simp
+    from assms(2) shard_in show ?thesis
+    proof (cases rule: system_step.cases)
+      case (shard_alone shard_after shared_after)
+      from shard_alone have step: "shard_snapshotter_step
+                                       (system_shard sys)
+                                       (shard_view (system_common sys))
+                                       None
+                                       shard_after
+                                       shared_after"
+        and eq: "sys' = sys\<lparr>
+          system_shard  := shard_after,
+          system_common := shard_inject shared_after (system_common sys)
+        \<rparr>"
+        by blast+
+      from assms(3,4) eq have "shard_store shared_after blob_name \<noteq> shard_store (shard_view (system_common sys)) blob_name"
+        by (auto simp: shard_inject_def shard_view_def)
+      from shard_step_new_snapshot_blob[OF step this assms(5)]
+      show ?thesis by auto
+    next
+      case (shard_result result shard_after shared_after sip_after)
+      from shard_result have step: "shard_snapshotter_step
+                                        (system_shard sys)
+                                        (shard_view (system_common sys))
+                                        (Some result)
+                                        shard_after
+                                        shared_after"
+        and eq: "sys' = sys\<lparr>
+          system_sip    := sip_after,
+          system_shard  := shard_after,
+          system_common := (shard_inject shared_after (system_common sys))\<lparr>
+            system_results := record_shard_result result (system_results (system_common sys))\<rparr>
+        \<rparr>"
+        by blast+
+      from assms(3,4) eq have "shard_store shared_after blob_name \<noteq> shard_store (shard_view (system_common sys)) blob_name"
+        by (auto simp: shard_inject_def shard_view_def)
+      from shard_step_new_snapshot_blob[OF step this assms(5)]
+      show ?thesis by auto
+    qed auto
+  next
+    assume "Finalize_component \<in> participants \<and> is_metadata_blob blob_name"
+    then have fin_in: "Finalize_component \<in> participants" by simp
+    from assms(2) fin_in show ?thesis
+    proof (cases rule: system_step.cases)
+      case (finalize_alone finalize_after shared_after)
+      from finalize_alone have step: "finalizer_step
+                                          (system_finalize sys)
+                                          (finalize_view (system_common sys))
+                                          None
+                                          finalize_after
+                                          shared_after"
+        and eq: "sys' = sys\<lparr>
+          system_finalize := finalize_after,
+          system_common   := finalize_inject shared_after (system_common sys)
+        \<rparr>"
+        by blast+
+      from assms(3,4) eq have "finalize_store shared_after blob_name
+            \<noteq> finalize_store (finalize_view (system_common sys)) blob_name"
+        by (auto simp: finalize_inject_def finalize_view_def)
+      from finalizer_step_new_snapshot_blob[OF finalize_g step this assms(5)]
+      show ?thesis by auto
+    next
+      case (root_publish_finalize result root_after shared_after finalize_after)
+      from root_publish_finalize have step: "root_protocol_step
+                                                 (system_root sys)
+                                                 (root_view (system_common sys))
+                                                 (Some (Root_answered result))
+                                                 root_after
+                                                 shared_after"
+        and eq: "sys' = sys\<lparr>
+          system_root     := root_after,
+          system_finalize := finalize_after,
+          system_common   := root_inject shared_after (system_common sys)
+        \<rparr>"
+        by blast+
+      from root_step_store[OF step] assms(3,4,5) eq
+      show ?thesis
+        by (cases blob_name) (auto simp: root_inject_def root_view_def split: if_splits)
+    qed (use assms(3,4) in auto)
+  qed
+qed
+
+lemma shard_record_marker:
+  assumes "shard_guarantee records shared" and "records key = Some operation"
+    and "shard_position_target operation = (snapshot_id, index, shard)"
+  shows "\<exists>previous. Init_marker snapshot_id index shard previous \<in> shard_markers shared"
+proof -
+  from shard_guarantee_sound[OF assms(1,2)] have "shard_position_ok shared operation"
+    by (simp add: shard_record_sound_def)
+  with assms(3) show ?thesis
+    by (cases operation) (auto simp: shard_assigned_def)
+qed
+
+subsection \<open>The blobs named after a snapshot belong to a minted snapshot\<close>
+
+text \<open>
+  A shard-level snapshot blob belongs to a snapshot whose entry has the shard started, and the
+  metadata blobs to a snapshot whose entry the finalize holds for as long as an entry has it.
+\<close>
+
+definition link_store :: "system \<Rightarrow> bool"
+  where "link_store sys =
+    ((\<forall>snapshot_id.
+        (system_store (system_common sys) (Snapshot_info_blob snapshot_id) \<noteq> None
+         \<or> system_store (system_common sys) (Global_metadata_blob snapshot_id) \<noteq> None)
+        \<longrightarrow> snapshot_id \<in> system_created sys
+          \<and> (snapshot_id \<in> entry_snapshots (system_sip sys)
+              \<longrightarrow> (\<exists>position. system_finalize sys = Some position
+                            \<and> finalize_position_snapshot position = snapshot_id)))
+     \<and> (\<forall>index shard snapshot_id.
+          system_store (system_common sys) (Shard_snapshot_blob index shard snapshot_id) \<noteq> None
+          \<longrightarrow> snapshot_id \<in> system_created sys
+            \<and> (\<forall>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
+                 \<longrightarrow> nonqueued entry (index, shard))))"
+
+lemma link_store_initial:
+  assumes "system_initial sys"
+  shows "link_store sys"
+proof -
+  from assms have "system_store (system_common sys) = Map.empty"
+    by (simp add: system_initial_def shard_initial_def shard_view_def)
+  then show ?thesis by (simp add: link_store_def)
+qed
+
+lemma link_store_step:
+  assumes "system_guarantee sys" and "live_entries_created sys" and "link_finalize_created sys"
+    and "link_finalize_slot sys" and "link_markers sys" and "link_store sys"
+    and "system_step participants sys sys'"
+  shows "link_store sys'"
+proof -
+  from system_step_sip_events[OF assms(7)] have grows: "system_created sys \<subseteq> system_created sys'"
+    by auto
+  have metadata: "\<And>snapshot_id blob_name. blob_name = Snapshot_info_blob snapshot_id
+                                          \<or> blob_name = Global_metadata_blob snapshot_id \<Longrightarrow>
+      system_store (system_common sys') blob_name \<noteq> None \<Longrightarrow>
+      snapshot_id \<in> system_created sys'
+      \<and> (snapshot_id \<in> entry_snapshots (system_sip sys')
+          \<longrightarrow> (\<exists>position. system_finalize sys' = Some position
+                        \<and> finalize_position_snapshot position = snapshot_id))"
+  proof -
+    fix snapshot_id blob_name
+    assume named: "blob_name = Snapshot_info_blob snapshot_id
+                   \<or> blob_name = Global_metadata_blob snapshot_id"
+      and present: "system_store (system_common sys') blob_name \<noteq> None"
+    have derived: "blob_derived_snapshot blob_name = Some snapshot_id" using named by auto
+    show "snapshot_id \<in> system_created sys'
+          \<and> (snapshot_id \<in> entry_snapshots (system_sip sys')
+              \<longrightarrow> (\<exists>position. system_finalize sys' = Some position
+                            \<and> finalize_position_snapshot position = snapshot_id))"
+    proof (cases "system_store (system_common sys) blob_name = None")
+      case True
+      from store_new_blob[OF assms(1,7) True present derived] named
+      obtain position where
+        position: "system_finalize sys = Some position"
+        and snap: "finalize_position_snapshot position = snapshot_id"
+        by auto
+      from assms(3) position snap have created: "snapshot_id \<in> system_created sys"
+        by (auto simp: link_finalize_created_def)
+      from finalize_holds_after[OF assms(1,4) position _ assms(7)] created snap grows
+      show ?thesis
+        by auto
+    next
+      case False
+      from assms(6) False named have old: "snapshot_id \<in> system_created sys
+                                           \<and> (snapshot_id \<in> entry_snapshots (system_sip sys)
+                                               \<longrightarrow> (\<exists>position. system_finalize sys = Some position
+                                                             \<and> finalize_position_snapshot position = snapshot_id))"
+        unfolding link_store_def by auto
+      then have created: "snapshot_id \<in> system_created sys" by simp
+      show ?thesis
+      proof (intro conjI impI)
+        from created grows show "snapshot_id \<in> system_created sys'" by blast
+      next
+        assume "snapshot_id \<in> entry_snapshots (system_sip sys')"
+        from step_entry_snapshots[OF created this assms(7)] old
+        obtain position where
+          position: "system_finalize sys = Some position"
+          and snap: "finalize_position_snapshot position = snapshot_id" by blast
+        from finalize_holds_after[OF assms(1,4) position _ assms(7)] created snap
+          \<open>snapshot_id \<in> entry_snapshots (system_sip sys')\<close> show
+          "\<exists>position. system_finalize sys' = Some position
+                      \<and> finalize_position_snapshot position = snapshot_id"
+          by auto
+      qed
+    qed
+  qed
+  show ?thesis
+    unfolding link_store_def
+  proof (rule conjI)
+    show "\<forall>snapshot_id.
+        (system_store (system_common sys') (Snapshot_info_blob snapshot_id) \<noteq> None
+         \<or> system_store (system_common sys') (Global_metadata_blob snapshot_id) \<noteq> None)
+        \<longrightarrow> snapshot_id \<in> system_created sys'
+          \<and> (snapshot_id \<in> entry_snapshots (system_sip sys')
+              \<longrightarrow> (\<exists>position. system_finalize sys' = Some position
+                            \<and> finalize_position_snapshot position = snapshot_id))"
+    proof (intro allI impI)
+    fix snapshot_id
+    assume "system_store (system_common sys') (Snapshot_info_blob snapshot_id) \<noteq> None
+            \<or> system_store (system_common sys') (Global_metadata_blob snapshot_id) \<noteq> None"
+    then show "snapshot_id \<in> system_created sys'
+               \<and> (snapshot_id \<in> entry_snapshots (system_sip sys')
+                   \<longrightarrow> (\<exists>position. system_finalize sys' = Some position
+                                 \<and> finalize_position_snapshot position = snapshot_id))"
+    proof (elim disjE)
+      assume "system_store (system_common sys') (Snapshot_info_blob snapshot_id) \<noteq> None"
+      from metadata[where snapshot_id=snapshot_id and blob_name="Snapshot_info_blob snapshot_id"] this show ?thesis by simp
+    next
+      assume "system_store (system_common sys') (Global_metadata_blob snapshot_id) \<noteq> None"
+      from metadata[where snapshot_id=snapshot_id and blob_name="Global_metadata_blob snapshot_id"] this show ?thesis by simp
+    qed
+    qed
+  next
+    show "\<forall>index shard snapshot_id.
+          system_store (system_common sys') (Shard_snapshot_blob index shard snapshot_id) \<noteq> None
+          \<longrightarrow> snapshot_id \<in> system_created sys'
+            \<and> (\<forall>entry \<in> set (entries (system_sip sys')). snapshot entry = snapshot_id
+                 \<longrightarrow> nonqueued entry (index, shard))"
+    proof (intro allI impI)
+    fix index shard snapshot_id
+    assume present: "system_store (system_common sys') (Shard_snapshot_blob index shard snapshot_id) \<noteq> None"
+    have derived: "blob_derived_snapshot (Shard_snapshot_blob index shard snapshot_id) = Some snapshot_id"
+      by simp
+    have facts: "snapshot_id \<in> system_created sys
+                 \<and> (\<forall>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
+                      \<longrightarrow> nonqueued entry (index, shard))"
+    proof (cases "system_store (system_common sys) (Shard_snapshot_blob index shard snapshot_id) = None")
+      case True
+      from store_new_blob[OF assms(1,7) True present derived]
+      obtain index' shard' operation where
+        in_flight: "system_shard sys (index', shard') = Some operation"
+        and target: "shard_position_target operation = (snapshot_id, index', shard')"
+        and "Shard_snapshot_blob index shard snapshot_id
+             = Shard_snapshot_blob index' shard' snapshot_id"
+        by auto
+      then have same_key: "index' = index" "shard' = shard" by simp_all
+      from assms(1) have "shard_guarantee (system_shard sys) (shard_view (system_common sys))"
+        by (simp add: system_guarantee_def)
+      from shard_record_marker[OF this in_flight target] same_key
+      obtain previous where
+        "Init_marker snapshot_id index shard previous \<in> system_markers (system_common sys)"
+        by (auto simp: shard_view_def)
+      with assms(5) show ?thesis by (auto simp: link_markers_def)
+    next
+      case False
+      with assms(6) show ?thesis unfolding link_store_def by blast
+    qed
+    from facts have created: "snapshot_id \<in> system_created sys"
+      and started: "\<forall>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
+                       \<longrightarrow> nonqueued entry (index, shard)" by blast+
+    from step_entries_started[OF created started assms(7)]
+    show
+      "snapshot_id \<in> system_created sys'
+       \<and> (\<forall>entry \<in> set (entries (system_sip sys')). snapshot entry = snapshot_id
+            \<longrightarrow> nonqueued entry (index, shard))"
+      by blast
+  qed
+  qed
+qed
+
+subsection \<open>The links together\<close>
+
+definition snapshot_links :: "system \<Rightarrow> bool"
+  where "snapshot_links sys =
+    (live_entries_created sys
+     \<and> link_finalize_created sys
+     \<and> link_finalize_slot sys
+     \<and> link_delete_slot sys
+     \<and> link_markers sys
+     \<and> link_store sys)"
+
+lemma snapshot_links_initial:
+  assumes "system_initial sys"
+  shows "snapshot_links sys"
+  using assms
+  by (simp add: snapshot_links_def live_entries_created_initial link_finalize_created_initial
+      link_slots_initial link_markers_initial link_store_initial)
+
+lemma snapshot_links_step:
+  assumes "system_guarantee sys" and "snapshot_links sys" and "system_step participants sys sys'"
+  shows "snapshot_links sys'"
+proof -
+  from assms(2) have created: "live_entries_created sys" and finalize_created: "link_finalize_created sys"
+    and finalize_slot: "link_finalize_slot sys" and delete_slot: "link_delete_slot sys"
+    and markers: "link_markers sys" and store: "link_store sys"
+    by (simp_all add: snapshot_links_def)
+  from live_entries_created_step[OF created assms(3)] link_finalize_created_step[OF created finalize_created assms(3)]
+    link_finalize_slot_step[OF assms(1) finalize_created finalize_slot assms(3)]
+    link_delete_slot_step[OF delete_slot assms(3)] link_markers_step[OF assms(1) created markers assms(3)]
+    link_store_step[OF assms(1) created finalize_created finalize_slot markers store assms(3)]
+  show ?thesis by (simp add: snapshot_links_def)
 qed
 
 end

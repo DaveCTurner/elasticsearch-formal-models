@@ -31,8 +31,10 @@ text \<open>
   \<^item> @{text live_publications}: a finalize or delete about to emit its list has published a
     generation that the master has already taken as its safe generation. It links a list in
     flight to the master so that L4 is preserved when the list is received.
-  \<^item> @{text live_entries_created}: the snapshot ids of the entries of the master are ids that a
-    create has minted.
+  \<^item> @{text snapshot_links}: the links from the master's entries and markers to the shard snapshots
+    in flight, the finalize, the delete and the store (@{text System_Snapshot_Links}): the entries name
+    minted snapshot ids, a marker names an entry whose shard has started, and a blob named after a
+    snapshot belongs to a minted snapshot, as the finalize or the shard snapshot of that snapshot.
 
   The clause that links the master's entries and markers to the store (L2) is not part of this
   definition yet.
@@ -198,65 +200,6 @@ next
     by (cases rule: system_step.cases)
        (auto simp: sip_local_event_def dest: sip_step_safe_generation[OF guarantee])
 qed
-
-subsection \<open>The cleanup lists leave the finalize and the delete at the report\<close>
-
-text \<open>
-  The finalize and the delete reach the position that emits their list only by reporting to the
-  master, with the generation they published.
-\<close>
-
-lemma finalizer_step_emit:
-  assumes "finalizer_step local shared event local' shared'"
-    and "local' = Some (Emit_cleanup_list
-                            snapshot_id
-                            expected
-                            existing
-                            new_data
-                            published
-                            cleanup_list)"
-  shows "local = Some (Report_finalized
-                           snapshot_id
-                           expected
-                           existing
-                           new_data
-                           published
-                           cleanup_list)
-         \<and> event = Some (Finalize_reported (Finalize_done snapshot_id published))"
-  using assms
-  by (auto simp: finalizer_step_def finalize_report_done_def finalize_read_existing_data_def
-      finalize_write_metadata_blob_def finalize_start_def finalize_send_write_index_gen_def
-      finalize_receive_published_def finalize_emit_cleanup_list_def)
-
-lemma finalizer_step_cleanup_emitted:
-  assumes "finalizer_step local shared (Some (Cleanup_emitted (Cleanup_list blobs))) local' shared'"
-  shows "\<exists>snapshot_id expected existing new_data published.
-           local = Some (Emit_cleanup_list snapshot_id expected existing new_data published blobs)"
-  using assms
-  by (auto simp: finalizer_step_def finalize_emit_cleanup_list_def)
-
-lemma delete_step_emit:
-  assumes "delete_step local shared event local' shared'"
-    and "local' = Some (Emit_removal_list run rewrite_map new_data published removals)"
-  shows "local = Some (Report_deleted run rewrite_map new_data published removals)
-         \<and> (\<exists>shard_generations. event = Some (Delete_reported (Delete_done published shard_generations)))"
-  using assms
-  by (auto simp: delete_step_def delete_report_done_def delete_list_root_blobs_def
-      delete_read_old_data_def delete_list_index_containers_def delete_list_shard_def
-      delete_read_shard_generation_def delete_write_shard_generation_def delete_start_def
-      delete_send_write_index_gen_def delete_receive_published_def delete_emit_removal_list_def)
-
-lemma delete_step_removal_emitted:
-  assumes "delete_step
-               local
-               shared
-               (Some (Removal_emitted (Delete_cleanup_list blobs containers)))
-               local'
-               shared'"
-  shows "\<exists>run rewrite_map new_data published.
-           local = Some (Emit_removal_list run rewrite_map new_data published (blobs, containers))"
-  using assms
-  by (auto simp: delete_step_def delete_emit_removal_list_def)
 
 subsection \<open>The link from a list in flight to the master's safe generation\<close>
 
@@ -1120,7 +1063,7 @@ definition live_set :: "system \<Rightarrow> bool"
      \<and> live_containers sys
      \<and> live_root_blobs sys
      \<and> live_publications sys
-     \<and> live_entries_created sys)"
+     \<and> snapshot_links sys)"
 
 lemma live_set_initial:
   assumes "system_initial sys"
@@ -1130,7 +1073,7 @@ proof -
     by (simp add: system_initial_def system_removal.removal_initial_def)
   then show ?thesis
     by (simp add: live_set_def live_used_uuids_def live_fresh_snapshots_def live_containers_def
-        live_root_blobs_def live_entries_created_initial[OF assms]
+        live_root_blobs_def snapshot_links_initial[OF assms]
         live_publications_initial[OF assms])
 qed
 
