@@ -47,3 +47,10 @@ Entry format:
   - Why: changing the framework while components are being written would force reworking them. The need is concrete only at
     composition time.
   - Risk and how to reverse: components may need a small adaptation at M5.3.
+- **D6: The finalize cleanup list is a boundary event emitted by the finalizer** (my decision, M4.3)
+  - Decision: the finalizer component fixes the cleanup list at its commit step and *emits* it (a new `Boundary_Events` type,
+    added in M4.3); the cleanup tail's records belong to the removal component (M5.1). The contract already had
+    `cleanup_list(blobs)` in DC's events in. The finalizer does not own the tail.
+  - Why: the tail outlives the finalize and overlaps later operations (SIP-G10), so it is a separate activity, and its
+    safety (DC-G2, DC-G3) is DC's.
+  - Risk and how to reverse: the event type may need adjusting when DC is built. It is a types-only theory change.
