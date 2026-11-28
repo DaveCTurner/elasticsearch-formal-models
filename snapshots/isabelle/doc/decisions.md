@@ -178,3 +178,8 @@ Entry format:
     is more than one step: it needs also the links from the master's entries and markers to the store (see the report), which the components' guarantees do not give.
   - Risk and how to reverse: the guard of A3 only removes steps, so the closure is unaffected; remove the ghost if the Java keeps the request's UUID (then JAVA-8 is a real bug the theorems cannot cover).
 
+- **D23: The live-set invariant is split into M5.8 (guard, structure, clauses L1, L3, L4) and M5.9 (clause L2, the master-named links, unconditional closure)** (my decision, M5.7 report)
+  - Decision: M5.7 estimated 2000 to 3000 lines. M5.8 encodes the A11 guard, restructures the locale so the guarantees and the live set are one induction (`System_Live_Set` before
+    `System_Obligations`, the obligations take `live_set sys` as a premise), and proves the clauses that do not need the master's links. M5.9 adds L2 and finishes the closure.
+  - Why: L2 needs the monolith's `shard_generation_invariant` argument rebuilt from components, which is the hardest part and deserves its own step; the earlier clauses can be checked first.
+  - Risk and how to reverse: the clauses may interlock so that L2 is needed for L1/L3; then M5.8 stops with those clauses as explicit premises and says so.
