@@ -170,7 +170,7 @@ stated at M1 and keep their shape afterwards (DESIGN.md section 1, rule 3).
 history. `finalized` records that the creating master saw `finalize_snapshot`
 complete. `readable_generations` is the safe generation, which is all the
 elected master reads. The written but uncommitted pending generation is added
-when readers other than the master are modelled (the remote reader, M6,
+when readers other than the master are modelled (the remote reader, M8,
 DESIGN.md section 16).
 
 ```
@@ -249,10 +249,10 @@ system with these fixes in place, so they are part of every statement of the res
 (CONVENTIONS.md section 4):
 
 - JAVA-6 (upstream issue #165731): resolve the root generation before any write
-  when `pending > generation`. Needed from M5.
+  when `pending > generation`. Needed from M7.
 - JAVA-8 (maintainer's review of #167743): generate the snapshot UUID afresh each
   time the create task executes, as before #110216, so a retried create gets a new
-  id. Needed from M5, where a create can be retried across a session boundary.
+  id. Needed from M7, where a create can be retried across a session boundary.
 
 The reasoning for JAVA-3 and the assumption for JAVA-5 (A9) are not Java
 changes. See JAVA_ISSUES.md.
@@ -291,7 +291,7 @@ this list. Keep it short, and add to it only when a proof demands it.
 | A4 | A single repository is written by one cluster. | Documented requirement. Other clusters mount it read-only. |
 | A5 | Snapshot and index names resolve to ids through the repository data, with no name-based aliasing. | Keeps the model keyed by `snapshot_id` and `index_id`. |
 | A6 | A data node either uploads bytes faithfully from the Lucene commit or fails the shard snapshot. Local corruption is detected, not uploaded as success. | Checksum verification on upload. The correctness of the commit itself is out of scope. See DESIGN.md section 8. |
-| A7 | Distinct repositories, in the same or different projects, have disjoint blob namespaces. Becomes a hypothesis at M11 (DESIGN.md section 13), when isolation is proved. | Required for repositories to be independent. Violating it is a form of A4. |
+| A7 | Distinct repositories, in the same or different projects, have disjoint blob namespaces. Becomes a hypothesis at M13 (DESIGN.md section 13), when isolation is proved. | Required for repositories to be independent. Violating it is a form of A4. |
 | A8 | Cluster state may be lost (full restart, repository re-registered). When it is, the generation is recovered from the blob container, which must then give a consistent view of `index-<generation>` blobs. See DESIGN.md section 11. | Needed only for that recovery path. Everywhere else the store's list may be stale. |
 | A9 | An overwriting write (`failIfAlreadyExists=false`) of a metadata blob is atomic, and **reads are atomic**: every read returns the content of one version of the blob, never a mixture, including a read that the Java resumes after a partial failure. A stale writer's overwrite may land, and replaces the blob with another valid capture of the same snapshot's metadata. | Maintainer's decision (JAVA-5). The metadata is captured after the snapshot is ready to finalize, so any version is valid. Two restores may see different metadata, which is accepted. Torn reads are not modelled, and neither is the `BlobVersionMismatchException` case: a resumed read that finds the blob changed and fails. Only atomic reads are considered. |
 | A10 | A remote (read-only) repository finds a valid root by listing the repository root and taking the highest `index-<generation>` it sees. The listing may be stale, and the generation may be written but not committed. Reading it either fails cleanly or returns intact data. **`index.latest` is excluded from the model until much later.** | A stuck master can overwrite `index.latest` with an older number, so it is not a sound way to find the root. The Java reads it only for read-only registrations that cannot list (a URL repository), which are out of scope for now. |
@@ -383,7 +383,7 @@ the model teaches us where the real joints are.
    `generation_monotonic`, snapshot immutability, internal consistency of
    `repository_data`, and the *sound* shard generation invariant (DESIGN.md section 15).
    **Finalize's own cleanup is part of this milestone, so the store stops only
-   growing here, not at M3.** After a successful finalize the Java reports the
+   growing here, not at M5.** After a successful finalize the Java reports the
    snapshot finished and then deletes the obsolete shard generation blobs (the
    shard `index-<uuid>` blobs that the old `repository_data` referenced and the
    new one does not, which a second snapshot of the same shard produces) and the
@@ -398,76 +398,71 @@ the model teaches us where the real joints are.
    and the master reads only the safe generation. State that fact as a lemma
    about the removed set and the restore read set. The general protection
    clause (only blobs no snapshot in the latest generation references are
-   removed) is needed for a delete at M3, and for a concurrent shard snapshot's
-   read of a shard generation blob at M4.
-4. **M3, the subsystems (phase S), happy path.** Each subsystem of `doc/contracts/` one by one, leaf first, proved
-   against its contract under its rely conditions as locale assumptions, using local clauses. *Happy path* means a
-   reliable store, one master, no zombies and no failures, but the interfaces carry the failure outcomes from the
-   start so that phase F widens implementations without changing what the use cases depend on. Three
-   sub-milestones, each closed with a code review and a contract review: **M3a** names and the per-snapshot shard
-   blob (M3.1), the contract framework (M3.2), the fault-capable interfaces (M3.3) and the blob-free SIP machine
-   (M3.4); **M3b** the shard snapshotter (M3.5, a decision gate: does extraction beat the monolithic proofs?), the
-   root protocol (M3.6) and the finalizer with index-metadata deduplication (M3.7); **M3c** delete and the removal
-   tails with the protected set owned by DC (M3.8, no retention window, JAVA-3) and restore with the in-use rule
-   (M3.9). Details in DESIGN.md section 18.
-5. **M4, the use cases (phase U), happy path.** The use cases one by one, proved from the contracts alone, with the
-   work on the relationships between subsystems: create (M4.1), delete (M4.2, `delete_is_all_or_nothing`, a
-   non-vacuous `delete_started`), concurrent snapshots (M4.3), a snapshot and a delete concurrently with abort and
-   the dedup-versus-delete race (M4.4, `scheduling_exclusion`), restore alongside (M4.5), and the headline
-   theorems at the system layer with a decision on the monolith's global invariant (M4.6). Budget most of
-   the remaining time here. A stall here still leaves M1 to M3 as a complete result.
-6. **M5, the faults begin (phase F): store outcomes, zombie masters and the two Java fixes.** The blob container fault model
-   (ambiguous success, partial `delete_blobs_ignoring_if_not_exists`, partial
-   blobs, DESIGN.md section 4), cluster state as a compare-and-set register and
-   zombie masters (DESIGN.md section 5), the full `write_index_gen` protocol
-   invariants, and deferred cleanup after an ambiguous root write. First real
-   use of `no_lost_updates` against a stale writer. This milestone models only
-   the *old* master's side of a failover. After the master changes, the
-   in-flight entries it left in cluster state are stranded: the model does not
-   yet let the new master resume them, which waits for M9 (DESIGN.md section
-   11). The new master can still start fresh operations. The M4 invariants are
-   strengthened, not replaced: each fault adds a way for an old actor to act
-   late, which the M4 abort case has already modelled in miniature.
+   removed) is needed for a delete at M5, and for a concurrent shard snapshot's
+   read of a shard generation blob at M6.
+4. **M3, foundations and scheduling (phase S, happy path).** Phase S proves each subsystem of `doc/contracts/`
+   one by one, leaf first, against its contract under its rely conditions as locale assumptions, using local
+   clauses. *Happy path* means a reliable store, one master, no zombies and no failures, but the interfaces carry the
+   failure outcomes from the start, so that phase F widens implementations without changing what the use cases
+   depend on. M3: names and the per-snapshot shard blob (M3.1), the contract framework (M3.2), the fault-capable
+   interfaces (M3.3) and the blob-free SIP machine (M3.4).
+5. **M4, the data path (phase S).** The shard snapshotter (M4.1, a decision gate: does extraction beat the monolithic
+   proofs?), the root protocol (M4.2) and the finalizer with index-metadata deduplication and an idempotent
+   `add_snapshot` (M4.3).
+6. **M5, removal and reading (phase S).** Delete and the removal tails, with the protected set owned by DC and no
+   retention window, JAVA-3 (M5.1), and restore with the in-use rule (M5.2).
+7. **M6, the use cases (phase U, happy path).** The use cases one by one, proved from the contracts alone, with the
+   work on the relationships between subsystems: create (M6.1), delete (M6.2, `delete_is_all_or_nothing`, a
+   non-vacuous `delete_started`), concurrent snapshots (M6.3), a snapshot and a delete concurrently with abort and
+   the dedup-versus-delete race (M6.4, `scheduling_exclusion`), restore alongside (M6.5), and the headline theorems
+   at the system layer with a decision on the monolith's global invariant (M6.6). Budget most of the remaining
+   time here. A stall here still leaves M1 to M5 as a complete result.
+8. **M7, the faults begin (phase F): store outcomes, zombie masters and the two Java fixes.** The blob container
+   fault model (ambiguous success, partial `delete_blobs_ignoring_if_not_exists`, partial blobs, DESIGN.md
+   section 4), cluster state as a compare-and-set register with sessions and zombie masters (DESIGN.md section 5),
+   the full `write_index_gen` protocol invariants, and deferred cleanup after an ambiguous root write. First real
+   use of `no_lost_updates` against a stale writer. This milestone models only the *old* master's side of a
+   failover. After the master changes, the in-flight entries it left in cluster state are stranded: the model
+   does not yet let the new master resume them, which waits for M11 (DESIGN.md section 11). The new master can
+   still start fresh operations. The M6 invariants are strengthened, not replaced: each fault adds a way for an
+   old actor to act late, which the M6.4 abort case has already modelled in miniature.
 
-   Steps: (1) an ambiguous `write_blob` (success reported as failure) with
-   deferred cleanup, followed by the resolution of the root generation before
-   the next write (JAVA-6, issue #165731); (2) a partial `delete_blobs_ignoring_if_not_exists`; (3) a
-   partial blob under its final name; (4) the compare-and-set register and a
-   zombie master whose blob writes land late; (5) a cluster-state update whose
-   response says it failed although it took effect, which ends the submitting
-   master's session and starts a new one, and a snapshot create request retried
-   by the new session, which gets a **fresh** `snapshot_id` (JAVA-8, DESIGN.md
-   section 17, requirements 3 and 4). The retry may fail on the snapshot name,
-   which the model does not represent. Step 5 is where the delete-protection
-   invariant of M3 and M4 has to cover the blobs of a snapshot whose first
-   execution was not acknowledged.
+   Steps: (1) an ambiguous `write_blob` (success reported as failure) with deferred cleanup, followed by the
+   resolution of the root generation before the next write (JAVA-6, issue #165731); (2) a partial
+   `delete_blobs_ignoring_if_not_exists`; (3) a partial blob under its final name; (4) the compare-and-set
+   register and a zombie master whose blob writes land late; (5) a cluster-state update whose response says it
+   failed although it took effect, which ends the submitting master's session and starts a new one, and a
+   snapshot create request retried by the new session, which gets a **fresh** `snapshot_id` (JAVA-8, DESIGN.md
+   section 17, requirements 3 and 4). The retry may fail on the snapshot name, which the model does not
+   represent. Step 5 is where the delete-protection invariant of M5 and M6 has to cover the blobs of a snapshot
+   whose first execution was not acknowledged. Each step ends with the *fault pass* (DESIGN.md section 18).
 
-After M5 the roadmap is below. Each item is described in DESIGN.md section 18 and is revised as the earlier
+After M7 the roadmap is below. Each item is described in DESIGN.md section 18 and is revised as the earlier
 milestones teach us more. Every milestone ends with a code review (M<n>-R) and a contract review (M<n>-C).
 
-- **M6, remote read-only cluster.** The `remote_reader` actor with stale views, finding the root by listing (A10).
-- **M7, shard failure, node failure, disconnects and reassignment.**
-- **M8, clone and the repository cleanup operation.**
-- **M9, new-master takeover and generation recovery.**
-- **M10, store-weakening sweep.**
-- **M11, multiple repositories and projects.**
-- **M12, repository format versions and rolling upgrade.**
-- **M13, optional.** A two-cluster misuse model for A4, or an overlapping-namespace model for A7.
-- **M14, much later, deliberately deferred.** The full-cluster restart that loses the in-progress queues (JAVA-7,
+- **M8, remote read-only cluster.** The `remote_reader` actor with stale views, finding the root by listing (A10).
+- **M9, shard failure, node failure, disconnects and reassignment.**
+- **M10, clone and the repository cleanup operation.**
+- **M11, new-master takeover and generation recovery.**
+- **M12, store-weakening sweep.**
+- **M13, multiple repositories and projects.**
+- **M14, repository format versions and rolling upgrade.**
+- **M15, optional.** A two-cluster misuse model for A4, or an overlapping-namespace model for A7.
+- **M16, much later, deliberately deferred.** The full-cluster restart that loses the in-progress queues (JAVA-7,
   contracts CS-G5 and MT-G6).
 
 Liveness is not planned. The modelling effort is for safety.
 
-Candidate Java issues in `JAVA_ISSUES.md` are resolved when their milestone arrives, not before: JAVA-3 at M3
-(reasoned not an issue, confirmed by the delete proof), JAVA-4, JAVA-6 and JAVA-8 at M5, JAVA-1 and JAVA-2 at M7,
-JAVA-7 at M14.
+Candidate Java issues in `JAVA_ISSUES.md` are resolved when their milestone arrives, not before: JAVA-3 at M5
+(reasoned not an issue, confirmed by the delete proof), JAVA-4, JAVA-6 and JAVA-8 at M7, JAVA-1 and JAVA-2 at M9,
+JAVA-7 at M16.
 
-If M1 to M3 turn out painful, change the abstraction before continuing. They
+If M1 to M5 turn out painful, change the abstraction before continuing. They
 are the cheapest place to discover that it is wrong.
 
 ## 7. Risks
 
-- **Concurrency invariants are hard to find.** M4 may need several attempts.
+- **Concurrency invariants are hard to find.** M6 may need several attempts.
   Mitigate with Nitpick first and small bounds, and by proving the sequential
   milestones with an eye to which facts will generalize.
 - **Model too faithful, proofs intractable.** Prefer abstracting the *contents*
