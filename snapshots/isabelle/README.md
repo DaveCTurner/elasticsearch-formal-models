@@ -254,6 +254,27 @@ system with this fix in place, so it is part of every statement of the results
 The reasoning for JAVA-3 and the assumption for JAVA-5 (A9) are not Java
 changes. See JAVA_ISSUES.md.
 
+**What the proved statements say, where they differ from the sketches above (end of M2).**
+The statements are in `Safety.thy`.
+
+- `readable_generations` is the safe generation alone. The pending generation is added when the
+  remote reader is modelled.
+- `finalized` is the set of snapshots whose finalize completed. `delete_started` is the empty set,
+  because deletes are not modelled, so the premise `¬ delete_started` is vacuous and the statements
+  hold for all finalized snapshots.
+- `no_lost_updates` is over the ghost `written_repository_data`, which holds the data of every
+  generation whose root blob was ever written, and over `finalization_generations`, the generation
+  that first held the snapshot. It is proved for the system with one master and no failover, where
+  the master's expected generation equals the safe generation throughout a finalize. A stale master
+  would write data that lacks later snapshots (`steps/M2-5-report.md`), so the statement is not
+  claimed for such a master.
+- `generation_monotonic` has `reset_step` equal to the empty relation. The model has no rule that
+  lowers the safe generation, and `mark_repo_corrupted` is unreachable, so the theorem says the
+  generation never decreases, without exception. This is weaker than the sketch only in that the
+  exceptional step does not exist yet.
+- The shard generation blob lists data files, not snapshots, and the lower bound of the sound
+  shard generation invariant is on files (DESIGN.md section 15).
+
 ## 5. Assumptions (the explicit list)
 
 Each one is a hypothesis in a locale, so the theorems are only as strong as

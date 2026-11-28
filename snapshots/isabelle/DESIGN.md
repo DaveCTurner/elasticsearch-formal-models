@@ -427,6 +427,12 @@ previous root generation and obsolete shard generations. That cleanup is part
 of the model from the second snapshot of a shard (README section 6, M2), so the
 store does not only grow from then on: the obsolete shard generation blobs are
 deleted by snapshot creation, not only by a delete.
+In the model the cleanup is a separate record holding the list of blobs fixed when
+the safe generation moves (`set_safe_generation`), and a rule `delete_old_metadata_blob`
+removes one listed blob per step, in any order, in steps that may overlap the next snapshot.
+The Java deletes the whole list in one bulk call that only logs a failure; the model is finer
+and does not represent a failed or partial bulk delete. The proved clauses say that no listed
+blob is one that a reader or an operation in flight still needs.
 
 Failure of any of these writes fails the finalize with no cleanup. Failure of
 the root protocol does not imply the root blob was not written.
@@ -628,7 +634,12 @@ The headline statements `no_lost_updates`, `generation_monotonic` and
 the supporting invariants are described here.
 
 - **No lost updates.** A finalized snapshot appears in every later generation
-  until a delete of it starts, and a completed delete is never undone. A
+  until a delete of it starts, and a completed delete is never undone.
+  (Model: `no_lost_updates` is proved over the ghosts `written_repository_data`
+  and `finalization_generations` for a single master. Deletes do not exist yet,
+  so the clause covers every finalized snapshot, and a stale master, which
+  would break it, is not modelled. The safe generation is also proved
+  monotonic with `reset_step` empty.) A
   stale writer building on an old `repository_data` would otherwise drop
   snapshots while every blob still looked intact. Also prove: successive reads
   by one cluster never see the generation go backwards.
@@ -647,7 +658,13 @@ Supporting invariants (needed by the proofs anyway, so named and proved):
   listed indices. Snapshot ids and names are unique (the
   `SnapshotNameAlreadyInUse` guarantee).
 - **Shard generation blobs are *sound*, not exact.** A shard generation blob
-  may list *more* shard snapshots than `repository_data` does. This is the
+  may list *more* shard snapshots than `repository_data` does. (The model's
+  blob content is the set of *data files* of the shard's snapshots, as in
+  `BlobStoreIndexShardSnapshots`, so the lower bound in item 1 below is stated
+  on the data files of the snapshots the data records, and the model proves the
+  inclusion `shard_snapshots_listed`. No extra entries arise yet, because the
+  model has no delete, no failed shard and no ambiguous write; every clause is
+  an inclusion so that those rules can be added without restating it.) This is the
   normal case, not an anomaly: the shard generation blob is written in step 5
   of section 7 before the snapshot is finalized, and orphans or pending-deletion
   entries can remain after failures and ambiguous writes. So the invariant is
