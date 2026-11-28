@@ -126,12 +126,12 @@ The cleanup list is not a bulk call: a failed or partial bulk delete is not mode
 - **Decided: the shard generation blob is per-snapshot, keyed by snapshot *name*, as in the Java.** It is a list of
   entries, one per snapshot of the shard, each with the snapshot's name, its data files and a shard-state
   identifier (`new SnapshotFiles(snapshotId.getName(), indexCommitPointFiles, ...)`, `BlobStoreRepository` line 3683
-  at the pinned commit; clone uses `withClone(source.getName(), target.getName())`). The model currently lists only a
-  flat set of files, which cannot express what a delete rewrites: the new blob without the deleted snapshot's entry,
-  and without the files only that snapshot used. The model therefore represents snapshot names, with names unique
-  in the data of a generation, and gives the blob a map from name to file set. This is the first step of the
-  re-planned delete milestone (`steps/M3-1.md`). It also makes the name-in-use check (SIP-G9) and the name conflict
-  that a retried create may meet (JAVA-8) expressible.
+  at the pinned commit; clone uses `withClone(source.getName(), target.getName())`). **Done in M3.1:** the model represents snapshot names
+  (`snapshot_name_of`, unique in the data of a generation: `repository_data_consistent`) and the blob is a map from name to
+  file set (`shard_snapshot_files`, `with_added_snapshot`, `listed_files`), with the lower bound per snapshot
+  (`shard_snapshots_listed`, an inclusion; nothing needed equality) and `shard_names_recorded` bounding the names. What remains
+  for the delete (M5): a removal counterpart of `with_added_snapshot`, `shard_names_recorded` restated for a rewritten blob,
+  and the shard-state identifier (not modelled).
 - DC-R4 across sessions.
 - The old finalize cleanup deletes roots from `max(expected - 1, 0, new - 1000)` to `new - 1`, which normally is just the
   previous root. The 1000 window is the Java's, and the model keeps it. JAVA-3 (no retention window needed for safety)
