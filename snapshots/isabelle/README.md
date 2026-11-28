@@ -147,9 +147,9 @@ The graph then continues:
   we model the content of such a blob as a function of its name. We prove "write
   once": no live blob is ever rewritten with different content. This is what
   lets "the blob exists" stand for "the restored bytes are the snapshotted
-  bytes". Names derived from a `snapshot_id` are *not* fresh, because an id can
-  in principle be reused (assumption A3, DESIGN.md section 17), so for those
-  blobs write-once is not assumed. They can be overwritten, atomically (A9), by
+  bytes". Names derived from a `snapshot_id` are fresh too under the JAVA-8 fix
+  (A3), but are written with overwrite allowed, so for those blobs write-once is
+  not assumed. They can be overwritten, atomically (A9), by
   another valid capture for the same snapshot (JAVA-5): the model keeps their
   content abstract and requires only that they are present.
 - **Scope of "restorable".** It is a statement about the repository's blobs:
@@ -244,12 +244,15 @@ Every statement of the restorability theorems carries the scope caveat in
 section 3. The properties behind these, the supporting invariants, and the
 argument for the remote reader are in DESIGN.md section 15 and DESIGN.md section 16.
 
-**The headline theorems depend on a Java change.** They are claims about the
-system with this fix in place, so it is part of every statement of the results
+**The headline theorems depend on Java changes.** They are claims about the
+system with these fixes in place, so they are part of every statement of the results
 (CONVENTIONS.md section 4):
 
 - JAVA-6 (upstream issue #165731): resolve the root generation before any write
   when `pending > generation`. Needed from M5.
+- JAVA-8 (maintainer's review of #167743): generate the snapshot UUID afresh each
+  time the create task executes, as before #110216, so a retried create gets a new
+  id. Needed from M5, where a create can be retried across a session boundary.
 
 The reasoning for JAVA-3 and the assumption for JAVA-5 (A9) are not Java
 changes. See JAVA_ISSUES.md.
@@ -284,7 +287,7 @@ this list. Keep it short, and add to it only when a proof demands it.
 | --- | --- | --- |
 | A1 | Nobody outside Elasticsearch modifies, deletes or corrupts blobs in the repository, and a successful `write_blob` stays durable. | A repository altered externally is outside any guarantee. The code detects some cases and refuses to continue. |
 | A2 | Cluster-state updates are linearizable compare-and-set. An update made by a master that has been superseded fails, and every node's view is some past state of that single sequence. The *response* to a submitter may be ambiguous: it may be told the update failed with `NotMasterException` or `FailedToCommitClusterStateException` although it later takes effect. It is never told it succeeded when it did not. Such a failure always accompanies a master change: it triggers a new election, observable on every node as `ClusterChangedEvent#masterChanged`, and on the winner as `ClusterChangedEvent#localNodeIsNewMaster`. The submitting master's session therefore ends, and any retry runs in a later session (possibly on the same node after re-election, with a new term). | Cluster coordination internals are out of scope. This is the guarantee it is designed to give, plus the ambiguous response the Java already has to handle. |
-| A3 | UUIDs *generated* for blobs and shard generations never collide. This covers only names generated fresh at write time. It does **not** cover names derived from a `snapshot_id` (root `snap-<snapshot uuid>.dat`, `meta-<snapshot uuid>.dat`, shard-level `snap-<snapshot uuid>.dat`): those are collision-free only if a `snapshot_id` is never reused, which the model does not assume (DESIGN.md section 17). | Probabilistic, standard, for generated names only. |
+| A3 | UUIDs *generated* for blobs and shard generations never collide, and a snapshot UUID is generated afresh each time the create task executes, so a `snapshot_id` is never reused. The latter makes the names derived from a `snapshot_id` (root `snap-<snapshot uuid>.dat`, `meta-<snapshot uuid>.dat`, shard-level `snap-<snapshot uuid>.dat`) collision-free. It is **a Java change** (JAVA-8, the behaviour before #110216): at the pinned commit the UUID comes from the request, so a retry reuses it. | Probabilistic, standard, for generated names. The snapshot UUID part is the maintainer's fix for the stale create retry (JAVA-8). |
 | A4 | A single repository is written by one cluster. | Documented requirement. Other clusters mount it read-only. |
 | A5 | Snapshot and index names resolve to ids through the repository data, with no name-based aliasing. | Keeps the model keyed by `snapshot_id` and `index_id`. |
 | A6 | A data node either uploads bytes faithfully from the Lucene commit or fails the shard snapshot. Local corruption is detected, not uploaded as success. | Checksum verification on upload. The correctness of the commit itself is out of scope. See DESIGN.md section 8. |
@@ -447,10 +450,11 @@ the model teaches us where the real joints are.
    zombie master whose blob writes land late; (5) a cluster-state update whose
    response says it failed although it took effect, which ends the submitting
    master's session and starts a new one, and a snapshot create request retried
-   by the new session with the same `snapshot_id` after an earlier execution and
-   delete (DESIGN.md section 17, requirements 3 and 4). Step 5 is where the
-   delete-protection invariant of M3 and M4 has to cover names derived from a
-   `snapshot_id`, and is expected to need strengthening.
+   by the new session, which gets a **fresh** `snapshot_id` (JAVA-8, DESIGN.md
+   section 17, requirements 3 and 4). The retry may fail on the snapshot name,
+   which the model does not represent. Step 5 is where the delete-protection
+   invariant of M3 and M4 has to cover the blobs of a snapshot whose first
+   execution was not acknowledged.
 
 After M5 the roadmap is below. Each item is described in detail in DESIGN.md
 section 18, and is revised as the earlier milestones teach us more.
