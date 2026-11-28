@@ -42,7 +42,7 @@ names and invariants earlier ones chose.
 | M5.6 | [M5-6.md](M5-6.md) | The rely discharge: every pair of components, the protected set, the protection clause | done: 21 of 27 obligations proved ([report](M5-6-report.md)); the other six are M5.7 |
 | M5.7 | [M5-7.md](M5-7.md) | The live-set invariant: the last six obligations, unconditional system closure | partial: A3 for snapshot ids encoded, JAVA-10 found, invariant not proved ([report](M5-7-report.md)) |
 | M5.8 | [M5-8.md](M5-8.md) | A11 guard, `System_Live_Set` structure, live-set clauses L1, L3, L4 | partial: A11 guard encoded, `System_Live_Set`, one induction for guarantee and live set; preservation of the clauses is a locale hypothesis ([report](M5-8-report.md)) |
-| M5.9 | M5-9.md | Preservation of L1, L3, L4 by every step, live-set clause L2 (the master-named links), the six obligations, unconditional system closure | todo |
+| M5.9 | [M5-9.md](M5-9.md) | Preservation of L1, L3, L4 by every step, live-set clause L2 (the master-named links), the six obligations, unconditional system closure | todo |
 | M5-R | M5-R.md | Review and refactor M5 | todo |
 | M5-C | M5-C.md | Contract review of M5 | todo |
 | M6.1 | M6-1.md | Use case: create a snapshot, from the contracts | todo |
