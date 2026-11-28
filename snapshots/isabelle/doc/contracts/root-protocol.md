@@ -72,7 +72,7 @@ model, which reads the cluster state, is stronger than the Java in RP-G1.
   at it is the data the caller read (component: `rp_g6_commit_built_on_safe`, with `start_carries_request` and
   `internal_steps_carry_data`). RP does **not** promise that the published data keeps the snapshots of the data it was built on:
   a delete removes snapshots, so that is false for it. "Keeps snapshots" is the caller's: FN-G1 for a finalize (it adds one and
-  keeps the rest), and for a delete DC's own statement of exactly which snapshots it removes (DC-G4). The system-level
+  keeps the rest), and for a delete DC's own statement of exactly which snapshots it removes (DC-G5, DC-G6; not yet modelled, M5). The system-level
   consequence, that a finalized snapshot is in every generation written from its finalization on until a delete of it starts
   (`no_lost_updates`), follows from RP-G6 and FN-G1 together and is proved at the system layer.
 - **RP-G7 (resolution, JAVA-6).** Before a write starts with `pending > generation`, the model resolves the
