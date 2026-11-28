@@ -36,9 +36,9 @@ section "Tasks and records" at the end.
 | Rule | Java | Atomicity | Abstraction | Name |
 | --- | --- | --- | --- | --- |
 | `read_shard_generation` | BSR 4250-4358 (`buildBlobStoreIndexShardSnapshots`, read at 4262-4266) | one blob read | The blob read is the shard generation the master supplied, which the data of the safe generation names. The recovery path for a missing blob (4267-4350) and the LIST of a null generation (3567) are not modelled: a read of an absent blob has no step, and the invariant proves the blob present (`shard_snapshot_integrity_at`, `in_progress_integrity`). A first snapshot of a shard (`_new`) skips this rule. | none |
-| `write_shard_generation_blob` | BSR 3687-3716 (`doSnapshotShard`, write at 3697) | one blob write; the file diff (3591-3659) is local and merges into it | Chooses the new data files and the new shard generation here. The blob lists the history read from the previous generation plus this snapshot's files. No deduplication: every file is new. | none |
+| `write_shard_generation_blob` | BSR 3687-3716 (`doSnapshotShard`, write at 3697) | one blob write; the file diff (3591-3659) is local and merges into it | Chooses the snapshot's files and the new shard generation here. Each file is reused (any file of the history; the Java's name, size and checksum comparison, `findPhysicalIndexFile` at 3622, is not modelled and every reuse it may make is allowed) or new with a fresh UUID (3643). The blob lists the history, the reused files and the new files. Only stored new files become outstanding, so a reused blob is never written. | none |
 | `write_data_blob` | BSR 4399-4468 (`snapshotFile`, write at 4445) | one blob write per file; uploads run concurrently | Multi-part files and the verification read (4465) are not modelled. Failure cleanup (3821) is not modelled. | none |
-| `write_shard_snapshot_blob` | BSR 3799 | one blob write, on the thread of the last upload | `afterWriteSnapBlob` (legacy) is not modelled. Lists the files of this snapshot only (the history is in the shard generation blob). | none |
+| `write_shard_snapshot_blob` | BSR 3799 | one blob write, on the thread of the last upload | `afterWriteSnapBlob` (legacy) is not modelled. Lists all the files of this snapshot, reused and new (the history is in the shard generation blob). | none |
 
 ## `Blob_Store_Repository.thy`: `finalizeSnapshot`
 
