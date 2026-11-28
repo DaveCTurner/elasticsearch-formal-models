@@ -31,7 +31,7 @@ section "Tasks and records" at the end.
 | `start_snapshot_shard` | `snapshots/SnapshotShardsService.java:668-675` (`startNewShards`) | the enqueue of `snapshotShard` is local | Starts any shard of the snapshot whose status is `Shard_init` and that has no record; the shards' records are independent and run in any interleaving (`shard_in_flight` is keyed by (index, shard)). The thread pool's limit on concurrent shard snapshots is not modelled. | none |
 | `report_shard_generation` | `snapshots/SnapshotShardsService.java:836-848` (`notifySuccessfulSnapshotShard`) | the request runs as one master-service task | The transport request is not modelled, the report is one cluster-state update that changes only this shard's status and removes only this shard's record. Failure reports are not modelled. | none |
 
-## `Blob_Store_Repository.thy`: `snapshotShard`
+## `Blob_Store_Repository_Snapshot_Shard.thy`: `snapshotShard`
 
 | Rule | Java | Atomicity | Abstraction | Name |
 | --- | --- | --- | --- | --- |
@@ -40,14 +40,14 @@ section "Tasks and records" at the end.
 | `write_data_blob` | BSR 4399-4468 (`snapshotFile`, write at 4445) | one blob write per file, in the shard's own container; uploads run concurrently | Multi-part files and the verification read (4465) are not modelled. Failure cleanup (3821) is not modelled. | none |
 | `write_shard_snapshot_blob` | BSR 3799 | one blob write in the shard's own container, on the thread of the last upload | `afterWriteSnapBlob` (legacy) is not modelled. Lists all the files of this snapshot, reused and new (the history is in the shard generation blob). | none |
 
-## `Blob_Store_Repository.thy`: `finalizeSnapshot`
+## `Blob_Store_Repository_Finalize.thy`: `finalizeSnapshot`
 
 | Rule | Java | Atomicity | Abstraction | Name |
 | --- | --- | --- | --- | --- |
 | `get_repository_data` | BSR 1974 (`getRepositoryData`, 2557-2597) | one blob read of `index-<safe generation>` | The Java normally returns the cached copy: the model is as fresh as the read, a stronger assumption. Chooses the fresh index-metadata UUIDs here (local): one per index of the snapshot, however many shards the index has. Always writes a fresh index metadata blob (no identifier deduplication, 2067-2077). | none |
 | `write_metadata_blob` | BSR 1996-2102 | one blob write per blob; the three kinds are concurrent | Root `meta-`, index `meta-` and root `snap-` writes are one rule over an outstanding set. Names derived from the snapshot id are written non-atomically (JAVA-5). `maxSnapshotCount` (1977) is not modelled. The cleanup after the response is `set_safe_generation` (list fixed) and `delete_old_metadata_blob` (deletes). | none |
 
-## `Blob_Store_Repository.thy`: `writeIndexGen`
+## `Blob_Store_Repository_Write_Index_Gen.thy`: `writeIndexGen`
 
 | Rule | Java | Atomicity | Abstraction | Name |
 | --- | --- | --- | --- | --- |
@@ -59,13 +59,13 @@ section "Tasks and records" at the end.
 | `write_index_latest` | BSR 3301-3322 (`maybeWriteIndexLatest`) | one atomic overwrite; failures ignored | Always written, where the Java writes only if `SUPPORT_URL_REPO` (default true). The model never reads `index.latest`: the master in consistent mode does not. | none |
 | `set_safe_generation` | BSR 3221-3263 (step 3); the cleanup list is BSR 2224-2262 (`cleanupOldMetadata`, list computed at 2231-2262) | one master-service task; the list is local computation after the reply to the caller and merges into this step (DESIGN.md section 3.1) | Applies the finalize state filter (3246-3250), sets `finalized` and, on success, creates the cleanup record with the list fixed from the old data (read from the blob at the expected generation, which is the Java's local `existingRepositoryData`, immutable) and the new data (`cleanup_old_metadata_blobs`). The root range is `max(max(expected-1,0), new-1000)` up to `new-1` as in the Java. The finalize context's obsolete generations (`FinalizeSnapshotContext.obsoleteShardGenerations`, from clones and replaced statuses) are always empty here. An empty list makes no record, as the Java starts no task. The re-basing of other operations' `repositoryStateId` (3395-3425) is not modelled, because no other operation exists. **open**: the repository UUID update (3241-3245) is ignored. | none |
 
-## `Blob_Store_Repository.thy`: cleanup after finalize
+## `Blob_Store_Repository_Finalize.thy`: cleanup after finalize
 
 | Rule | Java | Atomicity | Abstraction | Name |
 | --- | --- | --- | --- | --- |
 | `delete_old_metadata_blob` | BSR 2263-2285 (`threadPool.executor(SNAPSHOT).execute`, `deleteFromContainer` at 2386-2406, bulk `deleteBlobsIgnoringIfNotExists`) | the delete runs in a separate snapshot-pool task after the finalize replied, so the next snapshot may start meanwhile (`cleanup_in_flight` is separate from `in_flight`); the bulk delete is one blob per step in any order (DESIGN.md section 3.1, decision 3) | Reliable store: no failed or partial delete, no failure log path. A blob of the list that is already absent is not an error. `onDone` (2279) has no effect in the model. | `Delete_old_metadata_blobs`, `cleanup_in_flight` |
 
-## `Blob_Store_Repository.thy` and `Restore_Service.thy`: restore
+## `Blob_Store_Repository_Restore_Reads.thy` and `Restore_Service.thy`: restore
 
 | Rule | Java | Atomicity | Abstraction | Name |
 | --- | --- | --- | --- | --- |
@@ -83,7 +83,7 @@ section "Tasks and records" at the end.
 | --- | --- | --- |
 | `set_pending_generation_task`, `set_safe_generation_task`, `mark_repo_corrupted_task` (`Cluster_State.thy`) | the master-service tasks of `writeIndexGen` and `markRepoCorrupted` | A task returns whether it took effect and the new metadata. |
 | `create_snapshot_task`, `report_shard_success_task`, `complete_snapshot_task` | `SnapshotsService` cluster-state updates for create, shard report and end | `SnapshotsInProgress` is reduced to a map from snapshot to shard statuses (`Shard_init`, `Shard_success`), one entry per (index, shard) of the snapshot. |
-| `cleanup_old_metadata` (`Blob_Store_Repository.thy`), `cleanup_old_metadata_blobs` (`Repository_Data.thy`) | `BlobStoreRepository.cleanupOldMetadata` (2224-2288) | The record holds the blobs of the list fixed at `set_safe_generation` not yet deleted; any number of records may be pending. Clauses `cleanup_blobs_removable` and `cleanup_blobs_superseded` (`Protection_Invariants.thy`) say no listed blob is protected. |
+| `cleanup_old_metadata` (`Blob_Store_Repository.thy`), `cleanup_old_metadata_blobs` (`Repository_Data_Cleanup.thy`) | `BlobStoreRepository.cleanupOldMetadata` (2224-2288) | The record holds the blobs of the list fixed at `set_safe_generation` not yet deleted; any number of records may be pending. Clauses `cleanup_blobs_removable` and `cleanup_blobs_superseded` (`Protection_Invariants.thy`) say no listed blob is protected. |
 | `write_index_gen`, `finalize_snapshot`, `snapshot_shard`, `restore_snapshot`, `restore_shard` (`Blob_Store_Repository.thy`) | the running methods | In-flight records whose constructors are positions in the method (DESIGN.md section 2). The data node's `snapshot_shard` records are held in `shard_in_flight`, a map keyed by (index, shard); each names only blobs of its own shard's container (`shard_record_blobs`, clause `shard_record_own_shard`). |
 | `Shard_Generation_Invariants.thy`: `shard_generation_sound`, `data_shard_generations_sound`, `shard_snapshots_listed`, `shard_generation_invariant` | `BlobStoreIndexShardSnapshots` (the shard generation blob, `BSR` 3687-3716 writes it, 4250-4358 reads it); `ShardGenerations` | The blob lists data files, not snapshots, so the lower bound is on the data files of each recorded shard snapshot, an inclusion (a superset is allowed). The danger bound is every listed stored data blob present. Stated for blobs in the store only, because the cleanup removes the blobs of old generations. A blob the data does not reference is not covered (the Java writes it before the data blobs it lists). The snapshot names the blob lists in the Java are not modelled. |
 | `Snapshot_Immutability.thy`: `finalized_snapshots_immutable`, `snapshot_unchanged` | `RepositoryData.addSnapshot` (351-402) keeping earlier snapshots; `BlobStoreRepository.finalizeSnapshot` writing only its own blobs | A finalized snapshot has the same shards and references in every later written data. The blobs it names keep their content over a run. Contents of the blobs named from a snapshot id are abstract, so assumption A9 (a valid capture may rewrite them) is left to the assumption. |
@@ -102,3 +102,5 @@ section "Tasks and records" at the end.
 - Reading the repository data: the model reads the root blob where the Java uses the cache (`get_repository_data`). Stronger freshness than the Java.
 - The repository UUID update in step 3 of `writeIndexGen` is not modelled.
 - JAVA-5 and JAVA-6 (JAVA_ISSUES.md) are candidates that touch the rules `write_metadata_blob` and `set_pending_generation`.
+- `delete_old_metadata_blob` deletes one blob per step in any order, where the Java deletes the whole list in one bulk call that only logs a failure. The model is finer, which covers every order the bulk delete may take, but a failed or partial bulk delete is not modelled.
+- The ghosts `written_repository_data`, `finalization_generations` and `finalized` have no Java counterpart. No rule reads them in a guard; they only record the history that `no_lost_updates` and `generation_monotonic` are stated over.
