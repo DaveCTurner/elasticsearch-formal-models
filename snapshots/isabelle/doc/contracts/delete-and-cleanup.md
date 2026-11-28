@@ -103,6 +103,13 @@ DC-G6 and the repository cleanup are not built.
 
 - The exact lists of `cleanupUnlinkedRootAndIndicesBlobs` and `cleanupUnlinkedShardLevelBlobs`, and how a
   shard generation blob is rewritten when only some snapshots are removed.
-- The per-snapshot structure of a shard generation blob (the model lists files, not snapshots), needed to
-  express what a delete rewrites.
+- **Decided: the shard generation blob is per-snapshot, keyed by snapshot *name*, as in the Java.** It is a list of
+  entries, one per snapshot of the shard, each with the snapshot's name, its data files and a shard-state
+  identifier (`new SnapshotFiles(snapshotId.getName(), indexCommitPointFiles, ...)`, `BlobStoreRepository` line 3683
+  at the pinned commit; clone uses `withClone(source.getName(), target.getName())`). The model currently lists only a
+  flat set of files, which cannot express what a delete rewrites: the new blob without the deleted snapshot's entry,
+  and without the files only that snapshot used. The model therefore represents snapshot names, with names unique
+  in the data of a generation, and gives the blob a map from name to file set. This is the first step of the
+  re-planned delete milestone (`steps/M3-1.md`). It also makes the name-in-use check (SIP-G9) and the name conflict
+  that a retried create may meet (JAVA-8) expressible.
 - DC-R4 across sessions.

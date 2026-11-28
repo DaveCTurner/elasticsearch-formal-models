@@ -40,7 +40,8 @@ the new `index-` blob as an orphan.
 ## Guarantees
 
 - **SH-G1 (success).** If it reports success with generation `g'` for snapshot `S`, shard `k`, started with
-  generation `g`: the blob `index-g'` is present and lists the history of `g` plus `S`'s files; every stored
+  generation `g`: the blob `index-g'` is present and lists the history of `g` plus an entry for `S` (keyed by `S`'s name) with
+  `S`'s files; every stored
   file of `S` is present, whether reused from the history or uploaded; the shard-level `snap-S` blob is
   present and names those files; and every history file it lists is present.
 - **SH-G2 (confinement).** It writes only inside the container of shard `k`. Every blob it writes has a
