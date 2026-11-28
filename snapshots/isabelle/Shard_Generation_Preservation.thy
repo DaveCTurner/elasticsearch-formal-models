@@ -1,5 +1,5 @@
 theory Shard_Generation_Preservation
-  imports Snapshots.Shard_Generation_Master
+  imports Shard_Generation_Master
 begin
 
 section \<open>Preservation of the sound shard generation invariant by every step\<close>

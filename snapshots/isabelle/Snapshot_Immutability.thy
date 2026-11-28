@@ -1,5 +1,5 @@
 theory Snapshot_Immutability
-  imports Snapshots.Shard_Generation_Steps
+  imports Shard_Generation_Steps
 begin
 
 section \<open>Snapshot immutability\<close>

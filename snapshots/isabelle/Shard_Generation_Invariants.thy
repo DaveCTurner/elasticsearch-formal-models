@@ -1,5 +1,5 @@
 theory Shard_Generation_Invariants
-  imports Snapshots.Repository_Data_Consistency Snapshots.Generation_Preservation
+  imports Repository_Data_Consistency Generation_Preservation
 begin
 
 section \<open>Sound shard generation blobs\<close>

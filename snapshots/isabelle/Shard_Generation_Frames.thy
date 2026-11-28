@@ -1,5 +1,5 @@
 theory Shard_Generation_Frames
-  imports Snapshots.Shard_Generation_Steps
+  imports Shard_Generation_Steps
 begin
 
 section \<open>Frames for the preservation of the sound shard generation invariant\<close>

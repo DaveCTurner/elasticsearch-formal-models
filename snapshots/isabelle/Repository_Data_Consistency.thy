@@ -1,5 +1,5 @@
 theory Repository_Data_Consistency
-  imports Snapshots.Restore_Step
+  imports Restore_Step
 begin
 
 section \<open>Internal consistency of the repository data\<close>

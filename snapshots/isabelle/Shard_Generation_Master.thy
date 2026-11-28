@@ -1,5 +1,5 @@
 theory Shard_Generation_Master
-  imports Snapshots.Shard_Generation_Frames
+  imports Shard_Generation_Frames
 begin
 
 section \<open>Preservation of the sound shard generation invariant by the master's rules\<close>

@@ -1,5 +1,5 @@
 theory Shard_Generation_Steps
-  imports Snapshots.Shard_Generation_Invariants
+  imports Shard_Generation_Invariants
 begin
 
 section \<open>What a step does to the shard generation blobs\<close>
