@@ -85,6 +85,8 @@ lemma restore_step_fields:
     and "blob_overwritten state' = blob_overwritten state"
     and "used_uuids state' = used_uuids state"
     and "cleanup_in_flight state' = cleanup_in_flight state"
+    and "written_repository_data state' = written_repository_data state"
+    and "finalization_generations state' = finalization_generations state"
 proof -
   from restore_step_records_only[OF assms] obtain snapshot_records shard_records where
     "state' = state\<lparr>
@@ -103,6 +105,8 @@ proof -
     and "blob_overwritten state' = blob_overwritten state"
     and "used_uuids state' = used_uuids state"
     and "cleanup_in_flight state' = cleanup_in_flight state"
+    and "written_repository_data state' = written_repository_data state"
+    and "finalization_generations state' = finalization_generations state"
     by simp_all
 qed
 
