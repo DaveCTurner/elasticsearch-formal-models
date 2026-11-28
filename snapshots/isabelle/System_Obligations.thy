@@ -36,7 +36,7 @@ text \<open>
   The live set (@{text System_Live_Set}) is what the six obligations need: each takes it as a
   premise. The closure proves it together with the guarantees in one induction
   (@{text System_Closure}), because the obligations need it and its preservation needs the
-  guarantees. Its preservation by every step is the last three hypotheses of the locale, one per clause, and the work of
+  guarantees. Its preservation by every step is the last two hypotheses of the locale (the clauses for the used identifiers and the containers); the clauses of the roots and of the publications are theorems of @{text System_Live_Set}, and the work of
   the proof that remains.
 \<close>
 
@@ -91,9 +91,6 @@ locale system_obligations =
     and obligation_live_set_preserved_l3:
     "\<lbrakk> system_reachable sys; system_guarantee sys; live_set sys; system_step participants sys sys' \<rbrakk> \<Longrightarrow>
        live_containers sys'"
-    and obligation_live_set_preserved_l4:
-    "\<lbrakk> system_reachable sys; system_guarantee sys; live_set sys; system_step participants sys sys' \<rbrakk> \<Longrightarrow>
-       live_root_blobs sys'"
 
 context system_obligations
 begin

@@ -129,8 +129,667 @@ definition live_root_blobs :: "system \<Rightarrow> bool"
        \<forall>root_generation. Index_generation_blob root_generation \<in> removal_record_blobs record
          \<longrightarrow> root_generation < safe_generation (system_sip sys))"
 
+subsection \<open>The master's safe generation only grows\<close>
+
+text \<open>
+  The write in the slot of the master expects the safe generation (SIP-G5), so a commit that reports
+  a generation above the expected one raises the safe generation. The cleanup of the repository
+  reports the generation it expected, which is the safe one (the rule @{text sip_alone}).
+\<close>
+
+lemma sip_guarantee_write_task:
+  assumes "sip_guarantee state shared"
+  shows "write_task state = Write_finalizing snapshot_id expected \<Longrightarrow> expected = safe_generation state"
+    and "write_task state = Write_deleting expected \<Longrightarrow> expected = safe_generation state"
+  using assms
+  by (auto simp: sip_guarantee_def exclusion_def write_slot_exclusion_def)
+
+lemma sip_step_safe_generation:
+  assumes "sip_guarantee state ()" and "sip_step state event state'"
+    and "\<And>reported. event = Some (Cleanup_done reported) \<Longrightarrow> reported = safe_generation state"
+  shows "safe_generation state \<le> safe_generation state'
+         \<and> (\<forall>snapshot_id published. event = Some (Receive_finalize_response (Finalize_done snapshot_id published))
+              \<longrightarrow> safe_generation state' = published)
+         \<and> (\<forall>published reported_shards. event = Some (Receive_delete_done published reported_shards)
+              \<longrightarrow> safe_generation state' = published)"
+  using assms(2)
+proof (cases rule: sip_step.cases)
+  case (finalize_snapshot_done snapshot_id published before entry after)
+  with sip_guarantee_write_task[OF assms(1)] show ?thesis
+    by (auto simp: finalize_snapshot_state_def Let_def)
+next
+  case (finish_delete_snapshots published new_shard_generations before deletion after)
+  with sip_guarantee_write_task[OF assms(1)] show ?thesis
+    by (auto simp: finish_delete_state_def Let_def)
+next
+  case (finish_repository_cleanup published expected)
+  with assms(3) show ?thesis by auto
+qed auto
+
+lemma sip_step_finalize_response:
+  assumes "sip_guarantee state ()"
+    and "sip_step
+             state
+             (Some (Receive_finalize_response (Finalize_done snapshot_id published)))
+             state'"
+  shows "safe_generation state' = published"
+  using sip_step_safe_generation[OF assms(1,2)] by simp
+
+lemma sip_step_delete_done:
+  assumes "sip_guarantee state ()"
+    and "sip_step state (Some (Receive_delete_done published reported_shards)) state'"
+  shows "safe_generation state' = published"
+  using sip_step_safe_generation[OF assms(1,2)] by simp
+
+lemma system_step_safe_generation:
+  assumes "system_guarantee sys" and "system_step participants sys sys'"
+  shows "safe_generation (system_sip sys) \<le> safe_generation (system_sip sys')"
+proof (cases "Sip_component \<in> participants")
+  case False
+  with assms(2) show ?thesis using system_step_frame_locals by auto
+next
+  case True
+  from assms(1) have guarantee: "sip_guarantee (system_sip sys) ()"
+    by (simp add: system_guarantee_def)
+  from assms(2) True show ?thesis
+    by (cases rule: system_step.cases)
+       (auto simp: sip_local_event_def dest: sip_step_safe_generation[OF guarantee])
+qed
+
+subsection \<open>The cleanup lists leave the finalize and the delete at the report\<close>
+
+text \<open>
+  The finalize and the delete reach the position that emits their list only by reporting to the
+  master, with the generation they published.
+\<close>
+
+lemma finalizer_step_emit:
+  assumes "finalizer_step local shared event local' shared'"
+    and "local' = Some (Emit_cleanup_list
+                            snapshot_id
+                            expected
+                            existing
+                            new_data
+                            published
+                            cleanup_list)"
+  shows "local = Some (Report_finalized
+                           snapshot_id
+                           expected
+                           existing
+                           new_data
+                           published
+                           cleanup_list)
+         \<and> event = Some (Finalize_reported (Finalize_done snapshot_id published))"
+  using assms
+  by (auto simp: finalizer_step_def finalize_report_done_def finalize_read_existing_data_def
+      finalize_write_metadata_blob_def finalize_start_def finalize_send_write_index_gen_def
+      finalize_receive_published_def finalize_emit_cleanup_list_def)
+
+lemma finalizer_step_cleanup_emitted:
+  assumes "finalizer_step local shared (Some (Cleanup_emitted (Cleanup_list blobs))) local' shared'"
+  shows "\<exists>snapshot_id expected existing new_data published.
+           local = Some (Emit_cleanup_list snapshot_id expected existing new_data published blobs)"
+  using assms
+  by (auto simp: finalizer_step_def finalize_emit_cleanup_list_def)
+
+lemma delete_step_emit:
+  assumes "delete_step local shared event local' shared'"
+    and "local' = Some (Emit_removal_list run rewrite_map new_data published removals)"
+  shows "local = Some (Report_deleted run rewrite_map new_data published removals)
+         \<and> (\<exists>shard_generations. event = Some (Delete_reported (Delete_done published shard_generations)))"
+  using assms
+  by (auto simp: delete_step_def delete_report_done_def delete_list_root_blobs_def
+      delete_read_old_data_def delete_list_index_containers_def delete_list_shard_def
+      delete_read_shard_generation_def delete_write_shard_generation_def delete_start_def
+      delete_send_write_index_gen_def delete_receive_published_def delete_emit_removal_list_def)
+
+lemma delete_step_removal_emitted:
+  assumes "delete_step
+               local
+               shared
+               (Some (Removal_emitted (Delete_cleanup_list blobs containers)))
+               local'
+               shared'"
+  shows "\<exists>run rewrite_map new_data published.
+           local = Some (Emit_removal_list run rewrite_map new_data published (blobs, containers))"
+  using assms
+  by (auto simp: delete_step_def delete_emit_removal_list_def)
+
+subsection \<open>The link from a list in flight to the master's safe generation\<close>
+
+text \<open>
+  A finalize or a delete that is about to emit its list has published a generation that the master
+  has already taken as its safe generation: the report to the master comes first. So the roots
+  below the published generation, which its list may name, are below the safe generation.
+\<close>
+
+definition live_publications :: "system \<Rightarrow> bool"
+  where "live_publications sys =
+    ((\<forall>snapshot_id expected existing new_data published cleanup_list.
+        system_finalize sys = Some (Emit_cleanup_list
+                                        snapshot_id
+                                        expected
+                                        existing
+                                        new_data
+                                        published
+                                        cleanup_list)
+        \<longrightarrow> published \<le> safe_generation (system_sip sys))
+     \<and> (\<forall>run rewrite_map new_data published removals.
+          system_delete sys = Some (Emit_removal_list run rewrite_map new_data published removals)
+          \<longrightarrow> published \<le> safe_generation (system_sip sys)))"
+
+lemma live_publications_initial:
+  assumes "system_initial sys"
+  shows "live_publications sys"
+proof -
+  from assms have "system_finalize sys = None" and "system_delete sys = None"
+    by (simp_all add: system_initial_def finalizer_initial_def delete_initial_def)
+  then show ?thesis by (simp add: live_publications_def)
+qed
+
+lemma live_publications_step:
+  assumes "system_guarantee sys" and "live_publications sys" and "system_step participants sys sys'"
+  shows "live_publications sys'"
+proof -
+  from assms(1,3) have mono: "safe_generation (system_sip sys) \<le> safe_generation (system_sip sys')"
+    by (rule system_step_safe_generation)
+  from assms(1) have guarantee: "sip_guarantee (system_sip sys) ()"
+    by (simp add: system_guarantee_def)
+  from assms(2) have finalize_old: "\<And>snapshot_id expected existing new_data published cleanup_list.
+      system_finalize sys = Some (Emit_cleanup_list
+                                      snapshot_id
+                                      expected
+                                      existing
+                                      new_data
+                                      published
+                                      cleanup_list)
+      \<Longrightarrow> published \<le> safe_generation (system_sip sys)"
+    and delete_old: "\<And>run rewrite_map new_data published removals.
+      system_delete sys = Some (Emit_removal_list run rewrite_map new_data published removals)
+      \<Longrightarrow> published \<le> safe_generation (system_sip sys)"
+    by (auto simp: live_publications_def)
+  have finalize_new: "\<And>snapshot_id expected existing new_data published cleanup_list.
+      system_finalize sys' = Some (Emit_cleanup_list
+                                       snapshot_id
+                                       expected
+                                       existing
+                                       new_data
+                                       published
+                                       cleanup_list)
+      \<Longrightarrow> published \<le> safe_generation (system_sip sys')"
+  proof -
+    fix snapshot_id expected existing new_data published cleanup_list
+    assume emit: "system_finalize sys' = Some (Emit_cleanup_list
+                                                   snapshot_id
+                                                   expected
+                                                   existing
+                                                   new_data
+                                                   published
+                                                   cleanup_list)"
+    show "published \<le> safe_generation (system_sip sys')"
+    proof (cases "Finalize_component \<in> participants")
+      case False
+      with assms(3) emit have "system_finalize sys = system_finalize sys'"
+        using system_step_frame_locals by auto
+      with emit finalize_old mono show ?thesis by simp
+    next
+      case True
+      from assms(3) True emit show ?thesis
+      proof (cases rule: system_step.cases)
+        case (finalize_report response finalize_after sip_after)
+        from finalize_report have fstep: "finalizer_step
+                                              (system_finalize sys)
+                                              (finalize_view (system_common sys))
+                                              (Some (Finalize_reported response))
+                                              finalize_after
+                                              (finalize_view (system_common sys))"
+          and sstep: "sip_step
+                          (system_sip sys)
+                          (Some (Receive_finalize_response response))
+                          sip_after"
+          and new: "sys' = sys\<lparr>system_sip := sip_after, system_finalize := finalize_after\<rparr>"
+          by blast+
+        from emit new have after: "finalize_after = Some (Emit_cleanup_list
+                                                              snapshot_id
+                                                              expected
+                                                              existing
+                                                              new_data
+                                                              published
+                                                              cleanup_list)"
+          by simp
+        from finalizer_step_emit[OF fstep after]
+        have "response = Finalize_done snapshot_id published" by simp
+        with sip_step_finalize_response[OF guarantee sstep[unfolded this]] new
+        show ?thesis by simp
+      qed (auto dest: finalizer_step_emit)
+    qed
+  qed
+  have delete_new: "\<And>run rewrite_map new_data published removals.
+      system_delete sys' = Some (Emit_removal_list run rewrite_map new_data published removals)
+      \<Longrightarrow> published \<le> safe_generation (system_sip sys')"
+  proof -
+    fix run rewrite_map new_data published removals
+    assume emit: "system_delete sys' = Some (Emit_removal_list
+                                                 run
+                                                 rewrite_map
+                                                 new_data
+                                                 published
+                                                 removals)"
+    show "published \<le> safe_generation (system_sip sys')"
+    proof (cases "Delete_component \<in> participants")
+      case False
+      with assms(3) emit have "system_delete sys = system_delete sys'"
+        using system_step_frame_locals by auto
+      with emit delete_old mono show ?thesis by simp
+    next
+      case True
+      from assms(3) True emit show ?thesis
+      proof (cases rule: system_step.cases)
+        case (delete_report reported_generation reported_shards delete_after sip_after)
+        from delete_report have dstep: "delete_step
+                                            (system_delete sys)
+                                            (delete_view (system_common sys))
+                                            (Some (Delete_reported (Delete_done
+                                                                        reported_generation
+                                                                        reported_shards)))
+                                            delete_after
+                                            (delete_view (system_common sys))"
+          and sstep: "sip_step
+                          (system_sip sys)
+                          (Some (Receive_delete_done
+                                     reported_generation
+                                     reported_shards))
+                          sip_after"
+          and new: "sys' = sys\<lparr>system_sip := sip_after, system_delete := delete_after\<rparr>"
+          by blast+
+        from emit new have after: "delete_after = Some (Emit_removal_list
+                                                            run
+                                                            rewrite_map
+                                                            new_data
+                                                            published
+                                                            removals)"
+          by simp
+        from delete_step_emit[OF dstep after]
+        have "reported_generation = published" by simp
+        with sip_step_delete_done[OF guarantee sstep[unfolded this]] new
+        show ?thesis by simp
+      qed (auto dest: delete_step_emit)
+    qed
+  qed
+  from finalize_new delete_new show ?thesis by (auto simp: live_publications_def)
+qed
+
+subsection \<open>The lists of the records\<close>
+
+text \<open>
+  The list of a record is fixed when it is created and the blobs it has left stay within the list and
+  its containers, so the root blobs of a record are those of its list. A step of the tails keeps the
+  list of every record it leaves, and a receive adds a record with the list it receives.
+\<close>
+
+lemma removal_root_in_list:
+  assumes "system_removal.removal_guarantee local shared" and "record \<in> ran (removal_records local)"
+    and "Index_generation_blob root_generation \<in> removal_record_blobs record"
+  shows "Index_generation_blob root_generation \<in> removal_list_blobs record"
+proof -
+  from assms(2) obtain key where "removal_records local key = Some record" by (auto simp: ran_def)
+  with assms(1) have "system_removal.removal_record_within_list record"
+    by (simp add: system_removal.removal_guarantee_def system_removal.removal_records_within_lists_def)
+  with assms(3) show ?thesis
+    by (auto simp: removal_record_blobs_def system_removal.removal_record_within_list_def
+        blobs_in_containers_def)
+qed
+
+lemma removal_update_lists:
+  assumes "records key = Some old" and "removal_list_blobs new = removal_list_blobs old"
+    and "record' \<in> ran (records(key \<mapsto> new))"
+  shows "\<exists>record \<in> ran records. removal_list_blobs record' = removal_list_blobs record"
+proof -
+  from assms(3) obtain other where other: "(records(key \<mapsto> new)) other = Some record'"
+    by (auto simp: ran_def)
+  show ?thesis
+  proof (cases "other = key")
+    case True
+    with other have "record' = new" by simp
+    with assms(1,2) show ?thesis by (auto simp: ran_def)
+  next
+    case False
+    with other show ?thesis by (auto simp: ran_def)
+  qed
+qed
+
+lemma removal_internal_lists:
+  assumes "system_removal.removal_step local shared None local' shared'"
+    and "record' \<in> ran (removal_records local')"
+  shows "\<exists>record \<in> ran (removal_records local). removal_list_blobs record' = removal_list_blobs record"
+  using assms(1)
+proof (cases rule: system_removal.removal_step_cases)
+  case (remove key removed)
+  from remove(2) obtain entry
+    where has_entry: "removal_records local key = Some entry"
+    and local': "local' = local\<lparr>removal_records := (removal_records local)
+                         (key \<mapsto> entry\<lparr>removal_blobs_left := removal_blobs_left entry - {removed}\<rparr>)\<rparr>"
+    by (rule system_removal.removal_remove_blob_effect)
+  from assms(2) local' have "record' \<in> ran ((removal_records local)
+      (key \<mapsto> entry\<lparr>removal_blobs_left := removal_blobs_left entry - {removed}\<rparr>))" by simp
+  from removal_update_lists[OF has_entry _ this] show ?thesis by simp
+next
+  case (list_container key container)
+  then obtain entry found where has_entry: "removal_records local key = Some entry"
+    and local': "local' = local\<lparr>removal_records := (removal_records local)
+                         (key \<mapsto> entry\<lparr>
+                           removal_blobs_left      := removal_blobs_left entry \<union> found,
+                           removal_containers_left := removal_containers_left entry - {container}
+                         \<rparr>)\<rparr>"
+    by (auto simp: system_removal.removal_list_container_def)
+  from assms(2) local' have "record' \<in> ran ((removal_records local)
+      (key \<mapsto> entry\<lparr>
+        removal_blobs_left      := removal_blobs_left entry \<union> found,
+        removal_containers_left := removal_containers_left entry - {container}
+      \<rparr>))" by simp
+  from removal_update_lists[OF has_entry _ this] show ?thesis by simp
+next
+  case (finish key)
+  then obtain entry where local': "local' = local\<lparr>removal_records := (removal_records local)(key := None)\<rparr>"
+    by (auto simp: system_removal.removal_finish_record_def)
+  from assms(2) local' obtain other where "((removal_records local)(key := None)) other = Some record'"
+    by (auto simp: ran_def)
+  then have "removal_records local other = Some record'" by (auto split: if_splits)
+  then show ?thesis by (auto simp: ran_def)
+qed auto
+
+lemma removal_create_lists:
+  assumes "system_removal.removal_create_record blobs containers local shared local' shared'"
+    and "record' \<in> ran (removal_records local')"
+  shows "removal_list_blobs record' = blobs
+         \<or> (\<exists>record \<in> ran (removal_records local). removal_list_blobs record' = removal_list_blobs record)"
+proof -
+  from assms(1) obtain key where
+    local': "local' = local\<lparr>
+      removal_records  := (removal_records local)
+          (key \<mapsto> \<lparr>
+            removal_list_blobs      = blobs,
+            removal_list_containers = containers,
+            removal_blobs_left      = blobs,
+            removal_containers_left = containers
+          \<rparr>),
+      removal_received := insert (blobs, containers) (removal_received local)
+    \<rparr>"
+    by (auto simp: system_removal.removal_create_record_def)
+  from assms(2) local' obtain other where
+    "((removal_records local)(key \<mapsto> \<lparr>
+      removal_list_blobs      = blobs,
+      removal_list_containers = containers,
+      removal_blobs_left      = blobs,
+      removal_containers_left = containers
+    \<rparr>)) other = Some record'"
+    by (auto simp: ran_def)
+  then show ?thesis by (auto simp: ran_def split: if_splits)
+qed
+
+subsection \<open>The root blobs of the lists\<close>
+
+text \<open>
+  The root blobs that the finalize names are of generations below the one it published, and the
+  delete's too: its removals take no root blob from a rewrite and no index metadata blob is a root.
+\<close>
+
+lemma delete_removals_root_below:
+  assumes "rewrite_blobs_in_shards rewrite_map"
+    and "Index_generation_blob root_generation \<in> fst (delete_removals
+                                                          run
+                                                          rewrite_map
+                                                          new_data
+                                                          published)"
+  shows "root_generation < published"
+  using assms
+  by (auto simp: delete_removals_def stale_root_blobs_def unreferenced_index_metadata_def
+      rewrite_blobs_in_shards_def)
+
+lemma live_root_blobs_step:
+  assumes "system_guarantee sys" and "live_publications sys" and "live_root_blobs sys"
+    and "system_step participants sys sys'"
+  shows "live_root_blobs sys'"
+proof -
+  from assms(1,4) have mono: "safe_generation (system_sip sys) \<le> safe_generation (system_sip sys')"
+    by (rule system_step_safe_generation)
+  show ?thesis
+  proof (cases "Removal_component \<in> participants")
+    case False
+    with assms(4) have same: "system_removal sys' = system_removal sys"
+      using system_step_frame_locals by auto
+    show ?thesis
+      unfolding live_root_blobs_def
+    proof (intro ballI allI impI)
+      fix old_record root_generation
+      assume "old_record \<in> ran (removal_records (system_removal sys'))"
+        and "Index_generation_blob root_generation \<in> removal_record_blobs old_record"
+      with same assms(3) mono show "root_generation < safe_generation (system_sip sys')"
+        by (fastforce simp: live_root_blobs_def)
+    qed
+  next
+    case True
+    from assms(1) have guarantee: "system_removal.removal_guarantee
+                                       (system_removal sys)
+                                       (removal_shared_of sys)"
+      by (simp add: system_guarantee_def)
+    from removal_moved[OF assms(4) True guarantee]
+    have guarantee': "system_removal.removal_guarantee (system_removal sys') (removal_shared_of sys')" .
+    have lists: "\<And>record root_generation. record \<in> ran (removal_records (system_removal sys)) \<Longrightarrow>
+        Index_generation_blob root_generation \<in> removal_list_blobs record \<Longrightarrow>
+        root_generation < safe_generation (system_sip sys)"
+      using assms(3) by (auto simp: live_root_blobs_def removal_record_blobs_def)
+    have lists_new: "(\<And>record'. record' \<in> ran (removal_records (system_removal sys')) \<Longrightarrow>
+         (\<exists>record \<in> ran (removal_records (system_removal sys)).
+            removal_list_blobs record' = removal_list_blobs record)
+         \<or> (\<forall>root_generation.
+              Index_generation_blob root_generation \<in> removal_list_blobs record'
+              \<longrightarrow> root_generation < safe_generation (system_sip sys'))) \<Longrightarrow>
+       live_root_blobs sys'"
+    proof -
+      assume cases: "\<And>record'. record' \<in> ran (removal_records (system_removal sys')) \<Longrightarrow>
+         (\<exists>record \<in> ran (removal_records (system_removal sys)).
+            removal_list_blobs record' = removal_list_blobs record)
+         \<or> (\<forall>root_generation.
+              Index_generation_blob root_generation \<in> removal_list_blobs record'
+              \<longrightarrow> root_generation < safe_generation (system_sip sys'))"
+      show "live_root_blobs sys'"
+        unfolding live_root_blobs_def
+      proof (intro ballI allI impI)
+        fix record' root_generation
+        assume in_ran: "record' \<in> ran (removal_records (system_removal sys'))"
+          and root: "Index_generation_blob root_generation \<in> removal_record_blobs record'"
+        from removal_root_in_list[OF guarantee' in_ran root]
+        have listed: "Index_generation_blob root_generation \<in> removal_list_blobs record'" .
+        from cases[OF in_ran] show "root_generation < safe_generation (system_sip sys')"
+        proof
+          assume "\<exists>record \<in> ran (removal_records (system_removal sys)).
+                    removal_list_blobs record' = removal_list_blobs record"
+          then obtain old_record where "old_record \<in> ran (removal_records (system_removal sys))"
+            "removal_list_blobs record' = removal_list_blobs old_record" by blast
+          then have "Index_generation_blob root_generation \<in> removal_list_blobs old_record"
+            using listed by simp
+          from lists[OF \<open>old_record \<in> _\<close> this] mono
+          show ?thesis by simp
+        next
+          assume "\<forall>root_generation. Index_generation_blob root_generation \<in> removal_list_blobs record'
+                    \<longrightarrow> root_generation < safe_generation (system_sip sys')"
+          with listed show ?thesis by blast
+        qed
+      qed
+    qed
+    from assms(4) True show ?thesis
+    proof (cases rule: system_step.cases)
+      case (removal_alone removal_after shared_after)
+      show ?thesis
+      proof (rule lists_new)
+        fix record'
+        assume "record' \<in> ran (removal_records (system_removal sys'))"
+        with removal_alone have "record' \<in> ran (removal_records removal_after)" by simp
+        from removal_alone have "system_removal.removal_step
+                                     (system_removal sys)
+                                     (removal_shared_of sys)
+                                     None
+                                     removal_after
+                                     shared_after"
+          by blast
+        from removal_internal_lists[OF this \<open>record' \<in> ran (removal_records removal_after)\<close>]
+        show
+          "(\<exists>record \<in> ran (removal_records (system_removal sys)).
+              removal_list_blobs record' = removal_list_blobs record)
+           \<or> (\<forall>root_generation.
+                Index_generation_blob root_generation \<in> removal_list_blobs record'
+                \<longrightarrow> root_generation < safe_generation (system_sip sys'))"
+          by blast
+      qed
+    next
+      case (finalize_list request finalize_after removal_after)
+      from finalize_list have fstep: "finalizer_step
+                                          (system_finalize sys)
+                                          (finalize_view (system_common sys))
+                                          (Some (Cleanup_emitted request))
+                                          finalize_after
+                                          (finalize_view (system_common sys))"
+        and rstep: "system_removal.removal_step
+                        (system_removal sys)
+                        (removal_shared_of sys)
+                        (Some (Finalize_list_received request))
+                        removal_after
+                        (removal_shared_of sys)"
+        and new: "sys' = sys\<lparr>system_finalize := finalize_after, system_removal := removal_after\<rparr>"
+        by blast+
+      from rstep obtain blobs containers where
+        request: "request = Cleanup_list blobs"
+        and create: "system_removal.removal_create_record
+                         blobs
+                         containers
+                         (system_removal sys)
+                         (removal_shared_of sys)
+                         removal_after
+                         (removal_shared_of sys)"
+        by (cases rule: system_removal.removal_step_cases) auto
+      from fstep request obtain snapshot_id expected existing new_data published where
+        position: "system_finalize sys = Some (Emit_cleanup_list
+                                                   snapshot_id
+                                                   expected
+                                                   existing
+                                                   new_data
+                                                   published
+                                                   blobs)"
+        using finalizer_step_cleanup_emitted by blast
+      from assms(1) position have
+        "blobs = cleanup_old_metadata_blobs expected published existing new_data"
+        by (auto simp: system_guarantee_def finalizer_guarantee_def)
+      then have below: "\<And>root_generation. Index_generation_blob root_generation \<in> blobs
+                          \<Longrightarrow> root_generation < published"
+        using cleanup_old_metadata_blobs_root_below by blast
+      from assms(2) position have "published \<le> safe_generation (system_sip sys)"
+        by (auto simp: live_publications_def)
+      with mono have safe: "published \<le> safe_generation (system_sip sys')" by simp
+      show ?thesis
+      proof (rule lists_new)
+        fix record'
+        assume "record' \<in> ran (removal_records (system_removal sys'))"
+        with new have "record' \<in> ran (removal_records removal_after)" by simp
+        from removal_create_lists[OF create this] show
+          "(\<exists>record \<in> ran (removal_records (system_removal sys)).
+              removal_list_blobs record' = removal_list_blobs record)
+           \<or> (\<forall>root_generation.
+                Index_generation_blob root_generation \<in> removal_list_blobs record'
+                \<longrightarrow> root_generation < safe_generation (system_sip sys'))"
+        proof
+          assume "removal_list_blobs record' = blobs"
+          then show ?thesis using below safe by (metis less_le_trans)
+        next
+          assume "\<exists>record \<in> ran (removal_records (system_removal sys)).
+                    removal_list_blobs record' = removal_list_blobs record"
+          then show ?thesis by blast
+        qed
+      qed
+    next
+      case (delete_list request delete_after removal_after)
+      from delete_list have dstep: "delete_step
+                                        (system_delete sys)
+                                        (delete_view (system_common sys))
+                                        (Some (Removal_emitted request))
+                                        delete_after
+                                        (delete_view (system_common sys))"
+        and rstep: "system_removal.removal_step
+                        (system_removal sys)
+                        (removal_shared_of sys)
+                        (Some (Delete_list_received request))
+                        removal_after
+                        (removal_shared_of sys)"
+        and new: "sys' = sys\<lparr>system_delete := delete_after, system_removal := removal_after\<rparr>"
+        by blast+
+      from rstep obtain blobs containers where
+        request: "request = Delete_cleanup_list blobs containers"
+        and create: "system_removal.removal_create_record
+                         blobs
+                         containers
+                         (system_removal sys)
+                         (removal_shared_of sys)
+                         removal_after
+                         (removal_shared_of sys)"
+        by (cases rule: system_removal.removal_step_cases) auto
+      from dstep request obtain run rewrite_map new_data published where
+        position: "system_delete sys = Some (Emit_removal_list
+                                                 run
+                                                 rewrite_map
+                                                 new_data
+                                                 published
+                                                 (blobs, containers))"
+        using delete_step_removal_emitted by blast
+      from assms(1) position have
+        removals: "(blobs, containers) = delete_removals run rewrite_map new_data published"
+        and in_shards: "rewrite_blobs_in_shards rewrite_map"
+        by (auto simp: system_guarantee_def delete_guarantee_def)
+      from removals have "blobs = fst (delete_removals run rewrite_map new_data published)"
+        by (metis fst_conv)
+      with delete_removals_root_below[OF in_shards]
+      have below:
+        "\<And>root_generation. Index_generation_blob root_generation \<in> blobs \<Longrightarrow> root_generation < published"
+        by blast
+      from assms(2) position have "published \<le> safe_generation (system_sip sys)"
+        by (auto simp: live_publications_def)
+      with mono have safe: "published \<le> safe_generation (system_sip sys')" by simp
+      show ?thesis
+      proof (rule lists_new)
+        fix record'
+        assume "record' \<in> ran (removal_records (system_removal sys'))"
+        with new have "record' \<in> ran (removal_records removal_after)" by simp
+        from removal_create_lists[OF create this] show
+          "(\<exists>record \<in> ran (removal_records (system_removal sys)).
+              removal_list_blobs record' = removal_list_blobs record)
+           \<or> (\<forall>root_generation.
+                Index_generation_blob root_generation \<in> removal_list_blobs record'
+                \<longrightarrow> root_generation < safe_generation (system_sip sys'))"
+        proof
+          assume "removal_list_blobs record' = blobs"
+          then show ?thesis using below safe by (metis less_le_trans)
+        next
+          assume "\<exists>record \<in> ran (removal_records (system_removal sys)).
+                    removal_list_blobs record' = removal_list_blobs record"
+          then show ?thesis by blast
+        qed
+      qed
+    qed auto
+  qed
+qed
+
+subsection \<open>The live set\<close>
+
+text \<open>
+  The three clauses of the removal lists and the link of the lists in flight to the safe generation
+  that the proof of the roots needs (@{const live_publications}).
+\<close>
+
 definition live_set :: "system \<Rightarrow> bool"
-  where "live_set sys = (live_used_identifiers sys \<and> live_containers sys \<and> live_root_blobs sys)"
+  where "live_set sys =
+    (live_used_identifiers sys
+     \<and> live_containers sys
+     \<and> live_root_blobs sys
+     \<and> live_publications sys)"
 
 lemma live_set_initial:
   assumes "system_initial sys"
@@ -139,7 +798,8 @@ proof -
   from assms have "removal_records (system_removal sys) = Map.empty"
     by (simp add: system_initial_def system_removal.removal_initial_def)
   then show ?thesis
-    by (simp add: live_set_def live_used_identifiers_def live_containers_def live_root_blobs_def)
+    by (simp add: live_set_def live_used_identifiers_def live_containers_def live_root_blobs_def
+        live_publications_initial[OF assms])
 qed
 
 end

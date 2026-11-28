@@ -255,10 +255,13 @@ next
     by (auto simp: system_any_step_def)
   from reachable_step have reachable: "system_reachable state" and guarantee: "system_guarantee state"
     and live: "live_set state" by auto
+  from live have roots: "live_root_blobs state" and publications: "live_publications state"
+    by (simp_all add: live_set_def)
   from system_closure[OF reachable guarantee live step]
     obligation_live_set_preserved_l1[OF reachable guarantee live step]
     obligation_live_set_preserved_l3[OF reachable guarantee live step]
-    obligation_live_set_preserved_l4[OF reachable guarantee live step]
+    live_root_blobs_step[OF guarantee publications roots step]
+    live_publications_step[OF guarantee publications step]
   show ?case by (simp add: live_set_def)
 qed
 
