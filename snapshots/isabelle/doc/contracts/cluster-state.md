@@ -1,0 +1,77 @@
+# Cluster state (CS)
+
+Status: draft. Shared object.
+
+## Java
+
+Cluster-state update tasks run on the master service (`submitUnbatchedTask`, `execute(currentState)`),
+`RepositoryMetadata` inside `RepositoriesMetadata`, and the per-repository entries of
+`SnapshotsInProgress`, `SnapshotDeletionsInProgress`, `RepositoryCleanupInProgress` and
+`RestoreInProgress`. Master sessions and membership events (`ClusterChangedEvent#masterChanged`,
+`#localNodeIsNewMaster`).
+
+## Owns
+
+A single linearizable register holding, per repository: `RepositoryMetadata` (`generation`,
+`pending_generation`, repository UUID), and the four in-progress collections. Each collection is *written*
+by exactly one subsystem (see the table) but lives here.
+
+| Field | Written by |
+| --- | --- |
+| `generation`, `pending_generation` | RP |
+| `SnapshotsInProgress`, `SnapshotDeletionsInProgress`, `RepositoryCleanupInProgress` | SIP, with the shard results and completions that other subsystems send |
+| `RestoreInProgress` | RS (start and finish), read by SIP |
+
+## Events in
+
+- **`task(update)`**: a master submits an atomic read-compute-write of the register. Each task is one
+  step. It applies only if its own precondition holds on the current state, else it fails and leaves
+  the state unchanged.
+- **`publish(state)`**: every node's view is some past state of the single sequence (A2). A data node acts
+  on its latest received state.
+
+## Events out
+
+- **`task_result`**: applied, failed, or **ambiguous**. An ambiguous result (`FailedToCommitClusterStateException`,
+  `NotMasterException`) means the update may still take effect, and **always accompanies a master change**:
+  the submitting master's session ends, a new election follows, and a retry runs in a later session.
+- **`master_changed`, `new_master_elected`**: observed by every node and by the winner
+  (`localNodeIsNewMaster`).
+
+## Guarantees
+
+- **CS-G1 (atomic, linearizable).** Tasks apply one at a time in a single global order. A task's
+  precondition is evaluated against the state it modifies.
+- **CS-G2 (superseded master).** A task submitted by a master that has been superseded fails and has no
+  effect. This is how a zombie master's late cluster-state steps are rejected.
+- **CS-G3 (ambiguity implies master change).** The response of a task is never "applied" when it was not.
+  If it is "failed" but the task later takes effect, a master change occurs, and the old session ends.
+- **CS-G4 (views are past states).** A node's view is some earlier state of the sequence, and views only
+  advance.
+
+## Rely conditions
+
+None beyond the coordination layer. Cluster coordination is out of scope: A2 states what the model takes
+from it.
+
+## Independence
+
+Tasks on different repositories (and different projects) commute, because each only reads and writes its own
+repository's entry.
+
+## Faults and zombies
+
+A zombie master can submit tasks, which fail (CS-G2). A zombie data node acts on a stale view (CS-G4) and sends
+messages (see SIP) that the master may accept or reject.
+
+## Existing model
+
+`Cluster_State.thy`: `repository_metadata`, the tasks as functions that report whether they applied.
+Master sessions and ambiguity are not modelled yet (a later milestone). Views are not modelled: the data
+node reads the state directly.
+
+## Open questions
+
+- Whether `RepositoryMetadata` and the in-progress collections are updated in the same task in every
+  case (the final step of the root protocol also applies the finalize state filter and re-bases the
+  expected generation of other operations, see RP-G4).
