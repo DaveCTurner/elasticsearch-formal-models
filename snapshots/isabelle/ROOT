@@ -85,3 +85,4 @@ session Snapshots = HOL +
     "Restore_Snapshot_Contract"
     "Restore_Snapshot_Rely"
     "Restore_Snapshot_Steps"
+    "Restore_Snapshot_Guarantees"
