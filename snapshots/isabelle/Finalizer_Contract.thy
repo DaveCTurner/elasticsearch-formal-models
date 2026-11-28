@@ -154,8 +154,8 @@ text \<open>
   blob they list (SH-G1).
 \<close>
 
-definition results_ok :: "repository_blob_store \<Rightarrow> snapshot_id \<Rightarrow> shard_results \<Rightarrow> bool"
-  where "results_ok repository_store snapshot results =
+definition finalize_results_ok :: "repository_blob_store \<Rightarrow> snapshot_id \<Rightarrow> shard_results \<Rightarrow> bool"
+  where "finalize_results_ok repository_store snapshot results =
     (\<forall>index shard generation. results (index, shard) = Some generation
        \<longrightarrow> shard_snapshot_blob_ok repository_store index shard snapshot
          \<and> (\<forall>uuid. generation = Shard_generation uuid
@@ -163,8 +163,8 @@ definition results_ok :: "repository_blob_store \<Rightarrow> snapshot_id \<Righ
 
 text \<open>The blobs of the data are all present.\<close>
 
-definition references_present :: "repository_blob_store \<Rightarrow> repository_data \<Rightarrow> bool"
-  where "references_present repository_store repository_data =
+definition finalize_references_present :: "repository_blob_store \<Rightarrow> repository_data \<Rightarrow> bool"
+  where "finalize_references_present repository_store repository_data =
     (reachable_blobs repository_store repository_data \<subseteq> present_blobs repository_store)"
 
 subsection \<open>The rules\<close>
@@ -194,7 +194,7 @@ definition finalize_start ::
      \<and> intact (finalize_store shared) expected
      \<and> finalize_store shared (Snapshot_info_blob snapshot) = None
      \<and> finalize_store shared (Global_metadata_blob snapshot) = None
-     \<and> results_ok (finalize_store shared) snapshot (finalize_results shared snapshot)
+     \<and> finalize_results_ok (finalize_store shared) snapshot (finalize_results shared snapshot)
      \<and> local' = Some (Read_existing_data snapshot (finalize_results shared snapshot) expected)
      \<and> shared' = shared)"
 
@@ -406,20 +406,41 @@ text \<open>
   Discharged by SH-G1 (present when reported), DC-G2 and SIP-G3 (nothing removes them meanwhile).
 \<close>
 
-primrec position_results :: "finalize_position \<Rightarrow> (snapshot_id \<times> shard_results) option"
-  where "position_results (Read_existing_data snapshot results expected) = Some (snapshot, results)"
-  | "position_results (Write_snapshot_metadata snapshot results expected existing metas outstanding)
-     = Some (snapshot, results)"
-  | "position_results (Await_publication snapshot expected existing new_data) = None"
-  | "position_results (Report_finalized snapshot expected existing new_data published cleanup_list)
-     = None"
-  | "position_results (Emit_cleanup_list snapshot expected existing new_data published cleanup_list)
-     = None"
+primrec finalize_position_results :: "finalize_position \<Rightarrow> (snapshot_id \<times> shard_results) option"
+  where "finalize_position_results (Read_existing_data snapshot results expected) = Some (snapshot, results)"
+  | "finalize_position_results (Write_snapshot_metadata
+                                    snapshot
+                                    results
+                                    expected
+                                    existing
+                                    metas
+                                    outstanding)
+     =
+      Some (snapshot, results)"
+  | "finalize_position_results (Await_publication snapshot expected existing new_data) = None"
+  | "finalize_position_results (Report_finalized
+                                    snapshot
+                                    expected
+                                    existing
+                                    new_data
+                                    published
+                                    cleanup_list)
+     =
+      None"
+  | "finalize_position_results (Emit_cleanup_list
+                                    snapshot
+                                    expected
+                                    existing
+                                    new_data
+                                    published
+                                    cleanup_list)
+     =
+      None"
 
-definition rely_shard_results_stay :: "finalize_local \<Rightarrow> finalize_shared \<Rightarrow> finalize_shared \<Rightarrow> bool"
-  where "rely_shard_results_stay local shared shared' =
+definition rely_finalize_shard_results_stay :: "finalize_local \<Rightarrow> finalize_shared \<Rightarrow> finalize_shared \<Rightarrow> bool"
+  where "rely_finalize_shard_results_stay local shared shared' =
     (\<forall>position snapshot results. local = Some position
-       \<longrightarrow> position_results position = Some (snapshot, results)
+       \<longrightarrow> finalize_position_results position = Some (snapshot, results)
        \<longrightarrow> (\<forall>blob_name \<in> blob_closure
                               (finalize_store shared)
                               (snapshot_shard_blobs snapshot results).
@@ -427,15 +448,36 @@ definition rely_shard_results_stay :: "finalize_local \<Rightarrow> finalize_sha
 
 text \<open>The expected generation of a finalize that has not yet sent its request.\<close>
 
-primrec position_expected :: "finalize_position \<Rightarrow> generation option"
-  where "position_expected (Read_existing_data snapshot results expected) = Some expected"
-  | "position_expected (Write_snapshot_metadata snapshot results expected existing metas outstanding)
-     = Some expected"
-  | "position_expected (Await_publication snapshot expected existing new_data) = None"
-  | "position_expected (Report_finalized snapshot expected existing new_data published cleanup_list)
-     = None"
-  | "position_expected (Emit_cleanup_list snapshot expected existing new_data published cleanup_list)
-     = None"
+primrec finalize_position_expected :: "finalize_position \<Rightarrow> generation option"
+  where "finalize_position_expected (Read_existing_data snapshot results expected) = Some expected"
+  | "finalize_position_expected (Write_snapshot_metadata
+                                     snapshot
+                                     results
+                                     expected
+                                     existing
+                                     metas
+                                     outstanding)
+     =
+      Some expected"
+  | "finalize_position_expected (Await_publication snapshot expected existing new_data) = None"
+  | "finalize_position_expected (Report_finalized
+                                     snapshot
+                                     expected
+                                     existing
+                                     new_data
+                                     published
+                                     cleanup_list)
+     =
+      None"
+  | "finalize_position_expected (Emit_cleanup_list
+                                     snapshot
+                                     expected
+                                     existing
+                                     new_data
+                                     published
+                                     cleanup_list)
+     =
+      None"
 
 text \<open>
   The expected generation, until the request is sent (FN-R2, RP-G5, RP-R4): while the finalize
@@ -444,10 +486,10 @@ text \<open>
   skips the blobs of the safe generation).
 \<close>
 
-definition rely_expected_stays :: "finalize_local \<Rightarrow> finalize_shared \<Rightarrow> finalize_shared \<Rightarrow> bool"
-  where "rely_expected_stays local shared shared' =
+definition rely_finalize_expected_stays :: "finalize_local \<Rightarrow> finalize_shared \<Rightarrow> finalize_shared \<Rightarrow> bool"
+  where "rely_finalize_expected_stays local shared shared' =
     (\<forall>position expected repository_data. local = Some position
-       \<longrightarrow> position_expected position = Some expected
+       \<longrightarrow> finalize_position_expected position = Some expected
        \<longrightarrow> repository_data_at (finalize_store shared) expected = Some repository_data
        \<longrightarrow> (expected \<noteq> empty_repo_gen
              \<longrightarrow> finalize_store shared' (Index_generation_blob expected) \<noteq> None)
@@ -461,17 +503,22 @@ text \<open>
   data.
 \<close>
 
-primrec position_protected :: "repository_blob_store \<Rightarrow> finalize_position \<Rightarrow> blob_name set"
-  where "position_protected repository_store (Read_existing_data snapshot results expected) = {}"
-  | "position_protected repository_store
+primrec finalize_position_protected :: "repository_blob_store \<Rightarrow> finalize_position \<Rightarrow> blob_name set"
+  where "finalize_position_protected repository_store (Read_existing_data snapshot results expected) = {}"
+  | "finalize_position_protected repository_store
        (Write_snapshot_metadata snapshot results expected existing metas outstanding)
      = snapshot_metadata_blobs snapshot metas"
-  | "position_protected repository_store (Await_publication snapshot expected existing new_data)
-     = reachable_blobs repository_store new_data"
-  | "position_protected repository_store
+  | "finalize_position_protected repository_store (Await_publication
+                                                       snapshot
+                                                       expected
+                                                       existing
+                                                       new_data)
+     =
+      reachable_blobs repository_store new_data"
+  | "finalize_position_protected repository_store
        (Report_finalized snapshot expected existing new_data published cleanup_list)
      = insert (Index_generation_blob published) (reachable_blobs repository_store new_data)"
-  | "position_protected repository_store
+  | "finalize_position_protected repository_store
        (Emit_cleanup_list snapshot expected existing new_data published cleanup_list) = {}"
 
 text \<open>
@@ -482,10 +529,10 @@ text \<open>
   runs).
 \<close>
 
-definition rely_references_stay :: "finalize_local \<Rightarrow> finalize_shared \<Rightarrow> finalize_shared \<Rightarrow> bool"
-  where "rely_references_stay local shared shared' =
+definition rely_finalize_references_stay :: "finalize_local \<Rightarrow> finalize_shared \<Rightarrow> finalize_shared \<Rightarrow> bool"
+  where "rely_finalize_references_stay local shared shared' =
     (\<forall>position. local = Some position
-       \<longrightarrow> (\<forall>blob_name \<in> position_protected (finalize_store shared) position.
+       \<longrightarrow> (\<forall>blob_name \<in> finalize_position_protected (finalize_store shared) position.
               finalize_store shared blob_name \<noteq> None \<longrightarrow> finalize_store shared' blob_name \<noteq> None))"
 
 text \<open>
@@ -495,8 +542,8 @@ text \<open>
   only), SIP-G5 (serial).
 \<close>
 
-definition rely_metadata_unwritten :: "finalize_shared \<Rightarrow> finalize_shared \<Rightarrow> bool"
-  where "rely_metadata_unwritten shared shared' =
+definition rely_finalize_metadata_unwritten :: "finalize_shared \<Rightarrow> finalize_shared \<Rightarrow> bool"
+  where "rely_finalize_metadata_unwritten shared shared' =
     (\<forall>blob_name. is_metadata_blob blob_name \<and> finalize_store shared blob_name = None
        \<longrightarrow> finalize_store shared' blob_name = None)"
 
@@ -506,8 +553,8 @@ text \<open>
   SH, RP and DC.
 \<close>
 
-definition rely_blobs_write_once :: "finalize_shared \<Rightarrow> finalize_shared \<Rightarrow> bool"
-  where "rely_blobs_write_once shared shared' =
+definition rely_finalize_blobs_write_once :: "finalize_shared \<Rightarrow> finalize_shared \<Rightarrow> bool"
+  where "rely_finalize_blobs_write_once shared shared' =
     (\<forall>blob_name. finalize_store shared blob_name \<noteq> None
        \<longrightarrow> finalize_store shared' blob_name = finalize_store shared blob_name
          \<or> finalize_store shared' blob_name = None)"
@@ -518,8 +565,8 @@ text \<open>
   no-overwrite guarantees of the other components for the ghost.
 \<close>
 
-definition rely_fresh :: "finalize_shared \<Rightarrow> finalize_shared \<Rightarrow> bool"
-  where "rely_fresh shared shared' =
+definition rely_finalize_fresh :: "finalize_shared \<Rightarrow> finalize_shared \<Rightarrow> bool"
+  where "rely_finalize_fresh shared shared' =
     (finalize_used_uuids shared \<subseteq> finalize_used_uuids shared'
      \<and> (finalize_overwritten shared' \<longrightarrow> finalize_overwritten shared)
      \<and> (\<forall>blob_name uuid. finalize_store shared' blob_name \<noteq> None
@@ -527,12 +574,12 @@ definition rely_fresh :: "finalize_shared \<Rightarrow> finalize_shared \<Righta
 
 definition finalizer_rely :: "finalize_local \<Rightarrow> finalize_shared \<Rightarrow> finalize_shared \<Rightarrow> bool"
   where "finalizer_rely local shared shared' =
-    (rely_shard_results_stay local shared shared'
-     \<and> rely_expected_stays local shared shared'
-     \<and> rely_references_stay local shared shared'
-     \<and> rely_metadata_unwritten shared shared'
-     \<and> rely_blobs_write_once shared shared'
-     \<and> rely_fresh shared shared')"
+    (rely_finalize_shard_results_stay local shared shared'
+     \<and> rely_finalize_expected_stays local shared shared'
+     \<and> rely_finalize_references_stay local shared shared'
+     \<and> rely_finalize_metadata_unwritten shared shared'
+     \<and> rely_finalize_blobs_write_once shared shared'
+     \<and> rely_finalize_fresh shared shared')"
 
 interpretation finalizer:
   labelled_rely_guarantee finalizer_initial finalizer_step finalizer_rely .
@@ -541,8 +588,8 @@ subsection \<open>The guarantee\<close>
 
 text \<open>The store holds a blob named by a UUID only for a UUID that has been used.\<close>
 
-definition uuid_blobs_used :: "finalize_shared \<Rightarrow> bool"
-  where "uuid_blobs_used shared =
+definition finalize_uuid_blobs_used :: "finalize_shared \<Rightarrow> bool"
+  where "finalize_uuid_blobs_used shared =
     (\<forall>blob_name uuid. finalize_store shared blob_name \<noteq> None \<longrightarrow> blob_uuid blob_name = Some uuid
        \<longrightarrow> uuid \<in> finalize_used_uuids shared)"
 
@@ -560,44 +607,51 @@ text \<open>
     function of the expected generation, the new generation and the two data that it was fixed as.
 \<close>
 
-primrec position_ok :: "finalize_shared \<Rightarrow> finalize_position \<Rightarrow> bool"
-  where "position_ok shared (Read_existing_data snapshot results expected) =
+primrec finalize_position_ok :: "finalize_shared \<Rightarrow> finalize_position \<Rightarrow> bool"
+  where "finalize_position_ok shared (Read_existing_data snapshot results expected) =
     (intact (finalize_store shared) expected
-     \<and> results_ok (finalize_store shared) snapshot results
+     \<and> finalize_results_ok (finalize_store shared) snapshot results
      \<and> finalize_store shared (Snapshot_info_blob snapshot) = None
      \<and> finalize_store shared (Global_metadata_blob snapshot) = None)"
-  | "position_ok shared (Write_snapshot_metadata
-                             snapshot
-                             results
-                             expected
-                             existing
-                             metas
-                             outstanding)
+  | "finalize_position_ok shared (Write_snapshot_metadata
+                                      snapshot
+                                      results
+                                      expected
+                                      existing
+                                      metas
+                                      outstanding)
      =
     (repository_data_at (finalize_store shared) expected = Some existing
-     \<and> references_present (finalize_store shared) existing
-     \<and> results_ok (finalize_store shared) snapshot results
+     \<and> finalize_references_present (finalize_store shared) existing
+     \<and> finalize_results_ok (finalize_store shared) snapshot results
      \<and> outstanding \<subseteq> snapshot_metadata_blobs snapshot metas
      \<and> (\<forall>blob_name \<in> outstanding. finalize_store shared blob_name = None
                                   \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> finalize_used_uuids shared))
      \<and> snapshot_metadata_blobs snapshot metas - outstanding \<subseteq> present_blobs (finalize_store shared))"
-  | "position_ok shared (Await_publication snapshot expected existing new_data) =
-    (references_present (finalize_store shared) new_data
+  | "finalize_position_ok shared (Await_publication snapshot expected existing new_data) =
+    (finalize_references_present (finalize_store shared) new_data
      \<and> snapshot \<in> snapshots new_data
      \<and> keeps_snapshots existing new_data)"
-  | "position_ok shared (Report_finalized snapshot expected existing new_data published cleanup_list) =
+  | "finalize_position_ok shared (Report_finalized
+                                      snapshot
+                                      expected
+                                      existing
+                                      new_data
+                                      published
+                                      cleanup_list)
+     =
     (finalize_store shared (Index_generation_blob published) = Some (Repository_data_blob new_data)
-     \<and> references_present (finalize_store shared) new_data
+     \<and> finalize_references_present (finalize_store shared) new_data
      \<and> snapshot \<in> snapshots new_data
      \<and> keeps_snapshots existing new_data
      \<and> cleanup_list = cleanup_old_metadata_blobs expected published existing new_data)"
-  | "position_ok shared (Emit_cleanup_list
-                             snapshot
-                             expected
-                             existing
-                             new_data
-                             published
-                             cleanup_list)
+  | "finalize_position_ok shared (Emit_cleanup_list
+                                      snapshot
+                                      expected
+                                      existing
+                                      new_data
+                                      published
+                                      cleanup_list)
      =
     (snapshot \<in> snapshots new_data
      \<and> keeps_snapshots existing new_data
@@ -606,7 +660,7 @@ primrec position_ok :: "finalize_shared \<Rightarrow> finalize_position \<Righta
 definition finalizer_guarantee :: "finalize_local \<Rightarrow> finalize_shared \<Rightarrow> bool"
   where "finalizer_guarantee local shared =
     (\<not> finalize_overwritten shared
-     \<and> uuid_blobs_used shared
-     \<and> (\<forall>position. local = Some position \<longrightarrow> position_ok shared position))"
+     \<and> finalize_uuid_blobs_used shared
+     \<and> (\<forall>position. local = Some position \<longrightarrow> finalize_position_ok shared position))"
 
 end
