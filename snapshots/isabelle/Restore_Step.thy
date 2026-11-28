@@ -1,5 +1,5 @@
 theory Restore_Step
-  imports Restore_Finalized_Snapshots
+  imports Restore_Finalize_Extends Restore_Finalization_History Restore_In_Progress_Snapshots Restore_Later_Snapshots
 begin
 
 section \<open>The restore invariant is preserved by every step\<close>

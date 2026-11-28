@@ -8,7 +8,8 @@ text \<open>
   The clauses about restores in flight (every blob the next read of a restore names is present,
   and stays present: the cleanup removes only blobs a restore never reads) and the preservation of those clauses by each
   rule. The clauses about finalized snapshots, which are part of the same invariant, are in
-  @{text Restore_Finalized_Snapshots}, and their conjunction is assembled in @{text Restore_Step}.
+  @{text Restore_Finalize_Extends}, @{text Restore_Finalization_History},
+  @{text Restore_In_Progress_Snapshots} and @{text Restore_Later_Snapshots}, and their conjunction is assembled in @{text Restore_Step}.
 \<close>
 
 subsection \<open>Every step but a restore extends the store\<close>

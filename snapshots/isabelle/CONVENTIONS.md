@@ -66,10 +66,11 @@ snapshots/isabelle/
                           show where the real boundaries are.
                           Restore_Invariants holds the clauses about restores in flight and
                           the clauses that say finalized snapshots stay in the safe generation's
-                          data. It is a chain of three theories: Restore_Invariants (the clauses
-                          and the preservation of the restore records), Restore_Finalized_Snapshots
-                          (the finalized-snapshot clauses) and Restore_Step (the family's
-                          preservation lemma for every step). The integrity family is large, so it is split into a chain
+                          data. Restore_Invariants (the clauses and the preservation of
+                          the restore records) is followed by one theory per finalized-snapshot
+                          clause: Restore_Finalize_Extends, Restore_Finalization_History,
+                          Restore_In_Progress_Snapshots and Restore_Later_Snapshots, and by
+                          Restore_Step (the family's preservation lemma for every step). The integrity family is large, so it is split into a chain
                           of theories: Integrity_Invariants (the clauses and helper lemmas),
                           Integrity_Snapshot_Shard (start of a snapshot, the frame lemmas for the
                           shard records, helpers on the blobs an operation has still to write),
