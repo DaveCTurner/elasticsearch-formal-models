@@ -14,6 +14,13 @@ names and invariants earlier ones chose.
 | M1.3 | [M1-3.md](M1-3.md) | Shard snapshot and finalize as in-flight records | done (e0fb811) |
 | M1.4 | [M1-4.md](M1-4.md) | Restore, `restorable`, the three M1 theorems | done (582e5ab) |
 | M1-R | [M1-R.md](M1-R.md) | Review and refactor M1 (fresh agent, before M1 is closed) | done (65a3db6) |
+| M2.1 | [M2-1.md](M2-1.md) | A second snapshot of the same shard: the shard generation chain | todo |
+| M2.2 | M2-2.md | Deduplication of data blobs against the previous shard generation | todo |
+| M2.3 | M2-3.md | Several indices and shards in one snapshot | todo |
+| M2.4 | M2-4.md | Finalize's cleanup (obsolete shard generations, previous root); restores never read what it removes | todo |
+| M2.5 | M2-5.md | `no_lost_updates`, `generation_monotonic` | todo |
+| M2.6 | M2-6.md | Sound shard generation invariant, snapshot immutability, internal consistency of `repository_data` | todo |
+| M2-R | M2-R.md | Review and refactor M2 | todo |
 
 Status values: todo, running, done (with commit hash), blocked (see `<id>-notes.md`).
 
