@@ -27,7 +27,8 @@ publication fact below and the protected marker blobs), RP-R1 to RP-R5 (all six 
 Still hypotheses (locale `system_obligations`): `obligation_marker_published` (SH-R3 for a new marker: a fresh snapshot id with no shard-level blob, and an intact generation blob, JAVA-8),
 `obligation_removal_listed_blobs_unprotected` (DC-R4, DC-G2), `obligation_removal_container_blobs_unprotected` and `obligation_removal_containers_unwritten` (DC-R6, DC-G6, A3 for index ids),
 and the two list-emission facts (`obligation_removal_finalize_list_unprotected`, `obligation_removal_delete_list_unprotected`, unused by the closure). The rows SH-R3, FN-R3, DC-R4 and DC-R6
-below keep their status for this reason. They all need one live-set invariant (D20), which is the next step.
+below keep their status for this reason. They all need one live-set invariant (D20). M5.7 did not reach it: it encoded A3 for snapshot ids (`system_created`, guard of `sip_alone`) and found JAVA-10
+(index id reuse while a delete drops the container, assumption A11, not yet a guard). No rely row changed status; DC-R4 and DC-R6 now cite A3 (encoded) and A11 (open), `steps/M5-7-report.md`.
 
 ## BC, blob container (M2-C)
 
