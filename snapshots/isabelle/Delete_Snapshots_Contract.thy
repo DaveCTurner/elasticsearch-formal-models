@@ -1,6 +1,6 @@
 theory Delete_Snapshots_Contract
   imports Contract_Events Boundary_Events Repository_Data_Cleanup Repository_Data_References
-    Repository_Data_Remove Repository_Ghosts
+    Repository_Data_Remove Repository_Data_Remove_History Repository_Ghosts
 begin
 
 section \<open>The snapshot delete as a component: state, rules, rely and guarantee\<close>

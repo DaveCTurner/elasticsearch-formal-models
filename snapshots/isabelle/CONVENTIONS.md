@@ -81,7 +81,10 @@ snapshots/isabelle/
                           the overwrite flag (A9), as one record that the components' shared states extend
   Repository_Data_Remove.thy   removing snapshots from the repository data (RepositoryData.removeSnapshots), the shards a delete
                           rewrites, and the pieces of the list of blobs it removes, with the lemmas that the list names nothing the new
-                          data reaches and that the new data keeps every remaining snapshot
+                          data reaches (roots, index metadata, containers) and that the new data keeps every remaining snapshot
+  Repository_Data_Remove_History.thy   the soundness of shard histories under a delete: a rewritten shard has the entries of the
+                          snapshots that stay, the new data keeps a sound history and present references, and the blobs of the list for a
+                          rewritten shard are not named by the new data
   Delete_Snapshots_Contract.thy   the snapshot delete (deleteSnapshots, up to the report) as a primary component: its state (the delete
                           in flight, the blob store, the shared ghosts), its rules, the named rely conjuncts, the guarantee clauses and
                           the labelled rely-guarantee instance
