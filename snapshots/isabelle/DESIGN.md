@@ -244,8 +244,9 @@ It is read from the Java at the pinned commit (steps/M0-java-notes.md section 3)
    `blob_exists` check of `index-<expected_generation>` that, if the blob is
    missing, marks the repository corrupted (the fault detector of README section
    3) and fails. Then `write_blob` of `index-<new_generation>`, create-if-absent.
-   Then a best-effort `write_blob` of `index.latest`, which overwrites in place
-   and whose failure is ignored.
+   (The Java then does a best-effort overwrite of `index.latest`, whose failure
+   is ignored. **The model excludes that step until much later**, because a
+   stuck master can overwrite it with an older number: assumption A10.)
 3. Cluster-state task, atomically: require `generation == expected_generation`
    and `pending_generation == new_generation` (else fail, which is how a late
    zombie master is rejected), then `generation := new_generation`, apply the
@@ -285,8 +286,8 @@ operation is in flight and the step is not needed.
   (consistent) mode reads exactly the safe `generation` from cluster state. It
   never lists blobs and never reads `index.latest`, and that generation is
   `intact`. (b) Readers outside the cluster, and the master in best-effort mode,
-  take the highest listed `index-<generation>`, or the one named in
-  `index.latest` for a read-only repository. Their generation is `intact`
+  take the highest listed `index-<generation>` (A10: they find a valid root by
+  listing, and `index.latest` is not modelled). Their generation is `intact`
   too, which must handle a written but not yet committed `index-<generation>`.
   (b) is proved with the remote reader (section 16).
 
@@ -544,7 +545,7 @@ a snapshot being restored, or backing a mounted searchable snapshot, cannot be
 deleted. The mount case is the same protection with a longer lifetime, and is
 modelled only as "this snapshot is in use". The searchable-snapshot read path
 itself is not modelled. Remote restore reads (from another cluster's repository)
-will need `index.latest`. The remote read-only case is modelled as its own actor
+will find the root by listing (A10). The remote read-only case is modelled as its own actor
 and proved in section 16.
 The reads a restore performs, in the order of the Java (steps/M0-java-notes.md
 section 5), define what `restorable` must guarantee. The master reads the safe
@@ -699,10 +700,13 @@ is the strongest external promise the repository makes. Model it as a
 `remote_reader` actor with no cluster-state interaction and only read
 operations on the blob container, with an arbitrarily stale view:
 
-- It finds the generation either by `list_blobs_by_prefix` (stale lists
-  allowed) or from `index.latest`. `index.latest` is best-effort and a stuck
-  master can overwrite it with an older generation, so the model lets it
-  return any generation that was ever written, not only the latest.
+- It finds the generation by `list_blobs_by_prefix` on the repository root
+  (stale lists allowed), taking the highest `index-<generation>`. The model lets
+  the listing return any generation that was written and present at some time,
+  not only the latest, and including one written but not committed. Reading it
+  either fails cleanly or returns intact data (A10). `index.latest` is excluded
+  from the model until much later: it is best-effort and a stuck master can
+  overwrite it with an older generation.
 - It reads `index-<generation>`, may keep that `repository_data` for an
   arbitrary time, and later reads the blobs of a snapshot in it.
 
@@ -790,7 +794,7 @@ These are the milestones after M5 of README.md section 6, with the steps we
 expect. Treat them as a first cut.
 
 7. **M6, remote read-only cluster** (16). The `remote_reader` actor with
-   stale views and `index.latest`. Cheap after M5 and one of the strongest
+   stale views, finding the root by listing (A10). Cheap after M5 and one of the strongest
    external promises, so it comes early.
 8. **M7, shard failure, node failure, disconnects and reassignment** (8).
    Shard failure at any step, partial snapshots, orphan blobs, terminal

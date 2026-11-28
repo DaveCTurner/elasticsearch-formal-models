@@ -93,7 +93,7 @@ depends on them. The package documentation gives the structure.
 **Repository layout.** A blob store is a map from path to immutable content.
 The paths are:
 
-- Root: `index-<generation>`, `index.latest`, `snap-<snapshot uuid>.dat`,
+- Root: `index-<generation>`, `index.latest` (excluded from the model, A10), `snap-<snapshot uuid>.dat`,
   `meta-<snapshot uuid>.dat`.
 - Per index and shard, under `indices/<index id>/<shard id>/`:
   - `index-<shard generation>`
@@ -291,6 +291,7 @@ this list. Keep it short, and add to it only when a proof demands it.
 | A7 | Distinct repositories, in the same or different projects, have disjoint blob namespaces. Becomes a hypothesis at M11 (DESIGN.md section 13), when isolation is proved. | Required for repositories to be independent. Violating it is a form of A4. |
 | A8 | Cluster state may be lost (full restart, repository re-registered). When it is, the generation is recovered from the blob container, which must then give a consistent view of `index-<generation>` blobs. See DESIGN.md section 11. | Needed only for that recovery path. Everywhere else the store's list may be stale. |
 | A9 | An overwriting write (`failIfAlreadyExists=false`) of a metadata blob is atomic, and **reads are atomic**: every read returns the content of one version of the blob, never a mixture, including a read that the Java resumes after a partial failure. A stale writer's overwrite may land, and replaces the blob with another valid capture of the same snapshot's metadata. | Maintainer's decision (JAVA-5). The metadata is captured after the snapshot is ready to finalize, so any version is valid. Two restores may see different metadata, which is accepted. Torn reads are not modelled, and neither is the `BlobVersionMismatchException` case: a resumed read that finds the blob changed and fails. Only atomic reads are considered. |
+| A10 | A remote (read-only) repository finds a valid root by listing the repository root and taking the highest `index-<generation>` it sees. The listing may be stale, and the generation may be written but not committed. Reading it either fails cleanly or returns intact data. **`index.latest` is excluded from the model until much later.** | A stuck master can overwrite `index.latest` with an older number, so it is not a sound way to find the root. The Java reads it only for read-only registrations that cannot list (a URL repository), which are out of scope for now. |
 
 A4 is worth challenging in a later phase: a model with two writer clusters
 would show what the system does when it is violated.
@@ -454,8 +455,8 @@ the model teaches us where the real joints are.
 After M5 the roadmap is below. Each item is described in detail in DESIGN.md
 section 18, and is revised as the earlier milestones teach us more.
 
-- **M6, remote read-only cluster.** The `remote_reader` actor with stale views
-  and `index.latest`.
+- **M6, remote read-only cluster.** The `remote_reader` actor with stale views,
+  finding the root by listing (A10).
 - **M7, shard failure, node failure, disconnects and reassignment.**
 - **M8, clone and cleanup.**
 - **M9, new-master takeover and generation recovery.**
