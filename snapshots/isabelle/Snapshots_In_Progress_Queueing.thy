@@ -64,11 +64,6 @@ lemma chain_map_status:
     chain key (map f entry_list) = map update_status (chain key entry_list)"
   by (induction entry_list) (auto split: option.splits)
 
-lemma init_in_chain:
-  "(\<exists>generation. Shard_init generation \<in> set (chain key entry_list)) \<longleftrightarrow>
-    (\<exists>entry \<in> set entry_list. \<exists>generation. shards entry key = Some (Shard_init generation))"
-  using chain_members by metis
-
 lemma latest_generation_append:
   "latest_generation base (xs @ ys) = latest_generation (latest_generation base xs) ys"
   by (induction xs arbitrary: base) auto
@@ -80,20 +75,6 @@ lemma latest_generation_no_success:
 lemma latest_generation_last_success:
   "latest_generation base (xs @ [Shard_success generation]) = generation"
   by (simp add: latest_generation_append)
-
-lemma latest_generation_all_success:
-  assumes "\<forall>status \<in> set xs. \<exists>generation. status = Shard_success generation" and "xs \<noteq> []"
-  shows "latest_generation base_1 xs = latest_generation base_2 xs"
-proof -
-  from assms(2) obtain ys last_status where xs: "xs = ys @ [last_status]" by (cases xs rule: rev_cases) auto
-  with assms(1) obtain generation where "last_status = Shard_success generation" by auto
-  with xs show ?thesis by (simp add: latest_generation_last_success)
-qed
-
-lemma sorted_chain_before_cons:
-  "sorted_wrt chain_before (status # rest) \<longleftrightarrow>
-    (\<forall>next_status \<in> set rest. chain_before status next_status) \<and> sorted_wrt chain_before rest"
-  by simp
 
 lemma sorted_success_prefix:
   "(\<forall>status \<in> set prefix. \<exists>generation. status = Shard_success generation) \<longrightarrow>

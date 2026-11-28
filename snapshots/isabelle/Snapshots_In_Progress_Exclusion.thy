@@ -107,22 +107,6 @@ lemma shape_cases:
         "deletion_state second = Delete_waiting"
   using assms by (cases deletion_list rule: list_cases_three) (auto simp: deletion_queue_shape_def)
 
-lemma shape_no_waiting_no_executing:
-  assumes "deletion_queue_shape deletion_list" and "\<not> executing_deletion deletion_list"
-    and "\<forall>deletion \<in> set deletion_list. deletion_state deletion \<noteq> Delete_waiting"
-  shows "deletion_list = []"
-  using assms(1)
-proof (cases rule: shape_cases)
-  case empty
-  then show ?thesis by simp
-next
-  case (single deletion)
-  with assms show ?thesis by (cases "deletion_state deletion") (auto simp: executing_deletion_def)
-next
-  case (pair first second)
-  with assms show ?thesis by (auto simp: executing_deletion_def)
-qed
-
 lemma shape_started_head:
   assumes "deletion_queue_shape deletion_list" and "deletion_list = before @ deleted # after"
     and "deletion_state deleted = Delete_started"
@@ -169,20 +153,11 @@ proof -
       (auto simp: deletion_queue_shape_def rebase_deletions_def state_same)
 qed
 
-lemma shape_deletions_without_snapshots:
-  "deletion_queue_shape (deletions_without_snapshots deleted deletion_list) \<longleftrightarrow>
-    deletion_queue_shape deletion_list"
-  by (cases deletion_list rule: list_cases_three) (auto simp: deletion_queue_shape_def deletions_without_snapshots_def)
-
 lemma executing_start_ready_cases:
   assumes "executing_deletion (start_ready_deletions entry_list deletion_list)"
   shows "executing_deletion deletion_list \<or> (\<forall>entry \<in> set entry_list. \<not> writing_to_repository entry)"
   using assms
   by (cases deletion_list) (auto simp: executing_deletion_def start_ready_deletions_def split: if_splits)
-
-lemma executing_deletions_without_snapshots:
-  "executing_deletion (deletions_without_snapshots deleted deletion_list) \<longleftrightarrow> executing_deletion deletion_list"
-  by (auto simp: executing_deletion_def deletions_without_snapshots_def)
 
 lemma start_ready_deletions_snapshots:
   "\<forall>deletion \<in> set (start_ready_deletions entry_list deletion_list). \<exists>original \<in> set deletion_list.
@@ -199,42 +174,6 @@ lemma rebase_deletions_fields:
   by (auto simp: rebase_deletions_def)
 
 subsection \<open>Facts about the entries\<close>
-
-lemma has_init_rewrite_generations: "has_init (rewrite_generations finished entry) \<longleftrightarrow> has_init entry"
-proof -
-  have "\<And>key generation. shards (rewrite_generations finished entry) key = Some (Shard_init generation)
-      \<longleftrightarrow> shards entry key = Some (Shard_init generation)"
-  proof -
-    fix key generation
-    show "shards (rewrite_generations finished entry) key = Some (Shard_init generation)
-      \<longleftrightarrow> shards entry key = Some (Shard_init generation)"
-    proof (cases "shards entry key")
-      case None
-      then show ?thesis by (simp add: shards_rewrite_generations)
-    next
-      case (Some status)
-      then show ?thesis
-        by (cases status; cases "shards finished key")
-          (auto simp: shards_rewrite_generations rewrite_status_def split: shard_status.splits)
-    qed
-  qed
-  then show ?thesis by (simp add: has_init_def)
-qed
-
-lemma rebase_entries_members:
-  "\<forall>entry \<in> set (rebase_entries old_generation new_generation entry_list). \<exists>original \<in> set entry_list.
-      shards entry = shards original \<and> snapshot entry = snapshot original"
-  by (auto simp: rebase_entries_def)
-
-lemma has_init_depends_on_shards: "shards entry = shards other \<Longrightarrow> has_init entry = has_init other"
-  by (simp add: has_init_def)
-
-lemma completed_depends_on_shards: "shards entry = shards other \<Longrightarrow> completed entry = completed other"
-  by (simp add: completed_def)
-
-lemma writing_depends_on_shards:
-  "shards entry = shards other \<Longrightarrow> writing_to_repository entry = writing_to_repository other"
-  by (simp add: writing_to_repository_def has_init_def completed_def)
 
 lemma rebase_entries_no_init:
   "(\<forall>entry \<in> set (rebase_entries old_generation new_generation entry_list). \<not> has_init entry) \<longleftrightarrow>

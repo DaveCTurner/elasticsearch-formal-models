@@ -48,10 +48,6 @@ lemma map_snapshot_rebase_entries:
 lemma snapshot_rewrite_generations [simp]: "snapshot (rewrite_generations finished entry) = snapshot entry"
   by (simp add: rewrite_generations_def)
 
-lemma map_snapshot_rewrite_generations:
-  "map snapshot (map (rewrite_generations finished) entry_list) = map snapshot entry_list"
-  by (induction entry_list) (auto simp: rewrite_generations_def)
-
 lemma distinct_snapshots_initial: "distinct_snapshots initial_sip_state"
   by (simp add: distinct_snapshots_def initial_sip_state_def)
 
