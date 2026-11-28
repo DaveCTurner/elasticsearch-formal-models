@@ -50,6 +50,9 @@ the old data referenced and the new data does not.
   blob referenced by the safe data, every blob an in-flight finalize's data references, and the generation blobs
   and history files that in-flight shard snapshots read. The finalize cleanup removes only root blobs below the
   safe generation and obsolete shard generation blobs whose UUIDs are used and superseded.
+  **The protected set is a system-layer clause owned by DC** (cut point accepted after the M2 review). It spans shard
+  records, shard statuses and the finalize record, so it belongs to no single subsystem. SH and FN each name what they
+  add to it (shard-snapshotter.md, finalizer.md), and DC states the whole set.
   The model's protected set (`protected_blobs`) covers only blobs of the kinds the finalize cleanup can remove
   (root and shard generation blobs). It says nothing about data blobs, which several snapshots share and which a
   later snapshot may reuse from the history it reads. A delete's removal list contains data blobs, so for it the
