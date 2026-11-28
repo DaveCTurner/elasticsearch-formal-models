@@ -22,6 +22,7 @@ names and invariants earlier ones chose.
 | M2.6 | [M2-6.md](M2-6.md) | Sound shard generation invariant, snapshot immutability, internal consistency of `repository_data` | done (862cd10) |
 | M2-R | M2-R.md | Review and refactor M2 | done (b2157d7) |
 | H1 | [H1.md](H1.md) | Exclude `index.latest` from the model (assumption A10), between M2 and M3 | done (672e889) |
+| M3.1 | [M3-1.md](M3-1.md) | Snapshot names; the shard generation blob keyed by name (refinement, no delete yet) | todo |
 
 Status values: todo, running, done (with commit hash), blocked (see `<id>-notes.md`).
 
