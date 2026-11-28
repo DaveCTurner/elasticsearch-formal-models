@@ -8,7 +8,7 @@ text \<open>
   The kinds of blob a restore reads and the kinds a cleanup may remove, the cleanup list of
   @{text "BlobStoreRepository.cleanupOldMetadata"}, what deleting such blobs does to
   @{text intact} and the blob-level clauses, and the relation @{text store_extends} between a store
-  and a later one that lost no blob and changed none except @{text "index.latest"}.
+  and a later one that lost no blob and changed none.
 \<close>
 
 subsection \<open>The blobs a restore reads and the blobs a cleanup removes\<close>
@@ -16,7 +16,7 @@ subsection \<open>The blobs a restore reads and the blobs a cleanup removes\<clo
 text \<open>
   A restore reads the root @{text "snap-"} and @{text "meta-"} blobs, the index metadata blobs, the
   shard-level @{text "snap-"} blobs and the data blobs. It never reads a root
-  @{text "index-<generation>"} blob, a shard generation blob or @{text "index.latest"}: the master
+  @{text "index-<generation>"} blob or a shard generation blob: the master
   reads the root blob of the safe generation to resolve the snapshot, and that is the read of
   @{text get_repository_data}, not of the restore's own record. These are the blobs the restore
   records of the model name.
@@ -24,7 +24,6 @@ text \<open>
 
 primrec restore_read_blob :: "blob_name \<Rightarrow> bool"
   where "restore_read_blob (Index_generation_blob generation) = False"
-  | "restore_read_blob Index_latest_blob = False"
   | "restore_read_blob (Snapshot_info_blob snapshot) = True"
   | "restore_read_blob (Global_metadata_blob snapshot) = True"
   | "restore_read_blob (Index_metadata_blob index uuid) = True"
@@ -40,7 +39,6 @@ text \<open>
 
 primrec cleanup_blob :: "blob_name \<Rightarrow> bool"
   where "cleanup_blob (Index_generation_blob generation) = True"
-  | "cleanup_blob Index_latest_blob = False"
   | "cleanup_blob (Snapshot_info_blob snapshot) = False"
   | "cleanup_blob (Global_metadata_blob snapshot) = False"
   | "cleanup_blob (Index_metadata_blob index uuid) = False"
@@ -309,8 +307,8 @@ qed
 subsection \<open>Stores that only grow\<close>
 
 text \<open>
-  @{text store_extends}: no blob is removed, and no blob changes content, except
-  @{text "index.latest"}, which is overwritten in place. Every write the model performs extends
+  @{text store_extends}: no blob is removed, and no blob changes content.
+  Every write the model performs extends
   the store, because it creates a blob that is absent.
 \<close>
 
@@ -318,17 +316,13 @@ definition store_extends :: "repository_blob_store \<Rightarrow> repository_blob
   where "store_extends repository_store repository_store' =
     (\<forall>blob_name. repository_store blob_name \<noteq> None
        \<longrightarrow> repository_store' blob_name \<noteq> None
-         \<and> (blob_name \<noteq> Index_latest_blob \<longrightarrow> repository_store' blob_name = repository_store blob_name))"
+         \<and> repository_store' blob_name = repository_store blob_name)"
 
 lemma store_extends_refl: "store_extends repository_store repository_store"
   by (simp add: store_extends_def)
 
 lemma store_extends_write:
   "repository_store blob_name = None \<Longrightarrow> store_extends repository_store (repository_store(blob_name \<mapsto> content))"
-  by (auto simp: store_extends_def)
-
-lemma store_extends_write_latest:
-  "store_extends repository_store (repository_store(Index_latest_blob \<mapsto> content))"
   by (auto simp: store_extends_def)
 
 lemma store_extends_present:
@@ -387,7 +381,7 @@ proof -
     fix root
     assume "root \<in> referenced_blobs repository_data"
     with assms(2) have present: "repository_store root \<noteq> None" by (auto simp: present_blobs_def)
-    with assms(1) have "repository_store' root \<noteq> None" "root \<noteq> Index_latest_blob \<longrightarrow> repository_store' root = repository_store root"
+    with assms(1) have "repository_store' root \<noteq> None" "repository_store' root = repository_store root"
       by (auto simp: store_extends_def)
     then show "blob_children repository_store' root = blob_children repository_store root"
       by (cases root) (auto simp: blob_children_def)
@@ -457,8 +451,8 @@ proof -
 qed
 
 text \<open>
-  A store that extends another keeps the blobs a restore reads: none of them is
-  @{text "index.latest"}, the one blob that may change.
+  A store that extends another keeps the blobs a restore reads, since it
+  changes no blob.
 \<close>
 
 lemma store_extends_keeps_read_blobs:

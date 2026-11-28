@@ -483,7 +483,6 @@ text \<open>The blobs the master writes or reads: the root blobs and the snapsho
 
 primrec master_blob :: "blob_name \<Rightarrow> bool"
   where "master_blob (Index_generation_blob root_generation) = True"
-  | "master_blob Index_latest_blob = True"
   | "master_blob (Snapshot_info_blob snapshot) = True"
   | "master_blob (Global_metadata_blob snapshot) = True"
   | "master_blob (Index_metadata_blob index uuid) = True"

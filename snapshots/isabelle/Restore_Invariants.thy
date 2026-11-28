@@ -15,9 +15,8 @@ text \<open>
 subsection \<open>Every step but a restore extends the store\<close>
 
 text \<open>
-  A write that creates a blob, or overwrites @{text "index.latest"}, or is a create-if-absent
-  write, extends the store: no blob disappears and no blob except @{text "index.latest"} changes
-  content.
+  A write that creates a blob, or is a create-if-absent write, extends the store: no blob
+  disappears and no blob changes content.
 \<close>
 
 lemma write_blob_store_extends:
@@ -26,7 +25,7 @@ lemma write_blob_store_extends:
                                                blob_name
                                                content
                                                repository_store"
-    and "fail_if_already_exists \<or> repository_store blob_name = None \<or> blob_name = Index_latest_blob"
+    and "fail_if_already_exists \<or> repository_store blob_name = None"
   shows "store_extends repository_store repository_store'"
   using assms by (auto simp: write_blob_def write_blob_effect_def store_extends_def)
 

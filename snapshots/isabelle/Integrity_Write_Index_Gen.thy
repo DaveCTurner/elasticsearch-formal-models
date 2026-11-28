@@ -372,11 +372,6 @@ proof -
 qed
 
 text \<open>
-  The best-effort write of @{text "index.latest"} overwrites a blob that no snapshot references, so
-  it keeps the store growing in the sense of @{const store_extends}.
-\<close>
-
-text \<open>
   When the last step of @{text writeIndexGen} runs, the finalizing snapshot is the only one in
   progress, and no shard snapshot is running: every shard of the snapshot has reported, and the
   report ends its record.

@@ -268,7 +268,7 @@ lemma mark_repo_corrupted_preserves_protection_invariant:
 
 text \<open>
   The write of the new root blob is at a generation above the safe one, so it leaves the safe
-  generation's root alone. @{text "index.latest"} is not a blob any cleanup lists.
+  generation's root alone.
 \<close>
 
 lemma write_index_blob_preserves_protection_invariant:

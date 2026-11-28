@@ -32,7 +32,7 @@ primrec data_file_uuid :: "data_file \<Rightarrow> uuid"
 text \<open>
   The names of the blobs in the repository:
 
-  \<^item> @{text "index-<generation>"} and @{text "index.latest"} in the root container;
+  \<^item> @{text "index-<generation>"} in the root container (@{text "index.latest"} is not modelled);
   \<^item> @{text "snap-<snapshot uuid>.dat"} (the @{text SnapshotInfo}) and
     @{text "meta-<snapshot uuid>.dat"} (the global metadata) in the root container;
   \<^item> @{text "indices/<index id>/meta-<uuid>.dat"}, the metadata of an index;
@@ -46,7 +46,6 @@ text \<open>
 
 datatype blob_name =
     Index_generation_blob generation
-  | Index_latest_blob
   | Snapshot_info_blob snapshot_id
   | Global_metadata_blob snapshot_id
   | Index_metadata_blob index_id uuid
@@ -58,7 +57,6 @@ text \<open>The UUID a blob's name contains, if it is a name generated at write 
 
 primrec blob_uuid :: "blob_name \<Rightarrow> uuid option"
   where "blob_uuid (Index_generation_blob generation) = None"
-  | "blob_uuid Index_latest_blob = None"
   | "blob_uuid (Snapshot_info_blob snapshot) = None"
   | "blob_uuid (Global_metadata_blob snapshot) = None"
   | "blob_uuid (Index_metadata_blob index uuid) = Some uuid"
@@ -70,7 +68,6 @@ text \<open>The snapshot a blob's name contains, if it is named after a snapshot
 
 primrec blob_snapshot :: "blob_name \<Rightarrow> snapshot_id option"
   where "blob_snapshot (Index_generation_blob generation) = None"
-  | "blob_snapshot Index_latest_blob = None"
   | "blob_snapshot (Snapshot_info_blob snapshot) = Some snapshot"
   | "blob_snapshot (Global_metadata_blob snapshot) = Some snapshot"
   | "blob_snapshot (Index_metadata_blob index uuid) = None"
@@ -86,7 +83,6 @@ text \<open>
 
 primrec blob_shard :: "blob_name \<Rightarrow> (index_id \<times> shard_id) option"
   where "blob_shard (Index_generation_blob generation) = None"
-  | "blob_shard Index_latest_blob = None"
   | "blob_shard (Snapshot_info_blob snapshot) = None"
   | "blob_shard (Global_metadata_blob snapshot) = None"
   | "blob_shard (Index_metadata_blob index uuid) = None"
@@ -123,8 +119,7 @@ subsection \<open>Blob contents\<close>
 text \<open>
   The content of a blob. The contents the model does not look inside are constants.
 
-  \<^item> a @{type repository_data} for @{text "index-<generation>"}, and for @{text "index.latest"}
-    the generation it names (the Java writes it as 8 bytes);
+  \<^item> a @{type repository_data} for @{text "index-<generation>"};
   \<^item> @{text Snapshot_info}, @{text Global_metadata}, @{text Index_metadata}: opaque;
   \<^item> @{text Shard_generation_content}: the data files of every snapshot of the shard
     (@{text BlobStoreIndexShardSnapshots}, which also lists the snapshots);
@@ -135,7 +130,6 @@ text \<open>
 
 datatype blob_content =
     Repository_data_blob repository_data
-  | Index_latest_generation generation
   | Snapshot_info
   | Global_metadata
   | Index_metadata
@@ -152,8 +146,6 @@ definition content_fits :: "blob_name \<Rightarrow> blob_content \<Rightarrow> b
     (case blob_name of
        Index_generation_blob generation \<Rightarrow>
          (case content of Repository_data_blob repository_data \<Rightarrow> True | _ \<Rightarrow> False)
-     | Index_latest_blob \<Rightarrow>
-         (case content of Index_latest_generation generation \<Rightarrow> True | _ \<Rightarrow> False)
      | Snapshot_info_blob snapshot \<Rightarrow> content = Snapshot_info
      | Global_metadata_blob snapshot \<Rightarrow> content = Global_metadata
      | Index_metadata_blob index uuid \<Rightarrow> content = Index_metadata

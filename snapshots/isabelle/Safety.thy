@@ -41,7 +41,7 @@ theorem index_blobs_write_once:
 text \<open>
   No blob is ever replaced: every write of a data node or of the master that may overwrite finds
   its target absent, so a blob that a readable generation references keeps the content it was written
-  with. The one blob overwritten in place, @{text "index.latest"}, is never referenced.
+  with. (The repository's @{text "index.latest"} is not modelled.)
 \<close>
 
 theorem blobs_never_overwritten:
