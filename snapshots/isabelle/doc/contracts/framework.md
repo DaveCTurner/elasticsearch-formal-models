@@ -21,8 +21,8 @@ satisfies the rely and leaves `local` alone. The rely may depend on the current 
    records (SH-R1: the blobs this shard snapshot's history lists stay) can be stated. A rely that does not care about
    the local state ignores its first argument.
 3. **Instantiate the locale.** `interpretation labelled_rely_guarantee initial labelled_step rely` (the
-   unlabelled form is `rely_guarantee initial local_step rely` if the subsystem has no events, as for the SIP
-   machine). It provides `composite_step`, `system.reachable` and `reachable_state local shared`.
+   unlabelled form is `rely_guarantee initial local_step rely` if the subsystem has no events. The SIP machine uses
+   the labelled form with `'shared = unit`, a trivial rely, and no separate contract machine). It provides `composite_step`, `system.reachable` and `reachable_state local shared`.
 4. **Guarantee as local and shared parts.** State the guarantee `guarantee local shared` as a conjunction of
    named clauses, each marked: only local, only shared, or mixed. Show `rely_preserves shared_part` (preserved by the rely for every local state) for each shared
    part. The environment obligation is then one of the lemmas `environment_step_local_only`,
@@ -45,7 +45,7 @@ layer needs it. Each subsystem is proved on its own side.
 
 ## Left out
 
-- Fault outcomes in the alphabets (M3.3 widens the interface types in place).
+- Taking a fault outcome: the boundary types in `Boundary_Events.thy` carry the failure constructors, and no step produces one.
 - Refinement in the other direction, liveness and fairness: this is a forward simulation for safety only.
 - A composite of more than two sides, and the environment's own state (the rely is a relation on `'shared`, indexed by the local state, which it never changes).
 - Several instances of one subsystem: use one local state that holds the records, keyed as the model keys them.

@@ -855,7 +855,7 @@ Each fault step in phase F ends with a short pass:
 
 ### M3: foundations and scheduling (phase S)
 
-- **M3.1** Snapshot names and the shard generation blob keyed by name. *Running.*
+- **M3.1** Snapshot names and the shard generation blob keyed by name.
 - **M3.2** The contract framework: an event alphabet per subsystem, an environment whose moves are constrained by the
   rely conditions, and the pattern "this implementation model satisfies this guarantee under this rely" as a locale. It
   also holds the shared event `report_shard_generation` of SH and SIP. Basics theories, named for what they hold.
