@@ -60,6 +60,7 @@ session Snapshots = HOL +
     "Repository_Ghosts"
     "Repository_Data_Remove"
     "Repository_Data_Remove_History"
+    "Repository_Data_Footprints"
     "Shard_Snapshotter_Contract"
     "Shard_Snapshotter_Rely"
     "Shard_Snapshotter_Steps"
