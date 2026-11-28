@@ -145,6 +145,7 @@ The finalize cleanup tail (monolith) and the snapshot delete up to `Delete_done`
 | DC-R4 | assumed | A3, JAVA-8 | Not discharged across sessions (FN-R3). |
 | DC-R5 | discharged | BC-G4 proved | |
 | DC-R6 | assumed | A3 | Also for index ids (a dropped container is not reused while the tail runs, `RepositoryData.java:592`); A3 does not name index ids. |
+| DC-R7 | stated | `Delete_Snapshots_Rely`/`Delete_Snapshots_Steps`: a guard on the start rule | Added after M5.1 (decision D12). Undischarged: needs SH-G6 (not modelled) with FN-G1 and DC-G5. System-layer, M5.4 and M6.1. |
 
 ## RS, restore (M2-C)
 

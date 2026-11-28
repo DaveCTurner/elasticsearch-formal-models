@@ -93,6 +93,12 @@ the old data referenced and the new data does not.
   after the delete, writes `snap-S` and the removal then deletes it. Open obligation.
 - **DC-R5 (blob container).** Deleting an absent blob is a no-op. Discharged by: BC-G4.
 - **DC-R6 (uuid freshness).** A3.
+- **DC-R7 (the data read has a sound shard history, added after M5.1).** For each snapshot in the data the delete reads, the shard
+  generation blob of each of its shards has an entry that includes the files of that snapshot's shard-level `snap-` blob. The delete
+  component takes this as a guard on its start rule. Discharged by: SH-G6 together with FN-G1 (the blob written for a snapshot is
+  the history plus an entry with its files, and the data keeps earlier snapshots with their shard generations), and by DC-G5 for an
+  earlier delete (the rewritten blob lists exactly the remaining entries). It is a system-layer clause, proved at M5.4 and M6.1.
+  Until then it is an undischarged obligation.
 
 ## Independence
 
