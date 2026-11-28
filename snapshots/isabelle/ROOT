@@ -50,3 +50,4 @@ session Snapshots = HOL +
     "Snapshot_Immutability"
     "System_Invariant"
     "Safety"
+    "Snapshots_In_Progress"

@@ -1,0 +1,617 @@
+theory Snapshots_In_Progress
+  imports Contract_Events Boundary_Events
+begin
+
+section \<open>The snapshots-in-progress machine\<close>
+
+text \<open>
+  The scheduling layer of one repository: the master's state machine over the entries of
+  @{text SnapshotsInProgress}, @{text SnapshotDeletionsInProgress} and
+  @{text RepositoryCleanupInProgress}, the restores in progress, and the one slot that serialises
+  writes of a root generation (@{text repositoriesRunningRepositoryDataWriteTasks}). There is no
+  blob in it. This machine is its own contract at this layer, so there is no separate contract
+  machine and no refinement proof.
+
+  The Java is read in @{text "steps/M3-4-java-notes.md"}. The machine is the happy path: no shard
+  fails, is aborted or is missing, no node leaves, there is one master, and a delete never covers a
+  snapshot that is in progress (that abort belongs to the use cases).
+
+  \<^descr>[Shared state.] There is none. Everything the machine reads or writes is its own: the
+  entries, the delete and cleanup entries, the in-use markers of restores, the write slot, the safe
+  generation and the shard generations of the repository data as seen by the master. The type of
+  the shared state is @{type unit} and the rely on it is trivial. The other subsystems (shard
+  snapshotter, finalizer, delete, restore, cleanup) are not actors with state of their own as far
+  as this machine can tell: each of them only chooses which event reaches the master next. Their
+  well-behaviour (SIP-R1 to SIP-R3) is therefore a condition on the events that may arrive in a
+  state, @{text sip_rely_input}, and is a hypothesis of each rule that consumes an event.
+
+  \<^descr>[Local steps and environment steps.] Every step is a local step. Steps that consume an event
+  of another subsystem are the steps that the environment triggers (their enabling condition
+  includes @{text sip_rely_input}). Steps that emit a request (@{text Send_finalize_request},
+  @{text Send_delete_request}) and the step that frees the write slot are the master's own. The
+  @{text INIT} marker that the data node reacts to is not a labelled event: one cluster-state task
+  may publish many markers at once, and the published state is the marker, so a shard whose status
+  is @{text Shard_init} has its marker out.
+\<close>
+
+subsection \<open>Entries\<close>
+
+text \<open>The key of a shard of a repository, @{text RepositoryShardId}: an index and a shard number.\<close>
+
+type_synonym shard_key = "index_id \<times> shard_id"
+
+text \<open>
+  The status of one shard snapshot (@{text SnapshotsInProgress.ShardSnapshotStatus}). @{text
+  Shard_queued} is @{text QUEUED}: the shard snapshot waits for an earlier one of the same shard
+  or for an executing delete, and has no generation. @{text Shard_init} is @{text INIT}: it holds
+  the shard generation the data node starts from. @{text Shard_success} is @{text SUCCESS}: it
+  holds the shard generation the data node reported. The node is left out (no event carries one).
+  @{text FAILED}, @{text ABORTED}, @{text MISSING}, @{text WAITING} and
+  @{text PAUSED_FOR_NODE_REMOVAL} are not modelled.
+\<close>
+
+datatype shard_status = Shard_queued | Shard_init shard_generation | Shard_success shard_generation
+
+text \<open>
+  A snapshot entry (@{text SnapshotsInProgress.Entry}), one per snapshot in start order in a
+  list. @{text shards} has a status for each shard of the snapshot and none for any other key.
+  @{text repository_state_id} is the root generation the entry expects. The state of the entry
+  (@{text STARTED}, then @{text SUCCESS}) is derived: the entry is @{text completed} when every
+  shard is @{text Shard_success}.
+\<close>
+
+record snapshot_entry =
+  snapshot :: snapshot_id
+  shards :: "shard_key \<Rightarrow> shard_status option"
+  repository_state_id :: generation
+
+definition completed :: "snapshot_entry \<Rightarrow> bool"
+  where "completed entry \<longleftrightarrow>
+    (\<forall>key status. shards entry key = Some status \<longrightarrow> (\<exists>generation. status = Shard_success generation))"
+
+text \<open>The entry has a shard that is active, which in the happy path means @{text Shard_init}.\<close>
+
+definition has_init :: "snapshot_entry \<Rightarrow> bool"
+  where "has_init entry \<longleftrightarrow> (\<exists>key generation. shards entry key = Some (Shard_init generation))"
+
+text \<open>
+  @{text "SnapshotsServiceUtils.isWritingToRepository"}: the entry is finalizing on the master
+  (completed) or has an active shard.
+\<close>
+
+definition writing_to_repository :: "snapshot_entry \<Rightarrow> bool"
+  where "writing_to_repository entry \<longleftrightarrow> completed entry \<or> has_init entry"
+
+subsection \<open>Deletions\<close>
+
+text \<open>
+  @{text SnapshotDeletionsInProgress.State} has two states. The contract's @{text META_DATA} does
+  not exist at the pinned commit.
+\<close>
+
+datatype deletion_state = Delete_waiting | Delete_started
+
+record deletion_entry =
+  deletion_snapshots :: "snapshot_id set"
+  deletion_state :: deletion_state
+  deletion_repository_state_id :: generation
+
+text \<open>@{text SnapshotDeletionsInProgress.hasExecutingDeletion}.\<close>
+
+definition executing_deletion :: "deletion_entry list \<Rightarrow> bool"
+  where "executing_deletion deletion_list \<longleftrightarrow> (\<exists>deletion \<in> set deletion_list. deletion_state deletion = Delete_started)"
+
+subsection \<open>The write slot\<close>
+
+text \<open>
+  The master runs at most one write of a root generation at a time: a finalization or a delete
+  (@{text repositoriesRunningRepositoryDataWriteTasks}, @{text "SnapshotsService.java:2766-2815"}).
+  The slot is free (@{text Write_idle}), held by a finalization of a snapshot or by a delete, each
+  with the root generation it expects, or held between two writes (@{text Write_choosing}), when a
+  write has been committed and the task is about to pick the next one
+  (@{text runNextRepositoryDataWriteTask}).
+\<close>
+
+datatype write_task =
+    Write_idle
+  | Write_finalizing snapshot_id generation
+  | Write_deleting generation
+  | Write_choosing
+
+subsection \<open>The state\<close>
+
+text \<open>
+  @{text entries} are the snapshot entries in start order, @{text deletions} the delete entries in
+  the order of the Java list, @{text cleanup} the repository cleanup entry (present with the
+  generation it expects, there is at most one), and @{text restores} the in-use markers of the
+  restores in progress, with one element per restore (several restores of one snapshot are
+  possible). @{text safe_generation} is the repository's safe root generation, as the committing
+  steps report it. @{text repository_shard_generations} gives for each shard the generation that
+  the repository data of the safe generation records, a blob-free view: the shard generation that
+  a snapshot starts from when no earlier snapshot of the shard has a result. It is updated by the
+  steps that commit a root generation.
+\<close>
+
+record sip_state =
+  entries :: "snapshot_entry list"
+  deletions :: "deletion_entry list"
+  cleanup :: "generation option"
+  restores :: "snapshot_id list"
+  write_task :: write_task
+  safe_generation :: generation
+  repository_shard_generations :: "shard_key \<Rightarrow> shard_generation"
+
+definition initial_sip_state :: sip_state
+  where "initial_sip_state =
+    \<lparr>
+      entries                      = [],
+      deletions                    = [],
+      cleanup                      = None,
+      restores                     = [],
+      write_task                   = Write_idle,
+      safe_generation              = empty_repo_gen,
+      repository_shard_generations = (\<lambda>_. New_shard_generation)
+    \<rparr>"
+
+subsection \<open>Events\<close>
+
+text \<open>
+  The alphabet. Events in come from the other subsystems and use the types of
+  @{text Boundary_Events}: the shard results (@{type shard_snapshot_result}), the finalization
+  response, the restore markers. The requests that start things have no boundary type, and
+  @{text Delete_done} and the cleanup result carry the data the master reads from the new
+  repository data. Events out are the requests to the finalizer and the delete.
+
+  \<^item> @{text Create_snapshot}: the snapshot and its shards. In the Java the shards come from the
+    index metadata and the routing table, and their generations from the repository data of the safe
+    generation. The model takes the shards as the request's parameter and the generations from
+    @{text repository_shard_generations}.
+  \<^item> @{text Delete_snapshots}: the ids of the snapshots to delete, as the Java resolves them from
+    the repository data and the request's names.
+  \<^item> @{text Receive_delete_done}: the boundary event @{text Delete_done} widened with the new safe
+    generation and the new shard generations of the repository data. The boundary type has no
+    field for them and the SIP machine needs both: the Java has them in the
+    @{text RepositoryData} that the delete's response carries.
+  \<^item> @{text Cleanup_done}: the root generation after the cleanup, equal to the expected one when
+    the cleanup had nothing to write.
+\<close>
+
+datatype sip_event =
+    Create_snapshot snapshot_id "shard_key set"
+  | Delete_snapshots "snapshot_id set"
+  | Cleanup_repository
+  | Cleanup_done generation
+  | Receive_restore_marker restore_marker
+  | Receive_shard_result shard_snapshot_result
+  | Receive_finalize_response finalize_response
+  | Receive_delete_done generation "shard_key \<Rightarrow> shard_generation"
+  | Send_finalize_request finalize_request
+  | Send_delete_request delete_request
+
+subsection \<open>Shard chains\<close>
+
+text \<open>
+  The statuses of one shard across the entries, in start order. Queueing and the hand-over of
+  generations are rules about this list.
+\<close>
+
+primrec chain :: "shard_key \<Rightarrow> snapshot_entry list \<Rightarrow> shard_status list"
+  where
+    "chain key [] = []"
+  | "chain key (entry # rest) =
+      (case shards entry key of None \<Rightarrow> chain key rest | Some status \<Rightarrow> status # chain key rest)"
+
+text \<open>
+  The generation that a shard snapshot started now builds on: the generation of the latest
+  @{text Shard_success} in the list, else the given base (@{text InFlightShardSnapshotStates.generationForShard}).
+\<close>
+
+primrec latest_generation :: "shard_generation \<Rightarrow> shard_status list \<Rightarrow> shard_generation"
+  where
+    "latest_generation base [] = base"
+  | "latest_generation base (status # rest) =
+      latest_generation (case status of Shard_success generation \<Rightarrow> generation | _ \<Rightarrow> base) rest"
+
+definition inflight_generation ::
+  "(shard_key \<Rightarrow> shard_generation) \<Rightarrow> snapshot_entry list \<Rightarrow> shard_key \<Rightarrow> shard_generation"
+  where "inflight_generation base entry_list key = latest_generation (base key) (chain key entry_list)"
+
+subsection \<open>Starting shard work\<close>
+
+text \<open>
+  The status of a shard of a snapshot created now (@{text "SnapshotsServiceUtils.shards"},
+  @{text "SnapshotsServiceUtils.java:999-1060"}): queued if a delete is executing or an entry has
+  the shard active, else started from the generation in flight.
+\<close>
+
+definition initial_shard_status :: "sip_state \<Rightarrow> shard_key \<Rightarrow> shard_status"
+  where "initial_shard_status state key =
+    (if executing_deletion (deletions state)
+        \<or> (\<exists>entry \<in> set (entries state). \<exists>generation. shards entry key = Some (Shard_init generation))
+     then Shard_queued
+     else Shard_init (inflight_generation (repository_shard_generations state) (entries state) key))"
+
+text \<open>
+  The hand-over of a shard whose snapshot just reported (@{text tryStartNextTaskAfterSnapshotUpdated},
+  @{text "SnapshotsService.java:1842-1900"}): the first of the entries after it whose status for the
+  shard is queued is started from the reported generation, and no later one is.
+\<close>
+
+primrec hand_over_shard :: "shard_key \<Rightarrow> shard_generation \<Rightarrow> snapshot_entry list \<Rightarrow> snapshot_entry list"
+  where
+    "hand_over_shard key generation [] = []"
+  | "hand_over_shard key generation (entry # rest) =
+      (if shards entry key = Some Shard_queued
+       then entry\<lparr>shards := (shards entry)(key \<mapsto> Shard_init generation)\<rparr> # rest
+       else entry # hand_over_shard key generation rest)"
+
+text \<open>
+  The queued shards started when an executing delete is removed
+  (@{text RemoveSnapshotDeletionAndContinueTask.updatedSnapshotsInProgress},
+  @{text "SnapshotsService.java:1202-1318"}): walking the entries in order, the first queued entry of
+  each shard is started, with the generation @{text start_generation} gives, and the keys already
+  started are not started again (@{text markShardReassigned}).
+\<close>
+
+primrec start_queued_shards ::
+  "(shard_key \<Rightarrow> shard_generation) \<Rightarrow> shard_key set \<Rightarrow> snapshot_entry list \<Rightarrow> snapshot_entry list"
+  where
+    "start_queued_shards start_generation started [] = []"
+  | "start_queued_shards start_generation started (entry # rest) =
+      (let newly_started = {key. shards entry key = Some Shard_queued \<and> key \<notin> started}
+       in entry\<lparr>shards := \<lambda>key. if key \<in> newly_started then Some (Shard_init (start_generation key))
+                                else shards entry key\<rparr>
+          # start_queued_shards start_generation (started \<union> newly_started) rest)"
+
+subsection \<open>Committing a root generation\<close>
+
+text \<open>
+  The effect of removing a finalized snapshot on the entries before it
+  (@{text "SnapshotsServiceUtils.stateWithoutSnapshot"}, @{text "SnapshotsServiceUtils.java:695-810"}):
+  the generation of an earlier success of a shard the finished snapshot also covers becomes the
+  finished snapshot's, since its shard generation blob includes the earlier shard snapshot. The
+  entries after it are untouched.
+\<close>
+
+definition rewrite_generations :: "snapshot_entry \<Rightarrow> snapshot_entry \<Rightarrow> snapshot_entry"
+  where "rewrite_generations finished entry =
+    entry\<lparr>shards := \<lambda>key.
+      (case (shards finished key, shards entry key) of
+        (Some (Shard_success new_generation), Some (Shard_success _)) \<Rightarrow> Some (Shard_success new_generation)
+      | _ \<Rightarrow> shards entry key)\<rparr>"
+
+text \<open>
+  @{text "SnapshotsServiceUtils.startReadyDeletions"} (@{text "SnapshotsServiceUtils.java:635-690"}):
+  the first delete entry, if it is waiting and no entry is writing to the repository, starts.
+\<close>
+
+definition start_ready_deletions :: "snapshot_entry list \<Rightarrow> deletion_entry list \<Rightarrow> deletion_entry list"
+  where "start_ready_deletions entry_list deletion_list =
+    (case deletion_list of
+      deletion # rest \<Rightarrow>
+        if deletion_state deletion = Delete_waiting
+           \<and> (\<forall>entry \<in> set entry_list. \<not> writing_to_repository entry)
+        then deletion\<lparr>deletion_state := Delete_started\<rparr> # rest
+        else deletion_list
+    | [] \<Rightarrow> [])"
+
+text \<open>
+  @{text "BlobStoreRepository.updateRepositoryGenerationsIfNecessary"} (@{text "BlobStoreRepository.java:3388-3425"}):
+  at each commit the entries, snapshot and delete, that expect the old safe generation expect the
+  new one.
+\<close>
+
+definition rebase_entries :: "generation \<Rightarrow> generation \<Rightarrow> snapshot_entry list \<Rightarrow> snapshot_entry list"
+  where "rebase_entries old_generation new_generation =
+    map (\<lambda>entry. if repository_state_id entry = old_generation
+                  then entry\<lparr>repository_state_id := new_generation\<rparr> else entry)"
+
+definition rebase_deletions :: "generation \<Rightarrow> generation \<Rightarrow> deletion_entry list \<Rightarrow> deletion_entry list"
+  where "rebase_deletions old_generation new_generation =
+    map (\<lambda>deletion. if deletion_repository_state_id deletion = old_generation
+                     then deletion\<lparr>deletion_repository_state_id := new_generation\<rparr> else deletion)"
+
+text \<open>
+  The commit of a finalization, one cluster-state task (@{text "BlobStoreRepository.java:3221-3283"},
+  step 3 of @{text writeIndexGen}): the snapshot entry is removed with the rewriting of earlier
+  entries, a ready delete is started, the root generation is the new one, the shard generations of
+  the repository are those of the finalized snapshot and the entries are re-based. The write slot
+  stays held until the next task is picked.
+\<close>
+
+definition finalize_snapshot_state ::
+  "sip_state \<Rightarrow> snapshot_entry list \<Rightarrow> snapshot_entry \<Rightarrow> snapshot_entry list \<Rightarrow> generation \<Rightarrow> sip_state"
+  where "finalize_snapshot_state state before finished after new_generation =
+    (let remaining = map (rewrite_generations finished) before @ after;
+         old_generation = safe_generation state
+     in state\<lparr>
+       entries                      := rebase_entries old_generation new_generation remaining,
+       deletions                    := rebase_deletions
+                                           old_generation
+                                           new_generation
+                                           (start_ready_deletions remaining (deletions state)),
+       repository_shard_generations := (\<lambda>key. case shards finished key of
+           Some (Shard_success generation) \<Rightarrow> generation
+         | _ \<Rightarrow> repository_shard_generations state key),
+       safe_generation              := new_generation,
+       write_task                   := Write_choosing
+     \<rparr>)"
+
+text \<open>
+  @{text SnapshotDeletionsInProgress.deletionsWithoutSnapshots}: the deleted ids are removed from
+  the remaining delete entries. An entry left with no ids stays.
+\<close>
+
+definition deletions_without_snapshots :: "snapshot_id set \<Rightarrow> deletion_entry list \<Rightarrow> deletion_entry list"
+  where "deletions_without_snapshots deleted =
+    map (\<lambda>deletion. deletion\<lparr>deletion_snapshots := deletion_snapshots deletion - deleted\<rparr>)"
+
+text \<open>
+  The end of an executing delete. The Java does it in two master tasks: the commit of the new root
+  generation (re-basing the entries, with the delete entry still present) and, after the delete's
+  response, the removal of the delete entry (@{text RemoveSnapshotDeletionAndContinueTask},
+  @{text "SnapshotsService.java:1115-1330"}). The model does both in one step. Abstraction: a task
+  that runs between the two sees the delete still executing, as it would before the commit, so it
+  queues shard work and delays deletes and cleanups exactly as it would then. The step removes the
+  delete entry and its ids from the other deletes, starts the first queued entry of each shard
+  from the shard generation of the new repository data, starts a ready delete, and re-bases.
+  At most one delete is executing, so none remains when the shards are started
+  (the Java starts none if one did).
+\<close>
+
+definition finish_delete_state ::
+  "sip_state \<Rightarrow> deletion_entry list \<Rightarrow> deletion_entry \<Rightarrow> deletion_entry list \<Rightarrow> generation \<Rightarrow>
+   (shard_key \<Rightarrow> shard_generation) \<Rightarrow> sip_state"
+  where "finish_delete_state state before deleted after new_generation new_shard_generations =
+    (let remaining = deletions_without_snapshots (deletion_snapshots deleted) (before @ after);
+         started = start_queued_shards
+                       (inflight_generation new_shard_generations (entries state))
+                       {}
+                       (entries state);
+         old_generation = safe_generation state
+     in state\<lparr>
+       entries                      := rebase_entries old_generation new_generation started,
+       deletions                    := rebase_deletions
+                                           old_generation
+                                           new_generation
+                                           (start_ready_deletions started remaining),
+       repository_shard_generations := new_shard_generations,
+       safe_generation              := new_generation,
+       write_task                   := Write_choosing
+     \<rparr>)"
+
+subsection \<open>The environment: SIP-R1 to SIP-R3\<close>
+
+text \<open>
+  The events that may arrive in a state. This is the rely: every event the environment sends is
+  truthful and well-formed.
+
+  \<^item> SIP-R1: a shard result arrives only for a shard of a snapshot whose entry has the shard
+    started, a shard whose marker the data node holds. The shard generation it carries is chosen by
+    the data node and is not constrained here.
+  \<^item> SIP-R2: a finalization response arrives only for the finalization in the write slot, and
+    reports a generation above the one expected. A delete response arrives only for a delete in the
+    slot and reports a generation not below the expected one (a delete with nothing to write leaves
+    it). A cleanup response arrives only while a cleanup is in progress. A restore finishes only if
+    a restore is in progress.
+  \<^item> SIP-R3: tasks are atomic and there is one master, so no event is lost or repeated, and
+    there is nothing to state: every step is one task.
+
+  The failure outcomes are not taken.
+\<close>
+
+primrec sip_rely_input :: "sip_state \<Rightarrow> sip_event \<Rightarrow> bool"
+  where
+    "sip_rely_input state (Create_snapshot _ _) = True"
+  | "sip_rely_input state (Delete_snapshots _) = True"
+  | "sip_rely_input state Cleanup_repository = True"
+  | "sip_rely_input state (Cleanup_done generation) =
+      (\<exists>expected. cleanup state = Some expected \<and> expected \<le> generation)"
+  | "sip_rely_input state (Receive_restore_marker marker) =
+      (case marker of Restore_in_use _ \<Rightarrow> True | Restore_finish snapshot_id \<Rightarrow> snapshot_id \<in> set (restores state))"
+  | "sip_rely_input state (Receive_shard_result result) =
+      (case result of Shard_snapshot_result snapshot_id index shard outcome \<Rightarrow>
+        (case outcome of
+          Shard_snapshot_success _ \<Rightarrow>
+            (\<exists>entry \<in> set (entries state). snapshot entry = snapshot_id
+                                           \<and> (\<exists>previous. shards entry (index, shard) = Some (Shard_init previous)))
+        | Shard_snapshot_failure \<Rightarrow> False))"
+  | "sip_rely_input state (Receive_finalize_response response) =
+      (case response of
+        Finalize_done snapshot_id generation \<Rightarrow>
+          (\<exists>expected. write_task state = Write_finalizing snapshot_id expected
+                      \<and> expected < generation)
+      | Finalize_failed _ \<Rightarrow> False)"
+  | "sip_rely_input state (Receive_delete_done generation _) =
+      (\<exists>expected. write_task state = Write_deleting expected \<and> expected \<le> generation)"
+  | "sip_rely_input state (Send_finalize_request _) = False"
+  | "sip_rely_input state (Send_delete_request _) = False"
+
+subsection \<open>The rules\<close>
+
+text \<open>
+  A request to delete is allowed (@{text "SnapshotDeletionStartBatcher.Executor.execute"},
+  @{text "SnapshotDeletionStartBatcher.java:516-600"}) when it targets something, no repository
+  cleanup is in progress (@{text ensureNoCleanupInProgress}), and no target has a restore in
+  progress (@{text checkConcurrentClonesAndRestores}, SIP-G7). A target that is in progress would
+  be aborted, which is not modelled, so the request names only snapshots that are not in progress.
+\<close>
+
+definition delete_request_allowed :: "sip_state \<Rightarrow> snapshot_id set \<Rightarrow> bool"
+  where "delete_request_allowed state targets \<longleftrightarrow>
+    targets \<noteq> {}
+    \<and> cleanup state = None
+    \<and> (\<forall>snapshot_id \<in> targets. snapshot_id \<notin> set (restores state)
+                               \<and> (\<forall>entry \<in> set (entries state). snapshot entry \<noteq> snapshot_id))"
+
+text \<open>
+  Each rule is one master-service task, or one step of the write slot, and names the Java method
+  it models. The label is the event of the alphabet the step consumes or emits.
+\<close>
+
+inductive sip_step :: "sip_state \<Rightarrow> sip_event option \<Rightarrow> sip_state \<Rightarrow> bool"
+  where
+    create_snapshot:
+      "\<lbrakk> sip_rely_input state (Create_snapshot snapshot_id keys);
+         cleanup state = None;
+         \<forall>entry \<in> set (entries state). snapshot_name_of (snapshot entry) \<noteq> snapshot_name_of snapshot_id \<rbrakk> \<Longrightarrow>
+       sip_step
+           state
+           (Some (Create_snapshot snapshot_id keys))
+           (state\<lparr>entries := entries state @
+               [\<lparr>
+                 snapshot            = snapshot_id,
+                 shards              = (\<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None),
+                 repository_state_id = safe_generation state
+               \<rparr>]\<rparr>)"
+  | update_shard_snapshot_status:
+      "\<lbrakk> sip_rely_input state (Receive_shard_result
+           (Shard_snapshot_result snapshot_id index shard (Shard_snapshot_success generation)));
+         entries state = before @ entry # after;
+         snapshot entry = snapshot_id; \<forall>earlier \<in> set before. snapshot earlier \<noteq> snapshot_id;
+         shards entry (index, shard) = Some (Shard_init previous) \<rbrakk> \<Longrightarrow>
+       sip_step
+           state
+           (Some (Receive_shard_result (Shard_snapshot_result
+                                            snapshot_id
+                                            index
+                                            shard
+                                            (Shard_snapshot_success generation))))
+           (state\<lparr>entries := before
+               @ entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_success generation)\<rparr>
+                 # hand_over_shard (index, shard) generation after\<rparr>)"
+  | delete_snapshots_add_to_waiting:
+      "\<lbrakk> sip_rely_input state (Delete_snapshots targets); delete_request_allowed state targets;
+         deletions state = before @ deletion # after; deletion_state deletion = Delete_waiting;
+         \<forall>earlier \<in> set before. deletion_state earlier \<noteq> Delete_waiting \<rbrakk> \<Longrightarrow>
+       sip_step
+           state
+           (Some (Delete_snapshots targets))
+           (state\<lparr>deletions := before
+               @ deletion\<lparr>deletion_snapshots := deletion_snapshots deletion \<union> targets\<rparr> # after\<rparr>)"
+  | delete_snapshots_new_entry:
+      "\<lbrakk> sip_rely_input state (Delete_snapshots targets); delete_request_allowed state targets;
+         \<forall>deletion \<in> set (deletions state). deletion_state deletion \<noteq> Delete_waiting \<rbrakk> \<Longrightarrow>
+       sip_step
+           state
+           (Some (Delete_snapshots targets))
+           (state\<lparr>deletions := deletions state @
+               [\<lparr>
+                 deletion_snapshots           = targets,
+                 deletion_state               = (if (\<forall>entry \<in> set (entries state). \<not> writing_to_repository entry)
+                                                    \<and> \<not> executing_deletion (deletions state)
+                                                 then Delete_started else Delete_waiting),
+                 deletion_repository_state_id = safe_generation state
+               \<rparr>]\<rparr>)"
+  | begin_delete_snapshots:
+      "\<lbrakk> write_task state \<in> {Write_idle, Write_choosing};
+         deletion \<in> set (deletions state); deletion_state deletion = Delete_started \<rbrakk> \<Longrightarrow>
+       sip_step
+           state
+           (Some (Send_delete_request (Delete_start (deletion_snapshots deletion) (safe_generation state))))
+           (state\<lparr>write_task := Write_deleting (safe_generation state)\<rparr>)"
+  | begin_finalize_snapshot:
+      "\<lbrakk> write_task state \<in> {Write_idle, Write_choosing}; \<not> executing_deletion (deletions state);
+         entries state = before @ entry # after; completed entry;
+         \<forall>earlier \<in> set before. \<not> completed earlier \<rbrakk> \<Longrightarrow>
+       sip_step
+           state
+           (Some (Send_finalize_request (Finalize_start (snapshot entry) (safe_generation state))))
+           (state\<lparr>write_task := Write_finalizing (snapshot entry) (safe_generation state)\<rparr>)"
+  | end_repository_data_write_task:
+      "\<lbrakk> write_task state = Write_choosing; \<not> executing_deletion (deletions state);
+         \<forall>entry \<in> set (entries state). \<not> completed entry \<rbrakk> \<Longrightarrow>
+       sip_step state None (state\<lparr>write_task := Write_idle\<rparr>)"
+  | finalize_snapshot_done:
+      "\<lbrakk> sip_rely_input state (Receive_finalize_response (Finalize_done snapshot_id generation));
+         entries state = before @ entry # after;
+         snapshot entry = snapshot_id; \<forall>earlier \<in> set before. snapshot earlier \<noteq> snapshot_id;
+         completed entry \<rbrakk> \<Longrightarrow>
+       sip_step
+           state
+           (Some (Receive_finalize_response (Finalize_done snapshot_id generation)))
+           (finalize_snapshot_state state before entry after generation)"
+  | finish_delete_snapshots:
+      "\<lbrakk> sip_rely_input state (Receive_delete_done generation new_shard_generations);
+         deletions state = before @ deletion # after; deletion_state deletion = Delete_started;
+         \<forall>earlier \<in> set before. deletion_state earlier \<noteq> Delete_started \<rbrakk> \<Longrightarrow>
+       sip_step
+           state
+           (Some (Receive_delete_done generation new_shard_generations))
+           (finish_delete_state state before deletion after generation new_shard_generations)"
+  | start_repository_cleanup:
+      "\<lbrakk> sip_rely_input state Cleanup_repository; cleanup state = None; deletions state = [];
+         entries state = [] \<rbrakk> \<Longrightarrow>
+       sip_step state (Some Cleanup_repository) (state\<lparr>cleanup := Some (safe_generation state)\<rparr>)"
+  | finish_repository_cleanup:
+      "\<lbrakk> sip_rely_input state (Cleanup_done generation); cleanup state = Some expected \<rbrakk> \<Longrightarrow>
+       sip_step
+           state
+           (Some (Cleanup_done generation))
+           (state\<lparr>cleanup := None, safe_generation := generation\<rparr>)"
+  | start_restore:
+      "\<lbrakk> sip_rely_input state (Receive_restore_marker (Restore_in_use snapshot_id));
+         \<forall>deletion \<in> set (deletions state). snapshot_id \<notin> deletion_snapshots deletion \<rbrakk> \<Longrightarrow>
+       sip_step
+           state
+           (Some (Receive_restore_marker (Restore_in_use snapshot_id)))
+           (state\<lparr>restores := snapshot_id # restores state\<rparr>)"
+  | finish_restore:
+      "sip_rely_input state (Receive_restore_marker (Restore_finish snapshot_id)) \<Longrightarrow>
+       sip_step
+           state
+           (Some (Receive_restore_marker (Restore_finish snapshot_id)))
+           (state\<lparr>restores := remove1 snapshot_id (restores state)\<rparr>)"
+
+text \<open>
+  What each rule models.
+
+  \<^item> @{text create_snapshot}: the create task of @{text "SnapshotsService.SnapshotTaskExecutor.createSnapshot"}
+    (@{text "SnapshotsService.java:2119-2318"}). It fails if a snapshot of the name is running or a
+    repository cleanup is in progress. The new entry is appended, each shard queued or started as
+    @{text initial_shard_status} says. The checks that need the blobs (the name in the repository
+    data, the concurrency limit, the index metadata) only restrict.
+  \<^item> @{text update_shard_snapshot_status}: the shard update task
+    (@{text "SnapshotShardsUpdateContext"}, @{text "SnapshotsService.java:1496-1900"}). The reported
+    shard becomes a success, and the first later entry that has the shard queued is started in the
+    same task.
+  \<^item> @{text delete_snapshots_add_to_waiting} and @{text delete_snapshots_new_entry}: the delete task
+    of @{text "SnapshotDeletionStartBatcher.Executor.execute"}. A new delete joins the first
+    waiting delete. Otherwise it is a new entry, started if no entry is writing to the repository
+    and no delete is executing, waiting otherwise.
+  \<^item> @{text begin_delete_snapshots} and @{text begin_finalize_snapshot}: the choice of the next write
+    in @{text runNextRepositoryDataWriteTask} (@{text "SnapshotsService.java:2783-2815"}), from a free
+    slot (@{text ensureRepositoryDataWriteTaskRunning}) or one just released. An executing delete
+    comes before a completed entry, and the first completed entry is the one finalized. The slot
+    carries the generation the write expects, which is the safe generation.
+  \<^item> @{text end_repository_data_write_task}: the same method frees the slot when there is nothing to
+    run (@{text endRepositoryDataWriteTask}).
+  \<^item> @{text finalize_snapshot_done}: the commit task of the finalization (SIP-G10: the snapshot
+    entry is removed here, and nothing waits for the cleanup tail that follows, which SIP has no
+    state for).
+  \<^item> @{text finish_delete_snapshots}: see @{text finish_delete_state}.
+  \<^item> @{text start_repository_cleanup} and @{text finish_repository_cleanup}: the two tasks of
+    @{text "TransportCleanupRepositoryAction.cleanupRepo"} (@{text "TransportCleanupRepositoryAction.java:156-300"}).
+    It fails unless there is no cleanup, no delete and no snapshot entry, whatever their states, and
+    it does not look at the write slot.
+  \<^item> @{text start_restore} and @{text finish_restore}: the restore task and its end in
+    @{text "RestoreService.java"} (@{text "ensureSnapshotNotDeleted"}, line 2712). The restore fails if
+    any delete entry, waiting or executing, has the snapshot.
+\<close>
+
+subsection \<open>The machine in the framework\<close>
+
+definition sip_initial :: "sip_state \<Rightarrow> unit \<Rightarrow> bool"
+  where "sip_initial state shared \<longleftrightarrow> state = initial_sip_state"
+
+definition sip_labelled_step :: "sip_state \<Rightarrow> unit \<Rightarrow> sip_event option \<Rightarrow> sip_state \<Rightarrow> unit \<Rightarrow> bool"
+  where "sip_labelled_step state shared event state' shared' \<longleftrightarrow> sip_step state event state'"
+
+text \<open>The rely on the (empty) shared state: the environment changes nothing the machine can see.\<close>
+
+definition sip_rely :: "sip_state \<Rightarrow> unit \<Rightarrow> unit \<Rightarrow> bool"
+  where "sip_rely state shared shared' \<longleftrightarrow> True"
+
+interpretation sip: labelled_rely_guarantee sip_initial sip_labelled_step sip_rely .
+
+end
