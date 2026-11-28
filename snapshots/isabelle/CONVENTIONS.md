@@ -61,6 +61,13 @@ snapshots/isabelle/
                           per rule (the local-step obligation)
   Shard_Snapshotter_Guarantees.thy   the three obligations, the guarantee in every reachable state, SH-G1, SH-G2,
                           SH-G4 and the system-level lemma
+  Root_Protocol_Contract.thy   the root protocol (writeIndexGen, the master's reader) as a primary component: its state (the
+                          write in flight and the history ghosts, the blob store and the repository metadata register), its
+                          rules, the named rely conjuncts, the guarantee clauses and the labelled rely-guarantee instance
+  Root_Protocol_Rely.thy  a step that satisfies the rely keeps the guarantee (the environment obligation)
+  Root_Protocol_Steps.thy   one preservation lemma per rule (the local-step obligation)
+  Root_Protocol_Guarantees.thy   the three obligations, the guarantee in every reachable state, RP-G1 to RP-G6, RP-G8,
+                          generation_monotonic and index_blobs_write_once for the component
   Map_Utilities.thy       map restriction, update and domain lemmas (only if shared by several theories)
 
   Blob_Container.thy      BlobContainer: blobs, operations and their outcomes
