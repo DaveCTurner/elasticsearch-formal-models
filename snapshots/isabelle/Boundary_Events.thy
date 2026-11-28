@@ -108,11 +108,16 @@ datatype delete_request = Delete_start "snapshot_id set" generation
 
 text \<open>
   The result of a delete. @{text Delete_done} is reported after the new root is committed, before
-  the removals run. @{text Delete_failed} is not taken. Like a failed finalize it is possibly
-  ambiguous when it follows the root write.
+  the removals run, and carries what the Java's response carries
+  (@{text "l.onResponse(newRepositoryData)"}) and the master reads: the new safe generation and
+  the shard generations of the new repository data, for each shard the generation of its shard
+  generation blob, @{const New_shard_generation} for a shard with none. @{text Delete_failed} is
+  not taken. Like a failed finalize it is possibly ambiguous when it follows the root write.
 \<close>
 
-datatype delete_response = Delete_done | Delete_failed
+datatype delete_response =
+    Delete_done generation "index_id \<times> shard_id \<Rightarrow> shard_generation"
+  | Delete_failed
 
 subsection \<open>Restore and snapshots in progress\<close>
 

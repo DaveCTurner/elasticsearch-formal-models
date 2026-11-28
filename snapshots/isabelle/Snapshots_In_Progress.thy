@@ -159,8 +159,8 @@ text \<open>
   The alphabet. Events in come from the other subsystems and use the types of
   @{text Boundary_Events}: the shard results (@{type shard_snapshot_result}), the finalization
   response, the restore markers. The requests that start things have no boundary type, and
-  @{text Delete_done} and the cleanup result carry the data the master reads from the new
-  repository data. Events out are the requests to the finalizer and the delete.
+  the cleanup result carries the data the master reads from the new repository data. Events out
+  are the requests to the finalizer and the delete.
 
   \<^item> @{text Create_snapshot}: the snapshot and its shards. In the Java the shards come from the
     index metadata and the routing table, and their generations from the repository data of the safe
@@ -168,10 +168,9 @@ text \<open>
     @{text repository_shard_generations}.
   \<^item> @{text Delete_snapshots}: the ids of the snapshots to delete, as the Java resolves them from
     the repository data and the request's names.
-  \<^item> @{text Receive_delete_done}: the boundary event @{text Delete_done} widened with the new safe
-    generation and the new shard generations of the repository data. The boundary type has no
-    field for them and the SIP machine needs both: the Java has them in the
-    @{text RepositoryData} that the delete's response carries.
+  \<^item> @{text Receive_delete_done}: the boundary event @{text "Delete_done generation shard_generations"}
+    (the new safe generation and the new shard generations of the repository data, which the
+    Java has in the @{text RepositoryData} that the delete's response carries).
   \<^item> @{text Cleanup_done}: the root generation after the cleanup, equal to the expected one when
     the cleanup had nothing to write.
 \<close>
