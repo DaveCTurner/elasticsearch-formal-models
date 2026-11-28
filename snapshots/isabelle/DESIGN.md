@@ -981,3 +981,4 @@ Each use case is proved from the contracts alone.
 - **M14** Repository format versions and rolling upgrade.
 - **M15** Optional: a two-cluster misuse model (A4), an overlapping-namespace model (A7).
 - **M16** Much later and deliberately deferred: the full-cluster restart (JAVA-7, CS-G5, MT-G6).
+- **M17** Later, after M11: the repository object's local view of the repository data (applied `metadata`, `latestKnownRepoGen`, the cached `RepositoryData`, the non-atomic `updateState`, best-effort mode, the create's capture and read). Models JAVA-12 and restates A11's current-data assumption as a theorem (the maintainer asked for this as its own milestone).

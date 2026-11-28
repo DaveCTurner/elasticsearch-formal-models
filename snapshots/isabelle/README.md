@@ -454,12 +454,18 @@ milestones teach us more. Every milestone ends with a code review (M<n>-R) and a
 - **M15, optional.** A two-cluster misuse model for A4, or an overlapping-namespace model for A7.
 - **M16, much later, deliberately deferred.** The full-cluster restart that loses the in-progress queues (JAVA-7,
   contracts CS-G5 and MT-G6).
+- **M17, the repository object's local view of the repository data (later, after the takeover milestone M11).** The in-memory
+  `BlobStoreRepository` state that the model treats as atomic and always current: the applied `metadata`, `latestKnownRepoGen` and the cached
+  `RepositoryData`, updated from the applied cluster state by separate steps (a non-atomic `updateState`), the best-effort mode after a master
+  change, and the create's capture of the metadata followed by its read of the data. It is the model of JAVA-12 (the ordering race) and of the
+  baseline problem of JAVA-6 as seen by readers of the cache, and it restates A11's assumption (the create reads the safe data current when its
+  task runs) as a theorem about this local view. Its own milestone, as requested.
 
 Liveness is not planned. The modelling effort is for safety.
 
 Candidate Java issues in `JAVA_ISSUES.md` are resolved when their milestone arrives, not before: JAVA-3 at M5
 (reasoned not an issue, confirmed by the delete proof), JAVA-4, JAVA-6 and JAVA-8 at M7, JAVA-1 and JAVA-2 at M9,
-JAVA-7 at M16.
+JAVA-7 at M16, JAVA-12 at M17.
 
 If M1 to M5 turn out painful, change the abstraction before continuing. They
 are the cheapest place to discover that it is wrong.

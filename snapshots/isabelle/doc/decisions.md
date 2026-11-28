@@ -301,3 +301,8 @@ Entry format:
   - Why: the Java commits the root generation in one cluster-state task and a create is a cluster-state task that reads the safe data current at that time (maintainer), so the interval is not visible to a create. The guard removes steps only.
   - Risk and how to reverse: none. If the Java reads the data before the task (the cached `RepositoryData` captured at submission, `SnapshotsService.java:372-390`, with a resubmission when the repository metadata changed,
     lines 2073-2093), a create can in principle resolve against data that is one commit behind; that is not part of JAVA-10 and is a candidate separate issue (reported in the M5-9 report, not added to `JAVA_ISSUES.md`).
+- **D41: The repository's local view of the repository data (cache, `metadata`, `latestKnownRepoGen`) is a later milestone, M17** (user direction)
+  - Decision: the model keeps treating "the safe data now" as atomic and current (A11, D40). Modelling the in-memory `BlobStoreRepository` state (the non-atomic `updateState`, the cached
+    `RepositoryData`, best-effort mode, the create's capture and read) is its own milestone M17, after the takeover milestone M11. It is numbered after M16 to avoid renumbering and may run before M15.
+  - Why: user: it probably deserves its own milestone, later on.
+  - Risk and how to reverse: until M17 the theorems depend on JAVA-12's fix and JAVA-6's baseline (both recorded).
