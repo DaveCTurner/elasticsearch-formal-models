@@ -859,9 +859,11 @@ Each fault step in phase F ends with a short pass:
 - **M3.2** The contract framework: an event alphabet per subsystem, an environment whose moves are constrained by the
   rely conditions, and the pattern "this implementation model satisfies this guarantee under this rely" as a locale. It
   also holds the shared event `report_shard_generation` of SH and SIP. Basics theories, named for what they hold.
-- **M3.3** Fault-capable interfaces (rule 1 above): the alphabets with failure and ambiguous outcomes for the blob
-  container, the cluster-state task, the shard result, finalize, delete and publish, with the reliable semantics (one
-  outcome) and the alphabets recorded in the contract documents.
+- **M3.3** The framework fix (a rely may depend on the subsystem's local state, as SH-R1 requires) and the fault-capable
+  interfaces (rule 1 above), at the **boundaries between subsystems**: the event types with their failure and ambiguous
+  outcomes for the shard result, finalize, delete, publish and the cluster-state task result, recorded in the contract
+  documents. The blob container's internal responses are not widened until phase F, because that would force a failure
+  branch into every rule.
 - **M3.4** The SIP machine alone, with no blobs: snapshot entries and shard statuses (`INIT`, `SUCCESS`, `QUEUED` first),
   deletion entries, in-use markers, and the events of the contract. Prove SIP-G1 (one active shard snapshot per shard),
   SIP-G2 (generation hand-over), SIP-G3 (a delete excludes work), SIP-G4, SIP-G5, SIP-G7 and SIP-G10. SIP-G6 and
