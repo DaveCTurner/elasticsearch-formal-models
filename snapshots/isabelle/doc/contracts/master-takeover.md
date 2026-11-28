@@ -23,6 +23,8 @@ The other half of a failover. A zombie master (the old session) is the old maste
 ## Events in
 
 - **`new_master_elected`** on the winning node (`localNodeIsNewMaster`).
+- **`full_cluster_restart`** (deferred, CS-G5): a new master is elected in a cluster whose in-progress queues
+  are empty but whose `RepositoryMetadata` and blobs are as the previous incarnation left them.
 - The entries in cluster state, and the repository's blobs, as the old master left them.
 
 ## Events out
@@ -43,6 +45,12 @@ The other half of a failover. A zombie master (the old session) is the old maste
   made that they are ever removed.
 - **MT-G4 (no stale create).** A create request that was retried across the session boundary does not recreate a
   snapshot that was created and deleted meanwhile. **This is the #167743 hazard and is not guaranteed today.**
+- **MT-G6 (restart, deferred and not asserted).** After a full-cluster restart the lost queues must not leave
+  the repository corrupt or a published snapshot unrestorable: whatever was in flight is abandoned, the blobs it
+  wrote are unreferenced orphans or already referenced and complete, and `pending_generation > generation` is
+  resolved before the next write (RP-G7). **This guarantee is not claimed.** It is listed so that the case is not
+  forgotten, and because the maintainer suspects Java bugs here (JAVA-7). It is not modelled until a much later
+  milestone.
 - **MT-G5 (unknown generation).** If cluster state has no usable generation (full restart, re-registered
   repository), the generation is recovered by listing the root, and the pending generation still increases so a
   generation is never reused (A8).
@@ -75,3 +83,4 @@ None.
 - The exact takeover paths. To be read at the milestone that builds it.
 - Whether stranded entries are always resumed (a liveness matter, out of scope).
 - MT-G4: what in the Java rules out a stale create retry, and what the model must add to express it.
+- MT-G6 and the full-cluster restart: deferred until much later, on purpose (JAVA-7).
