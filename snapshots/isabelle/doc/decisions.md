@@ -168,3 +168,13 @@ Entry format:
     reports it as a possible safety bug (JAVA-8 shape) and stops with a precise statement.
   - Why: it is the one place the model's safety argument crosses A3, and one agent should concentrate on it.
   - Risk and how to reverse: may expose a real bug or need a new assumption; either is a result, not a failure.
+
+- **D22: M5.7 encodes A3 for snapshot ids, finds JAVA-10, and stops before the live-set proof** (my decision, M5.7)
+  - Decision: the system gets a ghost `system_created` and the create rule of the master takes an id outside it (A3, JAVA-8's fix). The six obligations are not yet discharged, and
+    `system_obligations` still assumes them. Reading the Java for the index containers found a second race of the JAVA-8 shape (a create resolves an index id against the safe data
+    while a delete is dropping it, JAVA-10). It is assumed fixed as A11 (`README.md`) and is not yet a guard of the create rule.
+  - Why: without the A3 guard a reused snapshot id puts a removed blob's derived name (`snap-S`, `meta-S`) back into a shard record's footprint, so
+    `obligation_removal_listed_blobs_unprotected` is false in the model, not just unproved. Without the A11 guard `obligation_removal_containers_unwritten` is false in the same way. The proof of the invariant
+    is more than one step: it needs also the links from the master's entries and markers to the store (see the report), which the components' guarantees do not give.
+  - Risk and how to reverse: the guard of A3 only removes steps, so the closure is unaffected; remove the ghost if the Java keeps the request's UUID (then JAVA-8 is a real bug the theorems cannot cover).
+
