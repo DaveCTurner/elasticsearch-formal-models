@@ -29,7 +29,7 @@ names and invariants earlier ones chose.
 | M3.4 | [M3-4.md](M3-4.md) | The blob-free SIP machine alone with its exclusion invariants | done (d5209ea) |
 | M3-R | [M3-R.md](M3-R.md) | Review and refactor M3 | done (b8d212b) |
 | M3-C | [M3-C.md](M3-C.md) | Contract review of M3 | done (cd7cca6) |
-| M4.1 | [M4-1.md](M4-1.md) | The shard snapshotter as a primary component (no decision gate) | todo |
+| M4.1 | [M4-1.md](M4-1.md) | The shard snapshotter as a primary component (no decision gate) | done (79eb241, dfbd739) |
 | M4.2 | M4-2.md | Root protocol as a primary component with callers FN and DC | todo |
 | M4.3 | M4-3.md | Finalizer as a primary component, index-metadata dedup, idempotent `add_snapshot` | todo |
 | M4-R | M4-R.md | Review and refactor M4 | todo |

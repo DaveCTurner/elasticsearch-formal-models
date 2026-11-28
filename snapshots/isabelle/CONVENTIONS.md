@@ -53,6 +53,14 @@ snapshots/isabelle/
                           entries, the write slot, the repository cleanup and the restores
   Snapshots_In_Progress_Guarantees.thy   the guarantee, the three obligations of the framework and
                           the named guarantees of the contract for every reachable state
+  Shard_Snapshotter_Contract.thy   the shard snapshotter as a primary component: its state (the data node's
+                          shard snapshots, the shared footprint with the INIT markers), its rules, the abstract
+                          rely, the guarantee clauses and the instance of the labelled rely-guarantee locale
+  Shard_Snapshotter_Rely.thy   a step that satisfies the rely keeps the guarantee (the environment obligation)
+  Shard_Snapshotter_Steps.thy, Shard_Snapshotter_Writes.thy   the generic step lemmas and one preservation lemma
+                          per rule (the local-step obligation)
+  Shard_Snapshotter_Guarantees.thy   the three obligations, the guarantee in every reachable state, SH-G1, SH-G2,
+                          SH-G4 and the system-level lemma
   Map_Utilities.thy       map restriction, update and domain lemmas (only if shared by several theories)
 
   Blob_Container.thy      BlobContainer: blobs, operations and their outcomes

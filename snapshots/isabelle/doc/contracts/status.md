@@ -61,6 +61,13 @@ until the system layer uses it (M6).
 
 ## SH, shard snapshotter (M2-C)
 
+The rows below describe the monolithic evidence. The component of M4.1 (`Shard_Snapshotter_*`, built over its own state and rules, no monolith theory)
+proves, for every step that satisfies the abstract rely `shard_rely` (environment obligation `Shard_Snapshotter_Rely.shard_guarantee_after_rely`) and for
+its own rules (`Shard_Snapshotter_Steps`, `Shard_Snapshotter_Writes`), the guarantee `shard_guarantee` in every reachable state
+(`Shard_Snapshotter_Guarantees.shard_guarantee_holds`). SH-G1: `sh_g1_success_blobs`, `shard_result_accepted`; SH-G2: `sh_g2_confinement`;
+SH-G4: `sh_g4_independence` (one key per step, containers disjoint); SH-R1: `in_flight_history_present`. SH-G3 and SH-G5 are as below (not modelled,
+stated by the rules). The relied-on conditions are the conjuncts of `shard_rely`; the report of M4.1 maps each to the component that discharges it.
+
 | Id | Status | Evidence | Note |
 | --- | --- | --- | --- |
 | SH-G1 | proved | `Integrity_Invariants`: `shard_snapshot_integrity` (`shard_position_integrity` at each position, `Report_shard_generation`: generation and `snap-` blobs complete), `in_progress_integrity`; `Shard_Generation_Invariants`: `shard_generation_invariant` (`shard_snapshots_listed`, `shard_generation_sound`); `Repository_Data`: `restorable` | The generation blob is a map from snapshot name to files: the new blob is the history plus an entry for `S` keyed by `S`'s name (`write_shard_generation_blob`), and the lower bound is per snapshot (`shard_snapshots_listed`, an inclusion). The shard-state identifier is not modelled. `shard_names_recorded` bounds the entry names above (an upper bound on names only: a delete must relax it). The Java's local abort on a duplicate name has no guard: `Shard_Generation_Preservation.write_shard_generation_blob_name_unused` proves it unreachable (M3.1). |
