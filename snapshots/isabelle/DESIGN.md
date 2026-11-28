@@ -927,15 +927,22 @@ Each fault step in phase F ends with a short pass:
   delete (is "finalization done" `onResponse` or `onDone`?). Model what the Java does.
 - **M5.3** Restore (RS-G1 to RS-G5), as a primary component, with the in-use rule (SIP-G7), so `restore_reads_succeed` holds with
   deletes.
-- **M5.4** The system composition. The framework so far describes one component and its environment. The system is a product
-  of components (the SIP machine and the data-node, finalizer, root-protocol, removal and restore components) with the shared
-  objects (the blob container, the repository metadata register) and the joint events (`report_shard_generation` and the
-  other boundary events). Provide the composition and its theorem: if every component satisfies its guarantee under its rely,
-  and each component's guarantee implies the others' rely, then every guarantee holds in the composite. This is the
-  assume-guarantee closure the contract index describes as one system-level induction. No component's implementation is opened.
-  Needs, from the reviews: joint events with **any number of participants** (the RP commit has three sides: RP, FN, SIP),
-  one root-event type shared by RP and FN, FN's shard-result view as shared state owned by SIP, and the framework changes of
-  `doc/decisions.md` D5.
+- **M5.4** The footprints (D14). Every finished component defines a `protects` footprint, the blobs it currently relies on, and proves it
+  stable under its own steps and any step that satisfies its rely: the shard snapshotter, the finalizer, the root protocol and the delete
+  (restore did it in M5.3; SIP is blob-free and the removal component protects nothing). Additive: new theories per component, no change
+  to the components. Each footprint also satisfies the removal component's assumption that removing blobs never grows it.
+- **M5.5** The system. A system state that contains the components' local states, the shared objects (the blob container, the repository
+  metadata register, the ghosts) and the SIP machine's state; a view from the system onto each component's local and shared parts; the
+  system step relation, in which every step is a local step of exactly one component (or a joint event of several) and looks like an
+  environment step to the others; the frame lemma saying so; and the **closure theorem**: if every component's guarantee holds in the
+  system and every system step of another component satisfies a component's rely, then every guarantee holds in every reachable system
+  state. The rely obligations are stated as explicit hypotheses here and proved in M5.6. Needs, from the reviews: joint events with any
+  number of participants (the RP commit has three sides), one root-event type shared by RP and FN, FN's shard-result view as a view of
+  SIP's state, and the framework changes of `doc/decisions.md` D5. No component's implementation is opened.
+- **M5.6** The rely discharge. Prove, for every pair of components, that a step of one satisfies the other's rely, citing guarantees
+  and the footprints; instantiate the removal component's abstract protected set by the union of the footprints plus the blobs the safe
+  data reaches (D14, D15: a fixed-but-unemitted list is a virtual record); state and prove the one cross-cutting protection clause. Then the
+  closure theorem of M5.5 is unconditional. This is where the complexity of the model will concentrate, and where the architecture is tested.
 - **M5-R, M5-C.**
 
 ### M6: the use cases (phase U)
