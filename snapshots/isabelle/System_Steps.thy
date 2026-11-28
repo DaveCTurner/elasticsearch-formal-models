@@ -118,6 +118,13 @@ text \<open>
   @{text sip_alone} requires the id of a create to be outside @{text system_created}. A retried
   create gets a new id. The fix is a change to the Java; at the pinned commit the id comes from the
   request, so a retry reuses it.
+
+  A11 (JAVA-10) is the guard on the index ids of the same event: the rule @{text sip_alone} also
+  requires the indices of the shards of a create to avoid the containers that the delete in flight
+  will drop (@{text delete_dropped_indices}) and the containers that a removal still has to drop
+  (@{text removal_dropped_indices}). At the pinned commit a create resolves an index id against the
+  safe data, which still names an index that a running delete is about to remove, so the model
+  needs this guard to be assumed fixed in the Java. The guards remove steps only.
 \<close>
 
 definition event_snapshots :: "sip_event option \<Rightarrow> snapshot_id set"
@@ -125,6 +132,71 @@ definition event_snapshots :: "sip_event option \<Rightarrow> snapshot_id set"
     (case event of
        Some (Create_snapshot snapshot_id _) \<Rightarrow> {snapshot_id}
      | _ \<Rightarrow> {})"
+
+text \<open>
+  The index ids that an event of the master introduces: the indices of the shards of a create.
+\<close>
+
+definition event_indices :: "sip_event option \<Rightarrow> index_id set"
+  where "event_indices event =
+    (case event of
+       Some (Create_snapshot _ keys) \<Rightarrow> fst ` keys
+     | _ \<Rightarrow> {})"
+
+text \<open>
+  The index ids of the containers that hold a blob.
+\<close>
+
+definition present_indices :: "repository_blob_store \<Rightarrow> index_id set"
+  where "present_indices repository_store =
+    {index. \<exists>blob_name. repository_store blob_name \<noteq> None \<and> blob_index blob_name = Some index}"
+
+text \<open>
+  The index containers that the delete in flight will drop, as far as the delete has fixed them
+  (JAVA-10, A11). The delete drops a listed container that the new data does not name
+  (@{const removed_containers}). Once it has listed the containers (@{text Rewrite_shards}) the
+  set is the listing without the indices of the data without the targets; before that, the
+  listing is not known, and the model takes the containers that are present now, without the
+  indices of the data that the delete read (or will read, at the expected generation) without the
+  targets. After the new data is built, and after it is reported, the set is fixed. A model of a
+  delete that does not exist is empty.
+\<close>
+
+definition remaining_indices ::
+  "snapshot_id set \<Rightarrow> repository_data \<Rightarrow> index_id set"
+  where "remaining_indices targets old =
+    data_indices (remove_snapshots targets (\<lambda>shard_key. None) old)"
+
+definition delete_dropped_indices :: "repository_blob_store \<Rightarrow> delete_local \<Rightarrow> index_id set"
+  where "delete_dropped_indices repository_store position =
+    (case position of
+       None \<Rightarrow> {}
+     | Some (List_root_blobs targets expected) \<Rightarrow>
+         present_indices repository_store
+           - (case repository_data_at repository_store expected of
+                Some old \<Rightarrow> remaining_indices targets old
+              | None \<Rightarrow> {})
+     | Some (Read_old_data targets expected root_blobs) \<Rightarrow>
+         present_indices repository_store
+           - (case repository_data_at repository_store expected of
+                Some old \<Rightarrow> remaining_indices targets old
+              | None \<Rightarrow> {})
+     | Some (List_index_containers targets expected root_blobs old) \<Rightarrow>
+         present_indices repository_store - remaining_indices targets old
+     | Some (Rewrite_shards run rewrite_map) \<Rightarrow>
+         run_containers run - remaining_indices (run_targets run) (run_old run)
+     | Some (Await_publication run rewrite_map new_data) \<Rightarrow>
+         removed_containers new_data (run_containers run)
+     | Some (Report_deleted run rewrite_map new_data published removals) \<Rightarrow> snd removals
+     | Some (Emit_removal_list run rewrite_map new_data published removals) \<Rightarrow> snd removals)"
+
+text \<open>
+  The index containers that a removal still has to drop.
+\<close>
+
+definition removal_dropped_indices :: "removal_local \<Rightarrow> index_id set"
+  where "removal_dropped_indices local =
+    (\<Union>record \<in> ran (removal_records local). removal_containers_left record)"
 
 text \<open>
   The result that the master records when it accepts a shard's report: the generation the shard
@@ -151,6 +223,9 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
       "\<lbrakk> sip_step (system_sip sys) event sip_after;
          sip_local_event (system_sip sys) event;
          event_snapshots event \<inter> system_created sys = {};
+         event_indices event
+           \<inter> (delete_dropped_indices (system_store (system_common sys)) (system_delete sys)
+                \<union> removal_dropped_indices (system_removal sys)) = {};
          sys' = sys\<lparr>
            system_sip     := sip_after,
            system_created := system_created sys \<union> event_snapshots event
