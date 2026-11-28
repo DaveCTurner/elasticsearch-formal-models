@@ -1,5 +1,5 @@
 theory Blob_Store_Repository
-  imports Repository_Data Cluster_State
+  imports Repository_Data_Cleanup Cluster_State
 begin
 
 section \<open>@{text BlobStoreRepository}\<close>

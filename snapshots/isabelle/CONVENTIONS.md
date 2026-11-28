@@ -40,6 +40,8 @@ snapshots/isabelle/
   Blob_Container.thy      BlobContainer: blobs, operations and their outcomes
   Repository_Data.thy     RepositoryData, ShardGenerations, IndexMetaDataGenerations, SnapshotInfo,
                           blob layout, reference graph, intact and restorable
+  Repository_Data_Cleanup.thy   the kinds of blob a restore reads and a cleanup removes, the cleanup
+                          list of a finalize, deleting such blobs, stores that only grow
   Cluster_State.thy       RepositoryMetadata, SnapshotsInProgress, SnapshotDeletionsInProgress,
                           RepositoryCleanupInProgress, RestoreInProgress, node membership,
                           the compare-and-set register, keyed by project_repo

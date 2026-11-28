@@ -5,6 +5,7 @@ session Snapshots = HOL +
     "Transition_System"
     "Blob_Container"
     "Repository_Data"
+    "Repository_Data_Cleanup"
     "Cluster_State"
     "Blob_Store_Repository"
     "Snapshot_Shards_Service"
