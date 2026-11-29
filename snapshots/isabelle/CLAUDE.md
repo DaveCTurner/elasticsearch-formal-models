@@ -54,11 +54,12 @@ expect them to help, and do not run them as a routine step.
 
 ```sh
 python3 -I ../../ZenWithTerms/isabelle-simple/format_isabelle.py *.thy
-/Applications/Isabelle2025-2.app/bin/isabelle build \
-  -o threads=8 -o parallel_proofs=1 -o timeout=1000 -o quick_and_dirty=false -D .
+/Applications/Isabelle2025-2.app/bin/isabelle build -b \
+  -o threads=8 -o parallel_proofs=1 -o timeout=300 -o quick_and_dirty=false -D .
 ```
 
-The formatter changes only whitespace and is idempotent. The build must finish with no errors. With `threads=8 -o parallel_proofs=1` a full
+The formatter changes only whitespace and is idempotent. The build must finish with no errors. **Pass `-b`:** without it `isabelle build` writes no heap image
+for this session (nothing depends on it), so the next `process_theories` has to build one itself (2.5 minutes at one thread; measured in M5.6, D62). With `threads=8 -o parallel_proofs=1` a full
 rebuild of the session takes about 40 seconds on the 12-core development machine (it took about 2.5 minutes with `threads=1`; measured in M5.6, D61). Always pass the same `-o` options
 as the build, because Isabelle treats a heap built with different options as stale and rebuilds it.
 Never pass `-o quick_and_dirty` or `-o skip_proofs`, and never commit a `sorry`.
@@ -89,18 +90,21 @@ For the System_* theories (state, steps, links, live set, obligations, per-compo
 ## The fast loop for a new theory (about 8 seconds): `process_theories` on top of the built heap
 
 Do not rebuild the whole session to check a new theory. Build the session once (the command above), then check the new theory against its heap, in a directory that is NOT listed in `ROOT`
-(use `wip/`), importing the session's theories with the `Snapshots.` prefix:
+(use `wip/`), importing the session's theories with the `Snapshots.` prefix. Use ONE thread here, so that a looping command is the last thing in the log and you can see which command it is:
 
 ```sh
-/Applications/Isabelle2025-2.app/bin/isabelle process_theories \
+timeout 300 /Applications/Isabelle2025-2.app/bin/isabelle process_theories \
   -d . -D wip -l Snapshots \
-  -o threads=8 -o parallel_proofs=1 -o timeout=1000 -o quick_and_dirty=false \
-  -O Wip_Theory 2>&1 | grep -B2 -A22 "At command\|Timeout\|rror\|Finished" | head -60
+  -o threads=1 -o parallel_proofs=0 -o timeout=300 -o quick_and_dirty=false \
+  -O Wip_Theory 2>&1 | tail -60
 ```
 
 - `theory Wip_Theory imports "Snapshots.System_Closure" begin ... end` (the heap supplies every theory of `Snapshots`, so only the new theory is checked: about 1 second plus about 7 seconds to load
-  the heap). Name several theories on the command line if they import each other.
-- The `-o` options MUST be identical to the build's (`threads=8 -o parallel_proofs=1 -o timeout=1000 -o quick_and_dirty=false`). With different options Isabelle rebuilds `Snapshots` first (about 40 seconds).
+  the heap). Name several theories on the command line if they import each other. Do not filter the output hard (`tail`, not a narrow `grep`): a looping command shows as a missing `Finished`.
+- Why the `-b`: `isabelle build -b` writes the session's heap image (about 78 MB), which `process_theories -l Snapshots` loads. Without `-b` there is no heap and `process_theories` builds one (printing
+  `Building Snapshots`, 2.5 minutes at one thread). `threads`, `parallel_proofs` and `timeout` may differ freely between `build` and `process_theories`; none of them causes a rebuild (measured, D62).
+  If `process_theories` prints `Building Snapshots`, the heap is missing or stale: let it finish, or run the build command above first.
 - The heap does not exist while a full build is running (Isabelle removes it at the start), so do not run this concurrently with a build.
+- If the full build times out, it does not say which command looped: rerun the failing theory with the command above (one thread) and read the end of the log.
 - Editing a theory that is already in `Snapshots` needs the full rebuild. When a `wip/` theory builds, move it to the session directory, list it in `ROOT` and commit. An unfinished one stays in `wip/`, is committed
   as `<step id>: WIP ...` and is listed in your hand-back (D45).

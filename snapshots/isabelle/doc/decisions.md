@@ -427,3 +427,12 @@ Entry format:
   - Why: agents were spending about 40 minutes before their first commit, mostly in 2.5-minute full builds (a transcript trace of one agent: 10 builds, 6 failed).
   - Risk and how to reverse: more threads use more memory (not observed to matter on this machine) and may change timings; revert to `threads=1` in `CLAUDE.md`. A previous report that `process_theories` does not work for a new theory
     was an option mismatch or the wrong logic: with `-l Snapshots` and identical options it works.
+- **D62: `process_theories` uses one thread; the build needs `-b`; the build timeout is 300** (user direction, then measured)
+  - Decision: the user explained that `threads=1` was there so that, in `process_theories`, a looping command is the last line of the log; it does not belong in `build`. Measured in M5.6: plain `isabelle build -D .`
+    writes NO heap image for `Snapshots` (nothing depends on it), so the next `process_theories -l Snapshots` builds one itself, at its own thread count (2.5 minutes at one thread); that was the 'rebuild' seen in earlier tests, which I had
+    wrongly put down to option mismatches. With `isabelle build -b` the heap (about 78 MB) is written and `process_theories` at `threads=1 -o parallel_proofs=0` takes 8 seconds with no rebuild; `threads`, `parallel_proofs`
+    and `timeout` may differ between the tools. So the fast loop uses `threads=1 -o parallel_proofs=0` and the build uses `-b -o threads=8 -o parallel_proofs=1`. The session timeout is lowered from 1000 to 300 (a build takes about
+    40 s; D4 set 1000 for a 65 s build). `scripts/make_theory_index.py --build` builds with `-b` and `threads=8` and restores a clean heap afterwards. `CLAUDE.md` and `steps/COMMON.md` are updated; a loop in the full build is
+    located by rerunning the theory in the fast loop.
+  - Why: user correction; the measurements remove the 2.5-minute rebuild.
+  - Risk and how to reverse: none known; a timeout of 300 may need raising if the session grows. D61's statement that the options must be identical was wrong in its reason: the missing `-b` was the cause.

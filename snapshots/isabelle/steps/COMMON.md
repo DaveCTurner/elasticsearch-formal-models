@@ -113,6 +113,5 @@ For the System_* theories read `doc/system-digest.md` first: it says what each h
 
 ## Fast builds (D61)
 
-The full build now takes about 40 seconds with `-o threads=8 -o parallel_proofs=1` (CLAUDE.md has the command), and a new theory can be checked in about 8 seconds with `process_theories` against the built
-heap (CLAUDE.md, 'The fast loop'). Develop new theories in `wip/` (not listed in `ROOT`) with the fast loop, and run the full build before each commit. Use the same `-o` options everywhere: a mismatch makes
-Isabelle rebuild the session.
+The full build now takes about 40 seconds with `-o threads=8 -o parallel_proofs=1 -o timeout=300` (CLAUDE.md has the command, which needs `-b` so the heap is written), and a new theory can be checked in about 8 seconds with `process_theories` against the built
+heap (CLAUDE.md, 'The fast loop'). Develop new theories in `wip/` (not listed in `ROOT`) with the fast loop, and run the full build before each commit. `process_theories` uses ONE thread (so a hang is the last line of the log); `threads`, `parallel_proofs` and `timeout` may differ between the tools, `quick_and_dirty=false` must always be passed and the build must use `-b` (CLAUDE.md).

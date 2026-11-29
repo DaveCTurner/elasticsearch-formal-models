@@ -13,7 +13,8 @@ Output: doc/theory-index.md (one line per theory) and doc/index/<Theory>.txt (on
 run it again at the end of an agent run (CLAUDE.md).
 
 `--build` removes the heap and database of the session (never of its parents, never `build -f`), which
-is how CLAUDE.md says to force a recheck of this session only, and then builds with `-o export_theory`.
+is how CLAUDE.md says to force a recheck of this session only, builds with `-o export_theory`, indexes, and then
+removes the heap again and rebuilds without `export_theory` (so the heap is written by a build with `-b`, without `export_theory`). About 90 seconds.
 Do not run it while another agent is building the same session.
 """
 import argparse, glob, os, re, shutil, subprocess, sys, tempfile
@@ -89,8 +90,8 @@ def main():
                          os.path.join(heap, "log", args.session + ".gz")):
                 if os.path.exists(path):
                     os.remove(path)
-        run([ISABELLE, "build", "-o", "export_theory", "-o", "threads=1", "-o", "timeout=1000",
-             "-o", "quick_and_dirty=false", "-d", args.dir, args.session])
+        run([ISABELLE, "build", "-b", "-o", "export_theory", "-o", "threads=8", "-o", "parallel_proofs=1",
+             "-o", "timeout=300", "-o", "quick_and_dirty=false", "-d", args.dir, args.session])
 
     export_dir = tempfile.mkdtemp(prefix="theory-export-")
     try:
@@ -160,6 +161,17 @@ def main():
         print("indexed %d theories into %s" % (len(summary), args.out))
     finally:
         shutil.rmtree(export_dir, ignore_errors=True)
+        if args.build:
+            # Leave a clean heap (written with -b, without export_theory) for process_theories.
+            for heap in glob.glob(os.path.expanduser("~/.isabelle/Isabelle2025-2/heaps/*")):
+                for path in (os.path.join(heap, args.session),
+                             os.path.join(heap, "log", args.session + ".db"),
+                             os.path.join(heap, "log", args.session + ".gz")):
+                    if os.path.exists(path):
+                        os.remove(path)
+            run([ISABELLE, "build", "-b", "-o", "threads=8", "-o", "parallel_proofs=1", "-o", "timeout=300",
+                 "-o", "quick_and_dirty=false", "-d", args.dir, args.session],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 if __name__ == "__main__":
