@@ -1,5 +1,5 @@
 theory System_Obligations
-  imports System_Discharge System_Dropping_Containers
+  imports System_Discharge System_Removal_Obligations
 begin
 
 section \<open>The obligations: the rely conjuncts that cross components\<close>
@@ -59,12 +59,6 @@ locale system_obligations =
     and obligation_removal_container_blobs_unprotected:
     "\<lbrakk> live_set sys; others_step Removal_component sys sys' \<rbrakk> \<Longrightarrow>
        system_removal.rely_removal_container_blobs_unprotected
-           (system_removal sys)
-           (removal_shared_of sys)
-           (removal_shared_of sys')"
-    and obligation_removal_containers_unwritten:
-    "\<lbrakk> live_set sys; others_step Removal_component sys sys' \<rbrakk> \<Longrightarrow>
-       system_removal.rely_removal_containers_unwritten
            (system_removal sys)
            (removal_shared_of sys)
            (removal_shared_of sys')"
