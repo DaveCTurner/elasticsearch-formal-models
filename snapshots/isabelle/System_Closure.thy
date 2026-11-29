@@ -257,18 +257,43 @@ next
     and live: "live_set state" by auto
   from live have roots: "live_root_blobs state" and publications: "live_publications state"
     and uuids: "live_used_uuids state" and links: "snapshot_links state"
-    and fresh: "live_fresh_snapshots state" and containers: "live_containers state"
+    and fresh: "live_fresh_snapshots state" and dropping: "dropping_containers state"
     and listed: "live_delete_listed state" and clinks: "container_links state"
+    and records: "link_records_active state" and minted: "live_minted state"
+    and store_minted: "link_store_minted state" and runs_minted: "link_runs_minted state"
+    and restores: "link_restores state" and targets: "link_delete_targets state"
+    and old: "link_old_data state" and rows: "link_restore_rows state"
     by (simp_all add: live_set_def)
+  from links have finalize_slot: "link_finalize_slot state" and delete_slot: "link_delete_slot state"
+    by (simp_all add: snapshot_links_def)
+  from clinks have markers: "link_markers_init state" and data: "link_root_data state"
+    and results: "link_results state" and register: "link_register_safe state"
+    and expected: "link_expected_safe state"
+    by (simp_all add: container_links_def)
+  from dropping_containers_live_containers[OF dropping]
+  have containers: "live_containers state" .
+  from system_closure[OF reachable guarantee live step]
+  have guarantee': "system_guarantee state'" .
+  from link_restore_data_holds[OF guarantee restores targets old rows]
+  have restore_data: "link_restore_data state" .
   from system_closure[OF reachable guarantee live step]
     live_fresh_snapshots_step[OF guarantee links containers listed fresh step]
     live_delete_listed_step[OF guarantee links listed step]
-    obligation_live_set_preserved_l3[OF reachable guarantee live step]
+    dropping_containers_step[OF guarantee finalize_slot delete_slot register expected results markers data
+      records runs_minted restore_data dropping step]
     live_used_uuids_step[OF guarantee uuids step]
     snapshot_links_step[OF guarantee links step]
     container_links_step[OF guarantee links clinks step]
     live_root_blobs_step[OF guarantee publications roots step]
     live_publications_step[OF guarantee publications step]
+    link_records_active_step[OF markers records step]
+    live_minted_step[OF guarantee finalize_slot delete_slot register expected results markers data minted step]
+    link_store_minted_step[OF guarantee minted store_minted step]
+    link_runs_minted_step[OF store_minted runs_minted step]
+    link_restores_step[OF restores step]
+    link_delete_targets_step[OF delete_slot targets step]
+    link_old_data_step[OF guarantee guarantee' finalize_slot delete_slot register expected old step]
+    link_restore_rows_step[OF guarantee guarantee' restores targets old rows step]
   show ?case by (simp add: live_set_def)
 qed
 

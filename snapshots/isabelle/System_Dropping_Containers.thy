@@ -1,5 +1,5 @@
 theory System_Dropping_Containers
-  imports System_Record_Links
+  imports System_Restore_Links
 begin
 
 section \<open>Every index of the system is minted, and so is the index of any blob in the store\<close>
@@ -870,21 +870,6 @@ qed auto
 
 subsection \<open>The commit of a delete fixes the containers to drop\<close>
 
-text \<open>
-  A restore that is running holds the data of the snapshot it restores, and a snapshot with a
-  restore running is never a target of a delete (SIP-G7): so the new data of a delete that has not
-  committed yet still names every index that a running restore reads.
-\<close>
-
-definition link_restore_data :: "system \<Rightarrow> bool"
-  where "link_restore_data sys =
-    (\<forall>run rewrite_map new_data.
-       system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
-                                     run
-                                     rewrite_map
-                                     new_data)
-       \<longrightarrow> restore_indices (system_restore sys) \<subseteq> data_indices new_data)"
-
 lemma finalize_indices_idle:
   assumes "link_finalize_slot sys" and "link_delete_slot sys"
     and "system_delete sys = Some position" and "\<not> delete_position_emitting position"
@@ -1109,5 +1094,49 @@ lemma dropping_containers_live_containers:
   shows "live_containers sys"
   using assms
   by (auto simp: live_containers_def dropping_containers_def dropping_def removal_left_def live_indices_def)
+
+subsection \<open>The live set\<close>
+
+text \<open>
+  The conjunction of the clauses and the links that every reachable state satisfies. The links of the
+  containers (the containers a removal or a delete still has to drop are outside the live indices
+  and minted) and of the restores come last.
+\<close>
+
+definition live_set :: "system \<Rightarrow> bool"
+  where "live_set sys =
+    (live_used_uuids sys
+     \<and> live_fresh_snapshots sys
+     \<and> dropping_containers sys
+     \<and> live_root_blobs sys
+     \<and> live_publications sys
+     \<and> snapshot_links sys
+     \<and> live_delete_listed sys
+     \<and> container_links sys
+     \<and> link_records_active sys
+     \<and> live_minted sys
+     \<and> link_store_minted sys
+     \<and> link_runs_minted sys
+     \<and> link_restores sys
+     \<and> link_delete_targets sys
+     \<and> link_old_data sys
+     \<and> link_restore_rows sys)"
+
+lemma live_set_initial:
+  assumes "system_initial sys"
+  shows "live_set sys"
+proof -
+  from assms have "removal_records (system_removal sys) = Map.empty"
+    by (simp add: system_initial_def system_removal.removal_initial_def)
+  then show ?thesis
+    by (simp add: live_set_def live_used_uuids_def live_fresh_snapshots_def
+        live_root_blobs_def snapshot_links_initial[OF assms] live_delete_listed_initial[OF assms]
+        live_publications_initial[OF assms] container_links_initial[OF assms]
+        dropping_containers_initial[OF assms] link_records_active_initial[OF assms]
+        live_minted_initial[OF assms] link_store_minted_initial[OF assms]
+        link_runs_minted_initial[OF assms] link_restores_initial[OF assms]
+        link_delete_targets_initial[OF assms] link_old_data_initial[OF assms]
+        link_restore_rows_initial[OF assms])
+qed
 
 end

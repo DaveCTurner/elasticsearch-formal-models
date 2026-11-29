@@ -1,5 +1,5 @@
 theory System_Obligations
-  imports System_Discharge System_Live_Indices
+  imports System_Discharge System_Dropping_Containers
 begin
 
 section \<open>The obligations: the rely conjuncts that cross components\<close>
@@ -36,8 +36,7 @@ text \<open>
   The live set (@{text System_Live_Set}) is what the six obligations need: each takes it as a
   premise. The closure proves it together with the guarantees in one induction
   (@{text System_Closure}), because the obligations need it and its preservation needs the
-  guarantees. Its preservation by every step is the last two hypotheses of the locale (the clauses for the used identifiers and the containers); the clauses of the roots and of the publications are theorems of @{text System_Live_Set}, and the work of
-  the proof that remains.
+  guarantees. Its preservation by every step is a theorem of @{text System_Closure}.
 \<close>
 
 locale system_obligations =
@@ -85,9 +84,6 @@ locale system_obligations =
        fst removals \<inter> system_protected (removal_shared_of sys) = {}
        \<and> container_blobs (system_store (system_common sys)) (snd removals)
            \<inter> system_protected (removal_shared_of sys) = {}"
-    and obligation_live_set_preserved_l3:
-    "\<lbrakk> system_reachable sys; system_guarantee sys; live_set sys; system_step participants sys sys' \<rbrakk> \<Longrightarrow>
-       live_containers sys'"
 
 context system_obligations
 begin
