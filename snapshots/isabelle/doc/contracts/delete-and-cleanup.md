@@ -145,6 +145,8 @@ DC-G4, DC-G5 and the list of DC-G1 and DC-G6 (see status.md). The delete takes a
 snapshot names and a sound history (`history_sound`: the shard generation blob has, for each snapshot the data records for the shard, an entry that includes the
 files of the snapshot's `snap-` blob). That is the system-level sound shard generation clause (D7), proved by no component yet.
 
+**In the system** (M5.5, M5.6, M5-AC; `doc/system-digest.md`). The delete and the tails are two of the seven components of `System_State`. The commit of a delete is the joint step `root_publish_delete` (Root, Delete and SIP: the register's commit, the master's re-basing of entries and deletes and the safe generation, one cluster-state task, D68); the delete entry is removed by the later step `delete_report`. The protected set `system_protected` instantiates the tails' parameter. DC-R1 to DC-R6 are theorems of `System_Discharge`, `System_Listed_Blobs`, `System_Closure` and `System_Removal_Obligations`.
+
 **The removal tails component** (M5.2: `Removal_Tails_Contract`, `_Rely`, `_Steps`, `_Guarantees`; imports data-level theories only). Local state: the removal records (several at once: the list as received,
 fixed, and the blobs and containers still to do) and a ghost of the lists received. Shared state: the blob store and an opaque view. The **protected set is a parameter** of the locale `removal_tails`
 (`protected_blobs`, a function of the shared state), instantiated by the composition. Rules: receive a finalize list (`Cleanup_list`) or a delete list (`Delete_cleanup_list`), remove one blob, list one container

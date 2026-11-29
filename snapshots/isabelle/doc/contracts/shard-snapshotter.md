@@ -83,17 +83,22 @@ the new `index-` blob as an orphan.
   history it read (the entries of the generation it was given) with one entry added, for `S`'s name, holding `S`'s files:
   nothing in the history is lost and nothing else is added. This is the half of SH-G1 that the component could not state, because the
   record did not keep the history it read. It needs a history ghost in the SH record. It is what the delete needs when it rewrites the
-  blob, and what the sound shard generation clause at the system layer cites. Not modelled yet; scheduled with the create use case (M6.1).
+  blob (its absence is the debt DC-R7 and D65 name: `fault-plan.md`), and what the sound shard generation clause at the system layer cites. Not modelled yet; scheduled with the create use case (M6.1).
 ## Rely conditions
 
 - **SH-R1 (history stays).** From the start until the master accepts its result, the blob `index-g` and every
   data blob that the history lists are present: nothing removes them. Discharged by: SIP-G3 (no delete runs
-  while a shard snapshot runs) and DC-G2 (a cleanup removes only unreferenced blobs, and these are referenced
-  by the data of the safe generation that gave `g`).
+  while a shard snapshot runs) and DC-G2 (a removal tail, of a finalize or of a delete, never removes a protected blob, and the
+  history blobs are in the shard snapshotter's own footprint `shard_protects`). System: `obligation_shard_history_stays`.
 - **SH-R2 (serial per shard).** No other shard snapshot of the same shard starts from the same generation
   `g` until this one completes. Discharged by: SIP-G1, SIP-G2.
-- **SH-R3 (snapshot id not reused).** The id `S` is not being created, finalized or deleted concurrently by
-  another actor, so `snap-S` is written only by this shard snapshot. Discharged by: SIP-G9, FN-R3.
+- **SH-R3 (snapshot id not reused; confinement).** Two parts. (a) The id `S` is not being created, finalized or deleted concurrently by
+  another actor, so `snap-S` is written only by this shard snapshot, and a newly published status names a shard with no
+  shard-level blob of that snapshot and an intact generation blob. Discharged by: SIP-G9, FN-R3 (A3, JAVA-8; system:
+  `obligation_shard_snapshot_statuses`). (b) **Confinement (weakened by D19, D20).** The environment writes no snapshot blob or data blob
+  inside a shard container and never overwrites a blob there; it may remove blobs. The one thing it may add is a shard generation blob with a
+  fresh (used) UUID that no running shard snapshot reads: the delete writes one when it rewrites a shard. The earlier text
+  forbade any new blob in a shard container, which the delete falsifies. System: `obligation_shard_confined`.
 - **SH-R4 (atomic reads).** A9. Discharged by: BC-G2.
 - **SH-R5 (UUID freshness).** A3.
 
