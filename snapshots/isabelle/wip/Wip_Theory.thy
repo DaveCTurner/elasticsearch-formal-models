@@ -1789,4 +1789,222 @@ lemma delete_step_rewrites:
     delete_receive_published_def delete_report_done_def delete_emit_removal_list_def
   by (elim disjE exE conjE) (auto simp: initial_rewrites_def Let_def split: if_splits)
 
+
+lemma system_step_not_both:
+  assumes "system_step participants sys sys'"
+  shows "system_finalize sys' = system_finalize sys \<or> system_delete sys' = system_delete sys"
+  using assms by (cases rule: system_step.cases) auto
+
+primrec finalize_position_existing_all :: "finalize_position \<Rightarrow> repository_data option"
+  where "finalize_position_existing_all (Read_existing_data snapshot_id results expected) = None"
+  | "finalize_position_existing_all (Write_snapshot_metadata snapshot_id results expected existing metas outstanding)
+       = Some existing"
+  | "finalize_position_existing_all (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)
+       = Some existing"
+  | "finalize_position_existing_all (Report_finalized snapshot_id expected existing new_data published cleanup_list)
+       = Some existing"
+  | "finalize_position_existing_all (Emit_cleanup_list snapshot_id expected existing new_data published cleanup_list)
+       = Some existing"
+
+primrec delete_position_rewrites :: "delete_position \<Rightarrow> shard_rewrites option"
+  where "delete_position_rewrites (List_root_blobs targets expected) = None"
+  | "delete_position_rewrites (Read_old_data targets expected root_blobs) = None"
+  | "delete_position_rewrites (List_index_containers targets expected root_blobs old) = None"
+  | "delete_position_rewrites (Rewrite_shards run rewrite_map) = Some rewrite_map"
+  | "delete_position_rewrites (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data) = Some rewrite_map"
+  | "delete_position_rewrites (Report_deleted run rewrite_map new_data published removals) = Some rewrite_map"
+  | "delete_position_rewrites (Emit_removal_list run rewrite_map new_data published removals) = None"
+
+lemma finalizer_step_existing:
+  assumes "finalizer_step local shared event local' shared'" and "local' = Some position'"
+    and "finalize_position_existing_all position' = Some existing'"
+  shows "(\<exists>position. local = Some position \<and> finalize_position_existing_all position = Some existing')
+         \<or> (\<exists>snapshot_id results expected. local = Some (Read_existing_data snapshot_id results expected))"
+  using finalizer_step_shape[OF assms(1)] assms(2,3) by (elim disjE exE conjE) auto
+
+lemma finalize_existing_used:
+  assumes "link_generations_chosen sys" and "system_finalize sys = Some position"
+    and "finalize_position_existing_all position = Some existing"
+    and "shard_generations existing index shard = Some (Shard_generation uuid)"
+  shows "uuid \<in> chosen_uuids (system_common sys)"
+proof -
+  have "data_generations_used (used_generations sys) existing"
+    using assms(1-3) by (cases position) (auto simp: link_generations_chosen_def finalize_generations_used_def)
+  from this[unfolded data_generations_used_def] assms(4) have "Shard_generation uuid \<in> used_generations sys"
+    by blast
+  then show ?thesis by (simp add: used_generations_def)
+qed
+
+definition link_rewrites_fresh :: "system \<Rightarrow> bool"
+  where "link_rewrites_fresh sys =
+    (\<forall>fposition existing dposition rewrite_map. system_finalize sys = Some fposition
+       \<longrightarrow> finalize_position_existing_all fposition = Some existing
+       \<longrightarrow> system_delete sys = Some dposition
+       \<longrightarrow> delete_position_rewrites dposition = Some rewrite_map
+       \<longrightarrow> (\<forall>key retained blobs uuid index shard.
+              rewrite_map key = Some (Shard_rewritten (Updated_shard_generation uuid) retained blobs)
+              \<longrightarrow> shard_generations existing index shard \<noteq> Some (Shard_generation uuid)))"
+
+lemma link_rewrites_fresh_initial:
+  assumes "system_initial sys"
+  shows "link_rewrites_fresh sys"
+  using assms by (simp add: link_rewrites_fresh_def system_initial_def delete_initial_def)
+
+lemma link_rewrites_fresh_step:
+  assumes chosen0: "link_generations_chosen sys" and chosen: "link_generations_chosen sys'" and fslot: "link_finalize_slot sys" and dslot: "link_delete_slot sys"
+    and fresh: "link_rewrites_fresh sys" and step: "system_step participants sys sys'"
+  shows "link_rewrites_fresh sys'"
+  unfolding link_rewrites_fresh_def
+proof (intro allI impI)
+  fix fposition' existing' dposition' rewrite_map' key retained blobs uuid index shard
+  assume newf: "system_finalize sys' = Some fposition'"
+    and exf: "finalize_position_existing_all fposition' = Some existing'"
+    and newd: "system_delete sys' = Some dposition'"
+    and exd: "delete_position_rewrites dposition' = Some rewrite_map'"
+    and upd: "rewrite_map' key = Some (Shard_rewritten (Updated_shard_generation uuid) retained blobs)"
+  show "shard_generations existing' index shard \<noteq> Some (Shard_generation uuid)"
+  proof
+    assume gen: "shard_generations existing' index shard = Some (Shard_generation uuid)"
+    from finalize_existing_used[OF chosen newf exf gen]
+    have in_chosen': "uuid \<in> chosen_uuids (system_common sys')" .
+    have old: "\<And>fposition dposition rewrite_map. system_finalize sys = Some fposition
+        \<Longrightarrow> finalize_position_existing_all fposition = Some existing'
+        \<Longrightarrow> system_delete sys = Some dposition
+        \<Longrightarrow> delete_position_rewrites dposition = Some rewrite_map
+        \<Longrightarrow> rewrite_map key = Some (Shard_rewritten (Updated_shard_generation uuid) retained blobs)
+        \<Longrightarrow> False"
+      using fresh[unfolded link_rewrites_fresh_def] gen by blast
+    from system_step_not_both[OF step] show False
+    proof
+      assume fsame: "system_finalize sys' = system_finalize sys"
+      from fsame newf have fold: "system_finalize sys = Some fposition'" by simp
+      from system_step_delete_copy[OF step] show False
+      proof (rule disjE)
+        assume "system_delete sys' = system_delete sys
+          \<and> (repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
+              \<or> (\<exists>snapshot_id published.
+                     sip_step (system_sip sys) (Some (Receive_finalize_response (Finalize_done snapshot_id published)))
+                       (system_sip sys')))"
+        then have "system_delete sys = Some dposition'" using newd by simp
+        from old[OF fold exf this exd upd] show False .
+      next
+        assume "\<exists>event shared_after.
+               delete_step (system_delete sys) (delete_view (system_common sys)) event
+                 (system_delete sys') shared_after
+               \<and> ((\<forall>reported reported_shards. event \<noteq> Some (Delete_reported (Delete_done reported reported_shards)))
+                    \<longrightarrow> repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys))"
+        then obtain event shared_after where
+          fstep: "delete_step (system_delete sys) (delete_view (system_common sys)) event
+                     (system_delete sys') shared_after" by blast
+        note rw = delete_step_rewrites[OF fstep]
+        show False
+        proof (cases dposition')
+          case (Rewrite_shards run' rewrite_map'')
+          with exd have rm: "rewrite_map'' = rewrite_map'" by simp
+          from rw newd Rewrite_shards upd rm have
+            "(\<exists>rewrite_map. system_delete sys = Some (Rewrite_shards run' rewrite_map)
+                 \<and> rewrite_map key = Some (Shard_rewritten (Updated_shard_generation uuid) retained blobs))
+             \<or> uuid \<notin> chosen_uuids (delete_view (system_common sys))" by blast
+          then show False
+          proof
+            assume "\<exists>rewrite_map. system_delete sys = Some (Rewrite_shards run' rewrite_map)
+                 \<and> rewrite_map key = Some (Shard_rewritten (Updated_shard_generation uuid) retained blobs)"
+            then obtain rewrite_map where pos: "system_delete sys = Some (Rewrite_shards run' rewrite_map)"
+              and "rewrite_map key = Some (Shard_rewritten (Updated_shard_generation uuid) retained blobs)" by blast
+            from pos have pr: "delete_position_rewrites (Rewrite_shards run' rewrite_map) = Some rewrite_map" by simp
+            with old[OF fold exf pos pr] show False using \<open>rewrite_map key = Some (Shard_rewritten (Updated_shard_generation uuid) retained blobs)\<close> by simp
+          next
+            assume "uuid \<notin> chosen_uuids (delete_view (system_common sys))"
+            then have "uuid \<notin> chosen_uuids (system_common sys)" by (simp add: delete_view_def)
+            with finalize_existing_used[OF chosen0 fold exf gen] show False by simp
+          qed
+        next
+          case (Await_publication run' rewrite_map'' new_data')
+          with exd have rm: "rewrite_map'' = rewrite_map'" by simp
+          from rw newd Await_publication have
+            "system_delete sys = Some (Rewrite_shards run' rewrite_map'')
+             \<or> (\<exists>new_data. system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run' rewrite_map'' new_data))"
+            by blast
+          then show False
+          proof
+            assume pos: "system_delete sys = Some (Rewrite_shards run' rewrite_map'')"
+            have pr: "delete_position_rewrites (Rewrite_shards run' rewrite_map'') = Some rewrite_map''" by simp
+            from rm upd have upd2: "rewrite_map'' key = Some (Shard_rewritten (Updated_shard_generation uuid) retained blobs)" by simp
+            from old[OF fold exf pos pr upd2] show False .
+          next
+            assume "\<exists>new_data. system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run' rewrite_map'' new_data)"
+            then obtain new_data where pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run' rewrite_map'' new_data)" by blast
+            have pr: "delete_position_rewrites (Delete_Snapshots_Contract.Await_publication run' rewrite_map'' new_data) = Some rewrite_map''" by simp
+            from rm upd have upd2: "rewrite_map'' key = Some (Shard_rewritten (Updated_shard_generation uuid) retained blobs)" by simp
+            from old[OF fold exf pos pr upd2] show False .
+          qed
+        next
+          case (Report_deleted run' rewrite_map'' new_data' published' removals')
+          with exd have rm: "rewrite_map'' = rewrite_map'" by simp
+          from rw newd Report_deleted have
+            "(\<exists>published removals. system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run' rewrite_map'' new_data')
+                   \<or> system_delete sys = Some (Report_deleted run' rewrite_map'' new_data' published removals))"
+            by blast
+          then obtain published removals where
+            pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run' rewrite_map'' new_data')
+                   \<or> system_delete sys = Some (Report_deleted run' rewrite_map'' new_data' published removals)" by blast
+          then show False
+          proof
+            assume pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run' rewrite_map'' new_data')"
+            have pr: "delete_position_rewrites (Delete_Snapshots_Contract.Await_publication run' rewrite_map'' new_data') = Some rewrite_map''" by simp
+            from rm upd have upd2: "rewrite_map'' key = Some (Shard_rewritten (Updated_shard_generation uuid) retained blobs)" by simp
+            from old[OF fold exf pos pr upd2] show False .
+          next
+            assume pos: "system_delete sys = Some (Report_deleted run' rewrite_map'' new_data' published removals)"
+            have pr: "delete_position_rewrites (Report_deleted run' rewrite_map'' new_data' published removals) = Some rewrite_map''" by simp
+            from rm upd have upd2: "rewrite_map'' key = Some (Shard_rewritten (Updated_shard_generation uuid) retained blobs)" by simp
+            from old[OF fold exf pos pr upd2] show False .
+          qed
+        qed (use exd in simp_all)
+      qed
+    next
+      assume dsame: "system_delete sys' = system_delete sys"
+      from dsame newd have dold: "system_delete sys = Some dposition'" by simp
+      have dne: "\<not> delete_position_emitting dposition'" using exd by (cases dposition') auto
+      from system_step_finalize_copy[OF step] show False
+      proof (rule disjE)
+        assume "system_finalize sys' = system_finalize sys
+          \<and> (repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
+              \<or> (\<exists>reported reported_shards.
+                     sip_step (system_sip sys) (Some (Receive_delete_done reported reported_shards)) (system_sip sys')))"
+        then have "system_finalize sys = Some fposition'" using newf by simp
+        from old[OF this exf dold exd upd] show False .
+      next
+        assume "\<exists>event shared_after.
+               finalizer_step (system_finalize sys) (finalize_view (system_common sys)) event
+                 (system_finalize sys') shared_after
+               \<and> ((\<forall>response. event \<noteq> Some (Finalize_reported response))
+                    \<longrightarrow> repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys))"
+        then obtain event shared_after where
+          fstep: "finalizer_step (system_finalize sys) (finalize_view (system_common sys)) event
+                     (system_finalize sys') shared_after" by blast
+        from finalizer_step_existing[OF fstep newf exf] show False
+        proof
+          assume "\<exists>position. system_finalize sys = Some position
+                    \<and> finalize_position_existing_all position = Some existing'"
+          then obtain position where "system_finalize sys = Some position"
+            "finalize_position_existing_all position = Some existing'" by blast
+          from old[OF this dold exd upd] show False .
+        next
+          assume "\<exists>snapshot_id results expected.
+                    system_finalize sys = Some (Read_existing_data snapshot_id results expected)"
+          then obtain snapshot_id results expected where
+            "system_finalize sys = Some (Read_existing_data snapshot_id results expected)" by blast
+          with fslot obtain expected' where
+            "write_task (system_sip sys) = Write_finalizing snapshot_id expected'"
+            by (auto simp: link_finalize_slot_def)
+          moreover from dslot dold dne obtain expected'' where
+            "write_task (system_sip sys) = Write_deleting expected''" by (auto simp: link_delete_slot_def)
+          ultimately show False by simp
+        qed
+      qed
+    qed
+  qed
+qed
+
 end
