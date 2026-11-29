@@ -98,4 +98,161 @@ proof
   qed
 qed
 
+
+lemma system_step_finalizer:
+  assumes "system_step participants sys sys'"
+  shows "system_finalize sys' = system_finalize sys
+         \<or> (\<exists>event shared'.
+              finalizer_step
+                  (system_finalize sys)
+                  (finalize_view (system_common sys))
+                  event
+                  (system_finalize sys')
+                  shared'
+              \<and> (\<forall>snapshot_id expected.
+                   event = Some (Finalize_requested (Finalize_start snapshot_id expected))
+                   \<longrightarrow> (\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id)))"
+  using assms
+proof (cases rule: system_step.cases)
+  case (finalize_request request sip_after finalize_after)
+  obtain snapshot_id expected where request: "request = Finalize_start snapshot_id expected"
+    by (cases request)
+  from sip_step_send_finalize_entry[OF finalize_request(2)[unfolded request]]
+  show ?thesis using finalize_request request by auto
+next
+  case (finalize_alone finalize_after shared_after)
+  then show ?thesis by auto
+next
+  case (root_request_finalize request finalize_after root_after)
+  then show ?thesis by auto
+next
+  case (root_publish_finalize result root_after shared_after finalize_after)
+  then show ?thesis by auto
+next
+  case (finalize_report response finalize_after sip_after)
+  then show ?thesis by auto
+next
+  case (finalize_list request finalize_after removal_after)
+  then show ?thesis by auto
+qed auto
+
+lemma system_step_deleter:
+  assumes "system_step participants sys sys'"
+  shows "system_delete sys' = system_delete sys
+         \<or> (\<exists>event shared'.
+              delete_step
+                  (system_delete sys)
+                  (delete_view (system_common sys))
+                  event
+                  (system_delete sys')
+                  shared')"
+  using assms
+proof (cases rule: system_step.cases)
+  case (delete_alone delete_after shared_after)
+  then show ?thesis by auto
+next
+  case (delete_request request sip_after delete_after)
+  then show ?thesis by auto
+next
+  case (root_request_delete request delete_after root_after)
+  then show ?thesis by auto
+next
+  case (root_publish_delete result root_after shared_after delete_after)
+  then show ?thesis by auto
+next
+  case (delete_report reported_generation reported_shards delete_after sip_after)
+  then show ?thesis by auto
+next
+  case (delete_list request delete_after removal_after)
+  then show ?thesis by auto
+qed auto
+
+text \<open>
+  The live indices of the system do not grow except by the indices of a create that are fresh, or the
+  ones that were already named by the data (the guard of the create).
+\<close>
+
+lemma live_indices_step:
+  assumes "system_guarantee sys" and "link_finalize_slot sys" and "link_delete_slot sys"
+    and "link_register_safe sys" and "link_expected_safe sys" and "link_results sys"
+    and "link_markers_init sys" and "link_root_data sys"
+    and "system_step participants sys sys'" and "index \<in> live_indices sys'"
+  shows "index \<in> live_indices sys \<or> index \<notin> system_minted_indices sys"
+proof -
+  from assms(10) have "index \<in> entry_indices (system_sip sys')
+                       \<or> index \<in> shard_record_indices (system_shard sys')
+                       \<or> index \<in> finalize_indices (system_finalize sys')
+                       \<or> index \<in> delete_indices (system_delete sys')
+                       \<or> index \<in> restore_indices (system_restore sys')
+                       \<or> index \<in> register_indices sys'"
+    by (simp add: live_indices_def)
+  then show ?thesis
+  proof (elim disjE)
+    assume "index \<in> entry_indices (system_sip sys')"
+    from live_indices_entries[OF assms(9) this] show ?thesis by (auto simp: live_indices_def)
+  next
+    assume "index \<in> shard_record_indices (system_shard sys')"
+    from live_indices_records[OF assms(7,9) this] show ?thesis by (auto simp: live_indices_def)
+  next
+    assume "index \<in> finalize_indices (system_finalize sys')"
+    from system_step_finalizer[OF assms(9)] show ?thesis
+    proof
+      assume "system_finalize sys' = system_finalize sys"
+      with \<open>index \<in> finalize_indices (system_finalize sys')\<close>
+      show ?thesis by (simp add: live_indices_def)
+    next
+      assume "\<exists>event shared'. finalizer_step
+                                  (system_finalize sys)
+                                  (finalize_view (system_common sys))
+                                  event
+                                  (system_finalize sys')
+                                  shared'
+                              \<and> (\<forall>snapshot_id expected.
+                                   event = Some (Finalize_requested (Finalize_start snapshot_id expected))
+                                   \<longrightarrow> (\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id))"
+      then obtain event shared' where "finalizer_step
+                                           (system_finalize sys)
+                                           (finalize_view (system_common sys))
+                                           event
+                                           (system_finalize sys')
+                                           shared'"
+        and "\<forall>snapshot_id expected.
+                   event = Some (Finalize_requested (Finalize_start snapshot_id expected))
+                   \<longrightarrow> (\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id)" by blast
+      from finalizer_step_live[OF assms(2,3,4,5,6) this] \<open>index \<in> finalize_indices (system_finalize sys')\<close>
+      show ?thesis by auto
+    qed
+  next
+    assume "index \<in> delete_indices (system_delete sys')"
+    from system_step_deleter[OF assms(9)] show ?thesis
+    proof
+      assume "system_delete sys' = system_delete sys"
+      with \<open>index \<in> delete_indices (system_delete sys')\<close>
+      show ?thesis by (simp add: live_indices_def)
+    next
+      assume "\<exists>event shared'. delete_step
+                                  (system_delete sys)
+                                  (delete_view (system_common sys))
+                                  event
+                                  (system_delete sys')
+                                  shared'"
+      then obtain event shared' where "delete_step
+                                           (system_delete sys)
+                                           (delete_view (system_common sys))
+                                           event
+                                           (system_delete sys')
+                                           shared'" by blast
+      from delete_step_live[OF assms(2,3,4,5) this] \<open>index \<in> delete_indices (system_delete sys')\<close>
+      show ?thesis by auto
+    qed
+  next
+    assume "index \<in> restore_indices (system_restore sys')"
+    from live_indices_restores[OF assms(9) this] show ?thesis by (auto simp: live_indices_def)
+  next
+    assume "index \<in> register_indices sys'"
+    from register_indices_step[OF assms(1,8,9)] this
+    show ?thesis by (auto simp: live_indices_def)
+  qed
+qed
+
 end
