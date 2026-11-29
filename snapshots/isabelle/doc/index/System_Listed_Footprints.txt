@@ -8,9 +8,9 @@ lemma delete_protects_unmoved L109-L121
 lemma restore_protects_unmoved L123-L133
 lemma shard_alone_new L138-L368
 lemma root_step_new L372-L421
-lemma finalize_step_new L425-L530
-lemma delete_step_new L534-L648
-lemma expected_in_root L652-L692
-lemma finalize_expected_in_root L694-L711
-lemma delete_expected_in_root L713-L730
-lemma restore_new_run_reachable L734-L779
+lemma finalize_step_new L425-L524
+lemma delete_step_new L528-L642
+lemma expected_in_root L646-L686
+lemma finalize_expected_in_root L688-L705
+lemma delete_expected_in_root L707-L724
+lemma restore_new_run_reachable L728-L773

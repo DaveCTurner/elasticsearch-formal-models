@@ -10,4 +10,4 @@ lemma link_root_data_initial L83-L86
 lemma finalizer_await_leaves_rule L88-L92
 lemma delete_await_leaves_rule L94-L98
 lemma delete_write_sent_await L100-L111
-lemma link_root_data_step L113-L304
+lemma link_root_data_step L113-L299

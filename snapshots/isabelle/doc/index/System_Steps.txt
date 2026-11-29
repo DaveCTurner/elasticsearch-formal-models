@@ -8,8 +8,8 @@ definition entry_indices L155-L157
 definition safe_data_indices L161-L165
 definition create_indices_ok L173-L180
 definition restore_starts_safe L197-L203
-inductive system_step L207-L421
-definition system.reachable L425-L428
-definition system_any_step L425-L428
-abbreviation system_reachable L430-L431
-definition others_step L440-L444
+inductive system_step L207-L419
+definition system.reachable L423-L426
+definition system_any_step L423-L426
+abbreviation system_reachable L428-L429
+definition others_step L438-L442

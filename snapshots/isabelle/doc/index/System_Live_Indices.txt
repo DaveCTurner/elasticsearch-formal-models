@@ -2,9 +2,9 @@
 lemma sip_step_send_finalize_entry L13-L20
 lemma finalizer_step_live L22-L75
 lemma delete_step_live L77-L104
-lemma system_step_finalizer L107-L149
-lemma system_step_deleter L151-L180
-lemma live_indices_step L187-L277
-definition container_links L282-L287
-lemma container_links_initial L289-L294
-lemma container_links_step L296-L314
+lemma system_step_finalizer L107-L146
+lemma system_step_deleter L148-L177
+lemma live_indices_step L184-L274
+definition container_links L279-L284
+lemma container_links_initial L286-L291
+lemma container_links_step L293-L311
