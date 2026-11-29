@@ -150,3 +150,4 @@ session Snapshots = HOL +
     "System_Delete_Safety"
     "System_Concurrent_Safety"
     "System_Scheduling_Safety"
+    "System_Restore_Safety"
