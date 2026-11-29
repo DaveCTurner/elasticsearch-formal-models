@@ -191,13 +191,13 @@ proof -
               \<union> insert (Shard_generation_blob index shard new_generation) (stored_data_blobs index shard new_files)"
         and fresh1: "new_generation \<notin> chosen_uuids (shard_view (system_common sys))"
         and fresh2: "data_file_uuid ` new_files \<inter> chosen_uuids (shard_view (system_common sys)) = {}"
-        by (rule F)
+        using F by metis
       have "blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))
               \<union> insert (Shard_generation_blob index shard new_generation) (stored_data_blobs index shard new_files)"
         by (rule subsetD[OF sub m])
       then have "blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))
         \<or> blob_name = Shard_generation_blob index shard new_generation
-        \<or> blob_name \<in> stored_data_blobs index shard new_files" by simp
+        \<or> blob_name \<in> stored_data_blobs index shard new_files" by blast
       then show ?thesis
       proof (elim disjE)
         assume "blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))"
@@ -226,26 +226,26 @@ proof -
     note F = shard_protects_write_snapshot_blob[OF ws shard_g]
     show ?thesis
     proof -
-      obtain snapshot index shard new_generation files where sub: "shard_protects (system_shard sys') shared'
+      obtain snapshot_id index shard new_generation file_set where sub: "shard_protects (system_shard sys') shared'
             \<subseteq> shard_protects (system_shard sys) (shard_view (system_common sys))
-              \<union> {Shard_snapshot_blob index shard snapshot}"
-        and record: "system_shard sys (index, shard) = Some (Upload_data snapshot index shard new_generation files {})"
-        by (rule F)
+              \<union> {Shard_snapshot_blob index shard snapshot_id}"
+        and has_record: "system_shard sys (index, shard) = Some (Upload_data snapshot_id index shard new_generation file_set {})"
+        using F by metis
       have "blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))
-              \<union> {Shard_snapshot_blob index shard snapshot}"
+              \<union> {Shard_snapshot_blob index shard snapshot_id}"
         by (rule subsetD[OF sub m])
       then show ?thesis
       proof
         assume "blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))"
         then show ?thesis by (rule disjI1)
       next
-        assume name: "blob_name \<in> {Shard_snapshot_blob index shard snapshot}"
+        assume name: "blob_name \<in> {Shard_snapshot_blob index shard snapshot_id}"
         from live have init: "link_records_init sys" by (simp add: live_set_def)
-        from init[unfolded link_records_init_def, rule_format, OF record]
+        from init[unfolded link_records_init_def, rule_format, OF has_record]
         obtain generation_before entry where "entry \<in> set (entries (system_sip sys))"
-          and "snapshot entry = fst (shard_position_target (Upload_data snapshot index shard new_generation files {}))"
+          and "snapshot entry = fst (shard_position_target (Upload_data snapshot_id index shard new_generation file_set {}))"
           by blast
-        then have "snapshot \<in> entry_snapshots (system_sip sys)" by (auto simp: entry_snapshots_def)
+        then have "snapshot_id \<in> entry_snapshots (system_sip sys)" by (auto simp: entry_snapshots_def)
         with name show ?thesis by (auto simp: newly_ok_def)
       qed
     qed
@@ -263,28 +263,44 @@ lemma root_step_new:
                    Some (Root_requested (Write_index_gen repository_data expected)) \<Rightarrow>
                      reachable_blobs (root_store shared) repository_data
                  | _ \<Rightarrow> {})"
-  using step[unfolded root_protocol_step_def]
-proof (elim disjE conjE exE)
-  assume "event = None"
-    and "root_set_pending_generation local shared local' shared'
+proof -
+  from step[unfolded root_protocol_step_def] consider
+      (alone) "event = None"
+        "root_set_pending_generation local shared local' shared'
          \<or> root_ensure_safe_generation_exists local shared local' shared'
          \<or> root_mark_repo_corrupted local shared local' shared'
          \<or> root_write_index_blob local shared local' shared'"
+    | (start) repository_data expected where
+        "event = Some (Root_requested (Write_index_gen repository_data expected))"
+        "root_start_write_index_gen repository_data expected local shared local' shared'"
+    | (answer) new where "event = Some (Root_answered (Published new))"
+        "root_set_safe_generation new local shared local' shared'"
+    by blast
   then show ?thesis
-    using root_protects_claim root_protects_ensure_exists root_mark_repo_corrupted_unreachable[OF _ guarantee]
-      root_protects_write_root_blob[OF _ guarantee] by auto
-next
-  fix repository_data expected
-  assume "event = Some (Root_requested (Write_index_gen repository_data expected))"
-    and "root_start_write_index_gen repository_data expected local shared local' shared'"
-  then show ?thesis using root_protects_start by auto
-next
-  fix new
-  assume "event = Some (Root_answered (Published new))"
-    and "root_set_safe_generation new local shared local' shared'"
-  then show ?thesis using root_protects_commit[OF _ guarantee] by (auto split: option.splits)
+  proof cases
+    case alone
+    from alone(2) show ?thesis
+    proof (elim disjE)
+      assume "root_set_pending_generation local shared local' shared'"
+      from root_protects_claim[OF this] show ?thesis by (simp add: alone(1))
+    next
+      assume "root_ensure_safe_generation_exists local shared local' shared'"
+      from root_protects_ensure_exists[OF this] show ?thesis by (simp add: alone(1))
+    next
+      assume "root_mark_repo_corrupted local shared local' shared'"
+      from root_mark_repo_corrupted_unreachable[OF this guarantee] show ?thesis by simp
+    next
+      assume "root_write_index_blob local shared local' shared'"
+      from root_protects_write_root_blob[OF this guarantee] show ?thesis by (simp add: alone(1))
+    qed
+  next
+    case (start repository_data expected)
+    from root_protects_start[OF start(2)] show ?thesis by (simp add: start(1))
+  next
+    case (answer new)
+    from root_protects_commit[OF answer(2) guarantee] show ?thesis by (simp add: answer(1))
+  qed
 qed
-
 
 subsection \<open>The finalizer\<close>
 
@@ -306,13 +322,28 @@ lemma finalize_step_new:
                                     (Read_existing_data snapshot request_results expected))
          \<or> (\<exists>new_generation. event = Some (Root_published (Published new_generation))
                 \<and> blob_name = Index_generation_blob new_generation)"
-  using step[unfolded finalizer_step_def]
-proof (elim disjE conjE exE)
-  assume none: "event = None"
-    and "finalize_read_existing_data local shared local' shared'
-         \<or> finalize_write_metadata_blob local shared local' shared'"
+proof -
+  from step[unfolded finalizer_step_def] consider
+      (alone) "event = None"
+        "finalize_read_existing_data local shared local' shared' \<or> finalize_write_metadata_blob local shared local' shared'"
+    | (start) snapshot expected request_results where
+        "event = Some (Finalize_requested (Finalize_start snapshot expected request_results))"
+        "finalize_start snapshot expected request_results local shared local' shared'"
+    | (send) new_data expected where "event = Some (Root_write_sent (Write_index_gen new_data expected))"
+        "finalize_send_write_index_gen new_data expected local shared local' shared'"
+    | (publish) new_generation where "event = Some (Root_published (Published new_generation))"
+        "finalize_receive_published new_generation local shared local' shared'"
+    | (report) snapshot new_generation where "event = Some (Finalize_reported (Finalize_done snapshot new_generation))"
+        "finalize_report_done snapshot new_generation local shared local' shared'"
+    | (emit) cleanup_list where "event = Some (Cleanup_emitted (Cleanup_list cleanup_list))"
+        "finalize_emit_cleanup_list cleanup_list local shared local' shared'"
+    by blast
   then show ?thesis
-  proof
+  proof cases
+    case alone
+    note none = alone(1)
+    from alone(2) show ?thesis
+    proof (elim disjE)
     assume read: "finalize_read_existing_data local shared local' shared'"
     from read obtain snapshot results expected existing metas repository_store' where
       local: "local = Some (Read_existing_data snapshot results expected)"
@@ -322,58 +353,50 @@ proof (elim disjE conjE exE)
                              read_blob (Index_generation_blob expected) (finalize_store shared))"
       and fresh: "\<forall>index uuid. (index, uuid) \<in> fresh_index_metadata existing metas
                     \<longrightarrow> uuid \<notin> chosen_uuids shared"
+      and new: "local' = Some (Write_snapshot_metadata snapshot results expected existing metas
+                                 (new_metadata_blobs snapshot existing metas))"
       by (auto simp: finalize_read_existing_data_def)
     from existing have at: "repository_data_at (finalize_store shared) expected = Some existing"
-      by (auto simp: repository_data_at_def read_blob_def split: if_splits)
-    from finalize_protects_read_existing_data[OF read]
-    obtain snapshot' metas' where "finalize_protects local' shared'
-       = finalize_protects local shared \<union> snapshot_metadata_blobs snapshot' metas'" by blast
-    moreover from read local have "finalize_protects local' shared'
+      by (auto simp: repository_data_at_def read_blob_def split: if_splits option.splits blob_content.splits)
+    have store: "finalize_store shared' = finalize_store shared"
+      by (rule finalize_read_existing_data_store[OF read])
+    have eq: "finalize_protects local' shared'
        = finalize_protects local shared \<union> snapshot_metadata_blobs snapshot metas"
-      by (auto simp: finalize_read_existing_data_def finalize_protects_def finalize_position_footprint_def
-          finalize_results_protects_def finalize_expected_protects_def read_blob_def split: if_splits)
-    ultimately have "blob_name \<in> finalize_protects local shared \<or> blob_name \<in> snapshot_metadata_blobs snapshot metas"
-      using member by auto
+      using local new store
+      by (auto simp: finalize_protects_def finalize_position_footprint_def finalize_results_protects_def
+          finalize_expected_protects_def)
+    from member eq have "blob_name \<in> finalize_protects local shared \<or> blob_name \<in> snapshot_metadata_blobs snapshot metas"
+      by simp
     moreover have "\<forall>index uuid. metas index = Some uuid
                       \<longrightarrow> reuses_index_metadata existing index uuid \<or> uuid \<notin> chosen_uuids shared"
       using fresh by (auto simp: fresh_index_metadata_def)
     ultimately show ?thesis using none local at by blast
+    next
+      assume "finalize_write_metadata_blob local shared local' shared'"
+      from finalize_protects_write_metadata_blob[OF this guarantee] member show ?thesis by simp
+    qed
   next
-    assume "finalize_write_metadata_blob local shared local' shared'"
-    from finalize_protects_write_metadata_blob[OF this guarantee] member show ?thesis by simp
+    case (start snapshot expected request_results)
+    from start(2) have "local' = Some (Read_existing_data snapshot request_results expected)" "shared' = shared"
+      by (simp_all add: finalize_start_def)
+    with member have "blob_name \<in> finalize_position_footprint (finalize_store shared)
+                         (Read_existing_data snapshot request_results expected)"
+      by (simp add: finalize_protects_def)
+    with start(1) show ?thesis by blast
+  next
+    case (send new_data expected)
+    from finalize_protects_send_write_index_gen[OF send(2) guarantee] member show ?thesis by blast
+  next
+    case (publish new_generation)
+    from finalize_protects_receive_published[OF publish(2)] member publish(1) show ?thesis by blast
+  next
+    case (report snapshot new_generation)
+    from finalize_protects_report_done[OF report(2)] member show ?thesis by blast
+  next
+    case (emit cleanup_list)
+    from finalize_protects_emit_cleanup_list[OF emit(2)] member show ?thesis by simp
   qed
-next
-  fix snapshot expected request_results
-  assume "event = Some (Finalize_requested (Finalize_start snapshot expected request_results))"
-    and start: "finalize_start snapshot expected request_results local shared local' shared'"
-  from start have "local' = Some (Read_existing_data snapshot request_results expected)" "shared' = shared"
-    by (simp_all add: finalize_start_def)
-  with member have "blob_name \<in> finalize_position_footprint (finalize_store shared)
-                       (Read_existing_data snapshot request_results expected)"
-    by (simp add: finalize_protects_def)
-  with \<open>event = _\<close> show ?thesis by blast
-next
-  fix new_data expected
-  assume "event = Some (Root_write_sent (Write_index_gen new_data expected))"
-    and "finalize_send_write_index_gen new_data expected local shared local' shared'"
-  from finalize_protects_send_write_index_gen[OF this(2) guarantee] member show ?thesis by blast
-next
-  fix new_generation
-  assume ev: "event = Some (Root_published (Published new_generation))"
-    and "finalize_receive_published new_generation local shared local' shared'"
-  from finalize_protects_receive_published[OF this(2)] member ev show ?thesis by blast
-next
-  fix snapshot new_generation
-  assume "event = Some (Finalize_reported (Finalize_done snapshot new_generation))"
-    and "finalize_report_done snapshot new_generation local shared local' shared'"
-  from finalize_protects_report_done[OF this(2)] member show ?thesis by blast
-next
-  fix cleanup_list
-  assume "event = Some (Cleanup_emitted (Cleanup_list cleanup_list))"
-    and "finalize_emit_cleanup_list cleanup_list local shared local' shared'"
-  from finalize_protects_emit_cleanup_list[OF this(2)] member show ?thesis by simp
 qed
-
 
 subsection \<open>The delete\<close>
 
@@ -382,75 +405,100 @@ lemma delete_step_new:
     and step: "delete_step local shared event local' shared'"
     and member: "blob_name \<in> delete_protects local' shared'"
   shows "blob_name \<in> delete_protects local shared
-         \<or> (\<exists>index shard uuid. blob_name = Shard_generation_blob index shard uuid
-                              \<and> uuid \<notin> chosen_uuids shared)
+         \<or> (event = None \<and> (\<exists>index shard uuid. blob_name = Shard_generation_blob index shard uuid
+                              \<and> uuid \<notin> chosen_uuids shared))
          \<or> (\<exists>targets expected. event = Some (Delete_requested (Delete_start targets expected))
                 \<and> blob_name \<in> delete_expected_protects (delete_store shared) (List_root_blobs targets expected))
          \<or> (\<exists>new_generation. (\<exists>preserved. event = Some (Delete_published (Published new_generation) preserved))
                 \<and> blob_name = Index_generation_blob new_generation)"
-  using step[unfolded delete_step_def]
-proof (elim disjE conjE exE)
-  assume "event = None"
-    and "delete_list_root_blobs local shared local' shared'
+proof -
+  from step[unfolded delete_step_def] consider
+      (alone) "event = None"
+        "delete_list_root_blobs local shared local' shared'
          \<or> delete_read_old_data local shared local' shared'
          \<or> delete_list_index_containers local shared local' shared'
          \<or> (\<exists>key. delete_list_shard key local shared local' shared'
                   \<or> delete_read_shard_generation key local shared local' shared'
                   \<or> delete_write_shard_generation key local shared local' shared')"
+    | (start) targets expected where "event = Some (Delete_requested (Delete_start targets expected))"
+        "delete_start targets expected local shared local' shared'"
+    | (send) new_data expected where "event = Some (Delete_write_sent (Write_index_gen new_data expected))"
+        "delete_send_write_index_gen new_data expected local shared local' shared'"
+    | (publish) new_generation preserved where
+        "event = Some (Delete_published (Published new_generation) preserved)"
+        "delete_receive_published new_generation preserved local shared local' shared'"
+    | (report) new_generation shard_gens where
+        "event = Some (Delete_reported (Delete_done new_generation shard_gens))"
+        "delete_report_done new_generation shard_gens local shared local' shared'"
+    | (emit) blobs containers where "event = Some (Removal_emitted (Delete_cleanup_list blobs containers))"
+        "delete_emit_removal_list blobs containers local shared local' shared'"
+    by blast
   then show ?thesis
-  proof (elim disjE exE)
-    assume "delete_list_root_blobs local shared local' shared'"
-    from delete_protects_list_root_blobs[OF this] member show ?thesis by simp
+  proof cases
+    case alone
+    from alone(2) show ?thesis
+    proof (elim disjE)
+      assume "delete_list_root_blobs local shared local' shared'"
+      from delete_protects_list_root_blobs[OF this] member show ?thesis by simp
+    next
+      assume "delete_read_old_data local shared local' shared'"
+      from delete_protects_read_old_data[OF this] member show ?thesis by simp
+    next
+      assume "delete_list_index_containers local shared local' shared'"
+      from delete_protects_list_index_containers[OF this] member show ?thesis by simp
+    next
+      assume "\<exists>key. delete_list_shard key local shared local' shared' \<or> delete_read_shard_generation key local shared local' shared'
+              \<or> delete_write_shard_generation key local shared local' shared'"
+      then obtain key where "delete_list_shard key local shared local' shared' \<or> delete_read_shard_generation key local shared local' shared'
+              \<or> delete_write_shard_generation key local shared local' shared'" by blast
+      then show ?thesis
+      proof (elim disjE)
+        assume "delete_list_shard key local shared local' shared'"
+        from subsetD[OF delete_protects_list_shard[OF this] member] show ?thesis by (rule disjI1)
+      next
+        assume "delete_read_shard_generation key local shared local' shared'"
+        from subsetD[OF delete_protects_read_shard_generation[OF this] member] show ?thesis by (rule disjI1)
+      next
+        assume wsg: "delete_write_shard_generation key local shared local' shared'"
+        note F = delete_protects_write_shard_generation[OF wsg guarantee]
+        obtain uuid where sub: "delete_protects local' shared'
+              \<subseteq> insert (Shard_generation_blob (fst key) (snd key) uuid) (delete_protects local shared)"
+          and fresh: "uuid \<notin> chosen_uuids shared" using F by metis
+        from subsetD[OF sub member] have "blob_name \<in> insert (Shard_generation_blob (fst key) (snd key) uuid)
+            (delete_protects local shared)" .
+        then have "blob_name = Shard_generation_blob (fst key) (snd key) uuid \<or> blob_name \<in> delete_protects local shared"
+          by simp
+        then show ?thesis
+        proof (elim disjE)
+          assume "blob_name = Shard_generation_blob (fst key) (snd key) uuid"
+          with fresh alone(1) show ?thesis by (intro disjI2 disjI1 conjI exI[of _ "fst key"] exI[of _ "snd key"] exI[of _ uuid]) simp_all
+        next
+          assume "blob_name \<in> delete_protects local shared"
+          then show ?thesis by (rule disjI1)
+        qed
+      qed
+    qed
   next
-    assume "delete_read_old_data local shared local' shared'"
-    from delete_protects_read_old_data[OF this] member show ?thesis by simp
+    case (start targets expected)
+    from start(2) have "local' = Some (List_root_blobs targets expected)" "shared' = shared"
+      by (simp_all add: delete_start_def)
+    with member have "blob_name \<in> delete_expected_protects (delete_store shared) (List_root_blobs targets expected)"
+      by (simp add: delete_protects_def delete_position_footprint_def)
+    with start(1) show ?thesis by blast
   next
-    assume "delete_list_index_containers local shared local' shared'"
-    from delete_protects_list_index_containers[OF this] member show ?thesis by simp
+    case (send new_data expected)
+    from subsetD[OF delete_protects_send_write_index_gen[OF send(2) guarantee] member] show ?thesis by (rule disjI1)
   next
-    fix key
-    assume "delete_list_shard key local shared local' shared'"
-    from delete_protects_list_shard[OF this] member show ?thesis by blast
+    case (publish new_generation preserved)
+    from delete_protects_receive_published[OF publish(2)] member publish(1) show ?thesis by blast
   next
-    fix key
-    assume "delete_read_shard_generation key local shared local' shared'"
-    from delete_protects_read_shard_generation[OF this] member show ?thesis by blast
+    case (report new_generation shard_gens)
+    from subsetD[OF delete_protects_report_done[OF report(2)] member] show ?thesis by (rule disjI1)
   next
-    fix key
-    assume "delete_write_shard_generation key local shared local' shared'"
-    from delete_protects_write_shard_generation[OF this guarantee] member show ?thesis by blast
+    case (emit blobs containers)
+    from delete_protects_emit_removal_list[OF emit(2)] member show ?thesis by simp
   qed
-next
-  fix targets expected
-  assume "event = Some (Delete_requested (Delete_start targets expected))"
-    and start: "delete_start targets expected local shared local' shared'"
-  from start have "local' = Some (List_root_blobs targets expected)" "shared' = shared"
-    by (simp_all add: delete_start_def)
-  with member have "blob_name \<in> delete_expected_protects (delete_store shared) (List_root_blobs targets expected)"
-    by (simp add: delete_protects_def delete_position_footprint_def)
-  with \<open>event = _\<close> show ?thesis by blast
-next
-  fix new_data expected
-  assume "event = Some (Delete_write_sent (Write_index_gen new_data expected))"
-    and "delete_send_write_index_gen new_data expected local shared local' shared'"
-  from delete_protects_send_write_index_gen[OF this(2) guarantee] member show ?thesis by blast
-next
-  fix new_generation preserved
-  assume ev: "event = Some (Delete_published (Published new_generation) preserved)"
-    and "delete_receive_published new_generation preserved local shared local' shared'"
-  from delete_protects_receive_published[OF this(2)] member ev show ?thesis by blast
-next
-  fix new_generation shard_gens
-  assume "event = Some (Delete_reported (Delete_done new_generation shard_gens))"
-    and "delete_report_done new_generation shard_gens local shared local' shared'"
-  from delete_protects_report_done[OF this(2)] member show ?thesis by blast
-next
-  fix blobs containers
-  assume "event = Some (Removal_emitted (Delete_cleanup_list blobs containers))"
-    and "delete_emit_removal_list blobs containers local shared local' shared'"
-  from delete_protects_emit_removal_list[OF this(2)] member show ?thesis by simp
 qed
-
 
 subsection \<open>What the expected generation protects is protected by the root\<close>
 
@@ -494,48 +542,87 @@ proof -
   qed
 qed
 
+lemma finalize_expected_in_root:
+  assumes "live_set_base sys" and "system_finalize sys = Some position"
+    and "blob_name \<in> finalize_expected_protects (system_store (system_common sys)) position"
+  shows "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))"
+proof (cases "finalize_position_expected position")
+  case None
+  with assms(3) show ?thesis by (simp add: finalize_expected_protects_def)
+next
+  case (Some expected)
+  with assms(3) have "blob_name \<in> (case repository_data_at (system_store (system_common sys)) expected of
+                                 None \<Rightarrow> {}
+                               | Some repository_data \<Rightarrow>
+                                   (if expected = empty_repo_gen then {} else {Index_generation_blob expected})
+                                   \<union> reachable_blobs (system_store (system_common sys)) repository_data)"
+    by (simp add: finalize_expected_protects_def)
+  from expected_in_root[OF assms(1) _ this] assms(2) Some show ?thesis by blast
+qed
+
+lemma delete_expected_in_root:
+  assumes "live_set_base sys" and "system_delete sys = Some position"
+    and "blob_name \<in> delete_expected_protects (system_store (system_common sys)) position"
+  shows "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))"
+proof (cases "delete_position_expected position")
+  case None
+  with assms(3) show ?thesis by (simp add: delete_expected_protects_def)
+next
+  case (Some expected)
+  with assms(3) have "blob_name \<in> (case repository_data_at (system_store (system_common sys)) expected of
+                                 None \<Rightarrow> {}
+                               | Some repository_data \<Rightarrow>
+                                   (if expected = empty_repo_gen then {} else {Index_generation_blob expected})
+                                   \<union> reachable_blobs (system_store (system_common sys)) repository_data)"
+    by (simp add: delete_expected_protects_def)
+  from expected_in_root[OF assms(1) _ this] assms(2) Some show ?thesis by blast
+qed
+
 subsection \<open>A new restore reads blobs the register's data reaches\<close>
 
 lemma restore_new_run_reachable:
-  assumes "restorable_data repository_store repository_data snapshot"
+  assumes "restorable_data repository_store repository_data snapshot_id"
   shows "restore_run_protects repository_store
-            (restore_new_run snapshot repository_data include_global_state indices)
+            (restore_new_run snapshot_id repository_data include_global_state indices)
          \<subseteq> reachable_blobs repository_store repository_data"
 proof
   fix blob_name
   assume member: "blob_name \<in> restore_run_protects repository_store
-            (restore_new_run snapshot repository_data include_global_state indices)"
-  from assms have snapshot: "snapshot \<in> snapshots repository_data"
+            (restore_new_run snapshot_id repository_data include_global_state indices)"
+  from assms have snapshot_id: "snapshot_id \<in> snapshots repository_data"
     by (simp add: restorable_data_def)
-  have refs: "snapshot_references repository_data snapshot \<subseteq> referenced_blobs repository_data"
-    using snapshot by (auto simp: referenced_blobs_def)
-  from member have "blob_name \<in> snapshot_references repository_data snapshot
-      \<or> (\<exists>shard_key. (shard_key \<in> snapshot_shards repository_data snapshot)
-                     \<and> (blob_name = Shard_snapshot_blob (fst shard_key) (snd shard_key) snapshot
+  have refs: "snapshot_references repository_data snapshot_id \<subseteq> referenced_blobs repository_data"
+    using snapshot_id by (auto simp: referenced_blobs_def)
+  from member have "blob_name \<in> snapshot_references repository_data snapshot_id
+      \<or> (\<exists>shard_key. (shard_key \<in> snapshot_shards repository_data snapshot_id)
+                     \<and> (blob_name = Shard_snapshot_blob (fst shard_key) (snd shard_key) snapshot_id
                         \<or> blob_name \<in> blob_children repository_store
-                             (Shard_snapshot_blob (fst shard_key) (snd shard_key) snapshot)))"
+                             (Shard_snapshot_blob (fst shard_key) (snd shard_key) snapshot_id)))"
     by (auto simp: restore_run_protects_def restore_new_run_def restore_master_protects_def Let_def
         restore_index_metadata_blobs_def restore_pending_shard_def restore_shard_keys_def
         restore_shard_protects_def snapshot_references_def split: if_splits)
   then show "blob_name \<in> reachable_blobs repository_store repository_data"
   proof
-    assume "blob_name \<in> snapshot_references repository_data snapshot"
+    assume "blob_name \<in> snapshot_references repository_data snapshot_id"
     with refs show ?thesis by (auto simp: reachable_blobs_def blob_closure_def)
   next
-    assume "\<exists>shard_key. shard_key \<in> snapshot_shards repository_data snapshot
-              \<and> (blob_name = Shard_snapshot_blob (fst shard_key) (snd shard_key) snapshot
+    assume "\<exists>shard_key. shard_key \<in> snapshot_shards repository_data snapshot_id
+              \<and> (blob_name = Shard_snapshot_blob (fst shard_key) (snd shard_key) snapshot_id
                  \<or> blob_name \<in> blob_children repository_store
-                      (Shard_snapshot_blob (fst shard_key) (snd shard_key) snapshot))"
-    then obtain shard_key where key: "shard_key \<in> snapshot_shards repository_data snapshot"
-      and name: "blob_name = Shard_snapshot_blob (fst shard_key) (snd shard_key) snapshot
+                      (Shard_snapshot_blob (fst shard_key) (snd shard_key) snapshot_id))"
+    then obtain shard_key where key: "shard_key \<in> snapshot_shards repository_data snapshot_id"
+      and name: "blob_name = Shard_snapshot_blob (fst shard_key) (snd shard_key) snapshot_id
                  \<or> blob_name \<in> blob_children repository_store
-                      (Shard_snapshot_blob (fst shard_key) (snd shard_key) snapshot)" by blast
-    have root: "Shard_snapshot_blob (fst shard_key) (snd shard_key) snapshot \<in> referenced_blobs repository_data"
+                      (Shard_snapshot_blob (fst shard_key) (snd shard_key) snapshot_id)" by blast
+    have root: "Shard_snapshot_blob (fst shard_key) (snd shard_key) snapshot_id \<in> referenced_blobs repository_data"
       using key refs by (auto simp: snapshot_references_def)
     with name show ?thesis by (auto simp: reachable_blobs_def blob_closure_def)
   qed
 qed
 
+
+definition either :: "bool \<Rightarrow> bool \<Rightarrow> bool"
+  where "either a b = (a \<or> b)"
 
 subsection \<open>The shape of a step by the component that moves\<close>
 
@@ -553,16 +640,19 @@ lemma system_step_shard_cases:
 lemma system_step_root_cases:
   assumes "system_step participants sys sys'" and "Root_component \<in> participants"
   shows "(\<exists>shared'. root_protocol_step (system_root sys) (root_view (system_common sys)) None
-                       (system_root sys') shared')
+                       (system_root sys') shared'
+                    \<and> system_common sys' = root_inject shared' (system_common sys))
          \<or> (\<exists>request. root_protocol_step (system_root sys) (root_view (system_common sys))
                            (Some (Root_requested request)) (system_root sys') (root_view (system_common sys))
-                    \<and> (finalizer_step (system_finalize sys) (finalize_view (system_common sys))
-                          (Some (Root_write_sent request)) (system_finalize sys') (finalize_view (system_common sys))
-                       \<or> delete_step (system_delete sys) (delete_view (system_common sys))
+                    \<and> system_common sys' = system_common sys
+                    \<and> either (finalizer_step (system_finalize sys) (finalize_view (system_common sys))
+                          (Some (Root_write_sent request)) (system_finalize sys') (finalize_view (system_common sys)))
+                       (delete_step (system_delete sys) (delete_view (system_common sys))
                           (Some (Delete_write_sent request)) (system_delete sys') (delete_view (system_common sys))))
          \<or> (\<exists>result shared'. root_protocol_step (system_root sys) (root_view (system_common sys))
-                              (Some (Root_answered result)) (system_root sys') shared')"
-  using assms by (cases rule: system_step.cases) auto
+                              (Some (Root_answered result)) (system_root sys') shared'
+                    \<and> system_common sys' = root_inject shared' (system_common sys))"
+  using assms by (cases rule: system_step.cases) (auto simp: either_def)
 
 lemma system_step_finalize_cases:
   assumes "system_step participants sys sys'" and "Finalize_component \<in> participants"
@@ -684,7 +774,7 @@ lemma finalize_send_new_data:
   shows "reachable_blobs (finalize_store shared) new_data \<subseteq> finalize_protects local shared"
 proof -
   from send obtain snapshot results existing metas where
-    "local' = Some (Await_publication snapshot expected existing new_data)" "shared' = shared"
+    "local' = Some (Finalizer_Contract.Await_publication snapshot expected existing new_data)" "shared' = shared"
     by (auto simp: finalize_send_write_index_gen_def)
   then have "reachable_blobs (finalize_store shared) new_data \<subseteq> finalize_protects local' shared'"
     by (auto simp: finalize_protects_def finalize_position_footprint_def)
@@ -725,17 +815,24 @@ next
   proof (elim disjE exE conjE)
     fix shared'
     assume "root_protocol_step (system_root sys) (root_view (system_common sys)) None (system_root sys') shared'"
-    from root_step_new[OF root_g this] member show ?thesis
-      by (auto simp: system_protected_views)
+      and common: "system_common sys' = root_inject shared' (system_common sys)"
+    have view': "root_view (system_common sys') = shared'" by (simp add: common root_view_inject)
+    have "blob_name \<in> root_protects (system_root sys') shared'" using member by (simp add: view')
+    from subsetD[OF root_step_new[OF root_g \<open>root_protocol_step _ _ None _ _\<close>] this]
+    have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))" by simp
+    then show ?thesis by (simp add: system_protected_views)
   next
     fix request
     assume rstep: "root_protocol_step (system_root sys) (root_view (system_common sys))
                       (Some (Root_requested request)) (system_root sys') (root_view (system_common sys))"
-      and sender: "finalizer_step (system_finalize sys) (finalize_view (system_common sys))
-                      (Some (Root_write_sent request)) (system_finalize sys') (finalize_view (system_common sys))
-                   \<or> delete_step (system_delete sys) (delete_view (system_common sys))
-                      (Some (Delete_write_sent request)) (system_delete sys') (delete_view (system_common sys))"
-    from root_step_new[OF root_g rstep] member
+      and common: "system_common sys' = system_common sys"
+      and sender: "either (finalizer_step (system_finalize sys) (finalize_view (system_common sys))
+                      (Some (Root_write_sent request)) (system_finalize sys') (finalize_view (system_common sys)))
+                   (delete_step (system_delete sys) (delete_view (system_common sys))
+                      (Some (Delete_write_sent request)) (system_delete sys') (delete_view (system_common sys)))"
+    have m: "blob_name \<in> root_protects (system_root sys') (root_view (system_common sys))"
+      using member by (simp add: common)
+    from subsetD[OF root_step_new[OF root_g rstep] m]
     have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))
           \<or> blob_name \<in> (case request of Write_index_gen d e \<Rightarrow> reachable_blobs (system_store (system_common sys)) d)"
       by (cases request) (auto simp: root_view_def)
@@ -745,7 +842,7 @@ next
       then show ?thesis by (simp add: system_protected_views)
     next
       assume reach: "blob_name \<in> (case request of Write_index_gen d e \<Rightarrow> reachable_blobs (system_store (system_common sys)) d)"
-      from sender show ?thesis
+      from sender[unfolded either_def] show ?thesis
       proof
         assume "finalizer_step (system_finalize sys) (finalize_view (system_common sys))
                       (Some (Root_write_sent request)) (system_finalize sys') (finalize_view (system_common sys))"
@@ -768,10 +865,14 @@ next
     qed
   next
     fix result shared'
-    assume "root_protocol_step (system_root sys) (root_view (system_common sys)) (Some (Root_answered result))
+    assume rstep: "root_protocol_step (system_root sys) (root_view (system_common sys)) (Some (Root_answered result))
               (system_root sys') shared'"
-    from root_step_new[OF root_g this] member show ?thesis
-      by (auto simp: system_protected_views)
+      and common: "system_common sys' = root_inject shared' (system_common sys)"
+    have view': "root_view (system_common sys') = shared'" by (simp add: common root_view_inject)
+    have "blob_name \<in> root_protects (system_root sys') shared'" using member by (simp add: view')
+    from subsetD[OF root_step_new[OF root_g rstep] this]
+    have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))" by simp
+    then show ?thesis by (simp add: system_protected_views)
   qed
 qed
 
@@ -785,13 +886,16 @@ proof -
       = Write_finalizing (finalize_position_snapshot position) expected"
     by (auto simp: link_finalize_slot_def)
   from assms(1) have "exclusion (system_sip sys)" by (simp add: system_guarantee_def sip_guarantee_def)
-  with slot show ?thesis
-    by (auto simp: exclusion_def write_slot_exclusion_def entry_snapshots_def)
+  with slot have "\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = finalize_position_snapshot position"
+    by (auto simp: exclusion_def write_slot_exclusion_def)
+  then obtain entry where e: "entry \<in> set (entries (system_sip sys))"
+    and s: "snapshot entry = finalize_position_snapshot position" by blast
+  show ?thesis unfolding entry_snapshots_def using s by (metis e imageI)
 qed
 
 lemma snapshot_shard_blobs_cases:
-  assumes "root \<in> snapshot_shard_blobs snapshot results"
-  obtains (snapshot_blob) index shard where "root = Shard_snapshot_blob index shard snapshot"
+  assumes "root \<in> snapshot_shard_blobs snapshot_id results"
+  obtains (snapshot_blob) index shard where "root = Shard_snapshot_blob index shard snapshot_id"
       "results (index, shard) \<noteq> None"
     | (generation_blob) index shard uuid where "root = Shard_generation_blob index shard uuid"
       "results (index, shard) = Some (Shard_generation uuid)"
@@ -803,16 +907,16 @@ lemma sip_step_send_finalize_same:
   using assms by (cases rule: sip_step.cases) auto
 
 lemma finalize_results_gap:
-  assumes sstep: "sip_step (system_sip sys) (Some (Send_finalize_request (Finalize_start snapshot expected results)))
+  assumes sstep: "sip_step (system_sip sys) (Some (Send_finalize_request (Finalize_start snapshot_id expected results)))
            (system_sip sys')"
     and store: "system_store (system_common sys') = system_store (system_common sys)"
-    and covered: "finalize_results_covered (system_store (system_common sys)) snapshot results"
+    and covered: "finalize_results_covered (system_store (system_common sys)) snapshot_id results"
     and member: "blob_name \<in> finalize_results_protects (system_store (system_common sys))
-                         (Read_existing_data snapshot results expected)"
+                         (Read_existing_data snapshot_id results expected)"
   shows "newly_ok sys sys' blob_name"
 proof -
   from sip_step_send_finalize_entry[OF sstep] obtain entry where entry: "entry \<in> set (entries (system_sip sys))"
-    and snap: "snapshot entry = snapshot" and results: "results = entry_shard_results entry" by blast
+    and snap: "snapshot entry = snapshot_id" and results: "results = entry_shard_results entry" by blast
   have entries': "entries (system_sip sys') = entries (system_sip sys)"
     by (rule sip_step_send_finalize_same[OF sstep])
   have held: "\<And>index shard uuid. results (index, shard) = Some (Shard_generation uuid)
@@ -827,7 +931,7 @@ proof -
             = Some (Snapshots_In_Progress.Shard_success (Shard_generation uuid))"
       by (auto simp: held_generation_def shard_held_def)
   qed
-  from member obtain root where root: "root \<in> snapshot_shard_blobs snapshot results"
+  from member obtain root where root: "root \<in> snapshot_shard_blobs snapshot_id results"
     and "blob_name = root \<or> blob_name \<in> blob_children (system_store (system_common sys)) root"
     by (auto simp: finalize_results_protects_def blob_closure_def)
   then consider (self) "blob_name = root" | (child) "blob_name \<in> blob_children (system_store (system_common sys)) root"
@@ -835,8 +939,8 @@ proof -
   then show ?thesis
   proof cases
     case self
-    show ?thesis
-    proof (cases rule: snapshot_shard_blobs_cases[OF root])
+    from root show ?thesis
+    proof (cases rule: snapshot_shard_blobs_cases)
       case (snapshot_blob index shard)
       with self entry snap show ?thesis
         by (auto simp: newly_ok_def entry_snapshots_def image_def intro!: bexI[of _ entry])
@@ -847,14 +951,14 @@ proof -
     qed
   next
     case child
-    show ?thesis
-    proof (cases rule: snapshot_shard_blobs_cases[OF root])
+    from root show ?thesis
+    proof (cases rule: snapshot_shard_blobs_cases)
       case (snapshot_blob index shard)
       from results snapshot_blob(2) obtain generation where gen: "results (index, shard) = Some generation"
         by auto
       from covered[unfolded finalize_results_covered_def, rule_format, OF gen] obtain uuid where
         generation: "generation = Shard_generation uuid"
-        and sub: "blob_children (system_store (system_common sys)) (Shard_snapshot_blob index shard snapshot)
+        and sub: "blob_children (system_store (system_common sys)) (Shard_snapshot_blob index shard snapshot_id)
                   \<subseteq> blob_children (system_store (system_common sys)) (Shard_generation_blob index shard uuid)"
         by blast
       from child snapshot_blob(1) sub have "blob_name \<in> blob_children (system_store (system_common sys))
@@ -928,9 +1032,9 @@ next
     have view': "finalize_view (system_common sys') = shared'" by (simp add: common finalize_view_inject)
     from finalize_step_new[OF finalize_g fstep] member view'
     have "blob_name \<in> finalize_protects (system_finalize sys) (finalize_view (system_common sys))
-       \<or> (\<exists>snapshot results expected existing metas.
-                   system_finalize sys = Some (Read_existing_data snapshot results expected)
-                   \<and> blob_name \<in> snapshot_metadata_blobs snapshot metas
+       \<or> (\<exists>snapshot_id results expected existing metas.
+                   system_finalize sys = Some (Read_existing_data snapshot_id results expected)
+                   \<and> blob_name \<in> snapshot_metadata_blobs snapshot_id metas
                    \<and> repository_data_at (system_store (system_common sys)) expected = Some existing
                    \<and> (\<forall>index uuid. metas index = Some uuid
                          \<longrightarrow> reuses_index_metadata existing index uuid
@@ -941,31 +1045,31 @@ next
       assume "blob_name \<in> finalize_protects (system_finalize sys) (finalize_view (system_common sys))"
       then show ?thesis by (rule disjI1[OF in_finalize])
     next
-      assume "\<exists>snapshot results expected existing metas.
-                   system_finalize sys = Some (Read_existing_data snapshot results expected)
-                   \<and> blob_name \<in> snapshot_metadata_blobs snapshot metas
+      assume "\<exists>snapshot_id results expected existing metas.
+                   system_finalize sys = Some (Read_existing_data snapshot_id results expected)
+                   \<and> blob_name \<in> snapshot_metadata_blobs snapshot_id metas
                    \<and> repository_data_at (system_store (system_common sys)) expected = Some existing
                    \<and> (\<forall>index uuid. metas index = Some uuid
                          \<longrightarrow> reuses_index_metadata existing index uuid
                              \<or> uuid \<notin> chosen_uuids (system_common sys))"
-      then obtain snapshot results expected existing metas where
-        position: "system_finalize sys = Some (Read_existing_data snapshot results expected)"
-        and named: "blob_name \<in> snapshot_metadata_blobs snapshot metas"
+      then obtain snapshot_id results expected existing metas where
+        position: "system_finalize sys = Some (Read_existing_data snapshot_id results expected)"
+        and named: "blob_name \<in> snapshot_metadata_blobs snapshot_id metas"
         and at: "repository_data_at (system_store (system_common sys)) expected = Some existing"
         and fresh: "\<forall>index uuid. metas index = Some uuid
                       \<longrightarrow> reuses_index_metadata existing index uuid \<or> uuid \<notin> chosen_uuids (system_common sys)"
         by blast
       from finalize_position_entry[OF guarantee finalize_slot position] have
-        entry: "snapshot \<in> entry_snapshots (system_sip sys)" by simp
-      from named have "blob_name = Snapshot_info_blob snapshot \<or> blob_name = Global_metadata_blob snapshot
+        entry: "snapshot_id \<in> entry_snapshots (system_sip sys)" by simp
+      from named have "blob_name = Snapshot_info_blob snapshot_id \<or> blob_name = Global_metadata_blob snapshot_id
           \<or> (\<exists>index uuid. blob_name = Index_metadata_blob index uuid \<and> metas index = Some uuid)"
         by (auto simp: snapshot_metadata_blobs_def)
       then show ?thesis
       proof (elim disjE exE conjE)
-        assume "blob_name = Snapshot_info_blob snapshot"
+        assume "blob_name = Snapshot_info_blob snapshot_id"
         with entry show ?thesis by (auto simp: newly_ok_def)
       next
-        assume "blob_name = Global_metadata_blob snapshot"
+        assume "blob_name = Global_metadata_blob snapshot_id"
         with entry show ?thesis by (auto simp: newly_ok_def)
       next
         fix index uuid
@@ -1000,51 +1104,49 @@ next
       and sstep: "sip_step (system_sip sys) (Some (Send_finalize_request request)) (system_sip sys')"
     from finalize_step_new[OF finalize_g fstep] member common
     have "blob_name \<in> finalize_protects (system_finalize sys) (finalize_view (system_common sys))
-         \<or> (\<exists>snapshot expected request_results.
-               request = Finalize_start snapshot expected request_results
+         \<or> (\<exists>snapshot_id expected request_results.
+               request = Finalize_start snapshot_id expected request_results
                \<and> blob_name \<in> finalize_position_footprint (system_store (system_common sys))
-                                    (Read_existing_data snapshot request_results expected))"
+                                    (Read_existing_data snapshot_id request_results expected))"
       by (cases request) auto
     then show ?thesis
     proof
       assume "blob_name \<in> finalize_protects (system_finalize sys) (finalize_view (system_common sys))"
       then show ?thesis by (rule disjI1[OF in_finalize])
     next
-      assume "\<exists>snapshot expected request_results.
-               request = Finalize_start snapshot expected request_results
+      assume "\<exists>snapshot_id expected request_results.
+               request = Finalize_start snapshot_id expected request_results
                \<and> blob_name \<in> finalize_position_footprint (system_store (system_common sys))
-                                    (Read_existing_data snapshot request_results expected)"
-      then obtain snapshot expected request_results where request: "request = Finalize_start snapshot expected request_results"
+                                    (Read_existing_data snapshot_id request_results expected)"
+      then obtain snapshot_id expected request_results where request: "request = Finalize_start snapshot_id expected request_results"
         and footprint: "blob_name \<in> finalize_position_footprint (system_store (system_common sys))
-                                    (Read_existing_data snapshot request_results expected)" by blast
+                                    (Read_existing_data snapshot_id request_results expected)" by blast
       from footprint have "blob_name \<in> finalize_results_protects (system_store (system_common sys))
-                                              (Read_existing_data snapshot request_results expected)
+                                              (Read_existing_data snapshot_id request_results expected)
           \<or> blob_name \<in> finalize_expected_protects (system_store (system_common sys))
-                                              (Read_existing_data snapshot request_results expected)"
+                                              (Read_existing_data snapshot_id request_results expected)"
         by (auto simp: finalize_position_footprint_def)
       then show ?thesis
       proof
         assume results_member: "blob_name \<in> finalize_results_protects (system_store (system_common sys))
-                                              (Read_existing_data snapshot request_results expected)"
-        from fstep request have covered: "finalize_results_covered (system_store (system_common sys)) snapshot request_results"
+                                              (Read_existing_data snapshot_id request_results expected)"
+        from fstep request have covered: "finalize_results_covered (system_store (system_common sys)) snapshot_id request_results"
           by (auto simp: finalizer_step_def finalize_start_def finalize_view_def)
         from sstep request have sstep': "sip_step (system_sip sys)
-            (Some (Send_finalize_request (Finalize_start snapshot expected request_results))) (system_sip sys')"
+            (Some (Send_finalize_request (Finalize_start snapshot_id expected request_results))) (system_sip sys')"
           by simp
         from finalize_results_gap[OF sstep' _ covered results_member] common show ?thesis by simp
       next
         assume "blob_name \<in> finalize_expected_protects (system_store (system_common sys))
-                                              (Read_existing_data snapshot request_results expected)"
-        then have "blob_name \<in> (case repository_data_at (system_store (system_common sys')) expected of
-                                 None \<Rightarrow> {}
-                               | Some repository_data \<Rightarrow>
-                                   (if expected = empty_repo_gen then {} else {Index_generation_blob expected})
-                                   \<union> reachable_blobs (system_store (system_common sys')) repository_data)"
-          by (simp add: finalize_expected_protects_def common)
-        moreover from fstep have "system_finalize sys' = Some (Read_existing_data snapshot request_results expected)"
+                                              (Read_existing_data snapshot_id request_results expected)"
+        have eq_store: "system_store (system_common sys') = system_store (system_common sys)" by (simp add: common)
+        from fstep have pos': "system_finalize sys' = Some (Read_existing_data snapshot_id request_results expected)"
           using request by (auto simp: finalizer_step_def finalize_start_def)
-        ultimately have "blob_name \<in> root_protects (system_root sys') (root_view (system_common sys'))"
-          using expected_in_root[OF base', of "Read_existing_data snapshot request_results expected"] by auto
+        from \<open>blob_name \<in> finalize_expected_protects _ _\<close> have "blob_name \<in> finalize_expected_protects
+            (system_store (system_common sys')) (Read_existing_data snapshot_id request_results expected)"
+          by (simp add: eq_store)
+        from finalize_expected_in_root[OF base' pos' this]
+        have "blob_name \<in> root_protects (system_root sys') (root_view (system_common sys'))" .
         with root_protects_unmoved[OF reachable guarantee step not_root]
         show ?thesis by (simp add: system_protected_views)
       qed
@@ -1054,7 +1156,8 @@ next
     assume fstep: "finalizer_step (system_finalize sys) (finalize_view (system_common sys))
                            (Some (Root_write_sent request)) (system_finalize sys')
                            (finalize_view (system_common sys))"
-    from finalize_step_new[OF finalize_g fstep] member
+      and common: "system_common sys' = system_common sys"
+    from finalize_step_new[OF finalize_g fstep] member[unfolded common]
     show ?thesis by (cases request) (auto simp: system_protected_views)
   next
     fix result shared'
@@ -1064,38 +1167,45 @@ next
       and rstep: "root_protocol_step (system_root sys) (root_view (system_common sys))
                           (Some (Root_answered result)) (system_root sys') shared'"
       and common: "system_common sys' = root_inject shared' (system_common sys)"
-    from finalize_step_new[OF finalize_g fstep] member
-    have "blob_name \<in> finalize_protects (system_finalize sys) (finalize_view (system_common sys))
-          \<or> (\<exists>new_generation. result = Published new_generation
-                \<and> blob_name = Index_generation_blob new_generation)"
-      by (cases result) auto
+    from rstep obtain new where rset: "root_set_safe_generation new (system_root sys) (root_view (system_common sys))
+          (system_root sys') shared'" and result': "result = Published new"
+      by (auto simp: root_protocol_step_def)
+    have store_eq: "root_store shared' = system_store (system_common sys)"
+      using rset by (auto simp: root_set_safe_generation_def root_view_def)
+    have fview: "finalize_view (system_common sys') = finalize_view (system_common sys)"
+      by (simp add: common finalize_view_def root_inject_def store_eq)
+    have m': "blob_name \<in> finalize_protects (system_finalize sys') (finalize_view (system_common sys))"
+      using member fview by simp
+    from finalize_step_new[OF finalize_g fstep m'] result'
+    have cases': "blob_name \<in> finalize_protects (system_finalize sys) (finalize_view (system_common sys))
+          \<or> blob_name = Index_generation_blob new"
+      by auto
     then show ?thesis
     proof
       assume "blob_name \<in> finalize_protects (system_finalize sys) (finalize_view (system_common sys))"
       then show ?thesis by (rule disjI1[OF in_finalize])
     next
-      assume "\<exists>new_generation. result = Published new_generation \<and> blob_name = Index_generation_blob new_generation"
-      then obtain new_generation where result: "result = Published new_generation"
-        and name: "blob_name = Index_generation_blob new_generation" by blast
-      from fstep result obtain snapshot expected existing new_data cleanup where
-        local': "system_finalize sys' = Some (Report_finalized snapshot expected existing new_data new_generation cleanup)"
+      assume name: "blob_name = Index_generation_blob new"
+      from fstep result' obtain snapshot_id expected existing new_data cleanup where
+        local': "system_finalize sys' = Some (Report_finalized snapshot_id expected existing new_data new cleanup)"
         by (auto simp: finalizer_step_def finalize_receive_published_def)
       from register'[unfolded link_register_safe_def] local'
-      have "generation (system_metadata (system_common sys')) = new_generation" by auto
-      then have "blob_name \<in> root_protects (system_root sys') (root_view (system_common sys'))"
-        using name by (auto simp: root_protects_def root_kept_roots_def root_view_def)
-      moreover from root_step_new[OF root_g rstep] have
-        "root_protects (system_root sys') shared' \<subseteq> root_protects (system_root sys) (root_view (system_common sys))"
-        by simp
-      moreover have "root_view (system_common sys') = shared'" by (simp add: common root_view_inject)
-      ultimately show ?thesis by (auto simp: system_protected_views)
+      have gen: "generation (system_metadata (system_common sys')) = new" by auto
+      have view': "root_view (system_common sys') = shared'" by (simp add: common root_view_inject)
+      from gen view' have "generation (root_metadata shared') = new" by (metis root_shared.select_convs(2) root_view_def)
+      with name have m2: "blob_name \<in> root_protects (system_root sys') shared'"
+        by (simp add: root_protects_def root_kept_roots_def)
+      from subsetD[OF root_step_new[OF root_g rstep] m2]
+      have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))" by simp
+      then show ?thesis by (simp add: system_protected_views)
     qed
   next
     fix response
     assume fstep: "finalizer_step (system_finalize sys) (finalize_view (system_common sys))
                            (Some (Finalize_reported response)) (system_finalize sys')
                            (finalize_view (system_common sys))"
-    from finalize_step_new[OF finalize_g fstep] member
+      and common: "system_common sys' = system_common sys"
+    from finalize_step_new[OF finalize_g fstep] member[unfolded common]
     show ?thesis by (cases response) (auto simp: system_protected_views)
   qed
 qed
@@ -1191,16 +1301,13 @@ next
       then obtain targets expected where request: "request = Delete_start targets expected"
         and footprint: "blob_name \<in> delete_expected_protects (system_store (system_common sys))
                                     (List_root_blobs targets expected)" by blast
-      from footprint have "blob_name \<in> (case repository_data_at (system_store (system_common sys')) expected of
-                                 None \<Rightarrow> {}
-                               | Some repository_data \<Rightarrow>
-                                   (if expected = empty_repo_gen then {} else {Index_generation_blob expected})
-                                   \<union> reachable_blobs (system_store (system_common sys')) repository_data)"
-        by (simp add: delete_expected_protects_def common)
-      moreover from dstep have "system_delete sys' = Some (List_root_blobs targets expected)"
+      have eq_store: "system_store (system_common sys') = system_store (system_common sys)" by (simp add: common)
+      from dstep have pos': "system_delete sys' = Some (List_root_blobs targets expected)"
         using request by (auto simp: delete_step_def delete_start_def)
-      ultimately have "blob_name \<in> root_protects (system_root sys') (root_view (system_common sys'))"
-        using expected_in_root[OF base', of _ _ _ "List_root_blobs targets expected"] by auto
+      from footprint have "blob_name \<in> delete_expected_protects (system_store (system_common sys'))
+          (List_root_blobs targets expected)" by (simp add: eq_store)
+      from delete_expected_in_root[OF base' pos' this]
+      have "blob_name \<in> root_protects (system_root sys') (root_view (system_common sys'))" .
       with root_protects_unmoved[OF reachable guarantee step not_root]
       show ?thesis by (simp add: system_protected_views)
     qed
@@ -1209,7 +1316,8 @@ next
     assume dstep: "delete_step (system_delete sys) (delete_view (system_common sys))
                            (Some (Delete_write_sent request)) (system_delete sys')
                            (delete_view (system_common sys))"
-    from delete_step_new[OF delete_g dstep] member
+      and common: "system_common sys' = system_common sys"
+    from delete_step_new[OF delete_g dstep] member[unfolded common]
     show ?thesis by (cases request) (auto simp: system_protected_views)
   next
     fix result preserved shared'
@@ -1219,38 +1327,46 @@ next
       and rstep: "root_protocol_step (system_root sys) (root_view (system_common sys))
                           (Some (Root_answered result)) (system_root sys') shared'"
       and common: "system_common sys' = root_inject shared' (system_common sys)"
-    from delete_step_new[OF delete_g dstep] member
-    have "blob_name \<in> delete_protects (system_delete sys) (delete_view (system_common sys))
-          \<or> (\<exists>new_generation. result = Published new_generation
-                \<and> blob_name = Index_generation_blob new_generation)"
-      by (cases result) auto
+    from rstep obtain new where rset: "root_set_safe_generation new (system_root sys) (root_view (system_common sys))
+          (system_root sys') shared'" and result': "result = Published new"
+      by (auto simp: root_protocol_step_def)
+    have store_eq: "root_store shared' = system_store (system_common sys)"
+      using rset by (auto simp: root_set_safe_generation_def root_view_def)
+    have dview: "delete_view (system_common sys') = delete_view (system_common sys)"
+      by (simp add: common delete_view_def root_inject_def store_eq)
+    have m': "blob_name \<in> delete_protects (system_delete sys') (delete_view (system_common sys))"
+      using member dview by simp
+    from delete_step_new[OF delete_g dstep m'] result'
+    have cases': "blob_name \<in> delete_protects (system_delete sys) (delete_view (system_common sys))
+          \<or> blob_name = Index_generation_blob new"
+      by auto
     then show ?thesis
     proof
       assume "blob_name \<in> delete_protects (system_delete sys) (delete_view (system_common sys))"
       then show ?thesis by (rule disjI1[OF in_delete])
     next
-      assume "\<exists>new_generation. result = Published new_generation \<and> blob_name = Index_generation_blob new_generation"
-      then obtain new_generation where result: "result = Published new_generation"
-        and name: "blob_name = Index_generation_blob new_generation" by blast
-      from dstep result obtain run rewrite_map new_data removals where
-        local': "system_delete sys' = Some (Report_deleted run rewrite_map new_data new_generation removals)"
+      assume name: "blob_name = Index_generation_blob new"
+      from dstep result' obtain run rewrite_map new_data where
+        local': "system_delete sys' = Some (Report_deleted run rewrite_map new_data new
+                    (delete_removals run rewrite_map new_data new preserved))"
         by (auto simp: delete_step_def delete_receive_published_def)
       from register'[unfolded link_register_safe_def] local'
-      have "generation (system_metadata (system_common sys')) = new_generation" by auto
-      then have "blob_name \<in> root_protects (system_root sys') (root_view (system_common sys'))"
-        using name by (auto simp: root_protects_def root_kept_roots_def root_view_def)
-      moreover from root_step_new[OF root_g rstep] have
-        "root_protects (system_root sys') shared' \<subseteq> root_protects (system_root sys) (root_view (system_common sys))"
-        by simp
-      moreover have "root_view (system_common sys') = shared'" by (simp add: common root_view_inject)
-      ultimately show ?thesis by (auto simp: system_protected_views)
+      have gen: "generation (system_metadata (system_common sys')) = new" by auto
+      have view': "root_view (system_common sys') = shared'" by (simp add: common root_view_inject)
+      from gen view' have "generation (root_metadata shared') = new" by (metis root_shared.select_convs(2) root_view_def)
+      with name have m2: "blob_name \<in> root_protects (system_root sys') shared'"
+        by (simp add: root_protects_def root_kept_roots_def)
+      from subsetD[OF root_step_new[OF root_g rstep] m2]
+      have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))" by simp
+      then show ?thesis by (simp add: system_protected_views)
     qed
   next
     fix response
     assume dstep: "delete_step (system_delete sys) (delete_view (system_common sys))
                            (Some (Delete_reported response)) (system_delete sys')
                            (delete_view (system_common sys))"
-    from delete_step_new[OF delete_g dstep] member
+      and common: "system_common sys' = system_common sys"
+    from delete_step_new[OF delete_g dstep] member[unfolded common]
     show ?thesis by (cases response) (auto simp: system_protected_views)
   qed
 qed
@@ -1298,20 +1414,20 @@ next
       and common: "system_common sys' = system_common sys" by blast
     from rstep show ?thesis
     proof (cases rule: restore_step_cases)
-      case (start snapshot indices include_global_state expected)
+      case (start snapshot_id indices include_global_state expected)
       from start(2)[unfolded restore_start_def] obtain key repository_data where
         none: "restore_runs (system_restore sys) key = None"
         and at: "repository_data_at (restore_store (restore_view (system_common sys))) expected = Some repository_data"
-        and restorable: "restorable_data (restore_store (restore_view (system_common sys))) repository_data snapshot"
+        and restorable: "restorable_data (restore_store (restore_view (system_common sys))) repository_data snapshot_id"
         and local': "system_restore sys' = (system_restore sys)\<lparr>restore_runs := (restore_runs (system_restore sys))
-             (key \<mapsto> restore_new_run snapshot repository_data include_global_state indices)\<rparr>"
+             (key \<mapsto> restore_new_run snapshot_id repository_data include_global_state indices)\<rparr>"
         by blast
-      from restore_protects_insert[OF none, of "system_restore sys'" "restore_new_run snapshot repository_data include_global_state indices"
+      from restore_protects_insert[OF none, of "system_restore sys'" "restore_new_run snapshot_id repository_data include_global_state indices"
           "restore_view (system_common sys)"] local'
       have "restore_protects (system_restore sys') (restore_view (system_common sys))
             \<subseteq> restore_protects (system_restore sys) (restore_view (system_common sys))
               \<union> restore_run_protects (restore_store (restore_view (system_common sys)))
-                   (restore_new_run snapshot repository_data include_global_state indices)" by simp
+                   (restore_new_run snapshot_id repository_data include_global_state indices)" by simp
       moreover have "restore_view (system_common sys') = restore_view (system_common sys)" by (simp add: common)
       ultimately have "blob_name \<in> restore_protects (system_restore sys) (restore_view (system_common sys))
           \<or> blob_name \<in> reachable_blobs (system_store (system_common sys)) repository_data"
@@ -1323,7 +1439,7 @@ next
       next
         assume reach: "blob_name \<in> reachable_blobs (system_store (system_common sys)) repository_data"
         have new_run: "restore_runs (system_restore sys') key
-                       = Some (restore_new_run snapshot repository_data include_global_state indices)"
+                       = Some (restore_new_run snapshot_id repository_data include_global_state indices)"
           using local' by simp
         from safe[unfolded restore_starts_safe_def, rule_format, OF new_run] none
         have "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
@@ -1339,6 +1455,18 @@ next
           \<subseteq> restore_protects (system_restore sys) (restore_view (system_common sys))"
         using restore_step_guarantee_and_footprint[OF restore_g rstep] finish(1) by simp
       with member common show ?thesis by (auto simp: system_protected_views)
+    next
+      case (snapshot_info key) then show ?thesis by simp
+    next
+      case (global_metadata key) then show ?thesis by simp
+    next
+      case (index_metadata key index) then show ?thesis by simp
+    next
+      case (start_shards key) then show ?thesis by simp
+    next
+      case (shard_snapshot key index shard) then show ?thesis by simp
+    next
+      case (data_blob key index shard uuid) then show ?thesis by simp
     qed
   qed
 qed
@@ -1362,9 +1490,9 @@ proof -
     by (simp add: system_protected_views)
   then show ?thesis
   proof (elim disjE)
-    assume "blob_name \<in> marker_blobs (system_store (system_common sys')) (system_markers (system_common sys'))"
+    assume mm: "blob_name \<in> marker_blobs (system_store (system_common sys')) (system_markers (system_common sys'))"
     from live' have "link_markers_exact sys'" by (simp add: live_set_def)
-    from marker_blobs_held[OF this \<open>blob_name \<in> _\<close>] show ?thesis by (auto simp: newly_ok_def)
+    from marker_blobs_held[OF this mm] show ?thesis by (auto simp: newly_ok_def)
   next
     assume "blob_name \<in> shard_protects (system_shard sys') (shard_view (system_common sys'))"
     from shard_part[OF reachable guarantee live live' step this] show ?thesis .
@@ -1401,9 +1529,9 @@ proof -
   from live' have unlisted': "link_held_unlisted sys'" by (simp add: live_set_def)
   show ?thesis unfolding system_removal.rely_removal_listed_blobs_unprotected_def
   proof (intro allI impI)
-    fix key record blob_name
-    assume has_record: "removal_records (system_removal sys) key = Some record"
-      and listed: "blob_name \<in> removal_blobs_left record"
+    fix key rem_record blob_name
+    assume has_record: "removal_records (system_removal sys) key = Some rem_record"
+      and listed: "blob_name \<in> removal_blobs_left rem_record"
       and unprotected: "blob_name \<notin> system_protected (removal_shared_of sys)"
     show "blob_name \<notin> system_protected (removal_shared_of sys')"
     proof
@@ -1411,22 +1539,30 @@ proof -
       from protected_new[OF reachable guarantee live live' step not_removal this] unprotected
       have "newly_ok sys sys' blob_name" by blast
       then show False
-      proof (unfold newly_ok_def, elim disjE exE conjE)
-        fix index shard uuid
-        assume "held_generation sys' index shard uuid"
-          and "blob_name \<in> generation_blobs (system_store (system_common sys')) index shard uuid"
-        with unlisted' has_record same listed show False by (auto simp: link_held_unlisted_def)
-      next
-        fix uuid
-        assume "blob_uuid blob_name = Some uuid" and "uuid \<notin> chosen_uuids (system_common sys)"
-        with used has_record listed show False
-          by (auto simp: live_used_uuids_def removal_record_blobs_def ran_def)
-      next
-        fix snapshot_id
-        assume derived: "blob_derived_snapshot blob_name = Some snapshot_id"
-          and "snapshot_id \<in> entry_snapshots (system_sip sys) \<or> snapshot_id \<notin> system_created sys"
-        with fresh has_record listed show False
-          by (auto simp: live_fresh_snapshots_def removal_record_blobs_def ran_def)
+      proof -
+        from \<open>newly_ok sys sys' blob_name\<close> consider
+            (held_case) index shard uuid where "held_generation sys' index shard uuid"
+              "blob_name \<in> generation_blobs (system_store (system_common sys')) index shard uuid"
+          | (uuid_case) uuid where "blob_uuid blob_name = Some uuid" "uuid \<notin> chosen_uuids (system_common sys)"
+          | (snapshot_case) snapshot_id where "blob_derived_snapshot blob_name = Some snapshot_id"
+              "snapshot_id \<in> entry_snapshots (system_sip sys) \<or> snapshot_id \<notin> system_created sys"
+          unfolding newly_ok_def by blast
+        then show False
+        proof cases
+          case (held_case index shard uuid)
+          have "removal_records (system_removal sys') key = Some rem_record" using has_record same by simp
+          from unlisted'[unfolded link_held_unlisted_def, rule_format, OF this held_case(1)]
+          have "removal_blobs_left rem_record \<inter> generation_blobs (system_store (system_common sys')) index shard uuid = {}" .
+          with listed held_case(2) show False by blast
+        next
+          case (uuid_case uuid)
+          with used has_record listed show False
+            by (auto simp: live_used_uuids_def removal_record_blobs_def ran_def)
+        next
+          case (snapshot_case snapshot_id)
+          with fresh has_record listed show False
+            by (auto simp: live_fresh_snapshots_def removal_record_blobs_def ran_def)
+        qed
       qed
     qed
   qed
