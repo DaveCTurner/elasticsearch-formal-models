@@ -140,6 +140,10 @@ snapshots/isabelle/
   System_Create_Safety.thy  the use-case theorems of the create use case at the system layer, each from `system_guarantee_and_live_set`
   System_Sound_History.thy  `link_history_sound` (sound shard history and distinct names at the safe generation), over the reachable states; `delete_start_guards_implied`
   System_Snapshot_Safety.thy  `finalized`, `delete_started`, `created_snapshot_restorable`, `finalized_stays`, `no_lost_updates`, `finalize_start_blobs_absent`
+  System_Delete_Safety.thy  the delete use case: `delete_is_all_or_nothing`, `snapshot_leaves_only_by_delete`, `delete_leaves_others`, `delete_publishes_removed_data`, the protected set covers the safe data, `removal_keeps_safe_data_blobs`
+  System_Concurrent_Safety.thy  concurrent snapshots: `at_most_one_active_shard_snapshot`, `generation_hand_over`, `shard_generations_fresh`, `finalizes_serialised`, `concurrent_snapshots_safe`
+  System_Scheduling_Safety.thy  `scheduling_exclusion` (four predicates over the system), `delete_waits_for_snapshots`, `snapshot_during_delete_queued`, `held_generation_never_listed`, `dedup_blobs_not_removed`
+  System_Restore_Safety.thy  the restore use case: `restore_writes_nothing`, `restore_footprint_present_and_kept`, `restore_reads_present_blobs`, `restoring_snapshot_not_delete_target`, `restoring_snapshot_stays`
   Map_Utilities.thy       map restriction, update and domain lemmas (only if shared by several theories)
 
   Blob_Container.thy      BlobContainer: blobs, operations and their outcomes

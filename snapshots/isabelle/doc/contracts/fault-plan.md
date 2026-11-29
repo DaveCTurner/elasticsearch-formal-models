@@ -48,3 +48,7 @@ RP-G1 (the model reads `pending` from the cluster state, the Java from a cached 
 ## M18: restores that never fail for missing objects
 
 RS-G2 strengthened from 'readable while in use' to 'a started restore never fails', RS-R2 and RS-R5; the guard `restore_starts_safe` (D42, JAVA-9) is dropped and restated as a rely on the data of the run. Invariants: `link_restore_rows`, `link_restores`, `link_delete_targets`, `link_old_data`.
+
+## Abort of an in-progress snapshot by a delete (not modelled in M6.4)
+
+A delete request for a snapshot that is still in progress aborts it in the Java (`SnapshotsService`: the entry becomes `ABORTED` and its shards `ABORTED` or `FAILED`, and the delete runs once the abort has finished). The model excludes this: `delete_request_allowed` refuses a target that has an entry (`SIP-G3`, SIP-G8 not modelled), so a delete targets only finalized snapshots and `scheduling_exclusion` (`System_Scheduling_Safety`) is stated without aborted shard statuses. Fault-milestone item (M9, with the failed, aborted and missing shard statuses): add the abort rule, the shard statuses `ABORTED` and `FAILED` to the queueing and exclusion clauses, and re-prove `scheduling_exclusion`, `delete_waits_for_snapshots` and `snapshot_during_delete_queued`.

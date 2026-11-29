@@ -90,3 +90,9 @@ Every clause or link is a `system => bool` definition `C`, with `C_initial` (for
 - `System_Sound_History`: `link_history_sound` (not in `live_set`: proved by induction over `system_reachable`, `history_sound_at_safe_generation`, D75), `history_sound_finalize`, `names_step`, `delete_start_guards_implied`.
 - `System_Snapshot_Safety`: `finalized`, `delete_started`, `safe_data_step` (what a step does to the data at the safe generation: kept, finalize commit, delete commit), `created_snapshot_restorable`, `finalized_stays`, `no_lost_updates`, `finalize_start_blobs_absent`.
 - `finalize_data_from_entry` (System_Shard_Generation_Links) now has the argument `existing` and says the snapshot is new and `new_data = add_snapshot snapshot (entry_shard_results entry) metas existing`.
+
+## M6.2 to M6.5 additions (use-case theorems, no new links)
+- `System_Delete_Safety` (after `System_Snapshot_Safety`): `delete_is_all_or_nothing`, `snapshot_leaves_only_by_delete`, `delete_leaves_others`, `delete_publishes_removed_data`, `removal_removes_only_unprotected`, `protected_set_covers_safe_data`, `protected_set_covers_root_write`, `removal_keeps_safe_data_blobs`.
+- `System_Concurrent_Safety`: `active_shard_snapshots`, `at_most_one_active_shard_snapshot`, `shard_snapshots_queued_behind_active`, `generation_hand_over`, `shard_generations_fresh`, `finalizes_serialised`, `concurrent_snapshots_safe`.
+- `System_Scheduling_Safety`: the predicates `at_most_one_active_shard_snapshot`, `no_delete_overlap`, `cleanup_exclusive`, `at_most_one_root_writer` (over `system`), `scheduling_exclusion`, `delete_waits_for_snapshots`, `snapshot_during_delete_queued`, `held_generation_never_listed`, `dedup_blobs_not_removed`; helper lemmas `sip_guarantee_of_reachable`, `links_of_reachable`.
+- `System_Restore_Safety`: `restore_writes_nothing`, `restore_footprint_present_and_kept`, `restore_reads_present_blobs`, `restoring_snapshot_not_delete_target`, `restoring_snapshot_stays`.
