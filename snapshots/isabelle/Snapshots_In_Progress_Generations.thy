@@ -382,4 +382,94 @@ next
   with idle show ?thesis by (auto simp: executing_deletion_def)
 qed (use started idle in \<open>auto simp: executing_deletion_def\<close>)
 
+section \<open>The generations stay ordered and fresh over the steps of the SIP\<close>
+
+lemma sorted_nonsuccess:
+  "\<forall>status \<in> set statuses. \<forall>generation. status \<noteq> Shard_success generation
+   \<Longrightarrow> sorted_wrt (success_pair repository_generation) statuses"
+  by (induction statuses) (auto intro: success_pair_left)
+
+lemma sorted_all_related:
+  "\<forall>first \<in> set xs. \<forall>second \<in> set xs. relation first second \<Longrightarrow> sorted_wrt relation xs"
+  by (induction xs) auto
+
+lemma generations_fresh_sorted:
+  assumes "generations_fresh used state"
+  shows "sorted_wrt (success_pair (repository_shard_generations state key)) (chain key (entries state))"
+proof -
+  from assms have "\<forall>key. sorted_wrt (success_pair (repository_shard_generations state key)) (chain key (entries state))"
+    unfolding generations_fresh_def success_chain_ordered_def by blast
+  then show ?thesis by (rule spec)
+qed
+
+lemma generations_fresh_success_used:
+  assumes "generations_fresh used state" and "Shard_success generation \<in> set (chain key (entries state))"
+  shows "generation \<in> used"
+proof -
+  from assms(1) have "\<forall>key generation. Shard_success generation \<in> set (chain key (entries state)) \<longrightarrow> generation \<in> used"
+    unfolding generations_fresh_def generations_used_def by blast
+  with assms(2) show ?thesis by blast
+qed
+
+lemma generations_fresh_repository_used:
+  assumes "generations_fresh used state"
+  shows "repository_shard_generations state key \<in> used"
+proof -
+  from assms have "\<forall>key. repository_shard_generations state key \<in> used"
+    unfolding generations_fresh_def generations_used_def by blast
+  then show ?thesis by (rule spec)
+qed
+
+lemma generations_fresh_same:
+  assumes "generations_fresh used state" and "entries state' = entries state"
+    and "repository_shard_generations state' = repository_shard_generations state" and "used \<subseteq> used'"
+  shows "generations_fresh used' state'"
+  using assms unfolding generations_fresh_def success_chain_ordered_def generations_used_def by auto
+
+lemma generations_fresh_create:
+  assumes fresh: "generations_fresh used state"
+    and added: "\<forall>key status. shards added key = Some status \<longrightarrow> (\<forall>generation. status \<noteq> Shard_success generation)"
+  shows "generations_fresh used (state\<lparr>entries := entries state @ [added]\<rparr>)"
+proof -
+  have tail: "\<And>key. \<exists>tail. chain key (entries state @ [added]) = chain key (entries state) @ tail
+                       \<and> (\<forall>status \<in> set tail. \<forall>generation. status \<noteq> Shard_success generation)"
+  proof -
+    fix key
+    show "\<exists>tail. chain key (entries state @ [added]) = chain key (entries state) @ tail
+                       \<and> (\<forall>status \<in> set tail. \<forall>generation. status \<noteq> Shard_success generation)"
+    proof (cases "shards added key")
+      case None
+      then show ?thesis by (intro exI[of _ "[]"]) (simp add: chain_append)
+    next
+      case (Some status)
+      with added have "\<forall>generation. status \<noteq> Shard_success generation" by blast
+      then show ?thesis using Some by (intro exI[of _ "[status]"]) (auto simp: chain_append)
+    qed
+  qed
+  show ?thesis
+    unfolding generations_fresh_def success_chain_ordered_def generations_used_def
+  proof (intro conjI allI impI)
+    fix key
+    from tail[of key] obtain tail where eq: "chain key (entries state @ [added]) = chain key (entries state) @ tail"
+      and nonsuccess: "\<forall>status \<in> set tail. \<forall>generation. status \<noteq> Shard_success generation" by blast
+    from generations_fresh_sorted[OF fresh, of key]
+    have old: "sorted_wrt (success_pair (repository_shard_generations state key)) (chain key (entries state))" .
+    show "sorted_wrt (success_pair (repository_shard_generations (state\<lparr>entries := entries state @ [added]\<rparr>) key))
+            (chain key (entries (state\<lparr>entries := entries state @ [added]\<rparr>)))"
+      using old nonsuccess eq
+      by (simp add: sorted_wrt_append sorted_nonsuccess success_pair_right)
+  next
+    fix key generation
+    assume "Shard_success generation \<in> set (chain key (entries (state\<lparr>entries := entries state @ [added]\<rparr>)))"
+    with tail[of key] obtain tail where "Shard_success generation \<in> set (chain key (entries state) @ tail)"
+      and "\<forall>status \<in> set tail. \<forall>generation. status \<noteq> Shard_success generation" by auto
+    then have "Shard_success generation \<in> set (chain key (entries state))" by auto
+    with generations_fresh_success_used[OF fresh] show "generation \<in> used" by blast
+  next
+    fix key
+    from generations_fresh_repository_used[OF fresh, of key]
+    show "repository_shard_generations (state\<lparr>entries := entries state @ [added]\<rparr>) key \<in> used" by simp
+  qed
+qed
+
 end
