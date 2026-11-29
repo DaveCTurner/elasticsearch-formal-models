@@ -34,5 +34,3 @@ lemma dropping_commit L920-L1012
 lemma dropping_containers_initial L1014-L1022
 lemma dropping_containers_step L1024-L1101
 lemma dropping_containers_live_containers L1103-L1107
-definition live_set L1117-L1134
-lemma live_set_initial L1136-L1151
