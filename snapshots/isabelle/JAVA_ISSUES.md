@@ -127,13 +127,13 @@ Elasticsearch commit examined: `305a80f1d289cbe341f93bd2719ffbc873b6b5ce` (2026-
 
 ### JAVA-9: A restore can fail when a delete races its reads
 
-- Status: observation, not a safety issue (found by M5.3; decision D17)
+- Status: genuine issue (maintainer), reported upstream: https://github.com/elastic/elasticsearch/issues/167976. Found by M5.3 (decision D17), first recorded as a benign observation; the model's restore guard (D42) now assumes it fixed.
 - Property affected: RS-G2 (reads succeed) as stated for an in-use snapshot; no safety property.
 - Java location: `RestoreService.restoreSnapshot` reads the repository data and the snapshot's blobs on the master before `RestoreInProgress` is set in cluster state. The in-use marker therefore does not cover the master's reads (see `steps/M5-3-report.md`).
 - Trace: a restore of snapshot `S` starts and the master reads. A delete of `S` is started before `RestoreInProgress` is set (a delete only checks the marker), publishes a new root without `S`, and its tail removes `S`'s blobs. The restore's later reads find a blob missing and the restore fails.
 - Why it matters: the restore fails with an error, and nothing is corrupted. The failure is the permitted outcome of "restorable until a delete of it starts" (README section 4). It is a usability matter: a restore requested before a delete may fail.
 - Proposed fix: none needed for safety. Setting the marker before the reads would close the window.
-- Model consequence: the restore component sets the in-use marker at its start (as the contract says), so it does not model this window. A phase-F step could model the failure outcome.
+- Model consequence: the restore component sets the in-use marker at its start (as the contract says), so it does not model this window. The system layer guards the restore start (`restore_starts_safe`, D42): a new restore holds the data of the master's safe generation at that step, which is what a fix in the style of the create's (JAVA-12: the data must match the repository metadata when the cluster-state task sets the marker) would give. The guard hides the failure outcome from the model, so the theorems depend on this fix. A phase-F step could model the failure outcome.
 - Notes: not investigated beyond reading.
 
 ### JAVA-10: A create can reuse the index id of a container that a delete is about to drop
