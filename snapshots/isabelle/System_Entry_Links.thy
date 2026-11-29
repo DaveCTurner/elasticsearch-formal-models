@@ -70,10 +70,13 @@ next
     by (auto simp: entry_snapshots_map finalize_snapshot_state_def Let_def rebase_entries_snapshots
         rewrite_generations_snapshot comp_def)
 next
-  case (finish_delete_snapshots generation new_shard_generations before deletion after)
+  case (publish_delete_snapshots generation new_shard_generations)
   then show ?thesis
-    by (auto simp: entry_snapshots_map finish_delete_state_def Let_def rebase_entries_snapshots
-        start_queued_shards_snapshots)
+    by (auto simp: entry_snapshots_map publish_delete_state_def Let_def rebase_entries_snapshots)
+next
+  case (finish_delete_snapshots generation before deletion after)
+  then show ?thesis
+    by (auto simp: entry_snapshots_map finish_delete_state_def Let_def start_queued_shards_snapshots)
 qed (auto simp: entry_snapshots_map)
 
 definition live_entries_created :: "system \<Rightarrow> bool"
@@ -264,22 +267,21 @@ next
     with mid(2) finalize_snapshot_done show ?thesis by auto
   qed
 next
-  case (finish_delete_snapshots generation new_shard_generations before deletion after)
+  case (publish_delete_snapshots generation new_shard_generations)
   with assms(2) have "entry' \<in> set (rebase_entries
                                         (safe_generation state)
                                         generation
-                                        (start_queued_shards
-                                             (inflight_generation new_shard_generations (entries state))
-                                             {}
-                                             (entries state)))"
+                                        (entries state))"
+    by (auto simp: publish_delete_state_def Let_def)
+  from rebase_entries_grows[OF this] show ?thesis by blast
+next
+  case (finish_delete_snapshots generation before deletion after)
+  with assms(2) have "entry' \<in> set (start_queued_shards
+                                        (inflight_generation (repository_shard_generations state) (entries state))
+                                        {}
+                                        (entries state))"
     by (auto simp: finish_delete_state_def Let_def)
-  from rebase_entries_grows[OF this] obtain mid where
-    "mid \<in> set (start_queued_shards
-                    (inflight_generation new_shard_generations (entries state))
-                    {}
-                    (entries state))"
-    "entry_grows mid entry'" by blast
-  from start_queued_shards_grows[OF this(1)] this(2)
+  from start_queued_shards_grows[OF this]
   show ?thesis
     by (auto simp: entry_grows_def)
 qed (use assms(2) in \<open>auto intro: bexI[of _ entry'] simp: entry_grows_refl\<close>)

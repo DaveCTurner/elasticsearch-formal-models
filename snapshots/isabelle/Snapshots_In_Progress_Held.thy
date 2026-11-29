@@ -7,7 +7,7 @@ text \<open>
   (@{const repository_shard_generations}) and the generation of every @{text Shard_init} or
   @{text Shard_success} of an entry. A step of the SIP introduces no new held generation except the
   one a shard reports (@{text update_shard_snapshot_status}) and the new generations of a delete
-  (@{text finish_delete_snapshots}); a finalize commit and every other rule only moves generations
+  (@{text publish_delete_snapshots}); a finalize commit and every other rule only moves generations
   that were already held. This is the SIP half of the held-generations invariant: the system level
   asks of the two new kinds that their blobs are protected by the footprint of the record or the
   delete that produces them.
@@ -88,11 +88,6 @@ lemma rewrite_generations_held:
          \<or> shards other key = Some (Snapshots_In_Progress.Shard_success g)
          \<or> shards finished key = Some (Snapshots_In_Progress.Shard_success g)"
   using assms by (auto simp: rewrite_generations_def split: option.splits shard_status.splits)
-
-lemma rebase_entries_held:
-  assumes "entry \<in> set (rebase_entries old new es)"
-  shows "\<exists>other \<in> set es. shards other = shards entry"
-  using assms by (auto simp: rebase_entries_def split: if_splits)
 
 lemma held_create:
   assumes "state' = state\<lparr>entries := entries state @ [\<lparr>
@@ -224,14 +219,8 @@ proof -
   qed
 qed
 
-lemma held_delete:
-  assumes "entries state' = rebase_entries
-                                old
-                                new
-                                (start_queued_shards
-                                     (inflight_generation news (entries state))
-                                     {}
-                                     (entries state))"
+lemma held_publish_delete:
+  assumes "entries state' = rebase_entries old new (entries state)"
     and "repository_shard_generations state' = news"
     and "shard_held state' key g"
   shows "shard_held state key g \<or> news key = g"
@@ -247,11 +236,31 @@ proof -
     with assms(2) show ?thesis by simp
   next
     case (held_entry other)
-    from rebase_entries_held[of other old new "start_queued_shards
-                                                   (inflight_generation news (entries state))
-                                                   {}
-                                                   (entries state)"]
-      held_entry(1) assms(1)
+    from rebase_entries_held[of other old new "entries state"] held_entry(1) assms(1)
+    obtain mid where "mid \<in> set (entries state)" and "shards mid = shards other" by auto
+    with held_entry(2) show ?thesis unfolding shard_held_def by metis
+  qed
+qed
+
+lemma held_delete:
+  assumes "entries state'
+           = start_queued_shards (inflight_generation news (entries state)) {} (entries state)"
+    and "repository_shard_generations state' = news"
+    and "shard_held state' key g"
+  shows "shard_held state key g \<or> news key = g"
+proof -
+  from assms(3) consider (repository) "repository_shard_generations state' key = g"
+    | (held_entry) other where "other \<in> set (entries state')"
+        "shards other key = Some (Snapshots_In_Progress.Shard_init g)
+         \<or> shards other key = Some (Snapshots_In_Progress.Shard_success g)"
+    by (auto simp: shard_held_def)
+  then show ?thesis
+  proof cases
+    case repository
+    with assms(2) show ?thesis by simp
+  next
+    case (held_entry other)
+    from held_entry(1) assms(1)
     obtain mid where mid: "mid \<in> set (start_queued_shards
                                           (inflight_generation news (entries state))
                                           {}
@@ -287,7 +296,7 @@ lemma sip_step_held:
          \<or> (\<exists>snapshot_id index shard. event = Some (Receive_shard_result
                 (Shard_snapshot_result snapshot_id index shard (Shard_snapshot_success g)))
                                       \<and> key = (index, shard))
-         \<or> (\<exists>generation news. event = Some (Receive_delete_done generation news) \<and> news key = g)"
+         \<or> (\<exists>generation news. event = Some (Receive_delete_published generation news) \<and> news key = g)"
   using assms(1)
 proof (cases rule: sip_step.cases)
   case (create_snapshot snapshot_id keys)
@@ -303,10 +312,15 @@ next
     finalize_snapshot_done show ?thesis
     by (auto simp: finalize_snapshot_state_def Let_def)
 next
-  case (finish_delete_snapshots generation new_shard_generations before deletion after)
-  from held_delete[of state' "safe_generation state" generation new_shard_generations state key g] assms(2)
+  case (publish_delete_snapshots generation new_shard_generations)
+  from held_publish_delete[of state' "safe_generation state" generation state new_shard_generations key g] assms(2)
+    publish_delete_snapshots show ?thesis
+    by (auto simp: publish_delete_state_def Let_def)
+next
+  case (finish_delete_snapshots generation before deletion after)
+  from held_delete[of state' "repository_shard_generations state" state key g] assms(2)
     finish_delete_snapshots show ?thesis
-    by (auto simp: finish_delete_state_def Let_def)
+    by (auto simp: finish_delete_state_def Let_def shard_held_def)
 qed (use assms(2) in \<open>auto simp: shard_held_def\<close>)
 
 end

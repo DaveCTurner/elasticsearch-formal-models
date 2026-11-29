@@ -69,7 +69,7 @@ proof
     fix snapshot_id results expected
     assume position: "system_finalize sys = Some (Read_existing_data snapshot_id results expected)"
       and "index \<in> safe_data_indices (finalize_store (finalize_view (system_common sys))) expected"
-    from expected_is_register_generation(1)[OF assms(1,2,3,4) position] this
+    from expected_is_register_generation(1)[OF assms(3,4) position] this
     show ?thesis by (simp add: live_indices_def register_indices_def finalize_view_def)
   qed
 qed
@@ -98,7 +98,7 @@ proof
     fix targets expected root_blobs
     assume position: "system_delete sys = Some (Read_old_data targets expected root_blobs)"
       and "index \<in> safe_data_indices (delete_store (delete_view (system_common sys))) expected"
-    from expected_is_register_generation(2)[OF assms(1,2,3,4) position] this
+    from expected_is_register_generation(2)[OF assms(3,4) position] this
     show ?thesis by (simp add: live_indices_def register_indices_def delete_view_def)
   qed
 qed
@@ -166,7 +166,7 @@ next
   case (root_request_delete request delete_after root_after)
   then show ?thesis by auto
 next
-  case (root_publish_delete result root_after shared_after delete_after)
+  case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data delete_after publish_sip)
   then show ?thesis by auto
 next
   case (delete_report reported_generation reported_shards delete_after sip_after)

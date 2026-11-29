@@ -245,12 +245,15 @@ lemma sip_step_write_task:
          \<or> (\<exists>snapshot_id published expected. event = Some (Receive_finalize_response (Finalize_done snapshot_id published))
                                              \<and> write_task state = Write_finalizing snapshot_id expected
                                              \<and> write_task state' = Write_choosing)
-         \<or> (\<exists>published reported_shards expected. event = Some (Receive_delete_done published reported_shards)
+         \<or> (\<exists>published reported_shards expected. event = Some (Receive_delete_published published reported_shards)
                                                  \<and> write_task state = Write_deleting expected
-                                                 \<and> write_task state' = Write_choosing)"
+                                                 \<and> write_task state' = Write_deleting published)
+         \<or> (\<exists>published expected. event = Some (Receive_delete_done published)
+                                 \<and> write_task state = Write_deleting expected
+                                 \<and> write_task state' = Write_choosing)"
   using assms
   by (cases rule: sip_step.cases)
-     (auto simp: finalize_snapshot_state_def finish_delete_state_def Let_def)
+     (auto simp: finalize_snapshot_state_def publish_delete_state_def finish_delete_state_def Let_def)
 
 lemma sip_step_finalize_request_entry:
   assumes "sip_step
@@ -352,12 +355,20 @@ lemma sip_step_finalizing_stays:
   using assms
   by (cases rule: sip_step.cases) (auto simp: finalize_snapshot_state_def finish_delete_state_def Let_def)
 
+lemma sip_step_publish_delete_slot:
+  assumes "sip_step state (Some (Receive_delete_published published news)) state'"
+  shows "\<exists>expected. write_task state' = Write_deleting expected"
+  using assms by (cases rule: sip_step.cases) (auto simp: publish_delete_state_def Let_def)
+
 lemma sip_step_deleting_stays:
   assumes "sip_step state event state'" and "write_task state = Write_deleting expected"
   shows "write_task state' = write_task state
-         \<or> (\<exists>published reported_shards. event = Some (Receive_delete_done published reported_shards))"
+         \<or> (\<exists>published reported_shards. event = Some (Receive_delete_published published reported_shards)
+                                        \<and> write_task state' = Write_deleting published)
+         \<or> (\<exists>published. event = Some (Receive_delete_done published))"
   using assms
-  by (cases rule: sip_step.cases) (auto simp: finalize_snapshot_state_def finish_delete_state_def Let_def)
+  by (cases rule: sip_step.cases)
+     (auto simp: finalize_snapshot_state_def publish_delete_state_def finish_delete_state_def Let_def)
 
 lemma sip_step_finalize_request_slot:
   assumes "sip_step
@@ -416,7 +427,9 @@ lemma system_step_sip_events:
                          \<longrightarrow> Finalize_component \<in> participants)
                     \<and> (\<forall>targets expected. event = Some (Send_delete_request (Delete_start targets expected))
                          \<longrightarrow> Delete_component \<in> participants)
-                    \<and> (\<forall>published reported_shards. event = Some (Receive_delete_done published reported_shards)
+                    \<and> (\<forall>published reported_shards. event = Some (Receive_delete_published published reported_shards)
+                         \<longrightarrow> Delete_component \<in> participants)
+                    \<and> (\<forall>published. event = Some (Receive_delete_done published)
                          \<longrightarrow> Delete_component \<in> participants))"
   using assms
   by (cases rule: system_step.cases) (auto simp: event_snapshots_def sip_local_event_def)
@@ -473,7 +486,9 @@ proof (cases "Finalize_component \<in> participants")
                            \<longrightarrow> Finalize_component \<in> participants)
                       \<and> (\<forall>targets expected. event = Some (Send_delete_request (Delete_start targets expected))
                            \<longrightarrow> Delete_component \<in> participants)
-                      \<and> (\<forall>published reported_shards. event = Some (Receive_delete_done published reported_shards)
+                      \<and> (\<forall>published reported_shards. event = Some (Receive_delete_published published reported_shards)
+                           \<longrightarrow> Delete_component \<in> participants)
+                      \<and> (\<forall>published. event = Some (Receive_delete_done published)
                            \<longrightarrow> Delete_component \<in> participants)"
       then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
         and fresh: "event_snapshots event \<inter> system_created sys = {}"
@@ -649,10 +664,12 @@ proof (cases "Delete_component \<in> participants")
                            \<longrightarrow> Finalize_component \<in> participants)
                       \<and> (\<forall>targets expected. event = Some (Send_delete_request (Delete_start targets expected))
                            \<longrightarrow> Delete_component \<in> participants)
-                      \<and> (\<forall>published reported_shards. event = Some (Receive_delete_done published reported_shards)
+                      \<and> (\<forall>published reported_shards. event = Some (Receive_delete_published published reported_shards)
+                           \<longrightarrow> Delete_component \<in> participants)
+                      \<and> (\<forall>published. event = Some (Receive_delete_done published)
                            \<longrightarrow> Delete_component \<in> participants)"
       then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
-        and no_done: "\<And>published reported_shards. event \<noteq> Some (Receive_delete_done published reported_shards)"
+        and no_done: "\<And>published. event \<noteq> Some (Receive_delete_done published)"
         using False by blast
       from sip_step_deleting_stays[OF step wt] no_done wt
       show ?thesis by auto
@@ -689,8 +706,9 @@ next
       case (root_request_delete request delete_after root_after)
       with internal new show ?thesis by auto
     next
-      case (root_publish_delete result root_after delete_after)
-      with internal new show ?thesis by auto
+      case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data
+          delete_after publish_sip)
+      with sip_step_publish_delete_slot new show ?thesis by auto
     next
       case (delete_request request sip_after delete_after)
       from delete_request have sstep: "sip_step

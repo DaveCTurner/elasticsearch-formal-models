@@ -164,9 +164,9 @@ next
   case (root_request_delete request delete_after root_after)
   then show ?thesis by simp
 next
-  case (root_publish_delete result root_after shared_after delete_after)
+  case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data delete_after publish_sip)
   then have "root_writes participants sys sys'"
-    by (auto simp: root_writes_def intro!: exI[of _ "Some (Root_answered result)"] exI[of _ shared_after])
+    by (auto simp: root_writes_def intro!: exI[of _ "Some (Root_answered (Published publish_generation))"] exI[of _ shared_after])
   then show ?thesis by simp
 next
   case (delete_report reported_generation reported_shards delete_after sip_after)

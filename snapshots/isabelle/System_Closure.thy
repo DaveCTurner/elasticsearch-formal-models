@@ -246,7 +246,7 @@ proof -
     and held_containers: "link_held_containers sys" and cleanup: "link_held_cleanup sys"
     and pending_blobs: "link_held_pending_blobs sys"
     and pending_containers: "link_held_pending_containers sys"
-    and flight: "link_flight_removals sys"
+    and flight: "link_flight_removals sys" and report_copy: "link_report_copy sys"
     by (simp_all add: live_set_def)
   from base have typed: "link_store_typed sys" and chosen: "link_generations_chosen sys"
     and finalize_data: "link_finalize_data sys" and shard_copy: "link_shard_copy sys"
@@ -280,16 +280,18 @@ proof -
   have cleanup': "link_held_cleanup sys'"
     by (rule link_held_cleanup_step[OF guarantee cleanup finalize_copy delete_copy finalize_data chosen
           fresh_rewrites step])
+  have report_copy': "link_report_copy sys'"
+    by (rule link_report_copy_step[OF guarantee finalize_slot delete_slot report_copy step])
   have pending_blobs': "link_held_pending_blobs sys'"
     by (rule link_held_pending_blobs_step[OF guarantee guarantee' held_ok pending_blobs flight cleanup'
-          step])
+          report_copy step])
   have pending_containers': "link_held_pending_containers sys'"
     by (rule link_held_pending_containers_step[OF guarantee pending_containers dropping wellformed
-          step])
+          report_copy step])
   have flight': "link_flight_removals sys'"
     by (rule link_flight_removals_step[OF guarantee pending_blobs init records delete_slot flight step])
   from base' finalize_copy' delete_copy' fresh_rewrites' exact' init' held_ok' unlisted' held_containers'
-    cleanup' pending_blobs' pending_containers' flight'
+    cleanup' pending_blobs' pending_containers' flight' report_copy'
   show ?thesis by (simp add: live_set_def)
 qed
 

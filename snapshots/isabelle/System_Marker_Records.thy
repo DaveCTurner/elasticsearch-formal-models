@@ -148,13 +148,14 @@ next
   show ?thesis
     using e' m(2) ent by (auto intro!: disjI1 bexI[of _ entry'])
 next
-  case (finish_delete_snapshots generation new_shard_generations before deletion after)
-  from start_queued_shards_init[OF assms(2,3), of "inflight_generation new_shard_generations (entries state)" "{}"]
-  obtain mid where "mid \<in> set (start_queued_shards
-                                   (inflight_generation new_shard_generations (entries state))
-                                   {}
-                                   (entries state))" "snapshot mid = snapshot entry" "shards mid key = Some (Snapshots_In_Progress.Shard_init previous)" by blast
-  from rebase_entries_init[OF this(1) this(3)] this(2) finish_delete_snapshots
+  case (publish_delete_snapshots generation new_shard_generations)
+  from rebase_entries_init[OF assms(2,3), of "safe_generation state" generation] publish_delete_snapshots
+  show ?thesis
+    by (auto simp: publish_delete_state_def Let_def)
+next
+  case (finish_delete_snapshots generation before deletion after)
+  from start_queued_shards_init[OF assms(2,3), of "inflight_generation (repository_shard_generations state) (entries state)" "{}"]
+    finish_delete_snapshots
   show ?thesis
     by (auto simp: finish_delete_state_def Let_def)
 qed (use assms(2,3) in \<open>auto intro!: bexI[of _ entry]\<close>)

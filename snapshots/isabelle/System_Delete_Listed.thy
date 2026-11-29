@@ -439,7 +439,7 @@ proof -
         from live_delete_listed_delete_step[OF assms(1,2,3) _ this] root_request_delete member derived
         show ?thesis by blast
       next
-        case (root_publish_delete result root_after shared_after delete_after)
+        case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data delete_after publish_sip)
         with new have "delete_after = Some position'" by simp
         from live_delete_listed_delete_step[OF assms(1,2,3) _ this] root_publish_delete member derived
         show ?thesis by blast
@@ -609,13 +609,14 @@ next
   show ?thesis
     using e' m(2) ent by (auto intro!: disjI1 bexI[of _ entry'])
 next
-  case (finish_delete_snapshots generation new_shard_generations before deletion after)
-  from start_queued_shards_active[OF assms(2,3), of "inflight_generation new_shard_generations (entries state)" "{}"]
-  obtain mid where "mid \<in> set (start_queued_shards
-                                   (inflight_generation new_shard_generations (entries state))
-                                   {}
-                                   (entries state))" "snapshot mid = snapshot entry" "has_active mid key" by blast
-  from rebase_entries_active[OF this(1) this(3)] this(2) finish_delete_snapshots
+  case (publish_delete_snapshots generation new_shard_generations)
+  from rebase_entries_active[OF assms(2,3), of "safe_generation state" generation] publish_delete_snapshots
+  show ?thesis
+    by (auto simp: publish_delete_state_def Let_def)
+next
+  case (finish_delete_snapshots generation before deletion after)
+  from start_queued_shards_active[OF assms(2,3), of "inflight_generation (repository_shard_generations state) (entries state)" "{}"]
+    finish_delete_snapshots
   show ?thesis
     by (auto simp: finish_delete_state_def Let_def)
 qed (use assms(2,3) in \<open>auto intro!: bexI[of _ entry]\<close>)

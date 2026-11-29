@@ -403,6 +403,7 @@ lemma link_held_pending_blobs_step:
     and guarantee': "finalizer_guarantee (system_finalize sys') (finalize_view (system_common sys'))"
     and held_ok: "link_held_ok sys" and pending: "link_held_pending_blobs sys"
     and flight: "link_flight_removals sys" and cleanup': "link_held_cleanup sys'"
+    and report_copy: "link_report_copy sys"
     and step: "system_step participants sys sys'"
   shows "link_held_pending_blobs sys'"
   unfolding link_held_pending_blobs_def
@@ -484,13 +485,11 @@ proof (intro allI impI)
           with generation_blobs_step_shrink[OF guarantee step record_generation_present[OF guarantee rec gen]]
           show ?thesis unfolding case_eq by blast
         next
-          fix run' rewrite_map' new_data' published' removals'
-          assume "system_delete sys = Some (Report_deleted
+          fix run' rewrite_map' new_data'
+          assume "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
                                                 run'
                                                 rewrite_map'
-                                                new_data'
-                                                published'
-                                                removals')"
+                                                new_data')"
           with dbefore show ?thesis by simp
         qed
       next
@@ -500,7 +499,7 @@ proof (intro allI impI)
                                                       new_data
                                                       published
                                                       removals)"
-        from link_held_pending_delete_report[OF guarantee step before dafter held']
+        from link_held_pending_delete_report[OF guarantee report_copy step before dafter held']
         show ?thesis unfolding case_eq by simp
       qed
     qed (use Some in simp_all)
@@ -543,7 +542,8 @@ definition live_set :: "system \<Rightarrow> bool"
      \<and> link_held_cleanup sys
      \<and> link_held_pending_blobs sys
      \<and> link_held_pending_containers sys
-     \<and> link_flight_removals sys)"
+     \<and> link_flight_removals sys
+     \<and> link_report_copy sys)"
 
 lemma live_set_initial:
   assumes "system_initial sys"
@@ -553,6 +553,6 @@ lemma live_set_initial:
       link_rewrites_fresh_initial link_markers_exact_initial link_records_init_initial
       link_held_ok_initial link_held_unlisted_initial link_held_containers_initial
       link_held_cleanup_initial link_held_pending_blobs_initial link_held_pending_containers_initial
-      link_flight_removals_initial)
+      link_flight_removals_initial link_report_copy_initial)
 
 end

@@ -411,14 +411,12 @@ lemma system_step_sip_generations:
                                 \<and> system_shard sys' = (system_shard sys)((index, shard) := None)
                                 \<and> chosen_uuids (system_common sys') = chosen_uuids (system_common sys)))
                  \<and> (\<forall>generation new_shard_generations.
-                      event = Some (Receive_delete_done generation new_shard_generations)
-                      \<longrightarrow> (\<exists>run rewrite_map new_data removals.
-                             system_delete sys = Some (Report_deleted
+                      event = Some (Receive_delete_published generation new_shard_generations)
+                      \<longrightarrow> (\<exists>run rewrite_map new_data.
+                             system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
                                                            run
                                                            rewrite_map
-                                                           new_data
-                                                           generation
-                                                           removals)
+                                                           new_data)
                              \<and> new_shard_generations = delete_done_shard_generations new_data))"
   using assms
 proof (cases rule: system_step.cases)
@@ -453,9 +451,9 @@ next
   case (delete_request request sip_after delete_after)
   then show ?thesis by auto
 next
-  case (delete_report reported_generation reported_shards delete_after sip_after)
-  from delete_step_report_data[OF delete_report(2)]
-  show ?thesis using delete_report by auto
+  case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data
+      delete_after publish_sip)
+  then show ?thesis by auto
 qed auto
 
 lemma delete_generations_shape:
@@ -508,9 +506,9 @@ next
   then have eq1: "system_delete sys' = delete_after" and eq2: "system_shard sys' = system_shard sys" by simp_all
   show ?thesis by (rule delete_generations_shape[OF root_request_delete(2) eq1 eq2])
 next
-  case (root_publish_delete result root_after shared_after delete_after)
+  case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data delete_after publish_sip)
   then have eq1: "system_delete sys' = delete_after" and eq2: "system_shard sys' = system_shard sys" by simp_all
-  show ?thesis by (rule delete_generations_shape[OF root_publish_delete(3) eq1 eq2])
+  show ?thesis by (rule delete_generations_shape[OF root_publish_delete(4) eq1 eq2])
 next
   case (delete_report reported_generation reported_shards delete_after sip_after)
   then have eq1: "system_delete sys' = delete_after" and eq2: "system_shard sys' = system_shard sys" by simp_all
@@ -675,14 +673,12 @@ proof -
                      \<and> system_shard sys' = (system_shard sys)((index, shard) := None)
                      \<and> chosen_uuids (system_common sys') = chosen_uuids (system_common sys))"
       and deleted: "\<forall>generation new_shard_generations.
-           event = Some (Receive_delete_done generation new_shard_generations)
-           \<longrightarrow> (\<exists>run rewrite_map new_data removals.
-                  system_delete sys = Some (Report_deleted
+           event = Some (Receive_delete_published generation new_shard_generations)
+           \<longrightarrow> (\<exists>run rewrite_map new_data.
+                  system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
                                                 run
                                                 rewrite_map
-                                                new_data
-                                                generation
-                                                removals)
+                                                new_data)
                   \<and> new_shard_generations = delete_done_shard_generations new_data)"
       by blast
     from guarantee have "queueing (system_sip sys)" "executing_queued (system_sip sys)"
@@ -733,13 +729,16 @@ proof -
       ultimately show "generation \<notin> used_generations sys \<and> generation \<in> used_generations sys'"
         using generation_eq chosen chosen' by (auto simp: used_generations_def)
     qed
-    moreover have "\<And>generation new_shard_generations. event = Some (Receive_delete_done generation new_shard_generations)
+    moreover have "\<And>generation new_shard_generations. event = Some (Receive_delete_published generation new_shard_generations)
         \<Longrightarrow> \<forall>key. new_shard_generations key \<in> used_generations sys'"
     proof -
       fix generation new_shard_generations
-      assume "event = Some (Receive_delete_done generation new_shard_generations)"
-      with deleted obtain run rewrite_map new_data removals where
-        "system_delete sys = Some (Report_deleted run rewrite_map new_data generation removals)"
+      assume "event = Some (Receive_delete_published generation new_shard_generations)"
+      with deleted obtain run rewrite_map new_data where
+        "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                       run
+                                       rewrite_map
+                                       new_data)"
         and "new_shard_generations = delete_done_shard_generations new_data" by blast
       with delete have "data_generations_used (used_generations sys) new_data"
         by (simp add: delete_generations_used_def)

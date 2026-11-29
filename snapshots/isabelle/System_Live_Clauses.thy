@@ -155,7 +155,9 @@ lemma sip_step_safe_generation:
   shows "safe_generation state \<le> safe_generation state'
          \<and> (\<forall>snapshot_id published. event = Some (Receive_finalize_response (Finalize_done snapshot_id published))
               \<longrightarrow> safe_generation state' = published)
-         \<and> (\<forall>published reported_shards. event = Some (Receive_delete_done published reported_shards)
+         \<and> (\<forall>published reported_shards. event = Some (Receive_delete_published published reported_shards)
+              \<longrightarrow> safe_generation state' = published)
+         \<and> (\<forall>published. event = Some (Receive_delete_done published)
               \<longrightarrow> safe_generation state' = published)"
   using assms(2)
 proof (cases rule: sip_step.cases)
@@ -163,7 +165,11 @@ proof (cases rule: sip_step.cases)
   with sip_guarantee_write_task[OF assms(1)] show ?thesis
     by (auto simp: finalize_snapshot_state_def Let_def)
 next
-  case (finish_delete_snapshots published new_shard_generations before deletion after)
+  case (publish_delete_snapshots published new_shard_generations)
+  with sip_guarantee_write_task[OF assms(1)] show ?thesis
+    by (auto simp: publish_delete_state_def Let_def)
+next
+  case (finish_delete_snapshots published before deletion after)
   with sip_guarantee_write_task[OF assms(1)] show ?thesis
     by (auto simp: finish_delete_state_def Let_def)
 next
@@ -182,7 +188,7 @@ lemma sip_step_finalize_response:
 
 lemma sip_step_delete_done:
   assumes "sip_guarantee state ()"
-    and "sip_step state (Some (Receive_delete_done published reported_shards)) state'"
+    and "sip_step state (Some (Receive_delete_done published)) state'"
   shows "safe_generation state' = published"
   using sip_step_safe_generation[OF assms(1,2)] by simp
 
@@ -347,9 +353,7 @@ proof -
                                             (delete_view (system_common sys))"
           and sstep: "sip_step
                           (system_sip sys)
-                          (Some (Receive_delete_done
-                                     reported_generation
-                                     reported_shards))
+                          (Some (Receive_delete_done reported_generation))
                           sip_after"
           and new: "sys' = sys\<lparr>system_sip := sip_after, system_delete := delete_after\<rparr>"
           by blast+

@@ -187,7 +187,7 @@ proof (intro allI impI)
                    event
                    (system_delete sys')
                    shared_after
-               \<and> ((\<forall>reported reported_shards. event \<noteq> Some (Delete_reported (Delete_done reported reported_shards)))
+               \<and> ((\<forall>result preserved. event \<noteq> Some (Delete_published result preserved))
                     \<longrightarrow> repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys))"
         then obtain event shared_after where
           fstep: "delete_step
@@ -345,7 +345,7 @@ proof (intro allI impI)
                    \<or> (\<exists>reported reported_shards.
                           sip_step
                               (system_sip sys)
-                              (Some (Receive_delete_done reported reported_shards))
+                              (Some (Receive_delete_published reported reported_shards))
                               (system_sip sys')))"
         then have "system_finalize sys = Some fposition'" using newf by simp
         from old[OF this exf dold exd upd] show False .
@@ -437,7 +437,7 @@ proof (intro allI impI)
                       \<or> (\<exists>reported reported_shards.
                              sip_step
                                  (system_sip sys)
-                                 (Some (Receive_delete_done reported reported_shards))
+                                 (Some (Receive_delete_published reported reported_shards))
                                  (system_sip sys')))"
     with new have old: "system_finalize sys = Some (Emit_cleanup_list
                                                         snapshot_id
@@ -478,18 +478,16 @@ proof (intro allI impI)
         then have "uuid \<in> record_news (system_shard sys)" unfolding record_news_def by blast
         with used show False by (simp add: used_generations_def)
       next
-        fix run rewrite_map new_data' published' removals
-        assume dpos: "system_delete sys = Some (Report_deleted
+        fix run rewrite_map new_data'
+        assume dpos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
                                                     run
                                                     rewrite_map
-                                                    new_data'
-                                                    published'
-                                                    removals)"
+                                                    new_data')"
           and gen': "shard_generations new_data' index shard = Some (Shard_generation uuid)"
         from guarantee have dg: "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
           by (simp add: system_guarantee_def)
         from dg dpos have "delete_position_ok (delete_view (system_common sys))
-            (Report_deleted run rewrite_map new_data' published' removals)"
+            (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data')"
           using dg dpos unfolding delete_guarantee_def by blast
         then have nd: "new_data' = remove_snapshots
                                        (run_targets run)
@@ -514,12 +512,10 @@ proof (intro allI impI)
                                                         retained
                                                         blobs)"
             by (cases "rewrite_map (index, shard)") (auto simp: rewrite_updates_def split: shard_progress.splits)
-          have pr: "delete_position_rewrites (Report_deleted
+          have pr: "delete_position_rewrites (Delete_Snapshots_Contract.Await_publication
                                                   run
                                                   rewrite_map
-                                                  new_data'
-                                                  published'
-                                                  removals)
+                                                  new_data')
                     =
                      Some rewrite_map"
             by simp
@@ -538,12 +534,10 @@ proof (intro allI impI)
           assume "rewrite_updates rewrite_map (index, shard) = None
                   \<and> shard_generations (run_old run) index shard = Some (Shard_generation uuid)"
           then have old_gen: "shard_generations (run_old run) index shard = Some (Shard_generation uuid)" by blast
-          have pr: "delete_position_old (Report_deleted
+          have pr: "delete_position_old (Delete_Snapshots_Contract.Await_publication
                                              run
                                              rewrite_map
-                                             new_data'
-                                             published'
-                                             removals)
+                                             new_data')
                     =
                      Some (run_old run)"
             by simp
@@ -604,7 +598,7 @@ text \<open>
 \<close>
 
 lemma link_held_pending_delete_report:
-  assumes guarantee: "system_guarantee sys"
+  assumes guarantee: "system_guarantee sys" and report_copy: "link_report_copy sys"
     and step: "system_step participants sys sys'"
     and before: "system_delete sys = Some (Report_deleted
                                                run
@@ -622,16 +616,13 @@ lemma link_held_pending_delete_report:
   shows "fst removals \<inter> generation_blobs (system_store (system_common sys')) index shard uuid = {}"
 proof -
   from system_step_delete_report[OF step before after]
-  have sstep: "sip_step
-                   (system_sip sys)
-                   (Some (Receive_delete_done published (delete_done_shard_generations new_data)))
-                   (system_sip sys')"
+  have sstep: "sip_step (system_sip sys) (Some (Receive_delete_done published)) (system_sip sys')"
     and common: "system_common sys' = system_common sys" by simp_all
   from guarantee have queued: "executing_queued (system_sip sys)"
     by (simp add: system_guarantee_def sip_guarantee_def)
   from held' have "shard_held (system_sip sys') (index, shard) (Shard_generation uuid)"
     by (simp add: held_generation_def)
-  from sip_delete_done_held[OF sstep queued this]
+  from sip_delete_done_held[OF sstep queued this] report_copy[unfolded link_report_copy_def, rule_format, OF before]
   have "delete_done_shard_generations new_data (index, shard) = Shard_generation uuid" by simp
   then have gen: "shard_generations new_data index shard = Some (Shard_generation uuid)"
     by (simp add: delete_done_shard_generations_def split: option.splits)

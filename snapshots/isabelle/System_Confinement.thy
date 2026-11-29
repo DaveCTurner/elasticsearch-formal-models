@@ -209,7 +209,7 @@ proof -
     by (simp_all add: snapshot_links_def)
   from wellformed have finalize_wellformed: "finalize_data_wellformed (system_finalize sys)"
     and delete_wellformed: "delete_data_wellformed (system_delete sys)" by (simp_all add: link_data_wellformed_def)
-  note expected_register = expected_is_register_generation[OF finalize_slot delete_slot register expected]
+  note expected_register = expected_is_register_generation[OF register expected]
   from protected have "blob_name \<in> marker_blobs (system_store (system_common sys)) (system_markers (system_common sys))
                        \<or> blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))
                        \<or> blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))

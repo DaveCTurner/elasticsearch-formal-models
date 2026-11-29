@@ -213,12 +213,12 @@ lemma sip_step_safe_cases:
   shows "safe_generation state' = safe_generation state
          \<or> (\<exists>snapshot_id reported. event = Some (Receive_finalize_response (Finalize_done snapshot_id reported))
                                    \<and> safe_generation state' = reported)
-         \<or> (\<exists>reported shard_gens. event = Some (Receive_delete_done reported shard_gens)
+         \<or> (\<exists>reported shard_gens. event = Some (Receive_delete_published reported shard_gens)
                                   \<and> safe_generation state' = reported)
          \<or> (\<exists>reported. event = Some (Cleanup_done reported) \<and> safe_generation state' = reported)"
   using assms
   by (cases rule: sip_step.cases)
-     (auto simp: finalize_snapshot_state_def finish_delete_state_def Let_def)
+     (auto simp: finalize_snapshot_state_def publish_delete_state_def finish_delete_state_def Let_def)
 
 lemma sip_step_send_finalize:
   assumes "sip_step
@@ -242,11 +242,11 @@ lemma sip_step_finalize_done:
   using assms
   by (cases rule: sip_step.cases) (auto simp: finalize_snapshot_state_def Let_def)
 
-lemma sip_step_delete_done:
-  assumes "sip_step state (Some (Receive_delete_done reported shard_gens)) state'"
+lemma sip_step_delete_published:
+  assumes "sip_step state (Some (Receive_delete_published reported shard_gens)) state'"
   shows "safe_generation state' = reported"
   using assms
-  by (cases rule: sip_step.cases) (auto simp: finish_delete_state_def Let_def)
+  by (cases rule: sip_step.cases) (auto simp: publish_delete_state_def Let_def)
 
 subsection \<open>The generation of the register\<close>
 
@@ -273,18 +273,14 @@ lemma slots_exclusive:
   using assms by (auto simp: link_finalize_slot_def link_delete_slot_def)
 
 text \<open>
-  The register's generation is the safe generation of the master, except while a delete has
-  committed a new root and not yet reported it (a delete at its report): then it is the generation
-  that delete published.
+  The register's generation is the safe generation of the master, in every state: the commit of a
+  root generation and the master's update of its safe generation are one cluster-state task in the
+  Java, and one joint step here.
 \<close>
 
 definition link_register_safe :: "system \<Rightarrow> bool"
   where "link_register_safe sys =
-    ((\<forall>position reported. system_delete sys = Some position
-        \<longrightarrow> delete_published position = Some reported
-        \<longrightarrow> generation (system_metadata (system_common sys)) = reported)
-     \<and> ((\<forall>position. system_delete sys = Some position \<longrightarrow> delete_published position = None)
-        \<longrightarrow> generation (system_metadata (system_common sys)) = safe_generation (system_sip sys)))"
+    (generation (system_metadata (system_common sys)) = safe_generation (system_sip sys))"
 
 lemma link_register_safe_initial:
   assumes "system_initial sys"
@@ -297,39 +293,7 @@ lemma link_register_safe_transfer:
   assumes "link_register_safe sys"
     and "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
     and "safe_generation (system_sip sys') = safe_generation (system_sip sys)"
-    and "system_delete sys' = system_delete sys
-         \<or> ((\<forall>position. system_delete sys = Some position \<longrightarrow> delete_published position = None)
-            \<and> (\<forall>position. system_delete sys' = Some position \<longrightarrow> delete_published position = None))"
   shows "link_register_safe sys'"
-proof -
-  from assms(1) have b: "\<And>position reported. system_delete sys = Some position
-        \<Longrightarrow> delete_published position = Some reported
-        \<Longrightarrow> generation (system_metadata (system_common sys)) = reported"
-    and c: "(\<forall>position. system_delete sys = Some position \<longrightarrow> delete_published position = None)
-        \<Longrightarrow> generation (system_metadata (system_common sys)) = safe_generation (system_sip sys)"
-    unfolding link_register_safe_def by blast+
-  show ?thesis
-    unfolding link_register_safe_def
-  proof (intro conjI allI impI)
-    fix position reported
-    assume found: "system_delete sys' = Some position" and published: "delete_published position = Some reported"
-    from assms(4) show "generation (system_metadata (system_common sys')) = reported"
-    proof (elim disjE conjE)
-      assume "system_delete sys' = system_delete sys"
-      with found have "system_delete sys = Some position" by simp
-      from b[OF this published] assms(2) show ?thesis by simp
-    next
-      assume "\<forall>position. system_delete sys = Some position \<longrightarrow> delete_published position = None"
-        "\<forall>position. system_delete sys' = Some position \<longrightarrow> delete_published position = None"
-      with found published show ?thesis by simp
-    qed
-  next
-    assume nod: "\<forall>position. system_delete sys' = Some position \<longrightarrow> delete_published position = None"
-    have "\<forall>position. system_delete sys = Some position \<longrightarrow> delete_published position = None"
-      using assms(4) nod by auto
-    then show "generation (system_metadata (system_common sys')) = safe_generation (system_sip sys')"
-      using c assms(2,3) by simp
-  qed
-qed
+  using assms by (simp add: link_register_safe_def)
 
 end

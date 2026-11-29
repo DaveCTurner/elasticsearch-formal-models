@@ -88,28 +88,7 @@ proof -
       by (simp add: root_inject_def)
     have S: "safe_generation sip_after = new_generation"
       using sip_step_finalize_done[OF root_publish_finalize(5)] .
-    have position: "system_finalize sys = Some (Finalizer_Contract.Await_publication
-                                                    snapshot_id
-                                                    expected
-                                                    existing
-                                                    new_data)"
-      using root_publish_finalize(3) .
-    have nodelete: "\<forall>position. system_delete sys' = Some position \<longrightarrow> delete_published position = None"
-    proof (intro allI impI)
-      fix other
-      assume "system_delete sys' = Some other"
-      then have "system_delete sys = Some other" using root_publish_finalize(6) by simp
-      show "delete_published other = None"
-      proof (rule ccontr)
-        assume "delete_published other \<noteq> None"
-        from slots_exclusive[OF assms(2,3) position _ \<open>system_delete sys = Some other\<close>
-            delete_published_not_emitting[OF this]]
-        show False by simp
-      qed
-    qed
-    show ?thesis
-      unfolding link_register_safe_def
-      using R S nodelete root_publish_finalize(6) by simp
+    show ?thesis unfolding link_register_safe_def using R S root_publish_finalize(6) by simp
   next
     case (delete_request request sip_after delete_after)
     note Q = delete_step_quiet[OF delete_request(3), simplified]
@@ -125,57 +104,20 @@ proof -
       using root_request_delete(4) by simp
     show ?thesis by (rule link_register_safe_transfer[OF assms(4) R]) (use root_request_delete Q in auto)
   next
-    case (root_publish_delete result root_after shared_after delete_after)
-    from delete_step_root_published[OF root_publish_delete(3)]
-    obtain published run rewrite_map new_data position' where
-      result: "result = Published published"
-      and position: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
-                                                   run
-                                                   rewrite_map
-                                                   new_data)"
-      and after: "delete_after = Some position'" and reported: "delete_published position' = Some published"
-      by blast
-    from root_step_published[OF root_publish_delete(2)[unfolded result]]
-    have R: "generation (system_metadata (system_common sys')) = published"
-      using root_publish_delete(4) by (simp add: root_inject_def)
-    show ?thesis
-      unfolding link_register_safe_def
-    proof (intro conjI allI impI)
-      fix position reported'
-      assume "system_delete sys' = Some position" "delete_published position = Some reported'"
-      with after reported R root_publish_delete(4)
-      show "generation (system_metadata (system_common sys')) = reported'"
-        by simp
-    next
-      assume "\<forall>position. system_delete sys' = Some position \<longrightarrow> delete_published position = None"
-      with after reported root_publish_delete(4) show "generation (system_metadata (system_common sys')) = safe_generation (system_sip sys')"
-        by simp
-    qed
+    case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data delete_after publish_sip)
+    have R: "generation (system_metadata (system_common sys')) = publish_generation"
+      using root_step_published[OF root_publish_delete(2)] root_publish_delete(6)
+      by (simp add: root_inject_def)
+    have S: "safe_generation publish_sip = publish_generation"
+      using sip_step_delete_published[OF root_publish_delete(5)] .
+    show ?thesis unfolding link_register_safe_def using R S root_publish_delete(6) by simp
   next
     case (delete_report reported_generation reported_shards delete_after sip_after)
-    from delete_step_reported[OF delete_report(2)]
-    obtain position position' where
-      position: "system_delete sys = Some position" "delete_published position = Some reported_generation"
-      "\<not> delete_position_emitting position"
-      and after: "delete_after = Some position'" "delete_published position' = None"
-      by blast
-    from sip_step_delete_done[OF delete_report(3)]
-    have S: "safe_generation sip_after = reported_generation" .
+    have S: "safe_generation sip_after = safe_generation (system_sip sys)"
+      using sip_step_safe_cases[OF delete_report(3)] by simp
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
       by (rule R_same) (use delete_report(1) in simp)
-    from assms(4) position have R2: "generation (system_metadata (system_common sys)) = reported_generation"
-      by (simp add: link_register_safe_def)
-    show ?thesis
-      unfolding link_register_safe_def
-    proof (intro conjI allI impI)
-      fix position2 reported'
-      assume "system_delete sys' = Some position2" "delete_published position2 = Some reported'"
-      with after delete_report(4) show "generation (system_metadata (system_common sys')) = reported'" by simp
-    next
-      assume "\<forall>position. system_delete sys' = Some position \<longrightarrow> delete_published position = None"
-      with R R2 S delete_report(4) show "generation (system_metadata (system_common sys')) = safe_generation (system_sip sys')"
-        by simp
-    qed
+    show ?thesis by (rule link_register_safe_transfer[OF assms(4) R]) (use delete_report S in auto)
   next
     case (finalize_list request finalize_after removal_after)
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
@@ -370,15 +312,38 @@ next
   note DX = delete_step_expected_safe[OF root_request_delete(2), of "safe_generation (system_sip sys)", simplified]
   show ?thesis by (rule link_expected_safe_transfer[OF assms(3)]) (use root_request_delete DX in auto)
 next
-  case (root_publish_delete result root_after shared_after delete_after)
-  note DX = delete_step_expected_safe[OF root_publish_delete(3), of "safe_generation (system_sip sys)", simplified]
-  show ?thesis by (rule link_expected_safe_transfer[OF assms(3)]) (use root_publish_delete DX in auto)
+  case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data delete_after publish_sip)
+  from delete_step_root_published[OF root_publish_delete(4)]
+  obtain position' where after: "delete_after = Some position'" "delete_published position' = Some publish_generation"
+    by blast
+  have position: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                                publish_run
+                                                publish_rewrite
+                                                publish_data)"
+    using root_publish_delete(3) .
+  show ?thesis
+    unfolding link_expected_safe_def
+  proof (intro conjI allI impI)
+    fix position2 expected
+    assume "system_finalize sys' = Some position2" "finalize_position_expected position2 = Some expected"
+    then have "system_finalize sys = Some position2" "\<not> finalize_position_emitting position2"
+      using root_publish_delete(6) finalize_expected_not_emitting by auto
+    from slots_exclusive[OF assms(1,2) this position]
+    show "expected = safe_generation (system_sip sys')" by simp
+  next
+    fix position2 expected
+    assume "system_delete sys' = Some position2" "delete_position_expected position2 = Some expected"
+    with after root_publish_delete(6) show "expected = safe_generation (system_sip sys')"
+      by (cases position') auto
+  qed
 next
   case (delete_report reported_generation reported_shards delete_after sip_after)
   from delete_step_reported[OF delete_report(2)] obtain position position' where
     position: "system_delete sys = Some position" "\<not> delete_position_emitting position"
     and after: "delete_after = Some position'" "delete_position_expected position' = None"
     by blast
+  have S: "safe_generation sip_after = safe_generation (system_sip sys)"
+    using sip_step_safe_cases[OF delete_report(3)] by simp
   show ?thesis
     unfolding link_expected_safe_def
   proof (intro conjI allI impI)
@@ -414,40 +379,11 @@ text \<open>
 \<close>
 
 lemma expected_is_register_generation:
-  assumes "link_finalize_slot sys" and "link_delete_slot sys"
-    and "link_register_safe sys" and "link_expected_safe sys"
+  assumes "link_register_safe sys" and "link_expected_safe sys"
   shows "system_finalize sys = Some position \<Longrightarrow> finalize_position_expected position = Some expected
            \<Longrightarrow> expected = generation (system_metadata (system_common sys))"
     and "system_delete sys = Some delete_pos \<Longrightarrow> delete_position_expected delete_pos = Some expected
            \<Longrightarrow> expected = generation (system_metadata (system_common sys))"
-proof -
-  assume finalizing: "system_finalize sys = Some position"
-    and expects: "finalize_position_expected position = Some expected"
-  have "\<forall>other. system_delete sys = Some other \<longrightarrow> delete_published other = None"
-  proof (intro allI impI)
-    fix other
-    assume other: "system_delete sys = Some other"
-    show "delete_published other = None"
-    proof (rule ccontr)
-      assume "delete_published other \<noteq> None"
-      from slots_exclusive[OF assms(1,2) finalizing finalize_expected_not_emitting[of position] other
-        delete_published_not_emitting[OF this]] expects
-      show False by simp
-    qed
-  qed
-  then have "generation (system_metadata (system_common sys)) = safe_generation (system_sip sys)"
-    using assms(3) by (simp add: link_register_safe_def)
-  with assms(4) finalizing expects show "expected = generation (system_metadata (system_common sys))"
-    by (auto simp: link_expected_safe_def)
-next
-  assume deleting: "system_delete sys = Some delete_pos"
-    and expects: "delete_position_expected delete_pos = Some expected"
-  have "\<forall>other. system_delete sys = Some other \<longrightarrow> delete_published other = None"
-    using deleting expects by (auto) (cases delete_pos; simp_all)
-  then have "generation (system_metadata (system_common sys)) = safe_generation (system_sip sys)"
-    using assms(3) by (simp add: link_register_safe_def)
-  with assms(4) deleting expects show "expected = generation (system_metadata (system_common sys))"
-    by (auto simp: link_expected_safe_def)
-qed
+  using assms by (auto simp: link_register_safe_def link_expected_safe_def)
 
 end

@@ -152,22 +152,21 @@ next
     with mid(2) finalize_snapshot_done show ?thesis by auto
   qed
 next
-  case (finish_delete_snapshots generation new_shard_generations before deletion after)
+  case (publish_delete_snapshots generation new_shard_generations)
   with assms(2) have "entry' \<in> set (rebase_entries
                                         (safe_generation state)
                                         generation
-                                        (start_queued_shards
-                                             (inflight_generation new_shard_generations (entries state))
-                                             {}
-                                             (entries state)))"
+                                        (entries state))"
+    by (auto simp: publish_delete_state_def Let_def)
+  from rebase_entries_settled[OF this] show ?thesis by blast
+next
+  case (finish_delete_snapshots generation before deletion after)
+  with assms(2) have "entry' \<in> set (start_queued_shards
+                                        (inflight_generation (repository_shard_generations state) (entries state))
+                                        {}
+                                        (entries state))"
     by (auto simp: finish_delete_state_def Let_def)
-  from rebase_entries_settled[OF this] obtain mid where
-    "mid \<in> set (start_queued_shards
-                    (inflight_generation new_shard_generations (entries state))
-                    {}
-                    (entries state))"
-    "entry_settled mid entry'" by blast
-  from start_queued_shards_settled[OF this(1)] this(2)
+  from start_queued_shards_settled[OF this]
   show ?thesis
     by (auto intro: entry_settled_trans)
 qed (use assms(2) in \<open>auto intro: bexI[of _ entry'] simp: entry_settled_refl\<close>)
@@ -318,22 +317,21 @@ next
     with mid(2) finalize_snapshot_done show ?thesis by auto
   qed
 next
-  case (finish_delete_snapshots generation new_shard_generations before deletion after)
+  case (publish_delete_snapshots generation new_shard_generations)
   with assms(2) have "entry' \<in> set (rebase_entries
                                         (safe_generation state)
                                         generation
-                                        (start_queued_shards
-                                             (inflight_generation new_shard_generations (entries state))
-                                             {}
-                                             (entries state)))"
+                                        (entries state))"
+    by (auto simp: publish_delete_state_def Let_def)
+  from rebase_entries_started[OF this] show ?thesis by blast
+next
+  case (finish_delete_snapshots generation before deletion after)
+  with assms(2) have "entry' \<in> set (start_queued_shards
+                                        (inflight_generation (repository_shard_generations state) (entries state))
+                                        {}
+                                        (entries state))"
     by (auto simp: finish_delete_state_def Let_def)
-  from rebase_entries_started[OF this] obtain mid where
-    "mid \<in> set (start_queued_shards
-                    (inflight_generation new_shard_generations (entries state))
-                    {}
-                    (entries state))"
-    "entry_started mid entry'" by blast
-  from start_queued_shards_started[OF this(1)] this(2)
+  from start_queued_shards_started[OF this]
   show ?thesis
     by (auto intro: entry_started_trans)
 qed (use assms(2) in \<open>auto intro: bexI[of _ entry'] simp: entry_started_refl\<close>)
@@ -397,7 +395,9 @@ proof -
                              \<longrightarrow> Finalize_component \<in> participants)
                         \<and> (\<forall>targets expected. event = Some (Send_delete_request (Delete_start targets expected))
                              \<longrightarrow> Delete_component \<in> participants)
-                        \<and> (\<forall>published reported_shards. event = Some (Receive_delete_done published reported_shards)
+                        \<and> (\<forall>published reported_shards. event = Some (Receive_delete_published published reported_shards)
+                             \<longrightarrow> Delete_component \<in> participants)
+                        \<and> (\<forall>published. event = Some (Receive_delete_done published)
                              \<longrightarrow> Delete_component \<in> participants)"
         then obtain event where sip: "sip_step (system_sip sys) event (system_sip sys')"
           and fresh: "event_snapshots event \<inter> system_created sys = {}" by blast
@@ -703,7 +703,9 @@ proof -
                              \<longrightarrow> Finalize_component \<in> participants)
                         \<and> (\<forall>targets expected. event = Some (Send_delete_request (Delete_start targets expected))
                              \<longrightarrow> Delete_component \<in> participants)
-                        \<and> (\<forall>published reported_shards. event = Some (Receive_delete_done published reported_shards)
+                        \<and> (\<forall>published reported_shards. event = Some (Receive_delete_published published reported_shards)
+                             \<longrightarrow> Delete_component \<in> participants)
+                        \<and> (\<forall>published. event = Some (Receive_delete_done published)
                              \<longrightarrow> Delete_component \<in> participants)"
         then obtain event where sip: "sip_step (system_sip sys) event (system_sip sys')"
           and fresh: "event_snapshots event \<inter> system_created sys = {}" by blast

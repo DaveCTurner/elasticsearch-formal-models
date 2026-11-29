@@ -178,9 +178,9 @@ text \<open>
     @{text repository_shard_generations}.
   \<^item> @{text Delete_snapshots}: the ids of the snapshots to delete, as the Java resolves them from
     the repository data and the request's names.
-  \<^item> @{text Receive_delete_done}: the boundary event @{text "Delete_done generation shard_generations"}
-    (the new safe generation and the new shard generations of the repository data, which the
-    Java has in the @{text RepositoryData} that the delete's response carries).
+  \<^item> @{text Receive_delete_published}: the commit of the delete's new root generation, with the new
+    shard generations of the repository data (which the Java has in the @{text RepositoryData} that
+    the delete's response carries). @{text Receive_delete_done}: the delete's report, a later task.
   \<^item> @{text Cleanup_done}: the root generation after the cleanup, equal to the expected one when
     the cleanup had nothing to write.
 \<close>
@@ -193,7 +193,8 @@ datatype sip_event =
   | Receive_restore_marker restore_marker
   | Receive_shard_result shard_snapshot_result
   | Receive_finalize_response finalize_response
-  | Receive_delete_done generation "shard_key \<Rightarrow> shard_generation"
+  | Receive_delete_published generation "shard_key \<Rightarrow> shard_generation"
+  | Receive_delete_done generation
   | Send_finalize_request finalize_request
   | Send_delete_request delete_request
 
@@ -356,37 +357,51 @@ definition deletions_without_snapshots :: "snapshot_id set \<Rightarrow> deletio
     map (\<lambda>deletion. deletion\<lparr>deletion_snapshots := deletion_snapshots deletion - deleted\<rparr>)"
 
 text \<open>
-  The end of an executing delete. The Java does it in two master tasks: the commit of the new root
-  generation (re-basing the entries, with the delete entry still present) and, after the delete's
-  response, the removal of the delete entry (@{text RemoveSnapshotDeletionAndContinueTask},
-  @{text "SnapshotsService.java:1115-1330"}). The model does both in one step. Abstraction: a task
-  that runs between the two sees the delete still executing, as it would before the commit, so it
-  queues shard work and delays deletes and cleanups exactly as it would then. The step removes the
-  delete entry and its ids from the other deletes, starts the first queued entry of each shard
-  from the shard generation of the new repository data, starts a ready delete, and re-bases.
-  At most one delete is executing, so none remains when the shards are started
-  (the Java starts none if one did).
+  The commit of a delete's new root generation, the master's cluster-state task of
+  @{text "BlobStoreRepository.java:3221-3262"} (the state filter of a delete is the identity): the
+  entries and the delete entries that expect the old safe generation expect the new one, the
+  repository's shard generations are those of the new repository data and the safe generation is the
+  new one. The delete entry stays: it is removed in a later task (@{text finish_delete_state}).
+  The write slot stays held by the delete, now at the new generation.
 \<close>
 
-definition finish_delete_state ::
-  "sip_state \<Rightarrow> deletion_entry list \<Rightarrow> deletion_entry \<Rightarrow> deletion_entry list \<Rightarrow> generation \<Rightarrow>
-   (shard_key \<Rightarrow> shard_generation) \<Rightarrow> sip_state"
-  where "finish_delete_state state before deleted after new_generation new_shard_generations =
-    (let remaining = deletions_without_snapshots (deletion_snapshots deleted) (before @ after);
-         started = start_queued_shards
-                       (inflight_generation new_shard_generations (entries state))
-                       {}
-                       (entries state);
-         old_generation = safe_generation state
+definition publish_delete_state ::
+  "sip_state \<Rightarrow> generation \<Rightarrow> (shard_key \<Rightarrow> shard_generation) \<Rightarrow> sip_state"
+  where "publish_delete_state state new_generation new_shard_generations =
+    (let old_generation = safe_generation state
      in state\<lparr>
-       entries                      := rebase_entries old_generation new_generation started,
+       entries                      := rebase_entries old_generation new_generation (entries state),
        deletions                    := rebase_deletions
                                            old_generation
                                            new_generation
-                                           (start_ready_deletions started remaining),
+                                           (deletions state),
        repository_shard_generations := new_shard_generations,
        safe_generation              := new_generation,
-       write_task                   := Write_choosing
+       write_task                   := Write_deleting new_generation
+     \<rparr>)"
+
+text \<open>
+  The end of an executing delete, the master's later task that removes the delete entry
+  (@{text RemoveSnapshotDeletionAndContinueTask}, @{text "SnapshotsService.java:1115-1330"}), run
+  after the delete's response. It removes the delete entry and its ids from the other deletes,
+  starts the first queued entry of each shard from the shard generation of the repository (the
+  new repository data, set by the commit) and starts a ready delete. At most one delete is
+  executing, so none remains when the shards are started (the Java starts none if one did). The
+  write slot stays held until the next task is picked.
+\<close>
+
+definition finish_delete_state ::
+  "sip_state \<Rightarrow> deletion_entry list \<Rightarrow> deletion_entry \<Rightarrow> deletion_entry list \<Rightarrow> sip_state"
+  where "finish_delete_state state before deleted after =
+    (let remaining = deletions_without_snapshots (deletion_snapshots deleted) (before @ after);
+         started = start_queued_shards
+                       (inflight_generation (repository_shard_generations state) (entries state))
+                       {}
+                       (entries state)
+     in state\<lparr>
+       entries    := started,
+       deletions  := start_ready_deletions started remaining,
+       write_task := Write_choosing
      \<rparr>)"
 
 subsection \<open>The environment: SIP-R1 to SIP-R3\<close>
@@ -431,8 +446,9 @@ primrec sip_rely_input :: "sip_state \<Rightarrow> sip_event \<Rightarrow> bool"
           (\<exists>expected. write_task state = Write_finalizing snapshot_id expected
                       \<and> expected < generation)
       | Finalize_failed _ \<Rightarrow> False)"
-  | "sip_rely_input state (Receive_delete_done generation _) =
+  | "sip_rely_input state (Receive_delete_published generation _) =
       (\<exists>expected. write_task state = Write_deleting expected \<and> expected \<le> generation)"
+  | "sip_rely_input state (Receive_delete_done generation) = (write_task state = Write_deleting generation)"
   | "sip_rely_input state (Send_finalize_request _) = False"
   | "sip_rely_input state (Send_delete_request _) = False"
 
@@ -563,14 +579,21 @@ inductive sip_step :: "sip_state \<Rightarrow> sip_event option \<Rightarrow> si
            state
            (Some (Receive_finalize_response (Finalize_done snapshot_id generation)))
            (finalize_snapshot_state state before entry after generation)"
+  | publish_delete_snapshots:
+      "\<lbrakk> sip_rely_input state (Receive_delete_published generation new_shard_generations);
+         executing_deletion (deletions state) \<rbrakk> \<Longrightarrow>
+       sip_step
+           state
+           (Some (Receive_delete_published generation new_shard_generations))
+           (publish_delete_state state generation new_shard_generations)"
   | finish_delete_snapshots:
-      "\<lbrakk> sip_rely_input state (Receive_delete_done generation new_shard_generations);
+      "\<lbrakk> sip_rely_input state (Receive_delete_done generation);
          deletions state = before @ deletion # after; deletion_state deletion = Delete_started;
          \<forall>earlier \<in> set before. deletion_state earlier \<noteq> Delete_started \<rbrakk> \<Longrightarrow>
        sip_step
            state
-           (Some (Receive_delete_done generation new_shard_generations))
-           (finish_delete_state state before deletion after generation new_shard_generations)"
+           (Some (Receive_delete_done generation))
+           (finish_delete_state state before deletion after)"
   | start_repository_cleanup:
       "\<lbrakk> sip_rely_input state Cleanup_repository; cleanup state = None; deletions state = [];
          entries state = [] \<rbrakk> \<Longrightarrow>
@@ -623,7 +646,8 @@ text \<open>
   \<^item> @{text finalize_snapshot_done}: the commit task of the finalization (SIP-G10: the snapshot
     entry is removed here, and nothing waits for the cleanup tail that follows, which SIP has no
     state for).
-  \<^item> @{text finish_delete_snapshots}: see @{text finish_delete_state}.
+  \<^item> @{text publish_delete_snapshots} and @{text finish_delete_snapshots}: the two tasks of a delete's end, see
+    @{text publish_delete_state} and @{text finish_delete_state}.
   \<^item> @{text start_repository_cleanup} and @{text finish_repository_cleanup}: the two tasks of
     @{text "TransportCleanupRepositoryAction.cleanupRepo"} (@{text "TransportCleanupRepositoryAction.java:156-300"}).
     It fails unless there is no cleanup, no delete and no snapshot entry, whatever their states, and

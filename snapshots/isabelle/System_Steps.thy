@@ -359,26 +359,35 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
       "\<lbrakk> root_protocol_step
              (system_root sys)
              (root_view (system_common sys))
-             (Some (Root_answered result))
+             (Some (Root_answered (Published new_generation)))
              root_after shared_after;
+         system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                       run
+                                       rewrite_map
+                                       new_data);
          delete_step
              (system_delete sys)
              (delete_view (system_common sys))
-             (Some (Delete_published result (entry_indices (system_sip sys))))
+             (Some (Delete_published (Published new_generation) (entry_indices (system_sip sys))))
              delete_after (delete_view (system_common sys));
+         sip_step
+             (system_sip sys)
+             (Some (Receive_delete_published new_generation (delete_done_shard_generations new_data)))
+             sip_after;
          sys' = sys\<lparr>
            system_root   := root_after,
            system_delete := delete_after,
+           system_sip    := sip_after,
            system_common := root_inject shared_after (system_common sys)
          \<rparr> \<rbrakk> \<Longrightarrow>
-       system_step {Root_component, Delete_component} sys sys'"
+       system_step {Root_component, Delete_component, Sip_component} sys sys'"
   | delete_report:
       "\<lbrakk> delete_step
              (system_delete sys)
              (delete_view (system_common sys))
              (Some (Delete_reported (Delete_done reported_generation reported_shards)))
              delete_after (delete_view (system_common sys));
-         sip_step (system_sip sys) (Some (Receive_delete_done reported_generation reported_shards)) sip_after;
+         sip_step (system_sip sys) (Some (Receive_delete_done reported_generation)) sip_after;
          sys' = sys\<lparr>system_sip := sip_after, system_delete := delete_after\<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Delete_component, Sip_component} sys sys'"
   | finalize_list:

@@ -661,7 +661,7 @@ proof -
     by (simp_all add: container_links_def)
   from links have finalize_slot: "link_finalize_slot sys" and delete_slot: "link_delete_slot sys"
     by (simp_all add: snapshot_links_def)
-  note expected_register = expected_is_register_generation[OF finalize_slot delete_slot register expected_safe]
+  note expected_register = expected_is_register_generation[OF register expected_safe]
   from expected have eq: "expected = generation (system_metadata (system_common sys))"
     using expected_register by blast
   show ?thesis

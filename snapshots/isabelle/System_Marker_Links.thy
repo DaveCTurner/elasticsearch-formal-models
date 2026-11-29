@@ -150,7 +150,9 @@ proof -
                            \<longrightarrow> Finalize_component \<in> participants)
                       \<and> (\<forall>targets expected. event = Some (Send_delete_request (Delete_start targets expected))
                            \<longrightarrow> Delete_component \<in> participants)
-                      \<and> (\<forall>published reported_shards. event = Some (Receive_delete_done published reported_shards)
+                      \<and> (\<forall>published reported_shards. event = Some (Receive_delete_published published reported_shards)
+                           \<longrightarrow> Delete_component \<in> participants)
+                      \<and> (\<forall>published. event = Some (Receive_delete_done published)
                            \<longrightarrow> Delete_component \<in> participants)"
       then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
         and created': "system_created sys' = system_created sys \<union> event_snapshots event"
@@ -280,7 +282,9 @@ proof -
                          \<longrightarrow> Finalize_component \<in> participants)
                     \<and> (\<forall>targets expected. event = Some (Send_delete_request (Delete_start targets expected))
                          \<longrightarrow> Delete_component \<in> participants)
-                    \<and> (\<forall>published reported_shards. event = Some (Receive_delete_done published reported_shards)
+                    \<and> (\<forall>published reported_shards. event = Some (Receive_delete_published published reported_shards)
+                         \<longrightarrow> Delete_component \<in> participants)
+                    \<and> (\<forall>published. event = Some (Receive_delete_done published)
                          \<longrightarrow> Delete_component \<in> participants)"
     then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
       and created': "system_created sys' = system_created sys \<union> event_snapshots event"
@@ -340,7 +344,9 @@ next
                        \<longrightarrow> Finalize_component \<in> participants)
                   \<and> (\<forall>targets expected. event = Some (Send_delete_request (Delete_start targets expected))
                        \<longrightarrow> Delete_component \<in> participants)
-                  \<and> (\<forall>published reported_shards. event = Some (Receive_delete_done published reported_shards)
+                  \<and> (\<forall>published reported_shards. event = Some (Receive_delete_published published reported_shards)
+                       \<longrightarrow> Delete_component \<in> participants)
+                  \<and> (\<forall>published. event = Some (Receive_delete_done published)
                        \<longrightarrow> Delete_component \<in> participants)"
   then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
     and fresh: "event_snapshots event \<inter> system_created sys = {}" by blast

@@ -191,28 +191,49 @@ qed
 
 subsection \<open>An executing delete finishes and queued shards start\<close>
 
+lemma queueing_publish_delete:
+  assumes "queueing state" and "no_active_shard_while_executing state"
+    and "executing_deletion (deletions state)"
+  shows "queueing (publish_delete_state state new_generation new_shard_generations)"
+proof -
+  let ?state = "publish_delete_state state new_generation new_shard_generations"
+  from assms(2,3) have no_init: "\<And>key generation. Shard_init generation \<notin> set (chain key (entries state))"
+    by (auto simp: no_active_shard_while_executing_def chain_members has_init_def)
+  have chain_new: "\<And>key. chain key (entries ?state) = chain key (entries state)"
+    by (simp add: publish_delete_state_def Let_def chain_rebase_entries)
+  note queueing = assms(1)[unfolded queueing_def shard_queueing_def queued_shards_follow_active_def generation_hand_over_def]
+  show ?thesis
+    unfolding queueing_def shard_queueing_def queued_shards_follow_active_def generation_hand_over_def
+  proof (intro conjI allI impI)
+    fix key
+    show "sorted_wrt chain_before (chain key (entries ?state))"
+      using chain_new conjunct1[OF queueing] by (cases key) simp
+  next
+    fix key
+    assume "\<not> executing_deletion (deletions ?state)" "Shard_queued \<in> set (chain key (entries ?state))"
+    with assms(3) show "\<exists>generation. Shard_init generation \<in> set (chain key (entries ?state))"
+      by (simp add: publish_delete_state_def Let_def executing_rebase_deletions)
+  next
+    fix key before_key generation after_key
+    assume "chain key (entries ?state) = before_key @ Shard_init generation # after_key"
+    with chain_new no_init show "generation = latest_generation (repository_shard_generations ?state key) before_key"
+      by (metis in_set_conv_decomp)
+  qed
+qed
+
 lemma queueing_finish_delete:
   assumes "queueing state" and "no_active_shard_while_executing state"
     and "executing_deletion (deletions state)"
-  shows "queueing (finish_delete_state
-                       state
-                       before
-                       deleted
-                       after
-                       new_generation
-                       new_shard_generations)"
+  shows "queueing (finish_delete_state state before deleted after)"
 proof -
-  let ?state = "finish_delete_state state before deleted after new_generation new_shard_generations"
-  let ?start_generation = "inflight_generation new_shard_generations (entries state)"
-  have entries_new: "entries ?state = rebase_entries
-                                          (safe_generation state)
-                                          new_generation
-                                          (start_queued_shards ?start_generation {} (entries state))"
+  let ?state = "finish_delete_state state before deleted after"
+  let ?start_generation = "inflight_generation (repository_shard_generations state) (entries state)"
+  have entries_new: "entries ?state = start_queued_shards ?start_generation {} (entries state)"
     by (simp add: finish_delete_state_def Let_def)
   have chain_new: "\<And>key. chain key (entries ?state) =
       start_first_queued (?start_generation key) (chain key (entries state))"
-    by (simp add: entries_new chain_rebase_entries chain_start_queued_shards)
-  have base_new: "\<And>key. repository_shard_generations ?state key = new_shard_generations key"
+    by (simp add: entries_new chain_start_queued_shards)
+  have base_new: "\<And>key. repository_shard_generations ?state key = repository_shard_generations state key"
     by (simp add: finish_delete_state_def Let_def)
   from assms(2,3) have no_init: "\<And>key generation. Shard_init generation \<notin> set (chain key (entries state))"
     by (auto simp: no_active_shard_while_executing_def chain_members has_init_def)
@@ -270,9 +291,9 @@ proof -
       from queueing[of key] old have "\<forall>status \<in> set queued_after. status = Shard_queued"
         by (auto simp: sorted_wrt_append chain_before_def)
       then have no_success: "\<And>success_generation. Shard_success success_generation \<notin> set queued_after" by auto
-      from generation old have "generation = latest_generation (new_shard_generations key) (queued_before @ Shard_queued # queued_after)"
+      from generation old have "generation = latest_generation (repository_shard_generations state key) (queued_before @ Shard_queued # queued_after)"
         by (simp add: inflight_generation_def)
-      also have "\<dots> = latest_generation (new_shard_generations key) queued_before"
+      also have "\<dots> = latest_generation (repository_shard_generations state key) queued_before"
         using no_success by (simp add: latest_generation_append latest_generation_no_success)
       finally show ?thesis using base_new before_key ys_before by simp
     qed

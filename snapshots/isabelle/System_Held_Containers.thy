@@ -515,13 +515,11 @@ proof (intro allI impI)
         then have "index \<in> shard_record_indices (system_shard sys)" by (auto simp: shard_record_indices_def)
         with not_live show False by (simp add: live_indices_def)
       next
-        fix run rewrite_map new_data published removals
-        assume position: "system_delete sys = Some (Report_deleted
+        fix run rewrite_map new_data
+        assume position: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
                                                         run
                                                         rewrite_map
-                                                        new_data
-                                                        published
-                                                        removals)"
+                                                        new_data)"
           and gen: "shard_generations new_data index shard = Some (Shard_generation uuid)"
         from wellformed position have "data_wellformed new_data"
           by (simp add: link_data_wellformed_def delete_data_wellformed_def)
@@ -622,9 +620,9 @@ lemma latest_generation_queued:
   using assms by (induction entry_list) (auto split: option.splits)
 
 lemma sip_delete_done_held:
-  assumes step: "sip_step state (Some (Receive_delete_done new_root news)) state'"
+  assumes step: "sip_step state (Some (Receive_delete_done reported)) state'"
     and queued: "executing_queued state" and held: "shard_held state' key g"
-  shows "news key = g"
+  shows "repository_shard_generations state key = g"
   using step
 proof (cases rule: sip_step.cases)
   case (finish_delete_snapshots before deletion after)
@@ -633,56 +631,129 @@ proof (cases rule: sip_step.cases)
   with queued have all_queued: "\<forall>entry \<in> set (entries state). \<forall>key status.
       shards entry key = Some status \<longrightarrow> status = Shard_queued"
     unfolding executing_queued_def by blast
-  then have chain_queued: "\<forall>entry \<in> set (entries state).
-      shards entry key = None \<or> shards entry key = Some Shard_queued"
-    by (metis option.exhaust)
-  have copy: "repository_shard_generations state' = news"
-    using finish_delete_snapshots by (auto simp: finish_delete_state_def Let_def)
-  have entries': "entries state' = rebase_entries
-                                       (safe_generation state)
-                                       new_root
-                                       (start_queued_shards
-                                            (inflight_generation news (entries state))
-                                            {}
-                                            (entries state))"
-    using finish_delete_snapshots by (auto simp: finish_delete_state_def Let_def)
-  from held consider (repository) "repository_shard_generations state' key = g"
-    | (held_entry) other where "other \<in> set (entries state')"
-        "shards other key = Some (Snapshots_In_Progress.Shard_init g)
-         \<or> shards other key = Some (Snapshots_In_Progress.Shard_success g)"
-    by (auto simp: shard_held_def)
-  then show ?thesis
-  proof cases
-    case repository
-    with copy show ?thesis by simp
-  next
-    case (held_entry other)
-    from held_entry(1) entries' obtain mid where mid: "mid \<in> set (start_queued_shards
-                                                                      (inflight_generation news (entries state))
-                                                                      {}
-                                                                      (entries state))"
-      and same: "shards mid = shards other"
-      by (auto simp: rebase_entries_def)
-    from start_queued_held[OF mid] held_entry(2) same
-    consider (existing) "\<exists>e \<in> set (entries state). shards e key = Some (Snapshots_In_Progress.Shard_init g)
-                                                   \<or> shards e key = Some (Snapshots_In_Progress.Shard_success g)"
-      | (started) "g = inflight_generation news (entries state) key" by metis
-    then show ?thesis
-    proof cases
-      case existing
-      then obtain e where "e \<in> set (entries state)" and
-        "shards e key = Some (Snapshots_In_Progress.Shard_init g)
-         \<or> shards e key = Some (Snapshots_In_Progress.Shard_success g)" by blast
-      with all_queued have False by blast
-      then show ?thesis by simp
-    next
-      case started
-      from latest_generation_queued[OF chain_queued, of "news key"] started
-      show ?thesis by (simp add: inflight_generation_def)
-    qed
-  qed
+  have copy: "repository_shard_generations state' = repository_shard_generations state"
+    using finish_delete_snapshots by (simp add: finish_delete_state_def Let_def)
+  have entries': "entries state' = start_queued_shards
+                                       (inflight_generation (repository_shard_generations state) (entries state))
+                                       {}
+                                       (entries state)"
+    using finish_delete_snapshots by (simp add: finish_delete_state_def Let_def)
+  from held_delete[OF entries' copy held]
+  show ?thesis
+  proof
+    assume "shard_held state key g"
+    then show ?thesis using all_queued by (cases key) (fastforce simp: shard_held_def)
+  qed simp
 qed
 
+text \<open>
+  A delete that has committed and not yet reported has the master's copy of the shard generations
+  equal to those of its new data: the commit set the copy, and nothing else writes it while the delete
+  holds the write slot.
+\<close>
+
+definition link_report_copy :: "system \<Rightarrow> bool"
+  where "link_report_copy sys =
+    (\<forall>run rewrite_map new_data published removals.
+       system_delete sys = Some (Report_deleted run rewrite_map new_data published removals)
+       \<longrightarrow> repository_shard_generations (system_sip sys) = delete_done_shard_generations new_data)"
+
+lemma link_report_copy_initial:
+  assumes "system_initial sys"
+  shows "link_report_copy sys"
+  using assms by (simp add: link_report_copy_def system_initial_def delete_initial_def)
+
+lemma delete_step_report:
+  assumes "delete_step local shared event local' shared'"
+    and "local' = Some (Report_deleted run rewrite_map new_data published removals)"
+  shows "local = Some (Report_deleted run rewrite_map new_data published removals)
+         \<or> (local = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data)
+            \<and> (\<exists>preserved. event = Some (Delete_published (Published published) preserved)))"
+  using assms
+  by (auto simp: delete_step_def delete_report_done_def delete_list_root_blobs_def
+      delete_read_old_data_def delete_list_index_containers_def delete_list_shard_def
+      delete_read_shard_generation_def delete_write_shard_generation_def delete_start_def
+      delete_send_write_index_gen_def delete_receive_published_def delete_emit_removal_list_def)
+
+lemma system_step_report_origin:
+  assumes "system_step participants sys sys'"
+    and "system_delete sys' = Some (Report_deleted run rewrite_map new_data published removals)"
+  shows "system_delete sys = Some (Report_deleted run rewrite_map new_data published removals)
+         \<or> (system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                          run
+                                          rewrite_map
+                                          new_data)
+            \<and> sip_step
+                  (system_sip sys)
+                  (Some (Receive_delete_published published (delete_done_shard_generations new_data)))
+                  (system_sip sys'))"
+  using assms
+proof (cases rule: system_step.cases)
+  case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data
+      delete_after publish_sip)
+  from delete_step_report[OF root_publish_delete(4)] root_publish_delete(6) assms(2)
+  show ?thesis using root_publish_delete by auto
+qed (auto dest: delete_step_report)
+
+lemma link_report_copy_step:
+  assumes "system_guarantee sys" and "link_finalize_slot sys" and "link_delete_slot sys"
+    and "link_report_copy sys" and "system_step participants sys sys'"
+  shows "link_report_copy sys'"
+  unfolding link_report_copy_def
+proof (intro allI impI)
+  fix run rewrite_map new_data published removals
+  assume after: "system_delete sys' = Some (Report_deleted
+                                                run
+                                                rewrite_map
+                                                new_data
+                                                published
+                                                removals)"
+  from system_step_report_origin[OF assms(5) after]
+  show
+    "repository_shard_generations (system_sip sys') = delete_done_shard_generations new_data"
+  proof
+    assume before: "system_delete sys = Some (Report_deleted
+                                                  run
+                                                  rewrite_map
+                                                  new_data
+                                                  published
+                                                  removals)"
+    from assms(4)[unfolded link_report_copy_def, rule_format, OF before]
+    have copy: "repository_shard_generations (system_sip sys) = delete_done_shard_generations new_data" .
+    from system_step_copy_cases[OF assms(5)] show ?thesis
+    proof (elim disjE exE conjE)
+      assume "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)"
+        "safe_generation (system_sip sys') = safe_generation (system_sip sys)"
+      with copy show ?thesis by simp
+    next
+      fix snapshot_id reported expected existing new_data' finalize_after sip_after
+      assume "system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                              snapshot_id
+                                              expected
+                                              existing
+                                              new_data')"
+      from slots_exclusive[OF assms(2,3) this _ before]
+      show ?thesis by simp
+    next
+      fix reported run' rewrite_map' new_data' sip_after
+      assume "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                            run'
+                                            rewrite_map'
+                                            new_data')"
+      with before show ?thesis by simp
+    qed
+  next
+    assume "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                          run
+                                          rewrite_map
+                                          new_data)
+            \<and> sip_step
+                  (system_sip sys)
+                  (Some (Receive_delete_published published (delete_done_shard_generations new_data)))
+                  (system_sip sys')"
+    then show ?thesis using sip_step_delete_published_copy by blast
+  qed
+qed
 
 lemma system_step_delete_report:
   assumes step: "system_step participants sys sys'"
@@ -698,10 +769,7 @@ lemma system_step_delete_report:
                                                new_data
                                                published
                                                removals)"
-  shows "sip_step
-             (system_sip sys)
-             (Some (Receive_delete_done published (delete_done_shard_generations new_data)))
-             (system_sip sys')
+  shows "sip_step (system_sip sys) (Some (Receive_delete_done published)) (system_sip sys')
          \<and> system_common sys' = system_common sys"
   using step
 proof (cases rule: system_step.cases)
@@ -709,17 +777,7 @@ proof (cases rule: system_step.cases)
   have emit: "delete_after = Some (Emit_removal_list run rewrite_map new_data published removals)"
     using after delete_report(4) by simp
   from delete_step_emit[OF delete_report(2) emit] have gen: "reported_generation = published" by simp
-  from delete_step_report_data[of "system_delete sys" _ reported_generation reported_shards delete_after]
-    delete_report(2) obtain run' rewrite_map' new_data' removals' where
-    "system_delete sys = Some (Report_deleted
-                                   run'
-                                   rewrite_map'
-                                   new_data'
-                                   reported_generation
-                                   removals')"
-    "reported_shards = delete_done_shard_generations new_data'" by blast
-  with before gen have "reported_shards = delete_done_shard_generations new_data" by simp
-  with gen show ?thesis using delete_report(3,4) by simp
+  with delete_report(3,4) show ?thesis by simp
 qed (use before after in \<open>simp_all, (auto dest: delete_step_emit)+\<close>)
 
 
@@ -740,6 +798,7 @@ lemma pending_containers_dropping: "pending_containers sys \<subseteq> dropping 
 lemma link_held_pending_containers_step:
   assumes guarantee: "system_guarantee sys" and pending: "link_held_pending_containers sys"
     and dropping: "dropping_containers sys" and wellformed: "link_data_wellformed sys"
+    and report_copy: "link_report_copy sys"
     and step: "system_step participants sys sys'"
   shows "link_held_pending_containers sys'"
   unfolding link_held_pending_containers_def
@@ -792,13 +851,11 @@ proof (intro allI impI)
             by (auto simp: dropping_containers_def)
         qed
       next
-        fix run1 rewrite_map1 new_data1 published1 removals1
-        assume "system_delete sys = Some (Report_deleted
+        fix run1 rewrite_map1 new_data1
+        assume "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
                                               run1
                                               rewrite_map1
-                                              new_data1
-                                              published1
-                                              removals1)"
+                                              new_data1)"
         with emit show ?thesis by simp
       qed
     next
@@ -814,15 +871,12 @@ proof (intro allI impI)
       from delete_step_emit[OF dstep after] have before:
         "system_delete sys = Some (Report_deleted run rewrite_map new_data published removals)" by simp
       from system_step_delete_report[OF step before after]
-      have sip: "sip_step
-                     (system_sip sys)
-                     (Some (Receive_delete_done published
-(delete_done_shard_generations new_data)))
-                     (system_sip sys')"by simp
+      have sip: "sip_step (system_sip sys) (Some (Receive_delete_done published)) (system_sip sys')" by simp
       from guarantee have queued: "executing_queued (system_sip sys)"by (simp add: system_guarantee_def sip_guarantee_def)
       from held' have "shard_held (system_sip sys') (index, shard) (Shard_generation uuid)"by (simp add: held_generation_def)
-      from sip_delete_done_held[OF sip queued this]
-      have "shard_generations new_data index shard = Some (Shard_generation uuid)"by (auto simp: delete_done_shard_generations_def split: option.splits)
+      from sip_delete_done_held[OF sip queued this] report_copy[unfolded link_report_copy_def, rule_format, OF before]
+      have "shard_generations new_data index shard = Some (Shard_generation uuid)"
+        by (auto simp: delete_done_shard_generations_def split: option.splits)
       with wellformed before have in_data: "index \<in> data_indices new_data"using data_wellformedD[of new_data index shard]
         by (auto simp: link_data_wellformed_def delete_data_wellformed_def)
       from guarantee have dg: "delete_guarantee (system_delete sys) (delete_view (system_common sys))"by (simp add: system_guarantee_def)

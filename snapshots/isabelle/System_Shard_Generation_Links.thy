@@ -108,14 +108,14 @@ subsection \<open>What a step of the master does to its copy\<close>
 lemma sip_step_copy_stays:
   assumes "sip_step state event state'"
     and "\<forall>snapshot_id reported. event \<noteq> Some (Receive_finalize_response (Finalize_done snapshot_id reported))"
-    and "\<forall>reported shards. event \<noteq> Some (Receive_delete_done reported shards)"
+    and "\<forall>reported shards. event \<noteq> Some (Receive_delete_published reported shards)"
   shows "repository_shard_generations state' = repository_shard_generations state"
-  using assms by (cases rule: sip_step.cases) auto
+  using assms by (cases rule: sip_step.cases) (auto simp: finish_delete_state_def Let_def)
 
 lemma sip_step_safe_stays:
   assumes "sip_step state event state'"
     and "\<forall>snapshot_id reported. event \<noteq> Some (Receive_finalize_response (Finalize_done snapshot_id reported))"
-    and "\<forall>reported shards. event \<noteq> Some (Receive_delete_done reported shards)"
+    and "\<forall>reported shards. event \<noteq> Some (Receive_delete_published reported shards)"
     and "\<forall>reported. event = Some (Cleanup_done reported) \<longrightarrow> reported = safe_generation state"
   shows "safe_generation state' = safe_generation state"
   using sip_step_safe_cases[OF assms(1)]
@@ -127,7 +127,7 @@ next
                                  \<and> safe_generation state' = reported"
   with assms(2) show ?thesis by blast
 next
-  assume "\<exists>reported shard_gens. event = Some (Receive_delete_done reported shard_gens)
+  assume "\<exists>reported shard_gens. event = Some (Receive_delete_published reported shard_gens)
                                 \<and> safe_generation state' = reported"
   with assms(3) show ?thesis by blast
 next
@@ -139,7 +139,7 @@ lemma sip_local_event_cases:
   assumes "sip_local_event state event"
   shows "(\<forall>snapshot_id reported.
             event \<noteq> Some (Receive_finalize_response (Finalize_done snapshot_id reported)))
-         \<and> (\<forall>reported shards. event \<noteq> Some (Receive_delete_done reported shards))
+         \<and> (\<forall>reported shards. event \<noteq> Some (Receive_delete_published reported shards))
          \<and> (\<forall>reported. event = Some (Cleanup_done reported) \<longrightarrow> reported = safe_generation state)"
 proof (cases event)
   case None
@@ -165,12 +165,12 @@ lemma sip_step_finalize_done_copy:
                                          | _ \<Rightarrow> repository_shard_generations state key)"
   using assms by (cases rule: sip_step.cases) (auto simp: finalize_snapshot_state_def Let_def)
 
-lemma sip_step_delete_done_copy:
-  assumes "sip_step state (Some (Receive_delete_done reported reported_shards)) state'"
+lemma sip_step_delete_published_copy:
+  assumes "sip_step state (Some (Receive_delete_published reported reported_shards)) state'"
   shows "repository_shard_generations state' = reported_shards
-         \<and> write_task state' = Write_choosing
+         \<and> write_task state' = Write_deleting reported
          \<and> safe_generation state' = reported"
-  using assms by (cases rule: sip_step.cases) (auto simp: finish_delete_state_def Let_def)
+  using assms by (cases rule: sip_step.cases) (auto simp: publish_delete_state_def Let_def)
 
 lemma sip_step_send_finalize_completed:
   assumes "sip_step
@@ -205,6 +205,24 @@ text \<open>
   the delete, which leave the shared state as it was.
 \<close>
 
+lemma delete_step_published_data:
+  assumes "delete_step
+               local
+               shared
+               (Some (Delete_published (Published reported) preserved))
+               local'
+               shared'"
+  shows "\<exists>run rewrite_map new_data.
+           local = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data)
+           \<and> empty_repo_gen < reported
+           \<and> delete_store shared (Index_generation_blob reported) = Some (Repository_data_blob new_data)"
+  using assms
+  unfolding delete_step_def delete_list_root_blobs_def delete_read_old_data_def
+    delete_list_index_containers_def delete_list_shard_def delete_read_shard_generation_def
+    delete_write_shard_generation_def delete_start_def delete_send_write_index_gen_def
+    delete_receive_published_def delete_report_done_def delete_emit_removal_list_def
+  by (elim disjE exE conjE) auto
+
 lemma system_step_copy_cases:
   assumes "system_step participants sys sys'"
   shows "(repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
@@ -227,25 +245,26 @@ lemma system_step_copy_cases:
                      (finalize_view (system_common sys))
                \<and> system_store (system_common sys') = system_store (system_common sys)
                \<and> system_sip sys' = sip_after)
-         \<or> (\<exists>reported reported_shards delete_after sip_after.
+         \<or> (\<exists>reported run rewrite_map new_data sip_after.
                sip_step
                    (system_sip sys)
-                   (Some (Receive_delete_done reported reported_shards))
+                   (Some (Receive_delete_published reported (delete_done_shard_generations new_data)))
                    sip_after
-               \<and> delete_step
-                     (system_delete sys)
-                     (delete_view (system_common sys))
-                     (Some (Delete_reported (Delete_done reported reported_shards)))
-                     delete_after
-                     (delete_view (system_common sys))
-               \<and> system_common sys' = system_common sys
+               \<and> system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                               run
+                                               rewrite_map
+                                               new_data)
+               \<and> empty_repo_gen < reported
+               \<and> system_store (system_common sys) (Index_generation_blob reported)
+                   = Some (Repository_data_blob new_data)
+               \<and> system_store (system_common sys') = system_store (system_common sys)
                \<and> system_sip sys' = sip_after)"
   using assms
 proof (cases rule: system_step.cases)
   case (sip_alone event sip_after)
   from sip_local_event_cases[OF sip_alone(3)] have nf: "\<forall>snapshot_id reported.
               event \<noteq> Some (Receive_finalize_response (Finalize_done snapshot_id reported))"
-    and nd: "\<forall>reported shards. event \<noteq> Some (Receive_delete_done reported shards)"
+    and nd: "\<forall>reported shards. event \<noteq> Some (Receive_delete_published reported shards)"
     and nc: "\<forall>reported. event = Some (Cleanup_done reported) \<longrightarrow> reported = safe_generation (system_sip sys)"
     by simp_all
   from sip_step_copy_stays[OF sip_alone(2) nf nd] sip_step_safe_stays[OF sip_alone(2) nf nd nc] sip_alone(6)
@@ -276,8 +295,21 @@ next
     sip_step_safe_stays[OF delete_request(2)[unfolded request]] delete_request(4)
   show ?thesis by simp
 next
+  case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data
+      delete_after publish_sip)
+  from delete_step_published_data[OF root_publish_delete(4)] root_publish_delete(3)
+  have blob: "delete_store (delete_view (system_common sys)) (Index_generation_blob publish_generation)
+                = Some (Repository_data_blob publish_data)"
+    and above: "empty_repo_gen < publish_generation" by auto
+  have "root_store shared_after = system_store (system_common sys)"
+    using root_answered_keeps_store[OF root_publish_delete(2)] by (simp add: root_view_def)
+  with root_publish_delete blob above show ?thesis
+    by (intro disjI2 disjI2 exI[of _ publish_generation] exI[of _ publish_run] exI[of _ publish_rewrite]
+        exI[of _ publish_data] exI[of _ publish_sip]) (auto simp: root_inject_def delete_view_def)
+next
   case (delete_report reported_generation reported_shards delete_after sip_after)
-  with delete_report show ?thesis by auto
+  from sip_step_copy_stays[OF delete_report(3)] sip_step_safe_stays[OF delete_report(3)] delete_report(4)
+  show ?thesis by simp
 next
   case (restore_marker marker restore_after sip_after)
   from sip_step_copy_stays[OF restore_marker(3)] sip_step_safe_stays[OF restore_marker(3)]
@@ -476,14 +508,14 @@ proof -
     have kept: "write_task sip_after = write_task (system_sip sys) \<and> entry \<in> set (entries sip_after)" by blast
     show "entry \<in> set (entries sip_after)
           \<and> repository_shard_generations sip_after = repository_shard_generations (system_sip sys)"
-    proof (cases "\<exists>reported shards. event = Some (Receive_delete_done reported shards)")
+    proof (cases "\<exists>reported shards. event = Some (Receive_delete_published reported shards)")
       case True
-      then obtain reported shards where "event = Some (Receive_delete_done reported shards)" by blast
-      with sip_step_delete_done_copy sip kept slot
+      then obtain reported shards where "event = Some (Receive_delete_published reported shards)" by blast
+      with sip_step_delete_published_copy sip kept slot
       show ?thesis by fastforce
     next
       case False
-      then have nd: "\<forall>reported shards. event \<noteq> Some (Receive_delete_done reported shards)" by blast
+      then have nd: "\<forall>reported shards. event \<noteq> Some (Receive_delete_published reported shards)" by blast
       from sip_step_copy_stays[OF sip nf nd] kept show ?thesis by blast
     qed
   qed
@@ -798,8 +830,10 @@ proof -
     case (root_request_delete request delete_after root_after)
     then show ?thesis using frame by auto
   next
-    case (root_publish_delete result root_after shared_after delete_after)
-    then show ?thesis using frame by auto
+    case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data delete_after publish_sip)
+    from root_publish_delete have "system_sip sys' = publish_sip" "system_finalize sys' = system_finalize sys"
+      by auto
+    with keep[OF root_publish_delete(5)] show ?thesis by blast
   next
     case (delete_report reported_generation reported_shards delete_after sip_after)
     from delete_report have "system_sip sys' = sip_after" "system_finalize sys' = system_finalize sys"
@@ -928,49 +962,35 @@ proof -
     with store sipeq safe blob above show ?thesis
       unfolding link_shard_copy_def by (auto simp: repository_data_at_def)
   next
-    assume "\<exists>reported reported_shards delete_after sip_after.
+    assume "\<exists>reported run rewrite_map new_data sip_after.
                sip_step
                    (system_sip sys)
-                   (Some (Receive_delete_done reported reported_shards))
+                   (Some (Receive_delete_published reported (delete_done_shard_generations new_data)))
                    sip_after
-               \<and> delete_step
-                     (system_delete sys)
-                     (delete_view (system_common sys))
-                     (Some (Delete_reported (Delete_done reported reported_shards)))
-                     delete_after
-                     (delete_view (system_common sys))
-               \<and> system_common sys' = system_common sys
+               \<and> system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                               run
+                                               rewrite_map
+                                               new_data)
+               \<and> empty_repo_gen < reported
+               \<and> system_store (system_common sys) (Index_generation_blob reported)
+                   = Some (Repository_data_blob new_data)
+               \<and> system_store (system_common sys') = system_store (system_common sys)
                \<and> system_sip sys' = sip_after"
-    then obtain reported reported_shards delete_after sip_after where
+    then obtain reported run rewrite_map new_data sip_after where
       sip: "sip_step
                 (system_sip sys)
-                (Some (Receive_delete_done reported reported_shards))
+                (Some (Receive_delete_published reported (delete_done_shard_generations new_data)))
                 sip_after"
-      and del: "delete_step
-                    (system_delete sys)
-                    (delete_view (system_common sys))
-                    (Some (Delete_reported (Delete_done reported reported_shards)))
-                    delete_after
-                    (delete_view (system_common sys))"
-      and common: "system_common sys' = system_common sys" and sipeq: "system_sip sys' = sip_after"
-      by blast
-    from delete_step_report_data[OF del] obtain run rewrite_map new_data removals where
-      pos: "system_delete sys = Some (Report_deleted run rewrite_map new_data reported removals)"
-      and shards: "reported_shards = delete_done_shard_generations new_data" by blast
-    from assms(1) have dg: "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
-      by (simp add: system_guarantee_def)
-    from dg pos have ok: "delete_position_ok (delete_view (system_common sys))
-                                   (Report_deleted run rewrite_map new_data reported removals)"
-      unfolding delete_guarantee_def by blast
-    have blob0: "delete_store (delete_view (system_common sys)) (Index_generation_blob reported)
-                   = Some (Repository_data_blob new_data)"
       and above: "empty_repo_gen < reported"
-      using ok[unfolded delete_position_ok.simps] by blast+
-    from blob0 have blob: "system_store (system_common sys) (Index_generation_blob reported)
-                       = Some (Repository_data_blob new_data)" by (simp add: delete_view_def)
-    from sip_step_delete_done_copy[OF sip] have "repository_shard_generations sip_after = reported_shards"
+      and blob: "system_store (system_common sys) (Index_generation_blob reported)
+                   = Some (Repository_data_blob new_data)"
+      and store: "system_store (system_common sys') = system_store (system_common sys)"
+      and sipeq: "system_sip sys' = sip_after"
+      by blast
+    from sip_step_delete_published_copy[OF sip]
+    have "repository_shard_generations sip_after = delete_done_shard_generations new_data"
       "safe_generation sip_after = reported" by simp_all
-    with common sipeq shards blob above show ?thesis
+    with store sipeq blob above show ?thesis
       unfolding link_shard_copy_def by (auto simp: repository_data_at_def)
   qed
 qed

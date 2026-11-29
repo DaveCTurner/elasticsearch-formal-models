@@ -21,7 +21,7 @@ lemma system_step_finalize_copy:
              \<or> (\<exists>reported reported_shards.
                    sip_step
                        (system_sip sys)
-                       (Some (Receive_delete_done reported reported_shards))
+                       (Some (Receive_delete_published reported reported_shards))
                        (system_sip sys'))))
          \<or> (\<exists>event shared_after.
                finalizer_step
@@ -37,7 +37,7 @@ proof (cases rule: system_step.cases)
   case (sip_alone event sip_after)
   from sip_local_event_cases[OF sip_alone(3)] have nf: "\<forall>snapshot_id reported.
               event \<noteq> Some (Receive_finalize_response (Finalize_done snapshot_id reported))"
-    and nd: "\<forall>reported shards. event \<noteq> Some (Receive_delete_done reported shards)" by simp_all
+    and nd: "\<forall>reported shards. event \<noteq> Some (Receive_delete_published reported shards)" by simp_all
   from sip_step_copy_stays[OF sip_alone(2) nf nd] sip_alone(6)
   show ?thesis by simp
 next
@@ -62,7 +62,14 @@ next
         exI[of _ "finalize_view (system_common sys)"]) auto
 next
   case (delete_report reported_generation reported_shards delete_after sip_after)
-  then show ?thesis by auto
+  from sip_step_copy_stays[OF delete_report(3)] delete_report(4)
+  show ?thesis by auto
+next
+  case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data
+      delete_after publish_sip)
+  then show ?thesis
+    by (intro disjI1 conjI disjI2 exI[of _ publish_generation] exI[of _ "delete_done_shard_generations publish_data"])
+       auto
 next
   case (finalize_list request finalize_after removal_after)
   then show ?thesis by auto
@@ -77,8 +84,8 @@ next
 qed (auto)
 
 
-lemma sip_step_delete_done_task:
-  assumes "sip_step state (Some (Receive_delete_done reported reported_shards)) state'"
+lemma sip_step_delete_published_task:
+  assumes "sip_step state (Some (Receive_delete_published reported reported_shards)) state'"
   shows "\<exists>expected. write_task state = Write_deleting expected"
   using assms by (cases rule: sip_step.cases) auto
 
@@ -147,14 +154,14 @@ proof (intro allI impI)
                       \<or> (\<exists>reported reported_shards.
                              sip_step
                                  (system_sip sys)
-                                 (Some (Receive_delete_done reported reported_shards))
+                                 (Some (Receive_delete_published reported reported_shards))
                                  (system_sip sys')))"
     then have same: "system_finalize sys' = system_finalize sys"
       and rest: "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
                  \<or> (\<exists>reported reported_shards.
                         sip_step
                             (system_sip sys)
-                            (Some (Receive_delete_done reported reported_shards))
+                            (Some (Receive_delete_published reported reported_shards))
                             (system_sip sys'))"
       by blast+
     from same new have old: "system_finalize sys = Some position'" by simp
@@ -170,10 +177,11 @@ proof (intro allI impI)
       with rest obtain reported reported_shards where
         sipstep: "sip_step
                       (system_sip sys)
-                      (Some (Receive_delete_done reported reported_shards))
+                      (Some (Receive_delete_published reported reported_shards))
                       (system_sip sys')"
         by blast
-      from sip_step_delete_done_task[OF sipstep] obtain expected where
+      from sip_step_delete_published_task[OF sipstep]
+      obtain expected where
         deleting: "write_task (system_sip sys) = Write_deleting expected" by blast
       from slot old not_emitting obtain expected' where
         "write_task (system_sip sys) = Write_finalizing (finalize_position_snapshot position') expected'"
@@ -590,14 +598,14 @@ lemma system_step_delete_copy:
                    event
                    (system_delete sys')
                    shared_after
-               \<and> ((\<forall>reported reported_shards. event \<noteq> Some (Delete_reported (Delete_done reported reported_shards)))
+               \<and> ((\<forall>result preserved. event \<noteq> Some (Delete_published result preserved))
                     \<longrightarrow> repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)))"
   using assms
 proof (cases rule: system_step.cases)
   case (sip_alone event sip_after)
   from sip_local_event_cases[OF sip_alone(3)] have nf: "\<forall>snapshot_id reported.
               event \<noteq> Some (Receive_finalize_response (Finalize_done snapshot_id reported))"
-    and nd: "\<forall>reported shards. event \<noteq> Some (Receive_delete_done reported shards)" by simp_all
+    and nd: "\<forall>reported shards. event \<noteq> Some (Receive_delete_published reported shards)" by simp_all
   from sip_step_copy_stays[OF sip_alone(2) nf nd] sip_alone(6)
   show ?thesis by simp
 next
@@ -615,11 +623,14 @@ next
   case (root_request_delete request delete_after root_after)
   then show ?thesis by auto
 next
-  case (root_publish_delete result root_after shared_after delete_after)
-  then show ?thesis by auto
+  case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data delete_after publish_sip)
+  then show ?thesis
+    by (intro disjI2 exI[of _ "Some (Delete_published (Published publish_generation) (entry_indices (system_sip sys)))"]
+        exI[of _ "delete_view (system_common sys)"]) auto
 next
   case (delete_report reported_generation reported_shards delete_after sip_after)
-  then show ?thesis
+  from sip_step_copy_stays[OF delete_report(3)] delete_report(4) delete_report(2)
+  show ?thesis
     by (intro disjI2 exI[of _ "Some (Delete_reported (Delete_done reported_generation reported_shards))"]
         exI[of _ "delete_view (system_common sys)"]) auto
 next
@@ -645,7 +656,7 @@ primrec delete_position_old :: "delete_position \<Rightarrow> repository_data op
   | "delete_position_old (List_index_containers targets expected root_blobs old) = None"
   | "delete_position_old (Rewrite_shards run rewrite_map) = Some (run_old run)"
   | "delete_position_old (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data) = Some (run_old run)"
-  | "delete_position_old (Report_deleted run rewrite_map new_data published removals) = Some (run_old run)"
+  | "delete_position_old (Report_deleted run rewrite_map new_data published removals) = None"
   | "delete_position_old (Emit_removal_list run rewrite_map new_data published removals) = None"
 
 lemma delete_step_run:
@@ -768,7 +779,7 @@ proof (intro allI impI)
                    event
                    (system_delete sys')
                    shared_after
-               \<and> ((\<forall>reported reported_shards. event \<noteq> Some (Delete_reported (Delete_done reported reported_shards)))
+               \<and> ((\<forall>result preserved. event \<noteq> Some (Delete_published result preserved))
                     \<longrightarrow> repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys))"
     then obtain event shared_after where
       fstep: "delete_step
@@ -777,10 +788,10 @@ proof (intro allI impI)
                   event
                   (system_delete sys')
                   shared_after"
-      and keep: "(\<forall>reported reported_shards. event \<noteq> Some (Delete_reported (Delete_done reported reported_shards)))
+      and keep: "(\<forall>result preserved. event \<noteq> Some (Delete_published result preserved))
                  \<longrightarrow> repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)"
       by blast
-    have no_report: "\<forall>reported reported_shards. event \<noteq> Some (Delete_reported (Delete_done reported reported_shards))"
+    have no_report: "\<forall>result preserved. event \<noteq> Some (Delete_published result preserved)"
       using delete_step_shape[OF fstep] new ex by (elim disjE exE conjE) auto
     with keep have copy_same:
       "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)" by blast
@@ -866,48 +877,7 @@ proof (intro allI impI)
       qed
     next
       case (Report_deleted run' rewrite_map' new_data' published' removals')
-      with run new have "(\<exists>rewrite_map. system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
-                                                                      run'
-                                                                      rewrite_map
-                                                                      new_data'))
-                         \<or> system_delete sys = Some (Report_deleted
-                                                         run'
-                                                         rewrite_map'
-                                                         new_data'
-                                                         published'
-                                                         removals')"
-        by blast
-      then show ?thesis
-      proof (elim disjE exE)
-        fix rewrite_map
-        assume pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
-                                                   run'
-                                                   rewrite_map
-                                                   new_data')"
-        from ex Report_deleted have "delete_position_old (Delete_Snapshots_Contract.Await_publication
-                                                              run'
-                                                              rewrite_map
-                                                              new_data')
-                                     =
-                                      Some old'" by simp
-        from old_eq[OF pos this] show ?thesis .
-      next
-        assume pos: "system_delete sys = Some (Report_deleted
-                                                   run'
-                                                   rewrite_map'
-                                                   new_data'
-                                                   published'
-                                                   removals')"
-        from ex Report_deleted have "delete_position_old (Report_deleted
-                                                              run'
-                                                              rewrite_map'
-                                                              new_data'
-                                                              published'
-                                                              removals')
-                                     =
-                                      Some old'" by simp
-        from old_eq[OF pos this] show ?thesis .
-      qed
+      with ex show ?thesis by simp
     qed (use ex in simp_all)
   qed
 qed

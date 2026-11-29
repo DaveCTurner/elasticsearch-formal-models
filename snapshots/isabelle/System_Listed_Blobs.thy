@@ -201,10 +201,8 @@ next
                                                      new
                                                      preserved))"
         by (auto simp: delete_step_def delete_receive_published_def)
-      from register'[unfolded link_register_safe_def] local'
-      have gen: "generation (system_metadata (system_common sys')) = new" by auto
-      have view': "root_view (system_common sys') = shared'" by (simp add: common root_view_inject)
-      from gen view' have "generation (root_metadata shared') = new" by (metis root_shared.select_convs(2) root_view_def)
+      from root_step_published[OF rstep[unfolded result']]
+      have "generation (root_metadata shared') = new" .
       with name have m2: "blob_name \<in> root_protects (system_root sys') shared'"
         by (simp add: root_protects_def root_kept_roots_def)
       from subsetD[OF root_step_new[OF root_g rstep] m2]

@@ -384,7 +384,10 @@ next
   from only_writing_entry_other_empty[OF queueing idle _ _ old_guard] finalize_snapshot_done
   show ?thesis by (simp add: finalize_snapshot_state_def Let_def rebase_entries_def)
 next
-  case (finish_delete_snapshots generation new_shard_generations before deletion after)
+  case (publish_delete_snapshots generation new_shard_generations)
+  with idle show ?thesis by (auto simp: executing_deletion_def)
+next
+  case (finish_delete_snapshots generation before deletion after)
   with idle show ?thesis by (auto simp: executing_deletion_def)
 qed (use started idle in \<open>auto simp: executing_deletion_def\<close>)
 
@@ -822,61 +825,72 @@ next
   from Cons.IH Cons.prems show ?case by (simp add: Let_def head)
 qed
 
-lemma generations_fresh_delete_done:
-  assumes queued: "\<forall>entry \<in> set (entries state). \<forall>key status. shards entry key = Some status \<longrightarrow> status = Shard_queued"
-    and fresh: "generations_fresh used state" and written: "\<forall>key. new_shard_generations key \<in> used'"
-  shows "generations_fresh used'
-           (finish_delete_state state before deleted after new_generation new_shard_generations)"
+lemma generations_fresh_no_success:
+  assumes "\<forall>entry \<in> set (entries state'). \<forall>key status. shards entry key = Some status
+             \<longrightarrow> (\<forall>generation. status \<noteq> Shard_success generation)"
+    and "\<forall>key. repository_shard_generations state' key \<in> used'"
+  shows "generations_fresh used' state'"
 proof -
-  let ?entries = "entries (finish_delete_state
-                               state
-                               before
-                               deleted
-                               after
-                               new_generation
-                               new_shard_generations)"
-  have no_success: "\<And>key. \<forall>status \<in> set (chain key ?entries). \<forall>generation. status \<noteq> Shard_success generation"
+  have no_success: "\<And>key. \<forall>status \<in> set (chain key (entries state')). \<forall>generation. status \<noteq> Shard_success generation"
   proof (intro ballI allI)
     fix key status generation
-    assume "status \<in> set (chain key ?entries)"
-    then obtain entry where "entry \<in> set ?entries" "shards entry key = Some status"
+    assume "status \<in> set (chain key (entries state'))"
+    then obtain entry where "entry \<in> set (entries state')" "shards entry key = Some status"
       by (auto simp: chain_members)
-    moreover have "?entries = rebase_entries
-                                  (safe_generation state)
-                                  new_generation
-                                  (start_queued_shards
-                                       (inflight_generation new_shard_generations (entries state))
-                                       {}
-                                       (entries state))"
-      by (simp add: finish_delete_state_def Let_def)
-    ultimately obtain original where "original \<in> set (start_queued_shards
-                                                          (inflight_generation new_shard_generations (entries state))
-                                                          {}
-                                                          (entries state))"
-      "shards original key = Some status"
-      by (auto simp: rebase_entries_def split: if_splits)
-    with start_queued_shards_nonsuccess[OF queued]
-    show "status \<noteq> Shard_success generation" by blast
+    with assms(1) show "status \<noteq> Shard_success generation" by blast
   qed
   show ?thesis
     unfolding generations_fresh_def success_chain_ordered_def generations_used_def
   proof (intro conjI allI impI)
     fix key
-    show "sorted_wrt (success_pair (repository_shard_generations
-            (finish_delete_state state before deleted after new_generation new_shard_generations) key))
-          (chain key ?entries)"
+    show "sorted_wrt (success_pair (repository_shard_generations state' key)) (chain key (entries state'))"
       using no_success by (intro sorted_nonsuccess)
   next
     fix key generation
-    assume "Shard_success generation \<in> set (chain key ?entries)"
+    assume "Shard_success generation \<in> set (chain key (entries state'))"
     with no_success[of key] show "generation \<in> used'" by blast
   next
     fix key
-    from written have "new_shard_generations key \<in> used'" by (rule spec)
-    then show "repository_shard_generations
-          (finish_delete_state state before deleted after new_generation new_shard_generations) key \<in> used'"
-      by (simp add: finish_delete_state_def Let_def)
+    from assms(2) show "repository_shard_generations state' key \<in> used'" by (cases key) simp
   qed
+qed
+
+lemma generations_fresh_publish_delete:
+  assumes queued: "\<forall>entry \<in> set (entries state). \<forall>key status. shards entry key = Some status \<longrightarrow> status = Shard_queued"
+    and written: "\<forall>key. new_shard_generations key \<in> used'"
+  shows "generations_fresh used' (publish_delete_state state new_generation new_shard_generations)"
+proof (rule generations_fresh_no_success)
+  show "\<forall>entry \<in> set (entries (publish_delete_state state new_generation new_shard_generations)). \<forall>key status.
+          shards entry key = Some status \<longrightarrow> (\<forall>generation. status \<noteq> Shard_success generation)"
+  proof (intro ballI allI impI)
+    fix entry key status generation
+    assume "entry \<in> set (entries (publish_delete_state state new_generation new_shard_generations))"
+      and "shards entry key = Some status"
+    then have "entry \<in> set (rebase_entries (safe_generation state) new_generation (entries state))"
+      by (simp add: publish_delete_state_def Let_def)
+    from rebase_entries_held[OF this] obtain other where "other \<in> set (entries state)" "shards other = shards entry"
+      by blast
+    with queued \<open>shards entry key = Some status\<close> show "status \<noteq> Shard_success generation" by fastforce
+  qed
+  show "\<forall>key. repository_shard_generations (publish_delete_state
+                                                state
+                                                new_generation
+                                                new_shard_generations) key \<in> used'"
+    using written by (simp add: publish_delete_state_def Let_def)
+qed
+
+lemma generations_fresh_finish_delete:
+  assumes queued: "\<forall>entry \<in> set (entries state). \<forall>key status. shards entry key = Some status \<longrightarrow> status = Shard_queued"
+    and fresh: "generations_fresh used state" and sub: "used \<subseteq> used'"
+  shows "generations_fresh used' (finish_delete_state state before deleted after)"
+proof (rule generations_fresh_no_success)
+  show "\<forall>entry \<in> set (entries (finish_delete_state state before deleted after)). \<forall>key status.
+          shards entry key = Some status \<longrightarrow> (\<forall>generation. status \<noteq> Shard_success generation)"
+    using start_queued_shards_nonsuccess[OF queued] by (simp add: finish_delete_state_def Let_def)
+  from fresh have "\<forall>key. repository_shard_generations state key \<in> used"
+    unfolding generations_fresh_def success_chain_ordered_def generations_used_def by blast
+  with sub show "\<forall>key. repository_shard_generations (finish_delete_state state before deleted after) key \<in> used'"
+    by (auto simp: finish_delete_state_def Let_def)
 qed
 
 lemma generations_fresh_step:
@@ -890,7 +904,7 @@ lemma generations_fresh_step:
                                                 (Shard_snapshot_success generation)))
         \<Longrightarrow> generation \<notin> used \<and> generation \<in> used'"
     and deleted: "\<And>generation new_shard_generations.
-        event = Some (Receive_delete_done generation new_shard_generations)
+        event = Some (Receive_delete_published generation new_shard_generations)
         \<Longrightarrow> \<forall>key. new_shard_generations key \<in> used'"
   shows "generations_fresh used' state'"
   using step
@@ -927,13 +941,20 @@ next
   have "generations_fresh used state'" using rule by simp
   then show ?thesis using sub by (auto intro: generations_fresh_same)
 next
-  case (finish_delete_snapshots generation new_shard_generations before deletion after)
+  case (publish_delete_snapshots generation new_shard_generations)
+  from queued publish_delete_snapshots have all_queued:
+    "\<forall>entry \<in> set (entries state). \<forall>key status. shards entry key = Some status \<longrightarrow> status = Shard_queued"
+    by (auto simp: executing_queued_def)
+  from deleted[of generation new_shard_generations] publish_delete_snapshots
+  have "\<forall>key. new_shard_generations key \<in> used'" by simp
+  from generations_fresh_publish_delete[OF all_queued this]
+  show ?thesis using publish_delete_snapshots by simp
+next
+  case (finish_delete_snapshots generation before deletion after)
   from queued finish_delete_snapshots have all_queued:
     "\<forall>entry \<in> set (entries state). \<forall>key status. shards entry key = Some status \<longrightarrow> status = Shard_queued"
     by (auto simp: executing_queued_def executing_deletion_def)
-  from deleted[of generation new_shard_generations] finish_delete_snapshots
-  have "\<forall>key. new_shard_generations key \<in> used'" by simp
-  from generations_fresh_delete_done[OF all_queued fresh this]
+  from generations_fresh_finish_delete[OF all_queued fresh sub]
   show ?thesis using finish_delete_snapshots by simp
 qed (use fresh sub in \<open>auto intro: generations_fresh_same\<close>)
 

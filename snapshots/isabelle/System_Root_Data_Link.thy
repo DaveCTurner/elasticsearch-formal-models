@@ -293,8 +293,8 @@ next
   from root_step_answered[OF root_publish_finalize(2)] root_publish_finalize(6)
   show ?thesis by (auto simp: link_root_data_def)
 next
-  case (root_publish_delete result root_after delete_after shared_after)
-  from root_step_answered[OF root_publish_delete(2)] root_publish_delete(4)
+  case (root_publish_delete publish_generation root_after delete_after publish_run publish_rewrite publish_data shared_after publish_sip)
+  from root_step_answered[OF root_publish_delete(2)] root_publish_delete(6)
   show ?thesis by (auto simp: link_root_data_def)
 qed
 

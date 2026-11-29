@@ -219,7 +219,7 @@ next
   case (root_request_delete request delete_after root_after)
   with assms(3) show ?thesis by (auto intro: delete_step_guarantee)
 next
-  case (root_publish_delete result root_after shared_after delete_after)
+  case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data delete_after publish_sip)
   then have "root_store shared_after = system_store (system_common sys)"
     using root_answered_keeps_store by (auto simp: root_view_def)
   with root_publish_delete assms(3) show ?thesis

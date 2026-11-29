@@ -157,22 +157,21 @@ next
     with mid(2) finalize_snapshot_done show ?thesis by auto
   qed
 next
-  case (finish_delete_snapshots generation new_shard_generations before deletion after)
+  case (publish_delete_snapshots generation new_shard_generations)
   with assms(2) have "entry' \<in> set (rebase_entries
                                         (safe_generation state)
                                         generation
-                                        (start_queued_shards
-                                             (inflight_generation new_shard_generations (entries state))
-                                             {}
-                                             (entries state)))"
+                                        (entries state))"
+    by (auto simp: publish_delete_state_def Let_def)
+  from rebase_entries_keeps[OF this] show ?thesis by blast
+next
+  case (finish_delete_snapshots generation before deletion after)
+  with assms(2) have "entry' \<in> set (start_queued_shards
+                                        (inflight_generation (repository_shard_generations state) (entries state))
+                                        {}
+                                        (entries state))"
     by (auto simp: finish_delete_state_def Let_def)
-  from rebase_entries_keeps[OF this] obtain mid where
-    "mid \<in> set (start_queued_shards
-                    (inflight_generation new_shard_generations (entries state))
-                    {}
-                    (entries state))"
-    "entry_keeps mid entry'" by blast
-  from start_queued_shards_keeps[OF this(1)] this(2)
+  from start_queued_shards_keeps[OF this]
   show ?thesis
     by (auto simp: entry_keeps_def)
 qed (use assms(2) in \<open>auto intro: bexI[of _ entry'] simp: entry_keeps_refl\<close>)

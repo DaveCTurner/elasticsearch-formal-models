@@ -106,10 +106,13 @@ proof -
       by (simp add: finalize_snapshot_state_def Let_def map_snapshot_rebase_entries o_def)
     ultimately show ?thesis by (simp add: distinct_snapshots_def)
   next
-    case (finish_delete_snapshots generation new_shard_generations before deletion after)
+    case (publish_delete_snapshots generation new_shard_generations)
     with distinct show ?thesis
-      by (simp add: distinct_snapshots_def finish_delete_state_def Let_def map_snapshot_rebase_entries
-          map_snapshot_start_queued_shards)
+      by (simp add: distinct_snapshots_def publish_delete_state_def Let_def map_snapshot_rebase_entries)
+  next
+    case (finish_delete_snapshots generation before deletion after)
+    with distinct show ?thesis
+      by (simp add: distinct_snapshots_def finish_delete_state_def Let_def map_snapshot_start_queued_shards)
   next
     case start_repository_cleanup
     with distinct show ?thesis by (simp add: distinct_snapshots_def)
@@ -179,12 +182,18 @@ proof -
     from queueing_finalize[OF assms(1) eq finished, of generation]
     show ?thesis using finalize_snapshot_done by simp
   next
-    case (finish_delete_snapshots generation new_shard_generations before deletion after)
+    case (publish_delete_snapshots generation new_shard_generations)
+    have "no_active_shard_while_executing state"
+      using no_active publish_delete_snapshots by (simp add: no_active_shard_while_executing_def)
+    from queueing_publish_delete[OF assms(1) this, of generation new_shard_generations]
+    show ?thesis using publish_delete_snapshots by simp
+  next
+    case (finish_delete_snapshots generation before deletion after)
     have executing: "executing_deletion (deletions state)"
       using finish_delete_snapshots by (auto simp: executing_deletion_def)
     have "no_active_shard_while_executing state"
       using no_active by (simp add: no_active_shard_while_executing_def)
-    from queueing_finish_delete[OF assms(1) this executing, of before deletion after generation new_shard_generations]
+    from queueing_finish_delete[OF assms(1) this executing, of before deletion after]
     show ?thesis using finish_delete_snapshots by simp
   next
     case start_repository_cleanup
@@ -245,6 +254,11 @@ lemma start_ready_executing:
 lemma executing_rebase_deletions:
   "executing_deletion (rebase_deletions old_gen new_gen deletion_list) = executing_deletion deletion_list"
   by (induct deletion_list) (auto simp: executing_deletion_def rebase_deletions_def)
+
+lemma rebase_entries_held:
+  assumes "entry \<in> set (rebase_entries old new es)"
+  shows "\<exists>other \<in> set es. shards other = shards entry"
+  using assms by (auto simp: rebase_entries_def split: if_splits)
 
 lemma started_entries_writing:
   assumes "\<forall>entry \<in> set entry_list. \<forall>key status. shards entry key = Some status \<longrightarrow> status = Shard_queued"
@@ -456,7 +470,24 @@ proof -
       qed
     qed
   next
-    case (finish_delete_snapshots generation new_shard_generations before deletion after)
+    case (publish_delete_snapshots generation new_shard_generations)
+    show ?thesis
+    proof (unfold executing_queued_def, intro impI ballI allI)
+      fix entry key status
+      assume "entry \<in> set (entries state')" and "shards entry key = Some status"
+      with publish_delete_snapshots have "entry \<in> set (rebase_entries
+                                                           (safe_generation state)
+                                                           generation
+                                                           (entries state))"
+        by (simp add: publish_delete_state_def Let_def)
+      from rebase_entries_held[OF this] obtain other where "other \<in> set (entries state)" "shards other = shards entry"
+        by blast
+      with publish_delete_snapshots assms(3) \<open>shards entry key = Some status\<close>
+      show "status = Shard_queued"
+        by (cases key) (force simp: executing_queued_def)
+    qed
+  next
+    case (finish_delete_snapshots generation before deletion after)
     show ?thesis
     proof (cases "executing_deletion (deletions state')")
       case False
@@ -467,11 +498,11 @@ proof -
         by (auto simp: executing_deletion_def)
       from True finish_delete_snapshots have "executing_deletion (start_ready_deletions
             (start_queued_shards
-                 (inflight_generation new_shard_generations (entries state))
+                 (inflight_generation (repository_shard_generations state) (entries state))
                  {}
                  (entries state))
             (deletions_without_snapshots (deletion_snapshots deletion) (before @ after)))"
-        by (simp add: finish_delete_state_def Let_def executing_rebase_deletions)
+        by (simp add: finish_delete_state_def Let_def)
       from start_ready_executing[OF this] show ?thesis
       proof
         assume "executing_deletion (deletions_without_snapshots (deletion_snapshots deletion) (before @ after))"
@@ -484,13 +515,13 @@ proof -
         then show ?thesis by simp
       next
         assume "\<forall>e \<in> set (start_queued_shards
-                              (inflight_generation new_shard_generations (entries state))
+                              (inflight_generation (repository_shard_generations state) (entries state))
                               {}
                               (entries state)).
                   \<not> writing_to_repository e"
         from started_entries_writing[OF executing[OF exec_old] this]
         show ?thesis using finish_delete_snapshots
-          by (simp add: executing_queued_def finish_delete_state_def Let_def rebase_entries_def)
+          by (simp add: executing_queued_def finish_delete_state_def Let_def)
       qed
     qed
   qed (use assms(3) in \<open>auto simp: executing_queued_def executing_deletion_def\<close>)

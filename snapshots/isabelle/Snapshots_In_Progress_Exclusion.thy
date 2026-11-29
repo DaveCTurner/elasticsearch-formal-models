@@ -271,7 +271,10 @@ proof -
       using shape shape_start_ready_deletions shape_rebase_deletions
       by (simp add: finalize_snapshot_state_def Let_def)
   next
-    case (finish_delete_snapshots generation new_shard_generations before deletion after)
+    case (publish_delete_snapshots generation new_shard_generations)
+    then show ?thesis using shape shape_rebase_deletions by (simp add: publish_delete_state_def Let_def)
+  next
+    case (finish_delete_snapshots generation before deletion after)
     have eq: "deletions state = before @ deletion # after" and started: "deletion_state deletion = Delete_started"
       and earlier: "\<forall>earlier \<in> set before. deletion_state earlier \<noteq> Delete_started"
       using finish_delete_snapshots by simp_all
@@ -282,7 +285,7 @@ proof -
     then have "deletion_queue_shape (deletions_without_snapshots (deletion_snapshots deletion) (before @ after))"
       by (auto simp: deletion_queue_shape_def deletions_without_snapshots_def)
     with finish_delete_snapshots show ?thesis
-      using shape_start_ready_deletions shape_rebase_deletions
+      using shape_start_ready_deletions
       by (simp add: finish_delete_state_def Let_def)
   next
     case start_repository_cleanup
@@ -449,7 +452,22 @@ proof -
         by (simp add: finalize_snapshot_state_def Let_def)
     qed
   next
-    case (finish_delete_snapshots generation new_shard_generations before deletion after)
+    case (publish_delete_snapshots generation new_shard_generations)
+    show ?thesis
+      unfolding delete_excludes_work_def no_active_shard_while_executing_def
+    proof (intro conjI impI)
+      assume "executing_deletion (deletions state')"
+      from publish_delete_snapshots have "executing_deletion (deletions state)" by simp
+      with no_active have "\<forall>entry \<in> set (entries state). \<not> has_init entry" by simp
+      with publish_delete_snapshots show "\<forall>entry \<in> set (entries state'). \<not> has_init entry"
+        by (auto simp: publish_delete_state_def Let_def rebase_entries_def has_init_def split: if_splits)
+    next
+      assume "executing_deletion (deletions state')"
+      with publish_delete_snapshots show "\<forall>snapshot_id generation. write_task state' \<noteq> Write_finalizing snapshot_id generation"
+        by (simp add: publish_delete_state_def Let_def)
+    qed
+  next
+    case (finish_delete_snapshots generation before deletion after)
     have eq: "deletions state = before @ deletion # after" and started: "deletion_state deletion = Delete_started"
       and earlier: "\<forall>earlier \<in> set before. deletion_state earlier \<noteq> Delete_started"
       using finish_delete_snapshots by simp_all
@@ -465,19 +483,18 @@ proof -
     proof (intro conjI impI)
       assume executing: "executing_deletion (deletions state')"
       let ?started = "start_queued_shards
-                          (inflight_generation new_shard_generations (entries state))
+                          (inflight_generation (repository_shard_generations state) (entries state))
                           {}
                           (entries state)"
       let ?remaining = "deletions_without_snapshots (deletion_snapshots deletion) (before @ after)"
-      have deletions_new: "deletions state' = rebase_deletions
-                                                  (safe_generation state)
-                                                  generation
-                                                  (start_ready_deletions ?started ?remaining)"
-        and entries_new: "entries state' = rebase_entries (safe_generation state) generation ?started"
+      have deletions_new: "deletions state' = start_ready_deletions ?started ?remaining"
+        and entries_new: "entries state' = ?started"
         using finish_delete_snapshots by (simp_all add: finish_delete_state_def Let_def)
-      from no_init_after_start_ready[of "safe_generation state" generation ?started ?remaining]
-        executing deletions_new not_executing_remaining entries_new
-      show "\<forall>entry \<in> set (entries state'). \<not> has_init entry" by simp
+      from executing deletions_new have "executing_deletion (start_ready_deletions ?started ?remaining)" by simp
+      from executing_start_ready_cases[OF this] not_executing_remaining
+      have "\<forall>entry \<in> set ?started. \<not> writing_to_repository entry" by blast
+      then show "\<forall>entry \<in> set (entries state'). \<not> has_init entry"
+        using not_writing_no_init entries_new by simp
     next
       assume "executing_deletion (deletions state')"
       with finish_delete_snapshots show "\<forall>snapshot_id generation. write_task state' \<noteq> Write_finalizing snapshot_id generation"

@@ -28,7 +28,7 @@ lemma sip_step_restores_same:
     and "\<forall>marker. event \<noteq> Some (Receive_restore_marker marker)"
   shows "restores state' = restores state"
   using assms
-  by (cases rule: sip_step.cases) (auto simp: finalize_snapshot_state_def finish_delete_state_def Let_def)
+  by (cases rule: sip_step.cases) (auto simp: finalize_snapshot_state_def publish_delete_state_def finish_delete_state_def Let_def)
 
 lemma sip_local_event_no_marker:
   assumes "sip_local_event state event"
@@ -37,7 +37,7 @@ lemma sip_local_event_no_marker:
 
 lemma sip_local_event_no_delete_done:
   assumes "sip_local_event state event"
-  shows "\<forall>reported shard_generations. event \<noteq> Some (Receive_delete_done reported shard_generations)"
+  shows "\<forall>reported. event \<noteq> Some (Receive_delete_done reported)"
   using assms by (auto simp: sip_local_event_def)
 
 lemma sip_step_restore_marker:
@@ -56,14 +56,38 @@ lemma sip_step_begin_delete:
                                             \<and> deletions state' = deletions state"
   using assms by (cases rule: sip_step.cases) fastforce+
 
+lemma rebase_deletions_kept:
+  assumes "deletion \<in> set deletion_list"
+  shows "\<exists>kept \<in> set (rebase_deletions old_generation new_generation deletion_list).
+           deletion_state kept = deletion_state deletion
+           \<and> deletion_snapshots kept = deletion_snapshots deletion"
+proof (cases "deletion_repository_state_id deletion = old_generation")
+  case True
+  with assms show ?thesis
+    by (auto simp: rebase_deletions_def image_iff intro!: bexI[of _ "deletion\<lparr>deletion_repository_state_id := new_generation\<rparr>"])
+next
+  case False
+  with assms show ?thesis
+    by (auto simp: rebase_deletions_def image_iff intro!: bexI[of _ deletion])
+qed
+
 lemma sip_step_started_kept:
   assumes "sip_step state event state'" and "deletion \<in> set (deletions state)"
     and "deletion_state deletion = Delete_started"
     and "\<exists>expected. write_task state = Write_deleting expected"
-    and "\<forall>reported shard_generations. event \<noteq> Some (Receive_delete_done reported shard_generations)"
-  shows "deletion \<in> set (deletions state')"
+    and "\<forall>reported. event \<noteq> Some (Receive_delete_done reported)"
+  shows "\<exists>kept \<in> set (deletions state'). deletion_state kept = Delete_started
+                                         \<and> deletion_snapshots kept = deletion_snapshots deletion"
   using assms
-  by (cases rule: sip_step.cases) (auto simp: finalize_snapshot_state_def Let_def)
+proof (cases rule: sip_step.cases)
+  case (publish_delete_snapshots generation new_shard_generations)
+  from publish_delete_snapshots have dl: "deletions state' = rebase_deletions
+                                                                 (safe_generation state)
+                                                                 generation
+                                                                 (deletions state)"
+    by (simp add: publish_delete_state_def Let_def)
+  from rebase_deletions_kept[OF assms(2), of "safe_generation state" generation] assms(3) dl show ?thesis by simp
+qed (auto simp: finalize_snapshot_state_def Let_def intro!: bexI[of _ deletion])
 
 lemma restore_step_inner:
   assumes "restore_step local shared None local' shared'"
@@ -502,8 +526,7 @@ lemma link_delete_targets_sip_only:
   assumes "link_delete_slot sys" and "link_delete_targets sys"
     and "system_delete sys' = system_delete sys"
     and "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
-                 \<and> (\<forall>reported shard_generations.
-                       event \<noteq> Some (Receive_delete_done reported shard_generations))"
+                 \<and> (\<forall>reported. event \<noteq> Some (Receive_delete_done reported))"
   shows "link_delete_targets sys'"
   unfolding link_delete_targets_def
 proof (intro allI impI)
@@ -517,12 +540,51 @@ proof (intro allI impI)
   from assms(1)[unfolded link_delete_slot_def, rule_format, OF pos0 quiet]
   have slot: "\<exists>expected. write_task (system_sip sys) = Write_deleting expected" .
   from assms(4) obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
-    and not_done: "\<forall>reported shard_generations. event \<noteq> Some (Receive_delete_done reported shard_generations)"
+    and not_done: "\<forall>reported. event \<noteq> Some (Receive_delete_done reported)"
     by blast
   from sip_step_started_kept[OF step member started slot not_done]
-  show "\<exists>deletion \<in> set (deletions (system_sip sys')). deletion_state deletion = Delete_started
-                                                       \<and> delete_position_targets position \<subseteq> deletion_snapshots deletion"
-    using started targets by blast
+  obtain kept where
+    "kept \<in> set (deletions (system_sip sys'))" "deletion_state kept = Delete_started"
+    "deletion_snapshots kept = deletion_snapshots deletion" by blast
+  with targets show "\<exists>deletion \<in> set (deletions (system_sip sys')). deletion_state deletion = Delete_started
+                                                                    \<and> delete_position_targets position \<subseteq> deletion_snapshots deletion"
+    by (intro bexI[of _ kept]) auto
+qed
+
+lemma link_delete_targets_joint:
+  assumes "link_delete_slot sys" and "link_delete_targets sys"
+    and "sip_step (system_sip sys) event (system_sip sys')"
+    and "\<forall>reported. event \<noteq> Some (Receive_delete_done reported)"
+    and "delete_step
+             (system_delete sys)
+             (delete_view (system_common sys))
+             delete_event
+             (system_delete sys')
+             shared'"
+    and "\<forall>request. delete_event \<noteq> Some (Delete_requested request)"
+  shows "link_delete_targets sys'"
+  unfolding link_delete_targets_def
+proof (intro allI impI)
+  fix position'
+  assume pos': "system_delete sys' = Some position'" and quiet: "\<not> delete_position_emitting position'"
+  from delete_step_targets[OF assms(5) pos' assms(6)]
+  obtain position
+    where pos: "system_delete sys = Some position"
+      and targets: "delete_position_targets position' = delete_position_targets position"
+      and quiet0: "\<not> delete_position_emitting position" by blast
+  from assms(2)[unfolded link_delete_targets_def, rule_format, OF pos quiet0]
+  obtain deletion where member: "deletion \<in> set (deletions (system_sip sys))"
+    and started: "deletion_state deletion = Delete_started"
+    and covered: "delete_position_targets position \<subseteq> deletion_snapshots deletion" by blast
+  from assms(1)[unfolded link_delete_slot_def, rule_format, OF pos quiet0]
+  have slot: "\<exists>expected. write_task (system_sip sys) = Write_deleting expected" .
+  from sip_step_started_kept[OF assms(3) member started slot assms(4)]
+  obtain kept where
+    "kept \<in> set (deletions (system_sip sys'))" "deletion_state kept = Delete_started"
+    "deletion_snapshots kept = deletion_snapshots deletion" by blast
+  with targets covered show "\<exists>deletion \<in> set (deletions (system_sip sys')). deletion_state deletion = Delete_started
+                                                                            \<and> delete_position_targets position' \<subseteq> deletion_snapshots deletion"
+    by (intro bexI[of _ kept]) auto
 qed
 
 lemma link_delete_targets_delete_only:
@@ -569,7 +631,7 @@ lemma link_delete_targets_step:
 proof -
   have sip_only: "\<And>event sip_after. sip_step (system_sip sys) event sip_after \<Longrightarrow> system_sip sys' = sip_after
       \<Longrightarrow> system_delete sys' = system_delete sys
-      \<Longrightarrow> (\<forall>reported shard_generations. event \<noteq> Some (Receive_delete_done reported shard_generations))
+      \<Longrightarrow> (\<forall>reported. event \<noteq> Some (Receive_delete_done reported))
       \<Longrightarrow> link_delete_targets sys'"
     by (rule link_delete_targets_sip_only[OF assms(1,2)]) auto
   from assms(3) show ?thesis
@@ -595,10 +657,12 @@ proof -
     then show ?thesis
       by (intro link_delete_targets_delete_only[OF assms(2), of _ "Some (Delete_write_sent request)"]) auto
   next
-    case (root_publish_delete result root_after shared_after delete_after)
+    case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data delete_after publish_sip)
     then show ?thesis
-      by (intro link_delete_targets_delete_only[OF assms(2), of _
-            "Some (Delete_published result (entry_indices (system_sip sys)))"]) auto
+      by (intro link_delete_targets_joint[OF assms(1,2), where
+            event = "Some (Receive_delete_published publish_generation (delete_done_shard_generations publish_data))"
+            and delete_event = "Some (Delete_published (Published publish_generation) (entry_indices (system_sip sys)))"
+            and shared' = "delete_view (system_common sys)"]) auto
   next
     case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data
         finalize_after sip_after)
@@ -676,22 +740,31 @@ lemma system_step_register_cases:
                    system_common   := root_inject shared_after (system_common sys)
                  \<rparr>))
          \<or> (generation (system_metadata (system_common sys')) \<noteq> generation (system_metadata (system_common sys))
-            \<and> (\<exists>result root_after shared_after delete_after.
+            \<and> (\<exists>new_generation root_after shared_after delete_after sip_after run rewrite_map new_data.
                  root_protocol_step
                      (system_root sys)
                      (root_view (system_common sys))
-                     (Some (Root_answered result))
+                     (Some (Root_answered (Published new_generation)))
                      root_after
                      shared_after
+                 \<and> system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                                 run
+                                                 rewrite_map
+                                                 new_data)
                  \<and> delete_step
                        (system_delete sys)
                        (delete_view (system_common sys))
-                       (Some (Delete_published result (entry_indices (system_sip sys))))
+                       (Some (Delete_published (Published new_generation) (entry_indices (system_sip sys))))
                        delete_after
                        (delete_view (system_common sys))
+                 \<and> sip_step
+                       (system_sip sys)
+                       (Some (Receive_delete_published new_generation (delete_done_shard_generations new_data)))
+                       sip_after
                  \<and> sys' = sys\<lparr>
                    system_root   := root_after,
                    system_delete := delete_after,
+                   system_sip    := sip_after,
                    system_common := root_inject shared_after (system_common sys)
                  \<rparr>))"
 proof (cases "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))")
@@ -749,26 +822,8 @@ next
       by blast+
     show ?thesis using changed rstep fstep eq by blast
   next
-    case (root_publish_delete result root_after shared_after delete_after)
-    from root_publish_delete have rstep: "root_protocol_step
-                                              (system_root sys)
-                                              (root_view (system_common sys))
-                                              (Some (Root_answered result))
-                                              root_after
-                                              shared_after"
-      and dstep: "delete_step
-                      (system_delete sys)
-                      (delete_view (system_common sys))
-                      (Some (Delete_published result (entry_indices (system_sip sys))))
-                      delete_after
-                      (delete_view (system_common sys))"
-      and eq: "sys' = sys\<lparr>
-        system_root   := root_after,
-        system_delete := delete_after,
-        system_common := root_inject shared_after (system_common sys)
-      \<rparr>"
-      by blast+
-    show ?thesis using changed rstep dstep eq by blast
+    case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data delete_after publish_sip)
+    show ?thesis using changed root_publish_delete by blast
   qed (use changed root_moves in auto)
 qed
 
@@ -819,7 +874,7 @@ proof -
                                         outstanding)
         =
          Some expected" by simp
-  from expected_is_register_generation(1)[OF assms(2,3,4,5) assms(6) this]
+  from expected_is_register_generation(1)[OF assms(4,5) assms(6) this]
   have gen: "expected = generation (system_metadata (system_common sys))" .
   from assms(1,6) have "finalize_position_ok (finalize_view (system_common sys))
       (Write_snapshot_metadata snapshot_id results expected existing metas outstanding)"
@@ -836,7 +891,7 @@ lemma delete_register_data:
   shows "register_data sys = Some (run_old run)"
 proof -
   have "delete_position_expected (Rewrite_shards run rewrite_map) = Some (run_expected run)" by simp
-  from expected_is_register_generation(2)[OF assms(2,3,4,5) assms(6) this]
+  from expected_is_register_generation(2)[OF assms(4,5) assms(6) this]
   have gen: "run_expected run = generation (system_metadata (system_common sys))" .
   from assms(1,6) have "delete_position_ok (delete_view (system_common sys)) (Rewrite_shards run rewrite_map)"
     by (simp add: system_guarantee_def delete_guarantee_def)
@@ -956,34 +1011,52 @@ proof -
       from finalizer_step_shape[OF fstep] this show ?thesis by auto
     next
       assume "generation (system_metadata (system_common sys')) \<noteq> generation (system_metadata (system_common sys))"
-        and "\<exists>result root_after shared_after delete_after.
+        and "\<exists>new_generation root_after shared_after delete_after sip_after run rewrite_map new_data.
                root_protocol_step
                    (system_root sys)
                    (root_view (system_common sys))
-                   (Some (Root_answered result))
+                   (Some (Root_answered (Published new_generation)))
                    root_after
                    shared_after
+               \<and> system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                               run
+                                               rewrite_map
+                                               new_data)
                \<and> delete_step
                      (system_delete sys)
                      (delete_view (system_common sys))
-                     (Some (Delete_published result (entry_indices (system_sip sys))))
+                     (Some (Delete_published (Published new_generation) (entry_indices (system_sip sys))))
                      delete_after
                      (delete_view (system_common sys))
+               \<and> sip_step
+                     (system_sip sys)
+                     (Some (Receive_delete_published new_generation (delete_done_shard_generations new_data)))
+                     sip_after
                \<and> sys' = sys\<lparr>
                  system_root   := root_after,
                  system_delete := delete_after,
+                 system_sip    := sip_after,
                  system_common := root_inject shared_after (system_common sys)
                \<rparr>"
-      then obtain result root_after shared_after delete_after where
+      then obtain new_generation root_after shared_after delete_after sip_after publish_run publish_rewrite publish_data where
         dstep: "delete_step
                     (system_delete sys)
                     (delete_view (system_common sys))
-                    (Some (Delete_published result (entry_indices (system_sip sys))))
+                    (Some (Delete_published (Published new_generation) (entry_indices (system_sip sys))))
                     delete_after
                     (delete_view (system_common sys))"
+        and pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                                publish_run
+                                                publish_rewrite
+                                                publish_data)"
+        and sip: "sip_step
+                      (system_sip sys)
+                      (Some (Receive_delete_published new_generation (delete_done_shard_generations publish_data)))
+                      sip_after"
         and eq: "sys' = sys\<lparr>
           system_root   := root_after,
           system_delete := delete_after,
+          system_sip    := sip_after,
           system_common := root_inject shared_after (system_common sys)
         \<rparr>" by blast
       from eq pos' have fin: "system_finalize sys = Some (Finalizer_Contract.Await_publication
@@ -1080,34 +1153,52 @@ proof -
       then show ?thesis ..
     next
       assume "generation (system_metadata (system_common sys')) \<noteq> generation (system_metadata (system_common sys))"
-        and "\<exists>result root_after shared_after delete_after.
+        and "\<exists>new_generation root_after shared_after delete_after sip_after run rewrite_map new_data.
                root_protocol_step
                    (system_root sys)
                    (root_view (system_common sys))
-                   (Some (Root_answered result))
+                   (Some (Root_answered (Published new_generation)))
                    root_after
                    shared_after
+               \<and> system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                               run
+                                               rewrite_map
+                                               new_data)
                \<and> delete_step
                      (system_delete sys)
                      (delete_view (system_common sys))
-                     (Some (Delete_published result (entry_indices (system_sip sys))))
+                     (Some (Delete_published (Published new_generation) (entry_indices (system_sip sys))))
                      delete_after
                      (delete_view (system_common sys))
+               \<and> sip_step
+                     (system_sip sys)
+                     (Some (Receive_delete_published new_generation (delete_done_shard_generations new_data)))
+                     sip_after
                \<and> sys' = sys\<lparr>
                  system_root   := root_after,
                  system_delete := delete_after,
+                 system_sip    := sip_after,
                  system_common := root_inject shared_after (system_common sys)
                \<rparr>"
-      then obtain result root_after shared_after delete_after where
+      then obtain new_generation root_after shared_after delete_after sip_after publish_run publish_rewrite publish_data where
         dstep: "delete_step
                     (system_delete sys)
                     (delete_view (system_common sys))
-                    (Some (Delete_published result (entry_indices (system_sip sys))))
+                    (Some (Delete_published (Published new_generation) (entry_indices (system_sip sys))))
                     delete_after
                     (delete_view (system_common sys))"
+        and pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                                publish_run
+                                                publish_rewrite
+                                                publish_data)"
+        and sip: "sip_step
+                      (system_sip sys)
+                      (Some (Receive_delete_published new_generation (delete_done_shard_generations publish_data)))
+                      sip_after"
         and eq: "sys' = sys\<lparr>
           system_root   := root_after,
           system_delete := delete_after,
+          system_sip    := sip_after,
           system_common := root_inject shared_after (system_common sys)
         \<rparr>" by blast
       from eq pos' have "delete_after = Some (Delete_Snapshots_Contract.Await_publication
@@ -1321,61 +1412,77 @@ proof (intro allI impI)
   next
     assume changed: "generation (system_metadata (system_common sys'))
                        \<noteq> generation (system_metadata (system_common sys))"
-      and "\<exists>result root_after shared_after delete_after.
+      and "\<exists>new_generation root_after shared_after delete_after sip_after run rewrite_map new_data.
                root_protocol_step
                    (system_root sys)
                    (root_view (system_common sys))
-                   (Some (Root_answered result))
+                   (Some (Root_answered (Published new_generation)))
                    root_after
                    shared_after
+               \<and> system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                               run
+                                               rewrite_map
+                                               new_data)
                \<and> delete_step
                      (system_delete sys)
                      (delete_view (system_common sys))
-                     (Some (Delete_published result (entry_indices (system_sip sys))))
+                     (Some (Delete_published (Published new_generation) (entry_indices (system_sip sys))))
                      delete_after
                      (delete_view (system_common sys))
+               \<and> sip_step
+                     (system_sip sys)
+                     (Some (Receive_delete_published new_generation (delete_done_shard_generations new_data)))
+                     sip_after
                \<and> sys' = sys\<lparr>
                  system_root   := root_after,
                  system_delete := delete_after,
+                 system_sip    := sip_after,
                  system_common := root_inject shared_after (system_common sys)
                \<rparr>"
-    then obtain result root_after shared_after delete_after where
+    then obtain new_generation root_after shared_after delete_after sip_after publish_run publish_rewrite publish_data where
       rstep: "root_protocol_step
                   (system_root sys)
                   (root_view (system_common sys))
-                  (Some (Root_answered result))
+                  (Some (Root_answered (Published new_generation)))
                   root_after
                   shared_after"
       and dstep: "delete_step
                       (system_delete sys)
                       (delete_view (system_common sys))
-                      (Some (Delete_published result (entry_indices (system_sip sys))))
+                      (Some (Delete_published (Published new_generation) (entry_indices (system_sip sys))))
                       delete_after
                       (delete_view (system_common sys))"
+      and pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                              publish_run
+                                              publish_rewrite
+                                              publish_data)"
+      and sip: "sip_step
+                    (system_sip sys)
+                    (Some (Receive_delete_published new_generation (delete_done_shard_generations publish_data)))
+                    sip_after"
       and eq: "sys' = sys\<lparr>
         system_root   := root_after,
         system_delete := delete_after,
+        system_sip    := sip_after,
         system_common := root_inject shared_after (system_common sys)
       \<rparr>" by blast
     from run' eq have run0: "restore_runs (system_restore sys) key = Some run" by simp
     from row_old[OF run0 member] obtain data where reg: "register_data sys = Some data"
       and row: "restore_run_snapshot run \<in> index_snapshots data index" by blast
-    have "\<exists>gen. result = Published gen" using dstep unfolding delete_step_def by auto
-    then obtain gen where result: "result = Published gen" by blast
-    from dstep result have recv: "delete_receive_published
-                                      gen
-                                      (entry_indices (system_sip sys))
-                                      (system_delete sys)
-                                      (delete_view (system_common sys))
-                                      delete_after
-                                      (delete_view (system_common sys))"
+    from dstep have recv: "delete_receive_published
+                               new_generation
+                               (entry_indices (system_sip sys))
+                               (system_delete sys)
+                               (delete_view (system_common sys))
+                               delete_after
+                               (delete_view (system_common sys))"
       unfolding delete_step_def by auto
     then obtain delete_run rewrite_map new_data where
       dpos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
                                            delete_run
                                            rewrite_map
                                            new_data)"
-      and stored: "delete_store (delete_view (system_common sys)) (Index_generation_blob gen)
+      and stored: "delete_store (delete_view (system_common sys)) (Index_generation_blob new_generation)
                      = Some (Repository_data_blob new_data)"
       unfolding delete_receive_published_def by blast
     from assms(5)[unfolded link_old_data_def] dpos reg
@@ -1407,12 +1514,12 @@ proof (intro allI impI)
       by (simp add: nd remove_snapshots_index_snapshots)
     from changed eq have changed': "generation (system_metadata (root_inject shared_after (system_common sys)))
                                       \<noteq> generation (system_metadata (system_common sys))" by simp
-    from commit_register_data[OF assms(1) rstep[unfolded result] changed']
-    obtain new where pub: "Published gen = Published new" and nonempty: "new \<noteq> empty_repo_gen"
+    from commit_register_data[OF assms(1) rstep changed']
+    obtain new where pub: "Published new_generation = Published new" and nonempty: "new \<noteq> empty_repo_gen"
       and gen_eq: "generation (system_metadata (root_inject shared_after (system_common sys))) = new"
       and store: "system_store (root_inject shared_after (system_common sys)) = system_store (system_common sys)"
       by auto
-    from pub have "gen = new" by simp
+    from pub have "new_generation = new" by simp
     with stored nonempty gen_eq store eq have "register_data sys' = Some new_data"
       by (simp add: register_data_def repository_data_at_def delete_view_def)
     with row' show ?thesis by blast

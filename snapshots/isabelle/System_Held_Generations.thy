@@ -210,7 +210,10 @@ proof -
 qed
 
 lemma delete_generation_protected:
-  assumes "system_delete sys = Some (Report_deleted run rewrite_map new_data published removals)"
+  assumes "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                         run
+                                         rewrite_map
+                                         new_data)"
     and "shard_generations new_data index shard = Some (Shard_generation uuid)"
   shows "generation_blobs (system_store (system_common sys)) index shard uuid
            \<subseteq> system_protected (removal_shared_of sys)"
@@ -231,8 +234,11 @@ lemma held_step:
   shows "held_generation sys index shard uuid
          \<or> (\<exists>snapshot_id. system_shard sys (index, shard)
                           = Some (Report_result snapshot_id index shard uuid))
-         \<or> (\<exists>run rewrite_map new_data published removals.
-               system_delete sys = Some (Report_deleted run rewrite_map new_data published removals)
+         \<or> (\<exists>run rewrite_map new_data.
+               system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                             run
+                                             rewrite_map
+                                             new_data)
                \<and> shard_generations new_data index shard = Some (Shard_generation uuid))"
 proof (cases "system_sip sys' = system_sip sys")
   case True
@@ -258,9 +264,12 @@ next
                   \<and> system_shard sys' = (system_shard sys)((index, shard) := None)
                   \<and> chosen_uuids (system_common sys') = chosen_uuids (system_common sys))"
     and deleted: "\<forall>generation new_shard_generations.
-        event = Some (Receive_delete_done generation new_shard_generations)
-        \<longrightarrow> (\<exists>run rewrite_map new_data removals.
-               system_delete sys = Some (Report_deleted run rewrite_map new_data generation removals)
+        event = Some (Receive_delete_published generation new_shard_generations)
+        \<longrightarrow> (\<exists>run rewrite_map new_data.
+               system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                             run
+                                             rewrite_map
+                                             new_data)
                \<and> new_shard_generations = delete_done_shard_generations new_data)"
     by blast
   have "shard_held (system_sip sys') (index, shard) (Shard_generation uuid)"
@@ -274,7 +283,7 @@ next
                shard'
                (Shard_snapshot_success (Shard_generation uuid))))
                                     \<and> (index, shard) = (index', shard'))
-     \<or> (\<exists>generation news. event = Some (Receive_delete_done generation news)
+     \<or> (\<exists>generation news. event = Some (Receive_delete_published generation news)
                           \<and> news (index, shard) = Shard_generation uuid)"
     by blast
   then show ?thesis
@@ -293,10 +302,13 @@ next
     with report show ?thesis by auto
   next
     fix generation news
-    assume ev: "event = Some (Receive_delete_done generation news)"
+    assume ev: "event = Some (Receive_delete_published generation news)"
       and held: "news (index, shard) = Shard_generation uuid"
-    from deleted ev obtain run rewrite_map new_data removals where
-      "system_delete sys = Some (Report_deleted run rewrite_map new_data generation removals)"
+    from deleted ev obtain run rewrite_map new_data where
+      "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                     run
+                                     rewrite_map
+                                     new_data)"
       and "news = delete_done_shard_generations new_data" by blast
     with held show ?thesis
       by (auto simp: delete_done_shard_generations_def split: option.splits)
@@ -404,13 +416,11 @@ proof (intro allI impI)
     with report_generation_protected[OF report] show ?thesis
       by (blast intro: generation_ok_step[OF guarantee step])
   next
-    fix run rewrite_map new_data published removals
-    assume position: "system_delete sys = Some (Report_deleted
+    fix run rewrite_map new_data
+    assume position: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
                                                     run
                                                     rewrite_map
-                                                    new_data
-                                                    published
-                                                    removals)"
+                                                    new_data)"
       and shard_gen: "shard_generations new_data index shard = Some (Shard_generation uuid)"
     from guarantee position have "references_present (system_store (system_common sys)) new_data"
       by (auto simp: system_guarantee_def delete_guarantee_def delete_view_def)
@@ -525,13 +535,11 @@ proof (intro allI impI)
       by (simp add: shard_record_sound_def)
     then show ?thesis using report_generation_protected[OF report] by (simp add: shard_view_def)
   next
-    fix run rewrite_map new_data published removals
-    assume position: "system_delete sys = Some (Report_deleted
+    fix run rewrite_map new_data
+    assume position: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
                                                     run
                                                     rewrite_map
-                                                    new_data
-                                                    published
-                                                    removals)"
+                                                    new_data)"
       and shard_gen: "shard_generations new_data index shard = Some (Shard_generation uuid)"
     from guarantee position have "references_present (system_store (system_common sys)) new_data"
       by (auto simp: system_guarantee_def delete_guarantee_def delete_view_def)
