@@ -1,0 +1,329 @@
+theory System_Snapshot_Safety
+  imports "Snapshots.System_Sound_History"
+begin
+
+section \<open>The create use case at the system layer: a finalized snapshot is restorable and is never lost\<close>
+
+text \<open>
+  A snapshot is @{text finalized} while it is in the data at the safe generation, the data a reader
+  or a restore uses; the master's safe generation moves only when the finalize or the delete that
+  holds the write slot reports its commit. A delete of the snapshot has started while a deletion
+  entry of the master in the state @{const Delete_started} names it. Both are defined from the
+  state of the system, with no history ghost.
+\<close>
+
+definition finalized :: "system \<Rightarrow> snapshot_id \<Rightarrow> bool"
+  where "finalized sys snapshot_id =
+    (\<exists>data. repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some data
+            \<and> snapshot_id \<in> snapshots data)"
+
+definition delete_started :: "system \<Rightarrow> snapshot_id \<Rightarrow> bool"
+  where "delete_started sys snapshot_id =
+    (\<exists>deletion \<in> set (deletions (system_sip sys)).
+       deletion_state deletion = Delete_started \<and> snapshot_id \<in> deletion_snapshots deletion)"
+
+text \<open>
+  Every blob a restore of a finalized snapshot reads is present (the monolith's
+  @{text created_snapshot_restorable}; the statement is about the blobs, not about the success of the
+  restore). The system layer needs no premise that no delete has started: the snapshot is in the
+  data at the safe generation, which is intact.
+\<close>
+
+theorem created_snapshot_restorable:
+  assumes "system_reachable sys" and "finalized sys snapshot_id"
+  shows "restorable
+             (system_store (system_common sys))
+             (safe_generation (system_sip sys))
+             snapshot_id"
+proof -
+  from assms(2) obtain data where at: "repository_data_at (system_store (system_common sys))
+                                          (safe_generation (system_sip sys)) = Some data"
+    and member: "snapshot_id \<in> snapshots data" by (auto simp: finalized_def)
+  from system_guarantee_and_live_set[OF assms(1)] have live: "live_set sys" by blast
+  then have "link_store_typed sys" by (simp add: live_set_def live_set_held_def live_set_base_def)
+  then have typed: "\<forall>blob_name content. system_store (system_common sys) blob_name = Some content
+                       \<longrightarrow> content_fits blob_name content"
+    by (simp add: link_store_typed_def store_typed_def)
+  from intact_restorable[OF repository_never_corrupted[OF assms(1)] at member typed]
+  show ?thesis .
+qed
+
+subsection \<open>What a step does to the data at the safe generation\<close>
+
+lemma safe_data_step:
+  assumes reachable: "system_reachable sys" and reachable': "system_reachable sys'"
+    and step: "system_step participants sys sys'"
+    and at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some data"
+  shows "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some data
+         \<or> (\<exists>snapshot_id expected new_data metas entry.
+               system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                               snapshot_id
+                                               expected
+                                               data
+                                               new_data)
+               \<and> new_data = add_snapshot snapshot_id (entry_shard_results entry) metas data
+               \<and> repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys'))
+                   = Some new_data)
+         \<or> (\<exists>run rewrite_map new_data.
+               system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                             run
+                                             rewrite_map
+                                             new_data)
+               \<and> data = run_old run
+               \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) data
+               \<and> repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys'))
+                   = Some new_data)"
+proof -
+  from system_guarantee_and_live_set[OF reachable]
+  have guarantee: "system_guarantee sys" and live: "live_set sys" by blast+
+  from system_guarantee_and_live_set[OF reachable']
+  have guarantee': "system_guarantee sys'" and live': "live_set sys'" by blast+
+  from live have register: "link_register_safe sys" and old: "link_old_data sys" and data_link: "link_finalize_data sys"
+    by (simp_all add: live_set_def live_set_held_def live_set_base_def container_links_def)
+  from live' have register': "link_register_safe sys'"
+    by (simp add: live_set_def live_set_held_def live_set_base_def container_links_def)
+  from guarantee' have root_guarantee': "root_guarantee (system_root sys') (root_view (system_common sys'))"
+    by (simp add: system_guarantee_def)
+  from system_step_copy_cases[OF step] show ?thesis
+  proof (elim disjE)
+    assume same: "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
+                  \<and> safe_generation (system_sip sys') = safe_generation (system_sip sys)"
+    from register register' same have gen_eq: "generation (system_metadata (system_common sys'))
+                                                 = generation (system_metadata (system_common sys))"
+      by (simp add: link_register_safe_def)
+    from at register have "register_data sys = Some data" by (simp add: register_data_def link_register_safe_def)
+    from register_data_kept[OF guarantee root_guarantee' step gen_eq this] register' same
+    show ?thesis by (simp add: register_data_def link_register_safe_def)
+  next
+    assume "\<exists>snapshot_id reported expected existing new_data finalize_after sip_after.
+               sip_step
+                   (system_sip sys)
+                   (Some (Receive_finalize_response (Finalize_done snapshot_id reported)))
+                   sip_after
+               \<and> system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                                 snapshot_id
+                                                 expected
+                                                 existing
+                                                 new_data)
+               \<and> finalizer_step
+                     (system_finalize sys)
+                     (finalize_view (system_common sys))
+                     (Some (Root_published (Published reported)))
+                     finalize_after
+                     (finalize_view (system_common sys))
+               \<and> system_store (system_common sys') = system_store (system_common sys)
+               \<and> system_sip sys' = sip_after"
+    then obtain snapshot_id reported expected existing new_data finalize_after sip_after where
+      sip: "sip_step
+                (system_sip sys)
+                (Some (Receive_finalize_response (Finalize_done snapshot_id reported)))
+                sip_after"
+      and pos: "system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                                snapshot_id
+                                                expected
+                                                existing
+                                                new_data)"
+      and fin: "finalizer_step
+                    (system_finalize sys)
+                    (finalize_view (system_common sys))
+                    (Some (Root_published (Published reported)))
+                    finalize_after
+                    (finalize_view (system_common sys))"
+      and store: "system_store (system_common sys') = system_store (system_common sys)"
+      and sipeq: "system_sip sys' = sip_after" by blast
+    from finalizer_step_shape[OF fin] pos
+    have rec: "empty_repo_gen < reported
+               \<and> system_store (system_common sys) (Index_generation_blob reported) = Some (Repository_data_blob new_data)"
+      by (auto simp: finalize_view_def)
+    from sip_step_finalize_done[OF sip] have safe: "safe_generation sip_after = reported" .
+    from old pos have "register_data sys = Some existing" by (auto simp: link_old_data_def)
+    then have "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some existing"
+      using register by (simp add: register_data_def link_register_safe_def)
+    with at have existing: "existing = data" by simp
+    from link_finalize_data_await[OF data_link pos]
+    obtain entry metas where
+      new_data: "new_data = add_snapshot snapshot_id (entry_shard_results entry) metas existing"
+      by (auto simp: finalize_data_from_entry_def)
+    from store sipeq safe rec have "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys'))
+                                     = Some new_data" by (simp add: repository_data_at_def)
+    with pos new_data existing show ?thesis by blast
+  next
+    assume "\<exists>reported run rewrite_map new_data sip_after.
+               sip_step
+                   (system_sip sys)
+                   (Some (Receive_delete_published reported (delete_done_shard_generations new_data)))
+                   sip_after
+               \<and> system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                               run
+                                               rewrite_map
+                                               new_data)
+               \<and> empty_repo_gen < reported
+               \<and> system_store (system_common sys) (Index_generation_blob reported) = Some (Repository_data_blob new_data)
+               \<and> system_store (system_common sys') = system_store (system_common sys)
+               \<and> system_sip sys' = sip_after"
+    then obtain reported run rewrite_map new_data sip_after where
+      sip: "sip_step
+                (system_sip sys)
+                (Some (Receive_delete_published reported (delete_done_shard_generations new_data)))
+                sip_after"
+      and pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                              run
+                                              rewrite_map
+                                              new_data)"
+      and above: "empty_repo_gen < reported"
+      and blob: "system_store (system_common sys) (Index_generation_blob reported) = Some (Repository_data_blob new_data)"
+      and store: "system_store (system_common sys') = system_store (system_common sys)"
+      and sipeq: "system_sip sys' = sip_after" by blast
+    from sip_step_delete_published_copy[OF sip] have safe: "safe_generation sip_after = reported" by simp
+    from guarantee have "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
+      by (simp add: system_guarantee_def)
+    from delete_guarantee_position[OF this pos]
+    have built: "new_data
+                 = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)"
+      by (auto simp only: delete_position_ok.simps delete_view_def delete_shared.simps)
+    from old pos have "register_data sys = Some (run_old run)" by (auto simp: link_old_data_def)
+    then have "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some (run_old run)"
+      using register by (simp add: register_data_def link_register_safe_def)
+    with at have old_data: "data = run_old run" by simp
+    from store sipeq safe above blob have "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys'))
+                                     = Some new_data" by (simp add: repository_data_at_def)
+    with pos built old_data show ?thesis by blast
+  qed
+qed
+
+lemma delete_await_not_started:
+  assumes live: "live_set sys"
+    and pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                            run
+                                            rewrite_map
+                                            new_data)"
+    and "\<not> delete_started sys snapshot_id"
+  shows "snapshot_id \<notin> run_targets run"
+proof -
+  from live have "link_delete_targets sys"
+    by (simp add: live_set_def live_set_held_def live_set_base_def container_links_def)
+  with pos obtain deletion where "deletion \<in> set (deletions (system_sip sys))"
+    "deletion_state deletion = Delete_started" "run_targets run \<subseteq> deletion_snapshots deletion"
+    by (auto simp: link_delete_targets_def)
+  with assms(3) show ?thesis by (auto simp: delete_started_def)
+qed
+
+text \<open>
+  A finalized snapshot stays finalized in every step, until a delete of it starts (the monolith's
+  @{text finalized_in_safe_data} and the part of @{text no_lost_updates} that concerns the data at
+  the safe generation): a finalize adds a snapshot, a delete removes only the snapshots of a
+  started deletion.
+\<close>
+
+theorem finalized_stays:
+  assumes "system_reachable sys" and "system_reachable sys'" and "system_step participants sys sys'"
+    and "finalized sys snapshot_id" and "\<not> delete_started sys snapshot_id"
+  shows "finalized sys' snapshot_id"
+proof -
+  from assms(4) obtain data where at: "repository_data_at (system_store (system_common sys))
+                                          (safe_generation (system_sip sys)) = Some data"
+    and member: "snapshot_id \<in> snapshots data" by (auto simp: finalized_def)
+  from system_guarantee_and_live_set[OF assms(1)] have live: "live_set sys" by blast
+  from safe_data_step[OF assms(1,2,3) at] show ?thesis
+  proof (elim disjE)
+    assume "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some data"
+    with member show ?thesis by (auto simp: finalized_def)
+  next
+    assume "\<exists>snapshot_id expected new_data metas entry.
+               system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                               snapshot_id
+                                               expected
+                                               data
+                                               new_data)
+               \<and> new_data = add_snapshot snapshot_id (entry_shard_results entry) metas data
+               \<and> repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some new_data"
+    then obtain other expected new_data metas entry where
+      "new_data = add_snapshot other (entry_shard_results entry) metas data"
+      "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some new_data" by blast
+    with member show ?thesis by (auto simp: finalized_def add_snapshot_def)
+  next
+    assume "\<exists>run rewrite_map new_data.
+               system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                             run
+                                             rewrite_map
+                                             new_data)
+               \<and> data = run_old run
+               \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) data
+               \<and> repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some new_data"
+    then obtain run rewrite_map new_data where pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                                                                   run
+                                                                                   rewrite_map
+                                                                                   new_data)"
+      and built: "new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) data"
+      and at': "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some new_data"
+      by blast
+    from delete_await_not_started[OF live pos assms(5)] member built at'
+    show ?thesis
+      by (auto simp: finalized_def)
+  qed
+qed
+
+text \<open>
+  No lost update: a root generation blob that a step writes holds data that contains every snapshot
+  that is finalized when it is written, unless a delete of it has started (the monolith's
+  @{text no_lost_updates}, which quantifies over the written generations from the finalization of the
+  snapshot; here the statement is about the write itself, and @{thm finalized_stays} gives the rest).
+  A writer building on stale data would drop a finalized snapshot while every blob still looked intact.
+\<close>
+
+theorem no_lost_updates:
+  assumes reachable: "system_reachable sys" and step: "system_step participants sys sys'"
+    and "finalized sys snapshot_id" and "\<not> delete_started sys snapshot_id"
+    and "system_store (system_common sys) (Index_generation_blob root_generation) = None"
+    and "system_store (system_common sys') (Index_generation_blob root_generation) = Some (Repository_data_blob written)"
+  shows "snapshot_id \<in> snapshots written"
+proof -
+  from assms(3) obtain data where at: "repository_data_at (system_store (system_common sys))
+                                          (safe_generation (system_sip sys)) = Some data"
+    and member: "snapshot_id \<in> snapshots data" by (auto simp: finalized_def)
+  from system_guarantee_and_live_set[OF reachable]
+  have guarantee: "system_guarantee sys" and live: "live_set sys" by blast+
+  from system_step_root_blob_written[OF guarantee step assms(5,6)]
+  obtain operation where
+    operation: "root_operation (system_root sys) = Some operation" and written': "root_write_data operation = Some written"
+    by auto
+  from live have root_data: "link_root_data sys" and old: "link_old_data sys" and register: "link_register_safe sys"
+    by (simp_all add: live_set_def live_set_held_def live_set_base_def container_links_def)
+  from root_data operation written' consider
+    (finalize) snapshot_id' expected existing where "system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                                                                     snapshot_id'
+                                                                                     expected
+                                                                                     existing
+                                                                                     written)"
+    | (delete) run rewrite_map where "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                                                    run
+                                                                    rewrite_map
+                                                                    written)"
+    unfolding link_root_data_def by blast
+  then show ?thesis
+  proof cases
+    case finalize
+    from old finalize have "register_data sys = Some existing" by (auto simp: link_old_data_def)
+    with at register have existing: "existing = data" by (simp add: register_data_def link_register_safe_def)
+    from guarantee have "finalizer_guarantee (system_finalize sys) (finalize_view (system_common sys))"
+      by (simp add: system_guarantee_def)
+    from finalizer_guarantee_position[OF this finalize]
+    have "keeps_snapshots existing written"
+      by simp
+    with member existing show ?thesis by (auto simp: keeps_snapshots_def)
+  next
+    case delete
+    from old delete have "register_data sys = Some (run_old run)" by (auto simp: link_old_data_def)
+    with at register have old_data: "run_old run = data" by (simp add: register_data_def link_register_safe_def)
+    from guarantee have "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
+      by (simp add: system_guarantee_def)
+    from delete_guarantee_position[OF this delete]
+    have built: "written
+                 = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)"
+      by (auto simp only: delete_position_ok.simps delete_view_def delete_shared.simps)
+    from delete_await_not_started[OF live delete assms(4)] member built old_data
+    show ?thesis by auto
+  qed
+qed
+
+end
