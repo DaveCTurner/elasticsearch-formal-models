@@ -1351,4 +1351,56 @@ proof (intro allI impI)
   qed
 qed
 
+
+text \<open>
+  A commit of a snapshot that reports a different generation for a shard leaves nothing in the
+  master's state that holds the old copy of that shard.
+\<close>
+
+lemma sip_commit_no_old_generation:
+  assumes queueing: "queueing state" and ordered: "success_chain_ordered state"
+    and distinct: "distinct_snapshots state"
+    and step: "sip_step state (Some (Receive_finalize_response (Finalize_done snapshot_id published))) state'"
+    and member: "entry0 \<in> set (entries state)" and snap: "snapshot entry0 = snapshot_id"
+    and success: "shards entry0 key = Some (Snapshots_In_Progress.Shard_success success)"
+    and differs: "success \<noteq> repository_shard_generations state key"
+  shows "\<not> shard_held state' key (repository_shard_generations state key)"
+  using step
+proof (cases rule: sip_step.cases)
+  case (finalize_snapshot_done before entry after)
+  have split: "entries state = before @ entry # after" and entry_snap: "snapshot entry = snapshot_id"
+    and state'_eq: "state' = finalize_snapshot_state state before entry after published"
+    using finalize_snapshot_done by blast+
+  from distinct split have dist: "distinct (map snapshot before @ snapshot entry # map snapshot after)"
+    by (simp add: distinct_snapshots_def)
+  from member split snap entry_snap dist have same: "entry0 = entry"
+    by (auto simp: distinct_append)
+  with success have success': "shards entry key = Some (Snapshots_In_Progress.Shard_success success)" by simp
+  show ?thesis
+  proof
+    assume "shard_held state' key (repository_shard_generations state key)"
+    then consider (repository) "repository_shard_generations state' key = repository_shard_generations state key"
+      | (held_entry) other where "other \<in> set (entries state')"
+          "shards other key = Some (Snapshots_In_Progress.Shard_init (repository_shard_generations state key))
+           \<or> shards other key = Some (Snapshots_In_Progress.Shard_success (repository_shard_generations state key))"
+      by (auto simp: shard_held_def)
+    then show False
+    proof cases
+      case repository
+      with state'_eq success' differs show False by (simp add: finalize_snapshot_state_def Let_def)
+    next
+      case held_entry
+      from held_entry(1) state'_eq have "other \<in> set (rebase_entries (safe_generation state) published
+            (map (rewrite_generations entry) before @ after))"
+        by (simp add: finalize_snapshot_state_def Let_def)
+      from rebase_entries_held[OF this] obtain mid where
+        mid: "mid \<in> set (map (rewrite_generations entry) before @ after)" and eq: "shards mid = shards other" by blast
+      from held_entry(2) eq have "shards mid key = Some (Snapshots_In_Progress.Shard_init (repository_shard_generations state key))
+           \<or> shards mid key = Some (Snapshots_In_Progress.Shard_success (repository_shard_generations state key))"
+        by metis
+      from commit_leaves_no_old_generation[OF queueing ordered split success' differs mid this] show False by simp
+    qed
+  qed
+qed
+
 end
