@@ -2183,6 +2183,59 @@ proof -
 qed
 
 
+section \<open>No shard snapshot runs while a delete executes\<close>
+
+lemma delete_no_records:
+  assumes guarantee: "system_guarantee sys" and active: "link_records_active sys"
+    and slot: "link_delete_slot sys" and position: "system_delete sys = Some position"
+    and not_emitting: "\<not> delete_position_emitting position"
+  shows "system_shard sys key = None"
+proof (rule ccontr)
+  assume "system_shard sys key \<noteq> None"
+  then obtain shard_record where present: "system_shard sys key = Some shard_record" by blast
+  from active[unfolded link_records_active_def] present obtain entry where
+    member: "entry \<in> set (entries (system_sip sys))" and has: "has_active entry key" by blast
+  from slot[unfolded link_delete_slot_def] position not_emitting obtain expected where
+    task: "write_task (system_sip sys) = Write_deleting expected" by blast
+  from guarantee have queued: "executing_queued (system_sip sys)"
+    and exclusion: "exclusion (system_sip sys)"
+    by (simp_all add: system_guarantee_def sip_guarantee_def)
+  from exclusion task have executing: "executing_deletion (deletions (system_sip sys))"
+    by (simp add: exclusion_def write_slot_exclusion_def)
+  from has obtain generation where "shards entry key = Some (Snapshots_In_Progress.Shard_init generation)"
+    by (auto simp: has_active_def)
+  with queued[unfolded executing_queued_def] executing member show False by (cases key) fastforce
+qed
+
+lemma system_step_shard_delete:
+  assumes "system_step participants sys sys'"
+  shows "system_shard sys' = system_shard sys \<or> system_delete sys' = system_delete sys"
+  using assms by (cases rule: system_step.cases) auto
+
+lemma generation_blobs_shrink:
+  assumes "system_store (system_common sys') = (system_store (system_common sys))(removed := None)"
+  shows "generation_blobs (system_store (system_common sys')) index shard uuid
+         \<subseteq> generation_blobs (system_store (system_common sys)) index shard uuid"
+  using assms
+  by (auto simp: generation_blobs_def blob_children_def split: option.splits blob_content.splits if_splits)
+
+lemma delete_removals_uuid_chosen:
+  assumes "delete_position_ok (delete_view (system_common sys))
+             (Emit_removal_list run rewrite_map new_data published removals)"
+    and "blob_name \<in> fst removals" and "blob_uuid blob_name = Some uuid"
+  shows "uuid \<in> chosen_uuids (system_common sys)"
+proof -
+  from assms(1) obtain preserved where
+    used: "delete_list_uuids_used (delete_view (system_common sys)) run rewrite_map"
+    and removals: "removals = delete_removals run rewrite_map new_data published preserved"
+    by (auto simp: delete_position_ok.simps)
+  from assms(2,3) removals have "blob_name \<in> unreferenced_index_metadata (run_old run) (run_targets run)
+        \<union> rewrite_removal_blobs rewrite_map"
+    by (auto simp: delete_removals_def stale_root_blobs_def split: blob_name.splits if_splits)
+  from used[unfolded delete_list_uuids_used_def] this assms(3) show ?thesis
+    by (auto simp: delete_view_def)
+qed
+
 lemma link_held_cleanup_initial:
   assumes "system_initial sys"
   shows "link_held_cleanup sys"
