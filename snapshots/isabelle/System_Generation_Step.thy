@@ -5,33 +5,32 @@ begin
 section \<open>The register's generation under every step\<close>
 
 lemma link_register_safe_step:
-  assumes "system_guarantee sys" and "link_finalize_slot sys" and "link_delete_slot sys"
-    and "link_register_safe sys" and "system_step participants sys sys'"
+  assumes "system_guarantee sys" and "link_register_safe sys" and "system_step participants sys sys'"
   shows "link_register_safe sys'"
 proof -
   have root_g: "root_guarantee (system_root sys) (root_view (system_common sys))"
     using assms(1) by (simp add: system_guarantee_def)
   have R_same: "Root_component \<notin> participants \<Longrightarrow>
       generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
-    by (simp add: system_step_frame_metadata[OF assms(5)])
-  from assms(5) show ?thesis
+    by (simp add: system_step_frame_metadata[OF assms(3)])
+  from assms(3) show ?thesis
   proof (cases rule: system_step.cases)
     case (sip_alone event sip_after)
     have S: "safe_generation sip_after = safe_generation (system_sip sys)"
       using sip_step_safe_cases[OF sip_alone(2)] sip_alone(3) by (auto simp: sip_local_event_def)
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
       by (rule R_same) (use sip_alone(1) in simp)
-    show ?thesis by (rule link_register_safe_transfer[OF assms(4) R]) (use sip_alone S in auto)
+    show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use sip_alone S in auto)
   next
     case (publish_markers marker_entry marker_index marker_shard marker_previous)
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
       by (rule R_same) (use publish_markers(1) in simp)
-    show ?thesis by (rule link_register_safe_transfer[OF assms(4) R]) (use publish_markers in auto)
+    show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use publish_markers in auto)
   next
     case (shard_alone shard_after shared_after)
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
       by (rule R_same) (use shard_alone(1) in simp)
-    show ?thesis by (rule link_register_safe_transfer[OF assms(4) R]) (use shard_alone in auto)
+    show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use shard_alone in auto)
   next
     case (root_alone root_after shared_after)
     have "generation (root_metadata shared_after)
@@ -39,47 +38,47 @@ proof -
       by (rule root_step_generation_stays[OF root_g root_alone(2)]) simp
     then have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
       using root_alone(3) by (simp add: root_inject_def root_view_def)
-    show ?thesis by (rule link_register_safe_transfer[OF assms(4) R]) (use root_alone in auto)
+    show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use root_alone in auto)
   next
     case (finalize_alone finalize_after shared_after)
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
       by (rule R_same) (use finalize_alone(1) in simp)
-    show ?thesis by (rule link_register_safe_transfer[OF assms(4) R]) (use finalize_alone in auto)
+    show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use finalize_alone in auto)
   next
     case (delete_alone delete_after shared_after)
     note Q = delete_step_quiet[OF delete_alone(2), simplified]
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
       by (rule R_same) (use delete_alone(1) in simp)
-    show ?thesis by (rule link_register_safe_transfer[OF assms(4) R]) (use delete_alone Q in auto)
+    show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use delete_alone Q in auto)
   next
     case (removal_alone removal_after shared_after)
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
       by (rule R_same) (use removal_alone(1) in simp)
-    show ?thesis by (rule link_register_safe_transfer[OF assms(4) R]) (use removal_alone in auto)
+    show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use removal_alone in auto)
   next
     case (restore_alone restore_after shared_after)
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
       by (rule R_same) (use restore_alone(1) in simp)
-    show ?thesis by (rule link_register_safe_transfer[OF assms(4) R]) (use restore_alone in auto)
+    show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use restore_alone in auto)
   next
     case (shard_result result shard_after shared_after sip_after)
     have S: "safe_generation sip_after = safe_generation (system_sip sys)"
       using sip_step_safe_cases[OF shard_result(3)] by simp
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
       by (rule R_same) (use shard_result(1) in simp)
-    show ?thesis by (rule link_register_safe_transfer[OF assms(4) R]) (use shard_result S in auto)
+    show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use shard_result S in auto)
   next
     case (finalize_request request sip_after finalize_after)
     have S: "safe_generation sip_after = safe_generation (system_sip sys)"
       using sip_step_safe_cases[OF finalize_request(2)] by simp
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
       by (rule R_same) (use finalize_request(1) in simp)
-    show ?thesis by (rule link_register_safe_transfer[OF assms(4) R]) (use finalize_request S in auto)
+    show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use finalize_request S in auto)
   next
     case (root_request_finalize request finalize_after root_after)
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
       using root_request_finalize(4) by simp
-    show ?thesis by (rule link_register_safe_transfer[OF assms(4) R]) (use root_request_finalize in auto)
+    show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use root_request_finalize in auto)
   next
     case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data
         finalize_after sip_after)
@@ -96,13 +95,13 @@ proof -
       using sip_step_safe_cases[OF delete_request(2)] by simp
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
       by (rule R_same) (use delete_request(1) in simp)
-    show ?thesis by (rule link_register_safe_transfer[OF assms(4) R]) (use delete_request S Q in auto)
+    show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use delete_request S Q in auto)
   next
     case (root_request_delete request delete_after root_after)
     note Q = delete_step_quiet[OF root_request_delete(2), simplified]
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
       using root_request_delete(4) by simp
-    show ?thesis by (rule link_register_safe_transfer[OF assms(4) R]) (use root_request_delete Q in auto)
+    show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use root_request_delete Q in auto)
   next
     case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data delete_after publish_sip)
     have R: "generation (system_metadata (system_common sys')) = publish_generation"
@@ -117,25 +116,25 @@ proof -
       using sip_step_safe_cases[OF delete_report(3)] by simp
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
       by (rule R_same) (use delete_report(1) in simp)
-    show ?thesis by (rule link_register_safe_transfer[OF assms(4) R]) (use delete_report S in auto)
+    show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use delete_report S in auto)
   next
     case (finalize_list request finalize_after removal_after)
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
       by (rule R_same) (use finalize_list(1) in simp)
-    show ?thesis by (rule link_register_safe_transfer[OF assms(4) R]) (use finalize_list in auto)
+    show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use finalize_list in auto)
   next
     case (delete_list request delete_after removal_after)
     note Q = delete_step_quiet[OF delete_list(2), simplified]
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
       by (rule R_same) (use delete_list(1) in simp)
-    show ?thesis by (rule link_register_safe_transfer[OF assms(4) R]) (use delete_list Q in auto)
+    show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use delete_list Q in auto)
   next
     case (restore_marker marker restore_after sip_after)
     have S: "safe_generation sip_after = safe_generation (system_sip sys)"
       using sip_step_safe_cases[OF restore_marker(3)] by simp
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
       by (rule R_same) (use restore_marker(1) in simp)
-    show ?thesis by (rule link_register_safe_transfer[OF assms(4) R]) (use restore_marker S in auto)
+    show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use restore_marker S in auto)
   qed
 qed
 

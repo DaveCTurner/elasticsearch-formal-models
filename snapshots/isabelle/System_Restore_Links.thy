@@ -1316,7 +1316,8 @@ proof (intro allI impI)
   proof (elim disjE conjE)
     assume same: "generation (system_metadata (system_common sys'))
                     = generation (system_metadata (system_common sys))"
-    from restore_row_source[OF step run' member register[unfolded link_register_safe_def]] show ?thesis
+    from restore_row_source[OF step run' member register[unfolded link_register_safe_def]]
+    show ?thesis
     proof
       assume "\<exists>run0. restore_runs (system_restore sys) key = Some run0
                      \<and> restore_run_snapshot run0 = restore_run_snapshot run
