@@ -102,18 +102,6 @@ text \<open>
 
 type_synonym snapshots_in_progress = "snapshot_id \<Rightarrow> shard_statuses option"
 
-text \<open>The shard generations a snapshot's shards have reported (the successful shards only).\<close>
-
-definition success_generations :: "shard_statuses \<Rightarrow> index_id \<times> shard_id \<Rightarrow> shard_generation option"
-  where "success_generations statuses key =
-    (case statuses key of Some (Shard_success reported) \<Rightarrow> Some reported | _ \<Rightarrow> None)"
-
-text \<open>Every shard of the snapshot has reported success.\<close>
-
-definition all_shards_succeeded :: "shard_statuses \<Rightarrow> bool"
-  where "all_shards_succeeded statuses =
-    (\<forall>key status. statuses key = Some status \<longrightarrow> (\<exists>reported. status = Shard_success reported))"
-
 text \<open>
   @{text SnapshotsService.createSnapshot}, a master-service task: add the snapshot's entry. The
   task fails if the snapshot is already in progress. The entry holds the status of every shard of

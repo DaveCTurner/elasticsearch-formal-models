@@ -150,4 +150,12 @@ next
   qed (auto simp: system_step_frame_metadata)
 qed
 
+text \<open>Two entries of the list with the same snapshot are the same entry.\<close>
+
+lemma distinct_snapshots_same:
+  assumes "distinct_snapshots state" and "entry \<in> set (entries state)" and "other \<in> set (entries state)"
+    and "snapshot entry = snapshot other"
+  shows "entry = other"
+  using assms by (auto simp: distinct_snapshots_def distinct_map inj_on_def)
+
 end

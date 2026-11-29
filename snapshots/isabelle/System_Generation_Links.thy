@@ -1,5 +1,5 @@
 theory System_Generation_Links
-  imports System_Result_Links
+  imports System_Register_Indices
 begin
 
 section \<open>The register's reported and the generations the operations expect\<close>

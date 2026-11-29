@@ -42,9 +42,6 @@ type_synonym generation = int
 definition empty_repo_gen :: generation
   where "empty_repo_gen = -1"
 
-definition unknown_repo_gen :: generation
-  where "unknown_repo_gen = -2"
-
 definition corrupted_repo_gen :: generation
   where "corrupted_repo_gen = -3"
 
@@ -59,14 +56,6 @@ text \<open>
 \<close>
 
 datatype uuid = Uuid nat
-
-lemma uuid_infinite: "infinite (UNIV :: uuid set)"
-proof
-  assume "finite (UNIV :: uuid set)"
-  then have "finite (range Uuid)" by (rule finite_subset[OF subset_UNIV])
-  moreover have "inj Uuid" by (simp add: inj_def)
-  ultimately show False using finite_imageD infinite_UNIV_nat by blast
-qed
 
 subsection \<open>Shard generation\<close>
 

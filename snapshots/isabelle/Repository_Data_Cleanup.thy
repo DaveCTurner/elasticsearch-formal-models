@@ -217,33 +217,6 @@ qed
 
 subsection \<open>Deleting a blob of the cleanup's kinds\<close>
 
-text \<open>
-  A blob that no data blob, shard blob or root names in its content is a leaf of the reference
-  graph, so removing a cleanup-kind blob that a @{type repository_data} does not reference leaves
-  what that data reaches as it was. The lemmas below are stated for the store with one blob
-  removed, which is what a one-blob delete produces.
-\<close>
-
-lemma reachable_blobs_delete:
-  assumes "cleanup_blob removed"
-    and "removed \<notin> referenced_blobs repository_data"
-  shows "reachable_blobs (repository_store(removed := None)) repository_data
-         = reachable_blobs repository_store repository_data"
-proof -
-  have "\<And>root. root \<in> referenced_blobs repository_data
-         \<Longrightarrow> blob_children (repository_store(removed := None)) root
-             = blob_children repository_store root"
-  proof -
-    fix root
-    assume "root \<in> referenced_blobs repository_data"
-    with assms(2) have "root \<noteq> removed" by auto
-    then show "blob_children (repository_store(removed := None)) root
-               = blob_children repository_store root"
-      by (cases root) (auto simp: blob_children_def)
-  qed
-  then show ?thesis by (auto simp: reachable_blobs_def blob_closure_def)
-qed
-
 subsection \<open>Stores that only grow\<close>
 
 text \<open>

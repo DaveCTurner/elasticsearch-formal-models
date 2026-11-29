@@ -64,17 +64,6 @@ primrec blob_uuid :: "blob_name \<Rightarrow> uuid option"
   | "blob_uuid (Shard_snapshot_blob index shard snapshot) = None"
   | "blob_uuid (Data_blob index shard uuid) = Some uuid"
 
-text \<open>The snapshot a blob's name contains, if it is named after a snapshot.\<close>
-
-primrec blob_snapshot :: "blob_name \<Rightarrow> snapshot_id option"
-  where "blob_snapshot (Index_generation_blob generation) = None"
-  | "blob_snapshot (Snapshot_info_blob snapshot) = Some snapshot"
-  | "blob_snapshot (Global_metadata_blob snapshot) = Some snapshot"
-  | "blob_snapshot (Index_metadata_blob index uuid) = None"
-  | "blob_snapshot (Shard_generation_blob index shard uuid) = None"
-  | "blob_snapshot (Shard_snapshot_blob index shard snapshot) = Some snapshot"
-  | "blob_snapshot (Data_blob index shard uuid) = None"
-
 text \<open>
   The shard container a blob lives in, @{text "indices/<index id>/<shard id>/"}: the shard generation
   blob, the shard snapshot blob and the data blobs of one shard. The root blobs, the root
