@@ -2,6 +2,14 @@ theory System_Store_Typed
   imports System_Writers
 begin
 
+section \<open>Every blob of the store has the kind of content its name says\<close>
+
+text \<open>
+  A blob named as a root generation holds repository data, a shard generation blob holds shard
+  generation entries, and so on (@{text content_fits}). Every write of every component writes content
+  that fits its name, so the store stays typed (@{text link_store_typed}).
+\<close>
+
 definition store_typed :: "repository_blob_store \<Rightarrow> bool"
   where "store_typed repository_store =
     (\<forall>blob_name content. repository_store blob_name = Some content

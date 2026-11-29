@@ -53,6 +53,8 @@ snapshots/isabelle/
   Snapshots_In_Progress_Exclusion.thy, Snapshots_In_Progress_Write_Slot.thy
                           what cannot run together (SIP-G3, SIP-G4, SIP-G5, SIP-G7): the delete
                           entries, the write slot, the repository cleanup and the restores
+  Snapshots_In_Progress_Generations.thy, Snapshots_In_Progress_Held.thy
+                          which shard generations the entries hold and what a commit leaves behind; the generations a shard key can hold at a state
   Snapshots_In_Progress_Guarantees.thy   the guarantee, the three obligations of the framework and
                           the named guarantees of the contract for every reachable state
   Repository_Data_References.thy   the reference-graph lemmas the root protocol and the finalizer share: references_present,
@@ -135,6 +137,19 @@ snapshots/isabelle/
                           the links from the components' index ids to the entries and the data, and the growth of `live_indices` (in progress)
   System_Shard_History.thy  the chain of shard generations along the master's entries (`shard_chain_ok`, SH-G6 at the system layer, `link_shard_chain`) and its step lemma; `chain_covered`
   System_Success_Blobs.thy  the presence of the shard-level blob of an entry's success (`link_success_blobs`), `chain_results_ok`, and `live_set` (`live_set_held`, the chain and these blobs)
+  System_Record_Links.thy, System_Restore_Links.thy, System_Register_Restore_Data.thy, System_Restore_Rows.thy
+                          the restores and the master: the shard records of running shard snapshots, the in-use markers, the data a restore reads
+  System_Data_Wellformed.thy, System_Confinement.thy, System_Store_Typed.thy, System_Settled_Links.thy, System_Live_Indices.thy
+                          wellformed repository data, a protected blob lies in a live index's container, typed blobs, a settled shard never starts
+                          again, the indices a finalize or delete names are live
+  System_Chosen_Generations.thy, System_Held_Generations.thy, System_Held_Containers.thy, System_Copy_Links.thy, System_Cleanup_Links.thy,
+  System_Snapshot_Status_Records.thy, System_Flight_Removals.thy, System_Dropping_Containers.thy
+                          the held-generation links K1 to K3 and the containers a removal still has to drop (`live_set_base`, `live_set`)
+  System_Generation_Links.thy, System_Generation_Step.thy, System_Shard_Generation_Links.thy
+                          the register's generation is the master's safe generation under every step, and the master's copy of the shard generations
+  System_Listed_Footprints.thy, System_Listed_Steps.thy, System_Listed_Blobs.thy, System_Removal_Obligations.thy
+                          the blobs a removal has listed are not protected by a step of the others (the last rely obligations)
+  System_Unconditional.thy  the closure theorem and the system guarantee without any locale hypothesis
   System_Obligations.thy  the obligations of the components' rely conditions, all proved (no locale hypothesis remains), and the marker conjuncts derived from the publication fact
   System_Closure.thy      the closure theorem: every step preserves every component's guarantee given the live set, and guarantee and live set hold together in every reachable state
   System_Create_Safety.thy  the use-case theorems of the create use case at the system layer, each from `system_guarantee_and_live_set`
