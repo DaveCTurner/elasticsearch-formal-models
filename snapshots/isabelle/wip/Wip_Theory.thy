@@ -1766,4 +1766,27 @@ proof (intro allI impI)
   qed
 qed
 
+
+section \<open>K3a: the new uuids of a delete are not in the data of a finalize\<close>
+
+lemma delete_step_rewrites:
+  assumes "delete_step local shared event local' shared'"
+  shows "(\<forall>run' rewrite_map'. local' = Some (Rewrite_shards run' rewrite_map')
+           \<longrightarrow> (\<forall>key retained blobs uuid.
+                 rewrite_map' key = Some (Shard_rewritten (Updated_shard_generation uuid) retained blobs)
+                 \<longrightarrow> (\<exists>rewrite_map. local = Some (Rewrite_shards run' rewrite_map)
+                           \<and> rewrite_map key = Some (Shard_rewritten (Updated_shard_generation uuid) retained blobs))
+                   \<or> uuid \<notin> chosen_uuids shared))
+         \<and> (\<forall>run' rewrite_map' new_data'. local' = Some (Delete_Snapshots_Contract.Await_publication run' rewrite_map' new_data')
+           \<longrightarrow> local = Some (Rewrite_shards run' rewrite_map')
+             \<or> (\<exists>new_data. local = Some (Delete_Snapshots_Contract.Await_publication run' rewrite_map' new_data)))
+         \<and> (\<forall>run' rewrite_map' new_data' published' removals'. local' = Some (Report_deleted run' rewrite_map' new_data' published' removals')
+           \<longrightarrow> (\<exists>published removals. local = Some (Delete_Snapshots_Contract.Await_publication run' rewrite_map' new_data')
+                   \<or> local = Some (Report_deleted run' rewrite_map' new_data' published removals)))"
+  using assms unfolding delete_step_def delete_list_root_blobs_def delete_read_old_data_def
+    delete_list_index_containers_def delete_list_shard_def delete_read_shard_generation_def
+    delete_write_shard_generation_def delete_start_def delete_send_write_index_gen_def
+    delete_receive_published_def delete_report_done_def delete_emit_removal_list_def
+  by (elim disjE exE conjE) (auto simp: initial_rewrites_def Let_def split: if_splits)
+
 end
