@@ -139,7 +139,7 @@ proof -
     from assms(1)[unfolded Commit_root root_write_ok.simps]
     show ?thesis
       unfolding Commit_root root_write_ok.simps register using blob' refs' by blast
-  qed
+  qed simp_all
 qed
 
 subsection \<open>The environment obligation\<close>

@@ -76,6 +76,20 @@ definition set_safe_generation_task ::
      then (True, \<lparr>generation = new_generation, pending_generation = new_generation\<rparr>)
      else (False, metadata))"
 
+text \<open>
+  The task that makes a root generation found by resolution the safe generation
+  (the fix of upstream issue 165731, RP-G7). It requires that the generation lies between the
+  safe and the pending generation, and sets the safe generation to it, keeping the pending one.
+  It returns whether it took effect.
+\<close>
+
+definition resolve_generation_task ::
+  "generation \<Rightarrow> repository_metadata \<Rightarrow> bool \<times> repository_metadata"
+  where "resolve_generation_task resolved metadata =
+    (if generation metadata \<le> resolved \<and> resolved \<le> pending_generation metadata
+     then (True, metadata\<lparr>generation := resolved\<rparr>)
+     else (False, metadata))"
+
 subsection \<open>@{text SnapshotsInProgress}\<close>
 
 text \<open>

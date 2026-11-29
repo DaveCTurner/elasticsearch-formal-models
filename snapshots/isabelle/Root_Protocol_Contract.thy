@@ -42,7 +42,13 @@ text \<open>
   \<^item> @{text Mark_root_corrupted}: the expected root blob was found missing, about to run
     @{text markRepoCorrupted} (the corruption detector, which the guarantee shows never fires);
   \<^item> @{text Write_root_blob}: about to write @{text "index-<new generation>"};
-  \<^item> @{text Commit_root}: the root blob is written, about to run step 3.
+  \<^item> @{text Commit_root}: the root blob is written, about to run step 3;
+  \<^item> @{text Fail_publish}: a write of a root blob failed, about to answer
+    @{const Publish_failed};
+  \<^item> @{text Resolve_list}, @{text Resolve_read}, @{text Resolve_adopt}, @{text Resolve_copy}: the
+    resolution of the root generation before a write when the pending generation is above the safe
+    one (RP-G7). The greatest root found, @{text latest}, is read, made the safe generation, and
+    copied forward to the pending generation, one generation at a time.
 \<close>
 
 datatype root_write =
@@ -51,6 +57,11 @@ datatype root_write =
   | Mark_root_corrupted generation
   | Write_root_blob repository_data generation generation
   | Commit_root repository_data generation generation
+  | Fail_publish
+  | Resolve_list
+  | Resolve_read generation
+  | Resolve_adopt generation generation repository_data
+  | Resolve_copy generation repository_data
 
 text \<open>The data the write carries, while it still needs it.\<close>
 
@@ -60,6 +71,11 @@ primrec root_write_data :: "root_write \<Rightarrow> repository_data option"
   | "root_write_data (Mark_root_corrupted expected) = None"
   | "root_write_data (Write_root_blob repository_data expected new) = Some repository_data"
   | "root_write_data (Commit_root repository_data expected new) = Some repository_data"
+  | "root_write_data Fail_publish = None"
+  | "root_write_data Resolve_list = None"
+  | "root_write_data (Resolve_read latest) = None"
+  | "root_write_data (Resolve_adopt latest candidate repository_data) = None"
+  | "root_write_data (Resolve_copy latest repository_data) = None"
 
 text \<open>
   The local state. @{text root_operation} is the write in flight, at most one. The other fields are
@@ -88,7 +104,10 @@ record root_shared =
 
 text \<open>The events at the interface: the request that comes in, the result that goes out.\<close>
 
-datatype root_event = Root_requested root_write_request | Root_answered root_write_result
+datatype root_event =
+    Root_requested root_write_request
+  | Root_answered root_write_result
+  | Root_resolved generation repository_data
 
 subsection \<open>The rules\<close>
 
@@ -128,6 +147,7 @@ definition root_set_pending_generation ::
   where "root_set_pending_generation local shared local' shared' =
     (\<exists>repository_data expected new metadata'.
        root_operation local = Some (Claim_generation repository_data expected)
+       \<and> pending_generation (root_metadata shared) = generation (root_metadata shared)
        \<and> (new, metadata') = set_pending_generation_task (root_metadata shared)
        \<and> local' = local\<lparr>
          root_operation           := Some (Ensure_root_exists repository_data expected new),
@@ -393,6 +413,11 @@ primrec root_write_ok :: "repository_blob_store \<Rightarrow> repository_metadat
      \<and> expected < new
      \<and> roots_below repository_store new
      \<and> references_present repository_store repository_data)"
+  | "root_write_ok repository_store metadata Fail_publish = True"
+  | "root_write_ok repository_store metadata Resolve_list = True"
+  | "root_write_ok repository_store metadata (Resolve_read latest) = True"
+  | "root_write_ok repository_store metadata (Resolve_adopt latest candidate repository_data) = True"
+  | "root_write_ok repository_store metadata (Resolve_copy latest repository_data) = True"
   | "root_write_ok repository_store metadata (Commit_root repository_data expected new) =
     (expected = generation metadata
      \<and> new = pending_generation metadata
