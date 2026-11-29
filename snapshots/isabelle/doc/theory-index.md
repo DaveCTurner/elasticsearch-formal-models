@@ -107,9 +107,9 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Snapshot_Status_Links | 573 | 12 |
 | System_Snapshot_Status_Records | 805 | 19 |
 | System_Sound_History | 571 | 10 |
-| System_State | 127 | 58 |
+| System_State | 135 | 59 |
 | System_Step_Writes | 390 | 9 |
-| System_Steps | 478 | 16 |
+| System_Steps | 479 | 16 |
 | System_Store_Links | 277 | 11 |
 | System_Store_Typed | 303 | 14 |
 | System_Success_Blobs | 352 | 7 |
