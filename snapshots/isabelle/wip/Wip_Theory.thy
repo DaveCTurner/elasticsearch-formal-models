@@ -1016,12 +1016,15 @@ lemma system_step_delete_report:
   using step
 proof (cases rule: system_step.cases)
   case (delete_report reported_generation reported_shards delete_after sip_after)
-  from delete_report(4) after have emit: "delete_after = Some (Emit_removal_list run rewrite_map new_data published removals)"
-    by simp
-  from delete_step_emit[OF delete_report(2) emit] have "reported_generation = published" by simp
-  moreover from delete_report(2) before have "reported_shards = delete_done_shard_generations new_data"
-    using delete_step_report_data by (metis option.inject)
-  ultimately show ?thesis using delete_report(3,4) by simp
-qed (use before after in \<open>auto dest: delete_step_emit\<close>)
+  have emit: "delete_after = Some (Emit_removal_list run rewrite_map new_data published removals)"
+    using after delete_report(4) by simp
+  from delete_step_emit[OF delete_report(2) emit] have gen: "reported_generation = published" by simp
+  from delete_step_report_data[of "system_delete sys" _ reported_generation reported_shards delete_after]
+    delete_report(2) obtain run' rewrite_map' new_data' removals' where
+    "system_delete sys = Some (Report_deleted run' rewrite_map' new_data' reported_generation removals')"
+    "reported_shards = delete_done_shard_generations new_data'" by blast
+  with before gen have "reported_shards = delete_done_shard_generations new_data" by simp
+  with gen show ?thesis using delete_report(3,4) by simp
+qed (use before after in \<open>simp_all, (auto dest: delete_step_emit)+\<close>)
 
 end
