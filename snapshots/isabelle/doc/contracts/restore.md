@@ -99,3 +99,7 @@ as in the Java.
 - The snapshot is chosen by id, the Java chooses it by name.
 - Whether the Java guards every restore with `RestoreInProgress`, or only those that go through `RestoreService`
   (mounting, recovery from a snapshot).
+
+## Assumptions and Java issues this contract depends on (M6-C)
+
+A9 (RS-R4: metadata blobs are replaced atomically by another valid capture, RS-G5), **JAVA-9** (a restore reads the data of the master's safe generation before it sets the in-use marker; encoded as the guard `restore_starts_safe`, which hides the Java's failure outcome; settled in M18), A3 and JAVA-8 (RS-R3 through the delete's protected set). The use-case theorems `restore_reads_present_blobs` and `restore_footprint_present_and_kept` hold for the executions in which the guard holds.

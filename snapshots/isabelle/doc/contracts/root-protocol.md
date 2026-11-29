@@ -162,3 +162,7 @@ as a written generation: that is the decision the open question below leaves to 
 - Answered by M4.2: RP-G6 as first written (keeps snapshots) is false for a delete; restated above. The start guard `expected = generation` stands for the
   re-basing of SIP-G5 (a stale expected generation ends in a failure that is not modelled).
 - The Java check `latestKnownRepoGen >= newGen` and the resets of `generation` are not in the component (M7).
+
+## Assumptions and Java issues this contract depends on (M6-C)
+
+A2 (cluster-state updates are linearizable, one master: RP-R1, by construction until M7), A9 (overwrites and reads are atomic, RP-R6 has no user), **JAVA-6** (the root generation is resolved before a write: the model reads `pending` from the cluster state inside the task, RP-G1 and `link_expected_safe`; the resolution rule RP-G7 is built in M7), A10 for RP-G8 (the safe generation is the only readable one until M8). Joint commit (D68): `root_publish_finalize` and `root_publish_delete` make the register and the master's safe generation change in one step.

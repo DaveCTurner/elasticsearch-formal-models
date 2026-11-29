@@ -160,3 +160,7 @@ because no write has a failure outcome. The model's generation blob has one entr
   keep the history files of an in-flight record out of its removal list (see delete-and-cleanup.md).
 - The thread-pool limit on concurrent shard snapshots is not modelled (the shards of one snapshot run in any
   interleaving).
+
+## Assumptions and Java issues this contract depends on (M6-C)
+
+A3 and **JAVA-8** (fresh snapshot ids and blob UUIDs: SH-R3, SH-R5, `rely_shard_fresh`), A9 (SH-R4), A6 (a shard upload is faithful or fails; SH-G3 is not modelled), **JAVA-10** and A11 through the delete's commit (SH-R1: an index container a delete drops is never written into again), SH-G6 is modelled since D71 (history ghost, duplicate-name abort).
