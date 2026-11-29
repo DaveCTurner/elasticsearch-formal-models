@@ -1,4 +1,4 @@
-theory System_Data_Wf
+theory System_Data_Wellformed
   imports System_Settled_Links
 begin
 
@@ -13,21 +13,21 @@ text \<open>
   writes the data a finalize or a delete built.
 \<close>
 
-definition data_wf :: "repository_data \<Rightarrow> bool"
-  where "data_wf repository_data =
+definition data_wellformed :: "repository_data \<Rightarrow> bool"
+  where "data_wellformed repository_data =
     (\<forall>index shard. shard_generations repository_data index shard \<noteq> None
        \<longrightarrow> index \<in> data_indices repository_data)"
 
-lemma data_wfD:
-  "\<lbrakk> data_wf repository_data; shard_generations repository_data index shard \<noteq> None \<rbrakk>
+lemma data_wellformedD:
+  "\<lbrakk> data_wellformed repository_data; shard_generations repository_data index shard \<noteq> None \<rbrakk>
    \<Longrightarrow> index \<in> data_indices repository_data"
-  unfolding data_wf_def by blast
+  unfolding data_wellformed_def by blast
 
-lemma data_wf_empty: "data_wf empty_repository_data"
-  by (simp add: data_wf_def empty_repository_data_def)
+lemma data_wellformed_empty: "data_wellformed empty_repository_data"
+  by (simp add: data_wellformed_def empty_repository_data_def)
 
-lemma data_wf_remove_snapshots: "data_wf (remove_snapshots removed updates old)"
-  unfolding data_wf_def
+lemma data_wellformed_remove_snapshots: "data_wellformed (remove_snapshots removed updates old)"
+  unfolding data_wellformed_def
 proof (intro allI impI)
   fix index shard
   assume "shard_generations (remove_snapshots removed updates old) index shard \<noteq> None"
@@ -37,10 +37,10 @@ proof (intro allI impI)
     by (simp add: remove_snapshots_data_indices)
 qed
 
-lemma data_wf_add_snapshot:
-  assumes "data_wf old" and "snapshot_id \<notin> snapshots old"
-  shows "data_wf (add_snapshot snapshot_id generations metas old)"
-  unfolding data_wf_def
+lemma data_wellformed_add_snapshot:
+  assumes "data_wellformed old" and "snapshot_id \<notin> snapshots old"
+  shows "data_wellformed (add_snapshot snapshot_id generations metas old)"
+  unfolding data_wellformed_def
 proof (intro allI impI)
   fix index shard
   assume present: "shard_generations (add_snapshot snapshot_id generations metas old) index shard \<noteq> None"
@@ -54,7 +54,7 @@ proof (intro allI impI)
     case None
     with present have "shard_generations old index shard \<noteq> None"
       by (simp add: add_snapshot_def)
-    with assms(1) have "index \<in> data_indices old" unfolding data_wf_def by blast
+    with assms(1) have "index \<in> data_indices old" unfolding data_wellformed_def by blast
     then obtain other where other: "other \<in> index_snapshots old index"
       by (auto simp: data_indices_def)
     with assms(2) have different: "other \<noteq> snapshot_id" by (auto simp: index_snapshots_def)
@@ -64,10 +64,10 @@ proof (intro allI impI)
   qed
 qed
 
-lemma data_wf_finalize_add_snapshot:
-  assumes "data_wf old"
-  shows "data_wf (finalize_add_snapshot snapshot_id results metas old)"
-  using assms data_wf_add_snapshot[OF assms] by (simp add: finalize_add_snapshot_def)
+lemma data_wellformed_finalize_add_snapshot:
+  assumes "data_wellformed old"
+  shows "data_wellformed (finalize_add_snapshot snapshot_id results metas old)"
+  using assms data_wellformed_add_snapshot[OF assms] by (simp add: finalize_add_snapshot_def)
 
 subsection \<open>The blobs the data reaches are in the containers of its indices\<close>
 
@@ -100,7 +100,7 @@ proof -
 qed
 
 lemma referenced_blobs_index:
-  assumes "data_wf repository_data" and "blob_name \<in> referenced_blobs repository_data"
+  assumes "data_wellformed repository_data" and "blob_name \<in> referenced_blobs repository_data"
     and "blob_index blob_name = Some index"
   shows "index \<in> data_indices repository_data"
 proof -
@@ -123,13 +123,13 @@ proof -
     with assms(3) obtain shard uuid
       where "shard_generations repository_data index shard = Some (Shard_generation uuid)"
       by (auto simp: shard_generation_blobs_def)
-    from data_wfD[OF assms(1), of index shard] this
+    from data_wellformedD[OF assms(1), of index shard] this
     show ?thesis by simp
   qed
 qed
 
 lemma reachable_blobs_index:
-  assumes "data_wf repository_data" and "blob_name \<in> reachable_blobs repository_store repository_data"
+  assumes "data_wellformed repository_data" and "blob_name \<in> reachable_blobs repository_store repository_data"
     and "blob_index blob_name = Some index"
   shows "index \<in> data_indices repository_data"
   unfolding reachable_blobs_def
@@ -144,22 +144,22 @@ qed
 
 subsection \<open>The positions that hold data\<close>
 
-definition finalize_data_wf :: "finalize_local \<Rightarrow> bool"
-  where "finalize_data_wf local =
+definition finalize_data_wellformed :: "finalize_local \<Rightarrow> bool"
+  where "finalize_data_wellformed local =
     (case local of
        None \<Rightarrow> True
      | Some (Read_existing_data snapshot_id results expected) \<Rightarrow> True
      | Some (Write_snapshot_metadata snapshot_id results expected existing metas outstanding) \<Rightarrow>
-         data_wf existing
+         data_wellformed existing
      | Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data) \<Rightarrow>
-         data_wf new_data
+         data_wellformed new_data
      | Some (Report_finalized snapshot_id expected existing new_data published cleanup_list) \<Rightarrow>
-         data_wf new_data
+         data_wellformed new_data
      | Some (Emit_cleanup_list snapshot_id expected existing new_data published cleanup_list) \<Rightarrow>
-         data_wf new_data)"
+         data_wellformed new_data)"
 
-definition delete_data_wf :: "delete_local \<Rightarrow> bool"
-  where "delete_data_wf local =
+definition delete_data_wellformed :: "delete_local \<Rightarrow> bool"
+  where "delete_data_wellformed local =
     (case local of
        None \<Rightarrow> True
      | Some (List_root_blobs targets expected) \<Rightarrow> True
@@ -167,9 +167,9 @@ definition delete_data_wf :: "delete_local \<Rightarrow> bool"
      | Some (List_index_containers targets expected root_blobs old) \<Rightarrow> True
      | Some (Rewrite_shards run rewrite_map) \<Rightarrow>
          (\<forall>key. rewrite_map key \<noteq> None \<longrightarrow> fst key \<in> data_indices (run_old run))
-     | Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data) \<Rightarrow> data_wf new_data
-     | Some (Report_deleted run rewrite_map new_data published removals) \<Rightarrow> data_wf new_data
-     | Some (Emit_removal_list run rewrite_map new_data published removals) \<Rightarrow> data_wf new_data)"
+     | Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data) \<Rightarrow> data_wellformed new_data
+     | Some (Report_deleted run rewrite_map new_data published removals) \<Rightarrow> data_wellformed new_data
+     | Some (Emit_removal_list run rewrite_map new_data published removals) \<Rightarrow> data_wellformed new_data)"
 
 lemma finalizer_step_read_existing:
   assumes "finalizer_step local shared event local' shared'"
@@ -191,17 +191,17 @@ lemma finalizer_step_read_existing:
     finalize_report_done_def finalize_emit_cleanup_list_def
   by (elim disjE exE conjE) (auto simp: read_blob_def split: option.splits blob_content.splits)
 
-lemma finalizer_step_data_wf:
+lemma finalizer_step_data_wellformed:
   assumes "finalizer_step local shared event local' shared'"
-    and "finalize_data_wf local"
+    and "finalize_data_wellformed local"
     and "\<forall>root_generation data. repository_data_at (finalize_store shared) root_generation = Some data
-           \<longrightarrow> data_wf data"
-  shows "finalize_data_wf local'"
+           \<longrightarrow> data_wellformed data"
+  shows "finalize_data_wellformed local'"
   using finalizer_step_shape[OF assms(1)]
 proof (elim disjE exE conjE)
   fix snapshot_id expected results
   assume "local' = Some (Read_existing_data snapshot_id results expected)"
-  then show ?thesis by (simp add: finalize_data_wf_def)
+  then show ?thesis by (simp add: finalize_data_wellformed_def)
 next
   fix snapshot_id results expected existing metas outstanding
   assume local: "local = Some (Read_existing_data snapshot_id results expected)"
@@ -221,29 +221,29 @@ next
                       = Some (Repository_data_blob existing')"
     by auto
   then have same: "existing = existing'" by simp
-  have "data_wf existing'"
+  have "data_wellformed existing'"
   proof (cases "expected = empty_repo_gen")
     case True
-    with read show ?thesis by (simp add: data_wf_empty)
+    with read show ?thesis by (simp add: data_wellformed_empty)
   next
     case False
     with read have "repository_data_at (finalize_store shared) expected = Some existing'"
       by (simp add: repository_data_at_def)
     with assms(3) show ?thesis by blast
   qed
-  with same local' show ?thesis by (simp add: finalize_data_wf_def)
-qed (use assms(2) in \<open>auto simp: finalize_data_wf_def data_wf_finalize_add_snapshot\<close>)
+  with same local' show ?thesis by (simp add: finalize_data_wellformed_def)
+qed (use assms(2) in \<open>auto simp: finalize_data_wellformed_def data_wellformed_finalize_add_snapshot\<close>)
 
-lemma delete_step_data_wf:
-  assumes "delete_step local shared event local' shared'" and "delete_data_wf local"
-  shows "delete_data_wf local'"
+lemma delete_step_data_wellformed:
+  assumes "delete_step local shared event local' shared'" and "delete_data_wellformed local"
+  shows "delete_data_wellformed local'"
   using assms
   unfolding delete_step_def delete_list_root_blobs_def delete_read_old_data_def
     delete_list_index_containers_def delete_list_shard_def delete_read_shard_generation_def
     delete_write_shard_generation_def delete_start_def delete_send_write_index_gen_def
     delete_receive_published_def delete_report_done_def delete_emit_removal_list_def
   by (elim disjE exE conjE)
-    (auto simp: delete_data_wf_def data_wf_remove_snapshots initial_rewrites_def shards_to_rewrite_def
+    (auto simp: delete_data_wellformed_def data_wellformed_remove_snapshots initial_rewrites_def shards_to_rewrite_def
       index_needs_processing_def data_indices_def)
 
 subsection \<open>The root blobs of the store\<close>
@@ -362,44 +362,44 @@ text \<open>
   in flight hold is well-formed. The delete's rewritten shards are shards of indices of its old data.
 \<close>
 
-definition link_data_wf :: "system \<Rightarrow> bool"
-  where "link_data_wf sys =
+definition link_data_wellformed :: "system \<Rightarrow> bool"
+  where "link_data_wellformed sys =
     ((\<forall>root_generation data. repository_data_at (system_store (system_common sys)) root_generation = Some data
-        \<longrightarrow> data_wf data)
-     \<and> finalize_data_wf (system_finalize sys)
-     \<and> delete_data_wf (system_delete sys))"
+        \<longrightarrow> data_wellformed data)
+     \<and> finalize_data_wellformed (system_finalize sys)
+     \<and> delete_data_wellformed (system_delete sys))"
 
-lemma link_data_wf_initial:
+lemma link_data_wellformed_initial:
   assumes "system_initial sys"
-  shows "link_data_wf sys"
+  shows "link_data_wellformed sys"
 proof -
   from assms have "system_finalize sys = None" "system_delete sys = None"
     and "system_store (system_common sys) = Map.empty"
     by (simp_all add: system_initial_def finalizer_initial_def delete_initial_def)
   then show ?thesis
-    by (simp add: link_data_wf_def finalize_data_wf_def delete_data_wf_def repository_data_at_def
-        data_wf_empty)
+    by (simp add: link_data_wellformed_def finalize_data_wellformed_def delete_data_wellformed_def repository_data_at_def
+        data_wellformed_empty)
 qed
 
-lemma link_data_wf_step:
-  assumes "system_guarantee sys" and "link_data_wf sys" and "link_root_data sys"
+lemma link_data_wellformed_step:
+  assumes "system_guarantee sys" and "link_data_wellformed sys" and "link_root_data sys"
     and step: "system_step participants sys sys'"
-  shows "link_data_wf sys'"
+  shows "link_data_wellformed sys'"
 proof -
-  from assms(2) have store_wf: "\<forall>root_generation data.
+  from assms(2) have store_wellformed: "\<forall>root_generation data.
         repository_data_at (system_store (system_common sys)) root_generation = Some data
-        \<longrightarrow> data_wf data"
-    and finalize_wf: "finalize_data_wf (system_finalize sys)"
-    and delete_wf: "delete_data_wf (system_delete sys)" by (simp_all add: link_data_wf_def)
+        \<longrightarrow> data_wellformed data"
+    and finalize_wellformed: "finalize_data_wellformed (system_finalize sys)"
+    and delete_wellformed: "delete_data_wellformed (system_delete sys)" by (simp_all add: link_data_wellformed_def)
   have "\<forall>root_generation data. repository_data_at (system_store (system_common sys')) root_generation = Some data
-          \<longrightarrow> data_wf data"
+          \<longrightarrow> data_wellformed data"
   proof (intro allI impI)
     fix root_generation data
     assume at: "repository_data_at (system_store (system_common sys')) root_generation = Some data"
-    show "data_wf data"
+    show "data_wellformed data"
     proof (cases "root_generation = empty_repo_gen")
       case True
-      with at show ?thesis by (simp add: repository_data_at_def data_wf_empty)
+      with at show ?thesis by (simp add: repository_data_at_def data_wellformed_empty)
     next
       case False
       with at obtain content where blob': "system_store (system_common sys') (Index_generation_blob root_generation)
@@ -420,14 +420,14 @@ proof -
                                                     expected
                                                     existing
                                                     data')"
-          then show ?thesis using finalize_wf same by (auto simp: finalize_data_wf_def)
+          then show ?thesis using finalize_wellformed same by (auto simp: finalize_data_wellformed_def)
         next
           assume "\<exists>run rewrite_map.
                     system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
                                                   run
                                                   rewrite_map
                                                   data')"
-          then show ?thesis using delete_wf same by (auto simp: delete_data_wf_def)
+          then show ?thesis using delete_wellformed same by (auto simp: delete_data_wellformed_def)
         qed
       next
         case (Some old)
@@ -436,15 +436,15 @@ proof -
                 = Some (Repository_data_blob data)" by auto
         with False have "repository_data_at (system_store (system_common sys)) root_generation = Some data"
           by (simp add: repository_data_at_def)
-        with store_wf show ?thesis by blast
+        with store_wellformed show ?thesis by blast
       qed
     qed
   qed
-  moreover have "finalize_data_wf (system_finalize sys')"
+  moreover have "finalize_data_wellformed (system_finalize sys')"
     using system_step_finalizer[OF step]
   proof
     assume "system_finalize sys' = system_finalize sys"
-    with finalize_wf show ?thesis by simp
+    with finalize_wellformed show ?thesis by simp
   next
     assume "\<exists>event shared'.
               finalizer_step
@@ -466,14 +466,14 @@ proof -
                                          event
                                          (system_finalize sys')
                                          shared'" by blast
-    from finalizer_step_data_wf[OF this finalize_wf] store_wf
+    from finalizer_step_data_wellformed[OF this finalize_wellformed] store_wellformed
     show ?thesis by simp
   qed
-  moreover have "delete_data_wf (system_delete sys')"
+  moreover have "delete_data_wellformed (system_delete sys')"
     using system_step_deleter[OF step]
   proof
     assume "system_delete sys' = system_delete sys"
-    with delete_wf show ?thesis by simp
+    with delete_wellformed show ?thesis by simp
   next
     assume "\<exists>event shared'. delete_step
                                 (system_delete sys)
@@ -487,9 +487,10 @@ proof -
                                          event
                                          (system_delete sys')
                                          shared'" by blast
-    from delete_step_data_wf[OF this delete_wf] show ?thesis .
+    from delete_step_data_wellformed[OF this delete_wellformed]
+    show ?thesis .
   qed
-  ultimately show ?thesis by (simp add: link_data_wf_def)
+  ultimately show ?thesis by (simp add: link_data_wellformed_def)
 qed
 
 end

@@ -15,5 +15,5 @@ lemma system_obligations.removal_closure L167-L182
 lemma system_obligations.restore_closure L184-L196
 theorem system_obligations.system_closure L205-L228
 lemma system_obligations.system_guarantee_initial L230-L239
-theorem system_obligations.system_guarantee_and_live_set L247-L308
-theorem system_obligations.system_guarantee_holds L310-L311
+theorem system_obligations.system_guarantee_and_live_set L247-L309
+theorem system_obligations.system_guarantee_holds L311-L312

@@ -265,7 +265,7 @@ next
     and old: "link_old_data state" and rows: "link_restore_rows state"
     and shard_blobs: "link_shard_blobs state" and unique: "link_marker_unique state"
     and finalize_results: "link_finalize_results state" and finalize_data: "link_finalize_data state"
-    and shard_copy: "link_shard_copy state" and data_wf: "link_data_wf state"
+    and shard_copy: "link_shard_copy state" and data_wellformed: "link_data_wellformed state"
     by (simp_all add: live_set_def)
   from links have created: "live_entries_created state" and marker_links: "link_markers state"
     by (simp_all add: snapshot_links_def)
@@ -304,7 +304,7 @@ next
     link_marker_unique_step[OF guarantee created marker_links unique step]
     link_finalize_step[OF guarantee finalize_slot expected finalize_results finalize_data shard_copy step]
     link_shard_copy_step[OF guarantee roots shard_copy finalize_data step]
-    link_data_wf_step[OF guarantee data_wf data step]
+    link_data_wellformed_step[OF guarantee data_wellformed data step]
   show ?case by (simp add: live_set_def)
 qed
 

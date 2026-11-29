@@ -9,7 +9,7 @@ text \<open>
   an index of @{const live_indices}. The footprints of the components name only blobs of the
   indices their state names (the shard records, the finalize and delete positions, the restore
   runs, the markers' entries), or blobs that the data they hold reaches (and the data is
-  well-formed, @{const data_wf}).
+  well-formed, @{const data_wellformed}).
 \<close>
 
 subsection \<open>The shard snapshotter\<close>
@@ -128,21 +128,21 @@ qed
 subsection \<open>The data in the register\<close>
 
 lemma data_in_live_indices:
-  assumes "link_data_wf sys"
+  assumes "link_data_wellformed sys"
     and "repository_data_at (system_store (system_common sys)) (generation (system_metadata (system_common sys)))
            = Some data"
     and "blob_name \<in> reachable_blobs (system_store (system_common sys)) data"
     and "blob_index blob_name = Some index"
   shows "index \<in> live_indices sys"
 proof -
-  from assms(1) assms(2) have "data_wf data" by (simp add: link_data_wf_def)
+  from assms(1) assms(2) have "data_wellformed data" by (simp add: link_data_wellformed_def)
   from reachable_blobs_index[OF this assms(3,4)] assms(2)
   have "index \<in> register_indices sys" by (simp add: register_indices_def safe_data_indices_def)
   then show ?thesis by (simp add: live_indices_def)
 qed
 
 lemma expected_footprint_index:
-  assumes "link_data_wf sys" and "expected = generation (system_metadata (system_common sys))"
+  assumes "link_data_wellformed sys" and "expected = generation (system_metadata (system_common sys))"
     and "blob_name \<in> (case repository_data_at (system_store (system_common sys)) expected of
                           None \<Rightarrow> {}
                         | Some data \<Rightarrow>
@@ -201,14 +201,14 @@ lemma protected_blob_index_live:
   shows "index \<in> live_indices sys"
 proof -
   from live have clinks: "container_links sys" and links: "snapshot_links sys"
-    and wf: "link_data_wf sys" by (simp_all add: live_set_def)
+    and wellformed: "link_data_wellformed sys" by (simp_all add: live_set_def)
   from clinks have markers: "link_markers_init sys" and root_data: "link_root_data sys"
     and register: "link_register_safe sys" and expected: "link_expected_safe sys"
     by (simp_all add: container_links_def)
   from links have finalize_slot: "link_finalize_slot sys" and delete_slot: "link_delete_slot sys"
     by (simp_all add: snapshot_links_def)
-  from wf have finalize_wf: "finalize_data_wf (system_finalize sys)"
-    and delete_wf: "delete_data_wf (system_delete sys)" by (simp_all add: link_data_wf_def)
+  from wellformed have finalize_wellformed: "finalize_data_wellformed (system_finalize sys)"
+    and delete_wellformed: "delete_data_wellformed (system_delete sys)" by (simp_all add: link_data_wellformed_def)
   note expected_register = expected_is_register_generation[OF finalize_slot delete_slot register expected]
   from protected have "blob_name \<in> marker_blobs (system_store (system_common sys)) (system_markers (system_common sys))
                        \<or> blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))
@@ -265,7 +265,7 @@ proof -
                                       (generation (system_metadata (system_common sys))) = Some data"
         and reach: "blob_name \<in> reachable_blobs (system_store (system_common sys)) data"
         by (auto simp: safe_generation_blobs_def split: option.splits)
-      from data_in_live_indices[OF wf data reach indexed]
+      from data_in_live_indices[OF wellformed data reach indexed]
       show ?thesis .
     next
       assume "blob_name \<in> root_write_references (system_store (system_common sys)) (root_operation (system_root sys))"
@@ -288,7 +288,7 @@ proof -
                                                 expected
                                                 existing
                                                 data)" by blast
-        with finalize_wf have "data_wf data" by (simp add: finalize_data_wf_def)
+        with finalize_wellformed have "data_wellformed data" by (simp add: finalize_data_wellformed_def)
         from reachable_blobs_index[OF this reach indexed] pos
         show ?thesis by (auto simp: live_indices_def finalize_indices_def)
       next
@@ -302,7 +302,7 @@ proof -
                                               run
                                               rewrite_map
                                               data)" by blast
-        with delete_wf have "data_wf data" by (simp add: delete_data_wf_def)
+        with delete_wellformed have "data_wellformed data" by (simp add: delete_data_wellformed_def)
         from reachable_blobs_index[OF this reach indexed] pos
         show ?thesis by (auto simp: live_indices_def delete_indices_def)
       qed
@@ -336,7 +336,7 @@ proof -
                                 (if expected = empty_repo_gen then {} else {Index_generation_blob expected})
                                 \<union> reachable_blobs (system_store (system_common sys)) data)"
         by (auto simp: finalize_expected_protects_def split: option.splits)
-      from expected_footprint_index[OF wf expected_register(1)[OF pos this(1)] this(2) indexed]
+      from expected_footprint_index[OF wellformed expected_register(1)[OF pos this(1)] this(2) indexed]
       show ?thesis .
     next
       assume prot: "blob_name \<in> finalize_position_protected (system_store (system_common sys)) position"
@@ -350,17 +350,17 @@ proof -
           by (auto simp: live_indices_def finalize_indices_def snapshot_metadata_blobs_def)
       next
         case (Await_publication snapshot_id expected existing new_data)
-        with finalize_wf pos have "data_wf new_data" by (simp add: finalize_data_wf_def)
+        with finalize_wellformed pos have "data_wellformed new_data" by (simp add: finalize_data_wellformed_def)
         from prot Await_publication
         have "blob_name \<in> reachable_blobs (system_store (system_common sys)) new_data" by simp
-        from reachable_blobs_index[OF \<open>data_wf new_data\<close> this indexed] pos Await_publication
+        from reachable_blobs_index[OF \<open>data_wellformed new_data\<close> this indexed] pos Await_publication
         show ?thesis by (auto simp: live_indices_def finalize_indices_def)
       next
         case (Report_finalized snapshot_id expected existing new_data published cleanup_list)
-        with finalize_wf pos have "data_wf new_data" by (simp add: finalize_data_wf_def)
+        with finalize_wellformed pos have "data_wellformed new_data" by (simp add: finalize_data_wellformed_def)
         from prot Report_finalized indexed
         have "blob_name \<in> reachable_blobs (system_store (system_common sys)) new_data" by auto
-        from reachable_blobs_index[OF \<open>data_wf new_data\<close> this indexed] pos Report_finalized
+        from reachable_blobs_index[OF \<open>data_wellformed new_data\<close> this indexed] pos Report_finalized
         show ?thesis by (auto simp: live_indices_def finalize_indices_def)
       next
         case (Emit_cleanup_list snapshot_id expected existing new_data published cleanup_list)
@@ -385,7 +385,7 @@ proof -
                                 (if expected = empty_repo_gen then {} else {Index_generation_blob expected})
                                 \<union> reachable_blobs (system_store (system_common sys)) data)"
         by (auto simp: delete_expected_protects_def split: option.splits)
-      from expected_footprint_index[OF wf expected_register(2)[OF pos this(1)] this(2) indexed]
+      from expected_footprint_index[OF wellformed expected_register(2)[OF pos this(1)] this(2) indexed]
       show ?thesis .
     next
       assume prot: "blob_name \<in> delete_position_protected (system_store (system_common sys)) position"
@@ -405,21 +405,21 @@ proof -
           using indexed
           by (auto simp: written_shard_generation_blobs_def)
         then have "rewrite_map (index, shard) \<noteq> None" by (auto simp: rewrite_updates_def split: option.splits)
-        with delete_wf pos Rewrite_shards show ?thesis
-          by (auto simp: delete_data_wf_def live_indices_def delete_indices_def)
+        with delete_wellformed pos Rewrite_shards show ?thesis
+          by (auto simp: delete_data_wellformed_def live_indices_def delete_indices_def)
       next
         case (Await_publication run rewrite_map new_data)
-        with delete_wf pos have "data_wf new_data" by (simp add: delete_data_wf_def)
+        with delete_wellformed pos have "data_wellformed new_data" by (simp add: delete_data_wellformed_def)
         from prot Await_publication
         have "blob_name \<in> reachable_blobs (system_store (system_common sys)) new_data" by simp
-        from reachable_blobs_index[OF \<open>data_wf new_data\<close> this indexed] pos Await_publication
+        from reachable_blobs_index[OF \<open>data_wellformed new_data\<close> this indexed] pos Await_publication
         show ?thesis by (auto simp: live_indices_def delete_indices_def)
       next
         case (Report_deleted run rewrite_map new_data published removals)
-        with delete_wf pos have "data_wf new_data" by (simp add: delete_data_wf_def)
+        with delete_wellformed pos have "data_wellformed new_data" by (simp add: delete_data_wellformed_def)
         from prot Report_deleted indexed
         have "blob_name \<in> reachable_blobs (system_store (system_common sys)) new_data" by auto
-        from reachable_blobs_index[OF \<open>data_wf new_data\<close> this indexed] pos Report_deleted
+        from reachable_blobs_index[OF \<open>data_wellformed new_data\<close> this indexed] pos Report_deleted
         show ?thesis by (auto simp: live_indices_def delete_indices_def)
       next
         case (Emit_removal_list run rewrite_map new_data published removals)
