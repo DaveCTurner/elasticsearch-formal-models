@@ -1,6 +1,6 @@
 # Delete and cleanup (DC)
 
-Status: modelled to the M5 close: the snapshot delete (M5.1), the removal tails (M5.2) and the finalize cleanup are primary components, composed with the others in the system (`System_*`), where every rely row of this contract is discharged (status.md). Not modelled: failure outcomes, the repository cleanup operation (M10), DC-G7 against an outside reader (M8). Subsystem layer. Per-row status: [status.md](status.md).
+Status: modelled for the happy path (M6: `System_Delete_Safety`, `System_Sound_History` are evidence for DC-G1, DC-G2, DC-G4 to DC-G6 and discharge DC-R7): the snapshot delete (M5.1), the removal tails (M5.2) and the finalize cleanup are primary components, composed with the others in the system (`System_*`), where every rely row of this contract is discharged (status.md). Not modelled: failure outcomes, the repository cleanup operation (M10), DC-G7 against an outside reader (M8). Subsystem layer. Per-row status: [status.md](status.md).
 
 ## Java
 

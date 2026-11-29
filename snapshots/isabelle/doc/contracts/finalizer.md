@@ -1,6 +1,6 @@
 # Finalizer (FN)
 
-Status: modelled to the M5 close (a primary component proves G1, G2, G4, G5, composed in the system where FN-R1 to FN-R5 are discharged, with FN-R1 (c) proved (D73); G3, failure and a stale master are not modelled). Subsystem layer. Per-row status: [status.md](status.md).
+Status: modelled for the happy path (M6: the use-case theorems of `System_Create_Safety` and `System_Snapshot_Safety` are evidence for FN-G1, FN-G2, FN-G4; a primary component proves G1, G2, G4, G5, composed in the system where FN-R1 to FN-R5 are discharged, with FN-R1 (c) proved (D73); G3, failure and a stale master are not modelled). Subsystem layer. Per-row status: [status.md](status.md).
 
 ## Java
 

@@ -1,6 +1,6 @@
 # Restore (RS)
 
-Status: modelled to the M5 close as a primary component (`Restore_Snapshot_*`, `Restore_Service`) composed in the system, where RS-R2 to RS-R5 are discharged; not modelled: a failed read, the in-use marker as a cluster-state field (it is the event `Restore_marker_sent`, joint with SIP's `RestoreInProgress`), searchable snapshots. Subsystem layer. A read-only subsystem.
+Status: modelled for the happy path (M6: `System_Restore_Safety`) as a primary component (`Restore_Snapshot_*`, `Restore_Service`) composed in the system, where RS-R2 to RS-R5 are discharged; not modelled: a failed read, the in-use marker as a cluster-state field (it is the event `Restore_marker_sent`, joint with SIP's `RestoreInProgress`), searchable snapshots. Subsystem layer. A read-only subsystem.
 Per-row status: [status.md](status.md).
 
 ## Java
