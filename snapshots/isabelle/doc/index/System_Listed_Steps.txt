@@ -13,4 +13,4 @@ lemma finalize_position_entry L409-L423
 lemma snapshot_shard_blobs_cases L425-L431
 lemma sip_step_send_finalize_same L433-L436
 lemma finalize_results_gap L438-L505
-lemma finalize_part L507-L804
+lemma finalize_part L507-L818

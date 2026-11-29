@@ -19,7 +19,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | Delete_Snapshots_Rely | 705 | 17 |
 | Delete_Snapshots_Steps | 377 | 10 |
 | Delete_Snapshots_Writes | 734 | 8 |
-| Finalizer_Contract | 621 | 59 |
+| Finalizer_Contract | 620 | 59 |
 | Finalizer_Footprint | 586 | 22 |
 | Finalizer_Guarantees | 308 | 12 |
 | Finalizer_Rely | 373 | 11 |
@@ -97,10 +97,11 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System | 318 | 23 |
 | System_Chosen_Generations | 970 | 39 |
 | System_Cleanup_Links | 707 | 18 |
-| System_Closure | 349 | 15 |
+| System_Closure | 355 | 15 |
 | System_Confinement | 452 | 9 |
 | System_Container_Links | 400 | 14 |
 | System_Copy_Links | 886 | 19 |
+| System_Create_Safety | 125 | 6 |
 | System_Data_Wellformed | 496 | 21 |
 | System_Delete_Listed | 683 | 21 |
 | System_Discharge | 548 | 37 |
@@ -116,7 +117,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Invariant | 43 | 4 |
 | System_Listed_Blobs | 466 | 4 |
 | System_Listed_Footprints | 779 | 15 |
-| System_Listed_Steps | 809 | 15 |
+| System_Listed_Steps | 823 | 15 |
 | System_Live_Clauses | 378 | 17 |
 | System_Live_Indices | 316 | 9 |
 | System_Live_Roots | 370 | 6 |
@@ -133,13 +134,15 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Root_Data_Link | 302 | 12 |
 | System_Settled_Links | 795 | 29 |
 | System_Shard_Generation_Links | 1007 | 25 |
+| System_Shard_History | 1535 | 42 |
 | System_Snapshot_Status_Links | 567 | 12 |
 | System_Snapshot_Status_Records | 757 | 19 |
 | System_State | 128 | 58 |
 | System_Step_Writes | 390 | 9 |
-| System_Steps | 450 | 14 |
+| System_Steps | 470 | 15 |
 | System_Store_Links | 277 | 11 |
 | System_Store_Typed | 293 | 14 |
+| System_Success_Blobs | 352 | 7 |
 | System_Unconditional | 116 | 7 |
 | System_Views | 454 | 116 |
 | System_Write_Slot_Links | 765 | 29 |
