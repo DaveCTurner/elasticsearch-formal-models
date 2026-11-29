@@ -2497,4 +2497,64 @@ proof (intro allI impI)
 qed
 
 
+section \<open>The shard snapshots in flight and the generation they started from\<close>
+
+lemma held_blob_stays:
+  assumes guarantee: "system_guarantee sys" and unlisted: "link_held_unlisted sys"
+    and step: "system_step participants sys sys'"
+    and held: "held_generation sys index shard uuid"
+    and present: "system_store (system_common sys) (Shard_generation_blob index shard uuid) = Some content"
+  shows "system_store (system_common sys') (Shard_generation_blob index shard uuid) = Some content"
+  using system_step_store_removed[OF guarantee step]
+proof
+  assume "store_extends (system_store (system_common sys)) (system_store (system_common sys'))"
+  with present show ?thesis by (auto simp: store_extends_def)
+next
+  assume "\<exists>removed key entry.
+      removal_records (system_removal sys) key = Some entry
+      \<and> removed \<in> removal_blobs_left entry
+      \<and> removed \<notin> system_protected (removal_shared_of sys)
+      \<and> system_store (system_common sys') = (system_store (system_common sys))(removed := None)"
+  then obtain removed key entry where
+    entry: "removal_records (system_removal sys) key = Some entry"
+    and left: "removed \<in> removal_blobs_left entry"
+    and store: "system_store (system_common sys') = (system_store (system_common sys))(removed := None)"
+    by blast
+  from unlisted[unfolded link_held_unlisted_def, rule_format, OF entry held] left
+  have "removed \<noteq> Shard_generation_blob index shard uuid" by (auto simp: generation_blobs_def)
+  with store present show ?thesis by simp
+qed
+
+primrec record_previous_ok :: "repository_blob_store \<Rightarrow> shard_snapshot \<Rightarrow> shard_generation \<Rightarrow> bool"
+  where "record_previous_ok store (Read_history snapshot_id index shard previous) generation_before =
+           (generation_before = Shard_generation previous)"
+  | "record_previous_ok store (Write_generation snapshot_id index shard history) generation_before =
+       ((generation_before = New_shard_generation \<and> history = Map.empty)
+        \<or> (\<exists>previous. generation_before = Shard_generation previous
+                  \<and> store (Shard_generation_blob index shard previous)
+                      = Some (Shard_generation_content history)))"
+  | "record_previous_ok store (Upload_data snapshot_id index shard new files outstanding) generation_before = True"
+  | "record_previous_ok store (Report_result snapshot_id index shard new) generation_before = True"
+
+lemma shard_step_records_init:
+  assumes step: "shard_snapshotter_step records shared event records' shared'"
+    and present: "records' key = Some operation'"
+  shows "records key = Some operation'
+         \<or> (\<exists>snapshot_id previous history. records key = Some (Read_history snapshot_id (fst key) (snd key) previous)
+               \<and> operation' = Write_generation snapshot_id (fst key) (snd key) history
+               \<and> shard_store shared (Shard_generation_blob (fst key) (snd key) previous)
+                   = Some (Shard_generation_content history))
+         \<or> (\<exists>operation. records key = Some operation
+               \<and> fst (shard_position_target operation) = fst (shard_position_target operation')
+               \<and> (\<forall>snapshot_id index shard previous. operation' \<noteq> Read_history snapshot_id index shard previous)
+               \<and> (\<forall>snapshot_id index shard history. operation' \<noteq> Write_generation snapshot_id index shard history))
+         \<or> (records key = None
+               \<and> (\<exists>snapshot_id previous. Init_marker snapshot_id (fst key) (snd key) previous \<in> shard_markers shared
+                     \<and> operation' = shard_start_position snapshot_id (fst key) (snd key) previous))"
+  using assms
+  unfolding shard_snapshotter_step_def start_shard_snapshot_def read_shard_generation_blob_def
+    write_generation_blob_def upload_data_blob_def write_shard_level_snapshot_blob_def
+    report_shard_result_def read_blob_def
+  by (elim disjE exE conjE) (auto split: if_splits option.splits)
+
 end
