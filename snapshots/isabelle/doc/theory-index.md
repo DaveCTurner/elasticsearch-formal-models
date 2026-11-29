@@ -89,6 +89,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | Snapshots_In_Progress_Exclusion | 502 | 26 |
 | Snapshots_In_Progress_Generations | 941 | 35 |
 | Snapshots_In_Progress_Guarantees | 644 | 37 |
+| Snapshots_In_Progress_Held | 313 | 11 |
 | Snapshots_In_Progress_Queueing | 625 | 47 |
 | Snapshots_In_Progress_Write_Slot | 617 | 13 |
 | Snapshots_Service | 124 | 6 |
