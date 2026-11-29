@@ -314,11 +314,12 @@ text \<open>
   in no way.
 \<close>
 
-lemma delete_protects_write_shard_generation:
+lemma delete_protects_write_shard_generation_fresh:
   assumes "delete_write_shard_generation key local shared local' shared'"
     and "delete_guarantee local shared"
   shows "\<exists>uuid. delete_protects local' shared'
-                  \<subseteq> insert (Shard_generation_blob (fst key) (snd key) uuid) (delete_protects local shared)"
+                  \<subseteq> insert (Shard_generation_blob (fst key) (snd key) uuid) (delete_protects local shared)
+                \<and> uuid \<notin> chosen_uuids shared"
 proof -
   from assms(1) obtain run rewrite_map names entries new_uuid response retained blobs where
     old: "local = Some (Rewrite_shards run rewrite_map)"
@@ -382,8 +383,15 @@ proof -
           \<subseteq> insert (Shard_generation_blob (fst key) (snd key) new_uuid) (delete_protects local shared)"
     using old new at same_data same_reach written
     by (auto simp: delete_protects_def delete_position_footprint_def delete_expected_protects_def)
-  then show ?thesis by blast
+  then show ?thesis using fresh by blast
 qed
+
+lemma delete_protects_write_shard_generation:
+  assumes "delete_write_shard_generation key local shared local' shared'"
+    and "delete_guarantee local shared"
+  shows "\<exists>uuid. delete_protects local' shared'
+                  \<subseteq> insert (Shard_generation_blob (fst key) (snd key) uuid) (delete_protects local shared)"
+  using delete_protects_write_shard_generation_fresh[OF assms] by blast
 
 text \<open>
   Sending the request builds the new data. What it reaches was in the footprint already: the blobs

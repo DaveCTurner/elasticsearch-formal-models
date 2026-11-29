@@ -500,13 +500,14 @@ text \<open>
   are among those of the new generation blob, which the record relies on already.
 \<close>
 
-lemma shard_protects_write_snapshot_blob:
+lemma shard_protects_write_snapshot_blob_record:
   assumes "write_shard_level_snapshot_blob records shared records' shared'"
     and "shard_guarantee records shared"
-  shows "\<exists>snapshot index shard.
+  shows "\<exists>snapshot index shard new_generation files.
            shard_protects records' shared'
              \<subseteq> shard_protects records shared
-               \<union> {Shard_snapshot_blob index shard snapshot}"
+               \<union> {Shard_snapshot_blob index shard snapshot}
+           \<and> records (index, shard) = Some (Upload_data snapshot index shard new_generation files {})"
 proof -
   from assms(1) obtain snapshot index shard new_generation files response where
     has_record: "records (index, shard) = Some (Upload_data
@@ -571,8 +572,17 @@ proof -
         by (auto simp: blob_children_def stored_data_blobs_def)
     qed
   qed
-  ultimately show ?thesis by blast
+  ultimately show ?thesis using has_record by blast
 qed
+
+lemma shard_protects_write_snapshot_blob:
+  assumes "write_shard_level_snapshot_blob records shared records' shared'"
+    and "shard_guarantee records shared"
+  shows "\<exists>snapshot index shard.
+           shard_protects records' shared'
+             \<subseteq> shard_protects records shared
+               \<union> {Shard_snapshot_blob index shard snapshot}"
+  using shard_protects_write_snapshot_blob_record[OF assms] by blast
 
 text \<open>The report removes the record, and the footprint shrinks by its blobs.\<close>
 
