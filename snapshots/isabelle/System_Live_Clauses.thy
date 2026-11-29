@@ -87,7 +87,9 @@ definition finalize_indices :: "finalize_local \<Rightarrow> index_id set"
 
 text \<open>
   The indices of the data a delete in flight reads and writes: its old data once it has it, and its
-  new data once it has built it, until it has reported. After the report it only hands its list over.
+  new data once it has built it, until it has published. Once published, the old data's indices that
+  the new data dropped are named by the removals the delete holds (see the dropping containers), and the delete itself
+  names only its new data until it has reported; after the report it only hands its list over.
 \<close>
 
 definition delete_indices :: "delete_local \<Rightarrow> index_id set"
@@ -101,7 +103,7 @@ definition delete_indices :: "delete_local \<Rightarrow> index_id set"
      | Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data) \<Rightarrow>
          data_indices (run_old run) \<union> data_indices new_data
      | Some (Report_deleted run rewrite_map new_data published removals) \<Rightarrow>
-         data_indices (run_old run) \<union> data_indices new_data
+         data_indices new_data
      | Some (Emit_removal_list run rewrite_map new_data published removals) \<Rightarrow> {})"
 
 subsection \<open>The clauses\<close>
