@@ -402,3 +402,8 @@ Entry format:
   - Decision: `wf` also means well-founded in Isabelle, so names such as `data_wf`, `link_data_wf`, `finalize_data_wf`, `delete_data_wf`, `store_wf`, `delete_wf` and the theory `System_Data_Wf` are renamed to use `wellformed`. The rule is in CONVENTIONS.md section 1.
   - Why: user: `wf` is ambiguous between well-formed and well-founded.
   - Risk and how to reverse: a meaning-preserving rename touching theories, ROOT, the digest and the theory index; do it as one commit at a clean point, with a statement comparison (renaming only).
+- **D58: Lemma P is proved from `link_data_wellformed`; the container obligations are theorems** (my decision, M5.6)
+  - Decision: `link_data_wellformed` (in `live_set`) says root blobs hold data whose shard generations are for indices of the data, and that the positions holding data hold such data. With it lemma P (`protected_blob_index_live`) gives that a protected blob in an index container has a live index. `live_set_step` (the live set is preserved without the removal obligations; three restore links now assume only `root_guarantee` at the new state) lets the removal environment use the live set after the step, so `obligation_removal_container_blobs_unprotected` is a theorem, and the container half of the delete list obligation is `obligation_removal_delete_list_containers`.
+  - Why: the container obligations are independent of the held-generations invariant (D56).
+  - Risk and how to reverse: none for the model; proof aids.
+

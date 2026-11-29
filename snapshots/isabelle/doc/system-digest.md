@@ -44,8 +44,8 @@ Every clause or link is a `system => bool` definition `C`, with `C_initial` (for
 - `System_Register_Indices` (153): `root_step_generation_change` L11, `register_indices_step` L69. Plan and remaining links: `steps/M5-9-report.md`.
 
 ## Obligations and closure
-- `System_Obligations` (171): locale `system_obligations` L43 with the five open hypotheses `obligation_marker_published`, `obligation_removal_listed_blobs_unprotected`, `..._container_blobs_unprotected`,
-  `..._finalize_list_unprotected`, `..._delete_list_unprotected` (`..._containers_unwritten` is now a lemma of `System_Removal_Obligations`); derived `obligation_shard_markers` L103.
+- `System_Obligations` (171): locale `system_obligations` L43 with the four open hypotheses `obligation_marker_previous`, `obligation_removal_listed_blobs_unprotected`,
+  `..._finalize_list_unprotected`, `..._delete_list_unprotected` (list half; the container obligations are theorems: `System_Confinement` lemma P, `System_Closure` `live_set_step`) (`..._containers_unwritten` is now a lemma of `System_Removal_Obligations`); derived `obligation_shard_markers` L103.
 - `System_Closure` (279): the `<c>_environment` lemmas L25 to L86, `<c>_closure` L96 to L196, `system_closure` L205, `system_guarantee_and_live_set` L247, `system_guarantee_holds` L274.
 - `System_Invariant` (42) is the older invariant conjunction used by `Safety`; unrelated to the live set.
 
@@ -66,3 +66,5 @@ Every clause or link is a `system => bool` definition `C`, with `C_initial` (for
 2. `from assms ... have` the facts about the step you need: `system_step_sip_events`, `system_step_safe_generation`, `system_step_store`, the frame lemmas (`System_Frame`), `system_step_writer`.
 3. `proof (cases rule: system_step.cases)` and treat each rule; the component's own step is handled by `<c>_step_guarantee` and the position-level lemmas (`finalizer_step_*`, `delete_step_*`, `shard_step_*`).
 4. If one big `auto` times out, split by conjunct or by position (CLAUDE.md, proof tips). New clauses are appended to `live_set` and to `snapshot_links` last.
+
+- `System_Data_Wellformed`: `data_wellformed`, `link_data_wellformed` (in `live_set`). `System_Confinement`: lemma P `protected_blob_index_live`.
