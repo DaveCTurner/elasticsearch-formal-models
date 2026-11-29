@@ -1,0 +1,858 @@
+theory System_Listed_Steps
+  imports System_Listed_Footprints
+begin
+
+section \<open>The footprints after a step, per component\<close>
+
+text \<open>
+  The shape of a step by the component that moves, and for each component the blobs its footprint
+  has after the step: they were protected before, or they are of the kinds of @{text newly_ok}.
+\<close>
+
+definition either :: "bool \<Rightarrow> bool \<Rightarrow> bool"
+  where "either a b = (a \<or> b)"
+
+subsection \<open>The shape of a step by the component that moves\<close>
+
+lemma system_step_shard_cases:
+  assumes "system_step participants sys sys'" and "Shard_component \<in> participants"
+  shows "(\<exists>shared'. shard_snapshotter_step
+                        (system_shard sys)
+                        (shard_view (system_common sys))
+                        None
+                        (system_shard sys')
+                        shared'
+                    \<and> system_common sys' = shard_inject shared' (system_common sys)
+                    \<and> system_sip sys' = system_sip sys)
+         \<or> (\<exists>result shared'. shard_snapshotter_step
+                                 (system_shard sys)
+                                 (shard_view (system_common sys))
+                                 (Some result)
+                                 (system_shard sys')
+                                 shared'
+                             \<and> system_common sys' = shard_inject shared' (system_common sys))"
+  using assms by (cases rule: system_step.cases) auto
+
+lemma system_step_root_cases:
+  assumes "system_step participants sys sys'" and "Root_component \<in> participants"
+  shows "(\<exists>shared'. root_protocol_step
+                        (system_root sys)
+                        (root_view (system_common sys))
+                        None
+                        (system_root sys')
+                        shared'
+                    \<and> system_common sys' = root_inject shared' (system_common sys))
+         \<or> (\<exists>request. root_protocol_step
+                          (system_root sys)
+                          (root_view (system_common sys))
+                          (Some (Root_requested request))
+                          (system_root sys')
+                          (root_view (system_common sys))
+                      \<and> system_common sys' = system_common sys
+                      \<and> either (finalizer_step
+                                    (system_finalize sys)
+                                    (finalize_view (system_common sys))
+                                    (Some (Root_write_sent request))
+                                    (system_finalize sys')
+                                    (finalize_view (system_common sys)))
+                         (delete_step
+                              (system_delete sys)
+                              (delete_view (system_common sys))
+                              (Some (Delete_write_sent request))
+                              (system_delete sys')
+                              (delete_view (system_common sys))))
+         \<or> (\<exists>result shared'. root_protocol_step
+                                 (system_root sys)
+                                 (root_view (system_common sys))
+                                 (Some (Root_answered result))
+                                 (system_root sys')
+                                 shared'
+                             \<and> system_common sys' = root_inject shared' (system_common sys))"
+  using assms by (cases rule: system_step.cases) (auto simp: either_def)
+
+lemma system_step_finalize_cases:
+  assumes "system_step participants sys sys'" and "Finalize_component \<in> participants"
+  shows "(\<exists>shared'. finalizer_step
+                        (system_finalize sys)
+                        (finalize_view (system_common sys))
+                        None
+                        (system_finalize sys')
+                        shared'
+                    \<and> system_common sys' = finalize_inject shared' (system_common sys)
+                    \<and> Root_component \<notin> participants)
+         \<or> (\<exists>request. finalizer_step
+                          (system_finalize sys)
+                          (finalize_view (system_common sys))
+                          (Some (Finalize_requested request))
+                          (system_finalize sys')
+                          (finalize_view (system_common sys))
+                      \<and> system_common sys' = system_common sys
+                      \<and> Root_component \<notin> participants
+                      \<and> sip_step
+                            (system_sip sys)
+                            (Some (Send_finalize_request request))
+                            (system_sip sys'))
+         \<or> (\<exists>request. finalizer_step
+                          (system_finalize sys)
+                          (finalize_view (system_common sys))
+                          (Some (Root_write_sent request))
+                          (system_finalize sys')
+                          (finalize_view (system_common sys))
+                      \<and> system_common sys' = system_common sys
+                      \<and> Root_component \<in> participants)
+         \<or> (\<exists>result shared'. finalizer_step
+                                 (system_finalize sys)
+                                 (finalize_view (system_common sys))
+                                 (Some (Root_published result))
+                                 (system_finalize sys')
+                                 (finalize_view (system_common sys))
+                             \<and> root_protocol_step
+                                   (system_root sys)
+                                   (root_view (system_common sys))
+                                   (Some (Root_answered result))
+                                   (system_root sys')
+                                   shared'
+                             \<and> system_common sys' = root_inject shared' (system_common sys))
+         \<or> (\<exists>response. finalizer_step
+                           (system_finalize sys)
+                           (finalize_view (system_common sys))
+                           (Some (Finalize_reported response))
+                           (system_finalize sys')
+                           (finalize_view (system_common sys))
+                       \<and> system_common sys' = system_common sys
+                       \<and> Root_component \<notin> participants)
+         \<or> Removal_component \<in> participants"
+  using assms by (cases rule: system_step.cases) auto
+
+lemma system_step_delete_cases:
+  assumes "system_step participants sys sys'" and "Delete_component \<in> participants"
+  shows "(\<exists>shared'. delete_step
+                        (system_delete sys)
+                        (delete_view (system_common sys))
+                        None
+                        (system_delete sys')
+                        shared'
+                    \<and> system_common sys' = delete_inject shared' (system_common sys)
+                    \<and> Root_component \<notin> participants)
+         \<or> (\<exists>request. delete_step
+                          (system_delete sys)
+                          (delete_view (system_common sys))
+                          (Some (Delete_requested request))
+                          (system_delete sys')
+                          (delete_view (system_common sys))
+                      \<and> system_common sys' = system_common sys
+                      \<and> Root_component \<notin> participants)
+         \<or> (\<exists>request. delete_step
+                          (system_delete sys)
+                          (delete_view (system_common sys))
+                          (Some (Delete_write_sent request))
+                          (system_delete sys')
+                          (delete_view (system_common sys))
+                      \<and> system_common sys' = system_common sys
+                      \<and> Root_component \<in> participants)
+         \<or> (\<exists>result preserved shared'. delete_step
+                                           (system_delete sys)
+                                           (delete_view (system_common sys))
+                                           (Some (Delete_published result preserved))
+                                           (system_delete sys')
+                                           (delete_view (system_common sys))
+                                       \<and> root_protocol_step
+                                             (system_root sys)
+                                             (root_view (system_common sys))
+                                             (Some (Root_answered result))
+                                             (system_root sys')
+                                             shared'
+                                       \<and> system_common sys' = root_inject shared' (system_common sys))
+         \<or> (\<exists>response. delete_step
+                           (system_delete sys)
+                           (delete_view (system_common sys))
+                           (Some (Delete_reported response))
+                           (system_delete sys')
+                           (delete_view (system_common sys))
+                       \<and> system_common sys' = system_common sys
+                       \<and> Root_component \<notin> participants)
+         \<or> Removal_component \<in> participants"
+  using assms by (cases rule: system_step.cases) auto
+
+lemma system_step_restore_cases':
+  assumes "system_step participants sys sys'" and "Restore_component \<in> participants"
+  shows "(\<exists>shared'. restore_step
+                        (system_restore sys)
+                        (restore_view (system_common sys))
+                        None
+                        (system_restore sys')
+                        shared'
+                    \<and> system_common sys' = restore_inject shared' (system_common sys))
+         \<or> (\<exists>marker. restore_step
+                         (system_restore sys)
+                         (restore_view (system_common sys))
+                         (Some (Restore_marker_sent marker))
+                         (system_restore sys')
+                         (restore_view (system_common sys))
+                     \<and> restore_starts_safe sys (system_restore sys')
+                     \<and> Root_component \<notin> participants
+                     \<and> system_common sys' = system_common sys)"
+  using assms by (cases rule: system_step.cases) auto
+
+
+subsection \<open>Each footprint after a step\<close>
+
+lemma shard_part:
+  assumes reachable: "system_reachable sys" and guarantee: "system_guarantee sys"
+    and live: "live_set sys" and live': "live_set sys'"
+    and step: "system_step participants sys sys'"
+    and member: "blob_name \<in> shard_protects (system_shard sys') (shard_view (system_common sys'))"
+  shows "blob_name \<in> system_protected (removal_shared_of sys) \<or> newly_ok sys sys' blob_name"
+proof (cases "Shard_component \<in> participants")
+  case False
+  from shard_protects_unmoved[OF reachable guarantee live step False] member
+  have "blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))" by simp
+  then show ?thesis by (simp add: system_protected_views)
+next
+  case True
+  from guarantee have shard_g: "shard_guarantee (system_shard sys) (shard_view (system_common sys))"
+    by (simp add: system_guarantee_def)
+  from system_step_shard_cases[OF step True] show ?thesis
+  proof
+    assume "\<exists>shared'. shard_snapshotter_step
+                          (system_shard sys)
+                          (shard_view (system_common sys))
+                          None
+                          (system_shard sys')
+                          shared'
+                      \<and> system_common sys' = shard_inject shared' (system_common sys)
+                      \<and> system_sip sys' = system_sip sys"
+    then obtain shared' where "shard_snapshotter_step
+                                   (system_shard sys)
+                                   (shard_view (system_common sys))
+                                   None
+                                   (system_shard sys')
+                                   shared'"
+      "system_common sys' = shard_inject shared' (system_common sys)" "system_sip sys' = system_sip sys" by blast
+    from shard_alone_new[OF guarantee live live' this member]
+    show ?thesis by (auto simp: system_protected_views)
+  next
+    assume "\<exists>result shared'. shard_snapshotter_step
+                                 (system_shard sys)
+                                 (shard_view (system_common sys))
+                                 (Some result)
+                                 (system_shard sys')
+                                 shared'
+                             \<and> system_common sys' = shard_inject shared' (system_common sys)"
+    then obtain result shared' where "shard_snapshotter_step
+                                          (system_shard sys)
+                                          (shard_view (system_common sys))
+                                          (Some result)
+                                          (system_shard sys')
+                                          shared'"
+      and common: "system_common sys' = shard_inject shared' (system_common sys)" by blast
+    then obtain snapshot index shard new where
+      "report_shard_result
+           snapshot
+           index
+           shard
+           new
+           (system_shard sys)
+           (shard_view (system_common sys))
+           (system_shard sys')
+           shared'" by (auto simp: shard_snapshotter_step_def)
+    from shard_protects_report[OF this] have sub: "shard_protects (system_shard sys') shared'
+        \<subseteq> shard_protects (system_shard sys) (shard_view (system_common sys))" .
+    have "shard_view (system_common sys') = shared'" by (simp add: common shard_view_inject)
+    with member sub show ?thesis by (auto simp: system_protected_views)
+  qed
+qed
+
+
+lemma finalize_send_new_data:
+  assumes guarantee: "finalizer_guarantee local shared"
+    and send: "finalize_send_write_index_gen new_data expected local shared local' shared'"
+  shows "reachable_blobs (finalize_store shared) new_data \<subseteq> finalize_protects local shared"
+proof -
+  from send obtain snapshot results existing metas where
+    "local' = Some (Finalizer_Contract.Await_publication snapshot expected existing new_data)" "shared' = shared"
+    by (auto simp: finalize_send_write_index_gen_def)
+  then have "reachable_blobs (finalize_store shared) new_data \<subseteq> finalize_protects local' shared'"
+    by (auto simp: finalize_protects_def finalize_position_footprint_def)
+  with finalize_protects_send_write_index_gen[OF send guarantee]
+  show ?thesis by blast
+qed
+
+lemma delete_send_new_data:
+  assumes guarantee: "delete_guarantee local shared"
+    and send: "delete_send_write_index_gen new_data expected local shared local' shared'"
+  shows "reachable_blobs (delete_store shared) new_data \<subseteq> delete_protects local shared"
+proof -
+  from send obtain run rewrite_map where
+    "local' = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data)" "shared' = shared"
+    by (auto simp: delete_send_write_index_gen_def)
+  then have "reachable_blobs (delete_store shared) new_data \<subseteq> delete_protects local' shared'"
+    by (auto simp: delete_protects_def delete_position_footprint_def)
+  with delete_protects_send_write_index_gen[OF send guarantee]
+  show ?thesis by blast
+qed
+
+lemma root_part:
+  assumes reachable: "system_reachable sys" and guarantee: "system_guarantee sys"
+    and live: "live_set sys" and live': "live_set sys'"
+    and step: "system_step participants sys sys'"
+    and member: "blob_name \<in> root_protects (system_root sys') (root_view (system_common sys'))"
+  shows "blob_name \<in> system_protected (removal_shared_of sys) \<or> newly_ok sys sys' blob_name"
+proof (cases "Root_component \<in> participants")
+  case False
+  from root_protects_unmoved[OF reachable guarantee step False] member
+  have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))" by simp
+  then show ?thesis by (simp add: system_protected_views)
+next
+  case True
+  from guarantee have root_g: "root_guarantee (system_root sys) (root_view (system_common sys))"
+    and finalize_g: "finalizer_guarantee (system_finalize sys) (finalize_view (system_common sys))"
+    and delete_g: "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
+    by (simp_all add: system_guarantee_def)
+  from system_step_root_cases[OF step True] show ?thesis
+  proof (elim disjE exE conjE)
+    fix shared'
+    assume "root_protocol_step
+                (system_root sys)
+                (root_view (system_common sys))
+                None
+                (system_root sys')
+                shared'"
+      and common: "system_common sys' = root_inject shared' (system_common sys)"
+    have view': "root_view (system_common sys') = shared'" by (simp add: common root_view_inject)
+    have "blob_name \<in> root_protects (system_root sys') shared'" using member by (simp add: view')
+    from subsetD[OF root_step_new[OF root_g \<open>root_protocol_step _ _ None _ _\<close>] this]
+    have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))" by simp
+    then show ?thesis by (simp add: system_protected_views)
+  next
+    fix request
+    assume rstep: "root_protocol_step
+                       (system_root sys)
+                       (root_view (system_common sys))
+                       (Some (Root_requested request))
+                       (system_root sys')
+                       (root_view (system_common sys))"
+      and common: "system_common sys' = system_common sys"
+      and sender: "either (finalizer_step
+                               (system_finalize sys)
+                               (finalize_view (system_common sys))
+                               (Some (Root_write_sent request))
+                               (system_finalize sys')
+                               (finalize_view (system_common sys)))
+                   (delete_step
+                        (system_delete sys)
+                        (delete_view (system_common sys))
+                        (Some (Delete_write_sent request))
+                        (system_delete sys')
+                        (delete_view (system_common sys)))"
+    have m: "blob_name \<in> root_protects (system_root sys') (root_view (system_common sys))"
+      using member by (simp add: common)
+    from subsetD[OF root_step_new[OF root_g rstep] m]
+    have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))
+          \<or> blob_name \<in> (case request of Write_index_gen d e \<Rightarrow> reachable_blobs (system_store (system_common sys)) d)"
+      by (cases request) (auto simp: root_view_def)
+    then show ?thesis
+    proof
+      assume "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))"
+      then show ?thesis by (simp add: system_protected_views)
+    next
+      assume reach: "blob_name \<in> (case request of Write_index_gen d e \<Rightarrow> reachable_blobs (system_store (system_common sys)) d)"
+      from sender[unfolded either_def] show ?thesis
+      proof
+        assume "finalizer_step
+                    (system_finalize sys)
+                    (finalize_view (system_common sys))
+                    (Some (Root_write_sent request))
+                    (system_finalize sys')
+                    (finalize_view (system_common sys))"
+        then obtain d e where "request = Write_index_gen d e"
+          and "finalize_send_write_index_gen
+                   d
+                   e
+                   (system_finalize sys)
+                   (finalize_view (system_common sys))
+                   (system_finalize sys')
+                   (finalize_view (system_common sys))"
+          by (cases request) (auto simp: finalizer_step_def)
+        from finalize_send_new_data[OF finalize_g this(2)] reach this(1)
+        show ?thesis by (auto simp: system_protected_views)
+      next
+        assume "delete_step
+                    (system_delete sys)
+                    (delete_view (system_common sys))
+                    (Some (Delete_write_sent request))
+                    (system_delete sys')
+                    (delete_view (system_common sys))"
+        then obtain d e where "request = Write_index_gen d e"
+          and "delete_send_write_index_gen
+                   d
+                   e
+                   (system_delete sys)
+                   (delete_view (system_common sys))
+                   (system_delete sys')
+                   (delete_view (system_common sys))"
+          by (cases request) (auto simp: delete_step_def)
+        from delete_send_new_data[OF delete_g this(2)] reach this(1)
+        show ?thesis by (auto simp: system_protected_views)
+      qed
+    qed
+  next
+    fix result shared'
+    assume rstep: "root_protocol_step
+                       (system_root sys)
+                       (root_view (system_common sys))
+                       (Some (Root_answered result))
+                       (system_root sys')
+                       shared'"
+      and common: "system_common sys' = root_inject shared' (system_common sys)"
+    have view': "root_view (system_common sys') = shared'" by (simp add: common root_view_inject)
+    have "blob_name \<in> root_protects (system_root sys') shared'" using member by (simp add: view')
+    from subsetD[OF root_step_new[OF root_g rstep] this]
+    have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))" by simp
+    then show ?thesis by (simp add: system_protected_views)
+  qed
+qed
+
+
+lemma finalize_position_entry:
+  assumes "system_guarantee sys" and "link_finalize_slot sys" and "system_finalize sys = Some position"
+    and "\<not> finalize_position_emitting position"
+  shows "finalize_position_snapshot position \<in> entry_snapshots (system_sip sys)"
+proof -
+  from assms(2,3,4) obtain expected where slot: "write_task (system_sip sys)
+      = Write_finalizing (finalize_position_snapshot position) expected"
+    by (auto simp: link_finalize_slot_def)
+  from assms(1) have "exclusion (system_sip sys)" by (simp add: system_guarantee_def sip_guarantee_def)
+  with slot have "\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = finalize_position_snapshot position"
+    by (auto simp: exclusion_def write_slot_exclusion_def)
+  then obtain entry where e: "entry \<in> set (entries (system_sip sys))"
+    and s: "snapshot entry = finalize_position_snapshot position" by blast
+  show ?thesis unfolding entry_snapshots_def using s by (metis e imageI)
+qed
+
+lemma snapshot_shard_blobs_cases:
+  assumes "root \<in> snapshot_shard_blobs snapshot_id results"
+  obtains (snapshot_blob) index shard where "root = Shard_snapshot_blob index shard snapshot_id"
+      "results (index, shard) \<noteq> None"
+    | (generation_blob) index shard uuid where "root = Shard_generation_blob index shard uuid"
+      "results (index, shard) = Some (Shard_generation uuid)"
+  using assms by (auto simp: snapshot_shard_blobs_def)
+
+lemma sip_step_send_finalize_same:
+  assumes "sip_step state (Some (Send_finalize_request request)) state'"
+  shows "entries state' = entries state"
+  using assms by (cases rule: sip_step.cases) auto
+
+lemma finalize_results_gap:
+  assumes sstep: "sip_step
+                      (system_sip sys)
+                      (Some (Send_finalize_request (Finalize_start snapshot_id expected results)))
+                      (system_sip sys')"
+    and store: "system_store (system_common sys') = system_store (system_common sys)"
+    and covered: "finalize_results_covered (system_store (system_common sys)) snapshot_id results"
+    and member: "blob_name \<in> finalize_results_protects (system_store (system_common sys))
+                         (Read_existing_data snapshot_id results expected)"
+  shows "newly_ok sys sys' blob_name"
+proof -
+  from sip_step_send_finalize_entry[OF sstep] obtain entry where entry: "entry \<in> set (entries (system_sip sys))"
+    and snap: "snapshot entry = snapshot_id" and results: "results = entry_shard_results entry" by blast
+  have entries': "entries (system_sip sys') = entries (system_sip sys)"
+    by (rule sip_step_send_finalize_same[OF sstep])
+  have held: "\<And>index shard uuid. results (index, shard) = Some (Shard_generation uuid)
+      \<Longrightarrow> held_generation sys' index shard uuid
+        \<and> shards entry (index, shard)
+= Some (Snapshots_In_Progress.Shard_success (Shard_generation uuid))"
+  proof -
+    fix index shard uuid
+    assume "results (index, shard) = Some (Shard_generation uuid)"
+    with results have succ: "shards entry (index, shard) = Some (Snapshots_In_Progress.Shard_success (Shard_generation uuid))"
+      by (auto simp: entry_shard_results_def split: option.splits shard_status.splits)
+    with entry entries' show "held_generation sys' index shard uuid
+                              \<and> shards entry (index, shard)
+= Some (Snapshots_In_Progress.Shard_success (Shard_generation uuid))"
+      by (auto simp: held_generation_def shard_held_def)
+  qed
+  from member obtain root where root: "root \<in> snapshot_shard_blobs snapshot_id results"
+    and "blob_name = root \<or> blob_name \<in> blob_children (system_store (system_common sys)) root"
+    by (auto simp: finalize_results_protects_def blob_closure_def)
+  then consider (self) "blob_name = root" | (child) "blob_name \<in> blob_children (system_store (system_common sys)) root"
+    by blast
+  then show ?thesis
+  proof cases
+    case self
+    from root show ?thesis
+    proof (cases rule: snapshot_shard_blobs_cases)
+      case (snapshot_blob index shard)
+      with self entry snap show ?thesis
+        by (auto simp: newly_ok_def entry_snapshots_def image_def intro!: bexI[of _ entry])
+    next
+      case (generation_blob index shard uuid)
+      from held[OF generation_blob(2)] self generation_blob
+      show ?thesis
+        by (auto simp: newly_ok_def generation_blobs_def store)
+    qed
+  next
+    case child
+    from root show ?thesis
+    proof (cases rule: snapshot_shard_blobs_cases)
+      case (snapshot_blob index shard)
+      from results snapshot_blob(2) obtain generation where gen: "results (index, shard) = Some generation"
+        by auto
+      from covered[unfolded finalize_results_covered_def, rule_format, OF gen]
+      obtain uuid where
+        generation: "generation = Shard_generation uuid"
+        and sub: "blob_children (system_store (system_common sys)) (Shard_snapshot_blob
+                                                                        index
+                                                                        shard
+                                                                        snapshot_id)
+                  \<subseteq> blob_children (system_store (system_common sys)) (Shard_generation_blob
+                                                                          index
+                                                                          shard
+                                                                          uuid)"
+        by blast
+      from child snapshot_blob(1) sub have "blob_name \<in> blob_children (system_store (system_common sys))
+          (Shard_generation_blob index shard uuid)" by blast
+      with held[of index shard uuid] gen generation
+      show ?thesis
+        by (auto simp: newly_ok_def generation_blobs_def store)
+    next
+      case (generation_blob index shard uuid)
+      from held[OF generation_blob(2)] child generation_blob
+      show ?thesis
+        by (auto simp: newly_ok_def generation_blobs_def store)
+    qed
+  qed
+qed
+
+lemma finalize_part:
+  assumes reachable: "system_reachable sys" and guarantee: "system_guarantee sys"
+    and live: "live_set sys" and live': "live_set sys'"
+    and step: "system_step participants sys sys'" and not_removal: "Removal_component \<notin> participants"
+    and member: "blob_name \<in> finalize_protects (system_finalize sys') (finalize_view (system_common sys'))"
+  shows "blob_name \<in> system_protected (removal_shared_of sys) \<or> newly_ok sys sys' blob_name"
+proof (cases "Finalize_component \<in> participants")
+  case False
+  from finalize_protects_unmoved[OF reachable guarantee step False] member
+  have "blob_name \<in> finalize_protects (system_finalize sys) (finalize_view (system_common sys))" by simp
+  then show ?thesis by (simp add: system_protected_views)
+next
+  case True
+  from guarantee have root_g: "root_guarantee (system_root sys) (root_view (system_common sys))"
+    and finalize_g: "finalizer_guarantee (system_finalize sys) (finalize_view (system_common sys))"
+    by (simp_all add: system_guarantee_def)
+  from live have base: "live_set_base sys" by (simp add: live_set_def)
+  from live' have base': "live_set_base sys'" by (simp add: live_set_def)
+  from base have links: "snapshot_links sys" by (simp add: live_set_base_def)
+  from links have finalize_slot: "link_finalize_slot sys" by (simp add: snapshot_links_def)
+  from base' have clinks': "container_links sys'" by (simp add: live_set_base_def)
+  from clinks' have register': "link_register_safe sys'" by (simp add: container_links_def)
+  have in_finalize: "blob_name \<in> finalize_protects (system_finalize sys) (finalize_view (system_common sys))
+                     \<Longrightarrow> blob_name \<in> system_protected (removal_shared_of sys)"
+    by (simp add: system_protected_views)
+  from system_step_finalize_cases[OF step True] not_removal
+  have cases: "(\<exists>shared'. finalizer_step
+                              (system_finalize sys)
+                              (finalize_view (system_common sys))
+                              None
+                              (system_finalize sys')
+                              shared'
+                          \<and> system_common sys' = finalize_inject shared' (system_common sys)
+                          \<and> Root_component \<notin> participants)
+               \<or> (\<exists>request. finalizer_step
+                                (system_finalize sys)
+                                (finalize_view (system_common sys))
+                                (Some (Finalize_requested request))
+                                (system_finalize sys')
+                                (finalize_view (system_common sys))
+                            \<and> system_common sys' = system_common sys
+                            \<and> Root_component \<notin> participants
+                            \<and> sip_step
+                                  (system_sip sys)
+                                  (Some (Send_finalize_request request))
+                                  (system_sip sys'))
+               \<or> (\<exists>request. finalizer_step
+                                (system_finalize sys)
+                                (finalize_view (system_common sys))
+                                (Some (Root_write_sent request))
+                                (system_finalize sys')
+                                (finalize_view (system_common sys))
+                            \<and> system_common sys' = system_common sys
+                            \<and> Root_component \<in> participants)
+               \<or> (\<exists>result shared'. finalizer_step
+                                       (system_finalize sys)
+                                       (finalize_view (system_common sys))
+                                       (Some (Root_published result))
+                                       (system_finalize sys')
+                                       (finalize_view (system_common sys))
+                                   \<and> root_protocol_step
+                                         (system_root sys)
+                                         (root_view (system_common sys))
+                                         (Some (Root_answered result))
+                                         (system_root sys')
+                                         shared'
+                                   \<and> system_common sys' = root_inject shared' (system_common sys))
+               \<or> (\<exists>response. finalizer_step
+                                 (system_finalize sys)
+                                 (finalize_view (system_common sys))
+                                 (Some (Finalize_reported response))
+                                 (system_finalize sys')
+                                 (finalize_view (system_common sys))
+                             \<and> system_common sys' = system_common sys
+                             \<and> Root_component \<notin> participants)"
+    by blast
+  from cases show ?thesis
+  proof (elim disjE exE conjE)
+    fix shared'
+    assume fstep: "finalizer_step
+                       (system_finalize sys)
+                       (finalize_view (system_common sys))
+                       None
+                       (system_finalize sys')
+                       shared'"
+      and common: "system_common sys' = finalize_inject shared' (system_common sys)"
+    have view': "finalize_view (system_common sys') = shared'" by (simp add: common finalize_view_inject)
+    from finalize_step_new[OF finalize_g fstep] member view'
+    have "blob_name \<in> finalize_protects (system_finalize sys) (finalize_view (system_common sys))
+          \<or> (\<exists>snapshot_id results expected existing metas.
+                      system_finalize sys = Some (Read_existing_data snapshot_id results expected)
+                      \<and> blob_name \<in> snapshot_metadata_blobs snapshot_id metas
+                      \<and> repository_data_at (system_store (system_common sys)) expected = Some existing
+                      \<and> (\<forall>index uuid. metas index = Some uuid
+                            \<longrightarrow> reuses_index_metadata existing index uuid
+                              \<or> uuid \<notin> chosen_uuids (system_common sys)))"
+      by (auto simp: finalize_view_def)
+    then show ?thesis
+    proof
+      assume "blob_name \<in> finalize_protects (system_finalize sys) (finalize_view (system_common sys))"
+      then show ?thesis by (rule disjI1[OF in_finalize])
+    next
+      assume "\<exists>snapshot_id results expected existing metas.
+                   system_finalize sys = Some (Read_existing_data snapshot_id results expected)
+                   \<and> blob_name \<in> snapshot_metadata_blobs snapshot_id metas
+                   \<and> repository_data_at (system_store (system_common sys)) expected = Some existing
+                   \<and> (\<forall>index uuid. metas index = Some uuid
+                         \<longrightarrow> reuses_index_metadata existing index uuid
+                           \<or> uuid \<notin> chosen_uuids (system_common sys))"
+      then obtain snapshot_id results expected existing metas where
+        position: "system_finalize sys = Some (Read_existing_data snapshot_id results expected)"
+        and named: "blob_name \<in> snapshot_metadata_blobs snapshot_id metas"
+        and at: "repository_data_at (system_store (system_common sys)) expected = Some existing"
+        and fresh: "\<forall>index uuid. metas index = Some uuid
+                      \<longrightarrow> reuses_index_metadata existing index uuid
+                        \<or> uuid \<notin> chosen_uuids (system_common sys)"
+        by blast
+      from finalize_position_entry[OF guarantee finalize_slot position]
+      have
+        entry: "snapshot_id \<in> entry_snapshots (system_sip sys)" by simp
+      from named have "blob_name = Snapshot_info_blob snapshot_id
+                       \<or> blob_name = Global_metadata_blob snapshot_id
+                       \<or> (\<exists>index uuid. blob_name = Index_metadata_blob index uuid
+                                       \<and> metas index = Some uuid)"
+        by (auto simp: snapshot_metadata_blobs_def)
+      then show ?thesis
+      proof (elim disjE exE conjE)
+        assume "blob_name = Snapshot_info_blob snapshot_id"
+        with entry show ?thesis by (auto simp: newly_ok_def)
+      next
+        assume "blob_name = Global_metadata_blob snapshot_id"
+        with entry show ?thesis by (auto simp: newly_ok_def)
+      next
+        fix index uuid
+        assume name: "blob_name = Index_metadata_blob index uuid" and meta: "metas index = Some uuid"
+        from fresh meta have "reuses_index_metadata existing index uuid
+                              \<or> uuid \<notin> chosen_uuids (system_common sys)"
+          by blast
+        then show ?thesis
+        proof
+          assume "reuses_index_metadata existing index uuid"
+          then obtain other where "other \<in> snapshots existing"
+            and "index_meta_data_generations existing other index = Some uuid"
+            by (auto simp: reuses_index_metadata_def)
+          then have "blob_name \<in> reachable_blobs (system_store (system_common sys)) existing"
+            using name by (auto simp: reachable_blobs_def blob_closure_def referenced_blobs_def
+                snapshot_references_def)
+          with position at have "blob_name \<in> finalize_protects (system_finalize sys) (finalize_view (system_common sys))"
+            by (auto simp: finalize_protects_def finalize_position_footprint_def finalize_expected_protects_def
+                finalize_view_def)
+          then show ?thesis by (rule disjI1[OF in_finalize])
+        next
+          assume "uuid \<notin> chosen_uuids (system_common sys)"
+          with name show ?thesis by (auto simp: newly_ok_def)
+        qed
+      qed
+    qed
+  next
+    fix request
+    assume fstep: "finalizer_step
+                       (system_finalize sys)
+                       (finalize_view (system_common sys))
+                       (Some (Finalize_requested request))
+                       (system_finalize sys')
+                       (finalize_view (system_common sys))"
+      and common: "system_common sys' = system_common sys" and not_root: "Root_component \<notin> participants"
+      and sstep: "sip_step (system_sip sys) (Some (Send_finalize_request request)) (system_sip sys')"
+    from finalize_step_new[OF finalize_g fstep] member common
+    have "blob_name \<in> finalize_protects (system_finalize sys) (finalize_view (system_common sys))
+          \<or> (\<exists>snapshot_id expected request_results.
+                request = Finalize_start snapshot_id expected request_results
+                \<and> blob_name \<in> finalize_position_footprint (system_store (system_common sys))
+                                     (Read_existing_data snapshot_id request_results expected))"
+      by (cases request) auto
+    then show ?thesis
+    proof
+      assume "blob_name \<in> finalize_protects (system_finalize sys) (finalize_view (system_common sys))"
+      then show ?thesis by (rule disjI1[OF in_finalize])
+    next
+      assume "\<exists>snapshot_id expected request_results.
+               request = Finalize_start snapshot_id expected request_results
+               \<and> blob_name \<in> finalize_position_footprint (system_store (system_common sys))
+                                    (Read_existing_data snapshot_id request_results expected)"
+      then obtain snapshot_id expected request_results where request: "request = Finalize_start
+                                                                                     snapshot_id
+                                                                                     expected
+                                                                                     request_results"
+        and footprint: "blob_name \<in> finalize_position_footprint (system_store (system_common sys))
+                                    (Read_existing_data snapshot_id request_results expected)" by blast
+      from footprint have "blob_name \<in> finalize_results_protects (system_store (system_common sys))
+                                              (Read_existing_data
+                                                   snapshot_id
+                                                   request_results
+                                                   expected)
+                           \<or> blob_name \<in> finalize_expected_protects (system_store (system_common sys))
+                                                               (Read_existing_data
+                                                                    snapshot_id
+                                                                    request_results
+                                                                    expected)"
+        by (auto simp: finalize_position_footprint_def)
+      then show ?thesis
+      proof
+        assume results_member: "blob_name \<in> finalize_results_protects (system_store (system_common sys))
+                                              (Read_existing_data
+                                                   snapshot_id
+                                                   request_results
+                                                   expected)"
+        from fstep request have covered: "finalize_results_covered
+                                              (system_store (system_common sys))
+                                              snapshot_id
+                                              request_results"
+          by (auto simp: finalizer_step_def finalize_start_def finalize_view_def)
+        from sstep request have sstep': "sip_step
+                                             (system_sip sys)
+                                             (Some (Send_finalize_request (Finalize_start
+                                                                               snapshot_id
+                                                                               expected
+                                                                               request_results)))
+                                             (system_sip sys')"
+          by simp
+        from finalize_results_gap[OF sstep' _ covered results_member] common
+        show ?thesis by simp
+      next
+        assume "blob_name \<in> finalize_expected_protects (system_store (system_common sys))
+                                              (Read_existing_data
+                                                   snapshot_id
+                                                   request_results
+                                                   expected)"
+        have eq_store: "system_store (system_common sys') = system_store (system_common sys)" by (simp add: common)
+        from fstep have pos': "system_finalize sys' = Some (Read_existing_data
+                                                                snapshot_id
+                                                                request_results
+                                                                expected)"
+          using request by (auto simp: finalizer_step_def finalize_start_def)
+        from \<open>blob_name \<in> finalize_expected_protects _ _\<close>
+        have "blob_name \<in> finalize_expected_protects
+            (system_store (system_common sys')) (Read_existing_data
+                                                     snapshot_id
+                                                     request_results
+                                                     expected)"
+          by (simp add: eq_store)
+        from finalize_expected_in_root[OF base' pos' this]
+        have "blob_name \<in> root_protects (system_root sys') (root_view (system_common sys'))" .
+        with root_protects_unmoved[OF reachable guarantee step not_root]
+        show ?thesis by (simp add: system_protected_views)
+      qed
+    qed
+  next
+    fix request
+    assume fstep: "finalizer_step
+                       (system_finalize sys)
+                       (finalize_view (system_common sys))
+                       (Some (Root_write_sent request))
+                       (system_finalize sys')
+                       (finalize_view (system_common sys))"
+      and common: "system_common sys' = system_common sys"
+    from finalize_step_new[OF finalize_g fstep] member[unfolded common]
+    show ?thesis by (cases request) (auto simp: system_protected_views)
+  next
+    fix result shared'
+    assume fstep: "finalizer_step
+                       (system_finalize sys)
+                       (finalize_view (system_common sys))
+                       (Some (Root_published result))
+                       (system_finalize sys')
+                       (finalize_view (system_common sys))"
+      and rstep: "root_protocol_step
+                      (system_root sys)
+                      (root_view (system_common sys))
+                      (Some (Root_answered result))
+                      (system_root sys')
+                      shared'"
+      and common: "system_common sys' = root_inject shared' (system_common sys)"
+    from rstep obtain new where rset: "root_set_safe_generation
+                                           new
+                                           (system_root sys)
+                                           (root_view (system_common sys))
+                                           (system_root sys')
+                                           shared'" and result': "result = Published new"
+      by (auto simp: root_protocol_step_def)
+    have store_eq: "root_store shared' = system_store (system_common sys)"
+      using rset by (auto simp: root_set_safe_generation_def root_view_def)
+    have fview: "finalize_view (system_common sys') = finalize_view (system_common sys)"
+      by (simp add: common finalize_view_def root_inject_def store_eq)
+    have m': "blob_name \<in> finalize_protects (system_finalize sys') (finalize_view (system_common sys))"
+      using member fview by simp
+    from finalize_step_new[OF finalize_g fstep m'] result'
+    have cases': "blob_name \<in> finalize_protects (system_finalize sys) (finalize_view (system_common sys))
+                  \<or> blob_name = Index_generation_blob new"
+      by auto
+    then show ?thesis
+    proof
+      assume "blob_name \<in> finalize_protects (system_finalize sys) (finalize_view (system_common sys))"
+      then show ?thesis by (rule disjI1[OF in_finalize])
+    next
+      assume name: "blob_name = Index_generation_blob new"
+      from fstep result' obtain snapshot_id expected existing new_data cleanup where
+        local': "system_finalize sys' = Some (Report_finalized
+                                                  snapshot_id
+                                                  expected
+                                                  existing
+                                                  new_data
+                                                  new
+                                                  cleanup)"
+        by (auto simp: finalizer_step_def finalize_receive_published_def)
+      from register'[unfolded link_register_safe_def] local'
+      have gen: "generation (system_metadata (system_common sys')) = new" by auto
+      have view': "root_view (system_common sys') = shared'" by (simp add: common root_view_inject)
+      from gen view' have "generation (root_metadata shared') = new" by (metis root_shared.select_convs(2) root_view_def)
+      with name have m2: "blob_name \<in> root_protects (system_root sys') shared'"
+        by (simp add: root_protects_def root_kept_roots_def)
+      from subsetD[OF root_step_new[OF root_g rstep] m2]
+      have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))" by simp
+      then show ?thesis by (simp add: system_protected_views)
+    qed
+  next
+    fix response
+    assume fstep: "finalizer_step
+                       (system_finalize sys)
+                       (finalize_view (system_common sys))
+                       (Some (Finalize_reported response))
+                       (system_finalize sys')
+                       (finalize_view (system_common sys))"
+      and common: "system_common sys' = system_common sys"
+    from finalize_step_new[OF finalize_g fstep] member[unfolded common]
+    show ?thesis by (cases response) (auto simp: system_protected_views)
+  qed
+qed
+
+
+
+end

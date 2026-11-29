@@ -81,17 +81,6 @@ proof (intro allI impI)
     by (simp add: link_held_ok_def)
 qed
 
-locale system_obligations =
-  assumes obligation_removal_listed_blobs_unprotected:
-    "\<lbrakk> live_set sys; others_step Removal_component sys sys' \<rbrakk> \<Longrightarrow>
-       system_removal.rely_removal_listed_blobs_unprotected
-           (system_removal sys)
-           (removal_shared_of sys)
-           (removal_shared_of sys')"
-
-context system_obligations
-begin
-
 lemma obligation_marker_published:
   assumes "system_reachable sys" and "system_guarantee sys" and "live_set sys"
     and "marker_published sys sys'"
@@ -182,7 +171,5 @@ proof -
     qed
   qed
 qed
-
-end
 
 end

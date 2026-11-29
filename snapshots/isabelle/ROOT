@@ -135,3 +135,7 @@ session Snapshots = HOL +
     "System_Removal_Obligations"
     "System_Obligations"
     "System_Closure"
+    "System_Listed_Footprints"
+    "System_Listed_Steps"
+    "System_Listed_Blobs"
+    "System_Unconditional"
