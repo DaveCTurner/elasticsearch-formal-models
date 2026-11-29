@@ -19,7 +19,7 @@ blob unreachable for good:
 2. *Nothing creates a new reference to a dead name.* Names are fresh (A3: UUIDs, snapshot ids, index ids are never reused: `system_created`, `system_minted_indices`, `chosen_uuids`), so a later create, restore or shard snapshot cannot name a blob that was listed.
    The two places where the Java could reuse an index id are closed by the assumed fixes (JAVA-10, A11: the delete's commit preserves the index ids of the entries, `create_indices_ok`; JAVA-8: snapshot ids are generated afresh).
 3. *The shard generations the master holds are not listed.* A cleanup list or a delete's removal list never names the shard generation blobs (or their files) that an entry, the master's copy or an in-flight write holds
-   (the held-generation clauses `link_held_*`, `link_finalize_copy`, `link_delete_copy`, `link_rewrites_fresh`, `link_report_copy`, `link_flight_removals`), because `rewrite_generations` re-bases the entries' `Shard_init` statuses to the finalized snapshot's generation at the same step.
+   (the held-generation clauses `link_held_*`, `link_finalize_copy`, `link_delete_copy`, `link_rewrites_fresh`, `link_report_copy`, `link_flight_removals`), because `rewrite_generations` (`Snapshots_In_Progress`) rewrites the `Shard_success` generation of every other entry to the finalized snapshot's generation at the same step, and a `Shard_init` generation is never stale: a shard starts from the predecessor's *reported* generation (SIP-G2, `rewrite_status_init`).
 
 **Why a snapshot's blobs are never removed under it.** Removal only takes blobs off a list; the list was computed from the data without the deleted snapshots, and the deleted snapshot's blobs are the ones listed. A snapshot that is not being deleted keeps all its blobs because
 (a) its root, metadata and shard blobs are written under names derived from its own id and are never overwritten with different content (A3, A9, `link_store_typed`, `link_store`), (b) the delete targets only snapshots without a restore (`link_delete_targets`, `link_restores`) and
@@ -73,7 +73,7 @@ them a create or a restore would read the old safe data while the register held 
 
 **`link_old_data`** (`System_Restore_Links`): a finalize or delete awaiting publication has `register_data = Some existing` (its old data is the register's data). Needed by `link_restore_rows` and the index growth lemmas. Holds because the operation read the data at the safe generation and nothing else commits while it holds the slot.
 
-**`link_finalize_data`, `link_finalize_results`** (`System_Shard_Generation_Links`): the finalize's snapshot is not yet in its existing data and the data it builds adds it; the results it holds are exactly the completed entry's `Shard_success` generations. Needed by the held-generation induction. Holds because of D53 and D54: the finalizer takes the
+**`link_finalize_data`, `link_finalize_results`** (`System_Shard_Generation_Links`): the finalize's snapshot is not yet in its existing data and the data it builds adds it; while it holds results (before it reports) there is a completed entry for its snapshot and the results are exactly that entry's `Shard_success` generations (`entry_shard_results`). Needed by the held-generation induction. Holds because of D53 and D54: the finalizer takes the
 results from the entry's statuses at finalization (`Finalize_start` carries `entry_shard_results`), as the Java does (`SnapshotsService.java:2383`, `buildGenerations`). Breaks if (D53): the finalizer took the results from a ghost written once at the report: S2 reports `g2`, S1 builds on it and finishes first with `g1'`, S1's finalize rewrites S2's entry to `g1'`, and S2's finalize
 would then write the stale `g2` into the data. May change: M9 (failed shards give no result).
 
@@ -89,10 +89,10 @@ The master's entry holds a `shard_snapshot_status` per shard (`Shard_Snapshot_St
 
 **`link_snapshot_statuses_init`** (`System_Container_Links`): a published status has an entry whose shard is active (`has_active`). Needed by `live_indices` (the status's index is an entry index). Holds because the shard's report removes the status at the step where the master accepts the result. May change: M9.
 
-**`link_snapshot_status_unique`** (`System_Settled_Links`): the generation of a published status agrees with the `Shard_init` generation the entry holds. Needed by `obligation_snapshot_status_previous`. Holds because the status is published with the generation the entry started the shard from and `rewrite_generations` re-bases both.
+**`link_snapshot_status_unique`** (`System_Settled_Links`): the generation of a published status agrees with the `Shard_init` generation the entry holds. Needed by `obligation_snapshot_status_previous`. Holds because the status is published with the generation the entry started the shard from, and neither the entry's `Shard_init` generation nor the status is rewritten afterwards (`rewrite_status_init`: `rewrite_generations` changes `Shard_success` only).
 Breaks if (D52): two statuses for one shard disagree on `previous`, so the shard snapshot would build on a generation the entry no longer holds; the uniqueness is therefore a link. May change: M9, M11.
 
-**`link_snapshot_statuses_exact`** (`System_Snapshot_Status_Records`): stronger form: a published status has an entry holding exactly `Shard_init previous`. Needed by the held-generation clauses (the status's `previous` is held). Holds because the entry's `Shard_init` is re-based and the status is re-published or removed with it.
+**`link_snapshot_statuses_exact`** (`System_Snapshot_Status_Records`): stronger form: a published status has an entry holding exactly `Shard_init previous`. Needed by the held-generation clauses (the status's `previous` is held). Holds because the entry's `Shard_init` generation is fixed when the shard starts (it is not rewritten) and the status leaves with the report that settles the shard.
 
 **`link_shard_blobs`** (`System_Settled_Links`): a shard-level snapshot blob in the store names a shard whose status is still published, or whose entries all have it settled. Needed by D52's lemma part 1 of `obligation_snapshot_status_published` (a status published now finds no blob). Holds because the report removes the status.
 Breaks if (D52): the earlier link "a blob implies a status" was false for exactly this reason (the report removes the status).
@@ -108,7 +108,7 @@ Needed by `live_indices` and the held-generation clauses. May change: M9 (node f
 **`held_generation`** (`System_Held_Generations`) is `shard_held`: the master's copy of the shard generation, or the generation of an entry's `Shard_init`/`Shard_success`. **`link_held_ok`** (K1): each held generation's blob is present and complete (`shard_generation_blob_ok`).
 **`link_held_unlisted`** (K2), **`link_held_containers`** (K2c), **`link_held_cleanup`** (K3a), **`link_held_pending_blobs`** (K3), **`link_held_pending_containers`** (K3c): no removal record, no finalize about to emit and no delete about to emit lists a blob of a held generation, or the container of its index. Together these are
 the real safety argument for shard generation blobs (the monolith's `shard_generation_invariant` rebuilt from components). Needed by `obligation_removal_listed_blobs_unprotected` (`System_Listed_Blobs`), `finalize_list_unprotected`, `delete_list_unprotected`.
-Holds because a held generation is the generation of the data at the safe generation, of the data in flight, or of a reported shard write, and lists are computed from data without the generations other entries hold: `rewrite_generations` re-bases the other entries' `Shard_init g1` to the finalized snapshot's `g'` (the finalize) and `rewrite_updates` does the same for the delete.
+Holds because a held generation is the generation of the data at the safe generation, of the data in flight, or of a reported shard write, and lists are computed from data without the generations other entries hold: `rewrite_generations` rewrites the other entries' `Shard_success g1` to the finalized snapshot's `g'` (the finalize), a `Shard_init` generation is the predecessor's reported one (SIP-G2), and for the delete `rewrite_updates` gives the new generation of each rewritten shard, which no entry holds (`link_rewrites_fresh`).
 Breaks if (D53, D56): a stale generation survives in an entry after the finalize replaced it in the data; a later list then names a generation an entry still builds on. May change: M9 (failed shard snapshots, JAVA-1), M11.
 
 **`link_shard_copy`** (`System_Shard_Generation_Links`): the master's copy of the shard generations equals those of the data at the safe generation (`delete_done_shard_generations`). **`link_finalize_copy`, `link_delete_copy`** (`System_Copy_Links`): the existing data of a finalize and the old data of a delete, until the delete reports, have the master's copy.
@@ -138,13 +138,15 @@ Holds because the safe generation only grows (`system_step_safe_generation`, SIP
 
 ## 8. Assumptions in the shape of guards
 
-A guard in a rule removes steps; it is an assumption about the environment, not a theorem. Three remain.
+A guard in a rule removes steps; it is an assumption about the environment, not a theorem. Five stand (M5-C: two more than M5-R listed; the first two are the debts of `doc/contracts/fault-plan.md`).
 - **`finalize_results_covered`** (`Finalizer_Contract`; D65, D67): the shard-level `snap-` blob of each result lists only data blobs of the shard generation blob the result names. It excludes nothing in the model (both blobs are written from one set of files, SH-G1 `write_generation_blob`, then `write_shard_level_snapshot_blob`), but it stands in for a clause
-  `link_success_files` that is not proved, which the footprint of a finalize needs (`System_Listed_Steps.finalize_results_gap`). M5-C must accept it as an assumption of the finalizer contract or schedule the clause. Reverse by the recipe in D65. If a fault milestone makes the two blobs differ, the guard must go.
+  `link_success_files` that is not proved, which the footprint of a finalize needs (`System_Listed_Steps.finalize_results_gap`). M5-C accepted it as an assumption of the finalizer contract (`finalizer.md`, FN-R1 (c); README A12). Its argument for a result rewritten by a later finalize needs SH-G6 (history half of SH-G1), not yet modelled. Reverse by the recipe in D65. If a fault milestone makes the two blobs differ (M9), the guard must go.
+- **`delete_data_sound`** (`Delete_Snapshots_Contract`; D12, DC-R7; found by M5-C): the data the delete reads has unique snapshot names and a sound shard history (`history_sound`: each shard generation blob has an entry including the files of each snapshot's shard-level blob). It is a guard of the delete's start; no `System_*` theory states it as a clause, so the system proves the delete's guarantees only for deletes that do start. It excludes nothing the model's own writers can do, but the proof is the clause `link_history_sound` over SH-G6. Reverse by proving the clause (scheduled in `fault-plan.md`).
+- **`finalize_results_ok`** (`Finalizer_Contract`; FN-R1 start): the blobs of each result (shard-level blob, generation blob) are present and intact at the finalize's start. A guard; the held-generation clause K1 `link_held_ok` covers the generation blobs but the system does not derive the guard.
 - **`create_indices_ok`** (`System_Steps`; D38 to D40, JAVA-10, JAVA-12, A11): a create takes index ids that are in the safe data, in an entry, or never minted. It encodes "the create resolves against the safe data current when its task runs", which the Java does not guarantee today (JAVA-12). Since D68 it no longer mentions the register's generation.
 - **`restore_starts_safe`** (`System_Steps`; D42, JAVA-9): a restore record new in a step holds the data of the master's safe generation. Without it a restore could resolve a snapshot in an old generation whose root blob a tail has not yet removed, and its footprint would protect blobs on a removal list: the removal obligations would be false in the model.
   It hides the Java's failure outcome (the restore's reads find removed blobs). Reverse by restating the restore clause of L3 as a rely on the data of the run (M18).
-D40's generation-equality conjunct and D42's addendum are gone (D68).
+D40's generation-equality conjunct and D42's addendum are gone (D68). The start guards of the restore (`restorable_data`) and of the component rules that read the safe data are premises of the guarantee they support (RS-G2), not hidden assumptions. Not audited by M5-C: the remaining start guards of the component rules (`intact expected` of the finalize start, the blob-absent tests); an audit is part of the M6.1 step.
 
 ## 9. Assumptions to invariants
 
@@ -159,7 +161,32 @@ D40's generation-equality conjunct and D42's addendum are gone (D68).
 | JAVA-9 / D42 restores start on the safe data | `restore_starts_safe`, `link_restore_rows`, `link_old_data` |
 | JAVA-12 the create's data matches the repository metadata | `create_indices_ok` |
 | D53 the finalizer's results come from the entry at finalization | `link_finalize_results`, the held-generation clauses |
-| D65 / D67 `finalize_results_covered` | the finalize part of `obligation_removal_listed_blobs_unprotected` |
+| D65 / D67 `finalize_results_covered` (README A12) | the finalize part of `obligation_removal_listed_blobs_unprotected` |
+| DC-R7 `delete_data_sound` (guard) | the delete's guarantees (`delete_guarantee_holds` in the system), hence `removal_unprotected` for delete tails |
+| JAVA-11 an ABA delete (not an issue) | no invariant; a proof obligation of M11 for DC-G4, DC-G5 |
 | D68 joint commit (fidelity to the Java task) | `link_register_safe`, `link_report_copy`, `link_shard_copy` |
 
 Not covered by any listed invariant, hence not proved: ambiguous writes and zombie masters (M7), shard and node failure (M9), takeover (M11), the repository's cached view (M17), restores that never fail (M18).
+
+## 10. Contract rows that each invariant supports (M5-C)
+
+The reviewer's reading from the 'Needed by' lines and the status table, not mechanised. Contract ids: [contracts/status.md](contracts/status.md).
+
+| Invariant | Contract rows |
+| --- | --- |
+| `live_entries_created`, `live_fresh_snapshots` (L1b), `live_delete_listed`, `link_store` | SIP-G9, SH-R3, FN-R3, DC-R4 (A3, JAVA-8) |
+| `link_entries_minted`, `live_minted`, `link_store_minted`, `link_runs_minted`, L3 `dropping_containers` | DC-G6, DC-R6 (A3, A11, JAVA-10, JAVA-12) |
+| `link_generations_chosen`, `link_rewrites_fresh`, L1a `live_used_uuids` | SH-R5, FN-R3, DC-R4 (A3) |
+| `link_finalize_slot`, `link_delete_slot`, `link_expected_safe` | SIP-G5, FN-R4, FN-R2, DC-R1, RP-R5 (JAVA-6) |
+| `link_register_safe`, `link_root_data`, `link_old_data` | RP-G4, RP-G5, RP-G6, RP-R3, FN-R2, DC-R2, RS-R5 (D68) |
+| `link_finalize_data`, `link_finalize_results` | FN-G1, FN-R1 (b) (D53, D54) |
+| `link_delete_targets`, `link_restores`, `link_restore_rows` | SIP-G7, RS-R2, RS-R3, DC-R3 (JAVA-9) |
+| `link_snapshot_statuses*`, `link_shard_blobs`, `link_records_*` | SH-R1, SH-R2, SH-R3, SIP-G1, SIP-G2 |
+| K1, K2, K2c, K3a, K3, K3c, `link_flight_removals`, `link_shard_copy`, `link_finalize_copy`, `link_delete_copy`, `link_report_copy` | DC-G2, DC-G5, DC-G6, FN-G5, SH-R1, DC-R4 |
+| L4 `live_root_blobs`, `live_publications` | DC-G1, RP-G5, RS-R3 |
+| `link_store_typed` | BC-G2 (A9), FN-R5, RS-G5, DC-G2 |
+
+**Not tied to any contract row (proof devices):** `link_data_wellformed` (lemma P, D58), `link_finalize_created`, and `container_links` with the live-index set (`live_indices`; it serves L3 only). They are consequences of the model's rules, not promises of a boundary. If a later review moves cut points, these are the clauses that may belong to a contract of their own (a candidate: a "repository data wellformedness" guarantee of FN and DC).
+
+**Reviewer's spot check (M5-C).** Seventeen clauses were read against their definitions through the index (`link_register_safe`, `link_expected_safe`, `link_finalize_results`, `link_snapshot_status_unique`, `link_snapshot_statuses_exact`, `link_shard_blobs`, `link_snapshot_statuses_init`, `link_finalize_slot`, `link_delete_slot`, `link_old_data`, `link_report_copy`, `live_delete_listed`, L1b, L3, L4, `create_indices_ok`, `restore_starts_safe`).
+Statements matched. Three prose errors were corrected: the claim that `rewrite_generations` re-bases `Shard_init` statuses (it rewrites `Shard_success` generations only; section 1, 5, 6), and the finalize-results clause (it holds while the finalize holds results). The 'Breaks if' interleavings were checked against decisions D33, D34, D38, D39, D42, D52, D53 only; the others are labelled sketches by M5-R. The proofs themselves were not re-read.
