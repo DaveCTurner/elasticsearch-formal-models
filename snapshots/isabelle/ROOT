@@ -121,6 +121,7 @@ session Snapshots = HOL +
     "System_Settled_Links"
     "System_Data_Wf"
     "System_Shard_Generation_Links"
+    "System_Confinement"
     "System_Removal_Obligations"
     "System_Obligations"
     "System_Closure"
