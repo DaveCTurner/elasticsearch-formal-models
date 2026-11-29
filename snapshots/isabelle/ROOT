@@ -119,6 +119,7 @@ session Snapshots = HOL +
     "System_Restore_Links"
     "System_Dropping_Containers"
     "System_Settled_Links"
+    "System_Shard_Generation_Links"
     "System_Removal_Obligations"
     "System_Obligations"
     "System_Closure"
