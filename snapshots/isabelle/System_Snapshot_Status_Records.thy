@@ -318,11 +318,17 @@ primrec record_previous_ok ::
   | "record_previous_ok
          store
          key
-         (Upload_data snapshot_id index shard new files outstanding)
+         (Upload_data snapshot_id index shard new files outstanding history)
          generation_before
      =
       True"
-  | "record_previous_ok store key (Report_result snapshot_id index shard new) generation_before = True"
+  | "record_previous_ok
+         store
+         key
+         (Report_result snapshot_id index shard new history)
+         generation_before
+     =
+      True"
 
 definition link_records_init :: "system \<Rightarrow> bool"
   where "link_records_init sys =

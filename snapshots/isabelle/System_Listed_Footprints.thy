@@ -329,7 +329,7 @@ proof -
     note F = shard_protects_write_snapshot_blob[OF ws shard_g]
     show ?thesis
     proof -
-      obtain snapshot_id index shard new_generation file_set where sub: "shard_protects (system_shard sys') shared'
+      obtain snapshot_id index shard new_generation file_set history where sub: "shard_protects (system_shard sys') shared'
             \<subseteq> shard_protects (system_shard sys) (shard_view (system_common sys))
               \<union> {Shard_snapshot_blob index shard snapshot_id}"
         and has_record: "system_shard sys (index, shard) = Some (Upload_data
@@ -338,7 +338,8 @@ proof -
                                                                      shard
                                                                      new_generation
                                                                      file_set
-                                                                     {})"
+                                                                     {}
+                                                                     history)"
         using F by metis
       have "blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))
               \<union> {Shard_snapshot_blob index shard snapshot_id}"
@@ -358,7 +359,8 @@ proof -
                                                                 shard
                                                                 new_generation
                                                                 file_set
-                                                                {}))"
+                                                                {}
+                                                                history))"
           by blast
         then have "snapshot_id \<in> entry_snapshots (system_sip sys)" by (auto simp: entry_snapshots_def)
         with name show ?thesis by (auto simp: newly_ok_def)

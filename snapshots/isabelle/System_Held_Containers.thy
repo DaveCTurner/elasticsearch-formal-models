@@ -510,8 +510,13 @@ proof (intro allI impI)
         with link_held_containersD[OF containers entry] in'
         show False by blast
       next
-        fix snapshot_id
-        assume "system_shard sys (index, shard) = Some (Report_result snapshot_id index shard uuid)"
+        fix snapshot_id history
+        assume "system_shard sys (index, shard) = Some (Report_result
+                                                            snapshot_id
+                                                            index
+                                                            shard
+                                                            uuid
+                                                            history)"
         then have "index \<in> shard_record_indices (system_shard sys)" by (auto simp: shard_record_indices_def)
         with not_live show False by (simp add: live_indices_def)
       next
@@ -839,8 +844,13 @@ proof (intro allI impI)
         show ?thesis
           using True by (simp add: pending_containers_def)
       next
-        fix snapshot_id
-        assume "system_shard sys (index, shard) = Some (Report_result snapshot_id index shard uuid)"
+        fix snapshot_id history
+        assume "system_shard sys (index, shard) = Some (Report_result
+                                                            snapshot_id
+                                                            index
+                                                            shard
+                                                            uuid
+                                                            history)"
         then have live: "index \<in> live_indices sys" by (auto simp: live_indices_def shard_record_indices_def)
         show ?thesis
         proof

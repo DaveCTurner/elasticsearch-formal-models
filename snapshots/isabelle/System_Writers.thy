@@ -243,11 +243,11 @@ proof -
     case (Write_generation snapshot index shard history)
     with assms(3) show ?thesis by simp
   next
-    case (Upload_data snapshot index shard new files outstanding)
+    case (Upload_data snapshot index shard new files outstanding history)
     with assms(3,4) have "uuid = new" by auto
     with chosen Upload_data show ?thesis by auto
   next
-    case (Report_result snapshot index shard new)
+    case (Report_result snapshot index shard new history)
     with assms(3,4) have "uuid = new" by auto
     with chosen Report_result show ?thesis by auto
   qed

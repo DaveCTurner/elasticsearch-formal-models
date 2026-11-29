@@ -55,7 +55,7 @@ text \<open>
 
 lemma sh_g1_success_blobs:
   assumes "shard_snapshotter.reachable_state records shared"
-    and "records key = Some (Report_result snapshot index shard new)"
+    and "records key = Some (Report_result snapshot index shard new history)"
   shows "shard_assigned shared snapshot index shard
          \<and> (\<exists>entries files.
               shard_store shared (Shard_generation_blob index shard new)
@@ -67,7 +67,7 @@ lemma sh_g1_success_blobs:
               \<and> stored_data_blobs index shard files \<subseteq> present_blobs (shard_store shared))"
 proof -
   from shard_guarantee_sound[OF shard_guarantee_holds[OF assms(1)] assms(2)]
-  have "shard_record_sound key (Report_result snapshot index shard new) shared" .
+  have "shard_record_sound key (Report_result snapshot index shard new history) shared" .
   then show ?thesis
     by (auto simp: shard_record_sound_def shard_generation_blob_ok_def shard_snapshot_blob_ok_def)
 qed
@@ -113,13 +113,18 @@ proof -
                                   records'
                                   shared'"
     unfolding shard_snapshotter_step_def by simp
-  then have current: "records (index, shard) = Some (Report_result snapshot index shard new)"
+  then obtain history where current: "records (index, shard) = Some (Report_result
+                                                                         snapshot
+                                                                         index
+                                                                         shard
+                                                                         new
+                                                                         history)"
     and records': "records' = records((index, shard) := None)"
     and shared': "shared' = shared\<lparr>shard_snapshot_statuses := {status \<in> shard_snapshot_statuses
                                                                             shared.
                                                                             snapshot_status_target
                                                                             status \<noteq> (snapshot, index, shard)}\<rparr>"
-    unfolding report_shard_result_def by blast+
+    unfolding report_shard_result_def by blast
   from sh_g1_success_blobs[OF assms(1) current] have
     "\<exists>entries files.
          shard_store shared (Shard_generation_blob index shard new)
@@ -192,7 +197,8 @@ next
                               shard
                               new_generation
                               (reused \<union> new_files)
-                              {uuid. Stored_file uuid \<in> new_files})"
+                              {uuid. Stored_file uuid \<in> new_files}
+                              history)"
     and shared': "shared' = shared\<lparr>
       shard_store    := repository_store',
       chosen_uuids   := chosen_uuids shared
@@ -206,7 +212,7 @@ next
     by (intro exI[of _ "(index, shard)"]) auto
 next
   assume "upload_data_blob records shared records' shared'"
-  then obtain snapshot index shard new_generation files outstanding uuid response repository_store' where
+  then obtain snapshot index shard new_generation files outstanding history uuid response repository_store' where
     written: "(response, repository_store') \<in>
         write_blob False (Data_blob index shard uuid) Data_content (shard_store shared)"
     and records': "records' = records
@@ -216,7 +222,8 @@ next
                               shard
                               new_generation
                               files
-                              (outstanding - {uuid}))"
+                              (outstanding - {uuid})
+                              history)"
     and shared': "shared' = shared\<lparr>
       shard_store    := repository_store',
       overwrote_blob := (overwrote_blob shared
@@ -228,7 +235,7 @@ next
     by (intro exI[of _ "(index, shard)"]) auto
 next
   assume "write_shard_level_snapshot_blob records shared records' shared'"
-  then obtain snapshot index shard new_generation files response repository_store' where
+  then obtain snapshot index shard new_generation files history response repository_store' where
     written: "(response, repository_store') \<in>
         write_blob
             False
@@ -236,7 +243,7 @@ next
             (Shard_snapshot_content files)
             (shard_store shared)"
     and records': "records' = records
-        ((index, shard) \<mapsto> Report_result snapshot index shard new_generation)"
+        ((index, shard) \<mapsto> Report_result snapshot index shard new_generation history)"
     and shared': "shared' = shared\<lparr>
       shard_store    := repository_store',
       overwrote_blob := (overwrote_blob shared

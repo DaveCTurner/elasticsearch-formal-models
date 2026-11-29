@@ -42,7 +42,7 @@ next
   case (Write_generation snapshot index shard history)
   with assms(1,3) show ?thesis using store_extends_present[OF assms(2)] by auto
 next
-  case (Upload_data snapshot index shard new files outstanding)
+  case (Upload_data snapshot index shard new files outstanding history)
   from assms(1) Upload_data obtain entries where
     pending: "shard_assigned shared snapshot index shard"
     and content: "shard_store shared (Shard_generation_blob index shard new)
@@ -69,7 +69,7 @@ next
   with Upload_data content' files covered store_extends_present[OF assms(2)] absent'
   show ?thesis by auto
 next
-  case (Report_result snapshot index shard new)
+  case (Report_result snapshot index shard new history)
   with assms(1,3) show ?thesis
     using shard_generation_blob_ok_extends[OF assms(2)] shard_snapshot_blob_ok_extends[OF assms(2)]
     by auto
@@ -362,6 +362,7 @@ proof -
   from assms(2) obtain snapshot index shard history new_generation reused new_files response
     repository_store' where
     current: "records (index, shard) = Some (Write_generation snapshot index shard history)"
+    and name_free: "history (snapshot_name_of snapshot) = None"
     and reused: "reused \<subseteq> listed_files history"
     and fresh_generation: "new_generation \<notin> chosen_uuids shared"
     and fresh_files: "data_file_uuid ` new_files \<inter> chosen_uuids shared = {}"
@@ -379,7 +380,8 @@ proof -
                               shard
                               new_generation
                               (reused \<union> new_files)
-                              {uuid. Stored_file uuid \<in> new_files})"
+                              {uuid. Stored_file uuid \<in> new_files}
+                              history)"
     and shared': "shared' = shared\<lparr>
       shard_store    := repository_store',
       chosen_uuids   := chosen_uuids shared
@@ -399,7 +401,8 @@ proof -
                                   shard
                                   new_generation
                                   (reused \<union> new_files)
-                                  outstanding"
+                                  outstanding
+                                  history"
   from write_blob_overwrite[OF written] have store':
     "repository_store' = (shard_store shared)
         (Shard_generation_blob index shard new_generation \<mapsto> Shard_generation_content entries)"
@@ -474,7 +477,7 @@ proof -
     then show ?thesis unfolding moved_def using shared'_eq by auto
   qed
   have own: "shard_record_matches_key (index, shard) moved"by (rule shard_record_matches_key_target) (simp add: moved_def)
-  have entries_agree: "record_entries_agree (shard_store shared') moved"unfolding moved_def using store_state' entries_name by auto
+  have entries_agree: "record_entries_agree (shard_store shared') moved"unfolding moved_def using store_state' entries_name name_free by (auto simp: entries_def)
   have sound: "shard_record_sound (index, shard) moved shared'"using own
                                                                          position
                                                                          chosen

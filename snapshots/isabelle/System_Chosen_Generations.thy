@@ -335,8 +335,8 @@ subsection \<open>The new generations of the shard snapshots in flight\<close>
 primrec shard_record_new :: "shard_snapshot \<Rightarrow> uuid set"
   where "shard_record_new (Read_history snapshot_id index shard previous) = {}"
   | "shard_record_new (Write_generation snapshot_id index shard history) = {}"
-  | "shard_record_new (Upload_data snapshot_id index shard new files outstanding) = {new}"
-  | "shard_record_new (Report_result snapshot_id index shard new) = {new}"
+  | "shard_record_new (Upload_data snapshot_id index shard new files outstanding history) = {new}"
+  | "shard_record_new (Report_result snapshot_id index shard new history) = {new}"
 
 definition news_of :: "shard_snapshot option \<Rightarrow> uuid set"
   where "news_of record_option = (case record_option of None \<Rightarrow> {} | Some operation \<Rightarrow> shard_record_new operation)"
@@ -402,14 +402,15 @@ lemma system_step_sip_generations:
                                            index
                                            shard
                                            (Shard_snapshot_success generation)))
-                      \<longrightarrow> (\<exists>uuid. generation = Shard_generation uuid
-                                \<and> system_shard sys (index, shard) = Some (Report_result
-                                                                              snapshot_id
-                                                                              index
-                                                                              shard
-                                                                              uuid)
-                                \<and> system_shard sys' = (system_shard sys)((index, shard) := None)
-                                \<and> chosen_uuids (system_common sys') = chosen_uuids (system_common sys)))
+                      \<longrightarrow> (\<exists>uuid history. generation = Shard_generation uuid
+                                        \<and> system_shard sys (index, shard) = Some (Report_result
+                                                                                      snapshot_id
+                                                                                      index
+                                                                                      shard
+                                                                                      uuid
+                                                                                      history)
+                                        \<and> system_shard sys' = (system_shard sys)((index, shard) := None)
+                                        \<and> chosen_uuids (system_common sys') = chosen_uuids (system_common sys)))
                  \<and> (\<forall>generation new_shard_generations.
                       event = Some (Receive_delete_published generation new_shard_generations)
                       \<longrightarrow> (\<exists>run rewrite_map new_data.
@@ -432,14 +433,15 @@ next
                                        shared_after" by simp
   have "\<forall>snapshot_id index shard generation.
           result = Shard_snapshot_result snapshot_id index shard (Shard_snapshot_success generation)
-          \<longrightarrow> (\<exists>uuid. generation = Shard_generation uuid
-                    \<and> system_shard sys (index, shard) = Some (Report_result
-                                                                  snapshot_id
-                                                                  index
-                                                                  shard
-                                                                  uuid)
-                    \<and> shard_after = (system_shard sys)((index, shard) := None)
-                    \<and> chosen_uuids shared_after = chosen_uuids (system_common sys))"
+          \<longrightarrow> (\<exists>uuid history. generation = Shard_generation uuid
+                            \<and> system_shard sys (index, shard) = Some (Report_result
+                                                                          snapshot_id
+                                                                          index
+                                                                          shard
+                                                                          uuid
+                                                                          history)
+                            \<and> shard_after = (system_shard sys)((index, shard) := None)
+                            \<and> chosen_uuids shared_after = chosen_uuids (system_common sys))"
     using step
     unfolding shard_snapshotter_step_def report_shard_result_def
     by (auto simp: shard_view_def)
@@ -664,14 +666,15 @@ proof -
                                 index
                                 shard
                                 (Shard_snapshot_success generation)))
-           \<longrightarrow> (\<exists>uuid. generation = Shard_generation uuid
-                     \<and> system_shard sys (index, shard) = Some (Report_result
-                                                                   snapshot_id
-                                                                   index
-                                                                   shard
-                                                                   uuid)
-                     \<and> system_shard sys' = (system_shard sys)((index, shard) := None)
-                     \<and> chosen_uuids (system_common sys') = chosen_uuids (system_common sys))"
+           \<longrightarrow> (\<exists>uuid history. generation = Shard_generation uuid
+                             \<and> system_shard sys (index, shard) = Some (Report_result
+                                                                           snapshot_id
+                                                                           index
+                                                                           shard
+                                                                           uuid
+                                                                           history)
+                             \<and> system_shard sys' = (system_shard sys)((index, shard) := None)
+                             \<and> chosen_uuids (system_common sys') = chosen_uuids (system_common sys))"
       and deleted: "\<forall>generation new_shard_generations.
            event = Some (Receive_delete_published generation new_shard_generations)
            \<longrightarrow> (\<exists>run rewrite_map new_data.
@@ -699,12 +702,13 @@ proof -
                              index
                              shard
                              (Shard_snapshot_success generation)))"
-      from reported event obtain uuid where generation_eq: "generation = Shard_generation uuid"
+      from reported event obtain uuid history where generation_eq: "generation = Shard_generation uuid"
         and shard_record: "system_shard sys (index, shard) = Some (Report_result
                                                                        snapshot_id
                                                                        index
                                                                        shard
-                                                                       uuid)"
+                                                                       uuid
+                                                                       history)"
         and records': "system_shard sys' = (system_shard sys)((index, shard) := None)"
         and chosen': "chosen_uuids (system_common sys') = chosen_uuids (system_common sys)" by blast
       have in_news: "uuid \<in> news_of (system_shard sys (index, shard))" by (simp add: shard_record news_of_def)

@@ -108,14 +108,15 @@ next
   show ?thesis by (auto split: if_splits)
 next
   assume "upload_data_blob records shared records' shared'"
-  then obtain index shard uuid response repository_store' snapshot new_generation files outstanding where
+  then obtain index shard uuid response repository_store' snapshot new_generation files outstanding history where
     current: "records (index, shard) = Some (Upload_data
                                                  snapshot
                                                  index
                                                  shard
                                                  new_generation
                                                  files
-                                                 outstanding)"
+                                                 outstanding
+                                                 history)"
     and written: "(response, repository_store') \<in> write_blob
                                                       False
                                                       (Data_blob index shard uuid)
@@ -127,8 +128,8 @@ next
   show ?thesis by (auto split: if_splits)
 next
   assume "write_shard_level_snapshot_blob records shared records' shared'"
-  then obtain snapshot index shard new files response repository_store' where
-    current: "records (index, shard) = Some (Upload_data snapshot index shard new files {})"
+  then obtain snapshot index shard new files response repository_store' history where
+    current: "records (index, shard) = Some (Upload_data snapshot index shard new files {} history)"
     and written: "(response, repository_store') \<in> write_blob
                                                       False
                                                       (Shard_snapshot_blob index shard snapshot)

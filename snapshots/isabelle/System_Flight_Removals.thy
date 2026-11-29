@@ -11,8 +11,8 @@ section \<open>K3b: the generation of a shard snapshot in flight is not in the r
 primrec record_generation :: "shard_snapshot \<Rightarrow> (index_id \<times> shard_id \<times> uuid) option"
   where "record_generation (Read_history snapshot_id index shard previous) = None"
   | "record_generation (Write_generation snapshot_id index shard history) = None"
-  | "record_generation (Upload_data snapshot_id index shard new files outstanding) = Some (index, shard, new)"
-  | "record_generation (Report_result snapshot_id index shard new) = Some (index, shard, new)"
+  | "record_generation (Upload_data snapshot_id index shard new files outstanding history) = Some (index, shard, new)"
+  | "record_generation (Report_result snapshot_id index shard new history) = Some (index, shard, new)"
 
 definition link_flight_removals :: "system \<Rightarrow> bool"
   where "link_flight_removals sys =
@@ -473,13 +473,14 @@ proof (intro allI impI)
             pending[unfolded link_held_pending_blobs_def, rule_format, OF held] sub
           show ?thesis unfolding case_eq by blast
         next
-          fix snapshot_id
+          fix snapshot_id history
           assume rec: "system_shard sys (index, shard) = Some (Report_result
                                                                    snapshot_id
                                                                    index
                                                                    shard
-                                                                   uuid)"
-          have gen: "record_generation (Report_result snapshot_id index shard uuid) = Some (index, shard, uuid)" by simp
+                                                                   uuid
+                                                                   history)"
+          have gen: "record_generation (Report_result snapshot_id index shard uuid history) = Some (index, shard, uuid)" by simp
           from flight[unfolded link_flight_removals_def] dbefore rec gen
           have "fst removals \<inter> generation_blobs (system_store (system_common sys)) index shard uuid = {}" by blast
           with generation_blobs_step_shrink[OF guarantee step record_generation_present[OF guarantee rec gen]]

@@ -17,8 +17,8 @@ lemma shard_step_new_snapshot_blob:
   assumes "shard_snapshotter_step records shared event records' shared'"
     and "shard_store shared' blob_name \<noteq> shard_store shared blob_name"
     and "blob_derived_snapshot blob_name = Some snapshot_id"
-  shows "\<exists>index shard new files.
-           records (index, shard) = Some (Upload_data snapshot_id index shard new files {})
+  shows "\<exists>index shard new files history.
+           records (index, shard) = Some (Upload_data snapshot_id index shard new files {} history)
            \<and> blob_name = Shard_snapshot_blob index shard snapshot_id"
   using assms unfolding shard_snapshotter_step_def
 proof (elim disjE conjE exE)
@@ -57,8 +57,8 @@ next
   show ?thesis by (auto split: if_splits)
 next
   assume "write_shard_level_snapshot_blob records shared records' shared'"
-  then obtain snapshot index shard new files response repository_store' where
-    current: "records (index, shard) = Some (Upload_data snapshot index shard new files {})"
+  then obtain snapshot index shard new files response repository_store' history where
+    current: "records (index, shard) = Some (Upload_data snapshot index shard new files {} history)"
     and written: "(response, repository_store') \<in> write_blob
                                                       False
                                                       (Shard_snapshot_blob index shard snapshot)

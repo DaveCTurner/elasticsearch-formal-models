@@ -78,7 +78,7 @@ next
   case (Write_generation snapshot index shard history)
   then show ?thesis by simp
 next
-  case (Upload_data snapshot index shard new files outstanding)
+  case (Upload_data snapshot index shard new files outstanding history)
   with assms have "store' (Shard_generation_blob index shard new)
                     = store (Shard_generation_blob index shard new)" by simp
   then have "blob_children store' (Shard_generation_blob index shard new)
@@ -86,7 +86,7 @@ next
     by (rule blob_children_same_content)
   with Upload_data show ?thesis by simp
 next
-  case (Report_result snapshot index shard new)
+  case (Report_result snapshot index shard new history)
   with assms have gen: "store' (Shard_generation_blob index shard new)
                          = store (Shard_generation_blob index shard new)"
     and snap: "store' (Shard_snapshot_blob index shard snapshot)
@@ -322,7 +322,8 @@ proof -
                                                          shard
                                                          new_generation
                                                          (reused \<union> new_files)
-                                                         {uuid. Stored_file uuid \<in> new_files})"
+                                                         {uuid. Stored_file uuid \<in> new_files}
+                                                         history)"
     by (auto simp: write_generation_blob_def)
   from wrote have store: "shard_store shared' = (shard_store shared)
                             (Shard_generation_blob index shard new_generation
@@ -343,7 +344,8 @@ proof -
                    shard
                    new_generation
                    (reused \<union> new_files)
-                   {uuid. Stored_file uuid \<in> new_files})"
+                   {uuid. Stored_file uuid \<in> new_files}
+                   history)"
     by (rule shard_protects_replace_some[where key = "(index, shard)", OF other_records_read_blobs_same[OF assms(2) frame] update])
       simp_all
   moreover have "record_relied_blobs (shard_store shared')
@@ -353,7 +355,8 @@ proof -
                          shard
                          new_generation
                          (reused \<union> new_files)
-                         {uuid. Stored_file uuid \<in> new_files})
+                         {uuid. Stored_file uuid \<in> new_files}
+                         history)
                   \<subseteq> shard_protects records shared
                     \<union> insert (Shard_generation_blob index shard new_generation)
                          (stored_data_blobs index shard new_files)"
@@ -375,7 +378,8 @@ proof -
                      shard
                      new_generation
                      (reused \<union> new_files)
-                     {uuid. Stored_file uuid \<in> new_files})"
+                     {uuid. Stored_file uuid \<in> new_files}
+                     history)"
       then have "blob_name = Shard_generation_blob index shard new_generation
                  \<or> blob_name \<in> stored_data_blobs
                                    index
@@ -413,14 +417,15 @@ lemma shard_protects_upload_data:
     and "shard_guarantee records shared"
   shows "shard_protects records' shared' = shard_protects records shared"
 proof -
-  from assms(1) obtain snapshot index shard new_generation files outstanding uuid response where
+  from assms(1) obtain snapshot index shard new_generation files outstanding history uuid response where
     has_record: "records (index, shard) = Some (Upload_data
                                                     snapshot
                                                     index
                                                     shard
                                                     new_generation
                                                     files
-                                                    outstanding)"
+                                                    outstanding
+                                                    history)"
     and wrote: "(response, shard_store shared') \<in>
                   write_blob False (Data_blob index shard uuid) Data_content (shard_store shared)"
     and update: "records' = records((index, shard) \<mapsto> Upload_data
@@ -429,7 +434,8 @@ proof -
                                                          shard
                                                          new_generation
                                                          files
-                                                         (outstanding - {uuid}))"
+                                                         (outstanding - {uuid})
+                                                         history)"
     by (auto simp: upload_data_blob_def)
   from wrote have store: "shard_store shared' = (shard_store shared)
                             (Data_blob index shard uuid \<mapsto> Data_content)"
@@ -438,13 +444,21 @@ proof -
                  \<longrightarrow> shard_store shared' blob_name = shard_store shared blob_name"
     by (simp add: store)
   have same: "record_relied_blobs (shard_store shared')
-                (Upload_data snapshot index shard new_generation files (outstanding - {uuid}))
-              = record_relied_blobs (shard_store shared)
-                  (Upload_data snapshot index shard new_generation files outstanding)"
+                (Upload_data
+                     snapshot
+                     index
+                     shard
+                     new_generation
+                     files
+                     (outstanding - {uuid})
+                     history)
+              =
+               record_relied_blobs (shard_store shared)
+                  (Upload_data snapshot index shard new_generation files outstanding history)"
     by (simp add: store blob_children_def)
   have "shard_protects records' shared' \<subseteq> shard_protects records shared
           \<union> record_relied_blobs (shard_store shared')
-              (Upload_data snapshot index shard new_generation files (outstanding - {uuid}))"
+              (Upload_data snapshot index shard new_generation files (outstanding - {uuid}) history)"
     by (rule shard_protects_replace_some[where key = "(index, shard)", OF other_records_read_blobs_same[OF assms(2) frame] update])
       simp_all
   then have shrinks: "shard_protects records' shared' \<subseteq> shard_protects records shared"
@@ -460,13 +474,34 @@ proof -
     proof (cases "other = (index, shard)")
       case True
       with has has_record have "operation
-                                = Upload_data snapshot index shard new_generation files outstanding"
+                                = Upload_data
+                                      snapshot
+                                      index
+                                      shard
+                                      new_generation
+                                      files
+                                      outstanding
+                                      history"
         by simp
       with member same have "blob_name \<in> record_relied_blobs (shard_store shared')
-                (Upload_data snapshot index shard new_generation files (outstanding - {uuid}))"
+                (Upload_data
+                     snapshot
+                     index
+                     shard
+                     new_generation
+                     files
+                     (outstanding - {uuid})
+                     history)"
         by simp
       moreover have "records' other
-          = Some (Upload_data snapshot index shard new_generation files (outstanding - {uuid}))"
+          = Some (Upload_data
+                      snapshot
+                      index
+                      shard
+                      new_generation
+                      files
+                      (outstanding - {uuid})
+                      history)"
         using True update by simp
       ultimately show ?thesis using shard_protects_record[of records' other _ shared'] by blast
     next
@@ -493,20 +528,28 @@ text \<open>
 lemma shard_protects_write_snapshot_blob:
   assumes "write_shard_level_snapshot_blob records shared records' shared'"
     and "shard_guarantee records shared"
-  shows "\<exists>snapshot index shard new_generation files.
+  shows "\<exists>snapshot index shard new_generation files history.
            shard_protects records' shared'
              \<subseteq> shard_protects records shared
                \<union> {Shard_snapshot_blob index shard snapshot}
-           \<and> records (index, shard) = Some (Upload_data snapshot index shard new_generation files {})"
+           \<and> records (index, shard) = Some (Upload_data
+                                                snapshot
+                                                index
+                                                shard
+                                                new_generation
+                                                files
+                                                {}
+                                                history)"
 proof -
-  from assms(1) obtain snapshot index shard new_generation files response where
+  from assms(1) obtain snapshot index shard new_generation files history response where
     has_record: "records (index, shard) = Some (Upload_data
                                                     snapshot
                                                     index
                                                     shard
                                                     new_generation
                                                     files
-                                                    {})"
+                                                    {}
+                                                    history)"
     and wrote: "(response, shard_store shared') \<in>
                   write_blob
                       False
@@ -517,7 +560,8 @@ proof -
                                                          snapshot
                                                          index
                                                          shard
-                                                         new_generation)"
+                                                         new_generation
+                                                         history)"
     by (auto simp: write_shard_level_snapshot_blob_def)
   from wrote have store: "shard_store shared' = (shard_store shared)
                             (Shard_snapshot_blob index shard snapshot \<mapsto> Shard_snapshot_content files)"
@@ -536,22 +580,22 @@ proof -
     by (auto simp: shard_record_sound_def)
   have "shard_protects records' shared' \<subseteq> shard_protects records shared
           \<union> record_relied_blobs (shard_store shared')
-              (Report_result snapshot index shard new_generation)"
+              (Report_result snapshot index shard new_generation history)"
     by (rule shard_protects_replace_some[where key = "(index, shard)", OF other_records_read_blobs_same[OF assms(2) frame] update])
       simp_all
   moreover have "record_relied_blobs (shard_store shared')
-                    (Report_result snapshot index shard new_generation)
+                    (Report_result snapshot index shard new_generation history)
                   \<subseteq> shard_protects records shared \<union> {Shard_snapshot_blob index shard snapshot}"
   proof -
     have old: "record_relied_blobs (shard_store shared)
-                  (Upload_data snapshot index shard new_generation files {})
+                  (Upload_data snapshot index shard new_generation files {} history)
                 \<subseteq> shard_protects records shared"
       by (rule shard_protects_record[of records "(index, shard)" _ shared, OF has_record])
     show ?thesis
     proof
       fix blob_name
       assume "blob_name \<in> record_relied_blobs (shard_store shared')
-                (Report_result snapshot index shard new_generation)"
+                (Report_result snapshot index shard new_generation history)"
       then have "blob_name = Shard_generation_blob index shard new_generation
                  \<or> blob_name = Shard_snapshot_blob index shard snapshot
                  \<or> blob_name \<in> stored_data_blobs index shard (listed_files entries)

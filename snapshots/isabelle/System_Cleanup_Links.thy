@@ -468,12 +468,13 @@ proof (intro allI impI)
         assume "held_generation sys index shard uuid"
         with not_held show False by simp
       next
-        fix snapshot_id'
+        fix snapshot_id' history
         assume rec: "system_shard sys (index, shard) = Some (Report_result
                                                                  snapshot_id'
                                                                  index
                                                                  shard
-                                                                 uuid)"
+                                                                 uuid
+                                                                 history)"
         then have "uuid \<in> news_of (system_shard sys (index, shard))" by (simp add: news_of_def)
         then have "uuid \<in> record_news (system_shard sys)" unfolding record_news_def by blast
         with used show False by (simp add: used_generations_def)

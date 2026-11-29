@@ -13,7 +13,7 @@ lemma upload_data_blob_guarantee:
   assumes "shard_guarantee records shared" and "upload_data_blob records shared records' shared'"
   shows "shard_guarantee records' shared'"
 proof -
-  from assms(2) obtain snapshot index shard new_generation files outstanding uuid response
+  from assms(2) obtain snapshot index shard new_generation files outstanding history uuid response
     repository_store' where
     current: "records (index, shard) = Some (Upload_data
                                                  snapshot
@@ -21,7 +21,8 @@ proof -
                                                  shard
                                                  new_generation
                                                  files
-                                                 outstanding)"
+                                                 outstanding
+                                                 history)"
     and member: "uuid \<in> outstanding"
     and written: "(response, repository_store') \<in>
         write_blob False (Data_blob index shard uuid) Data_content (shard_store shared)"
@@ -32,7 +33,8 @@ proof -
                               shard
                               new_generation
                               files
-                              (outstanding - {uuid}))"
+                              (outstanding - {uuid})
+                              history)"
     and shared': "shared' = shared\<lparr>
       shard_store    := repository_store',
       overwrote_blob := (overwrote_blob shared
@@ -42,11 +44,18 @@ proof -
   from write_blob_overwrite[OF written] have store':
     "repository_store' = (shard_store shared)(Data_blob index shard uuid \<mapsto> Data_content)" by simp
   define moved where "moved
-                      = Upload_data snapshot index shard new_generation files (outstanding - {uuid})"
+                      = Upload_data
+                            snapshot
+                            index
+                            shard
+                            new_generation
+                            files
+                            (outstanding - {uuid})
+                            history"
   from shard_guarantee_sound[OF assms(1) current] have old:
     "shard_record_sound
          (index, shard)
-         (Upload_data snapshot index shard new_generation files outstanding)
+         (Upload_data snapshot index shard new_generation files outstanding history)
          shared" .
   then obtain entries where
     assigned: "shard_assigned shared snapshot index shard"
@@ -61,10 +70,12 @@ proof -
   from old obtain entries' where entries_agree:
     "shard_store shared (Shard_generation_blob index shard new_generation)
        = Some (Shard_generation_content entries')
-     \<and> entries' (snapshot_name_of snapshot) = Some files"
+     \<and> entries' (snapshot_name_of snapshot) = Some files
+     \<and> entries' = with_added_snapshot history (snapshot_name_of snapshot) files
+     \<and> history (snapshot_name_of snapshot) = None"
     unfolding shard_record_sound_def by auto
   from old have own: "shard_record_matches_key (index, shard)
-                       (Upload_data snapshot index shard new_generation files outstanding)"
+                       (Upload_data snapshot index shard new_generation files outstanding history)"
     by (simp add: shard_record_sound_def)
   from assms(1) have no_overwrite: "\<not> overwrote_blob shared" by (simp add: shard_guarantee_def)
   from absent member have absent_uuid: "shard_store shared (Data_blob index shard uuid) = None" by blast
@@ -141,14 +152,15 @@ lemma write_shard_level_snapshot_blob_guarantee:
                                                     shared'"
   shows "shard_guarantee records' shared'"
 proof -
-  from assms(2) obtain snapshot index shard new_generation files response repository_store' where
+  from assms(2) obtain snapshot index shard new_generation files history response repository_store' where
     current: "records (index, shard) = Some (Upload_data
                                                  snapshot
                                                  index
                                                  shard
                                                  new_generation
                                                  files
-                                                 {})"
+                                                 {}
+                                                 history)"
     and written: "(response, repository_store') \<in>
         write_blob
             False
@@ -156,7 +168,7 @@ proof -
             (Shard_snapshot_content files)
             (shard_store shared)"
     and records': "records' = records
-        ((index, shard) \<mapsto> Report_result snapshot index shard new_generation)"
+        ((index, shard) \<mapsto> Report_result snapshot index shard new_generation history)"
     and shared': "shared' = shared\<lparr>
       shard_store    := repository_store',
       overwrote_blob := (overwrote_blob shared
@@ -166,11 +178,11 @@ proof -
   from write_blob_overwrite[OF written] have store':
     "repository_store' = (shard_store shared)
         (Shard_snapshot_blob index shard snapshot \<mapsto> Shard_snapshot_content files)" by simp
-  define moved where "moved = Report_result snapshot index shard new_generation"
+  define moved where "moved = Report_result snapshot index shard new_generation history"
   from shard_guarantee_sound[OF assms(1) current] have old:
     "shard_record_sound
          (index, shard)
-         (Upload_data snapshot index shard new_generation files {})
+         (Upload_data snapshot index shard new_generation files {} history)
          shared" .
   then obtain entries where
     assigned: "shard_assigned shared snapshot index shard"
@@ -183,10 +195,12 @@ proof -
   from old obtain entries' where entries_agree:
     "shard_store shared (Shard_generation_blob index shard new_generation)
        = Some (Shard_generation_content entries')
-     \<and> entries' (snapshot_name_of snapshot) = Some files"
+     \<and> entries' (snapshot_name_of snapshot) = Some files
+     \<and> entries' = with_added_snapshot history (snapshot_name_of snapshot) files
+     \<and> history (snapshot_name_of snapshot) = None"
     unfolding shard_record_sound_def by auto
   from old have own: "shard_record_matches_key (index, shard)
-                       (Upload_data snapshot index shard new_generation files {})"
+                       (Upload_data snapshot index shard new_generation files {} history)"
     by (simp add: shard_record_sound_def)
   from assms(1) have owned: "pending_snapshot_blobs_owned records shared"
     and no_overwrite: "\<not> overwrote_blob shared"
@@ -268,13 +282,18 @@ lemma report_shard_result_guarantee:
     and "report_shard_result snapshot index shard new records shared records' shared'"
   shows "shard_guarantee records' shared'"
 proof -
-  from assms(2) have current: "records (index, shard) = Some (Report_result snapshot index shard new)"
+  from assms(2) obtain history where current: "records (index, shard) = Some (Report_result
+                                                                                  snapshot
+                                                                                  index
+                                                                                  shard
+                                                                                  new
+                                                                                  history)"
     and records': "records' = records((index, shard) := None)"
     and shared': "shared' = shared\<lparr>shard_snapshot_statuses := {status \<in> shard_snapshot_statuses
                                                                             shared.
                                                                             snapshot_status_target
                                                                             status \<noteq> (snapshot, index, shard)}\<rparr>"
-    unfolding report_shard_result_def by blast+
+    unfolding report_shard_result_def by blast
   have snapshot_statuses_subset: "\<And>status. status \<in> shard_snapshot_statuses shared' \<Longrightarrow> status \<in> shard_snapshot_statuses shared"
     using shared' by simp
   have snapshot_statuses_other: "\<And>status. status \<in> shard_snapshot_statuses shared'
@@ -352,7 +371,7 @@ proof -
     have different: "(other_index, other_shard) \<noteq> (index, shard)"
     proof
       assume same: "(other_index, other_shard) = (index, shard)"
-      with operation current have "operation = Report_result snapshot index shard new" by simp
+      with operation current have "operation = Report_result snapshot index shard new history" by simp
       with target same have "other_snapshot = snapshot" by simp
       with not_reported same show False by simp
     qed

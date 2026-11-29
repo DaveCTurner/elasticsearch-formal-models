@@ -197,12 +197,17 @@ qed
 text \<open>The closure of a generation that a shard record is about to report is protected.\<close>
 
 lemma report_generation_protected:
-  assumes "system_shard sys (index, shard) = Some (Report_result snapshot_id index shard uuid)"
+  assumes "system_shard sys (index, shard) = Some (Report_result
+                                                       snapshot_id
+                                                       index
+                                                       shard
+                                                       uuid
+                                                       history)"
   shows "generation_blobs (system_store (system_common sys)) index shard uuid
            \<subseteq> system_protected (removal_shared_of sys)"
 proof -
   have "record_relied_blobs (shard_store (shard_view (system_common sys)))
-          (Report_result snapshot_id index shard uuid)
+          (Report_result snapshot_id index shard uuid history)
         \<subseteq> shard_protects (system_shard sys) (shard_view (system_common sys))"
     using shard_protects_record[of "system_shard sys" "(index, shard)" _ "shard_view (system_common sys)", OF assms] by simp
   then show ?thesis
@@ -232,8 +237,8 @@ qed
 lemma held_step:
   assumes "system_step participants sys sys'" and "held_generation sys' index shard uuid"
   shows "held_generation sys index shard uuid
-         \<or> (\<exists>snapshot_id. system_shard sys (index, shard)
-                          = Some (Report_result snapshot_id index shard uuid))
+         \<or> (\<exists>snapshot_id history. system_shard sys (index, shard)
+                          = Some (Report_result snapshot_id index shard uuid history))
          \<or> (\<exists>run rewrite_map new_data.
                system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
                                              run
@@ -255,14 +260,15 @@ next
                              index
                              shard
                              (Shard_snapshot_success generation)))
-        \<longrightarrow> (\<exists>uuid. generation = Shard_generation uuid
-                  \<and> system_shard sys (index, shard) = Some (Report_result
-                                                                snapshot_id
-                                                                index
-                                                                shard
-                                                                uuid)
-                  \<and> system_shard sys' = (system_shard sys)((index, shard) := None)
-                  \<and> chosen_uuids (system_common sys') = chosen_uuids (system_common sys))"
+        \<longrightarrow> (\<exists>uuid history. generation = Shard_generation uuid
+                          \<and> system_shard sys (index, shard) = Some (Report_result
+                                                                        snapshot_id
+                                                                        index
+                                                                        shard
+                                                                        uuid
+                                                                        history)
+                          \<and> system_shard sys' = (system_shard sys)((index, shard) := None)
+                          \<and> chosen_uuids (system_common sys') = chosen_uuids (system_common sys))"
     and deleted: "\<forall>generation new_shard_generations.
         event = Some (Receive_delete_published generation new_shard_generations)
         \<longrightarrow> (\<exists>run rewrite_map new_data.
@@ -396,12 +402,13 @@ proof (intro allI impI)
       by (auto simp: link_held_unlisted_def)
     ultimately show ?thesis by (blast intro: generation_ok_step[OF guarantee step])
   next
-    fix snapshot_id
+    fix snapshot_id history
     assume report: "system_shard sys (index, shard) = Some (Report_result
                                                                 snapshot_id
                                                                 index
                                                                 shard
-                                                                uuid)"
+                                                                uuid
+                                                                history)"
     from guarantee have "shard_guarantee (system_shard sys) (shard_view (system_common sys))"
       by (simp add: system_guarantee_def)
     from shard_guarantee_sound[OF this report] have
@@ -409,7 +416,8 @@ proof (intro allI impI)
                                                                snapshot_id
                                                                index
                                                                shard
-                                                               uuid)"
+                                                               uuid
+                                                               history)"
       by (simp add: shard_record_sound_def)
     then have "shard_generation_blob_ok (system_store (system_common sys)) index shard uuid"
       by (simp add: shard_view_def)
@@ -518,12 +526,13 @@ proof (intro allI impI)
       by (simp add: link_held_unlisted_def)
     ultimately show ?thesis by simp
   next
-    fix snapshot_id
+    fix snapshot_id history
     assume report: "system_shard sys (index, shard) = Some (Report_result
                                                                 snapshot_id
                                                                 index
                                                                 shard
-                                                                uuid)"
+                                                                uuid
+                                                                history)"
     from guarantee have "shard_guarantee (system_shard sys) (shard_view (system_common sys))"
       by (simp add: system_guarantee_def)
     from shard_guarantee_sound[OF this report] have
@@ -531,7 +540,8 @@ proof (intro allI impI)
                                                                snapshot_id
                                                                index
                                                                shard
-                                                               uuid)"
+                                                               uuid
+                                                               history)"
       by (simp add: shard_record_sound_def)
     then show ?thesis using report_generation_protected[OF report] by (simp add: shard_view_def)
   next

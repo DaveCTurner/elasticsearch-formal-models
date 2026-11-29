@@ -157,7 +157,7 @@ proof -
       using present stays Write_generation by (auto simp: present_blobs_def)
     ultimately show ?thesis using Write_generation by simp
   next
-    case (Upload_data snapshot index shard new files outstanding)
+    case (Upload_data snapshot index shard new files outstanding history)
     from assms(1) Upload_data obtain entries where
       pend: "shard_assigned shared snapshot index shard"
       and content: "shard_store shared (Shard_generation_blob index shard new)
@@ -213,7 +213,7 @@ proof -
     with Upload_data kept content files covered' absent'
     show ?thesis by auto
   next
-    case (Report_result snapshot index shard new)
+    case (Report_result snapshot index shard new history)
     with assms(1) have gen_ok: "shard_generation_blob_ok (shard_store shared) index shard new"
       and snapshot_ok: "shard_snapshot_blob_ok (shard_store shared) index shard snapshot"
       and pend: "shard_assigned shared snapshot index shard" by simp_all
@@ -238,29 +238,33 @@ proof -
     using assms(2,4) unfolding rely_shard_history_stays_def by blast
   show ?thesis
   proof (cases operation)
-    case (Upload_data snapshot index shard new files outstanding)
+    case (Upload_data snapshot index shard new files outstanding history)
     with assms(1) obtain entries where
       content: "shard_store shared (Shard_generation_blob index shard new)
                 = Some (Shard_generation_content entries)"
-      and entry: "entries (snapshot_name_of snapshot) = Some files" by auto
+      and entry: "entries (snapshot_name_of snapshot) = Some files"
+      and built: "entries = with_added_snapshot history (snapshot_name_of snapshot) files"
+      and fresh: "history (snapshot_name_of snapshot) = None" by auto
     from stays Upload_data content
     have "shard_store shared' (Shard_generation_blob index shard new) \<noteq> None" by simp
-    from rely_kept[OF assms(3) _ _ this] content entry Upload_data
+    from rely_kept[OF assms(3) _ _ this] content entry built fresh Upload_data
     show ?thesis by auto
   next
-    case (Report_result snapshot index shard new)
+    case (Report_result snapshot index shard new history)
     with assms(1) obtain entries files where
       content: "shard_store shared (Shard_generation_blob index shard new)
                 = Some (Shard_generation_content entries)"
       and written: "shard_store shared (Shard_snapshot_blob index shard snapshot)
                     = Some (Shard_snapshot_content files)"
-      and entry: "entries (snapshot_name_of snapshot) = Some files" by auto
+      and entry: "entries (snapshot_name_of snapshot) = Some files"
+      and built: "entries = with_added_snapshot history (snapshot_name_of snapshot) files"
+      and fresh: "history (snapshot_name_of snapshot) = None" by auto
     from stays Report_result content written
     have gen_present: "shard_store shared' (Shard_generation_blob index shard new) \<noteq> None"
       and written_present: "shard_store shared' (Shard_snapshot_blob index shard snapshot) \<noteq> None"
       by simp_all
     from rely_kept[OF assms(3) _ _ gen_present] rely_kept[OF assms(3) _ _ written_present]
-      content written entry Report_result show ?thesis by auto
+      content written entry built fresh Report_result show ?thesis by auto
   qed simp_all
 qed
 

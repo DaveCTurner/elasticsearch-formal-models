@@ -31,30 +31,34 @@ text \<open>
   \<^item> @{text Upload_data}: has written the generation blob @{text new}, holds the files of the
     snapshot and the UUIDs of the data blobs still to upload;
   \<^item> @{text Report_result}: has written the shard-level @{text "snap-"} blob, about to report.
+
+  The last two positions also hold the history that the shard snapshot read (the entries of the
+  previous generation blob), a ghost: the Java does not keep it, the proofs use it to say that the
+  new generation blob is the history with one entry added (SH-G6).
 \<close>
 
 datatype shard_snapshot =
     Read_history snapshot_id index_id shard_id uuid
   | Write_generation snapshot_id index_id shard_id shard_snapshot_files
-  | Upload_data snapshot_id index_id shard_id uuid "data_file set" "uuid set"
-  | Report_result snapshot_id index_id shard_id uuid
+  | Upload_data snapshot_id index_id shard_id uuid "data_file set" "uuid set" shard_snapshot_files
+  | Report_result snapshot_id index_id shard_id uuid shard_snapshot_files
 
 type_synonym shard_records = "index_id \<times> shard_id \<Rightarrow> shard_snapshot option"
 
 primrec shard_position_target :: "shard_snapshot \<Rightarrow> snapshot_id \<times> index_id \<times> shard_id"
   where "shard_position_target (Read_history snapshot index shard previous) = (snapshot, index, shard)"
   | "shard_position_target (Write_generation snapshot index shard history) = (snapshot, index, shard)"
-  | "shard_position_target (Upload_data snapshot index shard new files outstanding) =
+  | "shard_position_target (Upload_data snapshot index shard new files outstanding history) =
     (snapshot, index, shard)"
-  | "shard_position_target (Report_result snapshot index shard new) = (snapshot, index, shard)"
+  | "shard_position_target (Report_result snapshot index shard new history) = (snapshot, index, shard)"
 
 text \<open>Positions after the shard-level @{text "snap-"} blob has been written.\<close>
 
 primrec shard_position_written :: "shard_snapshot \<Rightarrow> bool"
   where "shard_position_written (Read_history snapshot index shard previous) = False"
   | "shard_position_written (Write_generation snapshot index shard history) = False"
-  | "shard_position_written (Upload_data snapshot index shard new files outstanding) = False"
-  | "shard_position_written (Report_result snapshot index shard new) = True"
+  | "shard_position_written (Upload_data snapshot index shard new files outstanding history) = False"
+  | "shard_position_written (Report_result snapshot index shard new history) = True"
 
 text \<open>
   The position at which @{text snapshotShard} begins, given the generation the status supplied. A
@@ -79,9 +83,9 @@ text \<open>The UUIDs the data node has chosen and not yet written a blob for, o
 primrec shard_position_uuids :: "shard_snapshot \<Rightarrow> uuid set"
   where "shard_position_uuids (Read_history snapshot index shard previous) = {}"
   | "shard_position_uuids (Write_generation snapshot index shard history) = {}"
-  | "shard_position_uuids (Upload_data snapshot index shard new files outstanding) =
+  | "shard_position_uuids (Upload_data snapshot index shard new files outstanding history) =
     insert new outstanding"
-  | "shard_position_uuids (Report_result snapshot index shard new) = {new}"
+  | "shard_position_uuids (Report_result snapshot index shard new history) = {new}"
 
 text \<open>
   The blobs a record names directly: the shard-level @{text "snap-"} blob it will write, the new
@@ -94,10 +98,10 @@ primrec shard_position_blobs :: "shard_snapshot \<Rightarrow> blob_name set"
     {Shard_snapshot_blob index shard snapshot}"
   | "shard_position_blobs (Write_generation snapshot index shard history) =
     {Shard_snapshot_blob index shard snapshot}"
-  | "shard_position_blobs (Upload_data snapshot index shard new files outstanding) =
+  | "shard_position_blobs (Upload_data snapshot index shard new files outstanding history) =
     {Shard_snapshot_blob index shard snapshot, Shard_generation_blob index shard new}
     \<union> Data_blob index shard ` outstanding"
-  | "shard_position_blobs (Report_result snapshot index shard new) =
+  | "shard_position_blobs (Report_result snapshot index shard new history) =
     {Shard_snapshot_blob index shard snapshot, Shard_generation_blob index shard new}"
 
 definition shard_record_matches_key :: "index_id \<times> shard_id \<Rightarrow> shard_snapshot \<Rightarrow> bool"
@@ -185,9 +189,9 @@ text \<open>
   reuse the Java makes: whether the Java's comparison by name, size and checksum is sound is not
   modelled. The blob is the history with one entry added, for the snapshot's name
   (@{text "BlobStoreRepository.java:3683"}). The Java aborts when the history already holds the
-  name: the rule has no such guard and replaces the entry, which the clause on statuses makes
-  unreachable (the snapshot id is fresh, SH-R3). Only stored new files are uploaded, so only they
-  are outstanding.
+  name (a duplicate snapshot name), and so does the rule: it has no step then (a shard snapshot that
+  aborts is a failure, which is not modelled). The new position keeps the history, a ghost (SH-G6).
+  Only stored new files are uploaded, so only they are outstanding.
 \<close>
 
 definition write_generation_blob ::
@@ -195,6 +199,7 @@ definition write_generation_blob ::
   where "write_generation_blob records shared records' shared' =
     (\<exists>snapshot index shard history new_generation reused new_files response repository_store'.
        records (index, shard) = Some (Write_generation snapshot index shard history)
+       \<and> history (snapshot_name_of snapshot) = None
        \<and> reused \<subseteq> listed_files history
        \<and> new_generation \<notin> chosen_uuids shared
        \<and> data_file_uuid ` new_files \<inter> chosen_uuids shared = {}
@@ -212,7 +217,8 @@ definition write_generation_blob ::
                                                  shard
                                                  new_generation
                                                  (reused \<union> new_files)
-                                                 {uuid. Stored_file uuid \<in> new_files})
+                                                 {uuid. Stored_file uuid \<in> new_files}
+                                                 history)
        \<and> shared' = shared\<lparr>
          shard_store    := repository_store',
          chosen_uuids   := chosen_uuids shared
@@ -231,14 +237,15 @@ text \<open>
 definition upload_data_blob ::
   "shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_records \<Rightarrow> shard_shared \<Rightarrow> bool"
   where "upload_data_blob records shared records' shared' =
-    (\<exists>snapshot index shard new_generation files outstanding uuid response repository_store'.
+    (\<exists>snapshot index shard new_generation files outstanding history uuid response repository_store'.
        records (index, shard) = Some (Upload_data
                                           snapshot
                                           index
                                           shard
                                           new_generation
                                           files
-                                          outstanding)
+                                          outstanding
+                                          history)
        \<and> uuid \<in> outstanding
        \<and> (response, repository_store') \<in>
            write_blob False (Data_blob index shard uuid) Data_content (shard_store shared)
@@ -248,7 +255,8 @@ definition upload_data_blob ::
                                                  shard
                                                  new_generation
                                                  files
-                                                 (outstanding - {uuid}))
+                                                 (outstanding - {uuid})
+                                                 history)
        \<and> shared' = shared\<lparr>
          shard_store    := repository_store',
          overwrote_blob := (overwrote_blob shared
@@ -264,15 +272,27 @@ text \<open>
 definition write_shard_level_snapshot_blob ::
   "shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_records \<Rightarrow> shard_shared \<Rightarrow> bool"
   where "write_shard_level_snapshot_blob records shared records' shared' =
-    (\<exists>snapshot index shard new_generation files response repository_store'.
-       records (index, shard) = Some (Upload_data snapshot index shard new_generation files {})
+    (\<exists>snapshot index shard new_generation files history response repository_store'.
+       records (index, shard) = Some (Upload_data
+                                          snapshot
+                                          index
+                                          shard
+                                          new_generation
+                                          files
+                                          {}
+                                          history)
        \<and> (response, repository_store') \<in>
            write_blob
                False
                (Shard_snapshot_blob index shard snapshot)
                (Shard_snapshot_content files)
                (shard_store shared)
-       \<and> records' = records((index, shard) \<mapsto> Report_result snapshot index shard new_generation)
+       \<and> records' = records((index, shard) \<mapsto> Report_result
+                                                 snapshot
+                                                 index
+                                                 shard
+                                                 new_generation
+                                                 history)
        \<and> shared' = shared\<lparr>
          shard_store    := repository_store',
          overwrote_blob := (overwrote_blob shared
@@ -292,7 +312,7 @@ definition report_shard_result ::
   "snapshot_id \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow> uuid \<Rightarrow>
     shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_records \<Rightarrow> shard_shared \<Rightarrow> bool"
   where "report_shard_result snapshot index shard new records shared records' shared' =
-    (records (index, shard) = Some (Report_result snapshot index shard new)
+    ((\<exists>history. records (index, shard) = Some (Report_result snapshot index shard new history))
      \<and> records' = records((index, shard) := None)
      \<and> shared' = shared\<lparr>shard_snapshot_statuses := {status \<in> shard_snapshot_statuses
                                                                  shared.
@@ -342,10 +362,10 @@ primrec record_relied_blobs :: "repository_blob_store \<Rightarrow> shard_snapsh
       (blob_children store (Shard_generation_blob index shard previous))"
   | "record_relied_blobs store (Write_generation snapshot index shard history)
      = stored_data_blobs index shard (listed_files history)"
-  | "record_relied_blobs store (Upload_data snapshot index shard new files outstanding) =
+  | "record_relied_blobs store (Upload_data snapshot index shard new files outstanding history) =
     insert (Shard_generation_blob index shard new)
       (blob_children store (Shard_generation_blob index shard new))"
-  | "record_relied_blobs store (Report_result snapshot index shard new) =
+  | "record_relied_blobs store (Report_result snapshot index shard new history) =
     {Shard_generation_blob index shard new, Shard_snapshot_blob index shard snapshot}
     \<union> blob_children store (Shard_generation_blob index shard new)
     \<union> blob_children store (Shard_snapshot_blob index shard snapshot)"
@@ -370,9 +390,9 @@ primrec record_read_blobs :: "shard_snapshot \<Rightarrow> blob_name set"
   where "record_read_blobs (Read_history snapshot index shard previous) =
     {Shard_generation_blob index shard previous}"
   | "record_read_blobs (Write_generation snapshot index shard history) = {}"
-  | "record_read_blobs (Upload_data snapshot index shard new files outstanding) =
+  | "record_read_blobs (Upload_data snapshot index shard new files outstanding history) =
     {Shard_generation_blob index shard new}"
-  | "record_read_blobs (Report_result snapshot index shard new) =
+  | "record_read_blobs (Report_result snapshot index shard new history) =
     {Shard_generation_blob index shard new, Shard_snapshot_blob index shard snapshot}"
 
 text \<open>
@@ -487,7 +507,7 @@ primrec shard_position_ok :: "shard_shared \<Rightarrow> shard_snapshot \<Righta
   | "shard_position_ok shared (Write_generation snapshot index shard history) =
     (shard_assigned shared snapshot index shard
      \<and> stored_data_blobs index shard (listed_files history) \<subseteq> present_blobs (shard_store shared))"
-  | "shard_position_ok shared (Upload_data snapshot index shard new files outstanding) =
+  | "shard_position_ok shared (Upload_data snapshot index shard new files outstanding history) =
     (shard_assigned shared snapshot index shard
      \<and> (\<exists>entries. shard_store shared (Shard_generation_blob index shard new)
                  = Some (Shard_generation_content entries)
@@ -495,7 +515,7 @@ primrec shard_position_ok :: "shard_shared \<Rightarrow> shard_snapshot \<Righta
                   \<and> stored_data_blobs index shard (listed_files entries)
                     \<subseteq> present_blobs (shard_store shared) \<union> Data_blob index shard ` outstanding)
      \<and> (\<forall>uuid \<in> outstanding. shard_store shared (Data_blob index shard uuid) = None))"
-  | "shard_position_ok shared (Report_result snapshot index shard new) =
+  | "shard_position_ok shared (Report_result snapshot index shard new history) =
     (shard_assigned shared snapshot index shard
      \<and> shard_generation_blob_ok (shard_store shared) index shard new
      \<and> shard_snapshot_blob_ok (shard_store shared) index shard snapshot)"
@@ -504,20 +524,26 @@ text \<open>
   Where a record has written the generation blob (position @{const Upload_data}), the blob has
   the entry of the snapshot's name with the record's files. Where it has written the shard-level
   blob too (position @{const Report_result}), that entry is the set of files the shard-level blob
-  lists.
+  lists. SH-G6, the history half of SH-G1: from the generation blob written, the blob is exactly
+  the history that the record read with that one entry added, and the history had no entry of the
+  name.
 \<close>
 
 primrec record_entries_agree :: "repository_blob_store \<Rightarrow> shard_snapshot \<Rightarrow> bool"
   where "record_entries_agree store (Read_history snapshot index shard previous) = True"
   | "record_entries_agree store (Write_generation snapshot index shard history) = True"
-  | "record_entries_agree store (Upload_data snapshot index shard new files outstanding) =
+  | "record_entries_agree store (Upload_data snapshot index shard new files outstanding history) =
     (\<exists>entries. store (Shard_generation_blob index shard new) = Some (Shard_generation_content entries)
-               \<and> entries (snapshot_name_of snapshot) = Some files)"
-  | "record_entries_agree store (Report_result snapshot index shard new) =
+               \<and> entries (snapshot_name_of snapshot) = Some files
+               \<and> entries = with_added_snapshot history (snapshot_name_of snapshot) files
+               \<and> history (snapshot_name_of snapshot) = None)"
+  | "record_entries_agree store (Report_result snapshot index shard new history) =
     (\<exists>entries files.
        store (Shard_generation_blob index shard new) = Some (Shard_generation_content entries)
        \<and> store (Shard_snapshot_blob index shard snapshot) = Some (Shard_snapshot_content files)
-       \<and> entries (snapshot_name_of snapshot) = Some files)"
+       \<and> entries (snapshot_name_of snapshot) = Some files
+       \<and> entries = with_added_snapshot history (snapshot_name_of snapshot) files
+       \<and> history (snapshot_name_of snapshot) = None)"
 
 text \<open>
   The clause of one record at its key: it names blobs of its own shard container, its position is
