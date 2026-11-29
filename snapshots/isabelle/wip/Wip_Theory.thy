@@ -394,26 +394,23 @@ text \<open>
   the one that lists a container and the two that hand a list to the tails.
 \<close>
 
-lemma link_held_unlisted_shrink:
+lemma link_held_unlisted_general:
   assumes guarantee: "system_guarantee sys" and typed: "link_store_typed sys"
     and held_ok: "link_held_ok sys" and unlisted: "link_held_unlisted sys"
     and step: "system_step participants sys sys'"
-    and shrink: "\<And>key entry. removal_records (system_removal sys') key = Some entry
-                   \<Longrightarrow> \<exists>entry0. removal_records (system_removal sys) key = Some entry0
-                              \<and> removal_blobs_left entry \<subseteq> removal_blobs_left entry0"
+    and records: "\<And>key entry blob_name. removal_records (system_removal sys') key = Some entry
+                   \<Longrightarrow> blob_name \<in> removal_blobs_left entry
+                   \<Longrightarrow> (\<exists>entry0. removal_records (system_removal sys) key = Some entry0
+                              \<and> blob_name \<in> removal_blobs_left entry0)
+                       \<or> blob_name \<in> added key"
+    and added_ok: "\<And>key index shard uuid. held_generation sys' index shard uuid
+                   \<Longrightarrow> added key \<inter> generation_blobs (system_store (system_common sys')) index shard uuid = {}"
   shows "link_held_unlisted sys'"
   unfolding link_held_unlisted_def
 proof (intro allI impI)
   fix key entry index shard uuid
   assume entry': "removal_records (system_removal sys') key = Some entry"
     and held': "held_generation sys' index shard uuid"
-  from shrink[OF entry'] obtain entry0 where
-    entry0: "removal_records (system_removal sys) key = Some entry0"
-    and subset: "removal_blobs_left entry \<subseteq> removal_blobs_left entry0" by blast
-  from guarantee entry0 have unprotected:
-    "removal_blobs_left entry0 \<inter> system_protected (removal_shared_of sys) = {}"
-    by (auto simp: system_guarantee_def system_removal.removal_guarantee_def
-        system_removal.removal_unprotected_def)
   have key_facts: "shard_generation_blob_ok (system_store (system_common sys)) index shard uuid
       \<and> (\<forall>entry1 key1. removal_records (system_removal sys) key1 = Some entry1
            \<longrightarrow> removal_blobs_left entry1
@@ -461,9 +458,75 @@ proof (intro allI impI)
   have same: "generation_blobs (system_store (system_common sys')) index shard uuid
           = generation_blobs (system_store (system_common sys)) index shard uuid"
     by (rule generation_blobs_step[OF guarantee step ok safe])
-  from safe[OF entry0] unprotected subset show "removal_blobs_left entry
+  show "removal_blobs_left entry
       \<inter> generation_blobs (system_store (system_common sys')) index shard uuid = {}"
-    unfolding same by (auto simp: disjoint_iff)
+  proof (rule Int_emptyI)
+    fix blob_name
+    assume left: "blob_name \<in> removal_blobs_left entry"
+      and member: "blob_name \<in> generation_blobs (system_store (system_common sys')) index shard uuid"
+    from records[OF entry' left] show False
+    proof
+      assume "\<exists>entry0. removal_records (system_removal sys) key = Some entry0
+                \<and> blob_name \<in> removal_blobs_left entry0"
+      then obtain entry0 where entry0: "removal_records (system_removal sys) key = Some entry0"
+        and in0: "blob_name \<in> removal_blobs_left entry0" by blast
+      from guarantee entry0 have unprotected:
+        "removal_blobs_left entry0 \<inter> system_protected (removal_shared_of sys) = {}"
+        by (auto simp: system_guarantee_def system_removal.removal_guarantee_def
+            system_removal.removal_unprotected_def)
+      from member have "blob_name \<in> generation_blobs (system_store (system_common sys)) index shard uuid"
+        by (simp add: same)
+      with safe[OF entry0] unprotected in0 show False by blast
+    next
+      assume "blob_name \<in> added key"
+      with added_ok[OF held'] member show False by blast
+    qed
+  qed
+qed
+
+lemma link_held_unlisted_shrink:
+  assumes guarantee: "system_guarantee sys" and typed: "link_store_typed sys"
+    and held_ok: "link_held_ok sys" and unlisted: "link_held_unlisted sys"
+    and step: "system_step participants sys sys'"
+    and shrink: "\<And>key entry. removal_records (system_removal sys') key = Some entry
+                   \<Longrightarrow> \<exists>entry0. removal_records (system_removal sys) key = Some entry0
+                              \<and> removal_blobs_left entry \<subseteq> removal_blobs_left entry0"
+  shows "link_held_unlisted sys'"
+  using link_held_unlisted_general[OF guarantee typed held_ok unlisted step, where added = "\<lambda>key. {}"]
+    shrink by blast
+
+
+section \<open>The shapes of the steps that move the tails\<close>
+
+lemma removal_step_shape:
+  assumes step: "system_step participants sys sys'"
+  shows "system_removal sys' = system_removal sys
+    \<or> (\<exists>rem_after shared_after.
+         system_removal.removal_step (system_removal sys) (removal_shared_of sys) None rem_after shared_after
+         \<and> system_removal sys' = rem_after
+         \<and> system_common sys' = removal_inject shared_after (system_common sys))
+    \<or> (\<exists>request finalize_after rem_after.
+         finalizer_step (system_finalize sys) (finalize_view (system_common sys))
+           (Some (Cleanup_emitted request)) finalize_after (finalize_view (system_common sys))
+         \<and> system_removal.removal_step (system_removal sys) (removal_shared_of sys)
+             (Some (Finalize_list_received request)) rem_after (removal_shared_of sys)
+         \<and> system_removal sys' = rem_after \<and> system_finalize sys' = finalize_after
+         \<and> system_common sys' = system_common sys \<and> system_sip sys' = system_sip sys
+         \<and> system_delete sys' = system_delete sys)
+    \<or> (\<exists>request delete_after rem_after.
+         delete_step (system_delete sys) (delete_view (system_common sys))
+           (Some (Removal_emitted request)) delete_after (delete_view (system_common sys))
+         \<and> system_removal.removal_step (system_removal sys) (removal_shared_of sys)
+             (Some (Delete_list_received request)) rem_after (removal_shared_of sys)
+         \<and> system_removal sys' = rem_after \<and> system_delete sys' = delete_after
+         \<and> system_common sys' = system_common sys \<and> system_sip sys' = system_sip sys
+         \<and> system_finalize sys' = system_finalize sys)"
+proof (cases "Removal_component \<in> participants")
+  case False
+  from system_step_frame_locals[OF step] False show ?thesis by simp
+next
+  case True
+  from step True show ?thesis by (cases rule: system_step.cases) auto
 qed
 
 end
