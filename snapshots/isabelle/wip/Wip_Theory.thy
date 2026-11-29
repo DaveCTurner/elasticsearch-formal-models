@@ -1027,4 +1027,100 @@ proof (cases rule: system_step.cases)
   with gen show ?thesis using delete_report(3,4) by simp
 qed (use before after in \<open>simp_all, (auto dest: delete_step_emit)+\<close>)
 
+
+section \<open>The containers a delete is going to hand over are not those of a held generation\<close>
+
+definition link_held_pending_containers :: "system \<Rightarrow> bool"
+  where "link_held_pending_containers sys =
+    (\<forall>index shard uuid. held_generation sys index shard uuid \<longrightarrow> index \<notin> pending_containers sys)"
+
+lemma link_held_pending_containersD:
+  "\<lbrakk> link_held_pending_containers sys; held_generation sys index shard uuid \<rbrakk>
+   \<Longrightarrow> index \<notin> pending_containers sys"
+  unfolding link_held_pending_containers_def by blast
+
+lemma pending_containers_dropping: "pending_containers sys \<subseteq> dropping sys"
+  by (auto simp: pending_containers_def dropping_def delete_dropped_def split: option.splits delete_position.splits)
+
+lemma link_held_pending_containers_step:
+  assumes guarantee: "system_guarantee sys" and pending: "link_held_pending_containers sys"
+    and dropping: "dropping_containers sys" and wellformed: "link_data_wellformed sys"
+    and step: "system_step participants sys sys'"
+  shows "link_held_pending_containers sys'"
+  unfolding link_held_pending_containers_def
+proof (intro allI impI)
+  fix index shard uuid
+  assume held': "held_generation sys' index shard uuid"
+  show "index \<notin> pending_containers sys'"
+  proof (cases "\<exists>run rewrite_map new_data published removals.
+      system_delete sys' = Some (Emit_removal_list run rewrite_map new_data published removals)")
+  case False
+    then have "pending_containers sys' = {}"
+      by (auto simp: pending_containers_def split: option.splits delete_position.splits)
+    then show ?thesis by simp
+  next
+    case True
+    then obtain run rewrite_map new_data published removals where
+      after: "system_delete sys' = Some (Emit_removal_list run rewrite_map new_data published removals)"
+      by blast
+    show ?thesis
+    proof (cases "system_delete sys' = system_delete sys")
+      case True
+      with after have emit: "system_delete sys = Some (Emit_removal_list run rewrite_map new_data published removals)"
+        by simp
+      from held_step[OF step held'] show ?thesis
+      proof (elim disjE exE conjE)
+        assume "held_generation sys index shard uuid"
+        with link_held_pending_containersD[OF pending] show ?thesis
+          using True by (simp add: pending_containers_def)
+      next
+        fix snapshot_id
+        assume "system_shard sys (index, shard) = Some (Report_result snapshot_id index shard uuid)"
+        then have live: "index \<in> live_indices sys" by (auto simp: live_indices_def shard_record_indices_def)
+        show ?thesis
+        proof
+          assume "index \<in> pending_containers sys'"
+          then have "index \<in> pending_containers sys" using True by (simp add: pending_containers_def)
+          with pending_containers_dropping dropping live show False
+            by (auto simp: dropping_containers_def)
+        qed
+      next
+        fix run1 rewrite_map1 new_data1 published1 removals1
+        assume "system_delete sys = Some (Report_deleted run1 rewrite_map1 new_data1 published1 removals1)"
+        with emit show ?thesis by simp
+      qed
+    next
+      case False
+      from system_step_delete_move[OF step] False obtain event shared' where
+        dstep: "delete_step (system_delete sys) (delete_view (system_common sys)) event (system_delete sys') shared'"
+        by blast
+      from delete_step_emit[OF dstep after] have before:
+        "system_delete sys = Some (Report_deleted run rewrite_map new_data published removals)" by simp
+      from system_step_delete_report[OF step before after]
+      have sip: "sip_step (system_sip sys) (Some (Receive_delete_done published
+                   (delete_done_shard_generations new_data))) (system_sip sys')" by simp
+      from guarantee have queued: "executing_queued (system_sip sys)"
+        by (simp add: system_guarantee_def sip_guarantee_def)
+      from held' have "shard_held (system_sip sys') (index, shard) (Shard_generation uuid)"
+        by (simp add: held_generation_def)
+      from sip_delete_done_held[OF sip queued this]
+      have "shard_generations new_data index shard = Some (Shard_generation uuid)"
+        by (auto simp: delete_done_shard_generations_def split: option.splits)
+      with wellformed before have in_data: "index \<in> data_indices new_data"
+        using data_wellformedD[of new_data index shard]
+        by (auto simp: link_data_wellformed_def delete_data_wellformed_def)
+      from guarantee have dg: "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
+        by (simp add: system_guarantee_def)
+      from dg before have ok: "delete_position_ok (delete_view (system_common sys))
+          (Report_deleted run rewrite_map new_data published removals)"
+        unfolding delete_guarantee_def by blast
+      then obtain preserved where "removals = delete_removals run rewrite_map new_data published preserved"
+        by simp blast
+      with in_data have "index \<notin> snd removals"
+        by (auto simp: delete_removals_def removed_containers_def)
+      with after show ?thesis by (simp add: pending_containers_def)
+    qed
+  qed
+qed
+
 end
