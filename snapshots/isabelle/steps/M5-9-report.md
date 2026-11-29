@@ -146,3 +146,11 @@ final line: `0:01:57 elapsed time, 0:01:51 cpu time, factor 0.96`.
 
 ## Eleventh session (M5.6)
 - Fidelity fix D53/D54 done and building: the finalizer's results are the entry's `Shard_success` generations at `finalize_request` (event parameter), not `system_results`. Five locale hypotheses still remain.
+- New SIP lemma `sip_step_finalizing_keeps_entry` (end of `Snapshots_In_Progress_Write_Slot`): while the slot holds a finalization, a completed entry stays in the list unchanged unless the step is `Finalize_done`. It is the SIP half of the link C below.
+- Plan for item (1), decomposed (nothing of it is proved yet; each is a `_initial`/`_step` link over `system_step.cases`):
+  - C1: a finalize position holding results (`Read_existing_data`, `Write_snapshot_metadata`) has a completed entry of its snapshot with `entry_shard_results entry = results` (start: `sip_step_send_finalize_entry`; kept: `sip_step_finalizing_keeps_entry`, `link_finalize_slot`).
+  - C2: at `Await_publication` and `Report_finalized`, `new_data = add_snapshot ..` so `shard_generations new_data` is the entry's success generation where the entry has one and `existing`'s elsewhere (a consequence of C1, but the results are not kept in those positions, so state it on `new_data`).
+  - C3: the data at the published generation is `new_data` and stays (`link_root_data`, `system_step_store`, `register_data_kept`), and `existing` is the data at `expected = safe_generation` (`link_expected_safe`).
+  - Then link (1): `repository_shard_generations (sip) = shard generations of the data at safe_generation`, stated as `repository_data_at store safe = Some data` implies the equation; the finalize case is `finalize_snapshot_state` (copy := entry successes, else old) against C2, the delete case is `Delete_done` carrying `delete_done_shard_generations new_data`. Items (2) to (5) not started.
+
+- End of session: fidelity fix and one SIP lemma only; five locale hypotheses remain. Tool calls used: about 45.
