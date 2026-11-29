@@ -1,6 +1,6 @@
 # Delete and cleanup (DC)
 
-Status: partly modelled (finalize's cleanup tail in the monolith, the snapshot delete up to `Delete_done` as a primary component, M5.1, and the removal tails as a primary component, M5.2). Subsystem layer. Per-row status: [status.md](status.md).
+Status: modelled to the M5 close: the snapshot delete (M5.1), the removal tails (M5.2) and the finalize cleanup are primary components, composed with the others in the system (`System_*`), where every rely row of this contract is discharged (status.md). Not modelled: failure outcomes, the repository cleanup operation (M10), DC-G7 against an outside reader (M8). Subsystem layer. Per-row status: [status.md](status.md).
 
 ## Java
 
@@ -52,17 +52,19 @@ the old data referenced and the new data does not.
   generation after the new root is committed, and was not referenced by any in-flight operation's data when the
   list was fixed. The list is computed from the old and new data, locally, and is not recomputed later.
 - **DC-G2 (protection).** A blob that is **protected** is never removed: the safe generation's root blob, every
-  blob referenced by the safe data, every blob an in-flight finalize's data references, and the generation blobs
-  and history files that in-flight shard snapshots read. The finalize cleanup removes only root blobs below the
-  safe generation and obsolete shard generation blobs whose UUIDs are used and superseded.
+  blob referenced by the safe data, every blob an in-flight finalize's or delete's data references, the generation
+  blobs, history files and data blobs that in-flight shard snapshots read, the blobs of the closure of every running
+  restore, and the blobs of every published shard snapshot status. A removal task (finalize tail or delete tail) never
+  removes a protected blob, and a blob that a tail still has to remove never becomes protected (the rely, discharged by
+  the live set).
   **The protected set is a system-layer clause owned by DC** (cut point accepted after the M2 review). It spans shard
   records, shard statuses and the finalize record, so it belongs to no single subsystem. SH and FN each name what they
   add to it (shard-snapshotter.md, finalizer.md), and DC states the whole set.
-  The model's protected set (`protected_blobs`) covers only blobs of the kinds the finalize cleanup can remove
-  (root and shard generation blobs). It says nothing about data blobs, which several snapshots share and which a
-  later snapshot may reuse from the history it reads. A delete's removal list contains data blobs, so for it the
-  protected set must be extended with the data and `snap-` blobs of snapshots that remain and with the history files of
-  in-flight shard records. `cleanup_blobs_removable` is the pattern but does not cover this.
+  **M5-C (text corrected).** The monolith's `protected_blobs` covered only the kinds the finalize cleanup removes (root and
+  shard generation blobs). The system's protected set is `system_protected` (`System_Views`, D14): the union of the
+  components' `protects` footprints (shard snapshotter, root protocol, finalizer, delete, restore) and the blobs of the published
+  shard snapshot statuses. It covers data and `snap-` blobs, which several snapshots share. The guarantee is the clause
+  `removal_unprotected` of the removal tails, proved in every reachable state by `system_guarantee_holds_unconditional`.
 - **DC-G3 (completion before removal).** The report of completion happens before the removals, and the
   removals are not undone by anything later. Later operations may start while removals are pending, and are
   safe because of DC-G2.
@@ -73,7 +75,13 @@ the old data referenced and the new data does not.
   snapshot is either fully restorable or absent from the root data. No other snapshot is affected.
 - **DC-G6 (shared blobs).** A data blob referenced by several snapshots is removed only if no remaining snapshot
   references it and it is not listed by the new latest shard generation blob. Index metadata blobs are shared by
-  snapshots with identical metadata (`index_meta_data_generations`) and obey the same rule.
+  snapshots with identical metadata (`index_meta_data_generations`) and obey the same rule. **Index containers
+  (M5-C, D38, D39):** a container dropped whole is the container of an index that the new data of the delete does not
+  name and that no operation can name again: every index of `dropping` (the containers of a delete that has committed
+  and of every removal record not yet finished) is not a live index and was minted (clause L3, `dropping_containers`).
+  This holds because the delete's commit excludes from its drop list every index id that `SnapshotsInProgress` mentions
+  at that moment (`preserved = entry_indices`, assumption A11, JAVA-10), a later create resolves against the data at the
+  safe generation or mints a fresh id (A3, JAVA-12), and a reported finalize or delete names no index (D34).
 - **DC-G7 (no retention window).** No old root generation needs to be kept for safety (JAVA-3). A reader that
   reads a stale root only fails on blobs of snapshots that were deleted, which it is not owed, or is a writer that
   will fail because it is not master. Other masters never touch shard generation blobs.
@@ -81,8 +89,9 @@ the old data referenced and the new data does not.
 ## Rely conditions
 
 - **DC-R1 (nothing running).** No shard snapshot, finalize or other delete runs on the repository while a
-  delete reaches its removal and during the delete's own shard generation rewrite. Discharged by: SIP-G3,
-  SIP-G4.
+  delete reaches its removal and during the delete's own shard generation rewrite. Discharged by: SIP-G3
+  (a delete executes only when there is no entry, and entries added meanwhile have every shard queued,
+  `executing_queued`), SIP-G4. A finalize's cleanup tail and an earlier delete's tail can still run.
 - **DC-R2 (publication).** The new root is committed when RP reports done, atomically. Discharged by: RP-G4.
 - **DC-R3 (restores).** No restore reads a snapshot being deleted, and a restore in progress is not left without
   its blobs. Discharged by: SIP-G7. The finalize cleanup is separate: it removes kinds a restore never reads
@@ -97,8 +106,9 @@ the old data referenced and the new data does not.
   generation blob of each of its shards has an entry that includes the files of that snapshot's shard-level `snap-` blob. The delete
   component takes this as a guard on its start rule. Discharged by: SH-G6 together with FN-G1 (the blob written for a snapshot is
   the history plus an entry with its files, and the data keeps earlier snapshots with their shard generations), and by DC-G5 for an
-  earlier delete (the rewritten blob lists exactly the remaining entries). It is a system-layer clause, proved at M5.4 and M6.1.
-  Until then it is an undischarged obligation.
+  earlier delete (the rewritten blob lists exactly the remaining entries). **M5-C:** it is *not* discharged at the system layer: the guard
+  `delete_data_sound` of the delete's start stands for a system clause (`link_history_sound`) that no `System_*` theory states. It
+  excludes no step of the model's own writers, but it is an assumption in the shape of a guard. To be proved with SH-G6 (M6.1, M6.2: `fault-plan.md`).
 
 ## Independence
 
@@ -122,7 +132,7 @@ The finalize cleanup is built: `Blob_Store_Repository.thy` (the record `cleanup_
 `cleanup_blobs_removable` and `cleanup_blobs_superseded`, DC-G1, DC-G2). DC-G1 and DC-G2 are proved for it. DC-G3 is how
 the record is built: the list is fixed in the commit step and the deletes run later, one blob per step in any order.
 DC-G7 holds as written but only against the master, which reads the safe generation: it is exercised by no reader
-until the remote reader (M8). The snapshot delete, DC-G4 to DC-G6 and the repository cleanup are not built.
+until the remote reader (M8). The snapshot delete and DC-G4 to DC-G6 are built (below); the repository cleanup operation is not (M10).
 The cleanup list is not a bulk call: a failed or partial bulk delete is not modelled.
 
 **The delete component** (M5.1: `Repository_Data_Remove`, `Delete_Snapshots_Contract`, `_Rely`, `_Steps`, `_Writes`, `_Guarantees`; imports data-level theories only).
