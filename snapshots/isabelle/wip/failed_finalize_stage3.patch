@@ -42,10 +42,123 @@ index ec5f702..e149c52 100644
      link_generations_chosen_step[OF guarantee chosen_generations data step]
      link_store_typed_step[OF guarantee store_typed step]
 diff --git a/snapshots/isabelle/System_Copy_Links.thy b/snapshots/isabelle/System_Copy_Links.thy
-index 7b235cf..3242c27 100644
+index 7b235cf..15b428e 100644
 --- a/snapshots/isabelle/System_Copy_Links.thy
 +++ b/snapshots/isabelle/System_Copy_Links.thy
-@@ -481,6 +481,10 @@ next
+@@ -31,7 +31,8 @@ lemma system_step_finalize_copy:
+                    (system_finalize sys')
+                    shared_after
+                \<and> ((\<forall>response. event \<noteq> Some (Root_published response))
+-                    \<longrightarrow> repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)))"
++                    \<longrightarrow> repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)))
++         \<or> system_finalize sys' = None"
+   using assms
+ proof (cases rule: system_step.cases)
+   case (sip_alone event sip_after)
+@@ -81,6 +82,10 @@ next
+   case (restore_marker marker restore_after sip_after)
+   from sip_step_copy_stays[OF restore_marker(3)] restore_marker(4,5)
+   show ?thesis by auto
++next
++  case (finalize_write_failed failed_id finalize_after shared_after sip_after)
++  from finalizer_fault_step_failure_ends[OF finalize_write_failed(2)] finalize_write_failed(4)
++  show ?thesis by simp
+ qed (auto)
+ 
+ 
+@@ -127,8 +132,7 @@ definition link_finalize_copy :: "system \<Rightarrow> bool"
+   where "link_finalize_copy sys =
+     (\<forall>position existing. system_finalize sys = Some position
+        \<longrightarrow> finalize_position_existing position = Some existing
+-       \<longrightarrow> (\<forall>key. delete_done_shard_generations existing key
+-                  = repository_shard_generations (system_sip sys) key))"
++       \<longrightarrow> finalize_copy_agrees sys existing)"
+ 
+ lemma link_finalize_copy_initial:
+   assumes "system_initial sys"
+@@ -141,14 +145,14 @@ lemma link_finalize_copy_step:
+   shows "link_finalize_copy sys'"
+   unfolding link_finalize_copy_def
+ proof (intro allI impI)
+-  fix position' existing' key
++  fix position' existing'
+   assume new: "system_finalize sys' = Some position'"
+     and ex: "finalize_position_existing position' = Some existing'"
++  from system_step_handed_grows[OF step] have grows: "system_handed sys \<subseteq> system_handed sys'" .
+   have not_emitting: "\<not> finalize_position_emitting position'"
+     using ex by (cases position') auto
+-  from system_step_finalize_copy[OF step] show
+-    "delete_done_shard_generations existing' key = repository_shard_generations (system_sip sys') key"
+-  proof (rule disjE)
++  from system_step_finalize_copy[OF step] show "finalize_copy_agrees sys' existing'"
++  proof (elim disjE)
+     assume first: "system_finalize sys' = system_finalize sys
+                    \<and> (repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
+                       \<or> (\<exists>reported reported_shards.
+@@ -165,13 +169,12 @@ proof (intro allI impI)
+                             (system_sip sys'))"
+       by blast+
+     from same new have old: "system_finalize sys = Some position'" by simp
+-    from fc old ex have eq: "delete_done_shard_generations existing' key
+-        = repository_shard_generations (system_sip sys) key"
++    from fc old ex have eq: "finalize_copy_agrees sys existing'"
+       using fc[unfolded link_finalize_copy_def] old ex by blast
+     show ?thesis
+     proof (cases "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)")
+       case True
+-      with eq show ?thesis by simp
++      show ?thesis by (rule finalize_copy_agrees_frame[OF True grows eq])
+     next
+       case False
+       with rest obtain reported reported_shards where
+@@ -248,15 +251,13 @@ proof (intro allI impI)
+       "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)" by blast
+     have old_eq: "\<And>position. system_finalize sys = Some position
+          \<Longrightarrow> finalize_position_existing position = Some existing'
+-         \<Longrightarrow> delete_done_shard_generations existing' key
+-             = repository_shard_generations (system_sip sys') key"
++         \<Longrightarrow> finalize_copy_agrees sys' existing'"
+   proof -
+     fix position
+     assume "system_finalize sys = Some position" "finalize_position_existing position = Some existing'"
+-    then have "delete_done_shard_generations existing' key = repository_shard_generations (system_sip sys) key"
++    then have "finalize_copy_agrees sys existing'"
+       using fc[unfolded link_finalize_copy_def] by blast
+-    with copy_same show "delete_done_shard_generations existing' key
+-             = repository_shard_generations (system_sip sys') key" by simp
++    from finalize_copy_agrees_frame[OF copy_same grows this] show "finalize_copy_agrees sys' existing'" .
+   qed
+     from shape' show ?thesis
+     proof (elim disjE exE conjE)
+@@ -278,13 +279,11 @@ proof (intro allI impI)
+         by (auto simp: link_expected_safe_def)
+       with copy obtain repository_data where
+         data: "repository_data_at (system_store (system_common sys)) expected = Some repository_data"
+-        and gens: "\<And>index shard. repository_shard_generations (system_sip sys) (index, shard)
+-                     = delete_done_shard_generations repository_data (index, shard)"
+-        by (auto simp: link_shard_copy_def)
++        and gens: "finalize_copy_agrees sys repository_data"
++        by (auto simp: link_shard_copy_def finalize_copy_agrees_def)
+       from data at have "repository_data = existing'" by simp
+-      with gens copy_same obtain index shard where "key = (index, shard)" by (cases key) auto
+-      with \<open>repository_data = existing'\<close> gens copy_same
+-      show ?thesis by simp
++      with gens have "finalize_copy_agrees sys existing'" by simp
++      from finalize_copy_agrees_frame[OF copy_same grows this] show ?thesis .
+     next
+       fix snapshot_id results expected metas outstanding outstanding'
+       assume "system_finalize sys = Some (Write_snapshot_metadata
+@@ -306,6 +305,9 @@ proof (intro allI impI)
+                                               {})"
+       then show ?thesis by (rule old_eq) simp
+     qed
++  next
++    assume "system_finalize sys' = None"
++    with new show ?thesis by simp
+   qed
+ qed
+ 
+@@ -481,6 +483,10 @@ next
      by simp
    from finalizer_step_commit_event[OF finalize_list(2) before fafter]
    show ?thesis by simp
@@ -56,6 +169,88 @@ index 7b235cf..3242c27 100644
  qed (use before after in simp_all)
  
  definition link_held_cleanup :: "system \<Rightarrow> bool"
+@@ -705,8 +711,7 @@ definition link_delete_copy :: "system \<Rightarrow> bool"
+   where "link_delete_copy sys =
+     (\<forall>position old. system_delete sys = Some position
+        \<longrightarrow> delete_position_old position = Some old
+-       \<longrightarrow> (\<forall>key. delete_done_shard_generations old key
+-                  = repository_shard_generations (system_sip sys) key))"
++       \<longrightarrow> finalize_copy_agrees sys old)"
+ 
+ lemma link_delete_copy_initial:
+   assumes "system_initial sys"
+@@ -722,15 +727,15 @@ lemma link_delete_copy_step:
+   shows "link_delete_copy sys'"
+   unfolding link_delete_copy_def
+ proof (intro allI impI)
+-  fix position' old' key
++  fix position' old'
+   assume new: "system_delete sys' = Some position'"
+     and ex: "delete_position_old position' = Some old'"
++  from system_step_handed_grows[OF step] have grows: "system_handed sys \<subseteq> system_handed sys'" .
+   have not_emitting: "\<not> delete_position_emitting position'"
+     using ex by (cases position') auto
+   from guarantee have dg: "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
+     by (simp add: system_guarantee_def)
+-  from system_step_delete_copy[OF step] show
+-    "delete_done_shard_generations old' key = repository_shard_generations (system_sip sys') key"
++  from system_step_delete_copy[OF step] show "finalize_copy_agrees sys' old'"
+   proof (rule disjE)
+     assume first: "system_delete sys' = system_delete sys
+                    \<and> (repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
+@@ -748,13 +753,12 @@ proof (intro allI impI)
+                             (system_sip sys'))"
+       by blast+
+     from same new have old: "system_delete sys = Some position'" by simp
+-    from dc old ex have eq: "delete_done_shard_generations old' key
+-        = repository_shard_generations (system_sip sys) key"
++    from dc old ex have eq: "finalize_copy_agrees sys old'"
+       using dc[unfolded link_delete_copy_def] old ex by blast
+     show ?thesis
+     proof (cases "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)")
+       case True
+-      with eq show ?thesis by simp
++      show ?thesis by (rule finalize_copy_agrees_frame[OF True grows eq])
+     next
+       case False
+       with rest obtain snapshot_id published where
+@@ -798,15 +802,13 @@ proof (intro allI impI)
+     note run = delete_step_run[OF fstep]
+     have old_eq: "\<And>position. system_delete sys = Some position
+          \<Longrightarrow> delete_position_old position = Some old'
+-         \<Longrightarrow> delete_done_shard_generations old' key
+-             = repository_shard_generations (system_sip sys') key"
++         \<Longrightarrow> finalize_copy_agrees sys' old'"
+     proof -
+       fix position
+       assume "system_delete sys = Some position" "delete_position_old position = Some old'"
+-      then have "delete_done_shard_generations old' key = repository_shard_generations (system_sip sys) key"
++      then have "finalize_copy_agrees sys old'"
+         using dc[unfolded link_delete_copy_def] by blast
+-      with copy_same show "delete_done_shard_generations old' key
+-             = repository_shard_generations (system_sip sys') key" by simp
++      from finalize_copy_agrees_frame[OF copy_same grows this] show "finalize_copy_agrees sys' old'" .
+     qed
+     show ?thesis
+     proof (cases position')
+@@ -839,13 +841,12 @@ proof (intro allI impI)
+           by (auto simp: link_expected_safe_def)
+         with copy obtain repository_data where
+           data: "repository_data_at (system_store (system_common sys)) expected = Some repository_data"
+-          and gens: "\<And>index shard. repository_shard_generations (system_sip sys) (index, shard)
+-                       = delete_done_shard_generations repository_data (index, shard)"
+-          by (auto simp: link_shard_copy_def)
++          and gens: "finalize_copy_agrees sys repository_data"
++          by (auto simp: link_shard_copy_def finalize_copy_agrees_def)
+         from data ok have "repository_data = run_old run'" by simp
+         with ex Rewrite_shards have old'_eq: "repository_data = old'" by simp
+-        from gens copy_same obtain index shard where "key = (index, shard)" by (cases key) auto
+-        with old'_eq gens copy_same show ?thesis by simp
++        with gens have "finalize_copy_agrees sys old'" by simp
++        from finalize_copy_agrees_frame[OF copy_same grows this] show ?thesis .
+       qed
+     next
+       case (Await_publication run' rewrite_map' new_data')
 diff --git a/snapshots/isabelle/System_Data_Wellformed.thy b/snapshots/isabelle/System_Data_Wellformed.thy
 index e1081a0..555a77f 100644
 --- a/snapshots/isabelle/System_Data_Wellformed.thy
@@ -470,7 +665,7 @@ index 9459917..6ff8ed1 100644
            and fresh: "event_snapshots event \<inter> system_created sys = {}" by blast
          have "\<forall>entry' \<in> set (entries (system_sip sys')). snapshot entry' = snapshot_id
 diff --git a/snapshots/isabelle/System_Shard_Generation_Links.thy b/snapshots/isabelle/System_Shard_Generation_Links.thy
-index 55c0329..f0c3b16 100644
+index 55c0329..fef208b 100644
 --- a/snapshots/isabelle/System_Shard_Generation_Links.thy
 +++ b/snapshots/isabelle/System_Shard_Generation_Links.thy
 @@ -242,7 +242,22 @@ lemma system_step_copy_cases:
@@ -670,7 +865,23 @@ index 55c0329..f0c3b16 100644
    next
      case (finalize_request request sip_after finalize_after)
      obtain snapshot_id expected request_results where
-@@ -781,7 +849,7 @@ proof -
+@@ -771,28 +839,28 @@ proof -
+     from assms(6) obtain data0 where at0: "repository_data_at (system_store (system_common sys))
+                                               (safe_generation (system_sip sys)) = Some data0"
+       and copy: "\<forall>index shard. repository_shard_generations (system_sip sys) (index, shard)
+-                    = delete_done_shard_generations data0 (index, shard)"
++                    = delete_done_shard_generations data0 (index, shard)
++                  \<or> ((index, shard), repository_shard_generations (system_sip sys) (index, shard))
++                      \<in> system_handed sys"
+       by (auto simp: link_shard_copy_def)
+     from at at0 safe have "data0 = existing" by simp
+-    with copy have copy': "\<And>index shard. repository_shard_generations (system_sip sys) (index, shard)
+-                              = delete_done_shard_generations existing (index, shard)" by simp
++    with copy have agrees: "finalize_copy_agrees sys existing" by (simp add: finalize_copy_agrees_def)
++    have agrees': "finalize_copy_agrees sys' existing"
++      by (rule finalize_copy_agrees_frame[OF _ grows agrees]) (simp add: root_request_finalize)
+     have new_data: "new_data = add_snapshot snapshot_id results metas existing"
+       using data fresh by (simp add: finalize_add_snapshot_def)
      have gens: "\<forall>key :: index_id \<times> nat. delete_done_shard_generations new_data key =
          (case shards entry key of
             Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
@@ -679,7 +890,9 @@ index 55c0329..f0c3b16 100644
      proof
        fix key :: "index_id \<times> nat"
        obtain index shard where key: "key = (index, shard)" by (cases key)
-@@ -791,8 +859,8 @@ proof -
+-      have copy_key: "repository_shard_generations (system_sip sys) key
+-                        = delete_done_shard_generations existing key"
+-        using copy' key by simp
        show "delete_done_shard_generations new_data key =
          (case shards entry key of
             Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
@@ -690,7 +903,15 @@ index 55c0329..f0c3b16 100644
          by (cases "shards entry key")
             (auto simp: entry_shard_results_def delete_done_shard_generations_def add_snapshot_def
               split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
-@@ -824,7 +892,7 @@ proof -
+@@ -802,6 +870,7 @@ proof -
+     ultimately show ?thesis
+       using new entry gens
+       using fresh new_data
++      using agrees'
+       by (auto simp: link_finalize_results_def link_finalize_data_def finalize_data_from_entry_def)
+   next
+     case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data
+@@ -824,7 +893,7 @@ proof -
      obtain targets expected where request: "request = Delete_start targets expected" by (cases request)
      from delete_request have "system_sip sys' = sip_after" "system_finalize sys' = system_finalize sys"
        by auto
@@ -699,7 +920,7 @@ index 55c0329..f0c3b16 100644
      show ?thesis by blast
    next
      case (root_request_delete request delete_after root_after)
-@@ -833,12 +901,12 @@ proof -
+@@ -833,12 +902,12 @@ proof -
      case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data delete_after publish_sip)
      from root_publish_delete have "system_sip sys' = publish_sip" "system_finalize sys' = system_finalize sys"
        by auto
@@ -714,7 +935,7 @@ index 55c0329..f0c3b16 100644
    next
      case (finalize_list request finalize_after removal_after)
      from finalizer_step_shape[OF finalize_list(2)]
-@@ -853,44 +921,74 @@ proof -
+@@ -853,44 +922,74 @@ proof -
      case (restore_marker marker restore_after sip_after)
      from restore_marker have "system_sip sys' = sip_after" "system_finalize sys' = system_finalize sys"
        by auto
@@ -812,7 +1033,7 @@ index 55c0329..f0c3b16 100644
      qed
    next
      assume "\<exists>snapshot_id reported expected existing new_data finalize_after sip_after.
-@@ -944,7 +1042,7 @@ proof -
+@@ -944,7 +1043,7 @@ proof -
        "\<forall>key. delete_done_shard_generations new_data key =
           (case shards entry0 key of
              Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
@@ -821,7 +1042,7 @@ index 55c0329..f0c3b16 100644
        by (auto simp: finalize_data_from_entry_def)
      from sip_step_finalize_done_copy[OF sip] obtain before entry after where
        entries: "entries (system_sip sys) = before @ entry # after" "snapshot entry = snapshot_id"
-@@ -957,10 +1055,63 @@ proof -
+@@ -957,10 +1056,64 @@ proof -
        by (simp add: system_guarantee_def sip_guarantee_def)
      from entries entry0 have "entry0 = entry"
        using distinct_snapshots_same[OF distinct entry0(1)] by auto
@@ -841,10 +1062,11 @@ index 55c0329..f0c3b16 100644
 +            \<or> ((index, shard), repository_shard_generations (system_sip sys') (index, shard))
 +                \<in> system_handed sys'"
 +      proof -
-+        from entry0(3) \<open>entry0 = entry\<close> have e3: "\<And>key. delete_done_shard_generations new_data key =
++        have e3: "\<And>key. delete_done_shard_generations new_data key =
 +            (case shards entry key of
 +               Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
-+             | _ \<Rightarrow> delete_done_shard_generations existing key)" by (cases key) simp
++             | _ \<Rightarrow> delete_done_shard_generations existing key)"
++          using spec[OF entry0(3)] \<open>entry0 = entry\<close> by metis
 +        from copy' sipeq have c3: "repository_shard_generations (system_sip sys') (index, shard) =
 +            (case shards entry (index, shard) of
 +               Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
