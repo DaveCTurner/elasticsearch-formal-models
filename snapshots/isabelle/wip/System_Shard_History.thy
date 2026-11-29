@@ -1,0 +1,230 @@
+theory System_Shard_History
+  imports "Snapshots.System_Flight_Removals"
+begin
+
+section \<open>The history of the shard generations along the master's chain of listing (SH-G6 at the system layer)\<close>
+
+text \<open>
+  The listing of a shard shard_gen blob, as the shard_gen the master holds names it: the empty
+  map for a shard with no shard_gen yet, else the content of the blob (none if the blob is absent).
+\<close>
+
+definition generation_entries ::
+  "repository_blob_store \<Rightarrow> index_id \<times> shard_id \<Rightarrow> shard_generation \<Rightarrow> shard_snapshot_files option"
+  where "generation_entries store key shard_gen =
+    (case shard_gen of
+       New_shard_generation \<Rightarrow> Some Map.empty
+     | Shard_generation uuid \<Rightarrow>
+         (case store (Shard_generation_blob (fst key) (snd key) uuid) of
+            Some (Shard_generation_content listing) \<Rightarrow> Some listing
+          | _ \<Rightarrow> None))"
+
+text \<open>
+  The shard_gen blob @{text later} lists everything the shard_gen blob @{text earlier} lists, each
+  entry unchanged: the later shard snapshot was built on the history of the earlier one.
+\<close>
+
+definition generation_extends ::
+  "repository_blob_store \<Rightarrow> index_id \<times> shard_id \<Rightarrow> shard_generation \<Rightarrow> shard_generation \<Rightarrow> bool"
+  where "generation_extends store key earlier later =
+    (\<forall>listing_earlier listing_later.
+       generation_entries store key earlier = Some listing_earlier
+       \<longrightarrow> generation_entries store key later = Some listing_later
+       \<longrightarrow> listing_earlier \<subseteq>\<^sub>m listing_later)"
+
+text \<open>
+  A reported shard snapshot of an entry: the shard_gen blob it reported has an entry for the
+  snapshot that includes the files of the shard-level @{text "snap-"} blob.
+\<close>
+
+definition success_files ::
+  "repository_blob_store \<Rightarrow> index_id \<times> shard_id \<Rightarrow> snapshot_entry \<Rightarrow> shard_generation \<Rightarrow> bool"
+  where "success_files store key entry shard_gen =
+    (\<forall>files listing.
+       store (Shard_snapshot_blob (fst key) (snd key) (snapshot entry)) = Some (Shard_snapshot_content files)
+       \<longrightarrow> generation_entries store key shard_gen = Some listing
+       \<longrightarrow> entry_includes listing (snapshot_name_of (snapshot entry)) files)"
+
+text \<open>
+  The chain of one shard along the listing, in order, from the shard_gen that the master's copy
+  of the repository data holds: each reported shard snapshot extends the previous shard_gen, and
+  covers its own files. The running shard_gen is the last success so far.
+\<close>
+
+primrec shard_chain_ok ::
+  "repository_blob_store \<Rightarrow> index_id \<times> shard_id \<Rightarrow> shard_generation \<Rightarrow> snapshot_entry list \<Rightarrow> bool"
+  where "shard_chain_ok store key current [] = True"
+  | "shard_chain_ok store key current (entry # rest) =
+      (case shards entry key of
+         Some (Shard_Snapshot_Status.Shard_success shard_gen) \<Rightarrow>
+           success_files store key entry shard_gen
+           \<and> generation_extends store key current shard_gen
+           \<and> shard_chain_ok store key shard_gen rest
+       | _ \<Rightarrow> shard_chain_ok store key current rest)"
+
+primrec shard_chain_end :: "index_id \<times> shard_id \<Rightarrow> shard_generation \<Rightarrow> snapshot_entry list \<Rightarrow> shard_generation"
+  where "shard_chain_end key current [] = current"
+  | "shard_chain_end key current (entry # rest) =
+      shard_chain_end key
+        (case shards entry key of
+           Some (Shard_Snapshot_Status.Shard_success shard_gen) \<Rightarrow> shard_gen
+         | _ \<Rightarrow> current) rest"
+
+lemma shard_chain_end_latest:
+  "shard_chain_end key current entry_list = latest_generation current (chain key entry_list)"
+  by (induction entry_list arbitrary: current) (auto split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+
+lemma shard_chain_ok_append:
+  "shard_chain_ok store key current (before @ after)
+   = (shard_chain_ok store key current before
+      \<and> shard_chain_ok store key (shard_chain_end key current before) after)"
+  by (induction before arbitrary: current) (auto split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+
+lemma shard_chain_ok_no_success:
+  assumes "\<forall>entry \<in> set entry_list. \<forall>shard_gen. shards entry key \<noteq> Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+  shows "shard_chain_ok store key current entry_list"
+  using assms by (induction entry_list arbitrary: current) (auto split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+
+lemma shard_chain_ok_hand_over:
+  "shard_chain_ok store key current (hand_over_shard key0 shard_gen entry_list)
+   = shard_chain_ok store key current entry_list"
+proof (induction entry_list arbitrary: current)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons entry rest)
+  show ?case
+  proof (cases "shards entry key0 = Some Shard_queued")
+    case True
+    then show ?thesis
+      by (cases "key = key0") (auto simp: success_files_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+  next
+    case False
+    then show ?thesis using Cons by (auto split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+  qed
+qed
+
+
+definition link_shard_chain :: "system \<Rightarrow> bool"
+  where "link_shard_chain sys =
+    (\<forall>key. shard_chain_ok
+             (system_store (system_common sys))
+             key
+             (repository_shard_generations (system_sip sys) key)
+             (entries (system_sip sys)))"
+
+lemma generation_extends_report:
+  assumes "history_follows store (index, shard) history shard_before"
+    and "record_entries_agree store (Report_result snapshot_id index shard new history)"
+  shows "generation_extends store (index, shard) shard_before (Shard_generation new)"
+proof -
+  from assms(2) obtain listing files where
+    content: "store (Shard_generation_blob index shard new) = Some (Shard_generation_content listing)"
+    and built: "listing = with_added_snapshot history (snapshot_name_of snapshot_id) files"
+    and fresh: "history (snapshot_name_of snapshot_id) = None" by auto
+  have grows: "history \<subseteq>\<^sub>m listing"
+    using built fresh by (auto simp: map_le_def with_added_snapshot_def)
+  show ?thesis unfolding generation_extends_def
+  proof (intro allI impI)
+    fix listing_earlier listing_later
+    assume earlier: "generation_entries store (index, shard) shard_before = Some listing_earlier"
+      and later: "generation_entries store (index, shard) (Shard_generation new) = Some listing_later"
+    from later content have "listing_later = listing" by (simp add: generation_entries_def)
+    moreover from assms(1) earlier have "listing_earlier = history"
+      unfolding history_follows_def by (auto simp: generation_entries_def)
+    ultimately show "listing_earlier \<subseteq>\<^sub>m listing_later" using grows by simp
+  qed
+qed
+
+lemma shard_chain_ok_report:
+  assumes guarantee: "system_guarantee sys"
+    and init: "link_records_init sys"
+    and chain: "link_shard_chain sys"
+    and reported: "system_shard sys (index, shard) = Some (Report_result snapshot_id index shard new history)"
+    and step: "sip_step (system_sip sys)
+                 (Some (Receive_shard_result
+                          (Shard_snapshot_result snapshot_id index shard (Shard_snapshot_success (Shard_generation new)))))
+                 sip'"
+  shows "\<forall>key. shard_chain_ok (system_store (system_common sys)) key (repository_shard_generations sip' key) (entries sip')"
+  using step
+proof (cases rule: sip_step.cases)
+  case (update_shard_snapshot_status before entry after previous)
+  have entries_eq: "entries (system_sip sys) = before @ entry # after"
+    and entry_snapshot: "snapshot entry = snapshot_id"
+    and entry_init: "shards entry (index, shard) = Some (Shard_Snapshot_Status.Shard_init previous)"
+    using update_shard_snapshot_status by simp_all
+  have copy: "repository_shard_generations sip' = repository_shard_generations (system_sip sys)"
+    using update_shard_snapshot_status by simp
+  have new_entries: "entries sip' = before @ entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_success (Shard_generation new))\<rparr>
+                       # hand_over_shard (index, shard) (Shard_generation new) after"
+    using update_shard_snapshot_status by simp
+  from guarantee have sip_g: "sip_guarantee (system_sip sys) ()" and shard_g: "shard_guarantee (system_shard sys) (shard_view (system_common sys))"
+    by (simp_all add: system_guarantee_def)
+  from sip_g have queueing: "queueing (system_sip sys)" and distinct: "distinct_snapshots (system_sip sys)"
+    by (simp_all add: sip_guarantee_def)
+  from shard_guarantee_sound[OF shard_g reported] have sound: "shard_record_sound (index, shard) (Report_result snapshot_id index shard new history) (shard_view (system_common sys))" .
+  then have agree: "record_entries_agree (system_store (system_common sys)) (Report_result snapshot_id index shard new history)"
+    by (simp add: shard_record_sound_def shard_view_def)
+  from init[unfolded link_records_init_def, rule_format, OF reported] obtain shard_before entry' where
+    member: "entry' \<in> set (entries (system_sip sys))"
+    and named: "snapshot entry' = snapshot_id"
+    and init': "shards entry' (index, shard) = Some (Shard_Snapshot_Status.Shard_init shard_before)"
+    and previous_ok: "history_follows (system_store (system_common sys)) (index, shard) history shard_before"
+    by (auto simp: record_previous_ok.simps)
+  have inj: "inj_on snapshot (set (entries (system_sip sys)))"
+    using distinct unfolding distinct_snapshots_def by (simp add: distinct_map)
+  have entry_member: "entry \<in> set (entries (system_sip sys))" using entries_eq by simp
+  from inj_onD[OF inj _ member entry_member] named entry_snapshot
+  have same_entry: "entry' = entry" by simp
+  with init' entry_init have previous_eq: "shard_before = previous" by simp
+  have chain_before: "chain (index, shard) (entries (system_sip sys))
+                      = chain (index, shard) before @ Shard_Snapshot_Status.Shard_init previous # chain (index, shard) after"
+    using entries_eq entry_init by (simp add: chain_append)
+  from queueing_hand_over[OF queueing chain_before]
+  have previous_latest: "previous = latest_generation (repository_shard_generations (system_sip sys) (index, shard)) (chain (index, shard) before)" .
+  from queueing_sorted[OF queueing, of "(index, shard)"] chain_before
+  have sorted: "sorted_wrt chain_before (chain (index, shard) before @ Shard_Snapshot_Status.Shard_init previous # chain (index, shard) after)"
+    by simp
+  then have queued_after: "\<forall>status \<in> set (chain (index, shard) after). status = Shard_queued"
+    by (simp add: sorted_wrt_append chain_before_def)
+  have after_ok: "\<forall>entry2 \<in> set after. \<forall>shard_gen. shards entry2 (index, shard) \<noteq> Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+  proof (intro ballI allI notI)
+    fix entry2 shard_gen
+    assume "entry2 \<in> set after" and "shards entry2 (index, shard) = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+    then have "Shard_Snapshot_Status.Shard_success shard_gen \<in> set (chain (index, shard) after)"
+      by (auto simp: chain_members)
+    with queued_after show False by auto
+  qed
+  have cur_eq: "shard_chain_end (index, shard) (repository_shard_generations (system_sip sys) (index, shard)) before = previous"
+    using previous_latest by (simp add: shard_chain_end_latest)
+  from agree previous_ok previous_eq have extends:
+    "generation_extends (system_store (system_common sys)) (index, shard) previous (Shard_generation new)"
+    using generation_extends_report[OF _ agree] by simp
+  from agree have files_ok: "success_files (system_store (system_common sys)) (index, shard)
+        (entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_success (Shard_generation new))\<rparr>)
+        (Shard_generation new)"
+    unfolding success_files_def using entry_snapshot
+    by (auto simp: generation_entries_def entry_includes_def with_added_snapshot_def)
+  show ?thesis
+  proof
+    fix key
+    show "shard_chain_ok (system_store (system_common sys)) key (repository_shard_generations sip' key) (entries sip')"
+    proof (cases "key = (index, shard)")
+      case True
+      with chain[unfolded link_shard_chain_def] have old: "shard_chain_ok (system_store (system_common sys)) (index, shard)
+            (repository_shard_generations (system_sip sys) (index, shard)) (entries (system_sip sys))" by blast
+      from True show ?thesis
+        using copy new_entries cur_eq extends files_ok after_ok
+        by (simp add: shard_chain_ok_append shard_chain_ok_hand_over shard_chain_ok_no_success) (use old entries_eq shard_chain_ok_append in simp)
+    next
+      case False
+      with chain[unfolded link_shard_chain_def] have old: "shard_chain_ok (system_store (system_common sys)) key
+            (repository_shard_generations (system_sip sys) key) (entries (system_sip sys))" by blast
+      from False show ?thesis
+        using old copy new_entries entries_eq
+        by (simp add: shard_chain_ok_append shard_chain_ok_hand_over success_files_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+    qed
+  qed
+qed
+
+end
