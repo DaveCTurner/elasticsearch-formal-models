@@ -1,0 +1,567 @@
+theory System_Sound_History
+  imports "Snapshots.System_Create_Safety"
+begin
+
+section \<open>The data at the safe generation is sound for a delete (the sound shard history, system level)\<close>
+
+text \<open>
+  The data at the safe generation, the one a delete reads, is sound for it (@{const delete_data_sound}),
+  and its snapshot names, together with the names of the snapshots the master is creating, are
+  distinct. The names are distinct because the master refuses a create whose name is the name of an
+  entry (the rule @{text create_snapshot}) and the system refuses one whose name is in the data of the
+  safe generation (@{const create_name_ok}); a finalize moves a snapshot from the entries to the
+  data, a delete only shrinks the data. The history of every shard is sound because a finalize
+  builds the data it publishes from the data at the safe generation by adding the snapshot with the
+  generation of its own result, and the chain of shard generations (@{const link_shard_chain})
+  shows that the generation of the result lists every snapshot that the older generation lists.
+  This is the link the delete's start guard needs (DC-R7, D12): it is proved over the reachable
+  states after the live set, because its step needs the guarantees of the state after the step.
+\<close>
+
+definition link_history_sound :: "system \<Rightarrow> bool"
+  where "link_history_sound sys =
+    (\<forall>data. repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+              = Some data
+       \<longrightarrow> history_sound (system_store (system_common sys)) data
+         \<and> inj_on snapshot_name_of (snapshots data \<union> entry_snapshots (system_sip sys)))"
+
+lemma link_history_sound_initial:
+  assumes "system_initial sys"
+  shows "link_history_sound sys"
+  using assms
+  by (auto simp: link_history_sound_def system_initial_def sip_initial_def initial_sip_state_def
+      entry_snapshots_def repository_data_at_def empty_repository_data_def history_sound_def)
+
+subsection \<open>Names\<close>
+
+lemma sip_step_create_name:
+  assumes "sip_step state (Some (Create_snapshot snapshot_id keys)) state'"
+  shows "\<forall>entry \<in> set (entries state). snapshot_name_of (snapshot entry) \<noteq> snapshot_name_of snapshot_id"
+  using assms by (cases rule: sip_step.cases) auto
+
+lemma system_step_sip_names:
+  assumes "system_step participants sys sys'"
+  shows "system_sip sys' = system_sip sys
+         \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys') \<and> create_name_ok sys event)"
+  using assms by (cases rule: system_step.cases) (auto simp: create_name_ok_def)
+
+lemma names_step:
+  assumes inj: "inj_on snapshot_name_of (snapshots data \<union> entry_snapshots (system_sip sys))"
+    and at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some data"
+    and step: "sip_step (system_sip sys) event sip_after" and name_ok: "create_name_ok sys event"
+  shows "inj_on snapshot_name_of (snapshots data \<union> entry_snapshots sip_after)"
+proof (cases event)
+  case None
+  with sip_step_entry_snapshots[OF step] show ?thesis
+    by (intro inj_on_subset[OF inj]) auto
+next
+  case (Some sip_event)
+  show ?thesis
+  proof (cases sip_event)
+    case (Create_snapshot snapshot_id keys)
+    with Some step have names: "\<forall>entry \<in> set (entries (system_sip sys)).
+                                 snapshot_name_of (snapshot entry) \<noteq> snapshot_name_of snapshot_id"
+      by (simp add: sip_step_create_name)
+    from Some Create_snapshot name_ok at have fresh: "snapshot_name_of snapshot_id
+                                                       \<notin> snapshot_name_of ` snapshots data"
+      by (auto simp: create_name_ok_def)
+    from names have "snapshot_name_of snapshot_id \<notin> snapshot_name_of ` entry_snapshots (system_sip sys)"
+      by (auto simp: entry_snapshots_def)
+    with fresh have "snapshot_name_of snapshot_id
+                       \<notin> snapshot_name_of ` (snapshots data \<union> entry_snapshots (system_sip sys))"
+      by auto
+    with inj have "inj_on snapshot_name_of (insert snapshot_id
+                                               (snapshots data \<union> entry_snapshots (system_sip sys)))"
+      by (subst inj_on_insert) (auto intro: image_eqI)
+    moreover from sip_step_entry_snapshots[OF step] Some Create_snapshot
+    have "snapshots data \<union> entry_snapshots sip_after
+          \<subseteq> insert snapshot_id (snapshots data \<union> entry_snapshots (system_sip sys))" by auto
+    ultimately show ?thesis by (rule inj_on_subset)
+  next
+    case (Send_finalize_request request)
+    with Some sip_step_entry_snapshots[OF step] show ?thesis by (intro inj_on_subset[OF inj]) auto
+  next
+    case (Receive_finalize_response response)
+    with Some sip_step_entry_snapshots[OF step] show ?thesis by (intro inj_on_subset[OF inj]) auto
+  next
+    case (Send_delete_request request)
+    with Some sip_step_entry_snapshots[OF step] show ?thesis by (intro inj_on_subset[OF inj]) auto
+  next
+    case (Receive_delete_published published reported_shards)
+    with Some sip_step_entry_snapshots[OF step] show ?thesis by (intro inj_on_subset[OF inj]) auto
+  next
+    case (Receive_delete_done published)
+    with Some sip_step_entry_snapshots[OF step] show ?thesis by (intro inj_on_subset[OF inj]) auto
+  next
+    case (Delete_snapshots targets)
+    with Some sip_step_entry_snapshots[OF step] show ?thesis by (intro inj_on_subset[OF inj]) auto
+  next
+    case Cleanup_repository
+    with Some sip_step_entry_snapshots[OF step] show ?thesis by (intro inj_on_subset[OF inj]) auto
+  next
+    case (Cleanup_done published)
+    with Some sip_step_entry_snapshots[OF step] show ?thesis by (intro inj_on_subset[OF inj]) auto
+  next
+    case (Receive_shard_result result)
+    with Some sip_step_entry_snapshots[OF step] show ?thesis by (intro inj_on_subset[OF inj]) auto
+  next
+    case (Receive_restore_marker marker)
+    with Some sip_step_entry_snapshots[OF step] show ?thesis by (intro inj_on_subset[OF inj]) auto
+  qed
+qed
+
+
+subsection \<open>The history of the data a finalize publishes\<close>
+
+text \<open>
+  The data a finalize publishes adds the snapshot with the generations of its results. For each shard
+  of the snapshot, the generation of the result lists the snapshot (its own files, @{const success_files})
+  and every snapshot the generation the finalize read lists (the chain extends it), so the history of
+  the new data is sound if the history of the data read is.
+\<close>
+
+lemma history_sound_finalize:
+  assumes live: "live_set sys"
+    and pos: "system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                              snapshot_id
+                                              expected
+                                              existing
+                                              new_data)"
+    and sound: "history_sound (system_store (system_common sys)) existing"
+  shows "history_sound (system_store (system_common sys)) new_data"
+proof -
+  let ?store = "system_store (system_common sys)"
+  from live have chain: "link_shard_chain sys" and success_blobs: "link_success_blobs sys"
+    and held_ok: "link_held_ok sys" and data: "link_finalize_data sys" and copy: "link_finalize_copy sys"
+    by (simp_all add: live_set_def live_set_held_def live_set_base_def)
+  from link_finalize_data_await[OF data pos]
+  obtain entry where member: "entry \<in> set (entries (system_sip sys))" and named: "snapshot entry = snapshot_id"
+    and fresh: "snapshot_id \<notin> snapshots existing"
+    and built: "\<exists>metas. new_data
+                        = add_snapshot snapshot_id (entry_shard_results entry) metas existing"
+    by (auto simp: finalize_data_from_entry_def)
+  from built obtain metas where new_data: "new_data = add_snapshot
+                                                          snapshot_id
+                                                          (entry_shard_results entry)
+                                                          metas
+                                                          existing"
+    by blast
+  from member obtain before after where entries: "entries (system_sip sys) = before @ entry # after"
+    by (auto simp: in_set_conv_decomp)
+  from copy pos have copy_key: "\<And>key. delete_done_shard_generations existing key
+                                    = repository_shard_generations (system_sip sys) key"
+    by (auto simp: link_finalize_copy_def)
+  from chain_results_ok[OF chain held_ok success_blobs member] named
+  have results_ok: "finalize_results_ok ?store snapshot_id (entry_shard_results entry)" by simp
+  have final_key: "\<And>key :: index_id \<times> shard_id. \<And>shard_gen.
+      entry_shard_results entry key = Some shard_gen
+      \<Longrightarrow> (\<exists>uuid listing files.
+            shard_gen = Shard_generation uuid
+            \<and> ?store (Shard_generation_blob (fst key) (snd key) uuid) = Some (Shard_generation_content listing)
+            \<and> ?store (Shard_snapshot_blob (fst key) (snd key) snapshot_id) = Some (Shard_snapshot_content files)
+            \<and> entry_includes listing (snapshot_name_of snapshot_id) files)
+        \<and> generation_extends ?store key (repository_shard_generations (system_sip sys) key) shard_gen
+        \<and> generation_entries ?store key (repository_shard_generations (system_sip sys) key) \<noteq> None"
+  proof -
+    fix key :: "index_id \<times> shard_id" and shard_gen
+    assume result: "entry_shard_results entry key = Some shard_gen"
+    then have success: "shards entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+      by (auto simp: entry_shard_results_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+    obtain index shard where key: "key = (index, shard)" by (cases key)
+    have ok: "shard_chain_ok ?store key (repository_shard_generations (system_sip sys) key) (before @ entry # after)"
+      using chain[unfolded link_shard_chain_def, rule_format, of key] entries by simp
+    have gens: "gens_present ?store key (repository_shard_generations (system_sip sys) key) (before @ entry # after)"
+      unfolding gens_present_def
+    proof (intro conjI ballI allI impI)
+      have "shard_held (system_sip sys) key (repository_shard_generations (system_sip sys) key)"
+        by (simp add: shard_held_def)
+      from shard_held_present[OF held_ok this]
+      show "generation_entries ?store key (repository_shard_generations (system_sip sys) key) \<noteq> None" .
+    next
+      fix shard_entry other_gen
+      assume in_list: "shard_entry \<in> set (before @ entry # after)"
+        and other: "shards shard_entry key = Some (Shard_Snapshot_Status.Shard_success other_gen)"
+      from in_list entries have "shard_entry \<in> set (entries (system_sip sys))" by simp
+      then have "shard_held (system_sip sys) key other_gen"
+        unfolding shard_held_def using other by (intro disjI2 bexI[of _ shard_entry]) simp_all
+      from shard_held_present[OF held_ok this] show "generation_entries ?store key other_gen \<noteq> None" .
+    qed
+    from ok have ok_before: "shard_chain_ok ?store key (repository_shard_generations (system_sip sys) key) before"
+      and ok_rest: "shard_chain_ok ?store key
+                       (shard_chain_end
+                            key
+                            (repository_shard_generations (system_sip sys) key)
+                            before) (entry # after)"
+      by (simp_all add: shard_chain_ok_append)
+    from ok_rest success have files: "success_files ?store key entry shard_gen"
+      and extends_last: "generation_extends ?store key
+            (shard_chain_end key (repository_shard_generations (system_sip sys) key) before) shard_gen"
+      by simp_all
+    from gens have gens_before: "gens_present ?store key (repository_shard_generations (system_sip sys) key) before"
+      using gens_present_append by blast
+    from gens have present_gen: "generation_entries ?store key shard_gen \<noteq> None"
+      unfolding gens_present_def using success by auto
+    from shard_chain_ok_extends_end[OF ok_before gens_before]
+    have extends_before: "generation_extends ?store key (repository_shard_generations (system_sip sys) key)
+                            (shard_chain_end
+                                 key
+                                 (repository_shard_generations (system_sip sys) key)
+                                 before)" .
+    from shard_chain_end_present[OF gens_before]
+    have "generation_entries ?store key
+            (shard_chain_end key (repository_shard_generations (system_sip sys) key) before) \<noteq> None" .
+    from generation_extends_trans[OF extends_before extends_last this]
+    have extends: "generation_extends ?store key (repository_shard_generations (system_sip sys) key) shard_gen" .
+    from gens have copy_present: "generation_entries ?store key (repository_shard_generations (system_sip sys) key) \<noteq> None"
+      unfolding gens_present_def by blast
+    from files obtain uuid where uuid: "shard_gen = Shard_generation uuid" unfolding success_files_def by blast
+    from results_ok result key uuid obtain listing where
+      gen_blob: "?store (Shard_generation_blob index shard uuid) = Some (Shard_generation_content listing)"
+      unfolding finalize_results_ok_def shard_generation_blob_ok_def by blast
+    from results_ok result key obtain files_blob where
+      snap_blob: "?store (Shard_snapshot_blob index shard snapshot_id) = Some (Shard_snapshot_content files_blob)"
+      unfolding finalize_results_ok_def shard_snapshot_blob_ok_def by blast
+    from gen_blob key have entries_gen: "generation_entries ?store key shard_gen = Some listing"
+      by (simp add: generation_entries_def uuid)
+    from files named snap_blob entries_gen key
+    have "entry_includes listing (snapshot_name_of snapshot_id) files_blob"
+      unfolding success_files_def by auto
+    with gen_blob snap_blob uuid key extends copy_present
+    show
+      "(\<exists>uuid listing files.
+            shard_gen = Shard_generation uuid
+            \<and> ?store (Shard_generation_blob (fst key) (snd key) uuid) = Some (Shard_generation_content listing)
+            \<and> ?store (Shard_snapshot_blob (fst key) (snd key) snapshot_id) = Some (Shard_snapshot_content files)
+            \<and> entry_includes listing (snapshot_name_of snapshot_id) files)
+       \<and> generation_extends ?store key (repository_shard_generations (system_sip sys) key) shard_gen
+       \<and> generation_entries ?store key (repository_shard_generations (system_sip sys) key) \<noteq> None"
+      by auto
+  qed
+  show ?thesis unfolding history_sound_def
+  proof (intro ballI allI impI)
+    fix other index shard
+    assume member_other: "other \<in> snapshots new_data"
+      and covers: "(index, shard) \<in> snapshot_shards new_data other"
+    show "\<exists>uuid listing files.
+            shard_generations new_data index shard = Some (Shard_generation uuid)
+            \<and> ?store (Shard_generation_blob index shard uuid) = Some (Shard_generation_content listing)
+            \<and> ?store (Shard_snapshot_blob index shard other) = Some (Shard_snapshot_content files)
+            \<and> entry_includes listing (snapshot_name_of other) files"
+    proof (cases "other = snapshot_id")
+      case True
+      with covers new_data obtain shard_gen where result: "entry_shard_results entry (index, shard) = Some shard_gen"
+        by (auto simp: add_snapshot_def)
+      from final_key[OF result] True obtain uuid listing files where
+        "shard_gen = Shard_generation uuid"
+        "?store (Shard_generation_blob index shard uuid) = Some (Shard_generation_content listing)"
+        "?store (Shard_snapshot_blob index shard snapshot_id) = Some (Shard_snapshot_content files)"
+        "entry_includes listing (snapshot_name_of snapshot_id) files" by auto
+      with result True new_data show ?thesis by (auto simp: add_snapshot_def)
+    next
+      case False
+      with member_other new_data have member_old: "other \<in> snapshots existing" by (auto simp: add_snapshot_def)
+      from covers False new_data have covers_old: "(index, shard) \<in> snapshot_shards existing other"
+        by (simp add: add_snapshot_def)
+      from sound member_old covers_old obtain uuid listing files where
+        gen: "shard_generations existing index shard = Some (Shard_generation uuid)"
+        and gen_blob: "?store (Shard_generation_blob index shard uuid) = Some (Shard_generation_content listing)"
+        and snap_blob: "?store (Shard_snapshot_blob index shard other) = Some (Shard_snapshot_content files)"
+        and listed_old: "entry_includes listing (snapshot_name_of other) files"
+        unfolding history_sound_def by blast
+      show ?thesis
+      proof (cases "entry_shard_results entry (index, shard)")
+        case None
+        with gen gen_blob snap_blob listed_old new_data
+        show ?thesis by (auto simp: add_snapshot_def)
+      next
+        case (Some shard_gen)
+        from final_key[OF Some] obtain uuid_new listing_new files_new where
+          new_gen: "shard_gen = Shard_generation uuid_new"
+          and new_blob: "?store (Shard_generation_blob index shard uuid_new) = Some (Shard_generation_content listing_new)"
+          and extends: "generation_extends ?store (index, shard)
+                           (repository_shard_generations (system_sip sys) (index, shard)) shard_gen"
+          by auto
+        from copy_key[of "(index, shard)"] gen
+        have old_gen: "repository_shard_generations (system_sip sys) (index, shard) = Shard_generation uuid"
+          by (simp add: delete_done_shard_generations_def)
+        from extends old_gen gen_blob new_blob new_gen
+        have "listing \<subseteq>\<^sub>m listing_new"
+          unfolding generation_extends_def generation_entries_def by simp
+        with listed_old have "entry_includes listing_new (snapshot_name_of other) files"
+          by (auto simp: entry_includes_def map_le_def dom_def)
+        with Some new_gen new_blob snap_blob new_data
+        show ?thesis by (auto simp: add_snapshot_def)
+      qed
+    qed
+  qed
+qed
+
+
+subsection \<open>The step\<close>
+
+lemma names_step_system:
+  assumes inj: "inj_on snapshot_name_of (snapshots data \<union> entry_snapshots (system_sip sys))"
+    and at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some data"
+    and step: "system_step participants sys sys'"
+  shows "inj_on snapshot_name_of (snapshots data \<union> entry_snapshots (system_sip sys'))"
+  using system_step_sip_names[OF step]
+proof
+  assume "system_sip sys' = system_sip sys"
+  with inj show ?thesis by simp
+next
+  assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys') \<and> create_name_ok sys event"
+  then obtain event where "sip_step (system_sip sys) event (system_sip sys')" "create_name_ok sys event" by blast
+  from names_step[OF inj at this] show ?thesis .
+qed
+
+lemma link_history_sound_step:
+  assumes reachable: "system_reachable sys" and reachable': "system_reachable sys'"
+    and sound: "link_history_sound sys" and step: "system_step participants sys sys'"
+  shows "link_history_sound sys'"
+proof -
+  from system_guarantee_and_live_set[OF reachable]
+  have guarantee: "system_guarantee sys" and live: "live_set sys" by blast+
+  from system_guarantee_and_live_set[OF reachable']
+  have guarantee': "system_guarantee sys'" and live': "live_set sys'" by blast+
+  from live have register: "link_register_safe sys" and old: "link_old_data sys"
+    by (simp_all add: live_set_def live_set_held_def live_set_base_def container_links_def)
+  from live' have register': "link_register_safe sys'"
+    by (simp add: live_set_def live_set_held_def live_set_base_def container_links_def)
+  from guarantee' have root_guarantee': "root_guarantee (system_root sys') (root_view (system_common sys'))"
+    by (simp add: system_guarantee_def)
+  from system_step_copy_cases[OF step] show ?thesis
+  proof (elim disjE)
+    assume same: "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
+                  \<and> safe_generation (system_sip sys') = safe_generation (system_sip sys)"
+    from repository_never_corrupted[OF reachable] obtain data0 where
+      at0: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some data0"
+      and reach0: "reachable_blobs (system_store (system_common sys)) data0
+                     \<subseteq> present_blobs (system_store (system_common sys))"
+      by (auto simp: intact_def)
+    from register register' same have gen_eq: "generation (system_metadata (system_common sys'))
+                                                 = generation (system_metadata (system_common sys))"
+      by (simp add: link_register_safe_def)
+    from at0 register have "register_data sys = Some data0" by (simp add: register_data_def link_register_safe_def)
+    from register_data_kept[OF guarantee root_guarantee' step gen_eq this]
+    have at0': "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some data0"
+      using register' by (simp add: register_data_def link_register_safe_def)
+    from repository_never_corrupted[OF reachable'] at0'
+    have reach0': "reachable_blobs (system_store (system_common sys')) data0
+                     \<subseteq> present_blobs (system_store (system_common sys'))"
+      by (auto simp: intact_def)
+    from sound at0 have sound0: "history_sound (system_store (system_common sys)) data0"
+      and inj0: "inj_on snapshot_name_of (snapshots data0 \<union> entry_snapshots (system_sip sys))"
+      by (auto simp: link_history_sound_def)
+    have kept: "blobs_kept
+                    (referenced_blobs data0)
+                    (system_store (system_common sys))
+                    (system_store (system_common sys'))"
+      unfolding blobs_kept_def
+    proof (intro ballI impI)
+      fix blob_name
+      assume member: "blob_name \<in> referenced_blobs data0" and present: "system_store (system_common sys) blob_name \<noteq> None"
+      then obtain content where "system_store (system_common sys) blob_name = Some content" by blast
+      from blobs_immutable[OF reachable step this]
+      have "system_store (system_common sys') blob_name = Some content
+            \<or> system_store (system_common sys') blob_name = None" .
+      moreover from member referenced_blobs_reachable reach0' have "blob_name \<in> present_blobs (system_store (system_common sys'))"
+        by blast
+      ultimately show "system_store (system_common sys') blob_name = system_store (system_common sys) blob_name"
+        using \<open>system_store (system_common sys) blob_name = Some content\<close> by (auto simp: present_blobs_def)
+    qed
+    show ?thesis unfolding link_history_sound_def
+    proof (intro allI impI)
+      fix data
+      assume "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some data"
+      with at0' have data: "data = data0" by simp
+      from history_sound_stays[OF sound0 kept] names_step_system[OF inj0 at0 step] data same
+      show "history_sound (system_store (system_common sys')) data
+            \<and> inj_on snapshot_name_of (snapshots data \<union> entry_snapshots (system_sip sys'))" by simp
+    qed
+  next
+    assume "\<exists>snapshot_id reported expected existing new_data finalize_after sip_after.
+               sip_step
+                   (system_sip sys)
+                   (Some (Receive_finalize_response (Finalize_done snapshot_id reported)))
+                   sip_after
+               \<and> system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                                 snapshot_id
+                                                 expected
+                                                 existing
+                                                 new_data)
+               \<and> finalizer_step
+                     (system_finalize sys)
+                     (finalize_view (system_common sys))
+                     (Some (Root_published (Published reported)))
+                     finalize_after
+                     (finalize_view (system_common sys))
+               \<and> system_store (system_common sys') = system_store (system_common sys)
+               \<and> system_sip sys' = sip_after"
+    then obtain snapshot_id reported expected existing new_data finalize_after sip_after where
+      sip: "sip_step
+                (system_sip sys)
+                (Some (Receive_finalize_response (Finalize_done snapshot_id reported)))
+                sip_after"
+      and pos: "system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                                snapshot_id
+                                                expected
+                                                existing
+                                                new_data)"
+      and fin: "finalizer_step
+                    (system_finalize sys)
+                    (finalize_view (system_common sys))
+                    (Some (Root_published (Published reported)))
+                    finalize_after
+                    (finalize_view (system_common sys))"
+      and store: "system_store (system_common sys') = system_store (system_common sys)"
+      and sipeq: "system_sip sys' = sip_after"
+      by blast
+    from finalizer_step_shape[OF fin] pos
+    have rec: "empty_repo_gen < reported
+               \<and> system_store (system_common sys) (Index_generation_blob reported)
+                   = Some (Repository_data_blob new_data)"
+      by (auto simp: finalize_view_def)
+    from sip_step_finalize_done[OF sip] have safe: "safe_generation sip_after = reported" .
+    from old pos have "register_data sys = Some existing" by (auto simp: link_old_data_def)
+    then have at_old: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+                         = Some existing"
+      using register by (simp add: register_data_def link_register_safe_def)
+    from sound at_old have sound_old: "history_sound (system_store (system_common sys)) existing"
+      and inj_old: "inj_on snapshot_name_of (snapshots existing \<union> entry_snapshots (system_sip sys))"
+      by (auto simp: link_history_sound_def)
+    from history_sound_finalize[OF live pos sound_old]
+    have sound_new: "history_sound (system_store (system_common sys)) new_data" .
+    from live have data_link: "link_finalize_data sys" by (simp add: live_set_def live_set_held_def live_set_base_def)
+    from link_finalize_data_await[OF data_link pos]
+    obtain entry metas where
+      member: "entry \<in> set (entries (system_sip sys))" and named: "snapshot entry = snapshot_id"
+      and new_data: "new_data = add_snapshot snapshot_id (entry_shard_results entry) metas existing"
+      by (auto simp: finalize_data_from_entry_def)
+    from sip_step_entry_snapshots[OF sip] have entries_sub: "entry_snapshots sip_after \<subseteq> entry_snapshots (system_sip sys)"
+      by simp
+    from member named have in_entries: "snapshot_id \<in> entry_snapshots (system_sip sys)"
+      by (auto simp: entry_snapshots_def)
+    show ?thesis unfolding link_history_sound_def
+    proof (intro allI impI)
+      fix data
+      assume "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some data"
+      with store sipeq safe rec have data: "data = new_data" by (simp add: repository_data_at_def)
+      have "snapshots new_data \<union> entry_snapshots sip_after \<subseteq> snapshots existing \<union> entry_snapshots (system_sip sys)"
+        using new_data in_entries entries_sub by (auto simp: add_snapshot_def)
+      from inj_on_subset[OF inj_old this] sound_new data store sipeq
+      show "history_sound (system_store (system_common sys')) data
+            \<and> inj_on snapshot_name_of (snapshots data \<union> entry_snapshots (system_sip sys'))" by simp
+    qed
+  next
+    assume "\<exists>reported run rewrite_map new_data sip_after.
+               sip_step
+                   (system_sip sys)
+                   (Some (Receive_delete_published reported (delete_done_shard_generations new_data)))
+                   sip_after
+               \<and> system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                               run
+                                               rewrite_map
+                                               new_data)
+               \<and> empty_repo_gen < reported
+               \<and> system_store (system_common sys) (Index_generation_blob reported)
+                   = Some (Repository_data_blob new_data)
+               \<and> system_store (system_common sys') = system_store (system_common sys)
+               \<and> system_sip sys' = sip_after"
+    then obtain reported run rewrite_map new_data sip_after where
+      sip: "sip_step
+                (system_sip sys)
+                (Some (Receive_delete_published reported (delete_done_shard_generations new_data)))
+                sip_after"
+      and pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                              run
+                                              rewrite_map
+                                              new_data)"
+      and above: "empty_repo_gen < reported"
+      and blob: "system_store (system_common sys) (Index_generation_blob reported) = Some (Repository_data_blob new_data)"
+      and store: "system_store (system_common sys') = system_store (system_common sys)"
+      and sipeq: "system_sip sys' = sip_after"
+      by blast
+    from sip_step_delete_published_copy[OF sip] have safe: "safe_generation sip_after = reported" by simp
+    from guarantee have "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
+      by (simp add: system_guarantee_def)
+    from delete_guarantee_position[OF this pos]
+    have position: "new_data
+                    = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)
+                    \<and> history_sound (system_store (system_common sys)) new_data"
+      by (auto simp only: delete_position_ok.simps delete_view_def delete_shared.simps)
+    from old pos have "register_data sys = Some (run_old run)" by (auto simp: link_old_data_def)
+    then have at_old: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+                         = Some (run_old run)"
+      using register by (simp add: register_data_def link_register_safe_def)
+    from sound at_old have inj_old: "inj_on snapshot_name_of (snapshots (run_old run) \<union> entry_snapshots (system_sip sys))"
+      by (auto simp: link_history_sound_def)
+    from sip_step_entry_snapshots[OF sip] have entries_sub: "entry_snapshots sip_after \<subseteq> entry_snapshots (system_sip sys)"
+      by simp
+    show ?thesis unfolding link_history_sound_def
+    proof (intro allI impI)
+      fix data
+      assume "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some data"
+      with store sipeq safe above blob have data: "data = new_data" by (simp add: repository_data_at_def)
+      have subset: "snapshots new_data \<union> entry_snapshots sip_after
+                    \<subseteq> snapshots (run_old run) \<union> entry_snapshots (system_sip sys)"
+        using position entries_sub by auto
+      from position have sound_new: "history_sound (system_store (system_common sys)) new_data" by blast
+      from inj_on_subset[OF inj_old subset] sound_new data store sipeq
+      show "history_sound (system_store (system_common sys')) data
+            \<and> inj_on snapshot_name_of (snapshots data \<union> entry_snapshots (system_sip sys'))" by simp
+    qed
+  qed
+qed
+
+theorem history_sound_at_safe_generation:
+  assumes "system_reachable sys"
+  shows "link_history_sound sys"
+  using assms
+proof (induction rule: system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case by (rule link_history_sound_initial)
+next
+  case (reachable_step state state')
+  then obtain participants where step: "system_step participants state state'"
+    by (auto simp: system_any_step_def)
+  from reachable_step have reachable: "system_reachable state" and sound: "link_history_sound state" by auto
+  have reachable': "system_reachable state'"
+    using reachable_step system.reachable.reachable_step by blast
+  from link_history_sound_step[OF reachable reachable' sound step]
+  show ?case .
+qed
+
+
+section \<open>The start guards of a delete that the system implies\<close>
+
+text \<open>
+  The guards of @{const delete_start} that are facts about the state: the expected generation is the
+  safe generation of the master, it is intact, and the data at it is sound for the delete
+  (@{const delete_data_sound}, DC-R7). Every request the master can send in a reachable state satisfies
+  them, so they exclude no execution of the system. The other two guards, that the targets are not
+  empty and are snapshots of the data, concern the request the master resolved from the repository
+  data (@{text SnapshotsService.java} resolves the names, and @{text removeSnapshots} refuses a
+  snapshot that is not there); the model takes the targets of a delete as an input of the master and
+  does not tie them to the data, so they remain a condition of the delete that the model does not
+  prove (recorded in doc/contracts/status.md).
+\<close>
+
+theorem delete_start_guards_implied:
+  assumes reachable: "system_reachable sys"
+    and "sip_step
+             (system_sip sys)
+             (Some (Send_delete_request (Delete_start targets expected)))
+             sip_after"
+  shows "expected = safe_generation (system_sip sys)
+         \<and> intact (system_store (system_common sys)) expected
+         \<and> (\<forall>old. repository_data_at (system_store (system_common sys)) expected = Some old
+                \<longrightarrow> delete_data_sound (system_store (system_common sys)) old)"
+proof -
+  from sip_step_send_delete[OF assms(2)] have expected: "expected = safe_generation (system_sip sys)" by simp
+  from history_sound_at_safe_generation[OF reachable] expected
+  show ?thesis
+    using repository_never_corrupted[OF reachable]
+    by (auto simp: link_history_sound_def delete_data_sound_def intro: inj_on_subset)
+qed
+
+end
