@@ -90,3 +90,14 @@ committed, the commit hash, and the three most important things to know.
 If a step is not finished, continue it under the same id (resume the same agent where possible, or start a fresh one with the same goal). Split a step only when the work has a meaningful
 subdivision with its own deliverable. **A proof of a couple of thousand lines, or a case split over thirty rules, is normal here and is never a reason to stop, defer a clause or restructure
 instead of proving.** Stop only at a genuine blocker (a false statement, a missing fact that needs a design decision, a Java question), and report it as that. A clean build is a commit point, not a stopping point.
+
+## Work in the shared tree, and leave unfinished work there (D45)
+
+Work in `snapshots/isabelle`, never in a scratch directory or a scratch session. The reason: if an agent gets stuck with an incomplete proof or a failing build, another agent can bring it to
+completion only if the work is in the shared path. So:
+
+- Develop proofs in real theories in this directory and check them with `process_theories -d .` or the normal build.
+- If you must stop with a proof that does not yet build, leave it in the tree as a theory that is **not yet listed in `ROOT`** (so the build stays clean and no `sorry` enters a built theory), name it
+  for what it holds (not `Dev` or `Scratch`), commit it with a message beginning `<step id>: WIP` that says which lemma fails and why, and say in your hand-back which files are unfinished.
+- A successor starts from that file: finish it, add it to `ROOT`, and commit when it builds.
+- Do not kill processes you did not start.

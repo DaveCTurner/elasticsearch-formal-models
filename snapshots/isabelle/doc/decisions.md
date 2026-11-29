@@ -328,3 +328,7 @@ Entry format:
     (`restore_starts_safe`, D42) and RS-G2 is read as "while in use".
   - Why: user: model it eventually, defer it.
   - Risk and how to reverse: until M18 the theorems depend on JAVA-9's fix.
+- **D45: Agents work in the shared tree and leave unfinished proofs there** (user direction)
+  - Decision: no scratch directories or sessions. An unfinished proof is committed as a WIP theory not yet in `ROOT`, with a message saying what fails, so another agent can complete it. Written into `steps/COMMON.md`.
+  - Why: user: if an agent gets stuck with an incomplete build, another agent can bring it to completion if it is in the shared path.
+  - Risk and how to reverse: WIP files can accumulate; the review step lists any theory that is not in `ROOT`.
