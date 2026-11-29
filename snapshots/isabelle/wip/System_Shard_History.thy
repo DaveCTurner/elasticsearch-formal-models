@@ -390,4 +390,164 @@ proof (intro allI impI)
   qed
 qed
 
+subsection \<open>The chain across a finalization\<close>
+
+lemma generation_extends_refl: "generation_extends store key shard_gen shard_gen"
+  by (simp add: generation_extends_def map_le_refl)
+
+lemma generation_extends_trans:
+  assumes "generation_extends store key first second" and "generation_extends store key second third"
+    and "generation_entries store key second \<noteq> None"
+  shows "generation_extends store key first third"
+proof -
+  from assms(3) obtain listing_second where second: "generation_entries store key second = Some listing_second" by blast
+  show ?thesis unfolding generation_extends_def
+  proof (intro allI impI)
+    fix listing_first listing_third
+    assume "generation_entries store key first = Some listing_first"
+      and "generation_entries store key third = Some listing_third"
+    with assms(1,2) second have "listing_first \<subseteq>\<^sub>m listing_second" "listing_second \<subseteq>\<^sub>m listing_third"
+      unfolding generation_extends_def by blast+
+    then show "listing_first \<subseteq>\<^sub>m listing_third" by (rule map_le_trans)
+  qed
+qed
+
+lemma shard_chain_ok_rebase:
+  "shard_chain_ok store key current (rebase_entries old_generation new_generation entry_list)
+   = shard_chain_ok store key current entry_list"
+  by (induction entry_list arbitrary: current)
+     (auto simp: rebase_entries_def success_files_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+
+definition gens_present ::
+  "repository_blob_store \<Rightarrow> index_id \<times> shard_id \<Rightarrow> shard_generation \<Rightarrow> snapshot_entry list \<Rightarrow> bool"
+  where "gens_present store key current entry_list =
+    (generation_entries store key current \<noteq> None
+     \<and> (\<forall>entry \<in> set entry_list. \<forall>shard_gen.
+          shards entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)
+          \<longrightarrow> generation_entries store key shard_gen \<noteq> None))"
+
+lemma shard_chain_end_present:
+  assumes "gens_present store key current entry_list"
+  shows "generation_entries store key (shard_chain_end key current entry_list) \<noteq> None"
+  using assms unfolding gens_present_def
+  by (induction entry_list arbitrary: current) (auto split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+
+lemma shard_chain_ok_extends_end:
+  assumes "shard_chain_ok store key current entry_list" and "gens_present store key current entry_list"
+  shows "generation_extends store key current (shard_chain_end key current entry_list)"
+  using assms
+proof (induction entry_list arbitrary: current)
+  case Nil
+  then show ?case by (simp add: generation_extends_refl)
+next
+  case (Cons entry rest)
+  show ?case
+  proof (cases "shards entry key")
+    case None
+    with Cons show ?thesis by (auto simp: gens_present_def)
+  next
+    case (Some status)
+    show ?thesis
+    proof (cases status)
+      case (Shard_success shard_gen)
+      with Some have success: "shards entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)" by simp
+      from Cons.prems(1) success have extends: "generation_extends store key current shard_gen"
+        and rest_ok: "shard_chain_ok store key shard_gen rest" by simp_all
+      from Cons.prems(2) success have present_gen: "generation_entries store key shard_gen \<noteq> None"
+        and rest_present: "gens_present store key shard_gen rest" by (auto simp: gens_present_def)
+      from Cons.IH[OF rest_ok rest_present] have "generation_extends store key shard_gen (shard_chain_end key shard_gen rest)" .
+      from generation_extends_trans[OF extends this present_gen] success show ?thesis by simp
+    next
+      case Shard_init
+      with Some Cons show ?thesis by (auto simp: gens_present_def)
+    next
+      case Shard_queued
+      with Some Cons show ?thesis by (auto simp: gens_present_def)
+    qed
+  qed
+qed
+
+lemma shard_chain_end_rewrite:
+  assumes "shards finished key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+  shows "shard_chain_end key shard_gen (map (rewrite_generations finished) entry_list) = shard_gen"
+  using assms
+  by (induction entry_list)
+     (auto simp: rewrite_generations_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+
+lemma shard_chain_ok_rewrite:
+  assumes "shard_chain_ok store key current before" and "gens_present store key current before"
+    and "generation_extends store key (shard_chain_end key current before) shard_gen"
+    and "generation_entries store key shard_gen \<noteq> None"
+    and finished: "shards finished key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+  shows "shard_chain_ok store key shard_gen (map (rewrite_generations finished) before)"
+  using assms(1-4)
+proof (induction before arbitrary: current)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons entry rest)
+  have rewritten: "\<And>entry. shards (rewrite_generations finished entry) key
+                     = map_option (rewrite_status finished key) (shards entry key)"
+    by (rule shards_rewrite_generations)
+  show ?case
+  proof (cases "shards entry key")
+    case None
+    with Cons rewritten show ?thesis by (auto simp: gens_present_def)
+  next
+    case (Some status)
+    show ?thesis
+    proof (cases status)
+      case (Shard_success old_gen)
+      with Some have success: "shards entry key = Some (Shard_Snapshot_Status.Shard_success old_gen)" by simp
+      from Cons.prems(1) success have files_ok: "success_files store key entry old_gen"
+        and rest_ok: "shard_chain_ok store key old_gen rest" by simp_all
+      from Cons.prems(2) success have present_old: "generation_entries store key old_gen \<noteq> None"
+        and rest_present: "gens_present store key old_gen rest" by (auto simp: gens_present_def)
+      from Cons.prems(3) success have ext_rest: "generation_extends store key (shard_chain_end key old_gen rest) shard_gen"
+        by simp
+      from shard_chain_ok_extends_end[OF rest_ok rest_present] have "generation_extends store key old_gen (shard_chain_end key old_gen rest)" .
+      from generation_extends_trans[OF this ext_rest shard_chain_end_present[OF rest_present]]
+      have old_extends: "generation_extends store key old_gen shard_gen" .
+      have new_head: "shards (rewrite_generations finished entry) key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+        using rewritten success finished by (simp add: rewrite_status_def)
+      have "success_files store key (rewrite_generations finished entry) shard_gen"
+        unfolding success_files_def
+      proof (intro allI impI)
+        fix files listing
+        assume blob: "store (Shard_snapshot_blob (fst key) (snd key) (snapshot (rewrite_generations finished entry)))
+                        = Some (Shard_snapshot_content files)"
+          and listing: "generation_entries store key shard_gen = Some listing"
+        from present_old obtain listing_old where old: "generation_entries store key old_gen = Some listing_old" by blast
+        from blob have blob': "store (Shard_snapshot_blob (fst key) (snd key) (snapshot entry)) = Some (Shard_snapshot_content files)"
+          by (simp add: rewrite_generations_def)
+        from files_ok blob' old obtain listed where "listing_old (snapshot_name_of (snapshot entry)) = Some listed" "files \<subseteq> listed"
+          unfolding success_files_def entry_includes_def by blast
+        moreover from old_extends old listing have "listing_old \<subseteq>\<^sub>m listing"
+          unfolding generation_extends_def by blast
+        ultimately have "listing (snapshot_name_of (snapshot entry)) = Some listed"
+          by (auto simp: map_le_def dom_def)
+        with \<open>files \<subseteq> listed\<close> show "entry_includes listing (snapshot_name_of (snapshot (rewrite_generations finished entry))) files"
+          unfolding entry_includes_def by (auto simp: rewrite_generations_def)
+      qed
+      moreover have "shard_chain_ok store key shard_gen (map (rewrite_generations finished) rest)"
+        by (rule Cons.IH[OF rest_ok rest_present]) (use ext_rest Cons.prems(4) in simp_all)
+      ultimately show ?thesis
+        unfolding list.map shard_chain_ok.simps new_head by (simp add: generation_extends_refl)
+    next
+      case Shard_init
+      with Some have unchanged: "shards (rewrite_generations finished entry) key = Some status"
+        using rewritten by (simp add: rewrite_status_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+      have "shard_chain_ok store key shard_gen (map (rewrite_generations finished) rest)"
+        by (rule Cons.IH[of current]) (use Cons.prems Some Shard_init in \<open>auto simp: gens_present_def\<close>)
+      with unchanged Shard_init show ?thesis by simp
+    next
+      case Shard_queued
+      with Some have unchanged: "shards (rewrite_generations finished entry) key = Some status"
+        using rewritten by (simp add: rewrite_status_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+      have "shard_chain_ok store key shard_gen (map (rewrite_generations finished) rest)"
+        by (rule Cons.IH[of current]) (use Cons.prems Some Shard_queued in \<open>auto simp: gens_present_def\<close>)
+      with unchanged Shard_queued show ?thesis by simp
+    qed
+  qed
+
 end
