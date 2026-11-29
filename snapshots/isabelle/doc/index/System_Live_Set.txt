@@ -4,5 +4,3 @@ lemma removal_internal_listable L24-L74
 lemma cleanup_blob_not_derived L76-L80
 lemma delete_removals_derived L82-L93
 lemma live_fresh_snapshots_step L95-L314
-definition live_set L323-L331
-lemma live_set_initial L333-L343
