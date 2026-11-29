@@ -227,4 +227,84 @@ proof (cases rule: sip_step.cases)
   qed
 qed
 
+subsection \<open>The chain survives a change of the store\<close>
+
+definition generation_stays ::
+  "repository_blob_store \<Rightarrow> repository_blob_store \<Rightarrow> index_id \<times> shard_id \<Rightarrow> shard_generation \<Rightarrow> bool"
+  where "generation_stays store store' key shard_gen =
+    (\<forall>listing. generation_entries store' key shard_gen = Some listing
+       \<longrightarrow> generation_entries store key shard_gen = Some listing)"
+
+definition snapshot_blob_stays ::
+  "repository_blob_store \<Rightarrow> repository_blob_store \<Rightarrow> index_id \<times> shard_id \<Rightarrow> snapshot_entry \<Rightarrow> bool"
+  where "snapshot_blob_stays store store' key entry =
+    (\<forall>files. store' (Shard_snapshot_blob (fst key) (snd key) (snapshot entry)) = Some (Shard_snapshot_content files)
+       \<longrightarrow> store (Shard_snapshot_blob (fst key) (snd key) (snapshot entry)) = Some (Shard_snapshot_content files))"
+
+lemma shard_chain_ok_mono:
+  assumes "shard_chain_ok store key current entry_list"
+    and "generation_stays store store' key current"
+    and "\<And>entry shard_gen. entry \<in> set entry_list
+           \<Longrightarrow> shards entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)
+           \<Longrightarrow> generation_stays store store' key shard_gen \<and> snapshot_blob_stays store store' key entry"
+  shows "shard_chain_ok store' key current entry_list"
+  using assms
+proof (induction entry_list arbitrary: current)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons entry rest)
+  show ?case
+  proof (cases "shards entry key")
+    case None
+    with Cons show ?thesis by (auto split: Shard_Snapshot_Status.shard_snapshot_status.splits)
+  next
+    case (Some status)
+    show ?thesis
+    proof (cases status)
+      case (Shard_success shard_gen)
+      with Some have success: "shards entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)" by simp
+      from Cons.prems(1) success have files_ok: "success_files store key entry shard_gen"
+        and extends: "generation_extends store key current shard_gen"
+        and rest_ok: "shard_chain_ok store key shard_gen rest" by simp_all
+      from Cons.prems(3)[of entry shard_gen] success
+      have stays_gen: "generation_stays store store' key shard_gen"
+        and stays_blob: "snapshot_blob_stays store store' key entry" by simp_all
+      have files_ok': "success_files store' key entry shard_gen"
+        unfolding success_files_def
+      proof (intro allI impI)
+        fix files listing
+        assume blob: "store' (Shard_snapshot_blob (fst key) (snd key) (snapshot entry)) = Some (Shard_snapshot_content files)"
+          and listing: "generation_entries store' key shard_gen = Some listing"
+        from stays_blob blob have "store (Shard_snapshot_blob (fst key) (snd key) (snapshot entry)) = Some (Shard_snapshot_content files)"
+          unfolding snapshot_blob_stays_def by blast
+        moreover from stays_gen listing have "generation_entries store key shard_gen = Some listing"
+          unfolding generation_stays_def by blast
+        ultimately show "entry_includes listing (snapshot_name_of (snapshot entry)) files"
+          using files_ok unfolding success_files_def by blast
+      qed
+      have extends': "generation_extends store' key current shard_gen"
+        unfolding generation_extends_def
+      proof (intro allI impI)
+        fix listing_earlier listing_later
+        assume "generation_entries store' key current = Some listing_earlier"
+          and "generation_entries store' key shard_gen = Some listing_later"
+        with Cons.prems(2) stays_gen have "generation_entries store key current = Some listing_earlier"
+          and "generation_entries store key shard_gen = Some listing_later"
+          unfolding generation_stays_def by blast+
+        with extends show "listing_earlier \<subseteq>\<^sub>m listing_later" unfolding generation_extends_def by blast
+      qed
+      have "shard_chain_ok store' key shard_gen rest"
+        by (rule Cons.IH[OF rest_ok stays_gen]) (use Cons.prems(3) in auto)
+      with Some Shard_success files_ok' extends' show ?thesis by simp
+    next
+      case Shard_init
+      with Some Cons show ?thesis by (auto split: Shard_Snapshot_Status.shard_snapshot_status.splits)
+    next
+      case Shard_queued
+      with Some Cons show ?thesis by (auto split: Shard_Snapshot_Status.shard_snapshot_status.splits)
+    qed
+  qed
+qed
+
 end
