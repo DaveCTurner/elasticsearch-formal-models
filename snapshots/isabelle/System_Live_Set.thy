@@ -1,5 +1,5 @@
 theory System_Live_Set
-  imports System_Snapshot_Links
+  imports System_Delete_Listed
 begin
 
 section \<open>The live set: what a removal list or a dropped container holds is unreachable\<close>
@@ -32,7 +32,7 @@ text \<open>
     generation that the master has already taken as its safe generation. It links a list in
     flight to the master so that L4 is preserved when the list is received.
   \<^item> @{text snapshot_links}: the links from the master's entries and markers to the shard snapshots
-    in flight, the finalize, the delete and the store (@{text System_Snapshot_Links}): the entries name
+    in flight, the finalize, the delete and the store (@{text System_Store_Links}): the entries name
     minted snapshot ids, a marker names an entry whose shard has started, and a blob named after a
     snapshot belongs to a minted snapshot, as the finalize or the shard snapshot of that snapshot.
 
