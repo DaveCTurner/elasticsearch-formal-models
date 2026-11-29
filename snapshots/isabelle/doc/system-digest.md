@@ -53,9 +53,9 @@ Every clause or link is a `system => bool` definition `C`, with `C_initial` (for
 - `System_Closure`: `live_set_base_step` and `live_set_step` (the latter needs only `finalize_closure`, not `system_closure`, so it precedes the obligation for the removal lists).
 
 ## Obligations and closure
-- `System_Obligations` (171): `obligation_marker_previous` is a theorem (K1 and `link_markers_exact`); locale `system_obligations` has ONE hypothesis left, `obligation_removal_listed_blobs_unprotected`
+- `System_Obligations`: `obligation_marker_previous` is a theorem (K1 and `link_markers_exact`); the locale `system_obligations` is removed (M5.6 done, D66), so no hypothesis remains. History: it had one hypothesis, `obligation_removal_listed_blobs_unprotected`
   (the finalize and delete list halves and the container obligations are theorems: `System_Confinement` lemma P, `System_Closure` `live_set_step`) (`..._containers_unwritten` is now a lemma of `System_Removal_Obligations`); derived `obligation_shard_markers` L103.
-- `System_Closure` (279): the `<c>_environment` lemmas L25 to L86, `<c>_closure` L96 to L196, `system_closure` L205, `system_guarantee_and_live_set` L247, `system_guarantee_holds` L274.
+- `System_Closure`: the `<c>_environment` lemmas, `<c>_closure`, `live_set_base_step`, `live_set_step`, `obligation_removal_container_blobs_unprotected`. Then `System_Listed_Footprints`, `System_Listed_Steps` and `System_Listed_Blobs` (the two-state proof of `obligation_removal_listed_blobs_unprotected`: `newly_ok`, `protected_new`, per-component `<c>_part`), then `System_Unconditional` (`removal_environment`, `removal_closure`, `system_closure`, `system_guarantee_and_live_set`, `system_guarantee_holds`, `system_guarantee_holds_unconditional`).
 - `System_Invariant` (42) is the older invariant conjunction used by `Safety`; unrelated to the live set.
 
 ## Per component (contract theory prefix; position type; step relation; guarantee; footprint)

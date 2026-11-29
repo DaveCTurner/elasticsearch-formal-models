@@ -17,14 +17,14 @@ free when the milestone named in the note adds the thing that was missing. The l
 ## System (M5.5, M5.6)
 
 The components are composed in `System_State`, `System_Views`, `System_Steps` and `System_Frame`. `System_Closure.system_closure` proves that every step of the system, from a reachable
-state in which every component's guarantee holds, preserves every component's guarantee, **given the obligations that remain** in the locale of `System_Obligations`. `system_guarantee_holds`
-is the consequence for every reachable state. The closure is **not yet unconditional**.
+state in which every component's guarantee holds, preserves every component's guarantee. M5.6 discharged the last rely obligation: the locale `system_obligations` is removed, and `system_guarantee_holds`
+(also stated as `System_Unconditional.system_guarantee_holds_unconditional`) holds in every reachable state with no hypothesis (D66). One guard was added to the finalizer's start, `finalize_results_covered` (D65), an assumption in the shape of a precondition that the coordinator should confirm.
 
 Discharged at the system layer by M5.6 (theorems `obligation_<component>_<conjunct>` in `System_Discharge`, from `System_Writers.system_step_store` and the removal guarantee `system_dc_g2`):
 SH-R1 (`shard_history_stays`), the confinement part of SH-R3 (`shard_confined`, after the weakening of D19/D20), SH-R5 (`shard_fresh`), the marker conjuncts of SH-R2/R3 (`shard_markers`, from the
 publication fact below and the protected marker blobs), RP-R1 to RP-R5 (all six conjuncts), FN-R1 to FN-R5 (all six), DC-R1 and the write-once and freshness conjuncts of the delete, RS-R3 and RS-R4.
 
-Still hypotheses (locale `system_obligations`): `obligation_marker_published` (SH-R3 for a new marker: a fresh snapshot id with no shard-level blob, and an intact generation blob, JAVA-8),
+(Historical: the list of hypotheses of the locale before M5.6 ended; none remains.) Were hypotheses (locale `system_obligations`): `obligation_marker_published` (SH-R3 for a new marker: a fresh snapshot id with no shard-level blob, and an intact generation blob, JAVA-8),
 `obligation_removal_listed_blobs_unprotected` (DC-R4, DC-G2), `obligation_removal_container_blobs_unprotected` and `obligation_removal_containers_unwritten` (DC-R6, DC-G6, A3 for index ids),
 and the two list-emission facts (`obligation_removal_finalize_list_unprotected`, `obligation_removal_delete_list_unprotected`, unused by the closure). The rows SH-R3, FN-R3, DC-R4 and DC-R6
 below keep their status for this reason. They all need one live-set invariant (D20). M5.7 did not reach it: it encoded A3 for snapshot ids (`system_created`, guard of `sip_alone`) and found JAVA-10
