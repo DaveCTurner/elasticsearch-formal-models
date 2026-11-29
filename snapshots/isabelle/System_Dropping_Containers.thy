@@ -288,4 +288,211 @@ next
   with assms(3) show ?thesis by (auto simp: delete_emit_removal_list_def)
 qed
 
+subsection \<open>The index of a blob in the store is minted\<close>
+
+lemma system_step_shard_new_blob:
+  assumes "system_step participants sys sys'" and "Shard_component \<in> participants"
+    and "system_store (system_common sys) blob_name = None"
+    and "system_store (system_common sys') blob_name \<noteq> None"
+  shows "\<exists>event shard_after shared_after.
+           shard_snapshotter_step
+               (system_shard sys)
+               (shard_view (system_common sys))
+               event
+               shard_after
+               shared_after
+           \<and> shard_store shared_after blob_name
+               \<noteq> shard_store (shard_view (system_common sys)) blob_name"
+  using assms(1,2)
+proof (cases rule: system_step.cases)
+  case (shard_alone shard_after shared_after)
+  with assms(3,4) show ?thesis by (auto simp: shard_inject_def shard_view_def)
+next
+  case (shard_result result shard_after shared_after sip_after)
+  with assms(3,4) show ?thesis by (auto simp: shard_inject_def shard_view_def)
+qed auto
+
+lemma system_step_finalize_new_blob:
+  assumes "system_step participants sys sys'" and "Finalize_component \<in> participants"
+    and "is_metadata_blob blob_name"
+    and "system_store (system_common sys) blob_name = None"
+    and "system_store (system_common sys') blob_name \<noteq> None"
+  shows "\<exists>event finalize_after shared_after.
+           finalizer_step
+               (system_finalize sys)
+               (finalize_view (system_common sys))
+               event
+               finalize_after
+               shared_after
+           \<and> finalize_store shared_after blob_name
+               \<noteq> finalize_store (finalize_view (system_common sys)) blob_name"
+  using assms(1,2)
+proof (cases rule: system_step.cases)
+  case (finalize_alone finalize_after shared_after)
+  with assms(4,5) show ?thesis by (auto simp: finalize_inject_def finalize_view_def)
+next
+  case (root_publish_finalize result root_after shared_after finalize_after)
+  from root_publish_finalize have step: "root_protocol_step
+                                             (system_root sys)
+                                             (root_view (system_common sys))
+                                             (Some (Root_answered result))
+                                             root_after
+                                             shared_after"
+    and eq: "sys' = sys\<lparr>
+      system_root     := root_after,
+      system_finalize := finalize_after,
+      system_common   := root_inject shared_after (system_common sys)
+    \<rparr>"
+    by blast+
+  from root_step_store[OF step] assms(3,4,5) eq
+  show ?thesis
+    by (cases blob_name) (auto simp: root_inject_def root_view_def split: if_splits)
+qed (use assms(4,5) in auto)
+
+lemma system_step_delete_new_blob:
+  assumes "system_step participants sys sys'" and "Delete_component \<in> participants"
+    and "blob_shard blob_name \<noteq> None"
+    and "system_store (system_common sys) blob_name = None"
+    and "system_store (system_common sys') blob_name \<noteq> None"
+  shows "\<exists>event delete_after shared_after.
+           delete_step
+               (system_delete sys)
+               (delete_view (system_common sys))
+               event
+               delete_after
+               shared_after
+           \<and> delete_store shared_after blob_name
+               \<noteq> delete_store (delete_view (system_common sys)) blob_name"
+  using assms(1,2)
+proof (cases rule: system_step.cases)
+  case (delete_alone delete_after shared_after)
+  with assms(4,5) show ?thesis by (auto simp: delete_inject_def delete_view_def)
+next
+  case (root_publish_delete result root_after shared_after delete_after)
+  from root_publish_delete have step: "root_protocol_step
+                                           (system_root sys)
+                                           (root_view (system_common sys))
+                                           (Some (Root_answered result))
+                                           root_after
+                                           shared_after"
+    and eq: "sys' = sys\<lparr>
+      system_root   := root_after,
+      system_delete := delete_after,
+      system_common := root_inject shared_after (system_common sys)
+    \<rparr>"
+    by blast+
+  from root_step_store[OF step] assms(3,4,5) eq
+  show ?thesis
+    by (cases blob_name) (auto simp: root_inject_def root_view_def split: if_splits)
+qed (use assms(4,5) in auto)
+
+definition link_store_minted :: "system \<Rightarrow> bool"
+  where "link_store_minted sys =
+    (\<forall>blob_name index. system_store (system_common sys) blob_name \<noteq> None
+       \<longrightarrow> blob_index blob_name = Some index \<longrightarrow> index \<in> system_minted_indices sys)"
+
+lemma link_store_minted_initial:
+  assumes "system_initial sys"
+  shows "link_store_minted sys"
+proof -
+  from assms have "system_store (system_common sys) = Map.empty"
+    by (simp add: system_initial_def shard_initial_def shard_view_def)
+  then show ?thesis by (simp add: link_store_minted_def)
+qed
+
+lemma link_store_minted_step:
+  assumes "system_guarantee sys" and "live_minted sys" and "link_store_minted sys"
+    and "system_step participants sys sys'"
+  shows "link_store_minted sys'"
+  unfolding link_store_minted_def
+proof (intro allI impI)
+  fix blob_name index
+  assume present': "system_store (system_common sys') blob_name \<noteq> None"
+    and indexed: "blob_index blob_name = Some index"
+  note mono = system_step_minted_mono[OF assms(4)]
+  show "index \<in> system_minted_indices sys'"
+  proof (cases "system_store (system_common sys) blob_name = None")
+    case False
+    with assms(3) indexed have "index \<in> system_minted_indices sys" by (auto simp: link_store_minted_def)
+    with mono show ?thesis by blast
+  next
+    case True
+    from system_step_store(2)[OF assms(1,4)] True present'
+    have "new_blob_written participants (system_common sys) (system_common sys') blob_name" by blast
+    then have "(Shard_component \<in> participants \<and> blob_shard blob_name \<noteq> None)
+               \<or> (Finalize_component \<in> participants \<and> is_metadata_blob blob_name)
+               \<or> (Root_component \<in> participants
+                  \<and> (\<exists>root_generation. blob_name = Index_generation_blob root_generation))
+               \<or> (Delete_component \<in> participants \<and> blob_shard blob_name \<noteq> None)"
+      by (cases blob_name) (auto simp: new_blob_written_def)
+    then have "index \<in> live_indices sys"
+    proof (elim disjE)
+      assume shard: "Shard_component \<in> participants \<and> blob_shard blob_name \<noteq> None"
+      from shard obtain key where key: "blob_shard blob_name = Some key" by auto
+      from key indexed have "fst key = index" by (cases blob_name) auto
+      from system_step_shard_new_blob[OF assms(4) _ True present'] shard
+      obtain event shard_after shared_after where
+        "shard_snapshotter_step
+             (system_shard sys)
+             (shard_view (system_common sys))
+             event
+             shard_after
+             shared_after"
+        and "shard_store shared_after blob_name
+               \<noteq> shard_store (shard_view (system_common sys)) blob_name" by blast
+      from shard_step_new_shard_blob[OF this key] have "system_shard sys key \<noteq> None" .
+      with \<open>fst key = index\<close> have "index \<in> shard_record_indices (system_shard sys)"
+        by (cases key) (auto simp: shard_record_indices_def)
+      then show ?thesis by (simp add: live_indices_def)
+    next
+      assume "Finalize_component \<in> participants \<and> is_metadata_blob blob_name"
+      then have "Finalize_component \<in> participants" and "is_metadata_blob blob_name" by simp_all
+      from system_step_finalize_new_blob[OF assms(4) this True present']
+      obtain event finalize_after shared_after where
+        "finalizer_step
+             (system_finalize sys)
+             (finalize_view (system_common sys))
+             event
+             finalize_after
+             shared_after"
+        and "finalize_store shared_after blob_name
+               \<noteq> finalize_store (finalize_view (system_common sys)) blob_name" by blast
+      moreover from assms(1) have "finalizer_guarantee
+                                     (system_finalize sys)
+                                     (finalize_view (system_common sys))"
+        by (simp add: system_guarantee_def)
+      ultimately have "index \<in> finalize_indices (system_finalize sys)"
+        using finalizer_step_new_index_blob indexed by blast
+      then show ?thesis by (simp add: live_indices_def)
+    next
+      assume "Root_component \<in> participants
+              \<and> (\<exists>root_generation. blob_name = Index_generation_blob root_generation)"
+      with indexed show ?thesis by auto
+    next
+      assume delete: "Delete_component \<in> participants \<and> blob_shard blob_name \<noteq> None"
+      from delete obtain key where key: "blob_shard blob_name = Some key" by auto
+      from key indexed have "fst key = index" by (cases blob_name) auto
+      from delete have "Delete_component \<in> participants" and "blob_shard blob_name \<noteq> None" by simp_all
+      from system_step_delete_new_blob[OF assms(4) this True present']
+      obtain event delete_after shared_after where
+        "delete_step
+             (system_delete sys)
+             (delete_view (system_common sys))
+             event
+             delete_after
+             shared_after"
+        and "delete_store shared_after blob_name
+               \<noteq> delete_store (delete_view (system_common sys)) blob_name" by blast
+      moreover from assms(1) have "delete_guarantee
+                                     (system_delete sys)
+                                     (delete_view (system_common sys))"
+        by (simp add: system_guarantee_def)
+      ultimately have "fst key \<in> delete_indices (system_delete sys)"
+        using delete_step_new_shard_blob key by blast
+      with \<open>fst key = index\<close> show ?thesis by (simp add: live_indices_def)
+    qed
+    with assms(2) mono show ?thesis by (auto simp: live_minted_def)
+  qed
+qed
+
 end
