@@ -2597,4 +2597,50 @@ lemma shard_step_records_init:
     report_shard_result_def read_blob_def
   by (elim disjE exE conjE) (auto split: if_splits option.splits)
 
+lemma init_survives:
+  assumes "entry \<in> set (entries (system_sip sys))"
+    and "shards entry key = Some (Snapshots_In_Progress.Shard_init generation_before)"
+    and "system_sip sys' = system_sip sys
+         \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
+                    \<and> (\<forall>result. event \<noteq> Some (Receive_shard_result result)))"
+  shows "\<exists>entry' \<in> set (entries (system_sip sys')). snapshot entry' = snapshot entry
+           \<and> shards entry' key = Some (Snapshots_In_Progress.Shard_init generation_before)"
+  using assms(3)
+proof
+  assume "system_sip sys' = system_sip sys"
+  with assms(1,2) show ?thesis by auto
+next
+  assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
+                    \<and> (\<forall>result. event \<noteq> Some (Receive_shard_result result))"
+  then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
+    and not_result: "\<forall>result. event \<noteq> Some (Receive_shard_result result)" by blast
+  from sip_step_init_stays[OF step assms(1,2)] not_result show ?thesis by auto
+qed
+
+lemma init_survives_result:
+  assumes "entry \<in> set (entries (system_sip sys))"
+    and "shards entry key = Some (Snapshots_In_Progress.Shard_init generation_before)"
+    and "sip_step (system_sip sys) (Some (Receive_shard_result result)) (system_sip sys')"
+    and "shard_snapshotter_step (system_shard sys) shared (Some result) shard_after shared_after"
+    and "shard_after key = Some operation'"
+  shows "\<exists>entry' \<in> set (entries (system_sip sys')). snapshot entry' = snapshot entry
+           \<and> shards entry' key = Some (Snapshots_In_Progress.Shard_init generation_before)"
+proof -
+  from sip_step_init_stays[OF assms(3,1,2)] show ?thesis
+  proof
+    assume "\<exists>entry' \<in> set (entries (system_sip sys')). snapshot entry' = snapshot entry
+              \<and> shards entry' key = Some (Snapshots_In_Progress.Shard_init generation_before)"
+    then show ?thesis .
+  next
+    assume "\<exists>generation. Some (Receive_shard_result result) = Some (Receive_shard_result
+         (Shard_snapshot_result (snapshot entry) (fst key) (snd key) (Shard_snapshot_success generation)))"
+    then have result: "\<exists>generation. result = Shard_snapshot_result (snapshot entry) (fst key) (snd key)
+                                          (Shard_snapshot_success generation)" by simp
+    from shard_step_report[OF assms(4)[unfolded]] result obtain snapshot_id index shard generation where
+      "result = Shard_snapshot_result snapshot_id index shard (Shard_snapshot_success generation)"
+      and cleared: "shard_after (index, shard) = None" by blast
+    with result assms(5) show ?thesis by (cases key) auto
+  qed
+qed
+
 end
