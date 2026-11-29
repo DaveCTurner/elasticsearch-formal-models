@@ -5,7 +5,7 @@ definition finalize_writes L40-L50
 definition delete_writes L52-L62
 definition removal_writes L64-L74
 definition restore_writes L76-L86
-definition marker_published L88-L95
+definition snapshot_status_published L88-L95
 lemma system_step_writer L97-L183
 lemma shard_step_chosen L192-L199
 lemma finalizer_step_chosen L201-L208

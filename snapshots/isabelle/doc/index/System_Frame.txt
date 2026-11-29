@@ -13,7 +13,7 @@ lemma finalizer_emit_protects L80-L84
 lemma delete_emit_protects L86-L90
 lemma system_step_frame_locals L100-L109
 lemma system_step_frame_metadata L117-L124
-lemma system_step_frame_markers L126-L134
+lemma system_step_frame_snapshot_statuses L126-L134
 lemma system_step_removal_alone_view L142-L148
 lemma sip_step_guarantee L152-L157
 lemma sip_moved L161-L165

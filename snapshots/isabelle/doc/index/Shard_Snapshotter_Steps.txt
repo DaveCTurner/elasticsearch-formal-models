@@ -2,8 +2,8 @@
 lemma entries_agree_extends L15-L18
 lemma position_ok_extends L25-L76
 lemma record_sound_extends L83-L106
-lemma guarantee_after_record_step L114-L229
-lemma guarantee_after_record_only L233-L242
-lemma start_shard_snapshot_guarantee L251-L286
-lemma read_shard_generation_blob_guarantee L293-L342
-lemma write_generation_blob_guarantee L350-L505
+lemma guarantee_after_record_step L114-L233
+lemma guarantee_after_record_only L237-L246
+lemma start_shard_snapshot_guarantee L255-L290
+lemma read_shard_generation_blob_guarantee L297-L346
+lemma write_generation_blob_guarantee L354-L509

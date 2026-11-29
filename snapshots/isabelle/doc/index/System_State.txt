@@ -3,10 +3,10 @@ record system_shared.extend L57-L60
 record system_shared.fields L57-L60
 record system_shared.make L57-L60
 record system_shared.more L57-L60
-record system_shared.system_markers L57-L60
 record system_shared.system_metadata L57-L60
 record system_shared.system_shared_ext L57-L60
 record system_shared.system_shared_ext.system_shared_ext_Tuple_Iso L57-L60
+record system_shared.system_snapshot_statuses L57-L60
 record system_shared.system_store L57-L60
 record system_shared.truncate L57-L60
 type system_shared L57-L60
@@ -38,11 +38,11 @@ record protection_view.make L102-L109
 record protection_view.more L102-L109
 record protection_view.protection_delete L102-L109
 record protection_view.protection_finalize L102-L109
-record protection_view.protection_markers L102-L109
 record protection_view.protection_metadata L102-L109
 record protection_view.protection_restore L102-L109
 record protection_view.protection_root L102-L109
 record protection_view.protection_shard L102-L109
+record protection_view.protection_snapshot_statuses L102-L109
 record protection_view.protection_view_ext L102-L109
 record protection_view.protection_view_ext.protection_view_ext_Tuple_Iso L102-L109
 record protection_view.truncate L102-L109

@@ -18,5 +18,5 @@ lemma hand_over_shard_active L477-L502
 lemma start_queued_shards_active L504-L524
 lemma rebase_entries_active L526-L530
 lemma sip_step_active_stays L532-L622
-lemma system_markers_new L624-L665
-lemma shard_result_removes_markers L667-L676
+lemma system_snapshot_statuses_new L624-L669
+lemma shard_result_removes_snapshot_statuses L671-L680

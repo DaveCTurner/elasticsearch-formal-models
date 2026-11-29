@@ -36,16 +36,3 @@ lemma link_delete_targets_delete_only L590-L612
 lemma delete_step_reported_emitting L614-L618
 lemma delete_step_listed_none L620-L623
 lemma link_delete_targets_step L625-L715
-lemma system_step_register_cases L719-L828
-lemma commit_register_data L830-L852
-lemma finalize_register_data L856-L885
-lemma delete_register_data L887-L901
-definition link_old_data L903-L917
-lemma link_old_data_initial L919-L922
-lemma link_old_data_step L924-L1211
-lemma restore_row_source L1215-L1286
-definition link_restore_rows L1288-L1293
-lemma link_restore_rows_initial L1295-L1298
-lemma link_restore_rows_step L1300-L1529
-definition link_restore_data L1539-L1546
-lemma link_restore_data_holds L1548-L1592

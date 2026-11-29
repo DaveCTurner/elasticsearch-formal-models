@@ -5,4 +5,4 @@ lemma rely_kept L101-L105
 lemma rely_kept_not_generation L109-L114
 lemma position_after_rely L121-L227
 lemma entries_agree_after_rely L229-L265
-lemma shard_guarantee_after_rely L272-L350
+lemma shard_guarantee_after_rely L272-L355
