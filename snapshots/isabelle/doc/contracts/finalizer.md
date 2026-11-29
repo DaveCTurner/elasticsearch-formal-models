@@ -125,7 +125,7 @@ Across a session boundary FN-R3 is open (M7).
 `rely_finalize_fresh` (FN-R3, A3). Proved in every reachable state (`finalizer_guarantee_holds`): FN-G1 `fn_g1_publication`, `fn_published_contains_snapshot`
 (with `keeps_snapshots existing new_data`, where the existing data is the data of `g` only while FN-R2 keeps `g` intact); FN-G2 `fn_g2_write_before_reference`,
 `finalizer_step_store`; FN-G4 `fn_g4_add_snapshot_idempotent` (it is the definition); FN-G5 `fn_g5_cleanup_list_unreferenced`, `fn_g5_cleanup_list_fixed`,
-`fn_g5_emitted_list`. FN-G3 is not modelled. The shard results are a parameter of the start event (`Finalize_start`, taken from the master's entry, D54); the component has no results field. Its events to RP
+`fn_g5_emitted_list`. FN-G3 is proved for the component in `Finalizer_Faults` (layered, not in `system_step`): a failed metadata write or a `Publish_failed` ends the finalize, leaving orphans. The shard results are a parameter of the start event (`Finalize_start`, taken from the master's entry, D54); the component has no results field. Its events to RP
 (`Root_write_sent`, `Root_published`) are RP's `Root_requested` and `Root_answered` in the system, and the commit is the joint step `root_publish_finalize` (Root, Finalize, SIP; M5.4, D68). Where the
 system proves each conjunct of `finalizer_rely`: `System_Discharge.obligation_finalize_*`.
 

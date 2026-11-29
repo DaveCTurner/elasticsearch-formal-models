@@ -157,7 +157,7 @@ fixed, and the blobs and containers still to do) and a ghost of the lists receiv
 (`protected_blobs`, a function of the shared state), instantiated by the composition. Rules: receive a finalize list (`Cleanup_list`) or a delete list (`Delete_cleanup_list`), remove one blob, list one container
 (the container drop is a listing effect followed by removals of what was found), finish a record. No events out. Rely `removal_rely`: `rely_removal_listed_blobs_unprotected`,
 `rely_removal_container_blobs_unprotected`, `rely_removal_containers_unwritten`; the parameter is assumed to shrink when blobs are removed. Proved in every reachable state (`removal_guarantee_holds`): DC-G1 (local), DC-G2
-(against the parameter), DC-G3 and the independence of overlapping records (DC-G6, local), and that a record's list never changes. Not modelled: failed or retried removals, tails across a master change, DC-G7 (phase F).
+(against the parameter), DC-G3 and the independence of overlapping records (DC-G6, local), and that a record's list never changes. The delete's failed write (DC-G3, a failed shard generation write or `Publish_failed`) is proved for the component in `Delete_Snapshots_Faults` (layered, not in `system_step`). Not modelled: failed or retried removals, tails across a master change, DC-G7 (phase F).
 
 ## Open questions
 

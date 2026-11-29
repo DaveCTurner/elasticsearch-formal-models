@@ -71,6 +71,8 @@ snapshots/isabelle/
                           write in flight and the history ghosts, the blob store and the repository metadata register), its
                           rules, the named rely conjuncts, the guarantee clauses and the labelled rely-guarantee instance
   Root_Protocol_Faults.thy   the root protocol under an ambiguous write and the resolution of the root generation (RP-G4, RP-G7), a layered guarantee
+  Finalizer_Faults.thy   the finalizer under a failed write (FN-G3), a layered guarantee
+  Delete_Snapshots_Faults.thy   the delete under a failed write (DC-G3), a layered guarantee
   Root_Protocol_Rely.thy  a step that satisfies the rely keeps the guarantee (the environment obligation)
   Root_Protocol_Steps.thy   one preservation lemma per rule (the local-step obligation)
   Root_Protocol_Guarantees.thy   the three obligations, the guarantee in every reachable state, RP-G1 to RP-G6, RP-G8,
