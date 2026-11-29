@@ -387,3 +387,14 @@ Entry format:
     to change. It is written in M5-R after M5.6 finishes (brief in `steps/M5-R.md`) and updated by each later milestone review (`steps/REVIEW.md`).
   - Why: user: invariants are implicit in the Java, extremely hard to design, and likely to change as use cases and failures are added, so they need to be explained once and tracked.
   - Risk and how to reverse: it can drift from the theories; the review step is the check. Drop the review requirement if it proves too costly.
+- **D56: The held-generations invariant is one mutual induction, not three links; lemma P goes first** (my decision, twelfth-session reassessment)
+  - Decision: marker part 2 (`obligation_marker_previous`) and the list obligations (`listed_blobs_unprotected`, `finalize_list_unprotected`, the list half of `delete_list_unprotected`) are one invariant: a
+    shard-generation blob that an entry, a marker, a shard record, or an in-flight finalize or delete holds is never named by a removal record (the cleanup lists avoid the generations other entries hold
+    only because `rewrite_generations` re-bases their `Shard_init g1` to the finalized snapshot's `g'`, and the delete's case works the same way through `rewrite_updates`). It is proved as one clause in one
+    induction over `system_step`, of the shape: every generation held by an entry, a marker, a shard record, or an in-flight finalize or delete is the generation of the data at the safe generation, of the data in
+    flight, or of a reported shard blob write; plus persistence of the corresponding blobs. The agent's estimate is about six new links and 2,500 to 3,500 lines, comparable to all of M5.6 so far. The
+    alternative offered (accept the list obligations as the declared rely of the removal tails) is not taken: it would leave `system_guarantee_holds` conditional, and this invariant is the real safety
+    argument for shard generation blobs (the monolith's `shard_generation_invariant`, about 4,000 lines).
+    Lemma P and the container obligations are independent of it and go first.
+  - Why: size is not a reason to stop (D30), and the unconditional closure is the goal of M5.6.
+  - Risk and how to reverse: a long run of work; if the clause turns out false in some case, restate it where the evidence says. Fall back to the declared-rely alternative only if the user agrees.
