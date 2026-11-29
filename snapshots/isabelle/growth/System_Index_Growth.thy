@@ -530,4 +530,148 @@ next
   show ?thesis by (auto simp: link_root_data_def)
 qed
 
+section \<open>The data of the register grows only by the data an operation awaits\<close>
+
+lemma root_step_generation_change:
+  assumes "root_guarantee local shared"
+    and "root_protocol_step local shared event local' shared'"
+    and "generation (root_metadata shared') \<noteq> generation (root_metadata shared)"
+  shows "\<exists>data expected new.
+           event = Some (Root_answered (Published new))
+           \<and> root_operation local = Some (Commit_root data expected new)
+           \<and> root_store shared' = root_store shared
+           \<and> generation (root_metadata shared') = new
+           \<and> root_store shared (Index_generation_blob new) = Some (Repository_data_blob data)
+           \<and> new \<noteq> empty_repo_gen"
+proof -
+  from assms(1) have ordered: "empty_repo_gen \<le> generation (root_metadata shared)"
+    by (simp add: root_guarantee_def generations_ordered_def)
+  from assms(2,3) show ?thesis
+    unfolding root_protocol_step_def
+  proof (elim disjE conjE exE)
+    assume "root_set_pending_generation local shared local' shared'"
+    with assms(3) show ?thesis
+      by (auto simp: root_set_pending_generation_def set_pending_generation_task_def)
+  next
+    assume "root_ensure_safe_generation_exists local shared local' shared'"
+    with assms(3) show ?thesis
+      by (auto simp: root_ensure_safe_generation_exists_def blob_exists_def split: if_splits)
+  next
+    assume "root_mark_repo_corrupted local shared local' shared'"
+    then obtain expected where "root_operation local = Some (Mark_root_corrupted expected)"
+      by (auto simp: root_mark_repo_corrupted_def)
+    from root_guarantee_operation[OF assms(1) this]
+    show ?thesis by simp
+  next
+    assume "root_write_index_blob local shared local' shared'"
+    with assms(3) show ?thesis
+      by (auto simp: root_write_index_blob_def split: write_response.splits)
+         (metis write_response.exhaust)
+  next
+    fix repository_data expected
+    assume "root_start_write_index_gen repository_data expected local shared local' shared'"
+    with assms(3) show ?thesis by (auto simp: root_start_write_index_gen_def)
+  next
+    fix new
+    assume event: "event = Some (Root_answered (Published new))"
+      and "root_set_safe_generation new local shared local' shared'"
+    then obtain data expected metadata' where
+      operation: "root_operation local = Some (Commit_root data expected new)"
+      and task: "(True, metadata') = set_safe_generation_task expected new (root_metadata shared)"
+      and "local' = local\<lparr>root_operation := None\<rparr>"
+      and shared': "shared' = shared\<lparr>root_metadata := metadata'\<rparr>"
+      by (auto simp: root_set_safe_generation_def)
+    have ok: "expected = generation (root_metadata shared)" "expected < new"
+      "root_store shared (Index_generation_blob new) = Some (Repository_data_blob data)"
+      using root_guarantee_operation[OF assms(1) operation] by auto
+    from task ok(1) have "generation metadata' = new"
+      by (auto simp: set_safe_generation_task_def split: if_splits)
+    with event operation shared' ok ordered show ?thesis by auto
+  qed
+qed
+
+lemma register_indices_step:
+  assumes "system_guarantee sys" and "link_root_data sys" and "system_step participants sys sys'"
+  shows "register_indices sys' \<subseteq> register_indices sys
+           \<union> finalize_indices (system_finalize sys) \<union> delete_indices (system_delete sys)"
+proof (cases "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))")
+  case same: True
+  from assms(1) have intact: "intact (system_store (system_common sys))
+                                 (generation (system_metadata (system_common sys)))"
+    by (simp add: system_guarantee_def root_guarantee_def root_safe_generation_intact_def root_view_def)
+  show ?thesis
+  proof (cases "generation (system_metadata (system_common sys)) = empty_repo_gen")
+    case True
+    with same show ?thesis
+      by (auto simp: register_indices_def safe_data_indices_def repository_data_at_def)
+  next
+    case False
+    from intact obtain data where
+      "repository_data_at (system_store (system_common sys))
+         (generation (system_metadata (system_common sys))) = Some data"
+      by (auto simp: intact_def)
+    with False have blob: "system_store (system_common sys)
+        (Index_generation_blob (generation (system_metadata (system_common sys))))
+        = Some (Repository_data_blob data)"
+      by (auto simp: repository_data_at_def split: option.splits blob_content.splits)
+    from system_step_store(1)[OF assms(1,3)] blob
+    have "system_store (system_common sys')
+            (Index_generation_blob (generation (system_metadata (system_common sys))))
+          = Some (Repository_data_blob data)
+          \<or> system_store (system_common sys')
+            (Index_generation_blob (generation (system_metadata (system_common sys)))) = None"
+      by (metis option.distinct(1))
+    with same False blob show ?thesis
+      by (auto simp: register_indices_def safe_data_indices_def repository_data_at_def)
+  qed
+next
+  case changed: False
+  have root_moves: "Root_component \<in> participants"
+  proof (rule ccontr)
+    assume "Root_component \<notin> participants"
+    from system_step_frame_metadata[OF assms(3) this] changed
+    show False by simp
+  qed
+  from assms(1) have root_g: "root_guarantee (system_root sys) (root_view (system_common sys))"
+    by (simp add: system_guarantee_def)
+  from assms(3) root_moves changed show ?thesis
+  proof (cases rule: system_step.cases)
+    case (root_alone root_after shared_after)
+    from root_step_generation_change[OF root_g root_alone(2)] changed root_alone(3)
+    show ?thesis by (auto simp: root_inject_def root_view_def)
+  next
+    case (root_publish_finalize result root_after shared_after finalize_after)
+    from root_step_generation_change[OF root_g root_publish_finalize(2)] changed root_publish_finalize(4)
+    obtain data expected new where "root_operation (system_root sys) = Some (Commit_root
+                                                                                 data
+                                                                                 expected
+                                                                                 new)"
+      and "root_store shared_after = system_store (system_common sys)"
+      and "generation (root_metadata shared_after) = new"
+      and "system_store (system_common sys) (Index_generation_blob new) = Some (Repository_data_blob data)"
+      and "new \<noteq> empty_repo_gen"
+      by (auto simp: root_inject_def root_view_def)
+    with assms(2) show ?thesis
+      using root_publish_finalize(4)
+      by (auto simp: link_root_data_def register_indices_def safe_data_indices_def
+          repository_data_at_def root_inject_def finalize_indices_def delete_indices_def)
+  next
+    case (root_publish_delete result root_after shared_after delete_after)
+    from root_step_generation_change[OF root_g root_publish_delete(2)] changed root_publish_delete(4)
+    obtain data expected new where "root_operation (system_root sys) = Some (Commit_root
+                                                                                 data
+                                                                                 expected
+                                                                                 new)"
+      and "root_store shared_after = system_store (system_common sys)"
+      and "generation (root_metadata shared_after) = new"
+      and "system_store (system_common sys) (Index_generation_blob new) = Some (Repository_data_blob data)"
+      and "new \<noteq> empty_repo_gen"
+      by (auto simp: root_inject_def root_view_def)
+    with assms(2) show ?thesis
+      using root_publish_delete(4)
+      by (auto simp: link_root_data_def register_indices_def safe_data_indices_def
+          repository_data_at_def root_inject_def finalize_indices_def delete_indices_def)
+  qed (auto simp: system_step_frame_metadata)
+qed
+
 end
