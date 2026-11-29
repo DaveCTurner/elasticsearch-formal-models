@@ -52,12 +52,6 @@ locale system_obligations =
            (system_removal sys)
            (removal_shared_of sys)
            (removal_shared_of sys')"
-    and obligation_removal_container_blobs_unprotected:
-    "\<lbrakk> live_set sys; others_step Removal_component sys sys' \<rbrakk> \<Longrightarrow>
-       system_removal.rely_removal_container_blobs_unprotected
-           (system_removal sys)
-           (removal_shared_of sys)
-           (removal_shared_of sys')"
     and obligation_removal_finalize_list_unprotected:
     "\<lbrakk> system_reachable sys; system_guarantee sys; live_set sys;
        system_finalize sys = Some (Emit_cleanup_list
@@ -71,9 +65,7 @@ locale system_obligations =
     and obligation_removal_delete_list_unprotected:
     "\<lbrakk> system_reachable sys; system_guarantee sys; live_set sys;
        system_delete sys = Some (Emit_removal_list run rewrite_map new_data published removals) \<rbrakk> \<Longrightarrow>
-       fst removals \<inter> system_protected (removal_shared_of sys) = {}
-       \<and> container_blobs (system_store (system_common sys)) (snd removals)
-           \<inter> system_protected (removal_shared_of sys) = {}"
+       fst removals \<inter> system_protected (removal_shared_of sys) = {}"
 
 context system_obligations
 begin

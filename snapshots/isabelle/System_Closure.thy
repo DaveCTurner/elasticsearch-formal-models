@@ -64,17 +64,6 @@ lemma delete_environment:
     obligation_delete_blobs_write_once[OF assms] obligation_delete_fresh[OF assms]
   by (simp add: delete_rely_def)
 
-lemma removal_environment:
-  assumes "others_step Removal_component sys sys'" and "live_set sys"
-  shows "system_removal.removal_rely
-             (system_removal sys)
-             (removal_shared_of sys)
-             (removal_shared_of sys')"
-  using obligation_removal_listed_blobs_unprotected[OF assms(2,1)]
-    obligation_removal_container_blobs_unprotected[OF assms(2,1)]
-    obligation_removal_containers_unwritten[OF assms(2,1)]
-  by (simp add: system_removal.removal_rely_def)
-
 lemma restore_environment:
   assumes "others_step Restore_component sys sys'"
   shows "restore_rely
@@ -164,6 +153,137 @@ next
   show ?thesis by (auto simp: system_guarantee_def)
 qed
 
+lemma restore_closure:
+  assumes "system_reachable sys" and "system_guarantee sys" and "system_step participants sys sys'"
+  shows "restore_guarantee (system_restore sys') (restore_view (system_common sys'))"
+proof (cases "Restore_component \<in> participants")
+  case True
+  with assms show ?thesis by (auto simp: system_guarantee_def intro: restore_moved)
+next
+  case False
+  from others_step_intro[OF assms False] have "others_step Restore_component sys sys'" .
+  from restore_guarantee_after_rely[OF _ restore_environment[OF this]] assms False
+    system_step_frame_locals[OF assms(3)]
+  show ?thesis by (auto simp: system_guarantee_def)
+qed
+
+lemma live_set_step:
+  assumes reachable: "system_reachable sys" and guarantee: "system_guarantee sys"
+    and live: "live_set sys" and step: "system_step participants sys sys'"
+  shows "live_set sys'"
+proof -
+  from live have roots: "live_root_blobs sys" and publications: "live_publications sys"
+    and uuids: "live_used_uuids sys" and links: "snapshot_links sys"
+    and fresh: "live_fresh_snapshots sys" and dropping: "dropping_containers sys"
+    and listed: "live_delete_listed sys" and clinks: "container_links sys"
+    and records: "link_records_active sys" and minted: "live_minted sys"
+    and store_minted: "link_store_minted sys" and runs_minted: "link_runs_minted sys"
+    and restores: "link_restores sys" and targets: "link_delete_targets sys"
+    and old: "link_old_data sys" and rows: "link_restore_rows sys"
+    and shard_blobs: "link_shard_blobs sys" and unique: "link_marker_unique sys"
+    and finalize_results: "link_finalize_results sys" and finalize_data: "link_finalize_data sys"
+    and shard_copy: "link_shard_copy sys" and data_wellformed: "link_data_wellformed sys"
+    by (simp_all add: live_set_def)
+  from links have created: "live_entries_created sys" and marker_links: "link_markers sys"
+    by (simp_all add: snapshot_links_def)
+  from links have store_link: "link_store sys" by (simp add: snapshot_links_def)
+  from links have finalize_slot: "link_finalize_slot sys" and delete_slot: "link_delete_slot sys"
+    by (simp_all add: snapshot_links_def)
+  from clinks have markers: "link_markers_init sys" and data: "link_root_data sys"
+    and results: "link_results sys" and register: "link_register_safe sys"
+    and expected: "link_expected_safe sys"
+    by (simp_all add: container_links_def)
+  from dropping_containers_live_containers[OF dropping]
+  have containers: "live_containers sys" .
+  from root_closure[OF reachable guarantee step]
+  have guarantee': "root_guarantee (system_root sys') (root_view (system_common sys'))" .
+  from link_restore_data_holds[OF guarantee restores targets old rows]
+  have restore_data: "link_restore_data sys" .
+  from live_fresh_snapshots_step[OF guarantee links containers listed fresh step]
+    live_delete_listed_step[OF guarantee links listed step]
+    dropping_containers_step[OF guarantee finalize_slot delete_slot register expected results markers data
+      records runs_minted restore_data dropping step]
+    live_used_uuids_step[OF guarantee uuids step]
+    snapshot_links_step[OF guarantee links step]
+    container_links_step[OF guarantee links clinks step]
+    live_root_blobs_step[OF guarantee publications roots step]
+    live_publications_step[OF guarantee publications step]
+    link_records_active_step[OF markers records step]
+    live_minted_step[OF guarantee finalize_slot delete_slot register expected results markers data minted step]
+    link_store_minted_step[OF guarantee minted store_minted step]
+    link_runs_minted_step[OF store_minted runs_minted step]
+    link_restores_step[OF restores step]
+    link_delete_targets_step[OF delete_slot targets step]
+    link_old_data_step[OF guarantee guarantee' finalize_slot delete_slot register expected old step]
+    link_restore_rows_step[OF guarantee guarantee' restores targets old rows step]
+    link_shard_blobs_step[OF guarantee store_link shard_blobs step]
+    link_marker_unique_step[OF guarantee created marker_links unique step]
+    link_finalize_step[OF guarantee finalize_slot expected finalize_results finalize_data shard_copy step]
+    link_shard_copy_step[OF guarantee roots shard_copy finalize_data step]
+    link_data_wellformed_step[OF guarantee data_wellformed data step]
+  show ?thesis by (simp add: live_set_def)
+qed
+
+text \<open>
+  A blob in the container of a dropped index is not protected: the protected set names only blobs
+  of live indices (lemma P), and a dropped index is not live (the clause for the dropping
+  containers) in the state after the step.
+\<close>
+
+lemma obligation_removal_container_blobs_unprotected:
+  assumes live: "live_set sys" and others: "others_step Removal_component sys sys'"
+  shows "system_removal.rely_removal_container_blobs_unprotected
+             (system_removal sys)
+             (removal_shared_of sys)
+             (removal_shared_of sys')"
+proof -
+  from others obtain participants where reachable: "system_reachable sys"
+    and guarantee: "system_guarantee sys" and not_removal: "Removal_component \<notin> participants"
+    and step: "system_step participants sys sys'" by (auto simp: others_step_def)
+  from live_set_step[OF reachable guarantee live step]
+  have live': "live_set sys'" .
+  from shard_closure[OF reachable guarantee live step]
+  have shard': "shard_guarantee (system_shard sys')
+      (shard_view (system_common sys'))" .
+  from restore_closure[OF reachable guarantee step]
+  have restore': "restore_guarantee (system_restore sys')
+      (restore_view (system_common sys'))" .
+  from live' have dropping': "dropping_containers sys'" by (simp add: live_set_def)
+  from system_step_frame_locals[OF step] not_removal
+  have same: "system_removal sys' = system_removal sys"
+    by simp
+  show ?thesis unfolding system_removal.rely_removal_container_blobs_unprotected_def
+  proof (intro allI impI)
+    fix key tail_record blob_name
+    assume tail_record: "removal_records (system_removal sys) key = Some tail_record"
+      and listed: "blob_name \<in> container_blobs (removal_store (removal_shared_of sys))
+                                    (removal_containers_left tail_record)"
+    show "blob_name \<notin> system_protected (removal_shared_of sys')" if "blob_name \<notin> system_protected (removal_shared_of sys)"
+    proof
+      assume protected': "blob_name \<in> system_protected (removal_shared_of sys')"
+      from listed obtain index where index: "index \<in> removal_containers_left tail_record"
+        and indexed: "blob_index blob_name = Some index"
+        by (auto simp: container_blobs_def blobs_in_containers_def)
+      from protected_blob_index_live[OF shard' restore' live' protected' indexed]
+      have "index \<in> live_indices sys'" .
+      moreover from tail_record index same have "index \<in> dropping sys'"
+        by (auto simp: dropping_def removal_left_def ran_def)
+      ultimately show False using dropping' by (simp add: dropping_containers_def)
+    qed
+  qed
+qed
+
+lemma removal_environment:
+  assumes "others_step Removal_component sys sys'" and "live_set sys"
+  shows "system_removal.removal_rely
+             (system_removal sys)
+             (removal_shared_of sys)
+             (removal_shared_of sys')"
+  using obligation_removal_listed_blobs_unprotected[OF assms(2,1)]
+    obligation_removal_container_blobs_unprotected[OF assms(2,1)]
+    obligation_removal_containers_unwritten[OF assms(2,1)]
+  by (simp add: system_removal.removal_rely_def)
+
 lemma removal_closure:
   assumes "system_reachable sys" and "system_guarantee sys" and "live_set sys" and "system_step
                                                                                         participants
@@ -178,20 +298,6 @@ next
   from others_step_intro[OF assms(1,2,4) False] have "others_step Removal_component sys sys'" .
   from system_removal.removal_guarantee_after_rely[OF _ removal_environment[OF this assms(3)]] assms False
     system_step_frame_locals[OF assms(4)]
-  show ?thesis by (auto simp: system_guarantee_def)
-qed
-
-lemma restore_closure:
-  assumes "system_reachable sys" and "system_guarantee sys" and "system_step participants sys sys'"
-  shows "restore_guarantee (system_restore sys') (restore_view (system_common sys'))"
-proof (cases "Restore_component \<in> participants")
-  case True
-  with assms show ?thesis by (auto simp: system_guarantee_def intro: restore_moved)
-next
-  case False
-  from others_step_intro[OF assms False] have "others_step Restore_component sys sys'" .
-  from restore_guarantee_after_rely[OF _ restore_environment[OF this]] assms False
-    system_step_frame_locals[OF assms(3)]
   show ?thesis by (auto simp: system_guarantee_def)
 qed
 
@@ -255,57 +361,8 @@ next
     by (auto simp: system_any_step_def)
   from reachable_step have reachable: "system_reachable state" and guarantee: "system_guarantee state"
     and live: "live_set state" by auto
-  from live have roots: "live_root_blobs state" and publications: "live_publications state"
-    and uuids: "live_used_uuids state" and links: "snapshot_links state"
-    and fresh: "live_fresh_snapshots state" and dropping: "dropping_containers state"
-    and listed: "live_delete_listed state" and clinks: "container_links state"
-    and records: "link_records_active state" and minted: "live_minted state"
-    and store_minted: "link_store_minted state" and runs_minted: "link_runs_minted state"
-    and restores: "link_restores state" and targets: "link_delete_targets state"
-    and old: "link_old_data state" and rows: "link_restore_rows state"
-    and shard_blobs: "link_shard_blobs state" and unique: "link_marker_unique state"
-    and finalize_results: "link_finalize_results state" and finalize_data: "link_finalize_data state"
-    and shard_copy: "link_shard_copy state" and data_wellformed: "link_data_wellformed state"
-    by (simp_all add: live_set_def)
-  from links have created: "live_entries_created state" and marker_links: "link_markers state"
-    by (simp_all add: snapshot_links_def)
-  from links have store_link: "link_store state" by (simp add: snapshot_links_def)
-  from links have finalize_slot: "link_finalize_slot state" and delete_slot: "link_delete_slot state"
-    by (simp_all add: snapshot_links_def)
-  from clinks have markers: "link_markers_init state" and data: "link_root_data state"
-    and results: "link_results state" and register: "link_register_safe state"
-    and expected: "link_expected_safe state"
-    by (simp_all add: container_links_def)
-  from dropping_containers_live_containers[OF dropping]
-  have containers: "live_containers state" .
-  from system_closure[OF reachable guarantee live step]
-  have guarantee': "system_guarantee state'" .
-  from link_restore_data_holds[OF guarantee restores targets old rows]
-  have restore_data: "link_restore_data state" .
-  from system_closure[OF reachable guarantee live step]
-    live_fresh_snapshots_step[OF guarantee links containers listed fresh step]
-    live_delete_listed_step[OF guarantee links listed step]
-    dropping_containers_step[OF guarantee finalize_slot delete_slot register expected results markers data
-      records runs_minted restore_data dropping step]
-    live_used_uuids_step[OF guarantee uuids step]
-    snapshot_links_step[OF guarantee links step]
-    container_links_step[OF guarantee links clinks step]
-    live_root_blobs_step[OF guarantee publications roots step]
-    live_publications_step[OF guarantee publications step]
-    link_records_active_step[OF markers records step]
-    live_minted_step[OF guarantee finalize_slot delete_slot register expected results markers data minted step]
-    link_store_minted_step[OF guarantee minted store_minted step]
-    link_runs_minted_step[OF store_minted runs_minted step]
-    link_restores_step[OF restores step]
-    link_delete_targets_step[OF delete_slot targets step]
-    link_old_data_step[OF guarantee guarantee' finalize_slot delete_slot register expected old step]
-    link_restore_rows_step[OF guarantee guarantee' restores targets old rows step]
-    link_shard_blobs_step[OF guarantee store_link shard_blobs step]
-    link_marker_unique_step[OF guarantee created marker_links unique step]
-    link_finalize_step[OF guarantee finalize_slot expected finalize_results finalize_data shard_copy step]
-    link_shard_copy_step[OF guarantee roots shard_copy finalize_data step]
-    link_data_wellformed_step[OF guarantee data_wellformed data step]
-  show ?case by (simp add: live_set_def)
+  from system_closure[OF reachable guarantee live step] live_set_step[OF reachable guarantee live step]
+  show ?case by blast
 qed
 
 theorem system_guarantee_holds: "system_reachable sys \<Longrightarrow> system_guarantee sys"

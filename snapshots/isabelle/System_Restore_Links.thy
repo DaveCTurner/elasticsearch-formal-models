@@ -181,7 +181,8 @@ text \<open>
 \<close>
 
 lemma register_data_kept:
-  assumes "system_guarantee sys" and "system_guarantee sys'" and "system_step participants sys sys'"
+  assumes "system_guarantee sys" and "root_guarantee (system_root sys') (root_view (system_common sys'))"
+    and "system_step participants sys sys'"
     and "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
     and "register_data sys = Some data"
   shows "register_data sys' = Some data"
@@ -192,7 +193,7 @@ next
   case False
   let ?generation = "generation (system_metadata (system_common sys))"
   from assms(2) have intact': "intact (system_store (system_common sys')) ?generation"
-    using assms(4) by (simp add: system_guarantee_def root_guarantee_def root_safe_generation_intact_def root_view_def)
+    using assms(4) by (simp add: root_guarantee_def root_safe_generation_intact_def root_view_def)
   then obtain data' where d': "repository_data_at (system_store (system_common sys')) ?generation = Some data'"
     by (auto simp: intact_def)
   with False have blob': "system_store (system_common sys') (Index_generation_blob ?generation)
@@ -861,7 +862,8 @@ lemma link_old_data_initial:
   using assms by (simp add: link_old_data_def system_initial_def finalizer_initial_def delete_initial_def)
 
 lemma link_old_data_step:
-  assumes "system_guarantee sys" and "system_guarantee sys'" and "link_finalize_slot sys"
+  assumes "system_guarantee sys" and "root_guarantee (system_root sys') (root_view (system_common sys'))"
+    and "link_finalize_slot sys"
     and "link_delete_slot sys" and "link_register_safe sys" and "link_expected_safe sys"
     and "link_old_data sys" and step: "system_step participants sys sys'"
   shows "link_old_data sys'"
@@ -1196,7 +1198,8 @@ lemma link_restore_rows_initial:
   using assms by (simp add: link_restore_rows_def system_initial_def restore_initial_def)
 
 lemma link_restore_rows_step:
-  assumes "system_guarantee sys" and "system_guarantee sys'" and "link_restores sys"
+  assumes "system_guarantee sys" and "root_guarantee (system_root sys') (root_view (system_common sys'))"
+    and "link_restores sys"
     and "link_delete_targets sys" and "link_old_data sys" and "link_restore_rows sys"
     and step: "system_step participants sys sys'"
   shows "link_restore_rows sys'"
