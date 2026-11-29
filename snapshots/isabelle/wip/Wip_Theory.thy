@@ -19,12 +19,14 @@ lemma system_step_store_removed:
          \<or> (\<exists>removed key entry.
                removal_records (system_removal sys) key = Some entry
                \<and> removed \<in> removal_blobs_left entry
+               \<and> removed \<notin> system_protected (removal_shared_of sys)
                \<and> system_store (system_common sys')
                    = (system_store (system_common sys))(removed := None))"
 proof -
   from assms(1) have shard_g: "shard_guarantee (system_shard sys) (shard_view (system_common sys))"
     and finalize_g: "finalizer_guarantee (system_finalize sys) (finalize_view (system_common sys))"
     and delete_g: "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
+    and removal_g: "system_removal.removal_guarantee (system_removal sys) (removal_shared_of sys)"
     by (simp_all add: system_guarantee_def)
   from system_step_writer[OF assms(2)] show ?thesis
   proof (elim disjE)
@@ -101,7 +103,10 @@ proof -
         and "shared_after = (removal_shared_of sys)
                \<lparr>removal_store := (removal_store (removal_shared_of sys))(removed := None)\<rparr>"
         by (rule system_removal.removal_remove_blob_effect)
+      with removal_g have "removed \<notin> system_protected (removal_shared_of sys)"
+        by (auto simp: system_removal.removal_guarantee_def system_removal.removal_unprotected_def)
       with \<open>system_common sys' = _\<close> show ?thesis
+        using \<open>removal_records _ key = _\<close> \<open>removed \<in> _\<close> \<open>shared_after = _\<close>
         by (auto simp: removal_inject_def removal_shared_of_def)
     next
       case (list_container key container)
@@ -249,6 +254,104 @@ next
       and "news = delete_done_shard_generations new_data" by blast
     with held show ?thesis
       by (auto simp: delete_done_shard_generations_def split: option.splits)
+  qed
+qed
+
+
+text \<open>
+  The master's generations are present and complete (K1), and no tail still has to remove a blob of
+  one (K2).
+\<close>
+
+definition link_held_ok :: "system \<Rightarrow> bool"
+  where "link_held_ok sys =
+    (\<forall>index shard uuid. held_generation sys index shard uuid
+       \<longrightarrow> shard_generation_blob_ok (system_store (system_common sys)) index shard uuid)"
+
+definition link_held_unlisted :: "system \<Rightarrow> bool"
+  where "link_held_unlisted sys =
+    (\<forall>key entry index shard uuid.
+       removal_records (system_removal sys) key = Some entry
+       \<longrightarrow> held_generation sys index shard uuid
+       \<longrightarrow> removal_blobs_left entry
+           \<inter> generation_blobs (system_store (system_common sys)) index shard uuid = {})"
+
+text \<open>A generation that is complete before a step is complete after it, if no tail removes a blob of it.\<close>
+
+lemma generation_ok_step:
+  assumes guarantee: "system_guarantee sys" and step: "system_step participants sys sys'"
+    and ok: "shard_generation_blob_ok (system_store (system_common sys)) index shard uuid"
+    and safe: "\<And>entry key. removal_records (system_removal sys) key = Some entry
+                 \<Longrightarrow> removal_blobs_left entry
+                     \<inter> generation_blobs (system_store (system_common sys)) index shard uuid = {}
+                     \<or> generation_blobs (system_store (system_common sys)) index shard uuid
+                         \<subseteq> system_protected (removal_shared_of sys)"
+  shows "shard_generation_blob_ok (system_store (system_common sys')) index shard uuid"
+  using system_step_store_removed[OF guarantee step]
+proof
+  assume "store_extends (system_store (system_common sys)) (system_store (system_common sys'))"
+  from shard_generation_blob_ok_extends[OF this ok] show ?thesis .
+next
+  assume "\<exists>removed key entry.
+      removal_records (system_removal sys) key = Some entry
+      \<and> removed \<in> removal_blobs_left entry
+      \<and> removed \<notin> system_protected (removal_shared_of sys)
+      \<and> system_store (system_common sys') = (system_store (system_common sys))(removed := None)"
+  then obtain removed key entry where
+    entry: "removal_records (system_removal sys) key = Some entry"
+    and left: "removed \<in> removal_blobs_left entry"
+    and unprotected: "removed \<notin> system_protected (removal_shared_of sys)"
+    and store: "system_store (system_common sys') = (system_store (system_common sys))(removed := None)"
+    by blast
+  from safe[OF entry] left unprotected
+  have "removed \<notin> generation_blobs (system_store (system_common sys)) index shard uuid" by blast
+  from generation_ok_removed(1)[OF ok this] store show ?thesis by simp
+qed
+
+lemma link_held_ok_step:
+  assumes guarantee: "system_guarantee sys" and typed: "link_store_typed sys"
+    and held_ok: "link_held_ok sys" and unlisted: "link_held_unlisted sys"
+    and step: "system_step participants sys sys'"
+  shows "link_held_ok sys'"
+  unfolding link_held_ok_def
+proof (intro allI impI)
+  fix index shard uuid
+  assume held': "held_generation sys' index shard uuid"
+  from held_step[OF step held'] show "shard_generation_blob_ok (system_store (system_common sys')) index shard uuid"
+  proof (elim disjE exE conjE)
+    assume held: "held_generation sys index shard uuid"
+    from held_ok held have "shard_generation_blob_ok (system_store (system_common sys)) index shard uuid"
+      by (simp add: link_held_ok_def)
+    moreover from unlisted held have
+      "\<And>entry key. removal_records (system_removal sys) key = Some entry
+         \<Longrightarrow> removal_blobs_left entry
+             \<inter> generation_blobs (system_store (system_common sys)) index shard uuid = {}"
+      by (auto simp: link_held_unlisted_def)
+    ultimately show ?thesis by (blast intro: generation_ok_step[OF guarantee step])
+  next
+    fix snapshot_id
+    assume report: "system_shard sys (index, shard) = Some (Report_result snapshot_id index shard uuid)"
+    from guarantee have "shard_guarantee (system_shard sys) (shard_view (system_common sys))"
+      by (simp add: system_guarantee_def)
+    from shard_guarantee_sound[OF this report] have
+      "shard_position_ok (shard_view (system_common sys)) (Report_result snapshot_id index shard uuid)"
+      by (simp add: shard_record_sound_def)
+    then have "shard_generation_blob_ok (system_store (system_common sys)) index shard uuid"
+      by (simp add: shard_view_def)
+    with report_generation_protected[OF report] show ?thesis
+      by (blast intro: generation_ok_step[OF guarantee step])
+  next
+    fix run rewrite_map new_data published removals
+    assume position: "system_delete sys = Some (Report_deleted run rewrite_map new_data published removals)"
+      and shard_gen: "shard_generations new_data index shard = Some (Shard_generation uuid)"
+    from guarantee position have "references_present (system_store (system_common sys)) new_data"
+      by (auto simp: system_guarantee_def delete_guarantee_def delete_view_def)
+    from shard_generation_blob_ok_reachable[OF this[unfolded references_present_def] shard_gen]
+      typed
+    have "shard_generation_blob_ok (system_store (system_common sys)) index shard uuid"
+      by (auto simp: link_store_typed_def store_typed_def)
+    with delete_generation_protected[OF position shard_gen] show ?thesis
+      by (blast intro: generation_ok_step[OF guarantee step])
   qed
 qed
 
