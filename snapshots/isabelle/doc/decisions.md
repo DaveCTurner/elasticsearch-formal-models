@@ -316,6 +316,7 @@ Entry format:
   - Risk and how to reverse: the guard removes steps only. In the Java the restore reads the repository data before the cluster-state task that sets the marker (D17, JAVA-9), so a restore can run on data one commit behind; that is the
     same window as the create's (the candidate separate issue in the M5-9 report) and only makes the restore fail, since its reads find removed blobs. The guard hides that failure from the model; reverse by dropping the guard and
     restating the restore clause of L3 as a rely on the data of the run.
+  - Addendum (M5.6, second session): the guard also requires `generation register = safe_generation`, as the create's guard does (D40): the restore start is a cluster-state task, so it never sees the interval between the commit and the master's update.
 - **D43: L3 is proved from the monotonicity of the set of live indices; the obligations follow from L3 at the after-state** (my decision, M5.6)
   - Decision: see the M5-9 report. `live_indices` collects every index id a component names; one lemma says a step adds only the indices of a create; a dropped container is outside it and minted, and a create may not take such an id (`create_indices_ok`).
     Links (`System_Container_Links`) say where a component first gets an id. The container obligations use L3 at `sys'` (the tails do not move) and a state lemma that a footprint blob in a container has the container's index in `live_indices`.

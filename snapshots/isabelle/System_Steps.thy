@@ -201,8 +201,10 @@ text \<open>
   The data that a restore resolves its snapshot in is the repository data of the master's safe
   generation, the data current when the restore is started (RS-R5, the generation of
   @{text restore_start} fixed by the composition). A restore that is new in a step (a record that
-  is not in the restores before) holds the data at the safe generation. The reads change the
-  records but never the data they hold, and the finish removes one.
+  is not in the restores before) holds the data at the safe generation, and the restore is not
+  started between the commit of a root generation in the register and the master's update of its
+  safe generation, as for a create (@{text create_indices_ok}): the commit and the update are one
+  cluster-state task in the Java.
 \<close>
 
 definition restore_starts_safe :: "system \<Rightarrow> restore_local \<Rightarrow> bool"
@@ -210,7 +212,8 @@ definition restore_starts_safe :: "system \<Rightarrow> restore_local \<Rightarr
     (\<forall>key run. restore_runs restore_after key = Some run
        \<longrightarrow> restore_runs (system_restore sys) key \<noteq> Some run
        \<longrightarrow> repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
-             = Some (restore_run_data run))"
+             = Some (restore_run_data run)
+         \<and> generation (system_metadata (system_common sys)) = safe_generation (system_sip sys))"
 
 subsection \<open>The step relation\<close>
 
