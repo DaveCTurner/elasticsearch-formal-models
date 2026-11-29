@@ -98,12 +98,14 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Chosen_Generations | 970 | 39 |
 | System_Cleanup_Links | 707 | 18 |
 | System_Closure | 355 | 15 |
+| System_Concurrent_Safety | 225 | 12 |
 | System_Confinement | 452 | 9 |
 | System_Container_Links | 400 | 14 |
 | System_Copy_Links | 886 | 19 |
 | System_Create_Safety | 125 | 6 |
 | System_Data_Wellformed | 496 | 21 |
 | System_Delete_Listed | 683 | 21 |
+| System_Delete_Safety | 240 | 11 |
 | System_Discharge | 548 | 37 |
 | System_Dropping_Containers | 1170 | 36 |
 | System_Entry_Links | 290 | 21 |
@@ -130,8 +132,10 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Removal_Obligations | 75 | 2 |
 | System_Restore_Links | 718 | 37 |
 | System_Restore_Rows | 391 | 6 |
+| System_Restore_Safety | 161 | 12 |
 | System_Result_Links | 186 | 11 |
 | System_Root_Data_Link | 302 | 12 |
+| System_Scheduling_Safety | 382 | 26 |
 | System_Settled_Links | 795 | 29 |
 | System_Shard_Generation_Links | 1017 | 25 |
 | System_Shard_History | 1535 | 42 |
