@@ -3070,4 +3070,117 @@ proof (intro allI impI)
   qed
 qed
 
+lemma generation_blobs_kind:
+  assumes "blob_name \<in> generation_blobs repository_store index shard uuid"
+  shows "blob_name = Shard_generation_blob index shard uuid
+         \<or> (\<exists>file_uuid. blob_name = Data_blob index shard file_uuid)"
+  using assms
+  by (auto simp: generation_blobs_def blob_children_def stored_data_blobs_def
+      split: option.splits blob_content.splits)
+
+lemma cleanup_pending_disjoint:
+  assumes guarantee: "system_guarantee sys" and cleanup: "link_held_cleanup sys"
+    and position: "system_finalize sys = Some (Emit_cleanup_list snapshot_id expected existing new_data published cleanup_list)"
+    and held: "held_generation sys index shard uuid"
+  shows "cleanup_list \<inter> generation_blobs (system_store (system_common sys)) index shard uuid = {}"
+proof (rule Int_emptyI)
+  fix blob_name
+  assume listed: "blob_name \<in> cleanup_list"
+    and member: "blob_name \<in> generation_blobs (system_store (system_common sys)) index shard uuid"
+  from guarantee have fg: "finalizer_guarantee (system_finalize sys) (finalize_view (system_common sys))"
+    by (simp add: system_guarantee_def)
+  from fg position have "finalize_position_ok (finalize_view (system_common sys))
+         (Emit_cleanup_list snapshot_id expected existing new_data published cleanup_list)"
+    by (simp add: finalizer_guarantee_def)
+  then have "cleanup_list = cleanup_old_metadata_blobs expected published existing new_data" by simp
+  with listed have kind: "cleanup_blob blob_name" by (simp add: cleanup_old_metadata_blobs_kind)
+  from generation_blobs_kind[OF member] show False
+  proof
+    assume "blob_name = Shard_generation_blob index shard uuid"
+    with listed cleanup[unfolded link_held_cleanup_def, rule_format, OF position] held show False by simp
+  next
+    assume "\<exists>file_uuid. blob_name = Data_blob index shard file_uuid"
+    with kind show False by (auto simp: cleanup_blob_def)
+  qed
+qed
+
+lemma link_held_pending_blobs_step:
+  assumes guarantee: "system_guarantee sys" and guarantee': "system_guarantee sys'"
+    and held_ok: "link_held_ok sys" and pending: "link_held_pending_blobs sys"
+    and flight: "link_flight_removals sys" and cleanup': "link_held_cleanup sys'"
+    and step: "system_step participants sys sys'"
+  shows "link_held_pending_blobs sys'"
+  unfolding link_held_pending_blobs_def
+proof (intro allI impI)
+  fix index shard uuid
+  assume held': "held_generation sys' index shard uuid"
+  have cleanup_part: "(case system_finalize sys' of
+        Some (Emit_cleanup_list snapshot_id expected existing new_data published cleanup_list) \<Rightarrow> cleanup_list
+      | _ \<Rightarrow> {}) \<inter> generation_blobs (system_store (system_common sys')) index shard uuid = {}"
+  proof (cases "system_finalize sys'")
+    case None
+    then show ?thesis by simp
+  next
+    case (Some position)
+    show ?thesis
+    proof (cases position)
+      case (Emit_cleanup_list snapshot_id expected existing new_data published cleanup_list)
+      with Some have "system_finalize sys' = Some (Emit_cleanup_list snapshot_id expected existing new_data published
+                                                    cleanup_list)" by simp
+      from cleanup_pending_disjoint[OF guarantee' cleanup' this held'] show ?thesis using Some Emit_cleanup_list by simp
+    qed (use Some in simp_all)
+  qed
+  have delete_part: "(case system_delete sys' of
+        Some (Emit_removal_list run rewrite_map new_data published removals) \<Rightarrow> fst removals
+      | _ \<Rightarrow> {}) \<inter> generation_blobs (system_store (system_common sys')) index shard uuid = {}"
+  proof (cases "system_delete sys'")
+    case None
+    then show ?thesis by simp
+  next
+    case (Some position)
+    show ?thesis
+    proof (cases position)
+      case (Emit_removal_list run rewrite_map new_data published removals)
+      with Some have dafter: "system_delete sys' = Some (Emit_removal_list run rewrite_map new_data published removals)"
+        by simp
+      have case_eq: "(case system_delete sys' of
+            Some (Emit_removal_list run rewrite_map new_data published removals) \<Rightarrow> fst removals
+          | _ \<Rightarrow> {}) = fst removals" by (simp add: dafter)
+      from system_step_delete_emit_origin[OF step dafter] show ?thesis
+      proof
+        assume dbefore: "system_delete sys = Some (Emit_removal_list run rewrite_map new_data published removals)"
+        have sub: "fst removals \<subseteq> pending_blobs sys" by (simp add: pending_blobs_def dbefore)
+        from held_step[OF step held'] show ?thesis
+        proof (elim disjE exE conjE)
+          assume held: "held_generation sys index shard uuid"
+          from held_ok[unfolded link_held_ok_def, rule_format, OF held]
+          have present: "system_store (system_common sys) (Shard_generation_blob index shard uuid) \<noteq> None"
+            by (auto simp: shard_generation_blob_ok_def)
+          from generation_blobs_step_shrink[OF guarantee step present]
+            pending[unfolded link_held_pending_blobs_def, rule_format, OF held] sub
+          show ?thesis unfolding case_eq by blast
+        next
+          fix snapshot_id
+          assume rec: "system_shard sys (index, shard) = Some (Report_result snapshot_id index shard uuid)"
+          have gen: "record_generation (Report_result snapshot_id index shard uuid) = Some (index, shard, uuid)" by simp
+          from flight[unfolded link_flight_removals_def] dbefore rec gen
+          have "fst removals \<inter> generation_blobs (system_store (system_common sys)) index shard uuid = {}" by blast
+          with generation_blobs_step_shrink[OF guarantee step record_generation_present[OF guarantee rec gen]]
+          show ?thesis unfolding case_eq by blast
+        next
+          fix run' rewrite_map' new_data' published' removals'
+          assume "system_delete sys = Some (Report_deleted run' rewrite_map' new_data' published' removals')"
+          with dbefore show ?thesis by simp
+        qed
+      next
+        assume before: "system_delete sys = Some (Report_deleted run rewrite_map new_data published removals)"
+        from link_held_pending_delete_report[OF guarantee step before dafter held']
+        show ?thesis unfolding case_eq by simp
+      qed
+    qed (use Some in simp_all)
+  qed
+  show "pending_blobs sys' \<inter> generation_blobs (system_store (system_common sys')) index shard uuid = {}"
+    using cleanup_part delete_part unfolding pending_blobs_def by blast
+qed
+
 end
