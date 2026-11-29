@@ -5,34 +5,6 @@ begin
 section \<open>The history of the shard generations along the master's chain of listing (SH-G6 at the system layer)\<close>
 
 text \<open>
-  The listing of a shard shard_gen blob, as the shard_gen the master holds names it: the empty
-  map for a shard with no shard_gen yet, else the content of the blob (none if the blob is absent).
-\<close>
-
-definition generation_entries ::
-  "repository_blob_store \<Rightarrow> index_id \<times> shard_id \<Rightarrow> shard_generation \<Rightarrow> shard_snapshot_files option"
-  where "generation_entries store key shard_gen =
-    (case shard_gen of
-       New_shard_generation \<Rightarrow> Some Map.empty
-     | Shard_generation uuid \<Rightarrow>
-         (case store (Shard_generation_blob (fst key) (snd key) uuid) of
-            Some (Shard_generation_content listing) \<Rightarrow> Some listing
-          | _ \<Rightarrow> None))"
-
-text \<open>
-  The shard_gen blob @{text later} lists everything the shard_gen blob @{text earlier} lists, each
-  entry unchanged: the later shard snapshot was built on the history of the earlier one.
-\<close>
-
-definition generation_extends ::
-  "repository_blob_store \<Rightarrow> index_id \<times> shard_id \<Rightarrow> shard_generation \<Rightarrow> shard_generation \<Rightarrow> bool"
-  where "generation_extends store key earlier later =
-    (\<forall>listing_earlier listing_later.
-       generation_entries store key earlier = Some listing_earlier
-       \<longrightarrow> generation_entries store key later = Some listing_later
-       \<longrightarrow> listing_earlier \<subseteq>\<^sub>m listing_later)"
-
-text \<open>
   A reported shard snapshot of an entry: the shard_gen blob it reported has an entry for the
   snapshot that includes the files of the shard-level @{text "snap-"} blob. The shard names a
   generation by a UUID (the shard snapshotter reports no other).

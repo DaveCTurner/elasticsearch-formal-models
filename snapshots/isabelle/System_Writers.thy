@@ -312,6 +312,65 @@ proof -
 qed
 
 text \<open>
+  A step of the shard snapshotter changes the blob of a shard generation only for a UUID that was
+  not yet chosen: the generation blob is written under the fresh UUID of the record's new generation.
+\<close>
+
+lemma shard_step_generation_blob:
+  assumes "shard_snapshotter_step records shared event records' shared'"
+    and "shard_store shared' (Shard_generation_blob index shard uuid)
+         \<noteq> shard_store shared (Shard_generation_blob index shard uuid)"
+  shows "uuid \<notin> chosen_uuids shared"
+  using assms(1) unfolding shard_snapshotter_step_def
+proof (elim disjE conjE exE)
+  assume "start_shard_snapshot records shared records' shared'"
+  with assms(2) show ?thesis unfolding start_shard_snapshot_def by auto
+next
+  assume "read_shard_generation_blob records shared records' shared'"
+  then obtain repository_store' response blob_name where
+    read: "(response, repository_store') \<in> read_blob blob_name (shard_store shared)"
+    and "shared' = shared\<lparr>shard_store := repository_store'\<rparr>"
+    unfolding read_shard_generation_blob_def by auto
+  with read_blob_store[OF read] assms(2) show ?thesis by auto
+next
+  assume "write_generation_blob records shared records' shared'"
+  then obtain index' shard' new_generation content repository_store' where
+    written: "(Write_succeeded, repository_store') \<in>
+        write_blob False (Shard_generation_blob index' shard' new_generation) content (shard_store shared)"
+    and fresh: "new_generation \<notin> chosen_uuids shared"
+    and store': "shard_store shared' = repository_store'"
+    unfolding write_generation_blob_def by auto
+  show ?thesis
+  proof (cases "Shard_generation_blob index shard uuid = Shard_generation_blob index' shard' new_generation")
+    case True
+    then show ?thesis using fresh by simp
+  next
+    case False
+    from write_blob_frame[OF written False] store' assms(2) show ?thesis by simp
+  qed
+next
+  assume "upload_data_blob records shared records' shared'"
+  then obtain index' shard' file_uuid repository_store' where
+    written: "(Write_succeeded, repository_store') \<in>
+        write_blob False (Data_blob index' shard' file_uuid) Data_content (shard_store shared)"
+    and store': "shard_store shared' = repository_store'"
+    unfolding upload_data_blob_def by auto
+  from write_blob_frame[OF written] store' assms(2) show ?thesis by simp
+next
+  assume "write_shard_level_snapshot_blob records shared records' shared'"
+  then obtain index' shard' snapshot files repository_store' where
+    written: "(Write_succeeded, repository_store') \<in>
+        write_blob False (Shard_snapshot_blob index' shard' snapshot) (Shard_snapshot_content files) (shard_store shared)"
+    and store': "shard_store shared' = repository_store'"
+    unfolding write_shard_level_snapshot_blob_def by auto
+  from write_blob_frame[OF written] store' assms(2) show ?thesis by simp
+next
+  fix snapshot index' shard' new
+  assume "report_shard_result snapshot index' shard' new records shared records' shared'"
+  with assms(2) show ?thesis unfolding report_shard_result_def by auto
+qed
+
+text \<open>
   The root protocol only creates a root blob, absent before (the write is create-if-absent).
 \<close>
 
