@@ -99,7 +99,7 @@ Three components exist and none imports another, so every contract boundary is s
 - **Joint events.** `Root_requested` / `Root_write_sent` (RP in, FN out) and `Root_answered (Published)` / `Root_published` (RP out, FN in) are different constructors
   of different types; the commit is also SIP's `Receive_finalize_response` side. `Shard_snapshot_result` joins SH and SIP. `joint_event_step` has two sides, and the commit has three
   (RP, FN, SIP): a composite of more than two sides is in "Left out" and is now needed.
-- **Environment events as labelled steps.** The `INIT` marker (SH in) and the markers, the `Published` answer and the cleanup list (all events in) are rely steps or state
+- **Environment events as labelled steps.** The `INIT` shard snapshot status (SH in) and the statuses, the `Published` answer and the cleanup list (all events in) are rely steps or state
   copies in the components. To state a rely condition as "the other component does X" the composition needs them as labelled environment steps, with a sum event type (the M4.1 proposal, D5).
 - **Discharging a rely.** Each rely conjunct is a relation on the shared state for every environment step. The composition must show that every step of every *other* component satisfies it.
   The generic form is one lemma per component: its step preserves each other component's rely, for the record it does not own. The tables in the M4 reports list which conjunct each other component must

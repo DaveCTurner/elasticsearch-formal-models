@@ -61,7 +61,7 @@ no type here.
   so it is a special case of a master change (MT). **It is deliberately not modelled until a much later
   milestone**: it is suspected to expose genuine Java bugs (JAVA-7), and we want the rest of the model in place
   first. When it is built, the queues are replaced by empty ones in that one step, and everything they
-  recorded (shard markers, deletions, expected generations, in-use markers) is gone while the blobs they were
+  recorded (shard snapshot statuses, deletions, expected generations, in-use markers) is gone while the blobs they were
   working on remain.
 
 ## Rely conditions

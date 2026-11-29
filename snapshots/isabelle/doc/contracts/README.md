@@ -1,6 +1,6 @@
 # Subsystem contracts
 
-Status: **draft, reviewed against the model at M2 and M3** (see [status.md](status.md), which has one row for every
+Status: **draft, reviewed against the model at M2 to M5** (the fault milestones' list of rows to weaken is [fault-plan.md](fault-plan.md)) (see [status.md](status.md), which has one row for every
 guarantee and rely condition, and `steps/M2-C-report.md`, `steps/M3-C-report.md`). The model is not built on these documents: it was built
 first and the contracts are tested against it at the end of each milestone.
 
@@ -8,7 +8,7 @@ The snapshot machinery is a set of subsystems that mostly work independently and
 interfaces. For example `doShardSnapshot` generates UUIDs and uploads blobs concurrently, which is many
 steps, but the master only marks a shard `INIT` and later receives a completion message. Different
 `doShardSnapshot` calls target different shard paths, or rely on randomly generated names, so they cannot
-interfere. Data nodes react to `INIT` markers and do not care how the master updated
+interfere. Data nodes react to `INIT` shard snapshot statuses and do not care how the master updated
 `SnapshotsInProgress`.
 
 This directory describes each subsystem by a **contract**, so that safety can be argued one subsystem at
@@ -84,7 +84,7 @@ and is left out of the model on purpose until the rest is in place.
 
 An arrow `A -> B` means A has a rely condition discharged by B.
 
-- SH -> SIP (a shard snapshot's history blobs are not removed while its marker exists, and shards are
+- SH -> SIP (a shard snapshot's history blobs are not removed while its shard snapshot status exists, and shards are
   serialised), DC (a cleanup removes only unreferenced blobs), BC, CS. SH does not rely on FN.
 - FN -> SH (shard results), RP (publication), BC, SIP (serialisation of operations).
 - RP -> CS (claims, atomic final step), BC (create-if-absent, listing for resolution).
@@ -104,7 +104,7 @@ document in isolation.
 
 - Guarantee and rely ids are stable. Other documents and Isabelle comments cite them (`SH-G2`,
   `DC-R3`).
-- Event names follow the Java (`INIT` marker, `shard_snapshot_result`, `write_index_gen`).
+- Event names follow the Java (`INIT` shard snapshot status, `shard_snapshot_result`, `write_index_gen`).
 - A statement about "present" blobs means present in the blob container at that moment.
 - A statement about "referenced" means in `reachable_blobs` of the data of a generation.
 - Assumptions A1 to A9 are in `../../README.md` section 5. Java issues (JAVA-n) are in
