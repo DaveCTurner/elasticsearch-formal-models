@@ -120,7 +120,15 @@ lemma system_step_finalizer:
                                                          expected
                                                          request_results))
                    \<longrightarrow> (\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
-                                                               \<and> request_results = entry_shard_results entry)))"
+                                                               \<and> request_results = entry_shard_results entry)))
+         \<or> (system_finalize sys' = None
+             \<and> (\<exists>snapshot_id shared'.
+                  finalizer_fault_step
+                      (system_finalize sys)
+                      (finalize_view (system_common sys))
+                      (Some (Finalize_failure_reported snapshot_id))
+                      None
+                      shared'))"
   using assms
 proof (cases rule: system_step.cases)
   case (finalize_request request sip_after finalize_after)
@@ -131,6 +139,10 @@ proof (cases rule: system_step.cases)
     by (cases request)
   from sip_step_send_finalize_entry[OF finalize_request(2)[unfolded request]]
   show ?thesis using finalize_request request by auto
+next
+  case (finalize_write_failed failed_id finalize_after shared_after sip_after)
+  then have none: "finalize_after = None" using finalizer_fault_step_failure_ends by blast
+  with finalize_write_failed show ?thesis by auto
 next
   case (finalize_alone finalize_after shared_after)
   then show ?thesis by auto
@@ -207,7 +219,7 @@ proof -
   next
     assume "index \<in> finalize_indices (system_finalize sys')"
     from system_step_finalizer[OF assms(8)] show ?thesis
-    proof
+    proof (elim disjE)
       assume "system_finalize sys' = system_finalize sys"
       with \<open>index \<in> finalize_indices (system_finalize sys')\<close>
       show ?thesis by (simp add: live_indices_def)
@@ -240,6 +252,15 @@ proof -
                                                                \<and> request_results = entry_shard_results entry)" by blast
       from finalizer_step_live[OF assms(2,3,4,5) this] \<open>index \<in> finalize_indices (system_finalize sys')\<close>
       show ?thesis by auto
+    next
+      assume "system_finalize sys' = None
+              \<and> (\<exists>snapshot_id shared'. finalizer_fault_step
+                                              (system_finalize sys)
+                                              (finalize_view (system_common sys))
+                                              (Some (Finalize_failure_reported snapshot_id))
+                                              None
+                                              shared')"
+      with \<open>index \<in> finalize_indices (system_finalize sys')\<close> show ?thesis by (simp add: finalize_indices_def)
     qed
   next
     assume "index \<in> delete_indices (system_delete sys')"

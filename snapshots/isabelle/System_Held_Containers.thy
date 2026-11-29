@@ -741,6 +741,17 @@ proof (intro allI impI)
                                             rewrite_map'
                                             new_data')"
       with before show ?thesis by simp
+    next
+      fix snapshot_id sip_after results expected existing metas outstanding
+      assume "system_finalize sys = Some (Write_snapshot_metadata
+                                              snapshot_id
+                                              results
+                                              expected
+                                              existing
+                                              metas
+                                              outstanding)"
+      from slots_exclusive[OF assms(2,3) this _ before]
+      show ?thesis by simp
     qed
   next
     assume "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication

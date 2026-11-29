@@ -442,7 +442,7 @@ proof -
   qed
   moreover have "finalize_data_wellformed (system_finalize sys')"
     using system_step_finalizer[OF step]
-  proof
+  proof (elim disjE)
     assume "system_finalize sys' = system_finalize sys"
     with finalize_wellformed show ?thesis by simp
   next
@@ -468,6 +468,16 @@ proof -
                                          shared'" by blast
     from finalizer_step_data_wellformed[OF this finalize_wellformed] store_wellformed
     show ?thesis by simp
+  next
+    assume "system_finalize sys' = None
+            \<and> (\<exists>snapshot_id shared'.
+                 finalizer_fault_step
+                     (system_finalize sys)
+                     (finalize_view (system_common sys))
+                     (Some (Finalize_failure_reported snapshot_id))
+                     None
+                     shared')"
+    then show ?thesis by (simp add: finalize_data_wellformed_def)
   qed
   moreover have "delete_data_wellformed (system_delete sys')"
     using system_step_deleter[OF step]

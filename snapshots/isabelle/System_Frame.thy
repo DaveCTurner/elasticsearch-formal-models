@@ -176,6 +176,11 @@ next
   with root_publish_finalize assms(3) show ?thesis
     by (auto simp: finalize_view_root_inject intro: finalizer_step_guarantee)
 next
+  case (finalize_write_failed snapshot_id finalize_after shared_after sip_after)
+  then have "finalizer_guarantee finalize_after shared_after"
+    using finalizer_fault_step_guarantee[OF assms(3)] by blast
+  with finalize_write_failed show ?thesis by (simp add: finalize_view_inject)
+next
   case (finalize_list request finalize_after removal_after)
   with assms(3) show ?thesis by (auto intro: finalizer_step_guarantee)
 qed auto

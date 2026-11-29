@@ -41,7 +41,7 @@ definition finalize_writes :: "component set \<Rightarrow> system \<Rightarrow> 
   where "finalize_writes participants sys sys' \<longleftrightarrow>
     Finalize_component \<in> participants
     \<and> (\<exists>event shared_after.
-         finalizer_step
+         finalizer_fault_step
              (system_finalize sys)
              (finalize_view (system_common sys))
              event
@@ -124,7 +124,13 @@ next
 next
   case (finalize_alone finalize_after shared_after)
   then have "finalize_writes participants sys sys'"
-    by (auto simp: finalize_writes_def intro!: exI[of _ None] exI[of _ shared_after])
+    by (auto simp: finalize_writes_def finalizer_fault_step_def intro!: exI[of _ None] exI[of _ shared_after])
+  then show ?thesis by simp
+next
+  case (finalize_write_failed snapshot_id finalize_after shared_after sip_after)
+  then have "finalize_writes participants sys sys'"
+    by (auto simp: finalize_writes_def
+        intro!: exI[of _ "Some (Finalize_failure_reported snapshot_id)"] exI[of _ shared_after])
   then show ?thesis by simp
 next
   case (delete_alone delete_after shared_after)

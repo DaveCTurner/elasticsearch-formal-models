@@ -1,0 +1,45 @@
+Building Snapshots ...
+Snapshots FAILED (see also "isabelle build_log -H Error Snapshots")
+...
+***        sip_step (system_sip sys)
+***         (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+***         sip_after ∧
+***        (∃results expected existing metas outstanding.
+***            system_finalize sys =
+***            Some
+***             (Write_snapshot_metadata snapshot_id results expected existing
+***               metas outstanding)) ∧
+***        system_sip sys' = sip_after ∧
+***        system_handed sys' =
+***        system_handed sys ∪
+***        failed_finalize_handed (system_sip sys) snapshot_id ⟹
+***     link_history_sound
+***      sys'
+*** At command "qed" (line 516 of "~/src/elasticsearch-formal-models/snapshots/isabelle/System_Sound_History.thy")
+*** Failed to finish proof (line 156 of "~/src/elasticsearch-formal-models/snapshots/isabelle/System_Sound_History.thy"):
+*** goal (1 subgoal):
+***  1. ⋀a b. ⟦finalize_copy_agrees sys existing;
+***            system_finalize sys =
+***            Some
+***             (finalize_position.Await_publication snapshot_id expected
+***               existing new_data)⟧
+***           ⟹ delete_done_shard_generations existing (a, b) =
+***              repository_shard_generations (system_sip sys)
+***               (a, b)
+*** At command "by" (line 156 of "~/src/elasticsearch-formal-models/snapshots/isabelle/System_Sound_History.thy")
+*** Failed to refine any pending goal
+*** At command "." (line 181 of "~/src/elasticsearch-formal-models/snapshots/isabelle/System_Cleanup_Links.thy")
+*** Failed to finish proof (line 558 of "~/src/elasticsearch-formal-models/snapshots/isabelle/System_Copy_Links.thy"):
+*** goal (1 subgoal):
+***  1. ⟦finalize_copy_agrees sys existing;
+***      system_finalize sys =
+***      Some
+***       (finalize_position.Await_publication snapshot_id expected existing
+***         new_data)⟧
+***     ⟹ delete_done_shard_generations existing (index, shard) =
+***        repository_shard_generations (system_sip sys)
+***         (index,
+***          shard)
+*** At command "by" (line 558 of "~/src/elasticsearch-formal-models/snapshots/isabelle/System_Copy_Links.thy")
+Unfinished session(s): Snapshots
+0:00:38 elapsed time, 0:02:46 cpu time, factor 4.34

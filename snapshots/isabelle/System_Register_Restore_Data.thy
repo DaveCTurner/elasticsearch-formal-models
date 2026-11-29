@@ -246,7 +246,7 @@ proof -
                       (finalize_view (system_common sys))
                       event
                       (system_finalize sys')
-                      shared'" by blast
+                      shared'" using pos' by auto
         from finalizer_step_shape[OF fstep] pos'
         obtain results metas where pos: "system_finalize sys = Some (Write_snapshot_metadata
                                                                          snapshot_id

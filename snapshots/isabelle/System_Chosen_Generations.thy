@@ -757,7 +757,7 @@ proof -
   qed
   have finalize': "finalize_generations_used (used_generations sys') (system_finalize sys')"
     using system_step_finalizer[OF step]
-  proof
+  proof (elim disjE)
     assume "system_finalize sys' = system_finalize sys"
     with finalize_generations_used_mono[OF finalize grow]
     show ?thesis by simp
@@ -816,6 +816,16 @@ proof -
     from finalizer_step_generations_used[OF fstep finalize_generations_used_mono[OF finalize grow] _ this]
       stored'
     show ?thesis by (simp add: finalize_view_def)
+  next
+    assume "system_finalize sys' = None
+            \<and> (\<exists>snapshot_id shared'.
+                 finalizer_fault_step
+                     (system_finalize sys)
+                     (finalize_view (system_common sys))
+                     (Some (Finalize_failure_reported snapshot_id))
+                     None
+                     shared')"
+    then show ?thesis by (simp add: finalize_generations_used_def)
   qed
   have delete': "delete_generations_used (used_generations sys') (system_delete sys')"
     using system_step_delete_generations[OF step]

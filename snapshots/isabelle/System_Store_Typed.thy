@@ -144,6 +144,46 @@ next
   then show ?thesis using assms(3) by (auto simp: finalize_emit_cleanup_list_def)
 qed
 
+lemma finalizer_fault_step_typed:
+  assumes "finalizer_fault_step local shared event local' shared'"
+    and "finalizer_guarantee local shared"
+    and "store_typed (finalize_store shared)"
+  shows "store_typed (finalize_store shared')"
+  using assms(1) unfolding finalizer_fault_step_def
+proof (elim disjE conjE exE)
+  assume "finalizer_step local shared event local' shared'"
+  then show ?thesis using finalizer_step_typed[OF _ assms(2,3)] by blast
+next
+  fix snapshot
+  assume hyp: "finalize_write_metadata_blob_failed local shared local' shared'"
+  from hyp obtain snapshot results expected existing metas outstanding blob_name
+      repository_store' where
+    position: "local = Some (Write_snapshot_metadata
+                                 snapshot
+                                 results
+                                 expected
+                                 existing
+                                 metas
+                                 outstanding)"
+    and member: "blob_name \<in> outstanding"
+    and written: "(Write_failed, repository_store') \<in>
+        write_blob False blob_name (metadata_blob_content blob_name) (finalize_store shared)"
+    and shared': "shared' = shared\<lparr>
+      finalize_store := repository_store',
+      overwrote_blob := (overwrote_blob shared \<or> finalize_store shared blob_name \<noteq> None)
+    \<rparr>"
+    by (auto simp: finalize_write_metadata_blob_failed_def)
+  from assms(2) position have "outstanding \<subseteq> snapshot_metadata_blobs snapshot metas"
+    by (auto simp: finalizer_guarantee_def)
+  with member have "content_fits blob_name (metadata_blob_content blob_name)"
+    by (auto intro: metadata_blob_content_fits)
+  from store_typed_write[OF assms(3) this written] shared'
+  show ?thesis by simp
+next
+  assume "finalize_receive_publish_failed local shared local' shared'"
+  then show ?thesis using assms(3) by (auto simp: finalize_receive_publish_failed_def)
+qed
+
 lemma delete_step_typed:
   assumes "delete_step local shared event local' shared'"
     and "store_typed (delete_store shared)"
@@ -244,7 +284,7 @@ proof -
   next
     assume "finalize_writes participants sys sys'"
     then obtain event shared_after where
-      step': "finalizer_step
+      step': "finalizer_fault_step
                   (system_finalize sys)
                   (finalize_view (system_common sys))
                   event
@@ -252,7 +292,7 @@ proof -
                   shared_after"
       and "system_common sys' = finalize_inject shared_after (system_common sys)"
       by (auto simp: finalize_writes_def)
-    with finalizer_step_typed[OF step' finalize_g] store
+    with finalizer_fault_step_typed[OF step' finalize_g] store
     show ?thesis
       by (auto simp: link_store_typed_def finalize_inject_def finalize_view_def)
   next

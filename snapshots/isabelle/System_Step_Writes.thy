@@ -217,7 +217,7 @@ proof -
   next
     assume "finalize_writes participants sys sys'"
     then obtain event shared_after where in_participants: "Finalize_component \<in> participants"
-      and step: "finalizer_step
+      and step: "finalizer_fault_step
                      (system_finalize sys)
                      (finalize_view (system_common sys))
                      event
@@ -232,10 +232,10 @@ proof -
     have store: "system_store (system_common sys) = finalize_store (finalize_view (system_common sys))"
       and chosen: "chosen_uuids (system_common sys) = chosen_uuids (finalize_view (system_common sys))"
       by (simp_all add: finalize_view_def)
-    note after = finalizer_step_guarantee[OF finalize_g step]
-    note extends = finalizer_step_store(1)[OF finalize_g step]
-    note kind = finalizer_step_store(2)[OF finalize_g step]
-    note mono = finalizer_step_chosen[OF step]
+    note after = finalizer_fault_step_guarantee[OF finalize_g step]
+    note extends = finalizer_fault_step_store(1)[OF finalize_g step]
+    note kind = finalizer_fault_step_store(2)[OF finalize_g step]
+    note mono = finalizer_fault_step_chosen[OF step]
     have kept: "\<And>blob_name. system_store (system_common sys) blob_name \<noteq> None \<Longrightarrow>
         system_store (system_common sys') blob_name = system_store (system_common sys) blob_name"
       using extends by (auto simp: store_extends_def store')

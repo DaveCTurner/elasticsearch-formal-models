@@ -160,8 +160,9 @@ proof -
                            \<longrightarrow> Delete_component \<in> participants)
                       \<and> (\<forall>published. event = Some (Receive_delete_done published)
                            \<longrightarrow> Delete_component \<in> participants)
-                      \<and> (\<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id)))
-                      \<and> event \<noteq> Some Receive_delete_failed"
+                      \<and> (\<forall>snapshot_id. event = Some (Receive_finalize_response (Finalize_failed snapshot_id))
+                           \<longrightarrow> Finalize_component \<in> participants)
+                      \<and> (event = Some Receive_delete_failed \<longrightarrow> Delete_component \<in> participants)"
       then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
         and created': "system_created sys' = system_created sys \<union> event_snapshots event"
         and fresh: "event_snapshots event \<inter> system_created sys = {}" by blast
@@ -197,9 +198,12 @@ text \<open>
 
 lemma system_step_finalize_position:
   assumes "system_step participants sys sys'" and "system_finalize sys = Some position"
+    and "distinct_snapshots (system_sip sys)"
   shows "(\<exists>position'. system_finalize sys' = Some position'
                       \<and> finalize_position_snapshot position' = finalize_position_snapshot position)
-         \<or> (system_finalize sys' = None \<and> finalize_position_emitting position)"
+         \<or> (system_finalize sys' = None \<and> finalize_position_emitting position)
+         \<or> (system_finalize sys' = None
+             \<and> finalize_position_snapshot position \<notin> entry_snapshots (system_sip sys'))"
 proof (cases "Finalize_component \<in> participants")
   case False
   with assms show ?thesis using system_step_frame_locals by auto
@@ -224,6 +228,18 @@ next
   qed
   from assms(1) True show ?thesis
   proof (cases rule: system_step.cases)
+    case (finalize_write_failed snapshot_id finalize_after shared_after sip_after)
+    then have none: "finalize_after = None"
+      using finalizer_fault_step_failure_ends by blast
+    from finalize_write_failed assms(2) obtain position1 where
+      "system_finalize sys = Some position1" "finalize_position_snapshot position1 = snapshot_id"
+      using finalizer_fault_step_failure_position by fastforce
+    with assms(2) have snap: "finalize_position_snapshot position = snapshot_id" by simp
+    have sip: "sip_step (system_sip sys) (Some (Receive_finalize_response (Finalize_failed snapshot_id))) sip_after"
+      using finalize_write_failed by blast
+    from sip_step_finalize_failed_removes[OF assms(3) sip] snap none finalize_write_failed
+    show ?thesis by simp
+  next
     case (finalize_alone finalize_after shared_after)
     with internal show ?thesis by auto
   next
@@ -294,8 +310,9 @@ proof -
                          \<longrightarrow> Delete_component \<in> participants)
                     \<and> (\<forall>published. event = Some (Receive_delete_done published)
                          \<longrightarrow> Delete_component \<in> participants)
-                    \<and> (\<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id)))
-                    \<and> event \<noteq> Some Receive_delete_failed"
+                    \<and> (\<forall>snapshot_id. event = Some (Receive_finalize_response (Finalize_failed snapshot_id))
+                         \<longrightarrow> Finalize_component \<in> participants)
+                    \<and> (event = Some Receive_delete_failed \<longrightarrow> Delete_component \<in> participants)"
     then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
       and created': "system_created sys' = system_created sys \<union> event_snapshots event"
       and fresh: "event_snapshots event \<inter> system_created sys = {}" by blast
@@ -358,8 +375,9 @@ next
                        \<longrightarrow> Delete_component \<in> participants)
                   \<and> (\<forall>published. event = Some (Receive_delete_done published)
                        \<longrightarrow> Delete_component \<in> participants)
-                  \<and> (\<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id)))
-                  \<and> event \<noteq> Some Receive_delete_failed"
+                  \<and> (\<forall>snapshot_id. event = Some (Receive_finalize_response (Finalize_failed snapshot_id))
+                       \<longrightarrow> Finalize_component \<in> participants)
+                  \<and> (event = Some Receive_delete_failed \<longrightarrow> Delete_component \<in> participants)"
   then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
     and fresh: "event_snapshots event \<inter> system_created sys = {}" by blast
   from sip_step_entry_snapshots[OF step] assms(1,2) fresh
@@ -381,9 +399,11 @@ lemma finalize_holds_after:
   shows "\<exists>position'. system_finalize sys' = Some position'
                      \<and> finalize_position_snapshot position' = finalize_position_snapshot position"
 proof -
-  from system_step_finalize_position[OF assms(5,3)]
+  from assms(1) have distinct: "distinct_snapshots (system_sip sys)"
+    by (simp add: system_guarantee_def sip_guarantee_def)
+  from system_step_finalize_position[OF assms(5,3) distinct]
   show ?thesis
-  proof
+  proof (elim disjE)
     assume "\<exists>position'. system_finalize sys' = Some position'
                         \<and> finalize_position_snapshot position' = finalize_position_snapshot position"
     then show ?thesis .
@@ -392,6 +412,9 @@ proof -
     with assms(2,3) have "finalize_position_snapshot position \<notin> entry_snapshots (system_sip sys)"
       by (auto simp: link_finalize_slot_def)
     with step_entry_snapshots[OF assms(4,6,5)] show ?thesis by blast
+  next
+    assume "system_finalize sys' = None \<and> finalize_position_snapshot position \<notin> entry_snapshots (system_sip sys')"
+    with assms(6) show ?thesis by blast
   qed
 qed
 
@@ -449,6 +472,53 @@ next
   fix cleanup_list
   assume "finalize_emit_cleanup_list cleanup_list local shared local' shared'"
   with assms(3) show ?thesis by (auto simp: finalize_emit_cleanup_list_def)
+qed
+
+lemma finalizer_fault_step_new_snapshot_blob:
+  assumes "finalizer_guarantee local shared"
+    and "finalizer_fault_step local shared event local' shared'"
+    and "finalize_store shared' blob_name \<noteq> finalize_store shared blob_name"
+    and "blob_derived_snapshot blob_name = Some snapshot_id"
+  shows "\<exists>position. local = Some position
+                    \<and> finalize_position_snapshot position = snapshot_id
+                    \<and> (blob_name = Snapshot_info_blob snapshot_id
+                       \<or> blob_name = Global_metadata_blob snapshot_id)"
+  using assms(2) unfolding finalizer_fault_step_def
+proof (elim disjE conjE exE)
+  assume "finalizer_step local shared event local' shared'"
+  then show ?thesis using finalizer_step_new_snapshot_blob[OF assms(1) _ assms(3,4)] by blast
+next
+  fix snapshot
+  assume "finalize_write_metadata_blob_failed local shared local' shared'"
+  then obtain snapshot results expected existing metas outstanding written repository_store' where
+    position: "local = Some (Write_snapshot_metadata
+                                 snapshot
+                                 results
+                                 expected
+                                 existing
+                                 metas
+                                 outstanding)"
+    and member: "written \<in> outstanding"
+    and failed: "(Write_failed, repository_store') \<in> write_blob
+                                                           False
+                                                           written
+                                                           (metadata_blob_content written)
+                                                           (finalize_store shared)"
+    and shared': "shared' = shared\<lparr>
+      finalize_store := repository_store',
+      overwrote_blob := (overwrote_blob shared \<or> finalize_store shared written \<noteq> None)
+    \<rparr>"
+    unfolding finalize_write_metadata_blob_failed_def by blast
+  from assms(1) position have "outstanding \<subseteq> snapshot_metadata_blobs snapshot metas"
+    by (auto simp: finalizer_guarantee_def)
+  with member have in_metadata: "written \<in> snapshot_metadata_blobs snapshot metas" by blast
+  from write_blob_store_cases[OF failed] shared' assms(3)
+  have "blob_name = written" by (auto simp: write_blob_effect_def split: if_splits)
+  with in_metadata assms(4) position show ?thesis
+    by (auto simp: snapshot_metadata_blobs_def)
+next
+  assume "finalize_receive_publish_failed local shared local' shared'"
+  with assms(3) show ?thesis by (auto simp: finalize_receive_publish_failed_def)
 qed
 
 lemma store_new_blob:
@@ -535,6 +605,27 @@ proof -
             \<noteq> finalize_store (finalize_view (system_common sys)) blob_name"
         by (auto simp: finalize_inject_def finalize_view_def)
       from finalizer_step_new_snapshot_blob[OF finalize_g step this assms(5)]
+      show ?thesis by auto
+    next
+      case (finalize_write_failed failed_id finalize_after shared_after sip_after)
+      from finalize_write_failed have step: "finalizer_fault_step
+                                                 (system_finalize sys)
+                                                 (finalize_view (system_common sys))
+                                                 (Some (Finalize_failure_reported failed_id))
+                                                 finalize_after
+                                                 shared_after"
+        and eq: "sys' = sys\<lparr>
+          system_finalize := finalize_after,
+          system_sip      := sip_after,
+          system_orphans  := system_orphans sys \<union> failed_finalize_orphans (system_finalize sys),
+          system_handed   := system_handed sys \<union> failed_finalize_handed (system_sip sys) failed_id,
+          system_common   := finalize_inject shared_after (system_common sys)
+        \<rparr>"
+        by blast+
+      from assms(3,4) eq have "finalize_store shared_after blob_name
+            \<noteq> finalize_store (finalize_view (system_common sys)) blob_name"
+        by (auto simp: finalize_inject_def finalize_view_def)
+      from finalizer_fault_step_new_snapshot_blob[OF finalize_g step this assms(5)]
       show ?thesis by auto
     next
       case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data finalize_after sip_after)

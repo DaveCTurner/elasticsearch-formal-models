@@ -501,13 +501,33 @@ lemma system_step_delete_move:
 
 lemma system_step_finalize_move:
   assumes "system_step participants sys sys'" and "system_finalize sys' \<noteq> system_finalize sys"
-  shows "\<exists>event shared'. finalizer_step
-                             (system_finalize sys)
-                             (finalize_view (system_common sys))
-                             event
-                             (system_finalize sys')
-                             shared'"
-  using assms by (cases rule: system_step.cases) auto
+  shows "(\<exists>event shared'. finalizer_step
+                              (system_finalize sys)
+                              (finalize_view (system_common sys))
+                              event
+                              (system_finalize sys')
+                              shared')
+         \<or> (system_finalize sys' = None
+             \<and> (\<exists>snapshot_id shared'.
+                  finalizer_fault_step
+                      (system_finalize sys)
+                      (finalize_view (system_common sys))
+                      (Some (Finalize_failure_reported snapshot_id))
+                      None
+                      shared'))"
+  using assms
+proof (cases rule: system_step.cases)
+  case (finalize_write_failed failed_id finalize_after shared_after sip_after)
+  from finalize_write_failed have step: "finalizer_fault_step
+                                             (system_finalize sys)
+                                             (finalize_view (system_common sys))
+                                             (Some (Finalize_failure_reported failed_id))
+                                             finalize_after
+                                             shared_after"
+    and eq: "system_finalize sys' = finalize_after"
+    by auto
+  from finalizer_fault_step_failure_ends[OF step] eq step show ?thesis by auto
+qed (auto simp: finalizer_fault_step_failure_ends)
 
 definition link_delete_targets :: "system \<Rightarrow> bool"
   where "link_delete_targets sys =
@@ -675,6 +695,10 @@ proof -
     then show ?thesis
       by (intro sip_only[of "Some (Receive_finalize_response (Finalize_done snapshot_id new_generation))" sip_after])
          auto
+  next
+    case (finalize_write_failed snapshot_id finalize_after shared_after sip_after)
+    then show ?thesis
+      by (intro sip_only[of "Some (Receive_finalize_response (Finalize_failed snapshot_id))" sip_after]) auto
   next
     case (delete_request request sip_after delete_after)
     from delete_request have sip_step: "sip_step

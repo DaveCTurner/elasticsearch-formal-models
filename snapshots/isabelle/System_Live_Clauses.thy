@@ -326,6 +326,10 @@ proof -
         from finalizer_step_emit[OF fstep after]
         have eq: "new_generation = published" by simp
         show ?thesis using sip_step_finalize_response[OF guarantee sstep] new eq by simp
+      next
+        case (finalize_write_failed failed_id finalize_after shared_after sip_after)
+        then have "finalize_after = None" using finalizer_fault_step_failure_ends by blast
+        with finalize_write_failed emit show ?thesis by simp
       qed (auto dest: finalizer_step_emit)
     qed
   qed

@@ -461,8 +461,9 @@ proof -
                              \<longrightarrow> Delete_component \<in> participants)
                         \<and> (\<forall>published. event = Some (Receive_delete_done published)
                              \<longrightarrow> Delete_component \<in> participants)
-                        \<and> (\<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id)))
-                        \<and> event \<noteq> Some Receive_delete_failed"
+                        \<and> (\<forall>snapshot_id. event = Some (Receive_finalize_response (Finalize_failed snapshot_id))
+                             \<longrightarrow> Finalize_component \<in> participants)
+                        \<and> (event = Some Receive_delete_failed \<longrightarrow> Delete_component \<in> participants)"
         then obtain event where sip: "sip_step (system_sip sys) event (system_sip sys')"
           and fresh: "event_snapshots event \<inter> system_created sys = {}" by blast
         from sip_step_entries_started[OF sip member]
@@ -785,8 +786,9 @@ proof -
                              \<longrightarrow> Delete_component \<in> participants)
                         \<and> (\<forall>published. event = Some (Receive_delete_done published)
                              \<longrightarrow> Delete_component \<in> participants)
-                        \<and> (\<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id)))
-                        \<and> event \<noteq> Some Receive_delete_failed"
+                        \<and> (\<forall>snapshot_id. event = Some (Receive_finalize_response (Finalize_failed snapshot_id))
+                             \<longrightarrow> Finalize_component \<in> participants)
+                        \<and> (event = Some Receive_delete_failed \<longrightarrow> Delete_component \<in> participants)"
         then obtain event where sip: "sip_step (system_sip sys) event (system_sip sys')"
           and fresh: "event_snapshots event \<inter> system_created sys = {}" by blast
         have "\<forall>entry' \<in> set (entries (system_sip sys')). snapshot entry' = snapshot_id

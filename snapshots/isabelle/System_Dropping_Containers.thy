@@ -312,13 +312,56 @@ next
   with assms(3,4) show ?thesis by (auto simp: shard_inject_def shard_view_def)
 qed auto
 
+lemma finalizer_fault_step_new_index_blob:
+  assumes "finalizer_guarantee local shared" and "finalizer_fault_step local shared event local' shared'"
+    and "finalize_store shared' blob_name \<noteq> finalize_store shared blob_name"
+    and "blob_index blob_name = Some index"
+  shows "index \<in> finalize_indices local"
+  using assms(2) unfolding finalizer_fault_step_def
+proof (elim disjE conjE exE)
+  assume "finalizer_step local shared event local' shared'"
+  then show ?thesis using finalizer_step_new_index_blob[OF assms(1) _ assms(3,4)] by blast
+next
+  fix snapshot
+  assume "finalize_write_metadata_blob_failed local shared local' shared'"
+  then obtain snapshot results expected existing metas outstanding written repository_store' where
+    position: "local = Some (Write_snapshot_metadata
+                                 snapshot
+                                 results
+                                 expected
+                                 existing
+                                 metas
+                                 outstanding)"
+    and member: "written \<in> outstanding"
+    and failed: "(Write_failed, repository_store') \<in> write_blob
+                                                           False
+                                                           written
+                                                           (metadata_blob_content written)
+                                                           (finalize_store shared)"
+    and shared': "shared' = shared\<lparr>
+      finalize_store := repository_store',
+      overwrote_blob := (overwrote_blob shared \<or> finalize_store shared written \<noteq> None)
+    \<rparr>"
+    unfolding finalize_write_metadata_blob_failed_def by blast
+  from assms(1) position have "outstanding \<subseteq> snapshot_metadata_blobs snapshot metas"
+    by (auto simp: finalizer_guarantee_def)
+  with member have in_metadata: "written \<in> snapshot_metadata_blobs snapshot metas" by blast
+  from write_blob_store_cases[OF failed] shared' assms(3)
+  have "blob_name = written" by (auto simp: write_blob_effect_def split: if_splits)
+  with in_metadata assms(4) position show ?thesis
+    by (auto simp: snapshot_metadata_blobs_def finalize_indices_def)
+next
+  assume "finalize_receive_publish_failed local shared local' shared'"
+  with assms(3) show ?thesis by (auto simp: finalize_receive_publish_failed_def)
+qed
+
 lemma system_step_finalize_new_blob:
   assumes "system_step participants sys sys'" and "Finalize_component \<in> participants"
     and "is_metadata_blob blob_name"
     and "system_store (system_common sys) blob_name = None"
     and "system_store (system_common sys') blob_name \<noteq> None"
   shows "\<exists>event finalize_after shared_after.
-           finalizer_step
+           finalizer_fault_step
                (system_finalize sys)
                (finalize_view (system_common sys))
                event
@@ -329,7 +372,7 @@ lemma system_step_finalize_new_blob:
   using assms(1,2)
 proof (cases rule: system_step.cases)
   case (finalize_alone finalize_after shared_after)
-  with assms(4,5) show ?thesis by (auto simp: finalize_inject_def finalize_view_def)
+  with assms(4,5) show ?thesis by (auto simp: finalize_inject_def finalize_view_def finalizer_fault_step_def)
 next
   case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data finalize_after sip_after)
   from root_publish_finalize have step: "root_protocol_step
@@ -347,7 +390,10 @@ next
     by blast+
   from root_step_store[OF step] assms(3,4,5) eq
   show ?thesis
-    by (cases blob_name) (auto simp: root_inject_def root_view_def split: if_splits)
+    by (cases blob_name) (auto simp: root_inject_def root_view_def finalizer_fault_step_def split: if_splits)
+next
+  case (finalize_write_failed failed_id finalize_after shared_after sip_after)
+  with assms(4,5) show ?thesis by (auto simp: finalize_inject_def finalize_view_def)
 qed (use assms(4,5) in auto)
 
 lemma system_step_delete_new_blob:
@@ -427,7 +473,7 @@ proof -
       then have "Finalize_component \<in> participants" and "is_metadata_blob blob_name" by simp_all
       from system_step_finalize_new_blob[OF assms(2) this assms(3) assms(4)]
       obtain event finalize_after shared_after where
-        "finalizer_step
+        "finalizer_fault_step
              (system_finalize sys)
              (finalize_view (system_common sys))
              event
@@ -440,7 +486,7 @@ proof -
                                      (finalize_view (system_common sys))"
         by (simp add: system_guarantee_def)
       ultimately have "index \<in> finalize_indices (system_finalize sys)"
-        using finalizer_step_new_index_blob assms(5) by blast
+        using finalizer_fault_step_new_index_blob assms(5) by blast
       then show ?thesis by (simp add: live_indices_def)
     next
       assume "Root_component \<in> participants

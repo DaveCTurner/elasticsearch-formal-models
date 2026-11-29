@@ -81,6 +81,13 @@ proof -
       by (rule R_same) (use finalize_request(1) in simp)
     show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use finalize_request S in auto)
   next
+    case (finalize_write_failed failed_id finalize_after shared_after sip_after)
+    have S: "safe_generation sip_after = safe_generation (system_sip sys)"
+      using sip_step_safe_cases[OF finalize_write_failed(3)] by simp
+    have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
+      by (rule R_same) (use finalize_write_failed(1) in simp)
+    show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use finalize_write_failed S in auto)
+  next
     case (root_request_finalize request finalize_after root_after)
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
       using root_request_finalize(4) by simp
@@ -363,6 +370,13 @@ next
     assume "system_delete sys' = Some position2" "delete_position_expected position2 = Some expected"
     with after delete_report(4) show "expected = safe_generation (system_sip sys')" by simp
   qed
+next
+  case (finalize_write_failed failed_id finalize_after shared_after sip_after)
+  have S: "safe_generation sip_after = safe_generation (system_sip sys)"
+    using sip_step_safe_cases[OF finalize_write_failed(3)] by simp
+  from finalize_write_failed have none: "finalize_after = None"
+    using finalizer_fault_step_failure_ends by blast
+  show ?thesis by (rule link_expected_safe_transfer[OF assms(3)]) (use finalize_write_failed S none in auto)
 next
   case (finalize_list request finalize_after removal_after)
   note FX = finalizer_step_expected_safe[OF finalize_list(2), of "safe_generation (system_sip sys)", simplified]

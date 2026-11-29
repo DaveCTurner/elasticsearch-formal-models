@@ -71,6 +71,7 @@ record system =
   system_created :: "snapshot_id set"
   system_minted_indices :: "index_id set"
   system_orphans :: "blob_name set"
+  system_handed :: "(shard_key \<times> shard_generation) set"
   system_common :: system_shared
 
 text \<open>
@@ -92,6 +93,13 @@ text \<open>
   generation blob), and nothing lists it for removal. Every clause that says a present blob is
   referenced or minted admits a blob of this set. The failure steps of the system add to it; it is
   empty initially.
+
+  @{text system_handed} is a ghost of the proofs too: the shard generations that a failed finalize
+  handed over. The master's copy of the shard generations is the generation that a snapshot starts
+  a shard from when no earlier entry has a result. When a finalize fails, the snapshots queued behind
+  it start from the generations of the failed snapshot (the Java passes them on when it removes the
+  failed entry), and the copy takes them too, though no repository data names them. The copy is
+  therefore the data's generation or a handed-over one.
 \<close>
 
 subsection \<open>The view the protected set reads\<close>

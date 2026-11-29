@@ -152,6 +152,16 @@ next
     using delete_alone delete_await_leaves_rule[OF delete_alone(2)]
     by (auto simp: link_root_data_def)
 next
+  case (finalize_write_failed failed_id finalize_after shared_after sip_after)
+  from finalize_write_failed have none: "finalize_after = None"
+    using finalizer_fault_step_failure_ends by blast
+  from finalizer_fault_step_failure_writing[OF finalize_write_failed(2)]
+  have not_await: "\<And>snapshot_id expected existing new_data.
+      system_finalize sys \<noteq> Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)"
+    by auto
+  from assms(1) show ?thesis
+    using finalize_write_failed none not_await by (auto simp: link_root_data_def)
+next
   case (finalize_request request finalize_after sip_after)
   from assms(1) show ?thesis
     using finalize_request finalizer_await_leaves_rule[OF finalize_request(3)]

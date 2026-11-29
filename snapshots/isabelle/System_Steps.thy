@@ -1,5 +1,5 @@
 theory System_Steps
-  imports System_Views
+  imports System_Views Finalizer_Faults Delete_Snapshots_Faults Root_Protocol_Faults
 begin
 
 section \<open>The steps of the system\<close>
@@ -78,7 +78,8 @@ definition system_initial :: "system \<Rightarrow> bool"
     \<and> restore_initial (system_restore sys) (restore_view (system_common sys))
     \<and> system_created sys = {}
     \<and> system_minted_indices sys = {}
-    \<and> system_orphans sys = {}"
+    \<and> system_orphans sys = {}
+    \<and> system_handed sys = {}"
 
 text \<open>
   The guarantee of the system is the conjunction of the guarantees of the components, each on its
@@ -226,6 +227,29 @@ definition restore_starts_safe :: "system \<Rightarrow> restore_local \<Rightarr
        \<longrightarrow> repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
              = Some (restore_run_data run))"
 
+text \<open>
+  The blobs that a failed finalize may leave behind: the metadata blobs of the snapshot that it was
+  writing (some written, the one that failed possibly written). Nothing references them any more,
+  so the system records them as orphans.
+\<close>
+
+definition failed_finalize_orphans :: "finalize_local \<Rightarrow> blob_name set"
+  where "failed_finalize_orphans local = (case local of
+    Some (Write_snapshot_metadata snapshot_id results expected existing metas outstanding) \<Rightarrow>
+      snapshot_metadata_blobs snapshot_id metas
+    | _ \<Rightarrow> {})"
+
+text \<open>
+  The shard generations that a failed finalize hands over: the successful generations of the entry of
+  the failed snapshot.
+\<close>
+
+definition failed_finalize_handed ::
+  "sip_state \<Rightarrow> snapshot_id \<Rightarrow> (shard_key \<times> shard_generation) set"
+  where "failed_finalize_handed state snapshot_id =
+    {(key, generation) | key generation entry. entry \<in> set (entries state) \<and> snapshot entry = snapshot_id
+       \<and> shards entry key = Some (Shard_Snapshot_Status.Shard_success generation)}"
+
 subsection \<open>The step relation\<close>
 
 inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> system \<Rightarrow> bool"
@@ -321,6 +345,21 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
              finalize_after (finalize_view (system_common sys));
          sys' = sys\<lparr>system_sip := sip_after, system_finalize := finalize_after\<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Sip_component, Finalize_component} sys sys'"
+  | finalize_write_failed:
+      "\<lbrakk> finalizer_fault_step
+             (system_finalize sys)
+             (finalize_view (system_common sys))
+             (Some (Finalize_failure_reported snapshot_id))
+             finalize_after shared_after;
+         sip_step (system_sip sys) (Some (Receive_finalize_response (Finalize_failed snapshot_id))) sip_after;
+         sys' = sys\<lparr>
+           system_finalize := finalize_after,
+           system_sip      := sip_after,
+           system_orphans  := system_orphans sys \<union> failed_finalize_orphans (system_finalize sys),
+           system_handed   := system_handed sys \<union> failed_finalize_handed (system_sip sys) snapshot_id,
+           system_common   := finalize_inject shared_after (system_common sys)
+         \<rparr> \<rbrakk> \<Longrightarrow>
+       system_step {Finalize_component, Sip_component} sys sys'"
   | root_request_finalize:
       "\<lbrakk> finalizer_step
              (system_finalize sys)

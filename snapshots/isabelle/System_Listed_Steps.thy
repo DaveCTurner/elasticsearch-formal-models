@@ -113,6 +113,14 @@ lemma system_step_finalize_cases:
                                    (system_root sys')
                                    shared'
                              \<and> system_common sys' = root_inject shared' (system_common sys))
+         \<or> (\<exists>failed_id shared'. finalizer_fault_step
+                                      (system_finalize sys)
+                                      (finalize_view (system_common sys))
+                                      (Some (Finalize_failure_reported failed_id))
+                                      (system_finalize sys')
+                                      shared'
+                                  \<and> system_common sys' = finalize_inject shared' (system_common sys)
+                                  \<and> Root_component \<notin> participants)
          \<or> Removal_component \<in> participants"
   using assms by (cases rule: system_step.cases) auto
 
@@ -570,7 +578,15 @@ next
                                          (Some (Root_answered result))
                                          (system_root sys')
                                          shared'
-                                   \<and> system_common sys' = root_inject shared' (system_common sys))"
+                                   \<and> system_common sys' = root_inject shared' (system_common sys))
+               \<or> (\<exists>failed_id shared'. finalizer_fault_step
+                                            (system_finalize sys)
+                                            (finalize_view (system_common sys))
+                                            (Some (Finalize_failure_reported failed_id))
+                                            (system_finalize sys')
+                                            shared'
+                                        \<and> system_common sys' = finalize_inject shared' (system_common sys)
+                                        \<and> Root_component \<notin> participants)"
     by blast
   from cases show ?thesis
   proof (elim disjE exE conjE)
@@ -814,6 +830,16 @@ next
     from finalize_protects_receive_published[OF receive] m'
     have "blob_name \<in> finalize_protects (system_finalize sys) (finalize_view (system_common sys))" by blast
     then show ?thesis by (rule disjI1[OF in_finalize])
+  next
+    fix failed_id shared'
+    assume fstep: "finalizer_fault_step
+                       (system_finalize sys)
+                       (finalize_view (system_common sys))
+                       (Some (Finalize_failure_reported failed_id))
+                       (system_finalize sys')
+                       shared'"
+    from finalizer_fault_step_failure_ends[OF fstep] member
+    show ?thesis by (simp add: finalize_protects_def)
   qed
 qed
 

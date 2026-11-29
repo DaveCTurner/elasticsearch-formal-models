@@ -173,6 +173,15 @@ primrec finalize_position_snapshot :: "finalize_position \<Rightarrow> snapshot_
      =
       snapshot_id"
 
+lemma finalizer_fault_step_failure_position:
+  assumes "finalizer_fault_step local shared (Some (Finalize_failure_reported failed_snapshot)) local' shared'"
+  shows "\<exists>position. local = Some position \<and> finalize_position_snapshot position = failed_snapshot"
+  using assms unfolding finalizer_fault_step_def finalizer_step_def finalize_read_existing_data_def
+    finalize_write_metadata_blob_def finalize_start_def finalize_send_write_index_gen_def
+    finalize_receive_published_def finalize_emit_cleanup_list_def
+    finalize_write_metadata_blob_failed_def finalize_receive_publish_failed_def
+  by auto
+
 primrec finalize_position_emitting :: "finalize_position \<Rightarrow> bool"
   where "finalize_position_emitting (Read_existing_data snapshot_id results expected) = False"
   | "finalize_position_emitting (Write_snapshot_metadata
@@ -260,6 +269,18 @@ proof (cases rule: sip_step.cases)
         rebase_entries_snapshots comp_def rewrite_generations_snapshot)
 qed
 
+lemma sip_step_finalize_failed_removes:
+  assumes "distinct_snapshots state"
+    and "sip_step state (Some (Receive_finalize_response (Finalize_failed snapshot_id))) state'"
+  shows "snapshot_id \<notin> entry_snapshots state'"
+  using assms(2)
+proof (cases rule: sip_step.cases)
+  case (finalize_snapshot_failed expected before entry after)
+  with assms(1) show ?thesis
+    by (auto simp: distinct_snapshots_def entry_snapshots_map finalize_snapshot_state_def Let_def
+        rebase_entries_snapshots comp_def rewrite_generations_snapshot)
+qed
+
 subsection \<open>The finalize in flight is for a created snapshot\<close>
 
 definition link_finalize_created :: "system \<Rightarrow> bool"
@@ -294,6 +315,10 @@ proof -
       case True
       from assms(3) True new show ?thesis
       proof (cases rule: system_step.cases)
+        case (finalize_write_failed snapshot_id finalize_after shared_after sip_after)
+        then have "finalize_after = None" using finalizer_fault_step_failure_ends by blast
+        with finalize_write_failed new show ?thesis by simp
+      next
         case (finalize_request request sip_after finalize_after)
         from finalize_request have sstep: "sip_step
                                                (system_sip sys)
@@ -417,8 +442,9 @@ lemma system_step_sip_events:
                          \<longrightarrow> Delete_component \<in> participants)
                     \<and> (\<forall>published. event = Some (Receive_delete_done published)
                          \<longrightarrow> Delete_component \<in> participants)
-                    \<and> (\<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id)))
-                    \<and> event \<noteq> Some Receive_delete_failed)"
+                    \<and> (\<forall>snapshot_id. event = Some (Receive_finalize_response (Finalize_failed snapshot_id))
+                         \<longrightarrow> Finalize_component \<in> participants)
+                    \<and> (event = Some Receive_delete_failed \<longrightarrow> Delete_component \<in> participants))"
   using assms
   by (cases rule: system_step.cases) (auto simp: event_snapshots_def sip_local_event_def)
 
@@ -478,8 +504,9 @@ proof (cases "Finalize_component \<in> participants")
                            \<longrightarrow> Delete_component \<in> participants)
                       \<and> (\<forall>published. event = Some (Receive_delete_done published)
                            \<longrightarrow> Delete_component \<in> participants)
-                      \<and> (\<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id)))
-                      \<and> event \<noteq> Some Receive_delete_failed"
+                      \<and> (\<forall>snapshot_id. event = Some (Receive_finalize_response (Finalize_failed snapshot_id))
+                           \<longrightarrow> Finalize_component \<in> participants)
+                      \<and> (event = Some Receive_delete_failed \<longrightarrow> Delete_component \<in> participants)"
       then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
         and fresh: "event_snapshots event \<inter> system_created sys = {}"
         and no_finalize: "\<And>published. event \<noteq> Some (Receive_finalize_response
@@ -619,6 +646,10 @@ next
       from new eq have "finalize_after = Some position'" by simp
       with fstep show ?thesis
         by (cases request) (auto simp: finalizer_step_def finalize_emit_cleanup_list_def)
+    next
+      case (finalize_write_failed snapshot_id finalize_after shared_after sip_after)
+      then have "finalize_after = None" using finalizer_fault_step_failure_ends by blast
+      with finalize_write_failed new show ?thesis by simp
     qed auto
   qed
 qed
@@ -660,8 +691,9 @@ proof (cases "Delete_component \<in> participants")
                            \<longrightarrow> Delete_component \<in> participants)
                       \<and> (\<forall>published. event = Some (Receive_delete_done published)
                            \<longrightarrow> Delete_component \<in> participants)
-                      \<and> (\<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id)))
-                      \<and> event \<noteq> Some Receive_delete_failed"
+                      \<and> (\<forall>snapshot_id. event = Some (Receive_finalize_response (Finalize_failed snapshot_id))
+                           \<longrightarrow> Finalize_component \<in> participants)
+                      \<and> (event = Some Receive_delete_failed \<longrightarrow> Delete_component \<in> participants)"
       then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
         and no_done: "\<And>published. event \<noteq> Some (Receive_delete_done published)"
         and no_failed: "event \<noteq> Some Receive_delete_failed"

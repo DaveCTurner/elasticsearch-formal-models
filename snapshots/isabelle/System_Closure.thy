@@ -217,7 +217,7 @@ proof -
     link_shard_blobs_step[OF guarantee store_link shard_blobs step]
     link_snapshot_status_unique_step[OF guarantee created snapshot_status_links unique step]
     link_finalize_step[OF guarantee finalize_slot expected finalize_results finalize_data shard_copy step]
-    link_shard_copy_step[OF guarantee roots shard_copy finalize_data step]
+    link_shard_copy_step[OF guarantee roots shard_copy finalize_data expected step]
     link_data_wellformed_step[OF guarantee data_wellformed data step]
     link_generations_chosen_step[OF guarantee chosen_generations data step]
     link_store_typed_step[OF guarantee store_typed step]

@@ -79,7 +79,7 @@ proof -
   next
     assume "finalize_writes participants sys sys'"
     then obtain event shared_after where
-      step': "finalizer_step
+      step': "finalizer_fault_step
                   (system_finalize sys)
                   (finalize_view (system_common sys))
                   event
@@ -87,7 +87,7 @@ proof -
                   shared_after"
       and "system_common sys' = finalize_inject shared_after (system_common sys)"
       by (auto simp: finalize_writes_def)
-    with finalizer_step_store(1)[OF finalize_g step']
+    with finalizer_fault_step_store(1)[OF finalize_g step']
     show ?thesis
       by (auto simp: finalize_inject_def finalize_view_def)
   next
