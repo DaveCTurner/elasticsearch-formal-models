@@ -87,6 +87,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | Snapshots_In_Progress | 652 | 101 |
 | Snapshots_In_Progress_Commit | 283 | 5 |
 | Snapshots_In_Progress_Exclusion | 502 | 26 |
+| Snapshots_In_Progress_Generations | 941 | 35 |
 | Snapshots_In_Progress_Guarantees | 644 | 37 |
 | Snapshots_In_Progress_Queueing | 625 | 47 |
 | Snapshots_In_Progress_Write_Slot | 617 | 13 |
@@ -111,7 +112,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Live_Set | 317 | 5 |
 | System_Live_Uuids | 342 | 6 |
 | System_Marker_Links | 571 | 12 |
-| System_Obligations | 167 | 4 |
+| System_Obligations | 151 | 4 |
 | System_Record_Links | 217 | 7 |
 | System_Register_Indices | 154 | 2 |
 | System_Removal_Obligations | 74 | 2 |
