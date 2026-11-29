@@ -1,5 +1,5 @@
 theory System_Removal_Obligations
-  imports System_Dropping_Containers
+  imports System_Settled_Links
 begin
 
 section \<open>The rely obligations of the removal tails that follow from the live set\<close>

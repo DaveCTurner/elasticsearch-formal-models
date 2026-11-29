@@ -263,7 +263,9 @@ next
     and store_minted: "link_store_minted state" and runs_minted: "link_runs_minted state"
     and restores: "link_restores state" and targets: "link_delete_targets state"
     and old: "link_old_data state" and rows: "link_restore_rows state"
+    and shard_blobs: "link_shard_blobs state"
     by (simp_all add: live_set_def)
+  from links have store_link: "link_store state" by (simp add: snapshot_links_def)
   from links have finalize_slot: "link_finalize_slot state" and delete_slot: "link_delete_slot state"
     by (simp_all add: snapshot_links_def)
   from clinks have markers: "link_markers_init state" and data: "link_root_data state"
@@ -294,6 +296,7 @@ next
     link_delete_targets_step[OF delete_slot targets step]
     link_old_data_step[OF guarantee guarantee' finalize_slot delete_slot register expected old step]
     link_restore_rows_step[OF guarantee guarantee' restores targets old rows step]
+    link_shard_blobs_step[OF guarantee store_link shard_blobs step]
   show ?case by (simp add: live_set_def)
 qed
 
