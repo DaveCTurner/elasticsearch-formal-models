@@ -52,6 +52,14 @@ names and invariants earlier ones chose.
 | M6-R | M6-R.md | Review and refactor M6 | done (bfd2a11) |
 | M6-C | M6-C.md | Contract review of M6 | done (f0771f9) |
 
+| M7.1 | [M7-1.md](M7-1.md) | Fault step: an ambiguous blob write with deferred cleanup, the root-generation resolution (JAVA-6, RP-G7), fault pass | todo |
+| M7.2 | M7-2.md | Fault step: a partial bulk delete, fault pass | todo |
+| M7.3 | M7-3.md | Fault step: a partial new blob under its final name, fault pass | todo |
+| M7.4 | M7-4.md | Fault step: the register with master sessions and a zombie master whose blob writes land late, fault pass | todo |
+| M7.5 | M7-5.md | Fault step: a cluster-state task that fails ambiguously and ends the session; a retried create gets a fresh snapshot id (JAVA-8), fault pass | todo |
+| M7-R | M7-R.md | Review and refactor M7 | todo |
+| M7-C | M7-C.md | Contract review of M7 | todo |
+
 Status values: todo, running, done (with commit hash), blocked (see `<id>-notes.md`).
 
 Every milestone ends with a review-and-refactor step, `M<n>-R`, run by a fresh agent just before the
