@@ -45,7 +45,7 @@ lemma system_step_minted_mono:
 lemma live_minted_step:
   assumes "system_guarantee sys" and "link_finalize_slot sys" and "link_delete_slot sys"
     and "link_register_safe sys" and "link_expected_safe sys"
-    and "link_markers_init sys" and "link_root_data sys" and "live_minted sys"
+    and "link_snapshot_statuses_init sys" and "link_root_data sys" and "live_minted sys"
     and "system_step participants sys sys'"
   shows "live_minted sys'"
 proof (unfold live_minted_def, rule subsetI)
@@ -1065,7 +1065,7 @@ qed
 lemma dropping_containers_step:
   assumes "system_guarantee sys" and "link_finalize_slot sys" and "link_delete_slot sys"
     and "link_register_safe sys" and "link_expected_safe sys"
-    and "link_markers_init sys" and "link_root_data sys" and "link_records_active sys"
+    and "link_snapshot_statuses_init sys" and "link_root_data sys" and "link_records_active sys"
     and "link_runs_minted sys" and "link_restore_data sys" and "dropping_containers sys"
     and "system_step participants sys sys'"
   shows "dropping_containers sys'"

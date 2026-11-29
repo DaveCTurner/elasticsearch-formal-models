@@ -32,9 +32,9 @@ definition newly_ok :: "system \<Rightarrow> system \<Rightarrow> blob_name \<Ri
                       \<and> (snapshot_id \<in> entry_snapshots (system_sip sys)
                          \<or> snapshot_id \<notin> system_created sys)))"
 
-lemma marker_blobs_held:
-  assumes "link_markers_exact sys"
-    and "blob_name \<in> marker_blobs (system_store (system_common sys)) (system_markers (system_common sys))"
+lemma snapshot_status_blobs_held:
+  assumes "link_snapshot_statuses_exact sys"
+    and "blob_name \<in> snapshot_status_blobs (system_store (system_common sys)) (system_snapshot_statuses (system_common sys))"
   shows "\<exists>index shard uuid. held_generation sys index shard uuid
                             \<and> blob_name \<in> generation_blobs
                                               (system_store (system_common sys))
@@ -42,15 +42,15 @@ lemma marker_blobs_held:
                                               shard
                                               uuid"
 proof -
-  from marker_blobs_member[OF assms(2)] obtain snapshot_id index shard uuid where
-    marker: "Init_marker snapshot_id index shard (Shard_generation uuid) \<in> system_markers (system_common sys)"
+  from snapshot_status_blobs_member[OF assms(2)] obtain snapshot_id index shard uuid where
+    status: "Init_shard_snapshot_status snapshot_id index shard (Shard_generation uuid) \<in> system_snapshot_statuses (system_common sys)"
     and name: "blob_name = Shard_generation_blob index shard uuid
                \<or> blob_name \<in> blob_children (system_store (system_common sys)) (Shard_generation_blob
                                                                                    index
                                                                                    shard
                                                                                    uuid)"
     by blast
-  from assms(1)[unfolded link_markers_exact_def, rule_format, OF marker]
+  from assms(1)[unfolded link_snapshot_statuses_exact_def, rule_format, OF status]
   obtain entry where "entry \<in> set (entries (system_sip sys))"
     and "shards entry (index, shard) = Some (Snapshots_In_Progress.Shard_init (Shard_generation uuid))"
     by blast

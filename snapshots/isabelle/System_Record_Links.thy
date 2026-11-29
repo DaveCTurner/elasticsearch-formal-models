@@ -5,7 +5,7 @@ begin
 section \<open>A shard snapshot in flight has an active shard in an entry of its snapshot\<close>
 
 text \<open>
-  A data node's shard_record of a shard snapshot exists from the start, which needs the marker the master
+  A data node's shard_record of a shard snapshot exists from the start, which needs the status the master
   published for an active shard of an entry, until the report, which the master accepts in the same
   step. Until then the entry of the snapshot holds the shard as active: the master drops an active
   shard only when it accepts the shard's result. So the indices of the shard records are indices of
@@ -34,12 +34,12 @@ lemma shard_step_targets:
            \<longrightarrow> (\<exists>shard_record. records key = Some shard_record
                              \<and> fst (shard_position_target shard_record) = fst (shard_position_target shard_record'))
              \<or> (records key = None
-                \<and> (\<exists>previous. Init_marker
+                \<and> (\<exists>previous. Init_shard_snapshot_status
                                   (fst (shard_position_target shard_record'))
                                   (fst key)
                                   (snd key)
                                   previous
-                                 \<in> shard_markers shared))"
+                                 \<in> shard_snapshot_statuses shared))"
   using assms
   unfolding shard_snapshotter_step_def start_shard_snapshot_def read_shard_generation_blob_def
     write_generation_blob_def upload_data_blob_def write_shard_level_snapshot_blob_def
@@ -83,10 +83,10 @@ lemma system_step_shard_sip:
   by (cases rule: system_step.cases) (auto simp: sip_local_event_def)
 
 lemma link_records_active_step:
-  assumes "link_markers_init sys" and "link_records_active sys" and "system_step
-                                                                         participants
-                                                                         sys
-                                                                         sys'"
+  assumes "link_snapshot_statuses_init sys" and "link_records_active sys" and "system_step
+                                                                                   participants
+                                                                                   sys
+                                                                                   sys'"
   shows "link_records_active sys'"
   unfolding link_records_active_def
 proof (intro allI impI)
@@ -169,16 +169,20 @@ proof (intro allI impI)
         show ?thesis by auto
       next
         fix previous
-        assume "Init_marker (fst (shard_position_target shard_record')) (fst key) (snd key) previous
-                  \<in> shard_markers (shard_view (system_common sys))"
-        then have "Init_marker
+        assume "Init_shard_snapshot_status
+                    (fst (shard_position_target shard_record'))
+                    (fst key)
+                    (snd key)
+                    previous
+                  \<in> shard_snapshot_statuses (shard_view (system_common sys))"
+        then have "Init_shard_snapshot_status
                        (fst (shard_position_target shard_record'))
                        (fst key)
                        (snd key)
                        previous
-                     \<in> system_markers (system_common sys)"
+                     \<in> system_snapshot_statuses (system_common sys)"
           by (simp add: shard_view_def)
-        from assms(1)[unfolded link_markers_init_def, rule_format, OF this] sip_same
+        from assms(1)[unfolded link_snapshot_statuses_init_def, rule_format, OF this] sip_same
         show ?thesis
           by simp
       qed

@@ -25,14 +25,14 @@ subsection \<open>Snapshots in progress and the shard snapshotter\<close>
 text \<open>
   The markers that the master publishes in cluster state for a data node to react to
   (@{text SnapshotsInProgress.ShardSnapshotStatus}, states @{text INIT} and @{text ABORTED}).
-  @{text Init_marker} carries the previous shard generation of the shard, or
-  @{text New_shard_generation}. @{text Abort_marker} is the abort of a shard snapshot, from a
+  @{text Init_shard_snapshot_status} carries the previous shard generation of the shard, or
+  @{text New_shard_generation}. @{text Abort_shard_snapshot_status} is the abort of a shard snapshot, from a
   delete of the snapshot or the removal of the node.
 \<close>
 
-datatype shard_marker =
-    Init_marker snapshot_id index_id shard_id shard_generation
-  | Abort_marker snapshot_id index_id shard_id
+datatype data_node_status =
+    Init_shard_snapshot_status snapshot_id index_id shard_id shard_generation
+  | Abort_shard_snapshot_status snapshot_id index_id shard_id
 
 text \<open>
   The outcome of a shard snapshot, as the data node reports it to the master. The data node chooses

@@ -11,9 +11,9 @@ text \<open>
 
   The local state is the data node's shard snapshots in flight (@{text shard_records}). The shared
   state (@{text shard_shared}) is the footprint of the rules: the blob store, the @{text INIT}
-  markers the master has published for this data node, the UUID ghost and the overwrite ghost.
-  Nothing else is read or written. The marker comes in as a boundary event
-  (@{const Init_marker}): a marker in the shared set is a shard assigned to this data node, and the
+  statuses the master has published for this data node, the UUID ghost and the overwrite ghost.
+  Nothing else is read or written. The status comes in as a boundary event
+  (@{const Init_shard_snapshot_status}): a status in the shared set is a shard assigned to this data node, and the
   environment adds it. The result goes out as the boundary event @{const Shard_snapshot_result}.
 
   The rely is an abstract relation on the shared state, indexed by the local state, and the
@@ -57,7 +57,7 @@ primrec shard_position_written :: "shard_snapshot \<Rightarrow> bool"
   | "shard_position_written (Report_result snapshot index shard new) = True"
 
 text \<open>
-  The position at which @{text snapshotShard} begins, given the generation the marker supplied. A
+  The position at which @{text snapshotShard} begins, given the generation the status supplied. A
   shard with no previous generation reads nothing: it begins at the write of the new generation
   blob with an empty history.
 \<close>
@@ -115,25 +115,25 @@ lemma shard_record_matches_key_key:
   by (cases operation) (auto simp: shard_record_matches_key_def)
 
 text \<open>
-  The shared state of the shard snapshotter. @{text shard_markers} holds the @{const Init_marker}s
-  assigned to this data node: the master adds them and the data node's report removes the marker
+  The shared state of the shard snapshotter. @{text shard_snapshot_statuses} holds the @{const Init_shard_snapshot_status}s
+  assigned to this data node: the master adds them and the data node's report removes the status
   of the shard it answers. @{text chosen_uuids} and @{text overwrote_blob} (from @{text repository_ghosts}) are the ghosts
   the rules read and write (the supply of fresh UUIDs, and whether a write replaced a blob).
 \<close>
 
 record shard_shared = repository_ghosts +
   shard_store :: repository_blob_store
-  shard_markers :: "shard_marker set"
+  shard_snapshot_statuses :: "data_node_status set"
 
-primrec marker_target :: "shard_marker \<Rightarrow> snapshot_id \<times> index_id \<times> shard_id"
-  where "marker_target (Init_marker snapshot index shard generation) = (snapshot, index, shard)"
-  | "marker_target (Abort_marker snapshot index shard) = (snapshot, index, shard)"
+primrec snapshot_status_target :: "data_node_status \<Rightarrow> snapshot_id \<times> index_id \<times> shard_id"
+  where "snapshot_status_target (Init_shard_snapshot_status snapshot index shard generation) = (snapshot, index, shard)"
+  | "snapshot_status_target (Abort_shard_snapshot_status snapshot index shard) = (snapshot, index, shard)"
 
 text \<open>The shard is assigned to this data node, with some previous generation.\<close>
 
 definition shard_assigned :: "shard_shared \<Rightarrow> snapshot_id \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow> bool"
   where "shard_assigned shared snapshot index shard =
-    (\<exists>previous. Init_marker snapshot index shard previous \<in> shard_markers shared)"
+    (\<exists>previous. Init_shard_snapshot_status snapshot index shard previous \<in> shard_snapshot_statuses shared)"
 
 subsection \<open>The rules\<close>
 
@@ -145,8 +145,8 @@ text \<open>
 
 text \<open>
   @{text SnapshotShardsService.startNewShards} (@{text "SnapshotShardsService.java:668-675"}): the
-  data node finds a shard assigned to it by an @{text INIT} marker and calls @{text snapshotShard}
-  with the generation the marker carries. A shard is started once: its marker leaves the shared
+  data node finds a shard assigned to it by an @{text INIT} status and calls @{text snapshotShard}
+  with the generation the status carries. A shard is started once: its status leaves the shared
   set only when the data node reports.
 \<close>
 
@@ -155,7 +155,7 @@ definition start_shard_snapshot ::
   where "start_shard_snapshot records shared records' shared' =
     (\<exists>snapshot index shard previous.
        records (index, shard) = None
-       \<and> Init_marker snapshot index shard previous \<in> shard_markers shared
+       \<and> Init_shard_snapshot_status snapshot index shard previous \<in> shard_snapshot_statuses shared
        \<and> records' = records((index, shard) \<mapsto> shard_start_position snapshot index shard previous)
        \<and> shared' = shared)"
 
@@ -185,7 +185,7 @@ text \<open>
   reuse the Java makes: whether the Java's comparison by name, size and checksum is sound is not
   modelled. The blob is the history with one entry added, for the snapshot's name
   (@{text "BlobStoreRepository.java:3683"}). The Java aborts when the history already holds the
-  name: the rule has no such guard and replaces the entry, which the clause on markers makes
+  name: the rule has no such guard and replaces the entry, which the clause on statuses makes
   unreachable (the snapshot id is fresh, SH-R3). Only stored new files are uploaded, so only they
   are outstanding.
 \<close>
@@ -284,7 +284,7 @@ text \<open>
   (@{text "SnapshotShardsService.java:836-848"}): the data node reports the new generation to the
   master and its operation ends. It is the event @{const Shard_snapshot_result}, shared with the
   snapshots-in-progress machine. The data node's own side removes the record and answers the
-  marker (the shard is no longer assigned to it). The report writes no blob. The failure report is
+  status (the shard is no longer assigned to it). The report writes no blob. The failure report is
   not modelled.
 \<close>
 
@@ -294,7 +294,10 @@ definition report_shard_result ::
   where "report_shard_result snapshot index shard new records shared records' shared' =
     (records (index, shard) = Some (Report_result snapshot index shard new)
      \<and> records' = records((index, shard) := None)
-     \<and> shared' = shared\<lparr>shard_markers := {marker \<in> shard_markers shared. marker_target marker \<noteq> (snapshot, index, shard)}\<rparr>)"
+     \<and> shared' = shared\<lparr>shard_snapshot_statuses := {status \<in> shard_snapshot_statuses
+                                                                 shared.
+                                                                 snapshot_status_target
+                                                                 status \<noteq> (snapshot, index, shard)}\<rparr>)"
 
 subsection \<open>The labelled step and the initial states\<close>
 
@@ -320,7 +323,7 @@ definition shard_initial :: "shard_records \<Rightarrow> shard_shared \<Rightarr
   where "shard_initial records shared =
     (records = Map.empty
      \<and> shard_store shared = Map.empty
-     \<and> shard_markers shared = {}
+     \<and> shard_snapshot_statuses shared = {}
      \<and> chosen_uuids shared = {}
      \<and> \<not> overwrote_blob shared)"
 
@@ -395,24 +398,24 @@ definition rely_shard_confined ::
                \<longrightarrow> blob_name \<notin> record_read_blobs operation)))"
 
 text \<open>
-  What the environment does to the markers (SH-R2, SH-R3 and the hand-over of SIP-G2). A marker
+  What the environment does to the statuses (SH-R2, SH-R3 and the hand-over of SIP-G2). A status
   that is new names a shard whose snapshot has written no shard-level blob there (the id is fresh).
-  The marker of a shard with a record stays until the record reports, which removes it. Every
-  marker names a previous generation whose blob is intact.
+  The status of a shard with a record stays until the record reports, which removes it. Every
+  status names a previous generation whose blob is intact.
 \<close>
 
-definition rely_shard_markers :: "shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_shared \<Rightarrow> bool"
-  where "rely_shard_markers records shared shared' =
+definition rely_shard_snapshot_statuses :: "shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_shared \<Rightarrow> bool"
+  where "rely_shard_snapshot_statuses records shared shared' =
     ((\<forall>snapshot index shard previous.
-        Init_marker snapshot index shard previous \<in> shard_markers shared'
-        \<longrightarrow> Init_marker snapshot index shard previous \<notin> shard_markers shared
+        Init_shard_snapshot_status snapshot index shard previous \<in> shard_snapshot_statuses shared'
+        \<longrightarrow> Init_shard_snapshot_status snapshot index shard previous \<notin> shard_snapshot_statuses shared
         \<longrightarrow> shard_store shared' (Shard_snapshot_blob index shard snapshot) = None)
      \<and> (\<forall>key operation snapshot index shard previous.
           records key = Some operation \<longrightarrow> shard_position_target operation = (snapshot, index, shard)
-          \<longrightarrow> Init_marker snapshot index shard previous \<in> shard_markers shared
-          \<longrightarrow> Init_marker snapshot index shard previous \<in> shard_markers shared')
+          \<longrightarrow> Init_shard_snapshot_status snapshot index shard previous \<in> shard_snapshot_statuses shared
+          \<longrightarrow> Init_shard_snapshot_status snapshot index shard previous \<in> shard_snapshot_statuses shared')
      \<and> (\<forall>snapshot index shard uuid.
-          Init_marker snapshot index shard (Shard_generation uuid) \<in> shard_markers shared'
+          Init_shard_snapshot_status snapshot index shard (Shard_generation uuid) \<in> shard_snapshot_statuses shared'
           \<longrightarrow> shard_generation_blob_ok (shard_store shared') index shard uuid))"
 
 text \<open>
@@ -429,7 +432,7 @@ definition shard_rely :: "shard_records \<Rightarrow> shard_shared \<Rightarrow>
   where "shard_rely records shared shared' =
     (rely_shard_history_stays records shared shared'
      \<and> rely_shard_confined records shared shared'
-     \<and> rely_shard_markers records shared shared'
+     \<and> rely_shard_snapshot_statuses records shared shared'
      \<and> rely_shard_fresh shared shared')"
 
 interpretation shard_snapshotter:
@@ -446,18 +449,18 @@ text \<open>
 definition pending_snapshot_blobs_owned :: "shard_records \<Rightarrow> shard_shared \<Rightarrow> bool"
   where "pending_snapshot_blobs_owned records shared =
     (\<forall>snapshot index shard previous.
-       Init_marker snapshot index shard previous \<in> shard_markers shared
+       Init_shard_snapshot_status snapshot index shard previous \<in> shard_snapshot_statuses shared
        \<longrightarrow> shard_store shared (Shard_snapshot_blob index shard snapshot) \<noteq> None
        \<longrightarrow> (\<exists>operation. records (index, shard) = Some operation
                       \<and> shard_position_target operation = (snapshot, index, shard)
                       \<and> shard_position_written operation))"
 
-text \<open>A marker names a previous generation whose blob and data are present.\<close>
+text \<open>A status names a previous generation whose blob and data are present.\<close>
 
 definition pending_generations_ok :: "shard_shared \<Rightarrow> bool"
   where "pending_generations_ok shared =
     (\<forall>snapshot index shard uuid.
-       Init_marker snapshot index shard (Shard_generation uuid) \<in> shard_markers shared
+       Init_shard_snapshot_status snapshot index shard (Shard_generation uuid) \<in> shard_snapshot_statuses shared
        \<longrightarrow> shard_generation_blob_ok (shard_store shared) index shard uuid)"
 
 text \<open>Every blob in a shard container with a UUID in its name has a used UUID.\<close>

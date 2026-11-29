@@ -16,13 +16,13 @@ text \<open>
 
   The obligations that follow from what the writers do to the blob store, and from the removal
   guarantee, are theorems of @{text System_Discharge}. The locale below keeps the ones that need
-  facts about the markers of the shard snapshotter and about the lists of the removal tails, and
+  facts about the statuses of the shard snapshotter and about the lists of the removal tails, and
   that are the hypotheses of the closure theorem.
 
-  The one for the markers is not a rely conjunct either. It says what the master's publication of
-  a marker establishes: the marker names a snapshot id with no shard-level blob yet, and a shard
-  generation blob that is intact. The rely conjuncts on the markers follow from it: the other steps
-  do not add a marker, and they do not remove the blobs the markers name (the protected set).
+  The one for the statuses is not a rely conjunct either. It says what the master's publication of
+  a status establishes: the status names a snapshot id with no shard-level blob yet, and a shard
+  generation blob that is intact. The rely conjuncts on the statuses follow from it: the other steps
+  do not add a status, and they do not remove the blobs the statuses name (the protected set).
 
   The statements that the lists the finalizer and the delete emit avoid the protected set (so that
   the guard of @{text removal_create_record} does not block the emission) are not obligations: a
@@ -38,77 +38,99 @@ text \<open>
 \<close>
 
 text \<open>
-  The marker obligation is a theorem: the new marker names a generation that an entry of the
+  The status obligation is a theorem: the new status names a generation that an entry of the
   snapshots in progress holds as the initial generation of its shard (the publication step reads it
-  from the entry; the older markers by the exact markers), and the master holds the generation of
+  from the entry; the older statuses by the exact statuses), and the master holds the generation of
   every entry (K1), so its blob is intact.
 \<close>
 
-lemma obligation_marker_previous:
+lemma obligation_snapshot_status_previous:
   assumes "system_reachable sys" and "system_guarantee sys" and "live_set sys"
-    and "marker_published sys sys'"
-  shows "(\<forall>marker_snapshot index shard uuid.
-             Init_marker marker_snapshot index shard (Shard_generation uuid)
-               \<in> system_markers (system_common sys')
+    and "snapshot_status_published sys sys'"
+  shows "(\<forall>snapshot_status_snapshot index shard uuid.
+             Init_shard_snapshot_status snapshot_status_snapshot index shard (Shard_generation uuid)
+               \<in> system_snapshot_statuses (system_common sys')
              \<longrightarrow> shard_generation_blob_ok (system_store (system_common sys)) index shard uuid)"
 proof (intro allI impI)
-  fix marker_snapshot index shard uuid
-  assume marker: "Init_marker marker_snapshot index shard (Shard_generation uuid)
-                    \<in> system_markers (system_common sys')"
-  from assms(3) have held_ok: "link_held_ok sys" and exact: "link_markers_exact sys"
+  fix snapshot_status_snapshot index shard uuid
+  assume status: "Init_shard_snapshot_status
+                      snapshot_status_snapshot
+                      index
+                      shard
+                      (Shard_generation uuid)
+                    \<in> system_snapshot_statuses (system_common sys')"
+  from assms(3) have held_ok: "link_held_ok sys" and exact: "link_snapshot_statuses_exact sys"
     by (simp_all add: live_set_def)
   from assms(4) obtain entry index' shard' previous where entry: "entry \<in> set (entries (system_sip sys))"
     and holds: "shards entry (index', shard') = Some (Snapshots_In_Progress.Shard_init previous)"
-    and common: "system_common sys' = (system_common sys)\<lparr>system_markers :=
-        insert (Init_marker (snapshot entry) index' shard' previous) (system_markers (system_common sys))\<rparr>"
-    by (auto simp: marker_published_def)
+    and common: "system_common sys' = (system_common sys)\<lparr>system_snapshot_statuses :=
+        insert (Init_shard_snapshot_status (snapshot entry) index' shard' previous) (system_snapshot_statuses (system_common sys))\<rparr>"
+    by (auto simp: snapshot_status_published_def)
   have "held_generation sys index shard uuid"
-  proof (cases "Init_marker marker_snapshot index shard (Shard_generation uuid)
-                  \<in> system_markers (system_common sys)")
+  proof (cases "Init_shard_snapshot_status
+                    snapshot_status_snapshot
+                    index
+                    shard
+                    (Shard_generation uuid)
+                  \<in> system_snapshot_statuses (system_common sys)")
     case True
-    from exact[unfolded link_markers_exact_def, rule_format, OF True]
+    from exact[unfolded link_snapshot_statuses_exact_def, rule_format, OF True]
     obtain entry2 where "entry2 \<in> set (entries (system_sip sys))"
       and "shards entry2 (index, shard) = Some (Snapshots_In_Progress.Shard_init (Shard_generation uuid))"
       by blast
     then show ?thesis by (auto simp: held_generation_def shard_held_def)
   next
     case False
-    with marker common have "Init_marker marker_snapshot index shard (Shard_generation uuid)
-                             = Init_marker (snapshot entry) index' shard' previous" by simp
+    with status common have "Init_shard_snapshot_status
+                                 snapshot_status_snapshot
+                                 index
+                                 shard
+                                 (Shard_generation uuid)
+                             =
+                              Init_shard_snapshot_status (snapshot entry) index' shard' previous" by simp
     with entry holds show ?thesis by (auto simp: held_generation_def shard_held_def)
   qed
   with held_ok show "shard_generation_blob_ok (system_store (system_common sys)) index shard uuid"
     by (simp add: link_held_ok_def)
 qed
 
-lemma obligation_marker_published:
+lemma obligation_snapshot_status_published:
   assumes "system_reachable sys" and "system_guarantee sys" and "live_set sys"
-    and "marker_published sys sys'"
-  shows "(\<forall>marker_snapshot index shard previous.
-          Init_marker marker_snapshot index shard previous \<in> system_markers (system_common sys')
-          \<longrightarrow> Init_marker marker_snapshot index shard previous \<notin> system_markers (system_common sys)
-          \<longrightarrow> system_store (system_common sys) (Shard_snapshot_blob index shard marker_snapshot) = None)
-         \<and> (\<forall>marker_snapshot index shard uuid.
-               Init_marker marker_snapshot index shard (Shard_generation uuid)
-                 \<in> system_markers (system_common sys')
+    and "snapshot_status_published sys sys'"
+  shows "(\<forall>snapshot_status_snapshot index shard previous.
+          Init_shard_snapshot_status snapshot_status_snapshot index shard previous \<in> system_snapshot_statuses (system_common sys')
+          \<longrightarrow> Init_shard_snapshot_status snapshot_status_snapshot index shard previous \<notin> system_snapshot_statuses (system_common sys)
+          \<longrightarrow> system_store (system_common sys) (Shard_snapshot_blob
+                                                  index
+                                                  shard
+                                                  snapshot_status_snapshot)
+            =
+             None)
+         \<and> (\<forall>snapshot_status_snapshot index shard uuid.
+               Init_shard_snapshot_status
+                   snapshot_status_snapshot
+                   index
+                   shard
+                   (Shard_generation uuid)
+                 \<in> system_snapshot_statuses (system_common sys')
                \<longrightarrow> shard_generation_blob_ok (system_store (system_common sys)) index shard uuid)"
 proof -
-  from assms(3) have "link_shard_blobs sys" "link_marker_unique sys" by (simp_all add: live_set_def live_set_base_def)
-  from marker_published_blob_absent[OF this assms(4)] obligation_marker_previous[OF assms]
+  from assms(3) have "link_shard_blobs sys" "link_snapshot_status_unique sys" by (simp_all add: live_set_def live_set_base_def)
+  from snapshot_status_published_blob_absent[OF this assms(4)] obligation_snapshot_status_previous[OF assms]
   show ?thesis by blast
 qed
 
-lemma shard_markers_view [simp]: "shard_markers (shard_view shared) = system_markers shared"
+lemma shard_snapshot_statuses_view [simp]: "shard_snapshot_statuses (shard_view shared) = system_snapshot_statuses shared"
   by (simp add: shard_view_def)
 
 text \<open>
-  The rely conjuncts on the markers (SH-R2, SH-R3, the hand-over of SIP-G2), from the publication
+  The rely conjuncts on the statuses (SH-R2, SH-R3, the hand-over of SIP-G2), from the publication
   fact and from the protected set.
 \<close>
 
-lemma obligation_shard_markers:
+lemma obligation_shard_snapshot_statuses:
   assumes "others_step Shard_component sys sys'" and "live_set sys"
-  shows "rely_shard_markers
+  shows "rely_shard_snapshot_statuses
              (system_shard sys)
              (shard_view (system_common sys))
              (shard_view (system_common sys'))"
@@ -119,55 +141,60 @@ proof -
     by (auto simp: others_step_def)
   from guarantee have pending: "pending_generations_ok (shard_view (system_common sys))"
     by (simp add: system_guarantee_def shard_guarantee_def)
-  from system_step_markers[OF step not_shard]
-  have markers: "system_markers (system_common sys') = system_markers (system_common sys)
-                 \<or> marker_published sys sys'" .
-  have grows: "system_markers (system_common sys) \<subseteq> system_markers (system_common sys')"
-    using markers marker_published_adds(1) by blast
+  from system_step_snapshot_statuses[OF step not_shard]
+  have statuses: "system_snapshot_statuses (system_common sys') = system_snapshot_statuses (system_common sys)
+                  \<or> snapshot_status_published sys sys'" .
+  have grows: "system_snapshot_statuses (system_common sys) \<subseteq> system_snapshot_statuses (system_common sys')"
+    using statuses snapshot_status_published_adds(1) by blast
   show ?thesis
-    unfolding rely_shard_markers_def
+    unfolding rely_shard_snapshot_statuses_def
   proof (intro conjI allI impI)
-    fix marker_snapshot index shard previous
-    assume new: "Init_marker marker_snapshot index shard previous \<in> shard_markers (shard_view (system_common sys'))"
-      "Init_marker marker_snapshot index shard previous \<notin> shard_markers (shard_view (system_common sys))"
-    then have published: "marker_published sys sys'" using markers by auto
-    from obligation_marker_published[OF reachable guarantee \<open>live_set sys\<close> published] new
-    have "system_store (system_common sys) (Shard_snapshot_blob index shard marker_snapshot) = None"
+    fix snapshot_status_snapshot index shard previous
+    assume new: "Init_shard_snapshot_status snapshot_status_snapshot index shard previous \<in> shard_snapshot_statuses (shard_view (system_common sys'))"
+      "Init_shard_snapshot_status snapshot_status_snapshot index shard previous \<notin> shard_snapshot_statuses (shard_view (system_common sys))"
+    then have published: "snapshot_status_published sys sys'" using statuses by auto
+    from obligation_snapshot_status_published[OF reachable guarantee \<open>live_set sys\<close> published] new
+    have "system_store (system_common sys) (Shard_snapshot_blob index shard snapshot_status_snapshot) = None"
       by auto
-    with marker_published_adds(2)[OF published]
+    with snapshot_status_published_adds(2)[OF published]
     show "shard_store (shard_view (system_common sys')) (Shard_snapshot_blob
                                                              index
                                                              shard
-                                                             marker_snapshot)
+                                                             snapshot_status_snapshot)
           =
            None"
       by simp
   next
-    fix key operation marker_snapshot index shard previous
-    assume "Init_marker marker_snapshot index shard previous \<in> shard_markers (shard_view (system_common sys))"
-    with grows show "Init_marker marker_snapshot index shard previous
-                     \<in> shard_markers (shard_view (system_common sys'))" by auto
+    fix key operation snapshot_status_snapshot index shard previous
+    assume "Init_shard_snapshot_status snapshot_status_snapshot index shard previous \<in> shard_snapshot_statuses (shard_view (system_common sys))"
+    with grows show "Init_shard_snapshot_status snapshot_status_snapshot index shard previous
+                     \<in> shard_snapshot_statuses (shard_view (system_common sys'))" by auto
   next
-    fix marker_snapshot index shard uuid
-    assume marker: "Init_marker marker_snapshot index shard (Shard_generation uuid)
-                    \<in> shard_markers (shard_view (system_common sys'))"
+    fix snapshot_status_snapshot index shard uuid
+    assume status: "Init_shard_snapshot_status
+                        snapshot_status_snapshot
+                        index
+                        shard
+                        (Shard_generation uuid)
+                    \<in> shard_snapshot_statuses (shard_view (system_common sys'))"
     show "shard_generation_blob_ok (shard_store (shard_view (system_common sys'))) index shard uuid"
-    proof (cases "system_markers (system_common sys') = system_markers (system_common sys)")
+    proof (cases "system_snapshot_statuses (system_common sys') = system_snapshot_statuses (system_common sys)")
       case True
-      with marker pending have "shard_generation_blob_ok
+      with status pending have "shard_generation_blob_ok
                                     (system_store (system_common sys))
                                     index
                                     shard
                                     uuid"
         by (auto simp: pending_generations_ok_def)
-      from marker_generation_stays[OF guarantee step this] marker True
+      from snapshot_status_generation_stays[OF guarantee step this] status True
       show ?thesis by simp
     next
       case False
-      with markers have published: "marker_published sys sys'" by blast
-      from obligation_marker_published[OF reachable guarantee \<open>live_set sys\<close> published] marker
+      with statuses have published: "snapshot_status_published sys sys'" by blast
+      from obligation_snapshot_status_published[OF reachable guarantee \<open>live_set sys\<close> published] status
       have "shard_generation_blob_ok (system_store (system_common sys)) index shard uuid" by auto
-      with marker_published_adds(2)[OF published] show ?thesis by simp
+      with snapshot_status_published_adds(2)[OF published]
+      show ?thesis by simp
     qed
   qed
 qed

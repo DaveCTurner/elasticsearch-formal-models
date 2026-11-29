@@ -8,7 +8,7 @@ text \<open>
   Lemma P: every blob of the protected set that lies in an index container is in the container of
   an index of @{const live_indices}. The footprints of the components name only blobs of the
   indices their state names (the shard records, the finalize and delete positions, the restore
-  runs, the markers' entries), or blobs that the data they hold reaches (and the data is
+  runs, the snapshot_statuses' entries), or blobs that the data they hold reaches (and the data is
   well-formed, @{const data_wellformed}).
 \<close>
 
@@ -161,32 +161,37 @@ next
   show ?thesis by simp
 qed
 
-lemma marker_blobs_member:
-  assumes "blob_name \<in> marker_blobs store markers"
-  shows "\<exists>snapshot_id marker_index marker_shard uuid.
-           Init_marker snapshot_id marker_index marker_shard (Shard_generation uuid) \<in> markers
-           \<and> (blob_name = Shard_generation_blob marker_index marker_shard uuid
+lemma snapshot_status_blobs_member:
+  assumes "blob_name \<in> snapshot_status_blobs store statuses"
+  shows "\<exists>snapshot_id snapshot_status_index snapshot_status_shard uuid.
+           Init_shard_snapshot_status
+               snapshot_id
+               snapshot_status_index
+               snapshot_status_shard
+               (Shard_generation uuid) \<in> statuses
+           \<and> (blob_name = Shard_generation_blob snapshot_status_index snapshot_status_shard uuid
               \<or> blob_name \<in> blob_children store (Shard_generation_blob
-                                                     marker_index
-                                                     marker_shard
+                                                     snapshot_status_index
+                                                     snapshot_status_shard
                                                      uuid))"
 proof -
-  from assms obtain marker where member: "marker \<in> markers"
-    and single: "blob_name \<in> marker_blobs store {marker}" by (auto simp: marker_blobs_def)
+  from assms obtain status where member: "status \<in> statuses"
+    and single: "blob_name \<in> snapshot_status_blobs store {status}" by (auto simp: snapshot_status_blobs_def)
   show ?thesis
-  proof (cases marker)
-    case (Init_marker snapshot_id marker_index marker_shard previous)
+  proof (cases status)
+    case (Init_shard_snapshot_status snapshot_id snapshot_status_index snapshot_status_shard previous)
     then show ?thesis
     proof (cases previous)
       case New_shard_generation
-      with Init_marker single show ?thesis by (simp add: marker_blobs_def)
+      with Init_shard_snapshot_status single show ?thesis by (simp add: snapshot_status_blobs_def)
     next
       case (Shard_generation uuid)
-      with Init_marker single member show ?thesis by (auto simp: marker_blobs_def)
+      with Init_shard_snapshot_status single member
+      show ?thesis by (auto simp: snapshot_status_blobs_def)
     qed
   next
-    case (Abort_marker snapshot_id marker_index marker_shard)
-    with single show ?thesis by (simp add: marker_blobs_def)
+    case (Abort_shard_snapshot_status snapshot_id snapshot_status_index snapshot_status_shard)
+    with single show ?thesis by (simp add: snapshot_status_blobs_def)
   qed
 qed
 
@@ -202,7 +207,7 @@ lemma protected_blob_index_live:
 proof -
   from live have clinks: "container_links sys" and links: "snapshot_links sys"
     and wellformed: "link_data_wellformed sys" by (simp_all add: live_set_base_def)
-  from clinks have markers: "link_markers_init sys" and root_data: "link_root_data sys"
+  from clinks have statuses: "link_snapshot_statuses_init sys" and root_data: "link_root_data sys"
     and register: "link_register_safe sys" and expected: "link_expected_safe sys"
     by (simp_all add: container_links_def)
   from links have finalize_slot: "link_finalize_slot sys" and delete_slot: "link_delete_slot sys"
@@ -210,7 +215,7 @@ proof -
   from wellformed have finalize_wellformed: "finalize_data_wellformed (system_finalize sys)"
     and delete_wellformed: "delete_data_wellformed (system_delete sys)" by (simp_all add: link_data_wellformed_def)
   note expected_register = expected_is_register_generation[OF register expected]
-  from protected have "blob_name \<in> marker_blobs (system_store (system_common sys)) (system_markers (system_common sys))
+  from protected have "blob_name \<in> snapshot_status_blobs (system_store (system_common sys)) (system_snapshot_statuses (system_common sys))
                        \<or> blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))
                        \<or> blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))
                        \<or> blob_name \<in> finalize_protects (system_finalize sys) (finalize_view (system_common sys))
@@ -219,28 +224,39 @@ proof -
     by (simp add: system_protected_views)
   then show ?thesis
   proof (elim disjE)
-    assume "blob_name \<in> marker_blobs (system_store (system_common sys)) (system_markers (system_common sys))"
-    from marker_blobs_member[OF this]
-    obtain snapshot_id marker_index marker_shard uuid where
-      marker: "Init_marker snapshot_id marker_index marker_shard (Shard_generation uuid)
-                 \<in> system_markers (system_common sys)"
-      and "blob_name = Shard_generation_blob marker_index marker_shard uuid
+    assume "blob_name \<in> snapshot_status_blobs (system_store (system_common sys)) (system_snapshot_statuses (system_common sys))"
+    from snapshot_status_blobs_member[OF this]
+    obtain snapshot_id snapshot_status_index snapshot_status_shard uuid where
+      status: "Init_shard_snapshot_status
+                   snapshot_id
+                   snapshot_status_index
+                   snapshot_status_shard
+                   (Shard_generation uuid)
+                 \<in> system_snapshot_statuses (system_common sys)"
+      and "blob_name = Shard_generation_blob snapshot_status_index snapshot_status_shard uuid
            \<or> blob_name \<in> blob_children (system_store (system_common sys))
-                          (Shard_generation_blob marker_index marker_shard uuid)" by blast
-    then have bm: "blob_name = Shard_generation_blob marker_index marker_shard uuid
+                          (Shard_generation_blob snapshot_status_index snapshot_status_shard uuid)" by blast
+    then have bm: "blob_name
+                   = Shard_generation_blob snapshot_status_index snapshot_status_shard uuid
                    \<or> blob_name \<in> blob_children (system_store (system_common sys))
-                                  (Shard_generation_blob marker_index marker_shard uuid)" by blast
-    from bm have "marker_index = index"
+                                  (Shard_generation_blob
+                                       snapshot_status_index
+                                       snapshot_status_shard
+                                       uuid)" by blast
+    from bm have "snapshot_status_index = index"
     proof
-      assume "blob_name = Shard_generation_blob marker_index marker_shard uuid"
+      assume "blob_name = Shard_generation_blob snapshot_status_index snapshot_status_shard uuid"
       with indexed show ?thesis by simp
     next
       assume "blob_name \<in> blob_children (system_store (system_common sys))
-                              (Shard_generation_blob marker_index marker_shard uuid)"
+                              (Shard_generation_blob
+                                   snapshot_status_index
+                                   snapshot_status_shard
+                                   uuid)"
       from blob_children_index[OF this] indexed show ?thesis by simp
     qed
-    moreover from markers[unfolded link_markers_init_def, rule_format, OF marker]
-    have "marker_index \<in> entry_indices (system_sip sys)"
+    moreover from statuses[unfolded link_snapshot_statuses_init_def, rule_format, OF status]
+    have "snapshot_status_index \<in> entry_indices (system_sip sys)"
       by (auto simp: entry_indices_def has_active_def)
     ultimately show ?thesis by (auto simp: live_indices_def)
   next

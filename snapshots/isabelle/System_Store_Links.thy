@@ -1,5 +1,5 @@
 theory System_Store_Links
-  imports System_Marker_Links
+  imports System_Snapshot_Status_Links
 begin
 
 section \<open>The blobs named after a snapshot belong to a minted snapshot\<close>
@@ -39,7 +39,7 @@ qed
 
 lemma link_store_step:
   assumes "system_guarantee sys" and "live_entries_created sys" and "link_finalize_created sys"
-    and "link_finalize_slot sys" and "link_markers sys" and "link_store sys"
+    and "link_finalize_slot sys" and "link_snapshot_statuses sys" and "link_store sys"
     and "system_step participants sys sys'"
   shows "link_store sys'"
 proof -
@@ -151,11 +151,11 @@ proof -
       then have same_key: "index' = index" "shard' = shard" by simp_all
       from assms(1) have "shard_guarantee (system_shard sys) (shard_view (system_common sys))"
         by (simp add: system_guarantee_def)
-      from shard_record_marker[OF this in_flight target] same_key
+      from shard_record_snapshot_status[OF this in_flight target] same_key
       obtain previous where
-        "Init_marker snapshot_id index shard previous \<in> system_markers (system_common sys)"
+        "Init_shard_snapshot_status snapshot_id index shard previous \<in> system_snapshot_statuses (system_common sys)"
         by (auto simp: shard_view_def)
-      with assms(5) show ?thesis by (auto simp: link_markers_def)
+      with assms(5) show ?thesis by (auto simp: link_snapshot_statuses_def)
     next
       case False
       with assms(6) show ?thesis unfolding link_store_def by blast
@@ -246,7 +246,7 @@ definition snapshot_links :: "system \<Rightarrow> bool"
      \<and> link_finalize_created sys
      \<and> link_finalize_slot sys
      \<and> link_delete_slot sys
-     \<and> link_markers sys
+     \<and> link_snapshot_statuses sys
      \<and> link_store sys
      \<and> link_entries_minted sys)"
 
@@ -255,7 +255,7 @@ lemma snapshot_links_initial:
   shows "snapshot_links sys"
   using assms
   by (simp add: snapshot_links_def live_entries_created_initial link_finalize_created_initial
-      link_slots_initial link_markers_initial link_store_initial link_entries_minted_initial)
+      link_slots_initial link_snapshot_statuses_initial link_store_initial link_entries_minted_initial)
 
 lemma snapshot_links_step:
   assumes "system_guarantee sys" and "snapshot_links sys" and "system_step participants sys sys'"
@@ -263,12 +263,12 @@ lemma snapshot_links_step:
 proof -
   from assms(2) have created: "live_entries_created sys" and finalize_created: "link_finalize_created sys"
     and finalize_slot: "link_finalize_slot sys" and delete_slot: "link_delete_slot sys"
-    and markers: "link_markers sys" and store: "link_store sys" and minted: "link_entries_minted sys"
+    and statuses: "link_snapshot_statuses sys" and store: "link_store sys" and minted: "link_entries_minted sys"
     by (simp_all add: snapshot_links_def)
   from live_entries_created_step[OF created assms(3)] link_finalize_created_step[OF created finalize_created assms(3)]
     link_finalize_slot_step[OF assms(1) finalize_created finalize_slot assms(3)]
-    link_delete_slot_step[OF delete_slot assms(3)] link_markers_step[OF assms(1) created markers assms(3)]
-    link_store_step[OF assms(1) created finalize_created finalize_slot markers store assms(3)]
+    link_delete_slot_step[OF delete_slot assms(3)] link_snapshot_statuses_step[OF assms(1) created statuses assms(3)]
+    link_store_step[OF assms(1) created finalize_created finalize_slot statuses store assms(3)]
     link_entries_minted_step[OF minted assms(3)]
   show ?thesis by (simp add: snapshot_links_def)
 qed

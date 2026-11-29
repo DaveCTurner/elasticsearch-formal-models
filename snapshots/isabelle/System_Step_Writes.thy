@@ -124,9 +124,9 @@ proof -
     assume "system_common sys' = system_common sys"
     then show ?thesis by (rule unchanged)
   next
-    assume "marker_published sys sys'"
-    then obtain markers where common: "system_common sys' = (system_common sys)\<lparr>system_markers := markers\<rparr>"
-      by (auto simp: marker_published_def)
+    assume "snapshot_status_published sys sys'"
+    then obtain statuses where common: "system_common sys' = (system_common sys)\<lparr>system_snapshot_statuses := statuses\<rparr>"
+      by (auto simp: snapshot_status_published_def)
     have "system_store (system_common sys') = system_store (system_common sys)"
       "chosen_uuids (system_common sys') = chosen_uuids (system_common sys)"
       "overwrote_blob (system_common sys') = overwrote_blob (system_common sys)"

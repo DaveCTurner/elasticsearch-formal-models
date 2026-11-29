@@ -1,6 +1,8 @@
 """Compare the declarations of the theories of the working tree with those of a git revision.
 
-usage: compare_statements.py REVISION
+usage: compare_statements.py REVISION [--rename-markers]
+With --rename-markers the revision text is first passed through scripts/rename_markers.py (D64), so only
+non-renaming differences show.
 Every top-level declaration (lemma, definition, primrec, locale, ...) is normalised (whitespace) and
 compared as a multiset over all *.thy files (and growth/*.thy at the revision). Prints the declarations
 that were added or removed, and `unchanged` when there is none.
@@ -8,6 +10,11 @@ that were added or removed, and `unchanged` when there is none.
 import collections, glob, re, subprocess, sys
 
 rev = sys.argv[1]
+apply = (lambda text: text)
+if "--rename-markers" in sys.argv:
+    sys.path.insert(0, "scripts")
+    import rename_markers
+    apply = rename_markers.rename
 KINDS = ("lemma theorem corollary definition primrec fun function abbreviation datatype type_synonym record "
          "locale context inductive lemmas declare named_theorems method notation setup fixes").split()
 START = re.compile(r"^(theory|imports|begin|end|section|subsection|subsubsection|text|" + "|".join(KINDS) + r")\b")
@@ -32,7 +39,7 @@ def revision_files():
 
 old = collections.Counter()
 for text in revision_files():
-    old.update(blocks(text))
+    old.update(blocks(apply(text)))
 new = collections.Counter()
 for path in glob.glob("*.thy") + glob.glob("growth/*.thy"):
     new.update(blocks(open(path).read()))

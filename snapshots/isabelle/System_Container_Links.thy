@@ -14,20 +14,20 @@ text \<open>
 
 subsection \<open>The markers name entries whose shards are active\<close>
 
-definition link_markers_init :: "system \<Rightarrow> bool"
-  where "link_markers_init sys =
+definition link_snapshot_statuses_init :: "system \<Rightarrow> bool"
+  where "link_snapshot_statuses_init sys =
     (\<forall>snapshot_id index shard previous.
-       Init_marker snapshot_id index shard previous \<in> system_markers (system_common sys)
+       Init_shard_snapshot_status snapshot_id index shard previous \<in> system_snapshot_statuses (system_common sys)
        \<longrightarrow> (\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
                                                    \<and> has_active entry (index, shard)))"
 
-lemma link_markers_init_initial:
+lemma link_snapshot_statuses_init_initial:
   assumes "system_initial sys"
-  shows "link_markers_init sys"
+  shows "link_snapshot_statuses_init sys"
 proof -
-  from assms have "system_markers (system_common sys) = {}"
+  from assms have "system_snapshot_statuses (system_common sys) = {}"
     by (simp add: system_initial_def shard_initial_def shard_view_def)
-  then show ?thesis by (simp add: link_markers_init_def)
+  then show ?thesis by (simp add: link_snapshot_statuses_init_def)
 qed
 
 lemma system_step_sip_result:
@@ -42,24 +42,24 @@ lemma system_step_sip_result:
                                     (Some result)
                                     shard_after
                                     shared_after
-                                \<and> system_markers (system_common sys') = shard_markers shared_after)))"
+                                \<and> system_snapshot_statuses (system_common sys') = shard_snapshot_statuses shared_after)))"
   using assms
   by (cases rule: system_step.cases) (auto simp: sip_local_event_def shard_inject_def)
 
-lemma link_markers_init_step:
-  assumes "link_markers_init sys" and "system_step participants sys sys'"
-  shows "link_markers_init sys'"
-  unfolding link_markers_init_def
+lemma link_snapshot_statuses_init_step:
+  assumes "link_snapshot_statuses_init sys" and "system_step participants sys sys'"
+  shows "link_snapshot_statuses_init sys'"
+  unfolding link_snapshot_statuses_init_def
 proof (intro allI impI)
   fix snapshot_id index shard previous
-  assume marker: "Init_marker snapshot_id index shard previous \<in> system_markers (system_common sys')"
+  assume marker: "Init_shard_snapshot_status snapshot_id index shard previous \<in> system_snapshot_statuses (system_common sys')"
   show "\<exists>entry \<in> set (entries (system_sip sys')). snapshot entry = snapshot_id
                                                   \<and> has_active entry (index, shard)"
-  proof (cases "Init_marker snapshot_id index shard previous \<in> system_markers (system_common sys)")
+  proof (cases "Init_shard_snapshot_status snapshot_id index shard previous \<in> system_snapshot_statuses (system_common sys)")
     case True
     with assms(1) obtain entry where member: "entry \<in> set (entries (system_sip sys))"
       and named: "snapshot entry = snapshot_id" and active: "has_active entry (index, shard)"
-      using assms(1)[unfolded link_markers_init_def, rule_format, OF True] by blast
+      using assms(1)[unfolded link_snapshot_statuses_init_def, rule_format, OF True] by blast
     show ?thesis
     proof (cases "Sip_component \<in> participants")
       case False
@@ -82,7 +82,7 @@ proof (intro allI impI)
                                         (Some result)
                                         shard_after
                                         shared_after
-                                    \<and> system_markers (system_common sys') = shard_markers shared_after))"
+                                    \<and> system_snapshot_statuses (system_common sys') = shard_snapshot_statuses shared_after))"
         then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
           and received: "\<forall>result. event = Some (Receive_shard_result result)
                        \<longrightarrow> (\<exists>shard_after shared_after.
@@ -92,7 +92,7 @@ proof (intro allI impI)
                                   (Some result)
                                   shard_after
                                   shared_after
-                              \<and> system_markers (system_common sys') = shard_markers shared_after)"
+                              \<and> system_snapshot_statuses (system_common sys') = shard_snapshot_statuses shared_after)"
           by blast
         from sip_step_active_stays[OF step member active]
         show ?thesis
@@ -124,15 +124,15 @@ proof (intro allI impI)
                             (Shard_snapshot_success generation)))
                  shard_after
                  shared_after"
-            and "system_markers (system_common sys') = shard_markers shared_after" by blast
-          from shard_result_removes_markers[OF this(1)] this(2) marker named
+            and "system_snapshot_statuses (system_common sys') = shard_snapshot_statuses shared_after" by blast
+          from shard_result_removes_snapshot_statuses[OF this(1)] this(2) marker named
           show ?thesis by auto
         qed
       qed
     qed
   next
     case False
-    from system_markers_new[OF assms(2) marker False]
+    from system_snapshot_statuses_new[OF assms(2) marker False]
     show ?thesis
       by (auto simp: has_active_def)
   qed
@@ -189,7 +189,7 @@ lemma shard_step_record_keys:
   assumes "shard_snapshotter_step records shared event records' shared'"
   shows "\<forall>key. records' key \<noteq> None
            \<longrightarrow> records key \<noteq> None
-             \<or> (\<exists>snapshot previous. Init_marker snapshot (fst key) (snd key) previous \<in> shard_markers shared)"
+             \<or> (\<exists>snapshot previous. Init_shard_snapshot_status snapshot (fst key) (snd key) previous \<in> shard_snapshot_statuses shared)"
   using assms
   unfolding shard_snapshotter_step_def start_shard_snapshot_def read_shard_generation_blob_def
     write_generation_blob_def upload_data_blob_def write_shard_level_snapshot_blob_def
@@ -233,7 +233,7 @@ next
 qed
 
 lemma live_indices_records:
-  assumes "link_markers_init sys" and "system_step participants sys sys'"
+  assumes "link_snapshot_statuses_init sys" and "system_step participants sys sys'"
     and "index \<in> shard_record_indices (system_shard sys')"
   shows "index \<in> shard_record_indices (system_shard sys) \<or> index \<in> entry_indices (system_sip sys)"
 proof (cases "Shard_component \<in> participants")
@@ -268,11 +268,11 @@ next
     then show ?thesis by (auto simp: shard_record_indices_def)
   next
     fix snapshot previous
-    assume "Init_marker snapshot (fst (index, shard)) (snd (index, shard)) previous
-              \<in> shard_markers (shard_view (system_common sys))"
-    then have "Init_marker snapshot index shard previous \<in> system_markers (system_common sys)"
+    assume "Init_shard_snapshot_status snapshot (fst (index, shard)) (snd (index, shard)) previous
+              \<in> shard_snapshot_statuses (shard_view (system_common sys))"
+    then have "Init_shard_snapshot_status snapshot index shard previous \<in> system_snapshot_statuses (system_common sys)"
       by (simp add: shard_view_def)
-    from assms(1)[unfolded link_markers_init_def, rule_format, OF this]
+    from assms(1)[unfolded link_snapshot_statuses_init_def, rule_format, OF this]
     obtain entry where "entry \<in> set (entries (system_sip sys))" "has_active entry (index, shard)" by blast
     then show ?thesis by (auto simp: has_active_def entry_indices_def)
   qed

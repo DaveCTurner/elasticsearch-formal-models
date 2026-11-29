@@ -203,8 +203,8 @@ proof -
     assume "system_common sys' = system_common sys"
     with typed show ?thesis by (simp add: link_store_typed_def)
   next
-    assume "marker_published sys sys'"
-    with typed show ?thesis by (auto simp: marker_published_def link_store_typed_def)
+    assume "snapshot_status_published sys sys'"
+    with typed show ?thesis by (auto simp: snapshot_status_published_def link_store_typed_def)
   next
     assume "shard_writes participants sys sys'"
     then obtain event shared_after results where

@@ -94,7 +94,7 @@ subsection \<open>The frame lemma\<close>
 text \<open>
   A component that is not among the participants of a step keeps its local state. The shared
   part may change, but only by what the participants write: the lifted steps write the store, the
-  register, the markers, the results and the ghosts through the injections.
+  register, the statuses, the results and the ghosts through the injections.
 \<close>
 
 lemma system_step_frame_locals:
@@ -110,7 +110,7 @@ lemma system_step_frame_locals:
 
 text \<open>
   The shared part is changed only by the participants that write it. The register is written by the
-  root protocol, the markers by the shard snapshotter and the master's publication of a marker, and
+  root protocol, the statuses by the shard snapshotter and the master's publication of a status, and
   the results by the master when it accepts a shard's report.
 \<close>
 
@@ -123,18 +123,18 @@ lemma system_step_frame_metadata:
      (auto simp: shard_inject_def finalize_inject_def delete_inject_def restore_inject_def
       removal_inject_def)
 
-lemma system_step_frame_markers:
+lemma system_step_frame_snapshot_statuses:
   assumes "system_step participants sys sys'"
     and "Shard_component \<notin> participants"
     and "Sip_component \<notin> participants"
-  shows "system_markers (system_common sys') = system_markers (system_common sys)"
+  shows "system_snapshot_statuses (system_common sys') = system_snapshot_statuses (system_common sys)"
   using assms
   by (cases rule: system_step.cases)
      (auto simp: finalize_inject_def delete_inject_def restore_inject_def removal_inject_def
       root_inject_def)
 
 text \<open>
-  The tails' view is the local states of the other components and the register and the markers. So a
+  The tails' view is the local states of the other components and the register and the statuses. So a
   step that moves none of the others leaves it as it was, and the tails' view changes only as the
   moves of the others say.
 \<close>

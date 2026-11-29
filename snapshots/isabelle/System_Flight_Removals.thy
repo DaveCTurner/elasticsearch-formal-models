@@ -1,5 +1,5 @@
 theory System_Flight_Removals
-  imports System_Marker_Records
+  imports System_Snapshot_Status_Records
 begin
 
 text \<open>
@@ -524,7 +524,7 @@ section \<open>The live set with the held generations\<close>
 text \<open>
   The live set is the clauses of the live set before the held generations (live_set_base) and the
   clauses about the held generations and the copies: the copy of a finalize and of a delete, the
-  fresh rewrites, the exact markers and records, and the held generations with their pending lists.
+  fresh rewrites, the exact statuses and records, and the held generations with their pending lists.
   The clauses are appended in the order that the proof of their steps needs.
 \<close>
 
@@ -534,7 +534,7 @@ definition live_set :: "system \<Rightarrow> bool"
      \<and> link_finalize_copy sys
      \<and> link_delete_copy sys
      \<and> link_rewrites_fresh sys
-     \<and> link_markers_exact sys
+     \<and> link_snapshot_statuses_exact sys
      \<and> link_records_init sys
      \<and> link_held_ok sys
      \<and> link_held_unlisted sys
@@ -550,7 +550,7 @@ lemma live_set_initial:
   shows "live_set sys"
   using assms
   by (simp add: live_set_def live_set_base_initial link_finalize_copy_initial link_delete_copy_initial
-      link_rewrites_fresh_initial link_markers_exact_initial link_records_init_initial
+      link_rewrites_fresh_initial link_snapshot_statuses_exact_initial link_records_init_initial
       link_held_ok_initial link_held_unlisted_initial link_held_containers_initial
       link_held_cleanup_initial link_held_pending_blobs_initial link_held_pending_containers_initial
       link_flight_removals_initial link_report_copy_initial)

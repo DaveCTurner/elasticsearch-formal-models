@@ -7,7 +7,7 @@ section \<open>The live set: what a removal list or a dropped container holds is
 text \<open>
   Three of the obligations of the removal tails say that the blobs on a removal list and the blobs
   of a container still to be dropped never become protected, and that nothing is written into such a
-  container. A blob is reachable when the data, an entry, a marker or the state of an operation in
+  container. A blob is reachable when the data, an entry, a status or the state of an operation in
   flight reaches it. An unreachable blob becomes reachable again only through an operation that mints
   an identifier equal to the one in its name, and each kind of identifier is minted at most once
   (A3: snapshot ids, blob UUIDs). An index id is minted when a create resolves an index name that
@@ -31,12 +31,12 @@ text \<open>
   \<^item> @{text live_publications}: a finalize or delete about to emit its list has published a
     generation that the master has already taken as its safe generation. It links a list in
     flight to the master so that L4 is preserved when the list is received.
-  \<^item> @{text snapshot_links}: the links from the master's entries and markers to the shard snapshots
+  \<^item> @{text snapshot_links}: the links from the master's entries and statuses to the shard snapshots
     in flight, the finalize, the delete and the store (@{text System_Store_Links}): the entries name
-    minted snapshot ids, a marker names an entry whose shard has started, and a blob named after a
+    minted snapshot ids, a status names an entry whose shard has started, and a blob named after a
     snapshot belongs to a minted snapshot, as the finalize or the shard snapshot of that snapshot.
 
-  The clause that links the master's entries and markers to the store (L2) is not part of this
+  The clause that links the master's entries and statuses to the store (L2) is not part of this
   definition yet.
 \<close>
 

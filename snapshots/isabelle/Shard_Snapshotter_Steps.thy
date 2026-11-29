@@ -6,7 +6,7 @@ section \<open>The shard rules keep the guarantee: the generic step lemmas and t
 
 text \<open>
   The local-step obligation of the shard snapshotter's contract. A rule changes one record and the
-  blobs of that shard's container, and the report also answers that shard's marker. The generic
+  blobs of that shard's container, and the report also answers that shard's status. The generic
   lemmas below say what the guarantee needs of such a change, once, and each rule supplies it.
 \<close>
 
@@ -107,7 +107,7 @@ qed
 
 text \<open>
   A step that sets the record at one key, creates blobs only in that key's container, leaves the
-  markers alone and only uses more UUIDs keeps the whole guarantee, given the clause of the new
+  statuses alone and only uses more UUIDs keeps the whole guarantee, given the clause of the new
   record. The new blob names and the written @{text "snap-"} blob are the rule's own business.
 \<close>
 
@@ -116,7 +116,7 @@ lemma guarantee_after_record_step:
     and "records' = records(key \<mapsto> new)"
     and "store_extends (shard_store shared) (shard_store shared')"
     and "chosen_uuids shared \<subseteq> chosen_uuids shared'"
-    and "shard_markers shared' = shard_markers shared"
+    and "shard_snapshot_statuses shared' = shard_snapshot_statuses shared"
     and "\<not> overwrote_blob shared'"
     and "\<And>blob_name. shard_store shared blob_name = None \<Longrightarrow> shard_store shared' blob_name \<noteq> None
            \<Longrightarrow> blob_shard blob_name = Some key"
@@ -175,9 +175,13 @@ proof -
     unfolding pending_snapshot_blobs_owned_def
   proof (intro allI impI)
     fix snapshot index shard previous
-    assume marker: "Init_marker snapshot index shard previous \<in> shard_markers shared'"
+    assume status: "Init_shard_snapshot_status snapshot index shard previous \<in> shard_snapshot_statuses shared'"
       and present': "shard_store shared' (Shard_snapshot_blob index shard snapshot) \<noteq> None"
-    from marker assms(5) have marker0: "Init_marker snapshot index shard previous \<in> shard_markers shared"
+    from status assms(5) have snapshot_status0: "Init_shard_snapshot_status
+                                                     snapshot
+                                                     index
+                                                     shard
+                                                     previous \<in> shard_snapshot_statuses shared"
       by simp
     show "\<exists>operation. records' (index, shard) = Some operation
                       \<and> shard_position_target operation = (snapshot, index, shard)
@@ -187,7 +191,7 @@ proof -
       from assms(11)[OF True present'] show ?thesis using assms(2) by auto
     next
       case False
-      from owned marker0 False obtain old where
+      from owned snapshot_status0 False obtain old where
         old: "records (index, shard) = Some old"
         and target: "shard_position_target old = (snapshot, index, shard)"
         and written: "shard_position_written old"
@@ -244,8 +248,8 @@ qed
 subsection \<open>One lemma per rule\<close>
 
 text \<open>
-  @{text startNewShards}: the record starts at its first position. The shard is assigned (a marker
-  is present), and a previous generation blob is complete by the clause on markers.
+  @{text startNewShards}: the record starts at its first position. The shard is assigned (a status
+  is present), and a previous generation blob is complete by the clause on statuses.
 \<close>
 
 lemma start_shard_snapshot_guarantee:
@@ -254,13 +258,13 @@ lemma start_shard_snapshot_guarantee:
 proof -
   from assms(2) obtain snapshot index shard previous where
     no_shard: "records (index, shard) = None"
-    and marker: "Init_marker snapshot index shard previous \<in> shard_markers shared"
+    and status: "Init_shard_snapshot_status snapshot index shard previous \<in> shard_snapshot_statuses shared"
     and records': "records' = records
         ((index, shard) \<mapsto> shard_start_position snapshot index shard previous)"
     and shared': "shared' = shared"
     unfolding start_shard_snapshot_def by blast
   have assigned: "shard_assigned shared snapshot index shard"
-    using marker by (auto simp: shard_assigned_def)
+    using status by (auto simp: shard_assigned_def)
   have position: "shard_position_ok shared (shard_start_position snapshot index shard previous)"
   proof (cases previous)
     case New_shard_generation
@@ -268,7 +272,7 @@ proof -
   next
     case (Shard_generation uuid)
     from assms(1) have "pending_generations_ok shared" by (simp add: shard_guarantee_def)
-    with marker Shard_generation assigned show ?thesis by (auto simp: pending_generations_ok_def)
+    with status Shard_generation assigned show ?thesis by (auto simp: pending_generations_ok_def)
   qed
   have own: "shard_record_matches_key (index, shard) (shard_start_position
                                                           snapshot
@@ -480,7 +484,7 @@ proof -
   proof (rule guarantee_after_record_step[OF assms(1) records'_eq])
     show "store_extends (shard_store shared) (shard_store shared')"using store_state' absent_generation by (simp add: store_extends_write)
     show "chosen_uuids shared \<subseteq> chosen_uuids shared'"using shared'_eq by auto
-    show "shard_markers shared' = shard_markers shared"using shared'_eq by simp
+    show "shard_snapshot_statuses shared' = shard_snapshot_statuses shared"using shared'_eq by simp
     show "\<not> overwrote_blob shared'"using shared'_eq no_overwrite by simp
     show "\<And>blob_name. shard_store shared blob_name = None
             \<Longrightarrow> shard_store shared' blob_name \<noteq> None

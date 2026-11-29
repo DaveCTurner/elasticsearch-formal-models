@@ -619,7 +619,7 @@ proof -
     from sip_alone have "system_sip sys' = sip_after" "system_finalize sys' = system_finalize sys" by auto
     with keep[OF sip_alone(2) nf] show ?thesis by blast
   next
-    case (publish_markers marker_entry marker_index marker_shard marker_previous)
+    case (publish_snapshot_statuses snapshot_status_entry snapshot_status_index snapshot_status_shard snapshot_status_previous)
     then show ?thesis using frame by auto
   next
     case (shard_alone shard_after shared_after)

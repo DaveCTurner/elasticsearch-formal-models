@@ -11,7 +11,7 @@ text \<open>
   @{text system_step_store}, which says what any step does to each blob, and from the removal
   guarantee DC-G2, which says that the tails remove only blobs outside the protected set. The
   obligations here are stated as theorems, and the locale of @{text System_Obligations} keeps only
-  the ones that need more (the facts about the markers and the lists of the removal tails).
+  the ones that need more (the facts about the statuses and the lists of the removal tails).
 \<close>
 
 lemma others_stepE:
@@ -452,38 +452,38 @@ proof (elim others_stepE)
   qed
 qed
 
-subsection \<open>The markers\<close>
+subsection \<open>The statuses\<close>
 
 text \<open>
-  Only the shard snapshotter and the master's publication change the markers, so a step in which the
+  Only the shard snapshotter and the master's publication change the statuses, so a step in which the
   shard snapshotter does not move leaves them as they are or adds the one the master publishes.
 \<close>
 
-lemma system_step_markers:
+lemma system_step_snapshot_statuses:
   assumes "system_step participants sys sys'" and "Shard_component \<notin> participants"
-  shows "system_markers (system_common sys') = system_markers (system_common sys)
-         \<or> marker_published sys sys'"
+  shows "system_snapshot_statuses (system_common sys') = system_snapshot_statuses (system_common sys)
+         \<or> snapshot_status_published sys sys'"
   using system_step_writer[OF assms(1)] assms(2)
   by (elim disjE)
      (auto simp: shard_writes_def root_writes_def finalize_writes_def delete_writes_def
       removal_writes_def restore_writes_def root_inject_def finalize_inject_def delete_inject_def
       removal_inject_def restore_inject_def)
 
-lemma marker_published_adds:
-  assumes "marker_published sys sys'"
-  shows "system_markers (system_common sys) \<subseteq> system_markers (system_common sys')"
+lemma snapshot_status_published_adds:
+  assumes "snapshot_status_published sys sys'"
+  shows "system_snapshot_statuses (system_common sys) \<subseteq> system_snapshot_statuses (system_common sys')"
     and "system_store (system_common sys') = system_store (system_common sys)"
-  using assms by (auto simp: marker_published_def)
+  using assms by (auto simp: snapshot_status_published_def)
 
 text \<open>
-  A marker names a shard generation blob that the data node will read, with the data blobs below
+  A status names a shard generation blob that the data node will read, with the data blobs below
   it. They are in the protected set, so no step of the others removes them, and none replaces them.
 \<close>
 
-lemma marker_generation_stays:
+lemma snapshot_status_generation_stays:
   assumes "system_guarantee sys" and "system_step participants sys sys'"
     and "shard_generation_blob_ok (system_store (system_common sys)) index shard uuid"
-    and "Init_marker marker_snapshot index shard (Shard_generation uuid) \<in> system_markers (system_common sys)"
+    and "Init_shard_snapshot_status snapshot_status_snapshot index shard (Shard_generation uuid) \<in> system_snapshot_statuses (system_common sys)"
   shows "shard_generation_blob_ok (system_store (system_common sys')) index shard uuid"
 proof -
   let ?store = "system_store (system_common sys)"
@@ -499,11 +499,11 @@ proof -
                       (stored_data_blobs index shard (listed_files entries))
                    \<subseteq> system_protected (removal_shared_of sys)"
     using assms(4) children
-    by (auto simp: system_protected_views marker_blobs_def intro!: bexI[of _ "Init_marker
-                                                                                  marker_snapshot
-                                                                                  index
-                                                                                  shard
-                                                                                  (Shard_generation uuid)"])
+    by (auto simp: system_protected_views snapshot_status_blobs_def intro!: bexI[of _ "Init_shard_snapshot_status
+                                                                                           snapshot_status_snapshot
+                                                                                           index
+                                                                                           shard
+                                                                                           (Shard_generation uuid)"])
   have kept: "\<And>blob_name. blob_name \<in> insert (Shard_generation_blob index shard uuid)
                                          (stored_data_blobs index shard (listed_files entries)) \<Longrightarrow>
         ?store blob_name \<noteq> None \<Longrightarrow> ?store' blob_name = ?store blob_name"

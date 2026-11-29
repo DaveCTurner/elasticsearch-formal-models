@@ -6,7 +6,7 @@ section \<open>The links from the master's entries to the store\<close>
 
 text \<open>
   The clauses of the live set that name a snapshot need to know which snapshots exist and where
-  their blobs come from. They are links between the master's entries, the markers it publishes, the
+  their blobs come from. They are links between the master's entries, the statuses it publishes, the
   shard snapshots in flight, the finalize and the store, each preserved by every step of the system.
 \<close>
 

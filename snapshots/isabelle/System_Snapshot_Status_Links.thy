@@ -1,49 +1,49 @@
-theory System_Marker_Links
+theory System_Snapshot_Status_Links
   imports System_Write_Slot_Links
 begin
 
-section \<open>The markers name entries whose shards have started\<close>
+section \<open>The statuses name entries whose shards have started\<close>
 
 text \<open>
-  The markers the master publishes name entries whose shards have started (link_markers), and the preservation lemmas for the blobs that are named after a snapshot.
+  The statuses the master publishes name entries whose shards have started (link_snapshot_statuses), and the preservation lemmas for the blobs that are named after a snapshot.
 \<close>
 
 text \<open>
-  A marker is published for a shard of an entry that has started it (@{text publish_markers}), so
-  the marker names a created snapshot, and the entry of that snapshot has the shard started or done
-  for as long as the marker stands (an entry's shard never goes back to the queue).
+  A status is published for a shard of an entry that has started it (@{text publish_snapshot_statuses}), so
+  the status names a created snapshot, and the entry of that snapshot has the shard started or done
+  for as long as the status stands (an entry's shard never goes back to the queue).
 \<close>
 
-definition link_markers :: "system \<Rightarrow> bool"
-  where "link_markers sys =
+definition link_snapshot_statuses :: "system \<Rightarrow> bool"
+  where "link_snapshot_statuses sys =
     (\<forall>snapshot_id index shard previous.
-       Init_marker snapshot_id index shard previous \<in> system_markers (system_common sys)
+       Init_shard_snapshot_status snapshot_id index shard previous \<in> system_snapshot_statuses (system_common sys)
        \<longrightarrow> snapshot_id \<in> system_created sys
          \<and> (\<forall>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
               \<longrightarrow> nonqueued entry (index, shard)))"
 
-lemma link_markers_initial:
+lemma link_snapshot_statuses_initial:
   assumes "system_initial sys"
-  shows "link_markers sys"
+  shows "link_snapshot_statuses sys"
 proof -
-  from assms have "system_markers (system_common sys) = {}"
+  from assms have "system_snapshot_statuses (system_common sys) = {}"
     by (simp add: system_initial_def shard_initial_def shard_view_def)
-  then show ?thesis by (simp add: link_markers_def)
+  then show ?thesis by (simp add: link_snapshot_statuses_def)
 qed
 
-lemma system_markers_step:
+lemma system_snapshot_statuses_step:
   assumes "system_step participants sys sys'"
-    and "marker \<in> system_markers (system_common sys')"
-  shows "marker \<in> system_markers (system_common sys)
+    and "status \<in> system_snapshot_statuses (system_common sys')"
+  shows "status \<in> system_snapshot_statuses (system_common sys)
          \<or> (\<exists>entry index shard previous.
               entry \<in> set (entries (system_sip sys))
               \<and> shards entry (index, shard) = Some (Snapshots_In_Progress.Shard_init previous)
-              \<and> marker = Init_marker (snapshot entry) index shard previous)"
+              \<and> status = Init_shard_snapshot_status (snapshot entry) index shard previous)"
 proof (cases "Shard_component \<in> participants")
   case False
-  from system_step_markers[OF assms(1) False] assms(2)
+  from system_step_snapshot_statuses[OF assms(1) False] assms(2)
   show ?thesis
-    by (auto simp: marker_published_def)
+    by (auto simp: snapshot_status_published_def)
 next
   case True
   from assms(1) True show ?thesis
@@ -60,7 +60,7 @@ next
         system_common := shard_inject shared_after (system_common sys)
       \<rparr>"
       by blast+
-    from step_frame[OF step] have "shard_markers shared_after \<subseteq> shard_markers (shard_view (system_common sys))"
+    from step_frame[OF step] have "shard_snapshot_statuses shared_after \<subseteq> shard_snapshot_statuses (shard_view (system_common sys))"
       by blast
     with assms(2) eq show ?thesis by (auto simp: shard_inject_def shard_view_def)
   next
@@ -77,39 +77,45 @@ next
         system_common := shard_inject shared_after (system_common sys)
       \<rparr>"
       by blast+
-    from step_frame[OF step] have "shard_markers shared_after \<subseteq> shard_markers (shard_view (system_common sys))"
+    from step_frame[OF step] have "shard_snapshot_statuses shared_after \<subseteq> shard_snapshot_statuses (shard_view (system_common sys))"
       by blast
     with assms(2) eq show ?thesis by (auto simp: shard_inject_def shard_view_def)
   qed auto
 qed
 
-lemma link_markers_step:
-  assumes "system_guarantee sys" and "live_entries_created sys" and "link_markers sys"
+lemma link_snapshot_statuses_step:
+  assumes "system_guarantee sys" and "live_entries_created sys" and "link_snapshot_statuses sys"
     and "system_step participants sys sys'"
-  shows "link_markers sys'"
+  shows "link_snapshot_statuses sys'"
 proof -
   from assms(1) have distinct: "distinct_snapshots (system_sip sys)"
     by (simp add: system_guarantee_def sip_guarantee_def)
   show ?thesis
-    unfolding link_markers_def
+    unfolding link_snapshot_statuses_def
   proof (intro allI impI)
     fix snapshot_id index shard previous
-    assume marker: "Init_marker snapshot_id index shard previous \<in> system_markers (system_common sys')"
+    assume status: "Init_shard_snapshot_status snapshot_id index shard previous \<in> system_snapshot_statuses (system_common sys')"
     have facts: "snapshot_id \<in> system_created sys
                  \<and> (\<forall>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
                       \<longrightarrow> nonqueued entry (index, shard))"
-      using system_markers_step[OF assms(4) marker]
+      using system_snapshot_statuses_step[OF assms(4) status]
     proof
-      assume "Init_marker snapshot_id index shard previous \<in> system_markers (system_common sys)"
-      with assms(3) show ?thesis by (auto simp: link_markers_def)
+      assume "Init_shard_snapshot_status snapshot_id index shard previous \<in> system_snapshot_statuses (system_common sys)"
+      with assms(3) show ?thesis by (auto simp: link_snapshot_statuses_def)
     next
       assume "\<exists>entry index' shard' previous'. entry \<in> set (entries (system_sip sys))
                                               \<and> shards entry (index', shard') = Some (Snapshots_In_Progress.Shard_init previous')
-                                              \<and> Init_marker snapshot_id index shard previous = Init_marker
-                                                                                                   (snapshot entry)
-                                                                                                   index'
-                                                                                                   shard'
-                                                                                                   previous'"
+                                              \<and> Init_shard_snapshot_status
+                                                    snapshot_id
+                                                    index
+                                                    shard
+                                                    previous
+                                                =
+                                                 Init_shard_snapshot_status
+                                                     (snapshot entry)
+                                                     index'
+                                                     shard'
+                                                     previous'"
       then obtain entry where member: "entry \<in> set (entries (system_sip sys))"
         and init: "shards entry (index, shard) = Some (Snapshots_In_Progress.Shard_init previous)"
         and named: "snapshot_id = snapshot entry" by auto
@@ -546,10 +552,10 @@ proof -
   qed
 qed
 
-lemma shard_record_marker:
+lemma shard_record_snapshot_status:
   assumes "shard_guarantee records shared" and "records key = Some operation"
     and "shard_position_target operation = (snapshot_id, index, shard)"
-  shows "\<exists>previous. Init_marker snapshot_id index shard previous \<in> shard_markers shared"
+  shows "\<exists>previous. Init_shard_snapshot_status snapshot_id index shard previous \<in> shard_snapshot_statuses shared"
 proof -
   from shard_guarantee_sound[OF assms(1,2)] have "shard_position_ok shared operation"
     by (simp add: shard_record_sound_def)

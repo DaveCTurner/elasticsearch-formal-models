@@ -74,7 +74,7 @@ qed
 
 text \<open>
   The use of the contract by the system layer. When a result @{const Shard_snapshot_success} is
-  emitted for a shard, after the step the data node has no record for the shard, the shard's marker
+  emitted for a shard, after the step the data node has no record for the shard, the shard's status
   is answered, and the generation blob and the shard-level blob the result names are present, with
   every data file they list (SH-G1). The proof uses the guarantee and the shape of the event, not
   the rules: the one fact beyond the guarantee is that the report step writes no blob.
@@ -93,7 +93,7 @@ lemma shard_result_accepted:
              records'
              shared'"
   shows "records' (index, shard) = None
-         \<and> (\<forall>marker \<in> shard_markers shared'. marker_target marker \<noteq> (snapshot, index, shard))
+         \<and> (\<forall>status \<in> shard_snapshot_statuses shared'. snapshot_status_target status \<noteq> (snapshot, index, shard))
          \<and> (\<exists>entries files.
               shard_store shared' (Shard_generation_blob index shard new)
                 = Some (Shard_generation_content entries)
@@ -115,10 +115,10 @@ proof -
     unfolding shard_snapshotter_step_def by simp
   then have current: "records (index, shard) = Some (Report_result snapshot index shard new)"
     and records': "records' = records((index, shard) := None)"
-    and shared': "shared' = shared\<lparr>shard_markers := {marker \<in> shard_markers
-                                                                  shared.
-                                                                  marker_target
-                                                                  marker \<noteq> (snapshot, index, shard)}\<rparr>"
+    and shared': "shared' = shared\<lparr>shard_snapshot_statuses := {status \<in> shard_snapshot_statuses
+                                                                            shared.
+                                                                            snapshot_status_target
+                                                                            status \<noteq> (snapshot, index, shard)}\<rparr>"
     unfolding report_shard_result_def by blast+
   from sh_g1_success_blobs[OF assms(1) current] have
     "\<exists>entries files.
@@ -147,7 +147,7 @@ lemma in_flight_history_present:
 
 text \<open>
   SH-G2 (confinement) and SH-G4 (independence), on the labelled step. A step changes the record at
-  one key, answers the marker of that shard only, and writes at most one blob, in the container of
+  one key, answers the status of that shard only, and writes at most one blob, in the container of
   that shard. The first alternative of the store is the steps that write no blob.
 \<close>
 
@@ -159,9 +159,9 @@ lemma step_frame:
        \<or> (\<exists>blob_name content. shard_store shared' = (shard_store shared)(blob_name \<mapsto> content)
                               \<and> blob_shard blob_name = Some key
                               \<and> (shard_store shared blob_name \<noteq> None \<longrightarrow> overwrote_blob shared')))
-    \<and> shard_markers shared' \<subseteq> shard_markers shared
-    \<and> (\<forall>marker \<in> shard_markers shared - shard_markers shared'.
-         \<exists>snapshot. marker_target marker = (snapshot, fst key, snd key))"
+    \<and> shard_snapshot_statuses shared' \<subseteq> shard_snapshot_statuses shared
+    \<and> (\<forall>status \<in> shard_snapshot_statuses shared - shard_snapshot_statuses shared'.
+         \<exists>snapshot. snapshot_status_target status = (snapshot, fst key, snd key))"
   using assms unfolding shard_snapshotter_step_def
 proof (elim disjE conjE exE)
   assume "start_shard_snapshot records shared records' shared'"
@@ -295,7 +295,7 @@ proof -
 qed
 
 text \<open>
-  SH-G4. A step changes the record of one shard, answers the marker of that shard only, and writes
+  SH-G4. A step changes the record of one shard, answers the status of that shard only, and writes
   in that shard's container only, so steps of different shards touch disjoint containers.
 \<close>
 
@@ -305,8 +305,8 @@ lemma sh_g4_independence:
     (\<forall>other. other \<noteq> key \<longrightarrow> records' other = records other)
     \<and> (\<forall>blob_name. blob_shard blob_name \<noteq> Some key
          \<longrightarrow> shard_store shared' blob_name = shard_store shared blob_name)
-    \<and> (\<forall>marker \<in> shard_markers shared - shard_markers shared'.
-         \<exists>snapshot. marker_target marker = (snapshot, fst key, snd key))"
+    \<and> (\<forall>status \<in> shard_snapshot_statuses shared - shard_snapshot_statuses shared'.
+         \<exists>snapshot. snapshot_status_target status = (snapshot, fst key, snd key))"
 proof -
   from step_frame[OF assms] obtain key where
     records_frame: "\<forall>other. other \<noteq> key \<longrightarrow> records' other = records other"
@@ -314,8 +314,8 @@ proof -
                       \<or> (\<exists>blob_name content. shard_store shared' = (shard_store shared)(blob_name \<mapsto> content)
                                              \<and> blob_shard blob_name = Some key
                                              \<and> (shard_store shared blob_name \<noteq> None \<longrightarrow> overwrote_blob shared'))"
-    and markers_frame: "\<forall>marker \<in> shard_markers shared - shard_markers shared'.
-         \<exists>snapshot. marker_target marker = (snapshot, fst key, snd key)" by blast
+    and snapshot_statuses_frame: "\<forall>status \<in> shard_snapshot_statuses shared - shard_snapshot_statuses shared'.
+         \<exists>snapshot. snapshot_status_target status = (snapshot, fst key, snd key)" by blast
   have "\<forall>blob_name. blob_shard blob_name \<noteq> Some key
          \<longrightarrow> shard_store shared' blob_name = shard_store shared blob_name"
   proof (intro allI impI)
@@ -334,7 +334,7 @@ proof -
       with other show ?thesis by auto
     qed
   qed
-  with records_frame markers_frame show ?thesis by blast
+  with records_frame snapshot_statuses_frame show ?thesis by blast
 qed
 
 end

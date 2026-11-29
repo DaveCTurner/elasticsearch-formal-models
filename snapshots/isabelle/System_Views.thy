@@ -19,19 +19,19 @@ subsection \<open>The shard snapshotter\<close>
 definition shard_view :: "system_shared \<Rightarrow> shard_shared"
   where "shard_view shared =
     \<lparr>
-      chosen_uuids   = chosen_uuids shared,
-      overwrote_blob = overwrote_blob shared,
-      shard_store    = system_store shared,
-      shard_markers  = system_markers shared
+      chosen_uuids            = chosen_uuids shared,
+      overwrote_blob          = overwrote_blob shared,
+      shard_store             = system_store shared,
+      shard_snapshot_statuses = system_snapshot_statuses shared
     \<rparr>"
 
 definition shard_inject :: "shard_shared \<Rightarrow> system_shared \<Rightarrow> system_shared"
   where "shard_inject component shared =
     shared\<lparr>
-      chosen_uuids   := chosen_uuids component,
-      overwrote_blob := overwrote_blob component,
-      system_store   := shard_store component,
-      system_markers := shard_markers component
+      chosen_uuids             := chosen_uuids component,
+      overwrote_blob           := overwrote_blob component,
+      system_store             := shard_store component,
+      system_snapshot_statuses := shard_snapshot_statuses component
     \<rparr>"
 
 lemma shard_view_inject: "shard_view (shard_inject component shared) = component"
@@ -121,13 +121,13 @@ text \<open>
 definition protection_view_of :: "system \<Rightarrow> protection_view"
   where "protection_view_of sys =
     \<lparr>
-      protection_shard    = system_shard sys,
-      protection_markers  = system_markers (system_common sys),
-      protection_root     = system_root sys,
-      protection_metadata = system_metadata (system_common sys),
-      protection_finalize = system_finalize sys,
-      protection_delete   = system_delete sys,
-      protection_restore  = system_restore sys
+      protection_shard             = system_shard sys,
+      protection_snapshot_statuses = system_snapshot_statuses (system_common sys),
+      protection_root              = system_root sys,
+      protection_metadata          = system_metadata (system_common sys),
+      protection_finalize          = system_finalize sys,
+      protection_delete            = system_delete sys,
+      protection_restore           = system_restore sys
     \<rparr>"
 
 definition removal_shared_of :: "system \<Rightarrow> protection_view removal_shared"
@@ -143,35 +143,42 @@ subsection \<open>The protected set\<close>
 text \<open>
   The protected set is the union of the footprints of the components that rely on blobs
   (@{const shard_protects}, @{const root_protects}, @{const finalize_protects},
-  @{const delete_protects}, @{const restore_protects}, D14) and the blobs of the markers. The
+  @{const delete_protects}, @{const restore_protects}, D14) and the blobs of the statuses. The
   removal tails skip it (DC-G2). The footprints are functions of the component's local state and its
   shared-state record, and read only the store and, for the root protocol, the register. The
   records they are applied to here carry the store of the tails' shared state and the view's
   fields, with empty ghosts: no footprint reads a ghost (@{text system_protected_views} says that
   this is the footprint the components have in the system).
 
-  The marker blobs: a marker names the shard generation blob the data node will read, and the
+  The status blobs: a status names the shard generation blob the data node will read, and the
   data blobs below it. They are in no component's stay conjunct, since the shard snapshotter's
-  rely keeps them only through the marker clause (@{const rely_shard_markers}), so the set adds
+  rely keeps them only through the status clause (@{const rely_shard_snapshot_statuses}), so the set adds
   them as a term of its own.
 \<close>
 
-definition marker_blobs :: "repository_blob_store \<Rightarrow> shard_marker set \<Rightarrow> blob_name set"
-  where "marker_blobs repository_store markers =
-    (\<Union>marker \<in> markers.
-       case marker of
-         Init_marker _ marker_index marker_shard (Shard_generation uuid) \<Rightarrow>
-           insert (Shard_generation_blob marker_index marker_shard uuid)
-             (blob_children repository_store (Shard_generation_blob marker_index marker_shard uuid))
+definition snapshot_status_blobs :: "repository_blob_store \<Rightarrow> data_node_status set \<Rightarrow> blob_name set"
+  where "snapshot_status_blobs repository_store statuses =
+    (\<Union>status \<in> statuses.
+       case status of
+         Init_shard_snapshot_status
+             _
+             snapshot_status_index
+             snapshot_status_shard
+             (Shard_generation uuid) \<Rightarrow>
+           insert (Shard_generation_blob snapshot_status_index snapshot_status_shard uuid)
+             (blob_children repository_store (Shard_generation_blob
+                                                  snapshot_status_index
+                                                  snapshot_status_shard
+                                                  uuid))
        | _ \<Rightarrow> {})"
 
 definition shard_footprint_state :: "repository_blob_store \<Rightarrow> protection_view \<Rightarrow> shard_shared"
   where "shard_footprint_state repository_store view =
     \<lparr>
-      chosen_uuids   = {},
-      overwrote_blob = False,
-      shard_store    = repository_store,
-      shard_markers  = protection_markers view
+      chosen_uuids            = {},
+      overwrote_blob          = False,
+      shard_store             = repository_store,
+      shard_snapshot_statuses = protection_snapshot_statuses view
     \<rparr>"
 
 definition root_footprint_state :: "repository_blob_store \<Rightarrow> protection_view \<Rightarrow> root_shared"
@@ -199,7 +206,7 @@ definition restore_footprint_state :: "repository_blob_store \<Rightarrow> resto
 
 definition system_protected :: "protection_view removal_shared \<Rightarrow> blob_name set"
   where "system_protected shared =
-    marker_blobs (removal_store shared) (protection_markers (removal_view shared))
+    snapshot_status_blobs (removal_store shared) (protection_snapshot_statuses (removal_view shared))
     \<union> shard_protects
         (protection_shard (removal_view shared))
         (shard_footprint_state (removal_store shared) (removal_view shared))
@@ -237,7 +244,7 @@ text \<open>
 
 lemma protection_view_of_simps [simp]:
   "protection_shard (protection_view_of sys) = system_shard sys"
-  "protection_markers (protection_view_of sys) = system_markers (system_common sys)"
+  "protection_snapshot_statuses (protection_view_of sys) = system_snapshot_statuses (system_common sys)"
   "protection_root (protection_view_of sys) = system_root sys"
   "protection_metadata (protection_view_of sys) = system_metadata (system_common sys)"
   "protection_finalize (protection_view_of sys) = system_finalize sys"
@@ -247,7 +254,7 @@ lemma protection_view_of_simps [simp]:
 
 lemma system_protected_views:
   "system_protected (removal_shared_of sys) =
-    marker_blobs (system_store (system_common sys)) (system_markers (system_common sys))
+    snapshot_status_blobs (system_store (system_common sys)) (system_snapshot_statuses (system_common sys))
     \<union> shard_protects (system_shard sys) (shard_view (system_common sys))
     \<union> root_protects (system_root sys) (root_view (system_common sys))
     \<union> finalize_protects (system_finalize sys) (finalize_view (system_common sys))
@@ -283,29 +290,43 @@ qed
 
 subsection \<open>Removal never grows the protected set\<close>
 
-lemma marker_blobs_removed:
+lemma snapshot_status_blobs_removed:
   assumes "blobs_removed repository_store repository_store'"
-  shows "marker_blobs repository_store' markers \<subseteq> marker_blobs repository_store markers"
+  shows "snapshot_status_blobs repository_store' statuses \<subseteq> snapshot_status_blobs repository_store statuses"
 proof
   fix blob_name
-  assume "blob_name \<in> marker_blobs repository_store' markers"
-  then obtain marker where member: "marker \<in> markers"
-    and in_marker: "blob_name \<in> (case marker of
-        Init_marker _ marker_index marker_shard (Shard_generation uuid) \<Rightarrow>
-          insert (Shard_generation_blob marker_index marker_shard uuid)
-            (blob_children repository_store' (Shard_generation_blob marker_index marker_shard uuid))
+  assume "blob_name \<in> snapshot_status_blobs repository_store' statuses"
+  then obtain status where member: "status \<in> statuses"
+    and in_snapshot_status: "blob_name \<in> (case status of
+        Init_shard_snapshot_status
+            _
+            snapshot_status_index
+            snapshot_status_shard
+            (Shard_generation uuid) \<Rightarrow>
+          insert (Shard_generation_blob snapshot_status_index snapshot_status_shard uuid)
+            (blob_children repository_store' (Shard_generation_blob
+                                                  snapshot_status_index
+                                                  snapshot_status_shard
+                                                  uuid))
       | _ \<Rightarrow> {})"
-    unfolding marker_blobs_def by blast
-  from in_marker have "blob_name \<in> (case marker of
-        Init_marker _ marker_index marker_shard (Shard_generation uuid) \<Rightarrow>
-          insert (Shard_generation_blob marker_index marker_shard uuid)
-            (blob_children repository_store (Shard_generation_blob marker_index marker_shard uuid))
+    unfolding snapshot_status_blobs_def by blast
+  from in_snapshot_status have "blob_name \<in> (case status of
+        Init_shard_snapshot_status
+            _
+            snapshot_status_index
+            snapshot_status_shard
+            (Shard_generation uuid) \<Rightarrow>
+          insert (Shard_generation_blob snapshot_status_index snapshot_status_shard uuid)
+            (blob_children repository_store (Shard_generation_blob
+                                                 snapshot_status_index
+                                                 snapshot_status_shard
+                                                 uuid))
       | _ \<Rightarrow> {})"
     using blob_children_removed[OF assms]
-    by (cases marker rule: shard_marker.exhaust)
+    by (cases status rule: data_node_status.exhaust)
        (auto split: shard_generation.splits)
-  with member show "blob_name \<in> marker_blobs repository_store markers"
-    unfolding marker_blobs_def by blast
+  with member show "blob_name \<in> snapshot_status_blobs repository_store statuses"
+    unfolding snapshot_status_blobs_def by blast
 qed
 
 lemma restore_shard_protects_removed:
@@ -421,7 +442,7 @@ proof -
     by (simp add: restore_footprint_state_def)
   show ?thesis
     unfolding system_protected_def
-    using marker_blobs_removed[OF removed, of "protection_markers ?view"] shard root finalize delete
+    using snapshot_status_blobs_removed[OF removed, of "protection_snapshot_statuses ?view"] shard root finalize delete
       restore
     by auto
 qed

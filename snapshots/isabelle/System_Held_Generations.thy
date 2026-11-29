@@ -37,8 +37,8 @@ proof -
     assume "system_common sys' = system_common sys"
     then show ?thesis by (simp add: store_extends_refl)
   next
-    assume "marker_published sys sys'"
-    then show ?thesis by (auto simp: marker_published_def store_extends_refl)
+    assume "snapshot_status_published sys sys'"
+    then show ?thesis by (auto simp: snapshot_status_published_def store_extends_refl)
   next
     assume "shard_writes participants sys sys'"
     then obtain event shared_after results where

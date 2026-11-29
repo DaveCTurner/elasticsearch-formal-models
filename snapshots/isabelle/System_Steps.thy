@@ -46,7 +46,7 @@ text \<open>
     so the register's generation is the master's safe generation in every state. A delete's response
     and the master's removal of its entry (@{text RemoveSnapshotDeletionAndContinueTask}) are a later
     step (@{text delete_report}).
-  \<^item> The master publishes an @{text INIT} marker in a step of its own (@{text publish_markers}),
+  \<^item> The master publishes an @{text INIT} marker in a step of its own (@{text publish_snapshot_statuses}),
     after the step that started the shard. In the Java the marker is the status of the entry, so
     the data node sees it as soon as the cluster state reaches it. The model lets the data node
     see it later, which is the asynchrony of cluster-state application.
@@ -213,16 +213,16 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
            system_minted_indices := system_minted_indices sys \<union> event_indices event
          \<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Sip_component} sys sys'"
-  | publish_markers:
-      "\<lbrakk> marker_entry \<in> set (entries (system_sip sys));
-         shards marker_entry (marker_index, marker_shard) = Some (Snapshots_In_Progress.Shard_init marker_previous);
-         sys' = sys\<lparr>system_common := (system_common sys)\<lparr>system_markers :=
-                   insert (Init_marker
-                               (snapshot marker_entry)
-                               marker_index
-                               marker_shard
-                               marker_previous)
-                     (system_markers (system_common sys))\<rparr>\<rparr> \<rbrakk> \<Longrightarrow>
+  | publish_snapshot_statuses:
+      "\<lbrakk> snapshot_status_entry \<in> set (entries (system_sip sys));
+         shards snapshot_status_entry (snapshot_status_index, snapshot_status_shard) = Some (Snapshots_In_Progress.Shard_init snapshot_status_previous);
+         sys' = sys\<lparr>system_common := (system_common sys)\<lparr>system_snapshot_statuses :=
+                   insert (Init_shard_snapshot_status
+                               (snapshot snapshot_status_entry)
+                               snapshot_status_index
+                               snapshot_status_shard
+                               snapshot_status_previous)
+                     (system_snapshot_statuses (system_common sys))\<rparr>\<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Sip_component} sys sys'"
   | shard_alone:
       "\<lbrakk> shard_snapshotter_step (system_shard sys) (shard_view (system_common sys)) None shard_after shared_after;

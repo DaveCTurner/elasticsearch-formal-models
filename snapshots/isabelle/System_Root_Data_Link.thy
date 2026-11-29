@@ -118,7 +118,7 @@ proof (cases rule: system_step.cases)
   case (sip_alone event sip_after)
   with assms(1) show ?thesis by (simp add: link_root_data_def)
 next
-  case (publish_markers marker_entry marker_index marker_shard marker_previous)
+  case (publish_snapshot_statuses snapshot_status_entry snapshot_status_index snapshot_status_shard snapshot_status_previous)
   with assms(1) show ?thesis by (simp add: link_root_data_def)
 next
   case (shard_alone shard_after shared_after)

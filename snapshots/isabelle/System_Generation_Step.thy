@@ -22,10 +22,10 @@ proof -
       by (rule R_same) (use sip_alone(1) in simp)
     show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use sip_alone S in auto)
   next
-    case (publish_markers marker_entry marker_index marker_shard marker_previous)
+    case (publish_snapshot_statuses snapshot_status_entry snapshot_status_index snapshot_status_shard snapshot_status_previous)
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
-      by (rule R_same) (use publish_markers(1) in simp)
-    show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use publish_markers in auto)
+      by (rule R_same) (use publish_snapshot_statuses(1) in simp)
+    show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use publish_snapshot_statuses in auto)
   next
     case (shard_alone shard_after shared_after)
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
@@ -210,8 +210,8 @@ proof (cases rule: system_step.cases)
     using sip_step_safe_cases[OF sip_alone(2)] sip_alone(3) by (auto simp: sip_local_event_def)
   show ?thesis by (rule link_expected_safe_transfer[OF assms(3)]) (use sip_alone S in auto)
 next
-  case (publish_markers marker_entry marker_index marker_shard marker_previous)
-  show ?thesis by (rule link_expected_safe_transfer[OF assms(3)]) (use publish_markers in auto)
+  case (publish_snapshot_statuses snapshot_status_entry snapshot_status_index snapshot_status_shard snapshot_status_previous)
+  show ?thesis by (rule link_expected_safe_transfer[OF assms(3)]) (use publish_snapshot_statuses in auto)
 next
   case (shard_alone shard_after shared_after)
   show ?thesis by (rule link_expected_safe_transfer[OF assms(3)]) (use shard_alone in auto)

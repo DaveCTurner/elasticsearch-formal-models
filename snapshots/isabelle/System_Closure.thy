@@ -26,7 +26,7 @@ lemma shard_environment:
              (shard_view (system_common sys))
              (shard_view (system_common sys'))"
   using obligation_shard_history_stays[OF assms(1)] obligation_shard_confined[OF assms(1)]
-    obligation_shard_markers[OF assms(1,2)] obligation_shard_fresh[OF assms(1)]
+    obligation_shard_snapshot_statuses[OF assms(1,2)] obligation_shard_fresh[OF assms(1)]
   by (simp add: shard_rely_def)
 
 lemma root_environment:
@@ -177,17 +177,17 @@ proof -
     and store_minted: "link_store_minted sys" and runs_minted: "link_runs_minted sys"
     and restores: "link_restores sys" and targets: "link_delete_targets sys"
     and old: "link_old_data sys" and rows: "link_restore_rows sys"
-    and shard_blobs: "link_shard_blobs sys" and unique: "link_marker_unique sys"
+    and shard_blobs: "link_shard_blobs sys" and unique: "link_snapshot_status_unique sys"
     and finalize_results: "link_finalize_results sys" and finalize_data: "link_finalize_data sys"
     and shard_copy: "link_shard_copy sys" and data_wellformed: "link_data_wellformed sys"
     and chosen_generations: "link_generations_chosen sys" and store_typed: "link_store_typed sys"
     by (simp_all add: live_set_def live_set_base_def)
-  from links have created: "live_entries_created sys" and marker_links: "link_markers sys"
+  from links have created: "live_entries_created sys" and snapshot_status_links: "link_snapshot_statuses sys"
     by (simp_all add: snapshot_links_def)
   from links have store_link: "link_store sys" by (simp add: snapshot_links_def)
   from links have finalize_slot: "link_finalize_slot sys" and delete_slot: "link_delete_slot sys"
     by (simp_all add: snapshot_links_def)
-  from clinks have markers: "link_markers_init sys" and data: "link_root_data sys"
+  from clinks have statuses: "link_snapshot_statuses_init sys" and data: "link_root_data sys"
     and register: "link_register_safe sys"
     and expected: "link_expected_safe sys"
     by (simp_all add: container_links_def)
@@ -199,15 +199,15 @@ proof -
   have restore_data: "link_restore_data sys" .
   from live_fresh_snapshots_step[OF guarantee links containers listed fresh step]
     live_delete_listed_step[OF guarantee links listed step]
-    dropping_containers_step[OF guarantee finalize_slot delete_slot register expected markers data
+    dropping_containers_step[OF guarantee finalize_slot delete_slot register expected statuses data
       records runs_minted restore_data dropping step]
     live_used_uuids_step[OF guarantee uuids step]
     snapshot_links_step[OF guarantee links step]
     container_links_step[OF guarantee links clinks step]
     live_root_blobs_step[OF guarantee publications roots step]
     live_publications_step[OF guarantee publications step]
-    link_records_active_step[OF markers records step]
-    live_minted_step[OF guarantee finalize_slot delete_slot register expected markers data minted step]
+    link_records_active_step[OF statuses records step]
+    live_minted_step[OF guarantee finalize_slot delete_slot register expected statuses data minted step]
     link_store_minted_step[OF guarantee minted store_minted step]
     link_runs_minted_step[OF store_minted runs_minted step]
     link_restores_step[OF restores step]
@@ -215,7 +215,7 @@ proof -
     link_old_data_step[OF guarantee guarantee' finalize_slot delete_slot register expected old step]
     link_restore_rows_step[OF guarantee guarantee' restores targets old rows register step]
     link_shard_blobs_step[OF guarantee store_link shard_blobs step]
-    link_marker_unique_step[OF guarantee created marker_links unique step]
+    link_snapshot_status_unique_step[OF guarantee created snapshot_status_links unique step]
     link_finalize_step[OF guarantee finalize_slot expected finalize_results finalize_data shard_copy step]
     link_shard_copy_step[OF guarantee roots shard_copy finalize_data step]
     link_data_wellformed_step[OF guarantee data_wellformed data step]
@@ -241,7 +241,7 @@ proof -
   have base': "live_set_base sys'" .
   from live have base: "live_set_base sys" and finalize_copy: "link_finalize_copy sys"
     and delete_copy: "link_delete_copy sys" and fresh_rewrites: "link_rewrites_fresh sys"
-    and exact: "link_markers_exact sys" and init: "link_records_init sys"
+    and exact: "link_snapshot_statuses_exact sys" and init: "link_records_init sys"
     and held_ok: "link_held_ok sys" and unlisted: "link_held_unlisted sys"
     and held_containers: "link_held_containers sys" and cleanup: "link_held_cleanup sys"
     and pending_blobs: "link_held_pending_blobs sys"
@@ -267,8 +267,8 @@ proof -
     by (rule link_delete_copy_step[OF guarantee delete_slot expected shard_copy delete_copy step])
   have fresh_rewrites': "link_rewrites_fresh sys'"
     by (rule link_rewrites_fresh_step[OF chosen chosen' finalize_slot delete_slot fresh_rewrites step])
-  have exact': "link_markers_exact sys'"
-    by (rule link_markers_exact_step[OF exact step])
+  have exact': "link_snapshot_statuses_exact sys'"
+    by (rule link_snapshot_statuses_exact_step[OF exact step])
   have init': "link_records_init sys'"
     by (rule link_records_init_step[OF guarantee unlisted exact init step])
   have held_ok': "link_held_ok sys'"

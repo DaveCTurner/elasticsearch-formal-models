@@ -135,7 +135,7 @@ lemma shard_snapshots_listed_with_added_snapshot:
 text \<open>
   A shard of the safe data that records no generation is recorded by no snapshot, and a shard that
   records one has a real generation: the generation a shard is assigned, taken from the new-shard
-  marker, means that the data has no generation for it.
+  status, means that the data has no generation for it.
 \<close>
 
 lemma recorded_new_shard_generation:

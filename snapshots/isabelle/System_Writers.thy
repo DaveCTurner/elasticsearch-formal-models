@@ -85,19 +85,19 @@ definition restore_writes :: "component set \<Rightarrow> system \<Rightarrow> s
              shared_after
          \<and> system_common sys' = restore_inject shared_after (system_common sys))"
 
-definition marker_published :: "system \<Rightarrow> system \<Rightarrow> bool"
-  where "marker_published sys sys' \<longleftrightarrow>
+definition snapshot_status_published :: "system \<Rightarrow> system \<Rightarrow> bool"
+  where "snapshot_status_published sys sys' \<longleftrightarrow>
     (\<exists>entry index shard previous.
        entry \<in> set (entries (system_sip sys))
        \<and> shards entry (index, shard) = Some (Snapshots_In_Progress.Shard_init previous)
-       \<and> system_common sys' = (system_common sys)\<lparr>system_markers :=
-             insert (Init_marker (snapshot entry) index shard previous)
-               (system_markers (system_common sys))\<rparr>)"
+       \<and> system_common sys' = (system_common sys)\<lparr>system_snapshot_statuses :=
+             insert (Init_shard_snapshot_status (snapshot entry) index shard previous)
+               (system_snapshot_statuses (system_common sys))\<rparr>)"
 
 lemma system_step_writer:
   assumes "system_step participants sys sys'"
   shows "system_common sys' = system_common sys
-         \<or> marker_published sys sys'
+         \<or> snapshot_status_published sys sys'
          \<or> shard_writes participants sys sys'
          \<or> root_writes participants sys sys'
          \<or> finalize_writes participants sys sys'
@@ -109,8 +109,8 @@ proof (cases rule: system_step.cases)
   case (sip_alone event sip_after)
   then show ?thesis by simp
 next
-  case (publish_markers marker_entry marker_index marker_shard marker_previous)
-  then show ?thesis by (auto simp: marker_published_def)
+  case (publish_snapshot_statuses snapshot_status_entry snapshot_status_index snapshot_status_shard snapshot_status_previous)
+  then show ?thesis by (auto simp: snapshot_status_published_def)
 next
   case (shard_alone shard_after shared_after)
   then have "shard_writes participants sys sys'"

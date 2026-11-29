@@ -15,10 +15,10 @@ text \<open>
   record.
 
   The footprint reads the local records and the blob store, and nothing else of the shared state:
-  not the markers, and not the ghosts. It reads the store through the content of the shard
+  not the statuses, and not the ghosts. It reads the store through the content of the shard
   generation blobs and shard snapshot blobs of the records, because the data blobs a blob lists are
-  named by its content. The blobs a marker names (the previous generation of a shard that has not
-  started) are not in it: the rely does not say that they stay (it says that every marker names an
+  named by its content. The blobs a status names (the previous generation of a shard that has not
+  started) are not in it: the rely does not say that they stay (it says that every status names an
   intact generation, which the safe generation's data guarantees).
 \<close>
 

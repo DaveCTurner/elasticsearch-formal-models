@@ -100,7 +100,7 @@ proof -
     show "store_extends (shard_store shared) (shard_store shared')"
       using store_state' absent_uuid by (simp add: store_extends_write)
     show "chosen_uuids shared \<subseteq> chosen_uuids shared'" using shared'_eq by simp
-    show "shard_markers shared' = shard_markers shared" using shared'_eq by simp
+    show "shard_snapshot_statuses shared' = shard_snapshot_statuses shared" using shared'_eq by simp
     show "\<not> overwrote_blob shared'" using shared'_eq no_overwrite by simp
     show "\<And>blob_name. shard_store shared blob_name = None
             \<Longrightarrow> shard_store shared' blob_name \<noteq> None
@@ -129,7 +129,7 @@ qed
 
 text \<open>
   The shard-level @{text "snap-"} blob, once every data blob is written. The blob is absent: the
-  marker is still present and the record has not written it. It lists the files of the snapshot,
+  status is still present and the record has not written it. It lists the files of the snapshot,
   all present.
 \<close>
 
@@ -195,9 +195,9 @@ proof -
   proof (rule ccontr)
     assume present: "shard_store shared (Shard_snapshot_blob index shard snapshot) \<noteq> None"
     from assigned obtain previous where
-      marker: "Init_marker snapshot index shard previous \<in> shard_markers shared"
+      status: "Init_shard_snapshot_status snapshot index shard previous \<in> shard_snapshot_statuses shared"
       by (auto simp: shard_assigned_def)
-    from owned[unfolded pending_snapshot_blobs_owned_def, rule_format, OF marker present] current
+    from owned[unfolded pending_snapshot_blobs_owned_def, rule_format, OF status present] current
     show False by auto
   qed
   have shared'_eq: "shared' = shared\<lparr>shard_store := (shard_store shared) (Shard_snapshot_blob
@@ -233,7 +233,7 @@ proof -
   proof (rule guarantee_after_record_step[OF assms(1) records'_eq])
     show "store_extends (shard_store shared) (shard_store shared')"using store_state' absent_snapshot by (simp add: store_extends_write)
     show "chosen_uuids shared \<subseteq> chosen_uuids shared'"using shared'_eq by simp
-    show "shard_markers shared' = shard_markers shared"using shared'_eq by simp
+    show "shard_snapshot_statuses shared' = shard_snapshot_statuses shared"using shared'_eq by simp
     show "\<not> overwrote_blob shared'"using shared'_eq no_overwrite by simp
     show "\<And>blob_name. shard_store shared blob_name = None
             \<Longrightarrow> shard_store shared' blob_name \<noteq> None
@@ -258,9 +258,9 @@ proof -
 qed
 
 text \<open>
-  The report (@{text notifySuccessfulSnapshotShard}): the record is removed and the shard's marker
+  The report (@{text notifySuccessfulSnapshotShard}): the record is removed and the shard's status
   is answered. Every other record keeps its shard assigned, because a record's key is its own
-  shard, and no other marker is touched.
+  shard, and no other status is touched.
 \<close>
 
 lemma report_shard_result_guarantee:
@@ -270,15 +270,15 @@ lemma report_shard_result_guarantee:
 proof -
   from assms(2) have current: "records (index, shard) = Some (Report_result snapshot index shard new)"
     and records': "records' = records((index, shard) := None)"
-    and shared': "shared' = shared\<lparr>shard_markers := {marker \<in> shard_markers
-                                                                  shared.
-                                                                  marker_target
-                                                                  marker \<noteq> (snapshot, index, shard)}\<rparr>"
+    and shared': "shared' = shared\<lparr>shard_snapshot_statuses := {status \<in> shard_snapshot_statuses
+                                                                            shared.
+                                                                            snapshot_status_target
+                                                                            status \<noteq> (snapshot, index, shard)}\<rparr>"
     unfolding report_shard_result_def by blast+
-  have markers_subset: "\<And>marker. marker \<in> shard_markers shared' \<Longrightarrow> marker \<in> shard_markers shared"
+  have snapshot_statuses_subset: "\<And>status. status \<in> shard_snapshot_statuses shared' \<Longrightarrow> status \<in> shard_snapshot_statuses shared"
     using shared' by simp
-  have markers_other: "\<And>marker. marker \<in> shard_markers shared'
-      \<Longrightarrow> marker_target marker \<noteq> (snapshot, index, shard)"
+  have snapshot_statuses_other: "\<And>status. status \<in> shard_snapshot_statuses shared'
+      \<Longrightarrow> snapshot_status_target status \<noteq> (snapshot, index, shard)"
     using shared' by simp
   have store: "shard_store shared' = shard_store shared"
     and used: "chosen_uuids shared' = chosen_uuids shared"
@@ -311,16 +311,16 @@ proof -
       fix other_snapshot other_index other_shard
       assume target: "shard_position_target operation = (other_snapshot, other_index, other_shard)"
         and "shard_assigned shared other_snapshot other_index other_shard"
-      then obtain previous where marker: "Init_marker
+      then obtain previous where status: "Init_shard_snapshot_status
                                               other_snapshot
                                               other_index
                                               other_shard
                                               previous
-                                           \<in> shard_markers shared"
+                                           \<in> shard_snapshot_statuses shared"
         by (auto simp: shard_assigned_def)
       from shard_record_matches_key_key[OF own target] different
       have "(other_index, other_shard) \<noteq> (index, shard)" by simp
-      with marker shared' show "shard_assigned shared' other_snapshot other_index other_shard"
+      with status shared' show "shard_assigned shared' other_snapshot other_index other_shard"
         by (auto simp: shard_assigned_def)
     qed
   qed
@@ -328,15 +328,24 @@ proof -
     unfolding pending_snapshot_blobs_owned_def
   proof (intro allI impI)
     fix other_snapshot other_index other_shard other_previous
-    assume marker': "Init_marker other_snapshot other_index other_shard other_previous \<in> shard_markers shared'"
+    assume snapshot_status': "Init_shard_snapshot_status
+                                  other_snapshot
+                                  other_index
+                                  other_shard
+                                  other_previous \<in> shard_snapshot_statuses shared'"
       and present: "shard_store shared' (Shard_snapshot_blob other_index other_shard other_snapshot) \<noteq> None"
-    from marker' have marker: "Init_marker other_snapshot other_index other_shard other_previous
-                                 \<in> shard_markers shared" by (rule markers_subset)
-    from markers_other[OF marker'] have not_reported:
+    from snapshot_status' have status: "Init_shard_snapshot_status
+                                            other_snapshot
+                                            other_index
+                                            other_shard
+                                            other_previous
+                                 \<in> shard_snapshot_statuses shared" by (rule snapshot_statuses_subset)
+    from snapshot_statuses_other[OF snapshot_status']
+    have not_reported:
       "(other_snapshot, other_index, other_shard) \<noteq> (snapshot, index, shard)" by simp
     from present store have present0: "shard_store shared
         (Shard_snapshot_blob other_index other_shard other_snapshot) \<noteq> None" by simp
-    from owned[unfolded pending_snapshot_blobs_owned_def, rule_format, OF marker present0]
+    from owned[unfolded pending_snapshot_blobs_owned_def, rule_format, OF status present0]
     obtain operation where operation: "records (other_index, other_shard) = Some operation"
       and target: "shard_position_target operation = (other_snapshot, other_index, other_shard)"
       and written: "shard_position_written operation" by blast
@@ -355,9 +364,17 @@ proof -
     unfolding pending_generations_ok_def
   proof (intro allI impI)
     fix other_snapshot other_index other_shard uuid
-    assume "Init_marker other_snapshot other_index other_shard (Shard_generation uuid) \<in> shard_markers shared'"
-    then have "Init_marker other_snapshot other_index other_shard (Shard_generation uuid)
-                 \<in> shard_markers shared" by (rule markers_subset)
+    assume "Init_shard_snapshot_status
+                other_snapshot
+                other_index
+                other_shard
+                (Shard_generation uuid) \<in> shard_snapshot_statuses shared'"
+    then have "Init_shard_snapshot_status
+                   other_snapshot
+                   other_index
+                   other_shard
+                   (Shard_generation uuid)
+                 \<in> shard_snapshot_statuses shared" by (rule snapshot_statuses_subset)
     with generations store show "shard_generation_blob_ok
                                      (shard_store shared')
                                      other_index

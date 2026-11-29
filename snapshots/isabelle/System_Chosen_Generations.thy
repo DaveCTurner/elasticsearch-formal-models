@@ -5,7 +5,7 @@ begin
 section \<open>The generations of the data, the finalize and the delete have chosen uuids\<close>
 
 text \<open>
-  The generations that count as used: the marker for a shard that has none, and every generation
+  The generations that count as used: the status for a shard that has none, and every generation
   whose uuid some writer has chosen and that is not the new generation of a shard snapshot still in
   flight. A shard snapshot's new generation is chosen when its blob is written, but it is a
   generation of the repository only once the shard reports it.
@@ -934,7 +934,7 @@ definition live_set_base :: "system \<Rightarrow> bool"
      \<and> link_old_data sys
      \<and> link_restore_rows sys
      \<and> link_shard_blobs sys
-     \<and> link_marker_unique sys
+     \<and> link_snapshot_status_unique sys
      \<and> link_finalize_results sys
      \<and> link_finalize_data sys
      \<and> link_shard_copy sys
@@ -956,7 +956,7 @@ proof -
         live_minted_initial[OF assms] link_store_minted_initial[OF assms]
         link_runs_minted_initial[OF assms] link_restores_initial[OF assms]
         link_delete_targets_initial[OF assms] link_old_data_initial[OF assms]
-        link_restore_rows_initial[OF assms] link_shard_blobs_initial[OF assms] link_marker_unique_initial[OF assms]
+        link_restore_rows_initial[OF assms] link_shard_blobs_initial[OF assms] link_snapshot_status_unique_initial[OF assms]
         link_finalize_results_initial[OF assms] link_finalize_data_initial[OF assms]
         link_shard_copy_initial[OF assms] link_data_wellformed_initial[OF assms]
         link_generations_chosen_initial[OF assms] link_store_typed_initial[OF assms])

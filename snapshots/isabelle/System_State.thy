@@ -30,7 +30,7 @@ text \<open>
   \<^item> One shared part, @{text system_shared}, which holds every object that more than one component
     reads or writes: the blob store, the repository metadata register, the two ghosts that the
     components that write blobs share (the used UUIDs and the overwrite flag, @{type repository_ghosts}),
-    the @{text INIT} markers that the master has published for the data node, and the shard results
+    the @{text INIT} statuses that the master has published for the data node, and the shard results
     that snapshots in progress holds for the finalizer to read.
 
   Each component's own shared-state record (@{type shard_shared}, @{type root_shared}, @{type finalize_shared},
@@ -47,9 +47,9 @@ text \<open>
     removal tails and RS read, and SH, FN, DC, RP and the removal tails write.
   \<^item> @{text system_metadata}: the repository metadata register (the safe and the pending
     generation). Only RP writes it (RP-R5).
-  \<^item> @{text system_markers}: the @{text INIT} markers published for the data node
-    (@{const Init_marker}). The master publishes a marker for a shard it has started
-    (@{text publish_markers} in @{text System_Steps}), the data node's report removes it.
+  \<^item> @{text system_snapshot_statuses}: the @{text INIT} statuses published for the data node
+    (@{const Init_shard_snapshot_status}). The master publishes a status for a shard it has started
+    (@{text publish_snapshot_statuses} in @{text System_Steps}), the data node's report removes it.
   \<^item> @{const chosen_uuids} and @{const overwrote_blob}, from @{type repository_ghosts}: ghosts of the
     proofs, not Java state.
 \<close>
@@ -57,7 +57,7 @@ text \<open>
 record system_shared = repository_ghosts +
   system_store :: repository_blob_store
   system_metadata :: repository_metadata
-  system_markers :: "shard_marker set"
+  system_snapshot_statuses :: "data_node_status set"
 
 subsection \<open>The local states and the system state\<close>
 
@@ -95,13 +95,13 @@ text \<open>
   (@{type removal_shared}). The protected set is the union of the footprints of the other components
   (D14), and a footprint reads the component's local state, so the view holds the local states of
   the components that have a footprint, the register (the root protocol's footprint reads the safe
-  generation) and the markers. It does not hold the blob store, which the tails change, nor the
+  generation) and the statuses. It does not hold the blob store, which the tails change, nor the
   tails' own state.
 \<close>
 
 record protection_view =
   protection_shard :: shard_records
-  protection_markers :: "shard_marker set"
+  protection_snapshot_statuses :: "data_node_status set"
   protection_root :: root_local
   protection_metadata :: repository_metadata
   protection_finalize :: finalize_local

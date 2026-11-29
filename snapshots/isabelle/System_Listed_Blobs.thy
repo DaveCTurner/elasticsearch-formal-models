@@ -362,7 +362,7 @@ lemma protected_new:
     and member: "blob_name \<in> system_protected (removal_shared_of sys')"
   shows "blob_name \<in> system_protected (removal_shared_of sys) \<or> newly_ok sys sys' blob_name"
 proof -
-  from member have "blob_name \<in> marker_blobs (system_store (system_common sys')) (system_markers (system_common sys'))
+  from member have "blob_name \<in> snapshot_status_blobs (system_store (system_common sys')) (system_snapshot_statuses (system_common sys'))
                     \<or> blob_name \<in> shard_protects (system_shard sys') (shard_view (system_common sys'))
                     \<or> blob_name \<in> root_protects (system_root sys') (root_view (system_common sys'))
                     \<or> blob_name \<in> finalize_protects (system_finalize sys') (finalize_view (system_common sys'))
@@ -371,9 +371,9 @@ proof -
     by (simp add: system_protected_views)
   then show ?thesis
   proof (elim disjE)
-    assume mm: "blob_name \<in> marker_blobs (system_store (system_common sys')) (system_markers (system_common sys'))"
-    from live' have "link_markers_exact sys'" by (simp add: live_set_def)
-    from marker_blobs_held[OF this mm] show ?thesis by (auto simp: newly_ok_def)
+    assume mm: "blob_name \<in> snapshot_status_blobs (system_store (system_common sys')) (system_snapshot_statuses (system_common sys'))"
+    from live' have "link_snapshot_statuses_exact sys'" by (simp add: live_set_def)
+    from snapshot_status_blobs_held[OF this mm] show ?thesis by (auto simp: newly_ok_def)
   next
     assume "blob_name \<in> shard_protects (system_shard sys') (shard_view (system_common sys'))"
     from shard_part[OF reachable guarantee live live' step this]

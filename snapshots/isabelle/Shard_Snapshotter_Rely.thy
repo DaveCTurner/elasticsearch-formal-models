@@ -8,7 +8,7 @@ text \<open>
   The environment obligation of the framework: any step that satisfies the rely keeps the
   guarantee, whether or not the state is reachable (@{text shard_guarantee_after_rely}). The
   rely says what survives: the blobs a record relies on are not removed, no snapshot or data
-  blob and no existing blob is written in a shard container, a marker of a recorded shard stays until its report, and used UUIDs stay used.
+  blob and no existing blob is written in a shard container, a status of a recorded shard stays until its report, and used UUIDs stay used.
   The lemmas below first turn that into statements about single blobs.
 \<close>
 
@@ -114,7 +114,7 @@ lemma rely_kept_not_generation:
   using assms unfolding rely_shard_confined_def by metis
 
 text \<open>
-  The clause of a record's position is kept by a rely step: the marker stays, and the blobs the
+  The clause of a record's position is kept by a rely step: the status stays, and the blobs the
   record relies on stay, with their content.
 \<close>
 
@@ -122,7 +122,7 @@ lemma position_after_rely:
   assumes "shard_position_ok shared operation"
     and "rely_shard_history_stays records shared shared'"
     and "rely_shard_confined records shared shared'"
-    and "rely_shard_markers records shared shared'"
+    and "rely_shard_snapshot_statuses records shared shared'"
     and "records key = Some operation"
   shows "shard_position_ok shared' operation"
 proof -
@@ -136,7 +136,7 @@ proof -
     using assms(2,5) unfolding rely_shard_history_stays_def by blast
   have assigned: "\<And>snapshot index shard. shard_position_target operation = (snapshot, index, shard)
       \<Longrightarrow> shard_assigned shared snapshot index shard \<Longrightarrow> shard_assigned shared' snapshot index shard"
-    using assms(4,5) unfolding rely_shard_markers_def shard_assigned_def by blast
+    using assms(4,5) unfolding rely_shard_snapshot_statuses_def shard_assigned_def by blast
   show ?thesis
   proof (cases operation)
     case (Read_history snapshot index shard previous)
@@ -282,7 +282,7 @@ proof -
     by (simp_all add: shard_guarantee_def)
   from assms(2) have history: "rely_shard_history_stays records shared shared'"
     and confined: "rely_shard_confined records shared shared'"
-    and markers: "rely_shard_markers records shared shared'"
+    and statuses: "rely_shard_snapshot_statuses records shared shared'"
     and fresh: "rely_shard_fresh shared shared'"
     by (simp_all add: shard_rely_def)
   have sound': "\<And>key operation. records key = Some operation
@@ -297,7 +297,7 @@ proof -
       by (simp_all add: shard_record_sound_def)
     from fresh chosen have "shard_position_uuids operation \<subseteq> chosen_uuids shared'"
       by (auto simp: rely_shard_fresh_def)
-    with own position_after_rely[OF position history confined markers key]
+    with own position_after_rely[OF position history confined statuses key]
       entries_agree_after_rely[OF entries history confined key]
     show "shard_record_sound key operation shared'" by (simp add: shard_record_sound_def)
   qed
@@ -305,12 +305,12 @@ proof -
     unfolding pending_snapshot_blobs_owned_def
   proof (intro allI impI)
     fix snapshot index shard previous
-    assume marker': "Init_marker snapshot index shard previous \<in> shard_markers shared'"
+    assume snapshot_status': "Init_shard_snapshot_status snapshot index shard previous \<in> shard_snapshot_statuses shared'"
       and present': "shard_store shared' (Shard_snapshot_blob index shard snapshot) \<noteq> None"
     show "\<exists>operation. records (index, shard) = Some operation
                       \<and> shard_position_target operation = (snapshot, index, shard)
                       \<and> shard_position_written operation"
-    proof (cases "Init_marker snapshot index shard previous \<in> shard_markers shared")
+    proof (cases "Init_shard_snapshot_status snapshot index shard previous \<in> shard_snapshot_statuses shared")
       case True
       moreover from rely_kept_not_generation[OF confined _ _ present'] present'
       have "shard_store shared (Shard_snapshot_blob index shard snapshot) \<noteq> None" by simp
@@ -318,13 +318,18 @@ proof -
         using owned unfolding pending_snapshot_blobs_owned_def by blast
     next
       case False
-      with markers marker' have "shard_store shared' (Shard_snapshot_blob index shard snapshot) = None"
-        unfolding rely_shard_markers_def by blast
+      with statuses snapshot_status' have "shard_store shared' (Shard_snapshot_blob
+                                                                    index
+                                                                    shard
+                                                                    snapshot)
+                                           =
+                                            None"
+        unfolding rely_shard_snapshot_statuses_def by blast
       with present' show ?thesis by simp
     qed
   qed
   have generations': "pending_generations_ok shared'"
-    using markers unfolding pending_generations_ok_def rely_shard_markers_def by blast
+    using statuses unfolding pending_generations_ok_def rely_shard_snapshot_statuses_def by blast
   have uuids': "shard_blobs_uuids_used shared'"
     unfolding shard_blobs_uuids_used_def
   proof (intro allI impI)

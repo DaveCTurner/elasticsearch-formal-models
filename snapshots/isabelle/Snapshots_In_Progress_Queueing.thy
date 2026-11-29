@@ -15,7 +15,7 @@ text \<open>
   \<^item> @{text queued_shards_follow_active}: when no delete is executing, a queued shard has an active
     shard snapshot of the same shard before it. This is what lets a new snapshot be started
     when no entry has the shard active: nothing is queued ahead of it.
-  \<^item> @{text generation_hand_over} (SIP-G2): the generation in a started shard's marker is the
+  \<^item> @{text generation_hand_over} (SIP-G2): the generation in a started shard's status is the
     generation of the latest completed shard snapshot of that shard before it, and the generation
     of the repository data when there is none. By @{text shard_queueing} everything before a started
     shard is a success.

@@ -120,7 +120,7 @@ definition data_shard_generations_sound :: "repository_blob_store \<Rightarrow> 
        \<longrightarrow> shard_generation_sound repository_store repository_data index shard uuid)"
 
 text \<open>
-  The shard generations the data records are real generations (not the marker for a shard that has
+  The shard generations the data records are real generations (not the status for a shard that has
   none) whose UUIDs were chosen.
 \<close>
 
@@ -487,7 +487,7 @@ definition operation_data_sound :: "system_state \<Rightarrow> bool"
 
 text \<open>
   The generation a shard of a snapshot in progress is assigned is the one the data of the safe
-  generation records for it, or the new-shard marker if it records none. The data of the safe
+  generation records for it, or the new-shard status if it records none. The data of the safe
   generation does not change while the snapshot is in progress, because only one finalize is
   running and it is the snapshot's own.
 \<close>

@@ -52,7 +52,7 @@ definition old_shard_entries ::
 
 text \<open>
   What the delete did to one shard: the entries it kept, and either the new shard generation blob it
-  wrote, which holds exactly those entries and lists at least one snapshot, or the deleted marker,
+  wrote, which holds exactly those entries and lists at least one snapshot, or the deleted status,
   when none is left.
 \<close>
 
