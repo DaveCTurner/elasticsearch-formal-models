@@ -2878,4 +2878,196 @@ lemma shard_step_flight:
     report_shard_result_def write_blob_def write_blob_effect_def
   by (elim disjE exE conjE) (auto split: if_splits option.splits)
 
+definition link_held_pending_blobs :: "system \<Rightarrow> bool"
+  where "link_held_pending_blobs sys =
+    (\<forall>index shard uuid. held_generation sys index shard uuid
+       \<longrightarrow> pending_blobs sys \<inter> generation_blobs (system_store (system_common sys)) index shard uuid = {})"
+
+lemma generation_blobs_step_shrink:
+  assumes "system_guarantee sys" and "system_step participants sys sys'"
+    and "system_store (system_common sys) (Shard_generation_blob index shard uuid) \<noteq> None"
+  shows "generation_blobs (system_store (system_common sys')) index shard uuid
+         \<subseteq> generation_blobs (system_store (system_common sys)) index shard uuid"
+  using system_step_store_removed[OF assms(1,2)]
+proof
+  assume "store_extends (system_store (system_common sys)) (system_store (system_common sys'))"
+  from generation_blobs_extends[OF this assms(3)] show ?thesis by simp
+next
+  assume "\<exists>removed key entry. removal_records (system_removal sys) key = Some entry
+      \<and> removed \<in> removal_blobs_left entry \<and> removed \<notin> system_protected (removal_shared_of sys)
+      \<and> system_store (system_common sys') = (system_store (system_common sys))(removed := None)"
+  then show ?thesis using generation_blobs_shrink by blast
+qed
+
+lemma delete_emit_position_ok:
+  assumes "system_guarantee sys"
+    and "system_delete sys = Some (Emit_removal_list run rewrite_map new_data published removals)"
+  shows "delete_position_ok (delete_view (system_common sys))
+           (Emit_removal_list run rewrite_map new_data published removals)"
+proof -
+  from assms(1) have dg: "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
+    by (simp add: system_guarantee_def)
+  from dg assms(2) show ?thesis unfolding delete_guarantee_def by blast
+qed
+
+lemma link_flight_removals_step:
+  assumes guarantee: "system_guarantee sys" and pending: "link_held_pending_blobs sys"
+    and init: "link_records_init sys" and active: "link_records_active sys"
+    and slot: "link_delete_slot sys" and flight: "link_flight_removals sys"
+    and step: "system_step participants sys sys'"
+  shows "link_flight_removals sys'"
+  unfolding link_flight_removals_def
+proof (intro allI impI)
+  fix run rewrite_map new_data published removals key operation' index shard new
+  assume dafter: "system_delete sys' = Some (Emit_removal_list run rewrite_map new_data published removals)"
+    and present': "system_shard sys' key = Some operation'"
+    and generation': "record_generation operation' = Some (index, shard, new)"
+  have carry: "\<And>operation. system_shard sys key = Some operation
+      \<Longrightarrow> record_generation operation = Some (index, shard, new)
+      \<Longrightarrow> system_delete sys = Some (Emit_removal_list run rewrite_map new_data published removals)
+      \<Longrightarrow> fst removals \<inter> generation_blobs (system_store (system_common sys')) index shard new = {}"
+  proof -
+    fix operation
+    assume old: "system_shard sys key = Some operation"
+      and gen: "record_generation operation = Some (index, shard, new)"
+      and dbefore: "system_delete sys = Some (Emit_removal_list run rewrite_map new_data published removals)"
+    from flight[unfolded link_flight_removals_def] dbefore old gen
+    have "fst removals \<inter> generation_blobs (system_store (system_common sys)) index shard new = {}" by blast
+    moreover from generation_blobs_step_shrink[OF guarantee step record_generation_present[OF guarantee old gen]]
+    have "generation_blobs (system_store (system_common sys')) index shard new
+          \<subseteq> generation_blobs (system_store (system_common sys)) index shard new" .
+    ultimately show "fst removals \<inter> generation_blobs (system_store (system_common sys')) index shard new = {}"
+      by blast
+  qed
+  from system_step_shard_cases[OF step] show "fst removals
+      \<inter> generation_blobs (system_store (system_common sys')) index shard new = {}"
+  proof
+    assume same: "system_shard sys' = system_shard sys"
+    with present' have old: "system_shard sys key = Some operation'" by simp
+    from system_step_delete_emit_origin[OF step dafter] show ?thesis
+    proof
+      assume "system_delete sys = Some (Emit_removal_list run rewrite_map new_data published removals)"
+      from carry[OF old generation' this] show ?thesis .
+    next
+      assume "system_delete sys = Some (Report_deleted run rewrite_map new_data published removals)"
+      from delete_no_records[OF guarantee active slot this, of key] old show ?thesis by simp
+    qed
+  next
+    assume "\<exists>event shard_after shared_after.
+        shard_snapshotter_step (system_shard sys) (shard_view (system_common sys)) event shard_after shared_after
+        \<and> system_shard sys' = shard_after
+        \<and> system_store (system_common sys') = shard_store shared_after
+        \<and> system_delete sys' = system_delete sys"
+    then obtain event shard_after shared_after where
+      sstep: "shard_snapshotter_step (system_shard sys) (shard_view (system_common sys)) event shard_after shared_after"
+      and after: "system_shard sys' = shard_after"
+      and store': "system_store (system_common sys') = shard_store shared_after"
+      and delete_same: "system_delete sys' = system_delete sys" by blast
+    from dafter delete_same have dbefore: "system_delete sys = Some (Emit_removal_list run rewrite_map new_data published removals)"
+      by simp
+    from present' after have pa: "shard_after key = Some operation'" by simp
+    from shard_step_flight[OF sstep pa generation'] show ?thesis
+    proof
+      assume "\<exists>operation. system_shard sys key = Some operation \<and> record_generation operation = Some (index, shard, new)"
+      then obtain operation where "system_shard sys key = Some operation"
+        "record_generation operation = Some (index, shard, new)" by blast
+      from carry[OF this dbefore] show ?thesis .
+    next
+      assume "\<exists>snapshot_id history reused new_files.
+          system_shard sys key = Some (Write_generation snapshot_id index shard history)
+          \<and> reused \<subseteq> listed_files history
+          \<and> new \<notin> chosen_uuids (shard_view (system_common sys))
+          \<and> data_file_uuid ` new_files \<inter> chosen_uuids (shard_view (system_common sys)) = {}
+          \<and> shard_store shared_after (Shard_generation_blob index shard new)
+              = Some (Shard_generation_content
+                        (with_added_snapshot history (snapshot_name_of snapshot_id) (reused \<union> new_files)))"
+      then obtain snapshot_id history reused new_files where
+        has_record: "system_shard sys key = Some (Write_generation snapshot_id index shard history)"
+        and reused: "reused \<subseteq> listed_files history"
+        and new_fresh: "new \<notin> chosen_uuids (system_common sys)"
+        and files_fresh: "data_file_uuid ` new_files \<inter> chosen_uuids (system_common sys) = {}"
+        and written: "shard_store shared_after (Shard_generation_blob index shard new)
+              = Some (Shard_generation_content
+                        (with_added_snapshot history (snapshot_name_of snapshot_id) (reused \<union> new_files)))"
+        by (auto simp: shard_view_def)
+      from guarantee have "shard_guarantee (system_shard sys) (shard_view (system_common sys))"
+        by (simp add: system_guarantee_def)
+      then have "shard_record_sound key (Write_generation snapshot_id index shard history) (shard_view (system_common sys))"
+        using has_record by (cases key) (simp add: shard_guarantee_def)
+      then have "key = (index, shard)"
+        using shard_record_matches_key_key[of key "Write_generation snapshot_id index shard history" snapshot_id index shard]
+        by (simp add: shard_record_sound_def)
+      then have key: "key = (index, shard)" .
+      from init[unfolded link_records_init_def, rule_format, OF has_record] obtain generation_before entry where
+        entry_member: "entry \<in> set (entries (system_sip sys))"
+        and init_status: "shards entry key = Some (Snapshots_In_Progress.Shard_init generation_before)"
+        and previous: "record_previous_ok (system_store (system_common sys)) key
+                          (Write_generation snapshot_id index shard history) generation_before" by blast
+      from delete_emit_position_ok[OF guarantee dbefore] have dok: "delete_position_ok (delete_view (system_common sys))
+           (Emit_removal_list run rewrite_map new_data published removals)" .
+      have in_removals: "\<And>blob_name uuid. blob_name \<in> fst removals \<Longrightarrow> blob_uuid blob_name = Some uuid
+          \<Longrightarrow> uuid \<in> chosen_uuids (system_common sys)"
+        using delete_removals_uuid_chosen[OF dok] .
+      have contents: "listed_files (with_added_snapshot history (snapshot_name_of snapshot_id) (reused \<union> new_files))
+                      \<subseteq> listed_files history \<union> new_files"
+        using listed_files_with_added_snapshot_subset[of history "snapshot_name_of snapshot_id" "reused \<union> new_files"]
+          reused by blast
+      have children: "generation_blobs (system_store (system_common sys')) index shard new
+          \<subseteq> {Shard_generation_blob index shard new} \<union> stored_data_blobs index shard (listed_files history)
+              \<union> stored_data_blobs index shard new_files"
+        using written contents store'
+        by (auto simp: generation_blobs_def blob_children_def stored_data_blobs_def)
+      show ?thesis
+      proof (rule Int_emptyI)
+        fix blob_name
+        assume listed: "blob_name \<in> fst removals"
+          and member: "blob_name \<in> generation_blobs (system_store (system_common sys')) index shard new"
+        from member children have "blob_name = Shard_generation_blob index shard new
+            \<or> blob_name \<in> stored_data_blobs index shard (listed_files history)
+            \<or> blob_name \<in> stored_data_blobs index shard new_files" by blast
+        then show False
+        proof (elim disjE)
+          assume "blob_name = Shard_generation_blob index shard new"
+          with in_removals[OF listed, of new] new_fresh show False by simp
+        next
+          assume "blob_name \<in> stored_data_blobs index shard new_files"
+          then obtain file_uuid where "blob_name = Data_blob index shard file_uuid" "Stored_file file_uuid \<in> new_files"
+            by (auto simp: stored_data_blobs_def)
+          with in_removals[OF listed] files_fresh show False
+            by (auto simp: image_iff)
+        next
+          assume old_file: "blob_name \<in> stored_data_blobs index shard (listed_files history)"
+          from previous key show False
+          proof (simp, elim disjE conjE exE)
+            assume "history = Map.empty"
+            with old_file show False by (simp add: stored_data_blobs_def)
+          next
+            fix previous
+            assume gen_before: "generation_before = Shard_generation previous"
+              and content: "system_store (system_common sys) (Shard_generation_blob index shard previous)
+                            = Some (Shard_generation_content history)"
+            from init_status gen_before key
+            have init': "shards entry (index, shard) = Some (Snapshots_In_Progress.Shard_init (Shard_generation previous))"
+              by simp
+            have held: "held_generation sys index shard previous"
+              unfolding held_generation_def shard_held_def
+              apply (rule disjI2)
+              apply (rule bexI[of _ entry])
+              apply (rule disjI1)
+              apply (rule init')
+              apply (rule entry_member)
+              done
+            from old_file content have in_previous:
+              "blob_name \<in> generation_blobs (system_store (system_common sys)) index shard previous"
+              by (auto simp: generation_blobs_def blob_children_def)
+            from listed dbefore have "blob_name \<in> pending_blobs sys" by (simp add: pending_blobs_def)
+            with pending[unfolded link_held_pending_blobs_def, rule_format, OF held] in_previous
+            show False by blast
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
 end
