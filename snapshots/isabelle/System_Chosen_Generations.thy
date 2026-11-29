@@ -1,5 +1,5 @@
 theory System_Chosen_Generations
-  imports System_Shard_Generation_Links Snapshots_In_Progress_Generations
+  imports System_Shard_Generation_Links Snapshots_In_Progress_Generations System_Store_Typed
 begin
 
 section \<open>The generations of the data, the finalize and the delete have chosen uuids\<close>
@@ -942,7 +942,8 @@ definition live_set :: "system \<Rightarrow> bool"
      \<and> link_finalize_data sys
      \<and> link_shard_copy sys
      \<and> link_data_wellformed sys
-     \<and> link_generations_chosen sys)"
+     \<and> link_generations_chosen sys
+     \<and> link_store_typed sys)"
 
 lemma live_set_initial:
   assumes "system_initial sys"
@@ -961,7 +962,7 @@ proof -
         link_restore_rows_initial[OF assms] link_shard_blobs_initial[OF assms] link_marker_unique_initial[OF assms]
         link_finalize_results_initial[OF assms] link_finalize_data_initial[OF assms]
         link_shard_copy_initial[OF assms] link_data_wellformed_initial[OF assms]
-        link_generations_chosen_initial[OF assms])
+        link_generations_chosen_initial[OF assms] link_store_typed_initial[OF assms])
 qed
 
 end

@@ -183,7 +183,7 @@ proof -
     and shard_blobs: "link_shard_blobs sys" and unique: "link_marker_unique sys"
     and finalize_results: "link_finalize_results sys" and finalize_data: "link_finalize_data sys"
     and shard_copy: "link_shard_copy sys" and data_wellformed: "link_data_wellformed sys"
-    and chosen_generations: "link_generations_chosen sys"
+    and chosen_generations: "link_generations_chosen sys" and store_typed: "link_store_typed sys"
     by (simp_all add: live_set_def)
   from links have created: "live_entries_created sys" and marker_links: "link_markers sys"
     by (simp_all add: snapshot_links_def)
@@ -223,6 +223,7 @@ proof -
     link_shard_copy_step[OF guarantee roots shard_copy finalize_data step]
     link_data_wellformed_step[OF guarantee data_wellformed data step]
     link_generations_chosen_step[OF guarantee chosen_generations data step]
+    link_store_typed_step[OF guarantee store_typed step]
   show ?thesis by (simp add: live_set_def)
 qed
 
