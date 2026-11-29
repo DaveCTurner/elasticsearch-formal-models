@@ -247,7 +247,7 @@ proof -
     and pending_blobs: "link_held_pending_blobs sys"
     and pending_containers: "link_held_pending_containers sys"
     and flight: "link_flight_removals sys" and report_copy: "link_report_copy sys"
-    and shard_chain: "link_shard_chain sys"
+    and shard_chain: "link_shard_chain sys" and success_blobs: "link_success_blobs sys"
     by (simp_all add: live_set_def live_set_held_def)
   from base have typed: "link_store_typed sys" and chosen: "link_generations_chosen sys"
     and finalize_data: "link_finalize_data sys" and shard_copy: "link_shard_copy sys"
@@ -293,8 +293,11 @@ proof -
     by (rule link_flight_removals_step[OF guarantee pending_blobs init records delete_slot flight step])
   have shard_chain': "link_shard_chain sys'"
     by (rule link_shard_chain_step[OF guarantee init held_ok shard_chain step])
+  from base have fresh_snapshots: "live_fresh_snapshots sys" by (simp add: live_set_base_def)
+  have success_blobs': "link_success_blobs sys'"
+    by (rule link_success_blobs_step[OF guarantee init held_ok shard_chain fresh_snapshots success_blobs step])
   from base' finalize_copy' delete_copy' fresh_rewrites' exact' init' held_ok' unlisted' held_containers'
-    cleanup' pending_blobs' pending_containers' flight' report_copy' shard_chain'
+    cleanup' pending_blobs' pending_containers' flight' report_copy' shard_chain' success_blobs'
   show ?thesis by (simp add: live_set_def live_set_held_def)
 qed
 

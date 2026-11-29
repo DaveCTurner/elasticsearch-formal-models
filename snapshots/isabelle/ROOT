@@ -135,6 +135,7 @@ session Snapshots = HOL +
     "System_Snapshot_Status_Records"
     "System_Flight_Removals"
     "System_Shard_History"
+    "System_Success_Blobs"
     "System_Confinement"
     "System_Removal_Obligations"
     "System_Obligations"

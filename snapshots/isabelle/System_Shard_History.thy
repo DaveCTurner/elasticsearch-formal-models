@@ -1439,21 +1439,6 @@ lemma link_shard_chain_initial:
   shows "link_shard_chain sys"
   using assms by (simp add: link_shard_chain_def system_initial_def sip_initial_def initial_sip_state_def)
 
-subsection \<open>The live set\<close>
-
-text \<open>
-  The live set: the clauses of the live set before the shard chain (@{const live_set_held}) and the
-  chain of the shard generations along the master's entries.
-\<close>
-
-definition live_set :: "system \<Rightarrow> bool"
-  where "live_set sys = (live_set_held sys \<and> link_shard_chain sys)"
-
-lemma live_set_initial:
-  assumes "system_initial sys"
-  shows "live_set sys"
-  using assms by (simp add: live_set_def live_set_held_initial link_shard_chain_initial)
-
 subsection \<open>What the chain gives a finalize: the shard-level blob lists only files of the generation it names\<close>
 
 lemma shard_chain_ok_member:
