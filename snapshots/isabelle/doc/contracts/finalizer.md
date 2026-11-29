@@ -1,6 +1,6 @@
 # Finalizer (FN)
 
-Status: modelled to the M5 close (a primary component proves G1, G2, G4, G5, composed in the system where FN-R1 to FN-R5 are discharged, with the assumption of FN-R1 (c); G3, failure and a stale master are not modelled). Subsystem layer. Per-row status: [status.md](status.md).
+Status: modelled to the M5 close (a primary component proves G1, G2, G4, G5, composed in the system where FN-R1 to FN-R5 are discharged, with FN-R1 (c) proved (D73); G3, failure and a stale master are not modelled). Subsystem layer. Per-row status: [status.md](status.md).
 
 ## Java
 
@@ -74,12 +74,12 @@ unreachable because the start guard needs the snapshot's root blobs absent. The 
   meanwhile); system: `obligation_finalize_shard_results_stay`. The start part is the guard `finalize_results_ok` (no system link proves it).
   (b) The results are the master's entry's `Shard_success` generations at finalization, not a value recorded earlier (D53: a ghost written once at the report is stale
   when an earlier snapshot's finalize rewrites the entry); system: `link_finalize_results`.
-  (c) **Assumption (D65, D67, accepted by M5-C): the results are covered.** Each result names a generation `g`, and the children of the shard-level `snap-S` blob of the snapshot are among the children of the shard generation
-  blob `index-g` (guard `finalize_results_covered` of `finalize_start`). *Why it holds:* SH-G1 writes the generation blob and then the shard-level blob from one set of files, and the
+  (c) **The results are covered (a theorem since D73, README A12).** Each result names a generation `g`, and the children of the shard-level `snap-S` blob of the snapshot are among the children of the shard generation
+  blob `index-g` (`finalize_results_covered`, a predicate; `finalize_start` has no guard for it). *Why it holds:* SH-G1 writes the generation blob and then the shard-level blob from one set of files, and the
   generation blob lists every file of every snapshot it holds, so for the generation the shard itself reported `snap-S` is covered. For a result rewritten by a later snapshot's finalize
   (`rewrite_generations` replaces a `Shard_success` generation by the finished snapshot's `g'`) it holds because `g'` was built on the history that includes `S`'s entry (SIP-G2 hand-over plus SH-G6, the history half of
-  SH-G1, which is **not yet modelled**). So the guard excludes nothing in the model, but the argument for the rewritten case is a sketch until SH-G6 is built. *It must go* when a fault milestone lets the two blobs
-  differ (M9, a partial write) and be replaced by the system clause `link_success_files`; scheduled in `fault-plan.md`. Depends on it: the finalize half of `obligation_removal_listed_blobs_unprotected` (`System_Listed_Steps.finalize_results_gap`).
+  SH-G1, modelled since D71). The proof is `System_Shard_History.chain_covered`, from the shard chain `link_shard_chain` and K1. *It must be replaced* when a fault milestone lets the two blobs
+  differ (M9, a partial write) by a clause that covers the failure; scheduled in `fault-plan.md`. It is used by the finalize half of `obligation_removal_listed_blobs_unprotected` (`System_Listed_Steps`).
 - **FN-R2 (publication).** The root protocol's contract holds. In the component this is two things. (a) A *guard on receiving `Published g`* (the event
   `Root_published`): `g` is above the expected generation and above `empty_repo_gen`, and the root blob of `g` holds exactly the data FN sent (RP-G4 and RP-G6,
   restated). (b) The rely conjuncts `rely_finalize_expected_stays` (the root `index-<expected>` and what its data reaches stay until the request is sent) and
@@ -113,7 +113,7 @@ claim and write had already happened (RP). A finalize that reports failure may h
 ## Assumptions and Java issues this contract depends on (M5-C)
 
 A3 (fresh UUIDs; FN-R3, `rely_finalize_fresh`), **JAVA-8** (the snapshot id is generated afresh when the create task runs; FN-R3, a Java change, `JAVA-ISSUES.md`), A9 (FN-R5, JAVA-5: any version of a snapshot's metadata is valid),
-**JAVA-6** (the root generation is resolved before a write, so the finalize's expected generation is the safe generation: `link_expected_safe`, FN-R2), the guard `finalize_results_covered` (FN-R1 (c), D65) and the start guard `finalize_results_ok`.
+**JAVA-6** (the root generation is resolved before a write, so the finalize's expected generation is the safe generation: `link_expected_safe`, FN-R2), and the start guard `finalize_results_ok` (proved implied, D74; FN-R1 (c) is a theorem, D73).
 Across a session boundary FN-R3 is open (M7).
 
 ## Existing model
