@@ -579,4 +579,38 @@ next
   then show ?thesis by simp
 qed
 
+subsection \<open>A completed entry stays as it is while its finalization is in the slot\<close>
+
+text \<open>
+  While the write slot holds a finalization, no rule changes a completed entry (the finalization
+  itself is the one that removes it, and a delete cannot run), so the shard statuses that the
+  finalization was started from are the ones that it finishes with.
+\<close>
+
+lemma sip_step_finalizing_keeps_entry:
+  assumes "sip_step state event state'" and "exclusion state"
+    and "write_task state = Write_finalizing finalizing_snapshot expected"
+    and "entry \<in> set (entries state)" and "completed entry"
+  shows "(\<exists>snapshot_id new_generation.
+            event = Some (Receive_finalize_response (Finalize_done snapshot_id new_generation)))
+         \<or> (write_task state' = write_task state \<and> entry \<in> set (entries state'))"
+  using assms(1)
+proof (cases rule: sip_step.cases)
+  case (update_shard_snapshot_status snapshot_id index shard generation before entry0 after previous)
+  from update_shard_snapshot_status have "entry \<noteq> entry0"
+    using assms(5) by (auto simp: completed_def)
+  with update_shard_snapshot_status assms(4) have "entry \<in> set before \<or> entry \<in> set after" by auto
+  then have "entry \<in> set (before @ hand_over_shard (index, shard) generation after)"
+    using hand_over_keeps_completed[rule_format, of entry after "(index, shard)" generation] assms(5) by auto
+  with update_shard_snapshot_status show ?thesis by simp
+next
+  case (finalize_snapshot_done snapshot_id generation before entry0 after)
+  then show ?thesis by blast
+next
+  case (finish_delete_snapshots generation new_shard_generations before deletion after)
+  with assms(2,3) have False
+    by (auto simp: exclusion_def delete_excludes_work_def executing_deletion_def)
+  then show ?thesis by simp
+qed (use assms(2,3,4) in \<open>auto simp: exclusion_def write_slot_exclusion_def cleanup_excludes_operations_def\<close>)
+
 end
