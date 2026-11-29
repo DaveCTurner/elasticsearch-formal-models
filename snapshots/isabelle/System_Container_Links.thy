@@ -200,6 +200,7 @@ lemma system_step_sip_indices:
   assumes "system_step participants sys sys'"
   shows "system_sip sys' = system_sip sys
          \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
+                    \<and> event_indices event \<subseteq> system_minted_indices sys'
                     \<and> (event_indices event \<noteq> {} \<longrightarrow> create_indices_ok sys event))"
   using assms by (cases rule: system_step.cases) (auto simp: event_indices_def)
 
@@ -207,15 +208,17 @@ lemma live_indices_entries:
   assumes "system_step participants sys sys'" and "index \<in> entry_indices (system_sip sys')"
   shows "index \<in> entry_indices (system_sip sys)
          \<or> index \<in> register_indices sys
-         \<or> index \<notin> system_minted_indices sys"
+         \<or> (index \<notin> system_minted_indices sys \<and> index \<in> system_minted_indices sys')"
   using system_step_sip_indices[OF assms(1)]
 proof
   assume "system_sip sys' = system_sip sys"
   with assms(2) show ?thesis by simp
 next
   assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
+                  \<and> event_indices event \<subseteq> system_minted_indices sys'
                   \<and> (event_indices event \<noteq> {} \<longrightarrow> create_indices_ok sys event)"
   then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
+    and minted: "event_indices event \<subseteq> system_minted_indices sys'"
     and ok: "event_indices event \<noteq> {} \<longrightarrow> create_indices_ok sys event" by blast
   from sip_step_entry_indices[OF step] assms(2)
   have "index \<in> entry_indices (system_sip sys) \<or> index \<in> event_indices event" by auto
@@ -224,7 +227,7 @@ next
     assume member: "index \<in> event_indices event"
     with ok have "create_indices_ok sys event" by auto
     with member show ?thesis
-      by (auto simp: create_indices_ok_def register_indices_def safe_data_indices_def)
+      using minted by (auto simp: create_indices_ok_def register_indices_def safe_data_indices_def)
   qed simp
 qed
 

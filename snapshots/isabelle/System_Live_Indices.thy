@@ -177,7 +177,8 @@ lemma live_indices_step:
     and "link_register_safe sys" and "link_expected_safe sys" and "link_results sys"
     and "link_markers_init sys" and "link_root_data sys"
     and "system_step participants sys sys'" and "index \<in> live_indices sys'"
-  shows "index \<in> live_indices sys \<or> index \<notin> system_minted_indices sys"
+  shows "index \<in> live_indices sys
+         \<or> (index \<notin> system_minted_indices sys \<and> index \<in> system_minted_indices sys')"
 proof -
   from assms(10) have "index \<in> entry_indices (system_sip sys')
                        \<or> index \<in> shard_record_indices (system_shard sys')
