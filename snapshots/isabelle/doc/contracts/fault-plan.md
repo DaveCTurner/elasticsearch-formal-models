@@ -1,0 +1,50 @@
+# Fault plan: the contract rows each later milestone will weaken (M5-C)
+
+Written at the close of M5 so that M7 starts with a list. Source: the 'May change' notes of [../invariants.md](../invariants.md), the rows of [status.md](status.md) marked 'by construction', and the plan in `README.md` section 6. A row 'weakened' by a milestone is one whose current proof uses a fact that the milestone removes (one master, one outcome per operation, no node failure, a current view of the data). 'Guard' is a precondition of a rule that stands for an unproved fact. Not mechanised: the reviewer's reading. The user may reorder milestones; the rows move with the fault they depend on.
+
+## Debts to settle first (not a fault)
+
+| Debt | What | Scheduled |
+| --- | --- | --- |
+| D65 `finalize_results_covered`, README A12 | Accepted as an assumption of the finalizer (`finalizer.md` FN-R1 (c), M5-C). Its argument for a rewritten result needs SH-G6. Becomes `link_success_files` (a `live_set` clause). | Build SH-G6 in **M6.1** (create); prove `link_success_files` and delete the guard in **M6.2** at the latest; must go before **M9** whichever happens. |
+| DC-R7 `delete_data_sound` (guard) | Found by M5-C: no system clause proves `history_sound` and `inj_on snapshot_name_of`. | Prove `link_history_sound` over SH-G6 in **M6.2** (delete use case), replacing the guard; `fault-plan` entry for M9. |
+| `finalize_results_ok` (guard) and the other start guards | The start part of FN-R1. Not audited by M5-C beyond the three above. | Audit in **M6.1** against the links; record each in `doc/invariants.md` section 8. |
+
+## M7: store outcomes, zombie masters, ambiguous writes, sessions (phase F, first)
+
+- BC-G1, BC-G3, BC-G4 gain failure outcomes (failed without effect, took effect but reported failure, partial blob, partial delete); BC-G2 and A9 stay but the clause `link_store_typed` loses its basis (ambiguous overwrites).
+- CS-G1 to CS-G3 and SIP-R3 (sessions, zombie masters, ambiguous tasks); RP-R1, RP-R5 and RP-R7 (by construction today); RP-G4 (the rejected commit is never exercised), RP-G5, RP-G6 (a zombie breaks the proof, M2.5), RP-G7 and RP-R6 (JAVA-6, built here).
+- FN-G3, DC-G3 and DC-G4 (failed or ambiguous publish: cleanup deferred, orphans), SH-G3; FN-R3, DC-R4 and SH-R3 across sessions (JAVA-8, #167743).
+- Invariants that may change: `link_register_safe`, `link_expected_safe`, `link_root_data`, `link_old_data`, `link_finalize_slot`, `link_delete_slot` (a superseded master's task fails: A2), `live_entries_created` (retried create), `link_store_typed`, `link_finalize_created`, L4 `live_root_blobs`. The joint commit (D68) stays one step; what changes is that the register and SIP can disagree after a failed or ambiguous commit.
+- Assumptions released: A9 partly; JAVA-6 and JAVA-8 become obligations of the model, not assumptions.
+
+## M8: remote read-only cluster
+
+RR-G1 to RR-G4 and RR-R1 to RR-R6 built; RP-G8 (every generation an outside reader can read is intact; today only the safe generation, and the model's older generations may reference removed shard blobs), DC-G7 (no retention window, JAVA-3: exercised for the first time), BC-G5 (listing), A10. Invariants: L4 `live_root_blobs` and `live_publications` (a root read through a stale listing).
+
+## M9: shard failure, node failure, disconnects, reassignment
+
+SH-G3, SH-G6, SH-G8-like rows (SIP-G6 stale result rejected, SIP-G8 terminal states, SIP-G1 and SIP-G2 with statuses other than `INIT`, `SUCCESS`, `QUEUED`), SH-R1, SH-R2; FN-R1 (c) and the D65 guard must be replaced by the clause (the shard-level blob and the generation blob can differ after a partial write); DC-R7's guard likewise.
+Invariants: `link_store_typed` (partial blobs, JAVA-4), `link_data_wellformed`, `link_generations_chosen`, `link_snapshot_statuses*`, `link_records_active`, `link_records_init` (a record whose node vanished), `link_finalize_results` (failed shards give no result), `link_flight_removals`, `live_minted` (a failed create leaves a container), the held-generation clauses K1 to K3c (JAVA-1: a generation recorded after a failed shard snapshot). The `Shard_init`-only shard status set of the shard snapshotter and the common status type unify here (M5-R proposal, D69).
+
+## M10: clone and the repository cleanup operation
+
+SIP-G4 (the cleanup operation), SIP-G7 (clones as in-use), DC-G1 and DC-G2 (the protected set gains the clone sources; the finalize context's obsolete generations are no longer empty), DC-R1, DC-R3. Invariants: `link_held_cleanup` (K3a) and the cleanup list (`FN-G5`), `live_delete_listed`.
+
+## M11: new-master takeover and generation recovery
+
+MT-G1 to MT-G6, MT-R1 to MT-R4; FN-G4 (idempotent add after a takeover), FN-R3 (MT-G4), RP-G7, RP-R6, SIP-R1 to SIP-R3, CS-G3. JAVA-11 (a delete through an ABA failover) is the takeover proof obligation for DC-G4 and DC-G5: the argument is the delete's entry (`snapshots-in-progress.md`). Invariants: `link_finalize_slot`, `link_delete_slot` (takeover must recover the slot), `link_finalize_created`, `link_snapshot_status_unique`, `link_records_init`, `link_held_*`, `link_expected_safe`.
+
+## M12 to M16
+
+- **M12, store-weakening sweep:** BC-G2, A9, SH-R4, FN-R5, RS-R4, RR-R5 (all by construction); `link_store_typed`.
+- **M13, M14:** A7 (disjoint namespaces; BC-R1) and repository format versions (RP and FN data formats, RP-G7 resolution rules). No contract row changes before the rows are written.
+- **M16:** CS-G5 and MT-G6 (loss of the in-progress queues, JAVA-7).
+
+## M17: the repository object's local view of the repository data
+
+RP-G1 (the model reads `pending` from the cluster state, the Java from a cached field: JAVA-6), RP-G8, RS-R5, the A11 assumption that a create reads the safe data current when its task runs (JAVA-12): the guard `create_indices_ok` becomes a theorem about the local view. Invariants: `link_entries_minted`, `link_register_safe` (the master's view of the data), L3 `dropping_containers` (a create whose resolution is stale).
+
+## M18: restores that never fail for missing objects
+
+RS-G2 strengthened from 'readable while in use' to 'a started restore never fails', RS-R2 and RS-R5; the guard `restore_starts_safe` (D42, JAVA-9) is dropped and restated as a rely on the data of the run. Invariants: `link_restore_rows`, `link_restores`, `link_delete_targets`, `link_old_data`.
