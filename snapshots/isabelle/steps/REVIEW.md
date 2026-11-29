@@ -96,3 +96,8 @@ Write `steps/M<n>-R-report.md` (under 60 lines):
 
 Update the milestone's review row in `steps/README.md` to done with the work commit hash. The
 milestone is closed (and tagged) by the orchestrator after reading your report.
+
+## Keep the invariants document current (D55)
+
+From M5-R on, each milestone review updates `doc/invariants.md`: add the invariants and links the milestone introduced, restate the ones it changed (say which assumption broke and why), and update the 'where it is likely
+to change' notes of the rest. If a fault milestone makes an invariant false, the document says so and links the decision that replaced it.

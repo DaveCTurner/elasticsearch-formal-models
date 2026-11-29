@@ -45,3 +45,17 @@ split or narrow imports.
 The full build passes with no `sorry` after each step; every statement unchanged (the comparison is in the report); no theory over about 800 lines unless justified; `doc/system-digest.md` exists and is
 linked; CONVENTIONS.md section 2 lists the new layout; `ROOT` is in dependency order. `steps/M5-R-report.md` (up to 70 lines): baseline, what moved where, sizes and speeds before and after, and
 what M5.6's successor should know (new theory names for the lemmas in `steps/M5-9-report.md`; update that report's lemma locations). Commit after each split. Update M5-R in `steps/README.md`.
+
+## The invariants document (D55): part of the milestone review proper, after M5.6 finishes
+
+Write `doc/invariants.md`: the system's safety argument as a sequence of invariants, in plain language, for a reader who was not there when they were found. Cover every `live_set` clause (L1a, L1b, `dropping_containers`/L3, L4,
+`live_publications`, `live_delete_listed`, and the others) and every link (`link_*`, `snapshot_links`, `container_links` and their members). For each, give:
+
+1. **Meaning**, in one or two sentences, with the Isabelle definition's name and theory.
+2. **What it ties together** (which components' state, which shared objects).
+3. **Why it is needed**: which proof or obligation uses it (name the lemma or locale hypothesis it discharges).
+4. **What makes it true**: the assumption or modelling choice it depends on (for example: the root commit and the entry update are two steps with the write slot held; A3 and A11; JAVA-6, JAVA-8, JAVA-9, JAVA-10, JAVA-12; creates read the current safe data; restores start on the safe data).
+5. **An interleaving that breaks it** if the key condition were removed (a short step-by-step trace using the model's step names), taken from the decision log where one was found (D34 false L3, D52 marker link, D53 stale shard generation).
+6. **Where it is likely to change**: which later milestone (M7 ambiguous writes and zombie masters, M9 shard and node failure, M11 takeover, M17 the repository's local view) is likely to weaken or restate it, and why.
+
+Start with a one-page overview of the argument ('why a listed blob is never in use', 'why a snapshot's blobs are never removed under it', 'why the register and the master's view stay in step'), then the list of invariants in dependency order. Use `doc/system-digest.md`, `doc/decisions.md` and `steps/M5-9-report.md` as sources, and the theory index to find definitions. Also add a table at the end mapping each assumption (A3, A9, A11 and the JAVA issues) to the invariants that depend on it. Keep it to what the theories prove: do not claim anything the theories do not state. Commit, and link it from README.md and DESIGN.md.
