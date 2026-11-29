@@ -290,18 +290,22 @@ text \<open>
   lists was listed by the history, which the record already relied on.
 \<close>
 
-lemma shard_protects_write_generation:
+lemma shard_protects_write_generation_fresh:
   assumes "write_generation_blob records shared records' shared'"
     and "shard_guarantee records shared"
   shows "\<exists>snapshot index shard new_generation new_files.
            shard_protects records' shared'
              \<subseteq> shard_protects records shared
                \<union> insert (Shard_generation_blob index shard new_generation)
-                    (stored_data_blobs index shard new_files)"
+                    (stored_data_blobs index shard new_files)
+           \<and> new_generation \<notin> chosen_uuids shared
+           \<and> data_file_uuid ` new_files \<inter> chosen_uuids shared = {}"
 proof -
   from assms(1) obtain snapshot index shard history new_generation reused new_files response
     where has_record: "records (index, shard) = Some (Write_generation snapshot index shard history)"
     and reused: "reused \<subseteq> listed_files history"
+    and fresh_generation: "new_generation \<notin> chosen_uuids shared"
+    and fresh_files: "data_file_uuid ` new_files \<inter> chosen_uuids shared = {}"
     and wrote: "(response, shard_store shared') \<in>
                   write_blob
                       False
@@ -399,8 +403,18 @@ proof -
       qed
     qed
   qed
-  ultimately show ?thesis by blast
+  ultimately show ?thesis using fresh_generation fresh_files by blast
 qed
+
+lemma shard_protects_write_generation:
+  assumes "write_generation_blob records shared records' shared'"
+    and "shard_guarantee records shared"
+  shows "\<exists>snapshot index shard new_generation new_files.
+           shard_protects records' shared'
+             \<subseteq> shard_protects records shared
+               \<union> insert (Shard_generation_blob index shard new_generation)
+                    (stored_data_blobs index shard new_files)"
+  using shard_protects_write_generation_fresh[OF assms] by blast
 
 text \<open>An upload writes a data blob, which no record reads the content of: the footprint is unchanged.\<close>
 
