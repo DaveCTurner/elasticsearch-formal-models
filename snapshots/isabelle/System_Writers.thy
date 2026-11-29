@@ -375,7 +375,8 @@ lemma delete_step_fresh:
                uuid \<notin> chosen_uuids shared
                \<and> uuid \<in> chosen_uuids shared'
                \<and> delete_store shared'
-                   = (delete_store shared)(Shard_generation_blob index shard uuid \<mapsto> content))"
+                   = (delete_store shared)(Shard_generation_blob index shard uuid \<mapsto> content)
+               \<and> content_fits (Shard_generation_blob index shard uuid) content)"
   using assms unfolding delete_step_def
 proof (elim disjE conjE exE)
   assume "delete_list_root_blobs local shared local' shared'"
@@ -431,7 +432,11 @@ next
     \<rparr>"
     by (auto simp: delete_write_shard_generation_def)
   from write_blob_overwrite[OF written] shared' fresh
-  show ?thesis by auto
+  show ?thesis
+    by (intro disjI2 exI[of _ "fst key"] exI[of _ "snd key"] exI[of _ new_uuid]
+        exI[of _ "Shard_generation_content
+                    (retain_entries (surviving_names (run_old run) (run_targets run) (fst key)) entries)"]
+        conjI; simp add: content_fits_def)
 next
   fix targets expected
   assume "delete_start targets expected local shared local' shared'"
