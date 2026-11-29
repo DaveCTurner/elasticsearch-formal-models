@@ -180,6 +180,25 @@ definition create_indices_ok :: "system \<Rightarrow> sip_event option \<Rightar
         \<or> index \<notin> system_minted_indices sys)"
 
 text \<open>
+  The name of a create is not the name of a snapshot of the repository data
+  (@{text SnapshotsServiceUtils.ensureSnapshotNameAvailableInRepo}, called by the create task at
+  @{text "SnapshotsService.java:2132"} on the data that the task was created with, and again at
+  @{text "SnapshotsService.java:457"} for a clone). The model reads the data of the safe
+  generation at the step (the JAVA-12 assumption: the data the task carries is the safe data
+  current when the task runs); the entries are checked by the rule @{text create_snapshot} itself
+  (@{text ensureSnapshotNameNotRunning}). The Java throws @{text SnapshotNameAlreadyInUseException},
+  a failure that the model does not run on, as for the other guards of a create.
+\<close>
+
+definition create_name_ok :: "system \<Rightarrow> sip_event option \<Rightarrow> bool"
+  where "create_name_ok sys event =
+    (\<forall>snapshot_id keys. event = Some (Create_snapshot snapshot_id keys)
+       \<longrightarrow> (\<forall>repository_data.
+              repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+                = Some repository_data
+              \<longrightarrow> snapshot_name_of snapshot_id \<notin> snapshot_name_of ` snapshots repository_data))"
+
+text \<open>
   The result that the master records when it accepts a shard's report: the generation the shard
   reported, for the snapshot and the shard.
 \<close>
@@ -207,6 +226,7 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
          sip_local_event (system_sip sys) event;
          event_snapshots event \<inter> system_created sys = {};
          create_indices_ok sys event;
+         create_name_ok sys event;
          sys' = sys\<lparr>
            system_sip            := sip_after,
            system_created        := system_created sys \<union> event_snapshots event,

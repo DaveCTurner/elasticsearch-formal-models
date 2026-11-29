@@ -267,7 +267,7 @@ proof (cases rule: system_step.cases)
     and nd: "\<forall>reported shards. event \<noteq> Some (Receive_delete_published reported shards)"
     and nc: "\<forall>reported. event = Some (Cleanup_done reported) \<longrightarrow> reported = safe_generation (system_sip sys)"
     by simp_all
-  from sip_step_copy_stays[OF sip_alone(2) nf nd] sip_step_safe_stays[OF sip_alone(2) nf nd nc] sip_alone(6)
+  from sip_step_copy_stays[OF sip_alone(2) nf nd] sip_step_safe_stays[OF sip_alone(2) nf nd nc] sip_alone(7)
   show ?thesis by simp
 next
   case (shard_result result shard_after shared_after sip_after)
