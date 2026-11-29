@@ -168,8 +168,8 @@ definition finalize_results_covered :: "repository_blob_store \<Rightarrow> snap
   where "finalize_results_covered repository_store snapshot results =
     (\<forall>index shard generation. results (index, shard) = Some generation
        \<longrightarrow> (\<exists>uuid. generation = Shard_generation uuid
-                  \<and> blob_children repository_store (Shard_snapshot_blob index shard snapshot)
-                      \<subseteq> blob_children repository_store (Shard_generation_blob index shard uuid)))"
+                 \<and> blob_children repository_store (Shard_snapshot_blob index shard snapshot)
+                     \<subseteq> blob_children repository_store (Shard_generation_blob index shard uuid)))"
 
 subsection \<open>The rules\<close>
 

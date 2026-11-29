@@ -178,7 +178,7 @@ proof -
     from shard_protects_read_history[OF this shard_g] member view' show ?thesis by auto
   next
     assume wg: "write_generation_blob (system_shard sys) (shard_view (system_common sys)) (system_shard sys') shared'"
-    from shard_protects_write_generation_fresh[OF wg shard_g]
+    from shard_protects_write_generation[OF wg shard_g]
     obtain snapshot index shard new_generation new_files where
       sub: "shard_protects (system_shard sys') shared'
             \<subseteq> shard_protects (system_shard sys) (shard_view (system_common sys))
@@ -209,7 +209,7 @@ proof -
     from shard_protects_upload_data[OF this shard_g] member view' show ?thesis by auto
   next
     assume ws: "write_shard_level_snapshot_blob (system_shard sys) (shard_view (system_common sys)) (system_shard sys') shared'"
-    from shard_protects_write_snapshot_blob_record[OF ws shard_g]
+    from shard_protects_write_snapshot_blob[OF ws shard_g]
     obtain snapshot index shard new_generation files where
       sub: "shard_protects (system_shard sys') shared'
             \<subseteq> shard_protects (system_shard sys) (shard_view (system_common sys))
@@ -402,7 +402,7 @@ proof (elim disjE conjE exE)
   next
     fix key
     assume "delete_write_shard_generation key local shared local' shared'"
-    from delete_protects_write_shard_generation_fresh[OF this guarantee] member show ?thesis by blast
+    from delete_protects_write_shard_generation[OF this guarantee] member show ?thesis by blast
   qed
 next
   fix targets expected

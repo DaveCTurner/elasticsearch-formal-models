@@ -290,7 +290,7 @@ text \<open>
   lists was listed by the history, which the record already relied on.
 \<close>
 
-lemma shard_protects_write_generation_fresh:
+lemma shard_protects_write_generation:
   assumes "write_generation_blob records shared records' shared'"
     and "shard_guarantee records shared"
   shows "\<exists>snapshot index shard new_generation new_files.
@@ -406,16 +406,6 @@ proof -
   ultimately show ?thesis using fresh_generation fresh_files by blast
 qed
 
-lemma shard_protects_write_generation:
-  assumes "write_generation_blob records shared records' shared'"
-    and "shard_guarantee records shared"
-  shows "\<exists>snapshot index shard new_generation new_files.
-           shard_protects records' shared'
-             \<subseteq> shard_protects records shared
-               \<union> insert (Shard_generation_blob index shard new_generation)
-                    (stored_data_blobs index shard new_files)"
-  using shard_protects_write_generation_fresh[OF assms] by blast
-
 text \<open>An upload writes a data blob, which no record reads the content of: the footprint is unchanged.\<close>
 
 lemma shard_protects_upload_data:
@@ -500,7 +490,7 @@ text \<open>
   are among those of the new generation blob, which the record relies on already.
 \<close>
 
-lemma shard_protects_write_snapshot_blob_record:
+lemma shard_protects_write_snapshot_blob:
   assumes "write_shard_level_snapshot_blob records shared records' shared'"
     and "shard_guarantee records shared"
   shows "\<exists>snapshot index shard new_generation files.
@@ -574,15 +564,6 @@ proof -
   qed
   ultimately show ?thesis using has_record by blast
 qed
-
-lemma shard_protects_write_snapshot_blob:
-  assumes "write_shard_level_snapshot_blob records shared records' shared'"
-    and "shard_guarantee records shared"
-  shows "\<exists>snapshot index shard.
-           shard_protects records' shared'
-             \<subseteq> shard_protects records shared
-               \<union> {Shard_snapshot_blob index shard snapshot}"
-  using shard_protects_write_snapshot_blob_record[OF assms] by blast
 
 text \<open>The report removes the record, and the footprint shrinks by its blobs.\<close>
 
