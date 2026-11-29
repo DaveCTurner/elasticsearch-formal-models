@@ -24,16 +24,14 @@ text \<open>
   generation blob that is intact. The rely conjuncts on the markers follow from it: the other steps
   do not add a marker, and they do not remove the blobs the markers name (the protected set).
 
-  Two obligations are not conjuncts of a rely. The removal tails receive a list only when it avoids
-  the protected set, which is a guard of their receive rule (@{text removal_create_record}). That
-  the list that the finalizer or the delete emits satisfies the guard in the state of the emission
-  is what keeps the emission from being blocked. It is not needed for safety (a blocked step is
-  not a step) but it is the statement that DC-G2 holds of the lists the system produces, so it is
-  an obligation too.
+  The statements that the lists the finalizer and the delete emit avoid the protected set (so that
+  the guard of @{text removal_create_record} does not block the emission) are not obligations: a
+  blocked step is not a step, so safety does not need them, and that the emission is never blocked
+  is a progress property, which this model does not state.
 \<close>
 
 text \<open>
-  The live set (@{text System_Live_Set}) is what the six obligations need: each takes it as a
+  The live set (@{text System_Live_Set}) is what the two obligations need: each takes it as a
   premise. The closure proves it together with the guarantees in one induction
   (@{text System_Closure}), because the obligations need it and its preservation needs the
   guarantees. Its preservation by every step is a theorem of @{text System_Closure}.
@@ -52,20 +50,6 @@ locale system_obligations =
            (system_removal sys)
            (removal_shared_of sys)
            (removal_shared_of sys')"
-    and obligation_removal_finalize_list_unprotected:
-    "\<lbrakk> system_reachable sys; system_guarantee sys; live_set sys;
-       system_finalize sys = Some (Emit_cleanup_list
-                                       snapshot_id
-                                       expected
-                                       existing
-                                       new_data
-                                       published
-                                       cleanup_list) \<rbrakk> \<Longrightarrow>
-       cleanup_list \<inter> system_protected (removal_shared_of sys) = {}"
-    and obligation_removal_delete_list_unprotected:
-    "\<lbrakk> system_reachable sys; system_guarantee sys; live_set sys;
-       system_delete sys = Some (Emit_removal_list run rewrite_map new_data published removals) \<rbrakk> \<Longrightarrow>
-       fst removals \<inter> system_protected (removal_shared_of sys) = {}"
 
 context system_obligations
 begin

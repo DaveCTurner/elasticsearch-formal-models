@@ -407,3 +407,7 @@ Entry format:
   - Why: the container obligations are independent of the held-generations invariant (D56).
   - Risk and how to reverse: none for the model; proof aids.
 
+- **D59: the two emission obligations are removed from the locale, not proved** (my decision, M5.6; coordinator to confirm)
+  - Decision: `obligation_removal_finalize_list_unprotected` and `obligation_removal_delete_list_unprotected` said that the list a finalize or a delete emits avoids the protected set, so the guard of `removal_create_record` does not block the emission. No proof used them. A blocked step is not a step, so the safety result does not need them; that the emission is never blocked is a progress property, outside the scope (feedback: safety, not liveness). They are deleted from `system_obligations`, which keeps `obligation_marker_previous` and `obligation_removal_listed_blobs_unprotected`.
+  - Why: unused hypotheses; discharging them is the same work as P1 for the lists, which is needed anyway for the two that remain.
+  - Risk and how to reverse: if the coordinator wants the non-blocking statement, restate it as a theorem once P1 for the lists is proved (it is the list-shape lemma applied to the emission).
