@@ -102,3 +102,8 @@ session Snapshots = HOL +
     "System_Container_Links"
     "System_Obligations"
     "System_Closure"
+
+session Snapshots_Growth in "growth" = Snapshots +
+  options [timeout = 600]
+  theories
+    "System_Index_Growth"
