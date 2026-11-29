@@ -551,4 +551,62 @@ next
   qed
 qed
 
+lemma shard_chain_ok_rewrite_none:
+  assumes "shards finished key = None"
+  shows "shard_chain_ok store key current (map (rewrite_generations finished) entry_list)
+         = shard_chain_ok store key current entry_list"
+  using assms
+  by (induction entry_list arbitrary: current)
+     (auto simp: rewrite_generations_def success_files_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+
+lemma shard_chain_end_rewrite_none:
+  assumes "shards finished key = None"
+  shows "shard_chain_end key current (map (rewrite_generations finished) entry_list)
+         = shard_chain_end key current entry_list"
+  using assms
+  by (induction entry_list arbitrary: current)
+     (auto simp: rewrite_generations_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+
+lemma gens_present_append:
+  "gens_present store key current (first @ second)
+   \<Longrightarrow> gens_present store key current first \<and> gens_present store key current second"
+  unfolding gens_present_def by auto
+
+lemma shard_chain_ok_finalize:
+  assumes ok: "shard_chain_ok store key current (before @ finished # after)"
+    and present: "gens_present store key current (before @ finished # after)"
+    and completed: "completed finished"
+  shows "shard_chain_ok store key
+           (case shards finished key of
+              Some (Shard_Snapshot_Status.Shard_success shard_gen) \<Rightarrow> shard_gen
+            | _ \<Rightarrow> current)
+           (map (rewrite_generations finished) before @ after)"
+proof (cases "shards finished key")
+  case None
+  from ok have "shard_chain_ok store key current before"
+    and "shard_chain_ok store key (shard_chain_end key current before) (finished # after)"
+    by (simp_all add: shard_chain_ok_append)
+  with None have "shard_chain_ok store key current before"
+    and "shard_chain_ok store key (shard_chain_end key current before) after" by simp_all
+  then show ?thesis using None
+    by (simp add: shard_chain_ok_append shard_chain_ok_rewrite_none[OF None] shard_chain_end_rewrite_none[OF None])
+next
+  case (Some status)
+  with completed obtain shard_gen where success: "status = Shard_Snapshot_Status.Shard_success shard_gen"
+    unfolding completed_def by blast
+  with Some have finished: "shards finished key = Some (Shard_Snapshot_Status.Shard_success shard_gen)" by simp
+  from ok have ok_before: "shard_chain_ok store key current before"
+    and ok_rest: "shard_chain_ok store key (shard_chain_end key current before) (finished # after)"
+    by (simp_all add: shard_chain_ok_append)
+  from ok_rest finished have ok_after: "shard_chain_ok store key shard_gen after"
+    and extends: "generation_extends store key (shard_chain_end key current before) shard_gen" by simp_all
+  from present finished have present_before: "gens_present store key current before"
+    and present_gen: "generation_entries store key shard_gen \<noteq> None"
+    unfolding gens_present_def by auto
+  have "shard_chain_ok store key shard_gen (map (rewrite_generations finished) before)"
+    by (rule shard_chain_ok_rewrite[OF ok_before present_before extends present_gen finished])
+  then show ?thesis using Some success ok_after finished
+    by (simp add: shard_chain_ok_append shard_chain_end_rewrite)
+qed
+
 end
