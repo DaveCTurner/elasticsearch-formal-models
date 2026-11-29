@@ -303,4 +303,158 @@ lemma delete_step_expected:
          \<or> (\<exists>position. local = Some position \<and> delete_position_expected position = Some expected)"
   using delete_step_shape[OF assms(1)] assms(2,3) by (elim disjE exE conjE) auto
 
+
+subsection \<open>What the master's steps do to the safe generation\<close>
+
+lemma sip_step_safe_cases:
+  assumes "sip_step state event state'"
+  shows "safe_generation state' = safe_generation state
+         \<or> (\<exists>snapshot_id reported. event = Some (Receive_finalize_response (Finalize_done snapshot_id reported))
+                                   \<and> safe_generation state' = reported)
+         \<or> (\<exists>reported shard_gens. event = Some (Receive_delete_done reported shard_gens)
+                                  \<and> safe_generation state' = reported)
+         \<or> (\<exists>reported. event = Some (Cleanup_done reported) \<and> safe_generation state' = reported)"
+  using assms
+  by (cases rule: sip_step.cases)
+     (auto simp: finalize_snapshot_state_def finish_delete_state_def Let_def)
+
+lemma sip_step_send_finalize:
+  assumes "sip_step
+               state
+               (Some (Send_finalize_request (Finalize_start snapshot_id expected)))
+               state'"
+  shows "expected = safe_generation state \<and> safe_generation state' = safe_generation state"
+  using assms by (cases rule: sip_step.cases) auto
+
+lemma sip_step_send_delete:
+  assumes "sip_step state (Some (Send_delete_request (Delete_start targets expected))) state'"
+  shows "expected = safe_generation state \<and> safe_generation state' = safe_generation state"
+  using assms by (cases rule: sip_step.cases) auto
+
+lemma sip_step_finalize_done:
+  assumes "sip_step
+               state
+               (Some (Receive_finalize_response (Finalize_done snapshot_id reported)))
+               state'"
+  shows "safe_generation state' = reported"
+  using assms
+  by (cases rule: sip_step.cases) (auto simp: finalize_snapshot_state_def Let_def)
+
+lemma sip_step_delete_done:
+  assumes "sip_step state (Some (Receive_delete_done reported shard_gens)) state'"
+  shows "safe_generation state' = reported"
+  using assms
+  by (cases rule: sip_step.cases) (auto simp: finish_delete_state_def Let_def)
+
+subsection \<open>The generation of the register\<close>
+
+lemma root_step_generation_stays:
+  assumes "root_guarantee local shared" and "root_protocol_step local shared event local' shared'"
+    and "\<forall>new. event \<noteq> Some (Root_answered (Published new))"
+  shows "generation (root_metadata shared') = generation (root_metadata shared)"
+  using root_step_generation_change[OF assms(1,2)] assms(3) by blast
+
+lemma root_step_published:
+  assumes "root_protocol_step local shared (Some (Root_answered (Published new))) local' shared'"
+  shows "generation (root_metadata shared') = new"
+  using assms
+  unfolding root_protocol_step_def root_set_pending_generation_def root_ensure_safe_generation_exists_def
+    root_mark_repo_corrupted_def root_write_index_blob_def root_start_write_index_gen_def
+    root_set_safe_generation_def set_safe_generation_task_def
+  by (elim disjE exE conjE) (auto split: if_splits write_response.splits)
+
+lemma slots_exclusive:
+  assumes "link_finalize_slot sys" and "link_delete_slot sys"
+    and "system_finalize sys = Some position" and "\<not> finalize_position_emitting position"
+    and "system_delete sys = Some other" and "\<not> delete_position_emitting other"
+  shows False
+  using assms by (auto simp: link_finalize_slot_def link_delete_slot_def)
+
+text \<open>
+  The register's generation is the safe generation of the master, except while a finalize has
+  committed a new root and not yet reported it (a finalize at its report) or a delete has (a delete at
+  its report): then it is the generation that operation published.
+\<close>
+
+definition link_register_safe :: "system \<Rightarrow> bool"
+  where "link_register_safe sys =
+    ((\<forall>position reported. system_finalize sys = Some position
+        \<longrightarrow> finalize_published position = Some reported
+        \<longrightarrow> generation (system_metadata (system_common sys)) = reported)
+     \<and> (\<forall>position reported. system_delete sys = Some position
+        \<longrightarrow> delete_published position = Some reported
+        \<longrightarrow> generation (system_metadata (system_common sys)) = reported)
+     \<and> ((\<forall>position. system_finalize sys = Some position \<longrightarrow> finalize_published position = None)
+        \<longrightarrow> (\<forall>position. system_delete sys = Some position \<longrightarrow> delete_published position = None)
+        \<longrightarrow> generation (system_metadata (system_common sys)) = safe_generation (system_sip sys)))"
+
+lemma link_register_safe_initial:
+  assumes "system_initial sys"
+  shows "link_register_safe sys"
+  using assms
+  by (simp add: link_register_safe_def system_initial_def sip_initial_def initial_sip_state_def
+      root_initial_def finalizer_initial_def delete_initial_def root_view_def initial_repository_metadata_def)
+
+lemma link_register_safe_transfer:
+  assumes "link_register_safe sys"
+    and "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
+    and "safe_generation (system_sip sys') = safe_generation (system_sip sys)"
+    and "system_finalize sys' = system_finalize sys
+         \<or> ((\<forall>position. system_finalize sys = Some position \<longrightarrow> finalize_published position = None)
+            \<and> (\<forall>position. system_finalize sys' = Some position \<longrightarrow> finalize_published position = None))"
+    and "system_delete sys' = system_delete sys
+         \<or> ((\<forall>position. system_delete sys = Some position \<longrightarrow> delete_published position = None)
+            \<and> (\<forall>position. system_delete sys' = Some position \<longrightarrow> delete_published position = None))"
+  shows "link_register_safe sys'"
+proof -
+  from assms(1) have a: "\<And>position reported. system_finalize sys = Some position
+        \<Longrightarrow> finalize_published position = Some reported
+        \<Longrightarrow> generation (system_metadata (system_common sys)) = reported"
+    and b: "\<And>position reported. system_delete sys = Some position
+        \<Longrightarrow> delete_published position = Some reported
+        \<Longrightarrow> generation (system_metadata (system_common sys)) = reported"
+    and c: "(\<forall>position. system_finalize sys = Some position \<longrightarrow> finalize_published position = None)
+        \<Longrightarrow> (\<forall>position. system_delete sys = Some position \<longrightarrow> delete_published position = None)
+        \<Longrightarrow> generation (system_metadata (system_common sys)) = safe_generation (system_sip sys)"
+    unfolding link_register_safe_def by blast+
+  show ?thesis
+    unfolding link_register_safe_def
+  proof (intro conjI allI impI)
+    fix position reported
+    assume found: "system_finalize sys' = Some position" and published: "finalize_published position = Some reported"
+    from assms(4) show "generation (system_metadata (system_common sys')) = reported"
+    proof (elim disjE conjE)
+      assume "system_finalize sys' = system_finalize sys"
+      with found have "system_finalize sys = Some position" by simp
+      from a[OF this published] assms(2) show ?thesis by simp
+    next
+      assume "\<forall>position. system_finalize sys = Some position \<longrightarrow> finalize_published position = None"
+        "\<forall>position. system_finalize sys' = Some position \<longrightarrow> finalize_published position = None"
+      with found published show ?thesis by simp
+    qed
+  next
+    fix position reported
+    assume found: "system_delete sys' = Some position" and published: "delete_published position = Some reported"
+    from assms(5) show "generation (system_metadata (system_common sys')) = reported"
+    proof (elim disjE conjE)
+      assume "system_delete sys' = system_delete sys"
+      with found have "system_delete sys = Some position" by simp
+      from b[OF this published] assms(2) show ?thesis by simp
+    next
+      assume "\<forall>position. system_delete sys = Some position \<longrightarrow> delete_published position = None"
+        "\<forall>position. system_delete sys' = Some position \<longrightarrow> delete_published position = None"
+      with found published show ?thesis by simp
+    qed
+  next
+    assume nof: "\<forall>position. system_finalize sys' = Some position \<longrightarrow> finalize_published position = None"
+      and nod: "\<forall>position. system_delete sys' = Some position \<longrightarrow> delete_published position = None"
+    have "\<forall>position. system_finalize sys = Some position \<longrightarrow> finalize_published position = None"
+      using assms(4) nof by auto
+    moreover have "\<forall>position. system_delete sys = Some position \<longrightarrow> delete_published position = None"
+      using assms(5) nod by auto
+    ultimately show "generation (system_metadata (system_common sys')) = safe_generation (system_sip sys')"
+      using c assms(2,3) by simp
+  qed
+qed
+
 end
