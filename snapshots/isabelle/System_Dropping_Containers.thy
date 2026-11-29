@@ -868,4 +868,246 @@ next
   from delete_step_dropped[OF step] after show ?thesis by auto
 qed auto
 
+subsection \<open>The commit of a delete fixes the containers to drop\<close>
+
+text \<open>
+  A restore that is running holds the data of the snapshot it restores, and a snapshot with a
+  restore running is never a target of a delete (SIP-G7): so the new data of a delete that has not
+  committed yet still names every index that a running restore reads.
+\<close>
+
+definition link_restore_data :: "system \<Rightarrow> bool"
+  where "link_restore_data sys =
+    (\<forall>run rewrite_map new_data.
+       system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                     run
+                                     rewrite_map
+                                     new_data)
+       \<longrightarrow> restore_indices (system_restore sys) \<subseteq> data_indices new_data)"
+
+lemma finalize_indices_idle:
+  assumes "link_finalize_slot sys" and "link_delete_slot sys"
+    and "system_delete sys = Some position" and "\<not> delete_position_emitting position"
+  shows "finalize_indices (system_finalize sys) = {}"
+proof (cases "system_finalize sys")
+  case None
+  then show ?thesis by (simp add: finalize_indices_def)
+next
+  case (Some finalize_position)
+  show ?thesis
+  proof (cases "finalize_position_emitting finalize_position")
+    case True
+    with Some show ?thesis by (cases finalize_position) (auto simp: finalize_indices_def)
+  next
+    case False
+    from slots_exclusive[OF assms(1,2) Some False assms(3,4)]
+    show ?thesis by simp
+  qed
+qed
+
+lemma shard_record_indices_entries:
+  assumes "link_records_active sys"
+  shows "shard_record_indices (system_shard sys) \<subseteq> entry_indices (system_sip sys)"
+proof
+  fix index
+  assume "index \<in> shard_record_indices (system_shard sys)"
+  then obtain shard shard_record where "system_shard sys (index, shard) = Some shard_record"
+    by (auto simp: shard_record_indices_def)
+  with assms have "\<exists>entry \<in> set (entries (system_sip sys)). has_active entry (index, shard)"
+    unfolding link_records_active_def by blast
+  then obtain entry where "entry \<in> set (entries (system_sip sys))"
+    and "has_active entry (index, shard)" by blast
+  then show "index \<in> entry_indices (system_sip sys)"
+    by (auto simp: entry_indices_def has_active_def)
+qed
+
+lemma dropping_commit:
+  assumes "system_guarantee sys" and "link_finalize_slot sys" and "link_delete_slot sys"
+    and "link_records_active sys" and "link_runs_minted sys" and "link_restore_data sys"
+    and "system_step participants sys sys'"
+    and rstep: "root_protocol_step
+                    (system_root sys)
+                    (root_view (system_common sys))
+                    (Some (Root_answered result))
+                    root_after
+                    shared_after"
+    and dstep: "delete_step
+                    (system_delete sys)
+                    (delete_view (system_common sys))
+                    (Some (Delete_published result (entry_indices (system_sip sys))))
+                    delete_after
+                    (delete_view (system_common sys))"
+    and eq: "sys' = sys\<lparr>
+      system_root   := root_after,
+      system_delete := delete_after,
+      system_common := root_inject shared_after (system_common sys)
+    \<rparr>"
+  shows "\<forall>index \<in> delete_dropped (system_delete sys').
+           index \<notin> live_indices sys' \<and> index \<in> system_minted_indices sys'"
+proof -
+  have "\<exists>gen. result = Published gen" using dstep unfolding delete_step_def by auto
+  then obtain gen where result: "result = Published gen" by blast
+  from dstep result have recv: "delete_receive_published
+                                    gen
+                                    (entry_indices (system_sip sys))
+                                    (system_delete sys)
+                                    (delete_view (system_common sys))
+                                    delete_after
+                                    (delete_view (system_common sys))"
+    unfolding delete_step_def by auto
+  then obtain run rewrite_map new_data where
+    pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                        run
+                                        rewrite_map
+                                        new_data)"
+    and gen_ok: "empty_repo_gen < gen"
+    and stored: "delete_store (delete_view (system_common sys)) (Index_generation_blob gen)
+                   = Some (Repository_data_blob new_data)"
+    and pos': "delete_after = Some (Report_deleted
+                                        run
+                                        rewrite_map
+                                        new_data
+                                        gen
+                                        (delete_removals
+                                             run
+                                             rewrite_map
+                                             new_data
+                                             gen
+                                             (entry_indices (system_sip sys))))"
+    unfolding delete_receive_published_def by blast
+  from eq pos' have after: "system_delete sys' = delete_after" by simp
+  have sip': "system_sip sys' = system_sip sys" and shard': "system_shard sys' = system_shard sys"
+    and finalize': "system_finalize sys' = system_finalize sys"
+    and restore': "system_restore sys' = system_restore sys"
+    using eq by simp_all
+  from root_step_published[OF rstep[unfolded result]]
+  have generation: "generation (root_metadata shared_after) = gen" .
+  from root_step_store[OF rstep] stored
+  have store_after: "root_store shared_after (Index_generation_blob gen) = Some (Repository_data_blob new_data)"
+    by (auto simp: root_view_def delete_view_def split: if_splits)
+  from eq generation store_after gen_ok
+  have register': "register_indices sys' = data_indices new_data"
+    by (simp add: register_indices_def safe_data_indices_def repository_data_at_def root_inject_def)
+  have idle: "finalize_indices (system_finalize sys) = {}"
+    by (rule finalize_indices_idle[OF assms(2,3) pos]) simp
+  from assms(6) pos have restore_ok: "restore_indices (system_restore sys) \<subseteq> data_indices new_data"
+    by (simp add: link_restore_data_def)
+  note records = shard_record_indices_entries[OF assms(4)]
+  show ?thesis
+  proof (intro ballI conjI)
+    fix index
+    assume dropped: "index \<in> delete_dropped (system_delete sys')"
+    with after pos' have member: "index \<in> removed_containers new_data (run_containers run)
+                                             - entry_indices (system_sip sys)"
+      by (simp add: delete_dropped_def delete_removals_def)
+    then have listed: "index \<in> run_containers run" and not_data: "index \<notin> data_indices new_data"
+      and not_entry: "index \<notin> entry_indices (system_sip sys)"
+      by (auto simp: removed_containers_def)
+    from assms(5) pos listed have "index \<in> system_minted_indices sys"
+      by (auto simp: link_runs_minted_def delete_run_containers_def)
+    with system_step_minted_mono[OF assms(7)] show "index \<in> system_minted_indices sys'" by blast
+    from not_entry records have not_record: "index \<notin> shard_record_indices (system_shard sys)" by blast
+    from restore_ok not_data have not_restore: "index \<notin> restore_indices (system_restore sys)" by blast
+    show "index \<notin> live_indices sys'"
+      using sip' shard' finalize' restore' after pos' register' idle not_data not_entry not_record
+        not_restore
+      by (auto simp: live_indices_def delete_indices_def)
+  qed
+qed
+
+lemma dropping_containers_initial:
+  assumes "system_initial sys"
+  shows "dropping_containers sys"
+proof -
+  from assms have "removal_records (system_removal sys) = Map.empty" and "system_delete sys = None"
+    by (simp_all add: system_initial_def system_removal.removal_initial_def delete_initial_def
+        delete_view_def)
+  then show ?thesis by (simp add: dropping_containers_def dropping_def removal_left_def delete_dropped_def)
+qed
+
+lemma dropping_containers_step:
+  assumes "system_guarantee sys" and "link_finalize_slot sys" and "link_delete_slot sys"
+    and "link_register_safe sys" and "link_expected_safe sys" and "link_results sys"
+    and "link_markers_init sys" and "link_root_data sys" and "link_records_active sys"
+    and "link_runs_minted sys" and "link_restore_data sys" and "dropping_containers sys"
+    and "system_step participants sys sys'"
+  shows "dropping_containers sys'"
+proof -
+  note mono = system_step_minted_mono[OF assms(13)]
+  have old: "\<forall>index \<in> dropping sys.
+               index \<notin> live_indices sys' \<and> index \<in> system_minted_indices sys'"
+  proof (intro ballI conjI)
+    fix index
+    assume member: "index \<in> dropping sys"
+    with assms(12) have not_live: "index \<notin> live_indices sys"
+      and minted: "index \<in> system_minted_indices sys" by (auto simp: dropping_containers_def)
+    from minted mono show "index \<in> system_minted_indices sys'" by blast
+    show "index \<notin> live_indices sys'"
+    proof
+      assume "index \<in> live_indices sys'"
+      from live_indices_step[OF assms(1-8) assms(13) this] not_live minted
+      show False by blast
+    qed
+  qed
+  from system_step_removal_left[OF assms(13)]
+  have removal: "removal_left (system_removal sys')
+                   \<subseteq> removal_left (system_removal sys) \<union> delete_dropped (system_delete sys)" .
+  from system_step_delete_dropped[OF assms(13)] show ?thesis
+  proof
+    assume "delete_dropped (system_delete sys') \<subseteq> delete_dropped (system_delete sys)"
+    with removal have "dropping sys' \<subseteq> dropping sys" by (auto simp: dropping_def)
+    with old show ?thesis by (auto simp: dropping_containers_def)
+  next
+    assume "\<exists>result root_after shared_after delete_after.
+              root_protocol_step
+                  (system_root sys)
+                  (root_view (system_common sys))
+                  (Some (Root_answered result))
+                  root_after
+                  shared_after
+              \<and> delete_step
+                    (system_delete sys)
+                    (delete_view (system_common sys))
+                    (Some (Delete_published result (entry_indices (system_sip sys))))
+                    delete_after
+                    (delete_view (system_common sys))
+              \<and> sys' = sys\<lparr>
+                system_root   := root_after,
+                system_delete := delete_after,
+                system_common := root_inject shared_after (system_common sys)
+              \<rparr>"
+    then obtain result root_after shared_after delete_after where
+      rstep: "root_protocol_step
+                  (system_root sys)
+                  (root_view (system_common sys))
+                  (Some (Root_answered result))
+                  root_after
+                  shared_after"
+      and dstep: "delete_step
+                      (system_delete sys)
+                      (delete_view (system_common sys))
+                      (Some (Delete_published result (entry_indices (system_sip sys))))
+                      delete_after
+                      (delete_view (system_common sys))"
+      and eq: "sys' = sys\<lparr>
+        system_root   := root_after,
+        system_delete := delete_after,
+        system_common := root_inject shared_after (system_common sys)
+      \<rparr>" by blast
+    from dropping_commit[OF assms(1,2,3,9,10,11,13) rstep dstep eq]
+    have commit: "\<forall>index \<in> delete_dropped (system_delete sys').
+                    index \<notin> live_indices sys' \<and> index \<in> system_minted_indices sys'" .
+    from eq have "removal_left (system_removal sys') = removal_left (system_removal sys)" by simp
+    then have "dropping sys' \<subseteq> dropping sys \<union> delete_dropped (system_delete sys')"
+      by (auto simp: dropping_def)
+    with old commit show ?thesis by (auto simp: dropping_containers_def)
+  qed
+qed
+
+lemma dropping_containers_live_containers:
+  assumes "dropping_containers sys"
+  shows "live_containers sys"
+  using assms
+  by (auto simp: live_containers_def dropping_containers_def dropping_def removal_left_def live_indices_def)
+
 end
