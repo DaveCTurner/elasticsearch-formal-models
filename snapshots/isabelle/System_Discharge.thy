@@ -536,12 +536,4 @@ theorem system_dc_g2:
   shows "system_store (system_common sys') blob_name = system_store (system_common sys) blob_name"
   using system_step_store(1)[OF assms(1,2)] assms(3,4) by fastforce
 
-theorem system_removal_removes_unprotected:
-  assumes "system_guarantee sys" and "system_step participants sys sys'"
-    and "system_store (system_common sys) blob_name \<noteq> None"
-    and "system_store (system_common sys') blob_name = None"
-  shows "Removal_component \<in> participants
-         \<and> blob_name \<notin> system_protected (removal_shared_of sys)"
-  using system_step_store(1)[OF assms(1,2)] assms(3,4) by fastforce
-
 end

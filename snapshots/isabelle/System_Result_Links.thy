@@ -19,13 +19,6 @@ definition entry_keeps :: "snapshot_entry \<Rightarrow> snapshot_entry \<Rightar
 lemma entry_keeps_refl: "entry_keeps entry entry"
   by (simp add: entry_keeps_def)
 
-lemma entry_keeps_key:
-  "entry_keeps entry entry' \<Longrightarrow> (shards entry' key \<noteq> None) = (shards entry key \<noteq> None)"
-  by (metis entry_keeps_def)
-
-lemma entry_keeps_snapshot: "entry_keeps entry entry' \<Longrightarrow> snapshot entry' = snapshot entry"
-  by (simp add: entry_keeps_def)
-
 lemma entry_keeps_in: "entry \<in> set entries_list \<Longrightarrow> \<exists>other \<in> set entries_list. entry_keeps other entry"
   by (auto intro: bexI[of _ entry] simp: entry_keeps_refl)
 
@@ -105,76 +98,6 @@ proof -
   qed
   then show ?thesis by (simp add: entry_keeps_def rewrite_generations_def)
 qed
-
-lemma sip_step_entries_keeps:
-  assumes "sip_step state event state'" and "entry' \<in> set (entries state')"
-  shows "(\<exists>entry \<in> set (entries state). entry_keeps entry entry')
-         \<or> (\<exists>snapshot_id keys. event = Some (Create_snapshot snapshot_id keys)
-                               \<and> snapshot entry' = snapshot_id
-                               \<and> (\<forall>key. shards entry' key \<noteq> None \<longrightarrow> key \<in> keys))"
-  using assms(1)
-proof (cases rule: sip_step.cases)
-  case (create_snapshot snapshot_id keys)
-  with assms(2) show ?thesis by (auto dest: entry_keeps_in split: if_splits)
-next
-  case (update_shard_snapshot_status snapshot_id index shard generation before entry after previous)
-  with assms(2) have "entry' \<in> set before
-                      \<or> entry' \<in> set (hand_over_shard (index, shard) generation after)
-                      \<or> entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_success generation)\<rparr>"
-    by auto
-  then show ?thesis
-  proof (elim disjE)
-    assume "entry' \<in> set before"
-    with update_shard_snapshot_status show ?thesis by (auto dest: entry_keeps_in)
-  next
-    assume "entry' \<in> set (hand_over_shard (index, shard) generation after)"
-    from hand_over_shard_keeps[OF this] update_shard_snapshot_status
-    show ?thesis by auto
-  next
-    assume "entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_success generation)\<rparr>"
-    with update_shard_snapshot_status show ?thesis
-      by (auto simp: entry_keeps_def intro!: bexI[of _ entry])
-  qed
-next
-  case (finalize_snapshot_done snapshot_id generation before entry after)
-  with assms(2) have rebased: "entry' \<in> set (rebase_entries
-                                                 (safe_generation state)
-                                                 generation
-                                                 (map (rewrite_generations entry) before @ after))"
-    by (auto simp: finalize_snapshot_state_def Let_def)
-  from rebase_entries_keeps[OF rebased] obtain mid where
-    mid: "mid \<in> set (map (rewrite_generations entry) before @ after)" "entry_keeps mid entry'" by blast
-  from mid(1) have "(\<exists>old \<in> set before. mid = rewrite_generations entry old) \<or> mid \<in> set after" by auto
-  then show ?thesis
-  proof
-    assume "\<exists>old \<in> set before. mid = rewrite_generations entry old"
-    then obtain old where "old \<in> set before" "mid = rewrite_generations entry old" by blast
-    with mid(2) finalize_snapshot_done rewrite_generations_keeps[of old entry]
-    show ?thesis
-      by (auto simp: entry_keeps_def)
-  next
-    assume "mid \<in> set after"
-    with mid(2) finalize_snapshot_done show ?thesis by auto
-  qed
-next
-  case (publish_delete_snapshots generation new_shard_generations)
-  with assms(2) have "entry' \<in> set (rebase_entries
-                                        (safe_generation state)
-                                        generation
-                                        (entries state))"
-    by (auto simp: publish_delete_state_def Let_def)
-  from rebase_entries_keeps[OF this] show ?thesis by blast
-next
-  case (finish_delete_snapshots generation before deletion after)
-  with assms(2) have "entry' \<in> set (start_queued_shards
-                                        (inflight_generation (repository_shard_generations state) (entries state))
-                                        {}
-                                        (entries state))"
-    by (auto simp: finish_delete_state_def Let_def)
-  from start_queued_shards_keeps[OF this]
-  show ?thesis
-    by (auto simp: entry_keeps_def)
-qed (use assms(2) in \<open>auto intro: bexI[of _ entry'] simp: entry_keeps_refl\<close>)
 
 lemma distinct_snapshots_same:
   assumes "distinct_snapshots state" and "entry \<in> set (entries state)" and "other \<in> set (entries state)"

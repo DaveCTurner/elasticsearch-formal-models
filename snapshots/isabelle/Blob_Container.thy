@@ -143,18 +143,6 @@ lemma write_blob_frame_exists:
   shows "(repository_store' other \<noteq> None) = (repository_store other \<noteq> None)"
   using write_blob_frame[OF assms] by simp
 
-text \<open>A write never removes a blob.\<close>
-
-lemma write_blob_keeps_present:
-  assumes "(response, repository_store') \<in> write_blob
-                                               fail_if_already_exists
-                                               blob_name
-                                               content
-                                               repository_store"
-    and "repository_store other \<noteq> None"
-  shows "repository_store' other \<noteq> None"
-  using assms by (cases "other = blob_name") (auto simp: write_blob_def write_blob_effect_def)
-
 text \<open>
   A create-if-absent write of an existing blob leaves the store unchanged and reports
   @{const Already_exists}. It is not a silent success.
@@ -233,11 +221,6 @@ lemma read_blob_response:
     and "(response = No_such_blob) = (repository_store blob_name = None)"
   using assms by (auto simp: read_blob_def split: option.splits)
 
-lemma blob_exists_response:
-  assumes "(response, repository_store') \<in> blob_exists blob_name repository_store"
-  shows "response = (repository_store blob_name \<noteq> None)"
-  using assms by (simp add: blob_exists_def)
-
 text \<open>Listing returns exactly the present blobs whose names have the prefix.\<close>
 
 lemma list_blobs_by_prefix_response:
@@ -284,17 +267,6 @@ proof -
     by (auto simp: delete_blobs_effect_def)
   ultimately show ?thesis by simp
 qed
-
-text \<open>A delete never creates a blob and never changes the content of a blob that remains.\<close>
-
-lemma delete_blobs_keeps_content:
-  assumes "(response, repository_store') \<in> delete_blobs_ignoring_if_not_exists
-                                               blob_names
-                                               repository_store"
-    and "repository_store' blob_name \<noteq> None"
-  shows "repository_store' blob_name = repository_store blob_name"
-  using assms
-  by (auto simp: delete_blobs_ignoring_if_not_exists_def delete_blobs_effect_def split: if_splits)
 
 text \<open>Deleting one blob is the update of that blob to absent.\<close>
 

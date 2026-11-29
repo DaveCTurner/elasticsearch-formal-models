@@ -598,17 +598,6 @@ proof (intro allI impI)
   qed
 qed
 
-lemma link_held_unlisted_shrink:
-  assumes guarantee: "system_guarantee sys" and typed: "link_store_typed sys"
-    and held_ok: "link_held_ok sys" and unlisted: "link_held_unlisted sys"
-    and step: "system_step participants sys sys'"
-    and shrink: "\<And>key entry. removal_records (system_removal sys') key = Some entry
-                   \<Longrightarrow> \<exists>entry0. removal_records (system_removal sys) key = Some entry0
-                              \<and> removal_blobs_left entry \<subseteq> removal_blobs_left entry0"
-  shows "link_held_unlisted sys'"
-  using link_held_unlisted_general[OF guarantee typed held_ok unlisted step, where added = "\<lambda>key. {}"]
-    shrink by blast
-
 section \<open>The initial state holds no generation\<close>
 
 lemma held_generation_initial:

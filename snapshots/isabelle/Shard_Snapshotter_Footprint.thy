@@ -232,19 +232,6 @@ proof (rule set_eqI)
   qed
 qed
 
-lemma shard_protects_start:
-  assumes "start_shard_snapshot records shared records' shared'"
-  shows "\<exists>key operation. records key = None
-                         \<and> records' = records(key \<mapsto> operation)
-                         \<and> shard_protects records' shared'
-                            = shard_protects records shared \<union> record_relied_blobs (shard_store shared) operation"
-proof -
-  from assms obtain key operation where "records key = None"
-    and "records' = records(key \<mapsto> operation)" and "shared' = shared"
-    by (auto simp: start_shard_snapshot_def)
-  then show ?thesis using shard_protects_insert by blast
-qed
-
 text \<open>
   A read of the previous shard generation blob replaces the record by one that holds the history, and
   the data blobs of the history are the ones the blob listed: the footprint does not grow.

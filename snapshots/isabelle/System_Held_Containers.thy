@@ -619,11 +619,6 @@ qed
 
 section \<open>After a delete is done, the master holds the generations of its new data only\<close>
 
-lemma latest_generation_queued:
-  assumes "\<forall>entry \<in> set entry_list. shards entry key = None \<or> shards entry key = Some Shard_queued"
-  shows "latest_generation base (chain key entry_list) = base"
-  using assms by (induction entry_list) (auto split: option.splits)
-
 lemma sip_delete_done_held:
   assumes step: "sip_step state (Some (Receive_delete_done reported)) state'"
     and queued: "executing_queued state" and held: "shard_held state' key g"

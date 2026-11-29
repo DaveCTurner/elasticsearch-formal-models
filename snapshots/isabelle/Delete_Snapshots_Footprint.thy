@@ -141,15 +141,6 @@ qed
 
 subsection \<open>Where the footprint changes\<close>
 
-text \<open>A start takes on the footprint of the position it begins at, and the delete had none.\<close>
-
-lemma delete_protects_start:
-  assumes "delete_start targets expected local shared local' shared'"
-  shows "\<exists>position. local' = Some position
-                    \<and> delete_protects local shared = {}
-                    \<and> delete_protects local' shared' = delete_position_footprint (delete_store shared) position"
-  using assms by (auto simp: delete_start_def delete_protects_def)
-
 text \<open>
   The three steps that list the root, read the data and list the index containers read the store
   and move the delete on. They hold the expected generation throughout, and no blob of their own:

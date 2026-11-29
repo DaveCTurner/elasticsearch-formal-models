@@ -373,42 +373,6 @@ next
   qed
 qed
 
-lemma system_step_generation_stays:
-  assumes guarantee: "system_guarantee sys" and held_ok: "link_held_ok sys"
-    and step: "system_step participants sys sys'"
-    and held: "shard_gen = New_shard_generation
-               \<or> (\<exists>uuid. shard_gen = Shard_generation uuid
-                         \<and> shard_held (system_sip sys) (index, shard) shard_gen)"
-  shows "generation_stays
-             (system_store (system_common sys))
-             (system_store (system_common sys'))
-             (index, shard)
-             shard_gen"
-  using held
-proof
-  assume "shard_gen = New_shard_generation"
-  then show ?thesis by (simp add: generation_stays_def generation_entries_def)
-next
-  assume "\<exists>uuid. shard_gen = Shard_generation uuid
-                 \<and> shard_held (system_sip sys) (index, shard) shard_gen"
-  then obtain uuid where gen: "shard_gen = Shard_generation uuid"
-    and held': "shard_held (system_sip sys) (index, shard) shard_gen" by blast
-  from held_ok held' gen have "shard_generation_blob_ok
-                                   (system_store (system_common sys))
-                                   index
-                                   shard
-                                   uuid"
-    by (auto simp: link_held_ok_def held_generation_def)
-  then obtain listing_old where present:
-    "system_store (system_common sys) (Shard_generation_blob index shard uuid) = Some (Shard_generation_content listing_old)"
-    by (auto simp: shard_generation_blob_ok_def)
-  from system_step_store(1)[OF guarantee step] present
-  have "system_store (system_common sys') (Shard_generation_blob index shard uuid)
-          = Some (Shard_generation_content listing_old)
-        \<or> system_store (system_common sys') (Shard_generation_blob index shard uuid) = None" by auto
-  then show ?thesis using present gen by (auto simp: generation_stays_def generation_entries_def)
-qed
-
 lemma system_step_snapshot_blob_stays:
   assumes guarantee: "system_guarantee sys" and init: "link_records_init sys"
     and step: "system_step participants sys sys'"

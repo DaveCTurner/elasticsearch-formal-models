@@ -186,9 +186,4 @@ lemma joint_event_step_second_side:
     second_side (snd locals) shared (snd locals') shared'"
   by (simp add: joint_event_step_def)
 
-lemma joint_event_step_intro:
-  "first_side local_1 shared local_1' shared' \<Longrightarrow> second_side local_2 shared local_2' shared' \<Longrightarrow>
-    joint_event_step first_side second_side (local_1, local_2) shared (local_1', local_2') shared'"
-  by (simp add: joint_event_step_def)
-
 end

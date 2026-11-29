@@ -231,30 +231,6 @@ lemma delete_step_position:
       delete_write_shard_generation_def delete_start_def delete_send_write_index_gen_def
       delete_receive_published_def delete_report_done_def delete_emit_removal_list_def)
 
-lemma sip_step_write_task:
-  assumes "sip_step state event state'"
-  shows "write_task state' = write_task state
-         \<or> (\<exists>snapshot_id expected request_results. event = Some (Send_finalize_request (Finalize_start
-                                                                                            snapshot_id
-                                                                                            expected
-                                                                                            request_results))
-                                                   \<and> write_task state' = Write_finalizing snapshot_id expected)
-         \<or> (\<exists>targets expected. event = Some (Send_delete_request (Delete_start targets expected))
-                               \<and> write_task state' = Write_deleting expected)
-         \<or> (event = None \<and> write_task state = Write_choosing \<and> write_task state' = Write_idle)
-         \<or> (\<exists>snapshot_id published expected. event = Some (Receive_finalize_response (Finalize_done snapshot_id published))
-                                             \<and> write_task state = Write_finalizing snapshot_id expected
-                                             \<and> write_task state' = Write_choosing)
-         \<or> (\<exists>published reported_shards expected. event = Some (Receive_delete_published published reported_shards)
-                                                 \<and> write_task state = Write_deleting expected
-                                                 \<and> write_task state' = Write_deleting published)
-         \<or> (\<exists>published expected. event = Some (Receive_delete_done published)
-                                 \<and> write_task state = Write_deleting expected
-                                 \<and> write_task state' = Write_choosing)"
-  using assms
-  by (cases rule: sip_step.cases)
-     (auto simp: finalize_snapshot_state_def publish_delete_state_def finish_delete_state_def Let_def)
-
 lemma sip_step_finalize_request_entry:
   assumes "sip_step
                state

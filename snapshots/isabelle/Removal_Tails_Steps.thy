@@ -33,15 +33,6 @@ definition store_shrinks :: "'view removal_shared \<Rightarrow> 'view removal_sh
           container_blobs (removal_store shared') containers
             \<subseteq> container_blobs (removal_store shared) containers))"
 
-lemma store_shrinks_same: "removal_store shared' = removal_store shared \<Longrightarrow>
-  removal_view shared' = removal_view shared \<Longrightarrow> store_shrinks shared shared'"
-proof -
-  assume "removal_store shared' = removal_store shared" and "removal_view shared' = removal_view shared"
-  then have "shared' = shared"
-    by (cases shared; cases shared') simp
-  then show ?thesis by (simp add: store_shrinks_def)
-qed
-
 lemma store_shrinks_removal:
   assumes "shared' = shared\<lparr>removal_store := delete_blobs_effect blob_names (removal_store shared)\<rparr>"
   shows "store_shrinks shared shared'"

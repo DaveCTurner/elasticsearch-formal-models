@@ -186,9 +186,6 @@ lemma listed_files_empty [simp]: "listed_files Map.empty = {}"
 lemma listed_files_no_entries [simp]: "listed_files (\<lambda>name. None) = {}"
   by (simp add: listed_files_def)
 
-lemma listed_files_entry: "entries name = Some files \<Longrightarrow> files \<subseteq> listed_files entries"
-  by (auto simp: listed_files_def)
-
 lemma listed_files_with_added_snapshot_files:
   "files \<subseteq> listed_files (with_added_snapshot entries name files)"
   by (auto simp: listed_files_def with_added_snapshot_def)
@@ -196,13 +193,6 @@ lemma listed_files_with_added_snapshot_files:
 lemma listed_files_with_added_snapshot_subset:
   "listed_files (with_added_snapshot entries name files) \<subseteq> listed_files entries \<union> files"
   by (auto simp: listed_files_def with_added_snapshot_def split: if_splits)
-
-lemma listed_files_with_added_snapshot_new:
-  assumes "entries name = None"
-  shows "listed_files (with_added_snapshot entries name files) = listed_files entries \<union> files"
-  using assms
-  by (auto simp: listed_files_def with_added_snapshot_def split: if_splits)
-    (metis (full_types) assms option.discI)
 
 text \<open>The kind of content a blob name holds.\<close>
 
@@ -420,9 +410,6 @@ definition keeps_snapshots :: "repository_data \<Rightarrow> repository_data \<R
        \<and> snapshot_shards new other = snapshot_shards old other
        \<and> snapshot_references new other = snapshot_references old other)"
 
-lemma keeps_snapshots_snapshots: "keeps_snapshots old new \<Longrightarrow> snapshots old \<subseteq> snapshots new"
-  by (auto simp: keeps_snapshots_def)
-
 text \<open>
   Adding a snapshot whose id is new keeps every earlier snapshot. If the id were already in the
   data, the new snapshot's shards and index metadata would replace the earlier ones.
@@ -613,21 +600,6 @@ definition restorable_data ::
      \<and> (\<forall>index shard. (index, shard) \<in> snapshot_shards repository_data snapshot
           \<longrightarrow> shard_snapshot_blob_ok repository_store index shard snapshot))"
 
-text \<open>A snapshot that was restorable in older data is restorable in newer data that keeps it.\<close>
-
-lemma restorable_data_keeps_snapshots:
-  assumes "restorable_data repository_store old snapshot"
-    and "keeps_snapshots old new"
-  shows "restorable_data repository_store new snapshot"
-proof -
-  from assms(1) have member: "snapshot \<in> snapshots old" by (simp add: restorable_data_def)
-  from assms(2) member have "snapshot \<in> snapshots new"
-    and "snapshot_shards new snapshot = snapshot_shards old snapshot"
-    and "snapshot_references new snapshot = snapshot_references old snapshot"
-    by (auto simp: keeps_snapshots_def)
-  with assms(1) show ?thesis by (simp add: restorable_data_def)
-qed
-
 text \<open>
   A snapshot is restorable at a generation when it is in the data of that generation's root blob and
   a restore resolving it there finds every blob it reads. This is a statement about the blobs: it
@@ -776,19 +748,5 @@ proof
     by (auto simp: reachable_blobs_def blob_closure_def referenced_blobs_def shard_generation_blobs_def)
   ultimately show False using assms(4) by (auto simp: present_blobs_def)
 qed
-
-text \<open>A root blob written into an empty store is intact: the written store is intact.\<close>
-
-lemma write_blob_root_intact:
-  assumes "(response, repository_store') \<in>
-      write_blob
-          True
-          (Index_generation_blob generation)
-          (Repository_data_blob empty_repository_data)
-          Map.empty"
-  shows "intact repository_store' generation"
-  using assms
-  by (auto simp: write_blob_def write_blob_effect_def write_blob_response_def intact_def
-      repository_data_at_def reachable_blobs_empty split: if_splits)
 
 end

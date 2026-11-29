@@ -55,16 +55,6 @@ sublocale system: transition_system "\<lambda>composite. case composite of (loca
 abbreviation reachable_state :: "'local \<Rightarrow> 'shared \<Rightarrow> bool"
   where "reachable_state local shared \<equiv> system.reachable (local, shared)"
 
-lemma local_step_composite:
-  "local_step local shared local' shared' \<Longrightarrow> composite_step (local, shared) (local', shared')"
-  by (simp add: composite_step_def)
-
-text \<open>An environment step satisfying the rely is a composite step that keeps the local state.\<close>
-
-lemma environment_step_composite:
-  "rely local shared shared' \<Longrightarrow> composite_step (local, shared) (local, shared')"
-  by (simp add: composite_step_def)
-
 lemma composite_step_cases:
   assumes "composite_step (local, shared) (local', shared')"
   obtains "local_step local shared local' shared'" | "local' = local" "rely local shared shared'"

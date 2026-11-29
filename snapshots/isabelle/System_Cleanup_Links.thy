@@ -668,11 +668,6 @@ proof (rule ccontr)
   show False by (cases key) fastforce
 qed
 
-lemma system_step_shard_delete:
-  assumes "system_step participants sys sys'"
-  shows "system_shard sys' = system_shard sys \<or> system_delete sys' = system_delete sys"
-  using assms by (cases rule: system_step.cases) auto
-
 lemma generation_blobs_shrink:
   assumes "system_store (system_common sys') = (system_store (system_common sys))(removed := None)"
   shows "generation_blobs (system_store (system_common sys')) index shard uuid

@@ -29,10 +29,6 @@ primrec delete_published :: "delete_position \<Rightarrow> generation option"
   | "delete_published (Report_deleted run rewrite_map new_data published removals) = Some published"
   | "delete_published (Emit_removal_list run rewrite_map new_data published removals) = None"
 
-lemma delete_published_not_emitting:
-  "delete_published position \<noteq> None \<Longrightarrow> \<not> delete_position_emitting position"
-  by (cases position) simp_all
-
 lemma delete_expected_not_emitting:
   "delete_position_expected position \<noteq> None \<Longrightarrow> \<not> delete_position_emitting position"
   by (cases position) simp_all

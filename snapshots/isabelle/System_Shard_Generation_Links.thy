@@ -183,23 +183,6 @@ lemma sip_step_send_finalize_completed:
                                           \<and> request_results = entry_shard_results entry)"
   using assms by (cases rule: sip_step.cases) auto
 
-lemma delete_step_report_data:
-  assumes "delete_step
-               local
-               shared
-               (Some (Delete_reported (Delete_done reported reported_shards)))
-               local'
-               shared'"
-  shows "\<exists>run rewrite_map new_data removals.
-           local = Some (Report_deleted run rewrite_map new_data reported removals)
-           \<and> reported_shards = delete_done_shard_generations new_data"
-  using assms
-  unfolding delete_step_def delete_list_root_blobs_def delete_read_old_data_def
-    delete_list_index_containers_def delete_list_shard_def delete_read_shard_generation_def
-    delete_write_shard_generation_def delete_start_def delete_send_write_index_gen_def
-    delete_receive_published_def delete_report_done_def delete_emit_removal_list_def
-  by (elim disjE exE conjE) auto
-
 text \<open>
   A step changes the master's copy or its safe generation only by the report of the finalize or of
   the delete, which leave the shared state as it was.

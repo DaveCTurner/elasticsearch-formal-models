@@ -37,27 +37,10 @@ lemma finalizer_await_leaves:
   shows "\<exists>published. event = Some (Root_published (Published published))"
   using finalizer_step_shape[OF assms(1)] assms(2) by auto
 
-lemma finalizer_await_new:
-  assumes "finalizer_step local shared event local' shared'"
-    and "local' = Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)"
-  shows "event = Some (Root_write_sent (Write_index_gen new_data expected))"
-  using finalizer_step_shape[OF assms(1)] assms(2) by auto
-
 lemma delete_await_leaves:
   assumes "delete_step local shared event local' shared'"
     and "local = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data)"
   shows "\<exists>published preserved. event = Some (Delete_published (Published published) preserved)"
-  using assms
-  unfolding delete_step_def delete_list_root_blobs_def delete_read_old_data_def
-    delete_list_index_containers_def delete_list_shard_def delete_read_shard_generation_def
-    delete_write_shard_generation_def delete_start_def delete_send_write_index_gen_def
-    delete_receive_published_def delete_report_done_def delete_emit_removal_list_def
-  by (elim disjE exE conjE) auto
-
-lemma delete_await_new:
-  assumes "delete_step local shared event local' shared'"
-    and "local' = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data)"
-  shows "event = Some (Delete_write_sent (Write_index_gen new_data (run_expected run)))"
   using assms
   unfolding delete_step_def delete_list_root_blobs_def delete_read_old_data_def
     delete_list_index_containers_def delete_list_shard_def delete_read_shard_generation_def

@@ -68,13 +68,6 @@ proof
   ultimately show False using finite_imageD infinite_UNIV_nat by blast
 qed
 
-lemma fresh_uuid_exists: "finite (used :: uuid set) \<Longrightarrow> \<exists>uuid. uuid \<notin> used"
-  proof (rule ccontr)
-  assume "finite used" and "\<not> (\<exists>uuid. uuid \<notin> used)"
-  then have "used = UNIV" by blast
-  show False using \<open>finite used\<close> \<open>used = UNIV\<close> uuid_infinite by metis
-qed
-
 subsection \<open>Shard generation\<close>
 
 text \<open>

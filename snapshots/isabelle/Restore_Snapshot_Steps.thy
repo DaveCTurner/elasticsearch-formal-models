@@ -66,12 +66,6 @@ lemma restore_step_shared: "restore_step local shared event local' shared' \<Lon
 
 subsection \<open>The footprint of a step\<close>
 
-lemma restore_index_metadata_blobs_mono:
-  "indices \<subseteq> indices' \<Longrightarrow>
-    restore_index_metadata_blobs repository_data snapshot indices
-      \<subseteq> restore_index_metadata_blobs repository_data snapshot indices'"
-  by (auto simp: restore_index_metadata_blobs_def)
-
 lemma restore_index_metadata_blobs_empty [simp]:
   "restore_index_metadata_blobs repository_data snapshot {} = {}"
   by (simp add: restore_index_metadata_blobs_def)
@@ -373,12 +367,6 @@ subsection \<open>Well-formed restores\<close>
 lemma restore_runs_wellformed_update:
   assumes "restore_runs_wellformed local" and "restore_run_wellformed run'"
     and "restore_runs local' = (restore_runs local)(key \<mapsto> run')"
-  shows "restore_runs_wellformed local'"
-  using assms by (auto simp: restore_runs_wellformed_def split: if_splits)
-
-lemma restore_runs_wellformed_remove:
-  assumes "restore_runs_wellformed local"
-    and "restore_runs local' = (restore_runs local)(key := None)"
   shows "restore_runs_wellformed local'"
   using assms by (auto simp: restore_runs_wellformed_def split: if_splits)
 

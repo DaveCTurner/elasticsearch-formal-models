@@ -123,30 +123,6 @@ lemma system_step_frame_metadata:
      (auto simp: shard_inject_def finalize_inject_def delete_inject_def restore_inject_def
       removal_inject_def)
 
-lemma system_step_frame_snapshot_statuses:
-  assumes "system_step participants sys sys'"
-    and "Shard_component \<notin> participants"
-    and "Sip_component \<notin> participants"
-  shows "system_snapshot_statuses (system_common sys') = system_snapshot_statuses (system_common sys)"
-  using assms
-  by (cases rule: system_step.cases)
-     (auto simp: finalize_inject_def delete_inject_def restore_inject_def removal_inject_def
-      root_inject_def)
-
-text \<open>
-  The tails' view is the local states of the other components and the register and the statuses. So a
-  step that moves none of the others leaves it as it was, and the tails' view changes only as the
-  moves of the others say.
-\<close>
-
-lemma system_step_removal_alone_view:
-  assumes "system_step participants sys sys'"
-    and "participants = {Removal_component}"
-  shows "protection_view_of sys' = protection_view_of sys"
-  using assms
-  by (cases rule: system_step.cases)
-     (auto simp: protection_view_of_def removal_inject_def)
-
 subsection \<open>The master's step keeps its guarantee\<close>
 
 lemma sip_step_guarantee:

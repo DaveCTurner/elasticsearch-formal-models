@@ -106,49 +106,11 @@ qed
 
 subsection \<open>Where the footprint changes\<close>
 
-text \<open>A start takes on the footprint of the position it begins at, and the finalizer had none.\<close>
-
-lemma finalize_protects_start:
-  assumes "finalize_start snapshot expected request_results local shared local' shared'"
-  shows "\<exists>position. local' = Some position
-                    \<and> finalize_protects local shared = {}
-                    \<and> finalize_protects local' shared' = finalize_position_footprint (finalize_store shared) position"
-  using assms by (auto simp: finalize_start_def finalize_protects_def)
-
 lemma finalize_read_existing_data_store:
   assumes "finalize_read_existing_data local shared local' shared'"
   shows "finalize_store shared' = finalize_store shared"
   using assms
   by (auto simp: finalize_read_existing_data_def read_blob_def split: if_splits)
-
-text \<open>
-  Reading the existing data and choosing the index metadata blobs makes the finalize responsible for
-  the metadata blobs of the snapshot, which it is about to write: the footprint grows by those names
-  and by nothing else.
-\<close>
-
-lemma finalize_protects_read_existing_data:
-  assumes "finalize_read_existing_data local shared local' shared'"
-  shows "\<exists>snapshot metas.
-           finalize_protects local' shared'
-           = finalize_protects local shared \<union> snapshot_metadata_blobs snapshot metas"
-proof -
-  from assms obtain snapshot results expected existing metas outstanding where
-    old: "local = Some (Read_existing_data snapshot results expected)"
-    and new: "local' = Some (Write_snapshot_metadata
-                                 snapshot
-                                 results
-                                 expected
-                                 existing
-                                 metas
-                                 outstanding)"
-    by (auto simp: finalize_read_existing_data_def)
-  from finalize_read_existing_data_store[OF assms]
-  show ?thesis
-    using old new
-    by (auto simp: finalize_protects_def finalize_position_footprint_def finalize_results_protects_def
-        finalize_expected_protects_def)
-qed
 
 text \<open>
   A metadata blob is written: a blob outside the shard containers, and not a root blob. What the

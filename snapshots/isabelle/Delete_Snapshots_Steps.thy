@@ -28,12 +28,6 @@ lemma delete_guarantee_position:
   "delete_guarantee local shared \<Longrightarrow> local = Some position \<Longrightarrow> delete_position_ok shared position"
   by (auto simp: delete_guarantee_def)
 
-text \<open>A listing or a read leaves the store as it was.\<close>
-
-lemma delete_shared_same_store:
-  "repository_store' = delete_store shared \<Longrightarrow> shared\<lparr>delete_store := repository_store'\<rparr> = shared"
-  by simp
-
 text \<open>
   The listing of a container returns the present blobs of the container, which are blobs of the
   container with used UUIDs when the guarantee holds.

@@ -72,10 +72,6 @@ lemma latest_generation_no_success:
   "(\<And>generation. Shard_success generation \<notin> set xs) \<Longrightarrow> latest_generation base xs = base"
   by (induction xs arbitrary: base) (auto split: Shard_Snapshot_Status.shard_snapshot_status.splits)
 
-lemma latest_generation_last_success:
-  "latest_generation base (xs @ [Shard_success generation]) = generation"
-  by (simp add: latest_generation_append)
-
 lemma sorted_success_prefix:
   "(\<forall>status \<in> set prefix. \<exists>generation. status = Shard_success generation) \<longrightarrow>
     sorted_wrt chain_before rest \<longrightarrow> sorted_wrt chain_before (prefix @ rest)"

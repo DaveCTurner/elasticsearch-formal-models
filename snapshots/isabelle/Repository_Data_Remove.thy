@@ -77,20 +77,6 @@ lemma remove_snapshots_snapshots [simp]:
   "snapshots (remove_snapshots removed updates repository_data) = snapshots repository_data - removed"
   by (simp add: remove_snapshots_def)
 
-text \<open>No removed snapshot is recorded: it has no shards and no index metadata blobs.\<close>
-
-lemma remove_snapshots_removed_gone:
-  assumes "snapshot \<in> removed"
-  shows "snapshot \<notin> snapshots (remove_snapshots removed updates repository_data)"
-    and "snapshot_shards (remove_snapshots removed updates repository_data) snapshot = {}"
-    and "index_meta_data_generations
-             (remove_snapshots removed updates repository_data)
-             snapshot
-             index
-         =
-          None"
-  using assms by (simp_all add: remove_snapshots_def)
-
 text \<open>
   A snapshot that stays keeps its shards and its references: the shards, the index metadata blobs
   and the shard-level @{text "snap-"} blobs it names are the same.
@@ -227,9 +213,6 @@ lemma listed_files_retain_entries:
   "listed_files (retain_entries names entries) \<subseteq> listed_files entries"
   by (auto simp: listed_files_def retain_entries_def split: if_splits)
 
-lemma retain_entries_kept: "name \<in> names \<Longrightarrow> retain_entries names entries name = entries name"
-  by (simp add: retain_entries_def)
-
 lemma retain_entries_dropped: "name \<notin> names \<Longrightarrow> retain_entries names entries name = None"
   by (simp add: retain_entries_def)
 
@@ -352,11 +335,6 @@ lemma blob_children_data_blob:
   using assms
   by (cases root)
     (auto simp: blob_children_def stored_data_blobs_def split: option.splits blob_content.splits)
-
-lemma stored_data_blobs_member:
-  "child \<in> stored_data_blobs index shard files
-    \<Longrightarrow> \<exists>uuid. child = Data_blob index shard uuid \<and> Stored_file uuid \<in> files"
-  by (auto simp: stored_data_blobs_def)
 
 text \<open>The root blobs of snapshots that stay, and the generation roots, are never below another blob.\<close>
 
