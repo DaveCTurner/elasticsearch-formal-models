@@ -3,7 +3,7 @@
 Read [COMMON.md](COMMON.md) and then [REVIEW.md](REVIEW.md). Together they are your briefing; this brief adds what is specific to M5. Current rules apply: commit after every successful
 reformat-and-build, titles start `M5-R:` with no `Co-Authored-By` line, **no smoke tests, no scratch demonstrations, no liveness**, work only in `snapshots/isabelle` (D45). You did not write this code.
 
-## Why this runs now (D46)
+## Why this runs now (D46, D48)
 
 Agents on M5.6 keep running out of context because they read very large theories to find a few definitions. `System_Snapshot_Links.thy` is about 2,500 lines, `System_Live_Set.thy` about 1,400,
 `System_Writers.thy` about 870, the delete theories 700 to 810 each. This step makes the shared tree cheaper to work in, **before** M5.6 resumes. M5.6 (the live-set and obligation proofs) is not
@@ -30,6 +30,10 @@ finished: its theories are in progress and **must keep their statements**. The r
 
 6. **Run the theory index for the first time** (`python3 -I scripts/make_theory_index.py --build`, D47) once the splits are done, check that `doc/index/` looks right (entities and line ranges against the
    sources), fix the script if the output is noisy or wrong, and report the time and the size of `doc/index/`. Commit it.
+
+7. **Merge the growth session.** The last M5.6 agent added a second session `Snapshots_Growth` (directory `growth/`, parent `Snapshots`, theory `System_Index_Growth`, 677 lines, decision D48) because it
+   needed a fast rebuild loop. Merge that theory into `Snapshots` proper as a normal theory (split by topic with the others, named for what it holds), delete the `growth/` session from `ROOT`, and
+   make sure `doc/theory-index` covers it (the index script indexes the `Snapshots` session only). The M5.6 successor must build only one session.
 
 ## Not in scope
 

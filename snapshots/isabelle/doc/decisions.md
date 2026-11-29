@@ -343,7 +343,7 @@ Entry format:
   - Why: user: agents run out of context reading large theories; Isabelle already has the entities and source positions in its session database.
   - Risk and how to reverse: tested only on a toy session so far (143 generated entities for one datatype, reduced to 12 by a filter); the cost and output size for the full session are unknown. The
     M5-R reorganisation agent runs it first and reports the time and size. Remove the instruction from `COMMON.md` if it is too slow.
-- **D46: The growth lemmas live in a second session over `growth/`; `finalize_indices` carries the existing data from its read** (my decision, M5.6)
+- **D48: The growth lemmas live in a second session over `growth/`; `finalize_indices` carries the existing data from its read** (my decision, M5.6)
   - Decision: `System_Index_Growth` is developed in session `Snapshots_Growth` (parent `Snapshots`, directory `growth`), because two sessions cannot share a directory and rebuilding `Snapshots` takes two minutes; it is merged into `Snapshots` when the L3 chain is complete.
     `finalize_indices` at `Write_snapshot_metadata` is the results' indices, the metadata's indices and the indices of the existing data, so the growth of the finalize needs no link from the position's `existing` to the store.
   - Why: the growth lemmas become component-level facts about one read, and the system level needs only that the read happens at the register's generation.
