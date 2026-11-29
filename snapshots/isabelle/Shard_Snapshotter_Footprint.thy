@@ -293,7 +293,7 @@ text \<open>
 lemma shard_protects_write_generation:
   assumes "write_generation_blob records shared records' shared'"
     and "shard_guarantee records shared"
-  shows "\<exists>snapshot index shard new_generation new_files.
+  shows "\<exists>index shard new_generation new_files.
            shard_protects records' shared'
              \<subseteq> shard_protects records shared
                \<union> insert (Shard_generation_blob index shard new_generation)

@@ -120,6 +120,7 @@ proof -
   from guarantee have shard_g: "shard_guarantee (system_shard sys) (shard_view (system_common sys))"
     by (simp add: system_guarantee_def)
   have view': "shard_view (system_common sys') = shared'" by (simp add: common shard_view_inject)
+  have m: "blob_name \<in> shard_protects (system_shard sys') shared'" using member by (simp add: view')
   have store': "system_store (system_common sys') = shard_store shared'"
     by (simp add: common shard_inject_def)
   have chosen: "chosen_uuids (system_common sys) = chosen_uuids (shard_view (system_common sys))"
@@ -139,7 +140,9 @@ proof -
       by (auto simp: start_shard_snapshot_def)
     from member have "blob_name \<in> shard_protects (system_shard sys) shared'
          \<union> record_relied_blobs (shard_store shared') (shard_start_position snapshot index shard previous)"
-      using shard_protects_insert[OF none, of "shard_start_position snapshot index shard previous" shared'] update view'
+      using shard_protects_insert[where records = "system_shard sys" and key = "(index, shard)"
+          and operation = "shard_start_position snapshot index shard previous" and shared = shared', OF none]
+        update view'
       by simp
     with same have "blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))
          \<or> blob_name \<in> record_relied_blobs (shard_store shared') (shard_start_position snapshot index shard previous)"
@@ -153,7 +156,7 @@ proof -
       show ?thesis
       proof (cases previous)
         case New_shard_generation
-        with relied show ?thesis by (simp add: listed_files_def)
+        with relied show ?thesis by (simp add: listed_files_def stored_data_blobs_def)
       next
         case (Shard_generation uuid)
         from live' have init: "link_records_init sys'" by (simp add: live_set_def)
@@ -175,66 +178,79 @@ proof -
     qed
   next
     assume "read_shard_generation_blob (system_shard sys) (shard_view (system_common sys)) (system_shard sys') shared'"
-    from shard_protects_read_history[OF this shard_g] member view' show ?thesis by auto
+    from shard_protects_read_history[OF this shard_g] have "blob_name \<in> shard_protects (system_shard sys)
+        (shard_view (system_common sys))" by (rule subsetD[OF _ m])
+    then show ?thesis by (rule disjI1)
   next
     assume wg: "write_generation_blob (system_shard sys) (shard_view (system_common sys)) (system_shard sys') shared'"
-    from shard_protects_write_generation[OF wg shard_g]
-    obtain snapshot index shard new_generation new_files where
-      sub: "shard_protects (system_shard sys') shared'
+    note F = shard_protects_write_generation[OF wg shard_g]
+    show ?thesis
+    proof -
+      obtain index shard new_generation new_files where sub: "shard_protects (system_shard sys') shared'
             \<subseteq> shard_protects (system_shard sys) (shard_view (system_common sys))
               \<union> insert (Shard_generation_blob index shard new_generation) (stored_data_blobs index shard new_files)"
-      and fresh1: "new_generation \<notin> chosen_uuids (shard_view (system_common sys))"
-      and fresh2: "data_file_uuid ` new_files \<inter> chosen_uuids (shard_view (system_common sys)) = {}"
-      by blast
-    from member view' sub have "blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))
+        and fresh1: "new_generation \<notin> chosen_uuids (shard_view (system_common sys))"
+        and fresh2: "data_file_uuid ` new_files \<inter> chosen_uuids (shard_view (system_common sys)) = {}"
+        by (rule F)
+      have "blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))
+              \<union> insert (Shard_generation_blob index shard new_generation) (stored_data_blobs index shard new_files)"
+        by (rule subsetD[OF sub m])
+      then have "blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))
         \<or> blob_name = Shard_generation_blob index shard new_generation
-        \<or> blob_name \<in> stored_data_blobs index shard new_files" by blast
-    then show ?thesis
-    proof (elim disjE)
-      assume "blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))"
-      then show ?thesis by blast
-    next
-      assume "blob_name = Shard_generation_blob index shard new_generation"
-      with fresh1 chosen show ?thesis by (auto simp: newly_ok_def)
-    next
-      assume "blob_name \<in> stored_data_blobs index shard new_files"
-      then obtain uuid where "blob_name = Data_blob index shard uuid" and "Stored_file uuid \<in> new_files"
-        by (auto simp: stored_data_blobs_def)
-      moreover then have "uuid \<notin> chosen_uuids (shard_view (system_common sys))"
-        using fresh2 by (force simp: image_def)
-      ultimately show ?thesis using chosen by (auto simp: newly_ok_def)
+        \<or> blob_name \<in> stored_data_blobs index shard new_files" by simp
+      then show ?thesis
+      proof (elim disjE)
+        assume "blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))"
+        then show ?thesis by (rule disjI1)
+      next
+        assume "blob_name = Shard_generation_blob index shard new_generation"
+        with fresh1 chosen show ?thesis by (auto simp: newly_ok_def)
+      next
+        assume "blob_name \<in> stored_data_blobs index shard new_files"
+        then obtain uuid where "blob_name = Data_blob index shard uuid" and "Stored_file uuid \<in> new_files"
+          by (auto simp: stored_data_blobs_def)
+        moreover then have "uuid \<notin> chosen_uuids (shard_view (system_common sys))"
+          using fresh2 by (force simp: image_def)
+        ultimately show ?thesis using chosen by (auto simp: newly_ok_def)
+      qed
     qed
   next
     assume "upload_data_blob (system_shard sys) (shard_view (system_common sys)) (system_shard sys') shared'"
-    from shard_protects_upload_data[OF this shard_g] member view' show ?thesis by auto
+    from shard_protects_upload_data[OF this shard_g] have "blob_name \<in> shard_protects (system_shard sys)
+        (shard_view (system_common sys))"
+      using shard_protects_upload_data[OF \<open>upload_data_blob (system_shard sys) (shard_view (system_common sys))
+        (system_shard sys') shared'\<close> shard_g] m by simp
+    then show ?thesis by (rule disjI1)
   next
     assume ws: "write_shard_level_snapshot_blob (system_shard sys) (shard_view (system_common sys)) (system_shard sys') shared'"
-    from shard_protects_write_snapshot_blob[OF ws shard_g]
-    obtain snapshot index shard new_generation files where
-      sub: "shard_protects (system_shard sys') shared'
+    note F = shard_protects_write_snapshot_blob[OF ws shard_g]
+    show ?thesis
+    proof -
+      obtain snapshot index shard new_generation files where sub: "shard_protects (system_shard sys') shared'
             \<subseteq> shard_protects (system_shard sys) (shard_view (system_common sys))
               \<union> {Shard_snapshot_blob index shard snapshot}"
-      and record: "system_shard sys (index, shard) = Some (Upload_data snapshot index shard new_generation files {})"
-      by blast
-    from member view' sub have "blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))
-        \<or> blob_name = Shard_snapshot_blob index shard snapshot" by blast
-    then show ?thesis
-    proof
-      assume "blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))"
-      then show ?thesis by blast
-    next
-      assume name: "blob_name = Shard_snapshot_blob index shard snapshot"
-      from live have init: "link_records_init sys" by (simp add: live_set_def)
-      from init[unfolded link_records_init_def, rule_format, OF record]
-      obtain generation_before entry where "entry \<in> set (entries (system_sip sys))"
-        and "snapshot entry = fst (shard_position_target (Upload_data snapshot index shard new_generation files {}))"
-        by blast
-      then have "snapshot \<in> entry_snapshots (system_sip sys)" by (auto simp: entry_snapshots_def)
-      with name show ?thesis by (auto simp: newly_ok_def)
+        and record: "system_shard sys (index, shard) = Some (Upload_data snapshot index shard new_generation files {})"
+        by (rule F)
+      have "blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))
+              \<union> {Shard_snapshot_blob index shard snapshot}"
+        by (rule subsetD[OF sub m])
+      then show ?thesis
+      proof
+        assume "blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))"
+        then show ?thesis by (rule disjI1)
+      next
+        assume name: "blob_name \<in> {Shard_snapshot_blob index shard snapshot}"
+        from live have init: "link_records_init sys" by (simp add: live_set_def)
+        from init[unfolded link_records_init_def, rule_format, OF record]
+        obtain generation_before entry where "entry \<in> set (entries (system_sip sys))"
+          and "snapshot entry = fst (shard_position_target (Upload_data snapshot index shard new_generation files {}))"
+          by blast
+        then have "snapshot \<in> entry_snapshots (system_sip sys)" by (auto simp: entry_snapshots_def)
+        with name show ?thesis by (auto simp: newly_ok_def)
+      qed
     qed
   qed
 qed
-
 
 subsection \<open>The root protocol\<close>
 
