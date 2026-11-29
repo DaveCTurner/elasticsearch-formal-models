@@ -2643,4 +2643,161 @@ proof -
   qed
 qed
 
+lemma link_records_init_step:
+  assumes guarantee: "system_guarantee sys" and unlisted: "link_held_unlisted sys"
+    and markers: "link_markers_exact sys" and records: "link_records_init sys"
+    and step: "system_step participants sys sys'"
+  shows "link_records_init sys'"
+  unfolding link_records_init_def
+proof (intro allI impI)
+  fix key operation'
+  assume present': "system_shard sys' key = Some operation'"
+  have stays: "\<And>entry generation_before operation.
+      entry \<in> set (entries (system_sip sys))
+      \<Longrightarrow> shards entry key = Some (Snapshots_In_Progress.Shard_init generation_before)
+      \<Longrightarrow> record_previous_ok (system_store (system_common sys)) key operation generation_before
+      \<Longrightarrow> record_previous_ok (system_store (system_common sys')) key operation generation_before"
+    using record_previous_ok_stays[OF guarantee unlisted step] by blast
+  from system_step_shard_sip[OF step] show "\<exists>generation_before entry. entry \<in> set (entries (system_sip sys'))
+              \<and> snapshot entry = fst (shard_position_target operation')
+              \<and> shards entry key = Some (Snapshots_In_Progress.Shard_init generation_before)
+              \<and> record_previous_ok (system_store (system_common sys')) key operation' generation_before"
+  proof (elim disjE)
+    assume branch: "system_shard sys' = system_shard sys
+                    \<and> (system_sip sys' = system_sip sys
+                       \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
+                                  \<and> (\<forall>result. event \<noteq> Some (Receive_shard_result result))))"
+    from branch present' have old: "system_shard sys key = Some operation'" by simp
+    from records[unfolded link_records_init_def, rule_format, OF old] obtain generation_before entry where
+      member: "entry \<in> set (entries (system_sip sys))" and named: "snapshot entry = fst (shard_position_target operation')"
+      and init: "shards entry key = Some (Snapshots_In_Progress.Shard_init generation_before)"
+      and ok: "record_previous_ok (system_store (system_common sys)) key operation' generation_before" by blast
+    from init_survives[OF member init] branch obtain entry' where
+      entry': "entry' \<in> set (entries (system_sip sys'))" "snapshot entry' = snapshot entry"
+      "shards entry' key = Some (Snapshots_In_Progress.Shard_init generation_before)" by blast
+    from stays[OF member init ok] entry' named show ?thesis
+      by (intro exI[of _ generation_before] exI[of _ entry']) simp
+  next
+    assume "\<exists>event shard_after shared_after.
+              shard_snapshotter_step (system_shard sys) (shard_view (system_common sys)) event shard_after shared_after
+              \<and> system_shard sys' = shard_after
+              \<and> ((event = None \<and> system_sip sys' = system_sip sys)
+                 \<or> (\<exists>result. event = Some result
+                             \<and> sip_step (system_sip sys) (Some (Receive_shard_result result)) (system_sip sys')))"
+    then obtain event shard_after shared_after where
+      sstep: "shard_snapshotter_step (system_shard sys) (shard_view (system_common sys)) event shard_after shared_after"
+      and after: "system_shard sys' = shard_after"
+      and rest: "(event = None \<and> system_sip sys' = system_sip sys)
+                 \<or> (\<exists>result. event = Some result
+                             \<and> sip_step (system_sip sys) (Some (Receive_shard_result result)) (system_sip sys'))"
+      by blast
+    from present' after have pa: "shard_after key = Some operation'" by simp
+    have survive: "\<And>entry generation_before. entry \<in> set (entries (system_sip sys))
+        \<Longrightarrow> shards entry key = Some (Snapshots_In_Progress.Shard_init generation_before)
+        \<Longrightarrow> \<exists>entry' \<in> set (entries (system_sip sys')). snapshot entry' = snapshot entry
+              \<and> shards entry' key = Some (Snapshots_In_Progress.Shard_init generation_before)"
+    proof -
+      fix entry generation_before
+      assume member: "entry \<in> set (entries (system_sip sys))"
+        and init: "shards entry key = Some (Snapshots_In_Progress.Shard_init generation_before)"
+      from rest show "\<exists>entry' \<in> set (entries (system_sip sys')). snapshot entry' = snapshot entry
+              \<and> shards entry' key = Some (Snapshots_In_Progress.Shard_init generation_before)"
+      proof
+        assume "event = None \<and> system_sip sys' = system_sip sys"
+        with member init show ?thesis by auto
+      next
+        assume "\<exists>result. event = Some result
+                  \<and> sip_step (system_sip sys) (Some (Receive_shard_result result)) (system_sip sys')"
+        then obtain result where ev: "event = Some result"
+          and sstep': "sip_step (system_sip sys) (Some (Receive_shard_result result)) (system_sip sys')" by blast
+        from sstep ev have "shard_snapshotter_step (system_shard sys) (shard_view (system_common sys)) (Some result)
+                              shard_after shared_after" by simp
+        from init_survives_result[OF member init sstep' this pa] show ?thesis .
+      qed
+    qed
+    note shapes = shard_step_records_init[OF sstep pa]
+    consider (same) "system_shard sys key = Some operation'"
+      | (read) snapshot_id previous history where
+          "system_shard sys key = Some (Read_history snapshot_id (fst key) (snd key) previous)"
+          "operation' = Write_generation snapshot_id (fst key) (snd key) history"
+          "shard_store (shard_view (system_common sys)) (Shard_generation_blob (fst key) (snd key) previous)
+             = Some (Shard_generation_content history)"
+      | (other) operation where
+          "system_shard sys key = Some operation"
+          "fst (shard_position_target operation) = fst (shard_position_target operation')"
+          "\<forall>snapshot_id index shard previous. operation' \<noteq> Read_history snapshot_id index shard previous"
+          "\<forall>snapshot_id index shard history. operation' \<noteq> Write_generation snapshot_id index shard history"
+      | (start) snapshot_id previous where
+          "system_shard sys key = None"
+          "Init_marker snapshot_id (fst key) (snd key) previous \<in> shard_markers (shard_view (system_common sys))"
+          "operation' = shard_start_position snapshot_id (fst key) (snd key) previous"
+      using shapes by blast
+    then show ?thesis
+    proof cases
+      case same
+      from records[unfolded link_records_init_def, rule_format, OF same] obtain generation_before entry where
+        member: "entry \<in> set (entries (system_sip sys))" and named: "snapshot entry = fst (shard_position_target operation')"
+        and init: "shards entry key = Some (Snapshots_In_Progress.Shard_init generation_before)"
+        and ok: "record_previous_ok (system_store (system_common sys)) key operation' generation_before" by blast
+      from survive[OF member init] obtain entry' where
+        entry': "entry' \<in> set (entries (system_sip sys'))" "snapshot entry' = snapshot entry"
+        "shards entry' key = Some (Snapshots_In_Progress.Shard_init generation_before)" by blast
+      from stays[OF member init ok] entry' named show ?thesis
+        by (intro exI[of _ generation_before] exI[of _ entry']) simp
+    next
+      case read
+      then have read: "system_shard sys key = Some (Read_history snapshot_id (fst key) (snd key) previous)"
+        and op: "operation' = Write_generation snapshot_id (fst key) (snd key) history"
+        and content: "shard_store (shard_view (system_common sys)) (Shard_generation_blob (fst key) (snd key) previous)
+                       = Some (Shard_generation_content history)" by simp_all
+      from records[unfolded link_records_init_def, rule_format, OF read] obtain generation_before entry where
+        member: "entry \<in> set (entries (system_sip sys))" and named: "snapshot entry = snapshot_id"
+        and init: "shards entry key = Some (Snapshots_In_Progress.Shard_init generation_before)"
+        and ok: "generation_before = Shard_generation previous" by auto
+      from survive[OF member init] obtain entry' where
+        entry': "entry' \<in> set (entries (system_sip sys'))" "snapshot entry' = snapshot entry"
+        "shards entry' key = Some (Snapshots_In_Progress.Shard_init generation_before)" by blast
+      have ok': "record_previous_ok (system_store (system_common sys)) key operation' generation_before"
+        using op ok content by (auto simp: shard_view_def)
+      from stays[OF member init ok'] entry' named op show ?thesis
+        by (intro exI[of _ generation_before] exI[of _ entry']) simp
+    next
+      case other
+      then have old: "system_shard sys key = Some operation"
+        and target: "fst (shard_position_target operation) = fst (shard_position_target operation')"
+        and no_read: "\<forall>snapshot_id index shard previous. operation' \<noteq> Read_history snapshot_id index shard previous"
+        and no_write: "\<forall>snapshot_id index shard history. operation' \<noteq> Write_generation snapshot_id index shard history"
+        by simp_all
+      from records[unfolded link_records_init_def, rule_format, OF old] obtain generation_before entry where
+        member: "entry \<in> set (entries (system_sip sys))" and named: "snapshot entry = fst (shard_position_target operation)"
+        and init: "shards entry key = Some (Snapshots_In_Progress.Shard_init generation_before)" by blast
+      from survive[OF member init] obtain entry' where
+        entry': "entry' \<in> set (entries (system_sip sys'))" "snapshot entry' = snapshot entry"
+        "shards entry' key = Some (Snapshots_In_Progress.Shard_init generation_before)" by blast
+      have ok': "record_previous_ok (system_store (system_common sys')) key operation' generation_before"
+        using no_read no_write by (cases operation') auto
+      from entry' named target ok' show ?thesis
+        by (intro exI[of _ generation_before] exI[of _ entry']) simp
+    next
+      case start
+      then have marker: "Init_marker snapshot_id (fst key) (snd key) previous \<in> system_markers (system_common sys)"
+        and op: "operation' = shard_start_position snapshot_id (fst key) (snd key) previous"
+        by (simp_all add: shard_view_def)
+      from markers[unfolded link_markers_exact_def, rule_format, OF marker] obtain entry where
+        member: "entry \<in> set (entries (system_sip sys))" and named: "snapshot entry = snapshot_id"
+        and init: "shards entry (fst key, snd key) = Some (Snapshots_In_Progress.Shard_init previous)" by blast
+      from init have init': "shards entry key = Some (Snapshots_In_Progress.Shard_init previous)" by simp
+      from survive[OF member init'] obtain entry' where
+        entry': "entry' \<in> set (entries (system_sip sys'))" "snapshot entry' = snapshot entry"
+        "shards entry' key = Some (Snapshots_In_Progress.Shard_init previous)" by blast
+      have a: "record_previous_ok (system_store (system_common sys')) key operation' previous"
+        using op by (cases previous) auto
+      have b: "snapshot entry = fst (shard_position_target operation')"
+        using op named by (cases previous) auto
+      have c: "snapshot entry' = fst (shard_position_target operation')" using entry'(2) b by simp
+      show ?thesis using entry'(1,3) c a by blast
+    qed
+  qed
+qed
+
 end
