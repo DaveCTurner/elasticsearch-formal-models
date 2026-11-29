@@ -1184,4 +1184,171 @@ next
   from sip_step_copy_stays[OF restore_marker(3)] restore_marker(4,5) show ?thesis by auto
 qed (auto)
 
+
+lemma sip_step_delete_done_task:
+  assumes "sip_step state (Some (Receive_delete_done reported reported_shards)) state'"
+  shows "\<exists>expected. write_task state = Write_deleting expected"
+  using assms by (cases rule: sip_step.cases) auto
+
+primrec finalize_position_existing :: "finalize_position \<Rightarrow> repository_data option"
+  where "finalize_position_existing (Read_existing_data snapshot_id results expected) = None"
+  | "finalize_position_existing (Write_snapshot_metadata snapshot_id results expected existing metas outstanding)
+       = Some existing"
+  | "finalize_position_existing (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)
+       = Some existing"
+  | "finalize_position_existing (Report_finalized snapshot_id expected existing new_data published cleanup_list)
+       = Some existing"
+  | "finalize_position_existing (Emit_cleanup_list snapshot_id expected existing new_data published cleanup_list)
+       = None"
+
+text \<open>
+  The data a finalize built on (its existing data, from the safe generation it reads) has the shard
+  generations of the master's copy, while it holds the write slot.
+\<close>
+
+definition link_finalize_copy :: "system \<Rightarrow> bool"
+  where "link_finalize_copy sys =
+    (\<forall>position existing. system_finalize sys = Some position
+       \<longrightarrow> finalize_position_existing position = Some existing
+       \<longrightarrow> (\<forall>key. delete_done_shard_generations existing key
+                  = repository_shard_generations (system_sip sys) key))"
+
+lemma link_finalize_copy_initial:
+  assumes "system_initial sys"
+  shows "link_finalize_copy sys"
+  using assms by (simp add: link_finalize_copy_def system_initial_def finalizer_initial_def)
+
+lemma link_finalize_copy_step:
+  assumes slot: "link_finalize_slot sys" and safe: "link_expected_safe sys" and copy: "link_shard_copy sys"
+    and fc: "link_finalize_copy sys" and step: "system_step participants sys sys'"
+  shows "link_finalize_copy sys'"
+  unfolding link_finalize_copy_def
+proof (intro allI impI)
+  fix position' existing' key
+  assume new: "system_finalize sys' = Some position'"
+    and ex: "finalize_position_existing position' = Some existing'"
+  have not_emitting: "\<not> finalize_position_emitting position'"
+    using ex by (cases position') auto
+  from system_step_finalize_copy[OF step] show
+    "delete_done_shard_generations existing' key = repository_shard_generations (system_sip sys') key"
+  proof (rule disjE)
+    assume first: "system_finalize sys' = system_finalize sys
+      \<and> (repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
+          \<or> (\<exists>reported reported_shards.
+                 sip_step (system_sip sys) (Some (Receive_delete_done reported reported_shards)) (system_sip sys')))"
+    then have same: "system_finalize sys' = system_finalize sys"
+      and rest: "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
+          \<or> (\<exists>reported reported_shards.
+                 sip_step (system_sip sys) (Some (Receive_delete_done reported reported_shards)) (system_sip sys'))"
+      by blast+
+    from same new have old: "system_finalize sys = Some position'" by simp
+    from fc old ex have eq: "delete_done_shard_generations existing' key
+        = repository_shard_generations (system_sip sys) key"
+      using fc[unfolded link_finalize_copy_def] old ex by blast
+    show ?thesis
+    proof (cases "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)")
+      case True
+      with eq show ?thesis by simp
+    next
+      case False
+      with rest obtain reported reported_shards where
+        sipstep: "sip_step (system_sip sys) (Some (Receive_delete_done reported reported_shards)) (system_sip sys')"
+        by blast
+      from sip_step_delete_done_task[OF sipstep] obtain expected where
+        deleting: "write_task (system_sip sys) = Write_deleting expected" by blast
+      from slot old not_emitting obtain expected' where
+        "write_task (system_sip sys) = Write_finalizing (finalize_position_snapshot position') expected'"
+        by (auto simp: link_finalize_slot_def)
+      with deleting show ?thesis by simp
+    qed
+  next
+    assume "\<exists>event shared_after.
+               finalizer_step (system_finalize sys) (finalize_view (system_common sys)) event
+                 (system_finalize sys') shared_after
+               \<and> ((\<forall>response. event \<noteq> Some (Finalize_reported response))
+                    \<longrightarrow> repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys))"
+    then obtain event shared_after where
+      fstep: "finalizer_step (system_finalize sys) (finalize_view (system_common sys)) event
+                     (system_finalize sys') shared_after"
+      and keep: "(\<forall>response. event \<noteq> Some (Finalize_reported response))
+                 \<longrightarrow> repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)"
+      by blast
+    note shape = finalizer_step_shape[OF fstep]
+    from shape new have shape': "(\<exists>snapshot_id results expected existing metas outstanding.
+          system_finalize sys = Some (Read_existing_data snapshot_id results expected)
+          \<and> position' = Write_snapshot_metadata snapshot_id results expected existing metas outstanding)
+       \<or> (\<exists>snapshot_id results expected metas outstanding outstanding'.
+          system_finalize sys = Some (Write_snapshot_metadata snapshot_id results expected existing' metas outstanding)
+          \<and> position' = Write_snapshot_metadata snapshot_id results expected existing' metas outstanding')
+       \<or> (\<exists>snapshot_id results expected metas new_data.
+          system_finalize sys = Some (Write_snapshot_metadata snapshot_id results expected existing' metas {})
+          \<and> position' = Finalizer_Contract.Await_publication snapshot_id expected existing' new_data)
+       \<or> (\<exists>snapshot_id expected new_data published.
+          system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing' new_data)
+          \<and> position' = Report_finalized snapshot_id expected existing' new_data published
+                (cleanup_old_metadata_blobs expected published existing' new_data))
+       \<or> (\<exists>snapshot_id expected new_data published cleanup_list.
+          system_finalize sys = Some (Report_finalized snapshot_id expected existing' new_data published cleanup_list)
+          \<and> position' = Report_finalized snapshot_id expected existing' new_data published cleanup_list)"
+      using ex by (elim disjE exE conjE) auto
+    have no_report: "\<forall>response. event \<noteq> Some (Finalize_reported response)"
+      using shape new ex by (elim disjE exE conjE) auto
+    with keep have copy_same:
+      "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)" by blast
+    have old_eq: "\<And>position. system_finalize sys = Some position
+         \<Longrightarrow> finalize_position_existing position = Some existing'
+         \<Longrightarrow> delete_done_shard_generations existing' key
+             = repository_shard_generations (system_sip sys') key"
+  proof -
+    fix position
+    assume "system_finalize sys = Some position" "finalize_position_existing position = Some existing'"
+    then have "delete_done_shard_generations existing' key = repository_shard_generations (system_sip sys) key"
+      using fc[unfolded link_finalize_copy_def] by blast
+    with copy_same show "delete_done_shard_generations existing' key
+             = repository_shard_generations (system_sip sys') key" by simp
+  qed
+    from shape' show ?thesis
+    proof (elim disjE exE conjE)
+      fix snapshot_id results expected existing metas outstanding
+      assume local: "system_finalize sys = Some (Read_existing_data snapshot_id results expected)"
+        and pos': "position' = Write_snapshot_metadata snapshot_id results expected existing metas outstanding"
+      from pos' ex have existing_eq: "existing = existing'" by simp
+      from finalizer_step_read_existing[OF fstep local] new pos' obtain metas' outstanding' where
+        read: "if expected = empty_repo_gen then existing = empty_repository_data
+               else finalize_store (finalize_view (system_common sys)) (Index_generation_blob expected)
+                      = Some (Repository_data_blob existing)"
+        by (auto split: if_splits)
+      have at: "repository_data_at (system_store (system_common sys)) expected = Some existing'"
+        using read existing_eq by (cases "expected = empty_repo_gen")
+          (auto simp: repository_data_at_def finalize_view_def)
+      from safe local have "expected = safe_generation (system_sip sys)"
+        by (auto simp: link_expected_safe_def)
+      with copy obtain repository_data where
+        data: "repository_data_at (system_store (system_common sys)) expected = Some repository_data"
+        and gens: "\<And>index shard. repository_shard_generations (system_sip sys) (index, shard)
+                     = delete_done_shard_generations repository_data (index, shard)"
+        by (auto simp: link_shard_copy_def)
+      from data at have "repository_data = existing'" by simp
+      with gens copy_same obtain index shard where "key = (index, shard)" by (cases key) auto
+      with \<open>repository_data = existing'\<close> gens copy_same show ?thesis by simp
+    next
+      fix snapshot_id results expected metas outstanding outstanding'
+      assume "system_finalize sys = Some (Write_snapshot_metadata snapshot_id results expected existing' metas outstanding)"
+      then show ?thesis by (rule old_eq) simp
+    next
+      fix snapshot_id results expected metas new_data
+      assume "system_finalize sys = Some (Write_snapshot_metadata snapshot_id results expected existing' metas {})"
+      then show ?thesis by (rule old_eq) simp
+    next
+      fix snapshot_id expected new_data published
+      assume "system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing' new_data)"
+      then show ?thesis by (rule old_eq) simp
+    next
+      fix snapshot_id expected new_data published cleanup_list
+      assume "system_finalize sys = Some (Report_finalized snapshot_id expected existing' new_data published cleanup_list)"
+      then show ?thesis by (rule old_eq) simp
+    qed
+  qed
+qed
+
 end
