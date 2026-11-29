@@ -1507,4 +1507,100 @@ proof -
   show ?thesis using old by (simp add: held_generation_def)
 qed
 
+
+section \<open>K3a: the copy and the delete in flight\<close>
+
+lemma sip_step_finalize_done_task:
+  assumes "sip_step state (Some (Receive_finalize_response (Finalize_done snapshot_id published))) state'"
+  shows "\<exists>expected. write_task state = Write_finalizing snapshot_id expected"
+  using assms by (cases rule: sip_step.cases) auto
+
+lemma system_step_delete_copy:
+  assumes "system_step participants sys sys'"
+  shows "(system_delete sys' = system_delete sys
+          \<and> (repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
+             \<or> (\<exists>snapshot_id published.
+                   sip_step (system_sip sys) (Some (Receive_finalize_response (Finalize_done snapshot_id published)))
+                     (system_sip sys'))))
+         \<or> (\<exists>event shared_after.
+               delete_step (system_delete sys) (delete_view (system_common sys)) event
+                 (system_delete sys') shared_after
+               \<and> ((\<forall>reported reported_shards. event \<noteq> Some (Delete_reported (Delete_done reported reported_shards)))
+                    \<longrightarrow> repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)))"
+  using assms
+proof (cases rule: system_step.cases)
+  case (sip_alone event sip_after)
+  from sip_local_event_cases[OF sip_alone(3)] have nf: "\<forall>snapshot_id reported.
+              event \<noteq> Some (Receive_finalize_response (Finalize_done snapshot_id reported))"
+    and nd: "\<forall>reported shards. event \<noteq> Some (Receive_delete_done reported shards)" by simp_all
+  from sip_step_copy_stays[OF sip_alone(2) nf nd] sip_alone(6) show ?thesis by simp
+next
+  case (shard_result result shard_after shared_after sip_after)
+  from sip_step_copy_stays[OF shard_result(3)] shard_result(4) show ?thesis by simp
+next
+  case (delete_alone delete_after shared_after)
+  with delete_alone show ?thesis by auto
+next
+  case (delete_request request sip_after delete_after)
+  from sip_step_copy_stays[OF delete_request(2)] delete_request(3,4) show ?thesis by auto
+next
+  case (root_request_delete request delete_after root_after)
+  then show ?thesis by auto
+next
+  case (root_publish_delete result root_after shared_after delete_after)
+  then show ?thesis by auto
+next
+  case (delete_report reported_generation reported_shards delete_after sip_after)
+  then show ?thesis
+    by (intro disjI2 exI[of _ "Some (Delete_reported (Delete_done reported_generation reported_shards))"]
+        exI[of _ "delete_view (system_common sys)"]) auto
+next
+  case (finalize_report response finalize_after sip_after)
+  show ?thesis
+  proof (cases response)
+    case (Finalize_done snapshot_id published)
+    with finalize_report show ?thesis by (intro disjI1 conjI disjI2 exI) auto
+  next
+    case (Finalize_failed reason)
+    from sip_step_copy_stays[OF finalize_report(3)] Finalize_failed finalize_report(4)
+    show ?thesis by (intro disjI1 conjI disjI1) auto
+  qed
+next
+  case (finalize_request request finalize_after sip_after)
+  from sip_step_copy_stays[OF finalize_request(2)] finalize_request(3,4) show ?thesis by auto
+next
+  case (delete_list request delete_after removal_after)
+  then show ?thesis by auto
+next
+  case (restore_marker marker restore_after sip_after)
+  from sip_step_copy_stays[OF restore_marker(3)] restore_marker(4,5) show ?thesis by auto
+qed (auto)
+
+primrec delete_position_old :: "delete_position \<Rightarrow> repository_data option"
+  where "delete_position_old (List_root_blobs targets expected) = None"
+  | "delete_position_old (Read_old_data targets expected root_blobs) = None"
+  | "delete_position_old (List_index_containers targets expected root_blobs old) = None"
+  | "delete_position_old (Rewrite_shards run rewrite_map) = Some (run_old run)"
+  | "delete_position_old (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data) = Some (run_old run)"
+  | "delete_position_old (Report_deleted run rewrite_map new_data published removals) = Some (run_old run)"
+  | "delete_position_old (Emit_removal_list run rewrite_map new_data published removals) = None"
+
+lemma delete_step_run:
+  assumes "delete_step local shared event local' shared'"
+  shows "(\<forall>run' rewrite_map'. local' = Some (Rewrite_shards run' rewrite_map')
+           \<longrightarrow> (\<exists>rewrite_map. local = Some (Rewrite_shards run' rewrite_map))
+             \<or> (\<exists>targets expected root_blobs. local = Some (List_index_containers targets expected root_blobs (run_old run'))
+                   \<and> expected = run_expected run'))
+         \<and> (\<forall>run' rewrite_map' new_data'. local' = Some (Delete_Snapshots_Contract.Await_publication run' rewrite_map' new_data')
+           \<longrightarrow> (\<exists>rewrite_map. local = Some (Rewrite_shards run' rewrite_map))
+             \<or> (\<exists>rewrite_map. local = Some (Delete_Snapshots_Contract.Await_publication run' rewrite_map new_data')))
+         \<and> (\<forall>run' rewrite_map' new_data' published' removals'. local' = Some (Report_deleted run' rewrite_map' new_data' published' removals')
+           \<longrightarrow> (\<exists>rewrite_map. local = Some (Delete_Snapshots_Contract.Await_publication run' rewrite_map new_data'))
+             \<or> (\<exists>rewrite_map. local = Some (Report_deleted run' rewrite_map' new_data' published' removals')))"
+  using assms unfolding delete_step_def delete_list_root_blobs_def delete_read_old_data_def
+    delete_list_index_containers_def delete_list_shard_def delete_read_shard_generation_def
+    delete_write_shard_generation_def delete_start_def delete_send_write_index_gen_def
+    delete_receive_published_def delete_report_done_def delete_emit_removal_list_def
+  by (elim disjE exE conjE) auto
+
 end
