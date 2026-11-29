@@ -4,9 +4,9 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 
 | Theory | Lines | Entities |
 | --- | ---: | ---: |
-| Blob_Container | 282 | 40 |
+| Blob_Container | 341 | 44 |
 | Boundary_Events | 166 | 35 |
-| Cluster_State | 145 | 24 |
+| Cluster_State | 159 | 25 |
 | Contract_Events | 190 | 11 |
 | Delete_Snapshots_Contract | 815 | 91 |
 | Delete_Snapshots_Footprint | 697 | 23 |
@@ -36,11 +36,12 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | Restore_Snapshot_Guarantees | 503 | 26 |
 | Restore_Snapshot_Rely | 181 | 7 |
 | Restore_Snapshot_Steps | 907 | 31 |
-| Root_Protocol_Contract | 454 | 69 |
+| Root_Protocol_Contract | 480 | 75 |
+| Root_Protocol_Faults | 1124 | 34 |
 | Root_Protocol_Footprint | 388 | 14 |
-| Root_Protocol_Guarantees | 406 | 22 |
+| Root_Protocol_Guarantees | 407 | 22 |
 | Root_Protocol_Rely | 190 | 5 |
-| Root_Protocol_Steps | 350 | 11 |
+| Root_Protocol_Steps | 351 | 11 |
 | Shard_Snapshot_Status | 28 | 4 |
 | Shard_Snapshotter_Contract | 574 | 60 |
 | Shard_Snapshotter_Footprint | 725 | 22 |
@@ -64,11 +65,11 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Container_Links | 400 | 14 |
 | System_Copy_Links | 886 | 19 |
 | System_Create_Safety | 121 | 6 |
-| System_Data_Wellformed | 496 | 21 |
+| System_Data_Wellformed | 497 | 21 |
 | System_Delete_Listed | 683 | 21 |
 | System_Delete_Safety | 240 | 11 |
 | System_Discharge | 540 | 36 |
-| System_Dropping_Containers | 1170 | 36 |
+| System_Dropping_Containers | 1173 | 36 |
 | System_Entry_Links | 290 | 21 |
 | System_Flight_Removals | 560 | 19 |
 | System_Frame | 283 | 23 |
@@ -108,10 +109,10 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Step_Writes | 390 | 9 |
 | System_Steps | 470 | 15 |
 | System_Store_Links | 277 | 11 |
-| System_Store_Typed | 301 | 14 |
+| System_Store_Typed | 303 | 14 |
 | System_Success_Blobs | 352 | 7 |
 | System_Unconditional | 116 | 7 |
 | System_Views | 454 | 113 |
-| System_Write_Slot_Links | 741 | 28 |
-| System_Writers | 492 | 17 |
+| System_Write_Slot_Links | 747 | 28 |
+| System_Writers | 493 | 17 |
 | Transition_System | 37 | 3 |
