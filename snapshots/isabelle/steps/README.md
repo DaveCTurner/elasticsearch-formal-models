@@ -42,7 +42,7 @@ names and invariants earlier ones chose.
 | M5.6 | [M5-6.md](M5-6.md) | The rely discharge: every pair of components, the protected set, and the live-set invariant that closes the six remaining obligations. One goal, unchanged; unconditional `system_guarantee_holds` | done (5087ebd): every rely obligation is a theorem, the locale is removed, `system_guarantee_holds_unconditional`. D65 (a guard on `finalize_start`) needs confirmation. Reports: [M5-9-report.md](M5-9-report.md) |
 | M5-AC | [M5-AC.md](M5-AC.md) | The SIP commit is atomic with the register's safe-generation update (D60, user-confirmed); drop the two-step window and its links and guards | done |
 | M5-R | [M5-R.md](M5-R.md) | Review and refactor M5 | done (8dd0f98); the oversized theories that remain are accepted, D69 |
-| M5-C | [M5-C.md](M5-C.md) | Contract review of M5 | done (HASH) |
+| M5-C | [M5-C.md](M5-C.md) | Contract review of M5 | done (21dce3e) |
 | M6.1 | [M6-1.md](M6-1.md) | Use case: create a snapshot, from the contracts | todo |
 | M6.2 | M6-2.md | Use case: delete, `delete_is_all_or_nothing`, non-vacuous `delete_started` | todo |
 | M6.3 | M6-3.md | Use case: concurrent snapshots | todo |
