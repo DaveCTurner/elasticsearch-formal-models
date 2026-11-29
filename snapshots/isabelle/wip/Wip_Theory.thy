@@ -2525,16 +2525,56 @@ next
   with store present show ?thesis by simp
 qed
 
-primrec record_previous_ok :: "repository_blob_store \<Rightarrow> shard_snapshot \<Rightarrow> shard_generation \<Rightarrow> bool"
-  where "record_previous_ok store (Read_history snapshot_id index shard previous) generation_before =
+primrec record_previous_ok ::
+  "repository_blob_store \<Rightarrow> index_id \<times> shard_id \<Rightarrow> shard_snapshot \<Rightarrow> shard_generation \<Rightarrow> bool"
+  where "record_previous_ok store key (Read_history snapshot_id index shard previous) generation_before =
            (generation_before = Shard_generation previous)"
-  | "record_previous_ok store (Write_generation snapshot_id index shard history) generation_before =
+  | "record_previous_ok store key (Write_generation snapshot_id index shard history) generation_before =
        ((generation_before = New_shard_generation \<and> history = Map.empty)
         \<or> (\<exists>previous. generation_before = Shard_generation previous
-                  \<and> store (Shard_generation_blob index shard previous)
+                  \<and> store (Shard_generation_blob (fst key) (snd key) previous)
                       = Some (Shard_generation_content history)))"
-  | "record_previous_ok store (Upload_data snapshot_id index shard new files outstanding) generation_before = True"
-  | "record_previous_ok store (Report_result snapshot_id index shard new) generation_before = True"
+  | "record_previous_ok store key (Upload_data snapshot_id index shard new files outstanding) generation_before = True"
+  | "record_previous_ok store key (Report_result snapshot_id index shard new) generation_before = True"
+
+definition link_records_init :: "system \<Rightarrow> bool"
+  where "link_records_init sys =
+    (\<forall>key operation. system_shard sys key = Some operation
+       \<longrightarrow> (\<exists>generation_before entry. entry \<in> set (entries (system_sip sys))
+              \<and> snapshot entry = fst (shard_position_target operation)
+              \<and> shards entry key = Some (Snapshots_In_Progress.Shard_init generation_before)
+              \<and> record_previous_ok (system_store (system_common sys)) key operation generation_before))"
+
+lemma link_records_init_initial:
+  assumes "system_initial sys"
+  shows "link_records_init sys"
+  using assms by (simp add: link_records_init_def system_initial_def shard_initial_def)
+
+lemma record_previous_ok_stays:
+  assumes guarantee: "system_guarantee sys" and unlisted: "link_held_unlisted sys"
+    and step: "system_step participants sys sys'"
+    and entry: "entry \<in> set (entries (system_sip sys))"
+    and init: "shards entry key = Some (Snapshots_In_Progress.Shard_init generation_before)"
+    and ok: "record_previous_ok (system_store (system_common sys)) key operation generation_before"
+  shows "record_previous_ok (system_store (system_common sys')) key operation generation_before"
+proof (cases operation)
+  case (Write_generation snapshot_id index shard history)
+  with ok show ?thesis
+  proof (simp, elim disjE exE conjE)
+    fix previous
+    assume gen: "generation_before = Shard_generation previous"
+      and present: "system_store (system_common sys) (Shard_generation_blob (fst key) (snd key) previous)
+                    = Some (Shard_generation_content history)"
+    from entry init gen have "held_generation sys (fst key) (snd key) previous"
+      by (auto simp: held_generation_def shard_held_def)
+    from held_blob_stays[OF guarantee unlisted step this present] gen
+    show "generation_before = New_shard_generation \<and> history = Map.empty
+          \<or> (\<exists>previous. generation_before = Shard_generation previous
+                    \<and> system_store (system_common sys')
+                        (Shard_generation_blob (fst key) (snd key) previous)
+                        = Some (Shard_generation_content history))" by blast
+  qed blast
+qed (use ok in simp_all)
 
 lemma shard_step_records_init:
   assumes step: "shard_snapshotter_step records shared event records' shared'"
