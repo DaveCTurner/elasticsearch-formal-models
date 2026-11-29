@@ -43,9 +43,18 @@ Every clause or link is a `system => bool` definition `C`, with `C_initial` (for
 - `System_Root_Data_Link` (306): `link_root_data` (the root write in flight carries the data of the awaiting operation), `link_root_data_initial` L83, `link_root_data_step` L113.
 - `System_Register_Indices` (153): `root_step_generation_change` L11, `register_indices_step` L69. Plan and remaining links: `steps/M5-9-report.md`.
 
+## The held-generation links (M5.6; in ROOT after `System_Chosen_Generations`, which holds `live_set_base`)
+- `System_Held_Generations`: `held_generation`, `generation_blobs`, K1 `link_held_ok`, K2 `link_held_unlisted` (+ `_initial`, `_step` lives in `System_Held_Containers`).
+- `System_Held_Containers`: removal tail shapes, K2c `link_held_containers`, K3c `link_held_pending_containers`, `pending_blobs`, `pending_containers`, `link_held_unlisted_step`.
+- `System_Copy_Links`: L_fc `link_finalize_copy`, L_fd `link_delete_copy`, `link_held_cleanup` (K3a).
+- `System_Cleanup_Links`: L_rw `link_rewrites_fresh`, `link_held_cleanup_step`, `delete_no_records`.
+- `System_Marker_Records`: `link_markers_exact`, `link_records_init`.
+- `System_Flight_Removals`: `link_flight_removals`, `link_held_pending_blobs` (K3), and **`live_set`** (`live_set_base` plus the twelve clauses above; `live_set_initial`).
+- `System_Closure`: `live_set_base_step` and `live_set_step` (the latter needs only `finalize_closure`, not `system_closure`, so it precedes the obligation for the removal lists).
+
 ## Obligations and closure
-- `System_Obligations` (171): locale `system_obligations` L43 with the four open hypotheses `obligation_marker_previous`, `obligation_removal_listed_blobs_unprotected`,
-  `..._finalize_list_unprotected`, `..._delete_list_unprotected` (list half; the container obligations are theorems: `System_Confinement` lemma P, `System_Closure` `live_set_step`) (`..._containers_unwritten` is now a lemma of `System_Removal_Obligations`); derived `obligation_shard_markers` L103.
+- `System_Obligations` (171): `obligation_marker_previous` is a theorem (K1 and `link_markers_exact`); locale `system_obligations` has ONE hypothesis left, `obligation_removal_listed_blobs_unprotected`
+  (the finalize and delete list halves and the container obligations are theorems: `System_Confinement` lemma P, `System_Closure` `live_set_step`) (`..._containers_unwritten` is now a lemma of `System_Removal_Obligations`); derived `obligation_shard_markers` L103.
 - `System_Closure` (279): the `<c>_environment` lemmas L25 to L86, `<c>_closure` L96 to L196, `system_closure` L205, `system_guarantee_and_live_set` L247, `system_guarantee_holds` L274.
 - `System_Invariant` (42) is the older invariant conjunction used by `Safety`; unrelated to the live set.
 
