@@ -105,7 +105,10 @@ lemma finalizer_step_expected:
   assumes "finalizer_step local shared event local' shared'" and "local' = Some position'"
     and "finalize_position_expected position' = Some expected"
   shows "(local = None
-          \<and> (\<exists>snapshot_id. event = Some (Finalize_requested (Finalize_start snapshot_id expected))))
+          \<and> (\<exists>snapshot_id request_results. event = Some (Finalize_requested (Finalize_start
+                                                                                 snapshot_id
+                                                                                 expected
+                                                                                 request_results))))
          \<or> (\<exists>position. local = Some position \<and> finalize_position_expected position = Some expected)"
   using finalizer_step_shape[OF assms(1)] assms(2,3)
   by (elim disjE exE conjE) auto
@@ -321,7 +324,7 @@ lemma sip_step_safe_cases:
 lemma sip_step_send_finalize:
   assumes "sip_step
                state
-               (Some (Send_finalize_request (Finalize_start snapshot_id expected)))
+               (Some (Send_finalize_request (Finalize_start snapshot_id expected request_results)))
                state'"
   shows "expected = safe_generation state \<and> safe_generation state' = safe_generation state"
   using assms by (cases rule: sip_step.cases) auto

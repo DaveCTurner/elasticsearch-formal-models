@@ -61,10 +61,9 @@ text \<open>
 definition finalize_view :: "system_shared \<Rightarrow> finalize_shared"
   where "finalize_view shared =
     \<lparr>
-      chosen_uuids     = chosen_uuids shared,
-      overwrote_blob   = overwrote_blob shared,
-      finalize_store   = system_store shared,
-      finalize_results = system_results shared
+      chosen_uuids   = chosen_uuids shared,
+      overwrote_blob = overwrote_blob shared,
+      finalize_store = system_store shared
     \<rparr>"
 
 definition finalize_inject :: "finalize_shared \<Rightarrow> system_shared \<Rightarrow> system_shared"
@@ -76,9 +75,8 @@ definition finalize_inject :: "finalize_shared \<Rightarrow> system_shared \<Rig
     \<rparr>"
 
 lemma finalize_view_inject:
-  assumes "finalize_results component = system_results shared"
   shows "finalize_view (finalize_inject component shared) = component"
-  using assms by (cases component) (simp add: finalize_view_def finalize_inject_def)
+  by (cases component) (simp add: finalize_view_def finalize_inject_def)
 
 subsection \<open>The delete\<close>
 
@@ -183,10 +181,9 @@ definition root_footprint_state :: "repository_blob_store \<Rightarrow> protecti
 definition finalize_footprint_state :: "repository_blob_store \<Rightarrow> finalize_shared"
   where "finalize_footprint_state repository_store =
     \<lparr>
-      chosen_uuids     = {},
-      overwrote_blob   = False,
-      finalize_store   = repository_store,
-      finalize_results = (\<lambda>snapshot_id index_shard. None)
+      chosen_uuids   = {},
+      overwrote_blob = False,
+      finalize_store = repository_store
     \<rparr>"
 
 definition delete_footprint_state :: "repository_blob_store \<Rightarrow> delete_shared"

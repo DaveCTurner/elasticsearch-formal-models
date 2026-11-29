@@ -387,7 +387,10 @@ proof -
         assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                         \<and> system_created sys' = system_created sys \<union> event_snapshots event
                         \<and> event_snapshots event \<inter> system_created sys = {}
-                        \<and> (\<forall>snapshot_id expected. event = Some (Send_finalize_request (Finalize_start snapshot_id expected))
+                        \<and> (\<forall>snapshot_id expected request_results. event = Some (Send_finalize_request (Finalize_start
+                                                                                                           snapshot_id
+                                                                                                           expected
+                                                                                                           request_results))
                              \<longrightarrow> Finalize_component \<in> participants)
                         \<and> (\<forall>snapshot_id published. event = Some (Receive_finalize_response
                                                               (Finalize_done snapshot_id published))
@@ -691,7 +694,10 @@ proof -
         assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                         \<and> system_created sys' = system_created sys \<union> event_snapshots event
                         \<and> event_snapshots event \<inter> system_created sys = {}
-                        \<and> (\<forall>snapshot_id expected. event = Some (Send_finalize_request (Finalize_start snapshot_id expected))
+                        \<and> (\<forall>snapshot_id expected request_results. event = Some (Send_finalize_request (Finalize_start
+                                                                                                           snapshot_id
+                                                                                                           expected
+                                                                                                           request_results))
                              \<longrightarrow> Finalize_component \<in> participants)
                         \<and> (\<forall>snapshot_id published. event = Some (Receive_finalize_response
                                                               (Finalize_done snapshot_id published))

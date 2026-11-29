@@ -229,9 +229,11 @@ lemma finalizer_step_position:
                      \<and> finalize_position_snapshot position = finalize_position_snapshot position'
                      \<and> (\<not> finalize_position_emitting position' \<longrightarrow> \<not> finalize_position_emitting position)
                      \<and> (\<forall>request. event \<noteq> Some (Finalize_requested request)))
-         \<or> (\<exists>expected. event = Some (Finalize_requested (Finalize_start
-                                                          (finalize_position_snapshot position') expected))
-                       \<and> \<not> finalize_position_emitting position')"
+         \<or> (\<exists>expected request_results. event = Some (Finalize_requested (Finalize_start
+                                                                             (finalize_position_snapshot position')
+                                                                             expected
+                                                                             request_results))
+                                       \<and> \<not> finalize_position_emitting position')"
   using assms
   by (auto simp: finalizer_step_def finalize_read_existing_data_def finalize_write_metadata_blob_def
       finalize_start_def finalize_send_write_index_gen_def finalize_receive_published_def
@@ -251,8 +253,11 @@ lemma delete_step_position:
 lemma sip_step_write_task:
   assumes "sip_step state event state'"
   shows "write_task state' = write_task state
-         \<or> (\<exists>snapshot_id expected. event = Some (Send_finalize_request (Finalize_start snapshot_id expected))
-                                   \<and> write_task state' = Write_finalizing snapshot_id expected)
+         \<or> (\<exists>snapshot_id expected request_results. event = Some (Send_finalize_request (Finalize_start
+                                                                                            snapshot_id
+                                                                                            expected
+                                                                                            request_results))
+                                                   \<and> write_task state' = Write_finalizing snapshot_id expected)
          \<or> (\<exists>targets expected. event = Some (Send_delete_request (Delete_start targets expected))
                                \<and> write_task state' = Write_deleting expected)
          \<or> (event = None \<and> write_task state = Write_choosing \<and> write_task state' = Write_idle)
@@ -269,7 +274,7 @@ lemma sip_step_write_task:
 lemma sip_step_finalize_request_entry:
   assumes "sip_step
                state
-               (Some (Send_finalize_request (Finalize_start snapshot_id expected)))
+               (Some (Send_finalize_request (Finalize_start snapshot_id expected request_results)))
                state'"
   shows "snapshot_id \<in> entry_snapshots state"
   using assms by (cases rule: sip_step.cases) (auto simp: entry_snapshots_def)
@@ -339,12 +344,15 @@ proof -
         from new eq have after: "finalize_after = Some position'" by simp
         from fstep after have origin: "(\<exists>position. system_finalize sys = Some position
                                                    \<and> finalize_position_snapshot position = finalize_position_snapshot position')
-                                       \<or> (\<exists>expected. Some (Finalize_requested request) = Some (Finalize_requested
-                                             (Finalize_start (finalize_position_snapshot position') expected)))"
+                                       \<or> (\<exists>expected request_results. Some (Finalize_requested request) = Some (Finalize_requested
+                                             (Finalize_start
+                                                  (finalize_position_snapshot position')
+                                                  expected
+                                                  request_results)))"
           using finalizer_step_position by blast
         show ?thesis
         proof (cases request)
-          case (Finalize_start snapshot_id expected)
+          case (Finalize_start snapshot_id expected request_results)
           from sip_step_finalize_request_entry[OF sstep[unfolded Finalize_start]] assms(1)
           have created: "snapshot_id \<in> system_created sys" by (auto simp: live_entries_created_def)
           from origin Finalize_start assms(2) created grows
@@ -373,7 +381,7 @@ lemma sip_step_deleting_stays:
 lemma sip_step_finalize_request_slot:
   assumes "sip_step
                state
-               (Some (Send_finalize_request (Finalize_start snapshot_id expected)))
+               (Some (Send_finalize_request (Finalize_start snapshot_id expected request_results)))
                state'"
   shows "write_task state' = Write_finalizing snapshot_id expected"
   using assms by (cases rule: sip_step.cases) auto
@@ -417,7 +425,10 @@ lemma system_step_sip_events:
          \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                     \<and> system_created sys' = system_created sys \<union> event_snapshots event
                     \<and> event_snapshots event \<inter> system_created sys = {}
-                    \<and> (\<forall>snapshot_id expected. event = Some (Send_finalize_request (Finalize_start snapshot_id expected))
+                    \<and> (\<forall>snapshot_id expected request_results. event = Some (Send_finalize_request (Finalize_start
+                                                                                                       snapshot_id
+                                                                                                       expected
+                                                                                                       request_results))
                          \<longrightarrow> Finalize_component \<in> participants)
                     \<and> (\<forall>snapshot_id published. event = Some (Receive_finalize_response
                                                           (Finalize_done snapshot_id published))
@@ -472,7 +483,10 @@ proof (cases "Finalize_component \<in> participants")
       assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                       \<and> system_created sys' = system_created sys \<union> event_snapshots event
                       \<and> event_snapshots event \<inter> system_created sys = {}
-                      \<and> (\<forall>snapshot_id expected. event = Some (Send_finalize_request (Finalize_start snapshot_id expected))
+                      \<and> (\<forall>snapshot_id expected request_results. event = Some (Send_finalize_request (Finalize_start
+                                                                                                         snapshot_id
+                                                                                                         expected
+                                                                                                         request_results))
                            \<longrightarrow> Finalize_component \<in> participants)
                       \<and> (\<forall>snapshot_id published. event = Some (Receive_finalize_response
                                                             (Finalize_done snapshot_id published))
@@ -574,8 +588,9 @@ next
         by blast+
       from new eq have after: "finalize_after = Some position'" by simp
       from finalizer_step_position[OF fstep after]
-      obtain expected where
-        req: "request = Finalize_start (finalize_position_snapshot position') expected"
+      obtain expected request_results where
+        req: "request
+              = Finalize_start (finalize_position_snapshot position') expected request_results"
         and not_emitting: "\<not> finalize_position_emitting position'"
         by auto
       from sip_step_finalize_request_slot[OF sstep[unfolded req]] eq not_emitting
@@ -643,7 +658,10 @@ proof (cases "Delete_component \<in> participants")
       assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                       \<and> system_created sys' = system_created sys \<union> event_snapshots event
                       \<and> event_snapshots event \<inter> system_created sys = {}
-                      \<and> (\<forall>snapshot_id expected. event = Some (Send_finalize_request (Finalize_start snapshot_id expected))
+                      \<and> (\<forall>snapshot_id expected request_results. event = Some (Send_finalize_request (Finalize_start
+                                                                                                         snapshot_id
+                                                                                                         expected
+                                                                                                         request_results))
                            \<longrightarrow> Finalize_component \<in> participants)
                       \<and> (\<forall>snapshot_id published. event = Some (Receive_finalize_response
                                                             (Finalize_done snapshot_id published))

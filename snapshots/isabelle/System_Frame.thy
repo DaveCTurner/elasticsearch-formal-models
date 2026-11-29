@@ -53,21 +53,10 @@ lemma root_answered_keeps_store:
   using assms
   by (auto simp: root_protocol_step_def root_set_safe_generation_def)
 
-text \<open>The finalizer never writes the shard results it reads.\<close>
-
-lemma finalizer_step_results:
-  assumes "finalizer_step local shared event local' shared'"
-  shows "finalize_results shared' = finalize_results shared"
-  using assms
-  by (auto simp: finalizer_step_def finalize_start_def finalize_read_existing_data_def
-      finalize_write_metadata_blob_def finalize_send_write_index_gen_def
-      finalize_receive_published_def finalize_report_done_def finalize_emit_cleanup_list_def)
-
 lemma finalizer_step_inject:
   assumes "finalizer_step local (finalize_view shared) event local' shared'"
   shows "finalize_view (finalize_inject shared' shared) = shared'"
-  using finalize_view_inject[of shared' shared] finalizer_step_results[OF assms]
-  by (simp add: finalize_view_def)
+  using finalize_view_inject[of shared' shared] by simp
 
 text \<open>
   The tails never change the view the protected set reads. So the shared state after a step of
@@ -144,7 +133,7 @@ lemma system_step_frame_results:
   using assms
   by (cases rule: system_step.cases)
      (auto simp: shard_inject_def finalize_inject_def delete_inject_def restore_inject_def
-      removal_inject_def root_inject_def dest: finalizer_step_results)
+      removal_inject_def root_inject_def)
 
 text \<open>
   The markers are written by the shard snapshotter and by the master's publication; no other

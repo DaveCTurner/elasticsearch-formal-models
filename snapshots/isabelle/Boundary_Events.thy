@@ -55,7 +55,15 @@ text \<open>
   on (@{text SnapshotsService.endSnapshot}).
 \<close>
 
-datatype finalize_request = Finalize_start snapshot_id generation
+type_synonym shard_results = "index_id \<times> shard_id \<Rightarrow> shard_generation option"
+
+text \<open>
+  The request carries the shard generations that the entry of the snapshot holds as
+  @{text SUCCESS} when the master starts the finalization
+  (@{text "SnapshotsServiceUtils.buildGenerations"}, @{text "SnapshotsService.java:2383"}).
+\<close>
+
+datatype finalize_request = Finalize_start snapshot_id generation shard_results
 
 text \<open>
   The result of a finalization. @{text Finalize_done} carries the new safe generation and is

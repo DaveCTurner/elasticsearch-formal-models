@@ -285,7 +285,10 @@ lemma link_expected_safe_initial:
 
 lemma finalizer_step_expected_safe:
   assumes "finalizer_step local shared event local' shared'"
-    and "\<forall>snapshot_id expected. event = Some (Finalize_requested (Finalize_start snapshot_id expected))
+    and "\<forall>snapshot_id expected request_results. event = Some (Finalize_requested (Finalize_start
+                                                                                      snapshot_id
+                                                                                      expected
+                                                                                      request_results))
            \<longrightarrow> expected = current"
   shows "\<forall>position' expected. local' = Some position' \<longrightarrow> finalize_position_expected position' = Some expected
            \<longrightarrow> expected = current
@@ -358,14 +361,17 @@ next
   show ?thesis by (rule link_expected_safe_transfer[OF assms(3)]) (use shard_result S in auto)
 next
   case (finalize_request request sip_after finalize_after)
-  obtain snapshot_id expected where request: "request = Finalize_start snapshot_id expected"
+  obtain snapshot_id expected request_results where request: "request = Finalize_start
+                                                                            snapshot_id
+                                                                            expected
+                                                                            request_results"
     by (cases request)
   from sip_step_send_finalize[OF finalize_request(2)[unfolded request]]
   have S: "safe_generation sip_after = safe_generation (system_sip sys)" "expected = safe_generation (system_sip sys)"
     by simp_all
   note FX = finalizer_step_expected_safe[OF finalize_request(3), of "safe_generation (system_sip sys)"]
-  have "\<forall>snapshot_id' expected'. Some (Finalize_requested request)
-          = Some (Finalize_requested (Finalize_start snapshot_id' expected'))
+  have "\<forall>snapshot_id' expected' request_results'. Some (Finalize_requested request)
+          = Some (Finalize_requested (Finalize_start snapshot_id' expected' request_results'))
           \<longrightarrow> expected' = safe_generation (system_sip sys)"
     using S(2) request by simp
   note FX' = FX[OF this]

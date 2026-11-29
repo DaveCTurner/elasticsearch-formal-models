@@ -180,8 +180,8 @@ next
   with in_metadata assms(4) position show ?thesis
     by (auto simp: snapshot_metadata_blobs_def finalize_indices_def)
 next
-  fix snapshot expected
-  assume "finalize_start snapshot expected local shared local' shared'"
+  fix snapshot expected request_results
+  assume "finalize_start snapshot expected request_results local shared local' shared'"
   with assms(3) show ?thesis by (auto simp: finalize_start_def)
 next
   fix new_data expected

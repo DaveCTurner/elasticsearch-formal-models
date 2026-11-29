@@ -13,9 +13,10 @@ text \<open>
 lemma sip_step_send_finalize_entry:
   assumes "sip_step
                state
-               (Some (Send_finalize_request (Finalize_start snapshot_id expected)))
+               (Some (Send_finalize_request (Finalize_start snapshot_id expected request_results)))
                state'"
-  shows "\<exists>entry \<in> set (entries state). snapshot entry = snapshot_id"
+  shows "\<exists>entry \<in> set (entries state). snapshot entry = snapshot_id
+                                       \<and> request_results = entry_shard_results entry"
   using assms by (cases rule: sip_step.cases) auto
 
 lemma finalizer_step_live:
@@ -27,20 +28,24 @@ lemma finalizer_step_live:
              event
              local'
              shared'"
-    and "\<forall>snapshot_id expected. event = Some (Finalize_requested (Finalize_start snapshot_id expected))
-           \<longrightarrow> (\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id)"
+    and "\<forall>snapshot_id expected request_results. event = Some (Finalize_requested (Finalize_start
+                                                                                      snapshot_id
+                                                                                      expected
+                                                                                      request_results))
+           \<longrightarrow> (\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
+                                                       \<and> request_results = entry_shard_results entry)"
   shows "finalize_indices local' \<subseteq> live_indices sys"
 proof
   fix index
   assume "index \<in> finalize_indices local'"
   with finalizer_step_indices[OF assms(6)] have
     "index \<in> finalize_indices (system_finalize sys)
-     \<or> (\<exists>snapshot_id expected shard. system_finalize sys = None
-                                     \<and> event = Some (Finalize_requested (Finalize_start snapshot_id expected))
-                                     \<and> finalize_results
-                                           (finalize_view (system_common sys))
-                                           snapshot_id
-                                           (index, shard) \<noteq> None)
+     \<or> (\<exists>snapshot_id expected request_results shard. system_finalize sys = None
+                                                     \<and> event = Some (Finalize_requested (Finalize_start
+                                                                                             snapshot_id
+                                                                                             expected
+                                                                                             request_results))
+                                                     \<and> request_results (index, shard) \<noteq> None)
      \<or> (\<exists>snapshot_id results expected. system_finalize sys = Some (Read_existing_data
                                                                        snapshot_id
                                                                        results
@@ -52,13 +57,13 @@ proof
     assume "index \<in> finalize_indices (system_finalize sys)"
     then show ?thesis by (simp add: live_indices_def)
   next
-    fix snapshot_id expected shard
-    assume "event = Some (Finalize_requested (Finalize_start snapshot_id expected))"
-      and results: "finalize_results (finalize_view (system_common sys)) snapshot_id (index, shard) \<noteq> None"
+    fix snapshot_id expected request_results shard
+    assume "event = Some (Finalize_requested (Finalize_start snapshot_id expected request_results))"
+      and results: "request_results (index, shard) \<noteq> None"
     from assms(7) this(1) obtain entry where member: "entry \<in> set (entries (system_sip sys))"
-      and named: "snapshot entry = snapshot_id" by blast
-    from assms(5) results member named have "shards entry (index, shard) \<noteq> None"
-      by (auto simp: link_results_def finalize_view_def)
+      and named: "request_results = entry_shard_results entry" by blast
+    from results named have "shards entry (index, shard) \<noteq> None"
+      by (auto simp: entry_shard_results_def split: option.splits shard_status.splits)
     with member show ?thesis by (auto simp: live_indices_def entry_indices_def)
   next
     fix snapshot_id results expected
@@ -109,13 +114,20 @@ lemma system_step_finalizer:
                   event
                   (system_finalize sys')
                   shared'
-              \<and> (\<forall>snapshot_id expected.
-                   event = Some (Finalize_requested (Finalize_start snapshot_id expected))
-                   \<longrightarrow> (\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id)))"
+              \<and> (\<forall>snapshot_id expected request_results.
+                   event = Some (Finalize_requested (Finalize_start
+                                                         snapshot_id
+                                                         expected
+                                                         request_results))
+                   \<longrightarrow> (\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
+                                                               \<and> request_results = entry_shard_results entry)))"
   using assms
 proof (cases rule: system_step.cases)
   case (finalize_request request sip_after finalize_after)
-  obtain snapshot_id expected where request: "request = Finalize_start snapshot_id expected"
+  obtain snapshot_id expected request_results where request: "request = Finalize_start
+                                                                            snapshot_id
+                                                                            expected
+                                                                            request_results"
     by (cases request)
   from sip_step_send_finalize_entry[OF finalize_request(2)[unfolded request]]
   show ?thesis using finalize_request request by auto
@@ -208,18 +220,26 @@ proof -
                                   event
                                   (system_finalize sys')
                                   shared'
-                              \<and> (\<forall>snapshot_id expected.
-                                   event = Some (Finalize_requested (Finalize_start snapshot_id expected))
-                                   \<longrightarrow> (\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id))"
+                              \<and> (\<forall>snapshot_id expected request_results.
+                                   event = Some (Finalize_requested (Finalize_start
+                                                                         snapshot_id
+                                                                         expected
+                                                                         request_results))
+                                   \<longrightarrow> (\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
+                                                                               \<and> request_results = entry_shard_results entry))"
       then obtain event shared' where "finalizer_step
                                            (system_finalize sys)
                                            (finalize_view (system_common sys))
                                            event
                                            (system_finalize sys')
                                            shared'"
-        and "\<forall>snapshot_id expected.
-                   event = Some (Finalize_requested (Finalize_start snapshot_id expected))
-                   \<longrightarrow> (\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id)" by blast
+        and "\<forall>snapshot_id expected request_results.
+                   event = Some (Finalize_requested (Finalize_start
+                                                         snapshot_id
+                                                         expected
+                                                         request_results))
+                   \<longrightarrow> (\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
+                                                               \<and> request_results = entry_shard_results entry)" by blast
       from finalizer_step_live[OF assms(2,3,4,5,6) this] \<open>index \<in> finalize_indices (system_finalize sys')\<close>
       show ?thesis by auto
     qed

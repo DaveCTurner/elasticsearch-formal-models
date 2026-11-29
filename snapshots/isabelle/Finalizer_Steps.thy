@@ -91,7 +91,7 @@ subsection \<open>The rules\<close>
 
 lemma finalize_start_guarantee:
   assumes "finalizer_guarantee local shared"
-    and "finalize_start snapshot expected local shared local' shared'"
+    and "finalize_start snapshot expected request_results local shared local' shared'"
   shows "finalizer_guarantee local' shared'"
 proof (rule finalizer_guarantee_with_position[OF assms(1)])
   from assms(2) show "shared' = shared" by (auto simp: finalize_start_def)
@@ -433,8 +433,8 @@ next
   from finalize_write_metadata_blob_guarantee[OF assms(1) this]
   show ?thesis .
 next
-  fix snapshot expected
-  assume "finalize_start snapshot expected local shared local' shared'"
+  fix snapshot expected request_results
+  assume "finalize_start snapshot expected request_results local shared local' shared'"
   from finalize_start_guarantee[OF assms(1) this] show ?thesis .
 next
   fix new_data expected

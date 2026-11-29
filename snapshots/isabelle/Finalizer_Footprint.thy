@@ -109,7 +109,7 @@ subsection \<open>Where the footprint changes\<close>
 text \<open>A start takes on the footprint of the position it begins at, and the finalizer had none.\<close>
 
 lemma finalize_protects_start:
-  assumes "finalize_start snapshot expected local shared local' shared'"
+  assumes "finalize_start snapshot expected request_results local shared local' shared'"
   shows "\<exists>position. local' = Some position
                     \<and> finalize_protects local shared = {}
                     \<and> finalize_protects local' shared' = finalize_position_footprint (finalize_store shared) position"

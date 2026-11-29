@@ -40,10 +40,6 @@ text \<open>
 
 subsection \<open>The state\<close>
 
-text \<open>The generation each shard of a snapshot reported, absent for a shard that has not.\<close>
-
-type_synonym shard_results = "index_id \<times> shard_id \<Rightarrow> shard_generation option"
-
 text \<open>
   The positions of one @{text finalizeSnapshot} call, one per effect on a shared object, carrying
   the local variables live there (@{text "BlobStoreRepository.java:1942-2147"}).
@@ -75,7 +71,6 @@ type_synonym finalize_local = "finalize_position option"
 
 record finalize_shared = repository_ghosts +
   finalize_store :: repository_blob_store
-  finalize_results :: "snapshot_id \<Rightarrow> shard_results"
 
 text \<open>
   The events at the interface: the request that starts a finalize, the request sent to the root
@@ -168,8 +163,8 @@ text \<open>
 
 text \<open>
   Start of @{text finalizeSnapshot} (@{text "BlobStoreRepository.java:1942-1973"}), the event
-  @{const Finalize_start}. The event carries the snapshot and the expected generation. The shard
-  results are read from the view and kept. The guard is the precondition of the event:
+  @{const Finalize_start}. The event carries the snapshot, the expected generation and the shard
+  results that the master's entry holds (the finalizer does not read them from elsewhere). The guard is the precondition of the event:
 
   \<^item> the expected generation is intact (it is the safe generation, RP-G5, which SIP-G5 re-bases the
     finalize on);
@@ -179,15 +174,15 @@ text \<open>
 \<close>
 
 definition finalize_start ::
-  "snapshot_id \<Rightarrow> generation \<Rightarrow> finalize_local \<Rightarrow> finalize_shared \<Rightarrow> finalize_local \<Rightarrow> finalize_shared
+  "snapshot_id \<Rightarrow> generation \<Rightarrow> shard_results \<Rightarrow> finalize_local \<Rightarrow> finalize_shared \<Rightarrow> finalize_local \<Rightarrow> finalize_shared
     \<Rightarrow> bool"
-  where "finalize_start snapshot expected local shared local' shared' =
+  where "finalize_start snapshot expected request_results local shared local' shared' =
     (local = None
      \<and> intact (finalize_store shared) expected
      \<and> finalize_store shared (Snapshot_info_blob snapshot) = None
      \<and> finalize_store shared (Global_metadata_blob snapshot) = None
-     \<and> finalize_results_ok (finalize_store shared) snapshot (finalize_results shared snapshot)
-     \<and> local' = Some (Read_existing_data snapshot (finalize_results shared snapshot) expected)
+     \<and> finalize_results_ok (finalize_store shared) snapshot request_results
+     \<and> local' = Some (Read_existing_data snapshot request_results expected)
      \<and> shared' = shared)"
 
 text \<open>
@@ -360,9 +355,9 @@ definition finalizer_step ::
     ((event = None
       \<and> (finalize_read_existing_data local shared local' shared'
          \<or> finalize_write_metadata_blob local shared local' shared'))
-     \<or> (\<exists>snapshot expected.
-          event = Some (Finalize_requested (Finalize_start snapshot expected))
-          \<and> finalize_start snapshot expected local shared local' shared')
+     \<or> (\<exists>snapshot expected request_results.
+          event = Some (Finalize_requested (Finalize_start snapshot expected request_results))
+          \<and> finalize_start snapshot expected request_results local shared local' shared')
      \<or> (\<exists>new_data expected.
           event = Some (Root_write_sent (Write_index_gen new_data expected))
           \<and> finalize_send_write_index_gen new_data expected local shared local' shared')

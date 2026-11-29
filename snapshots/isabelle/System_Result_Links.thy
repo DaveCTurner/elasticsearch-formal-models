@@ -204,7 +204,7 @@ lemma system_step_results:
   using assms
   by (cases rule: system_step.cases)
      (auto simp: shard_inject_def finalize_inject_def delete_inject_def restore_inject_def
-      removal_inject_def root_inject_def dest: finalizer_step_results)
+      removal_inject_def root_inject_def)
 
 lemma sip_step_receive_result:
   assumes "sip_step

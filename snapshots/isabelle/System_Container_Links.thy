@@ -339,9 +339,8 @@ lemma finalizer_step_shape:
   assumes "finalizer_step local shared event local' shared'"
   shows "(local = None
           \<and> (\<exists>snapshot expected results.
-event = Some (Finalize_requested (Finalize_start snapshot expected))
-\<and> local' = Some (Read_existing_data snapshot results expected)
-\<and> results = finalize_results shared snapshot))
+event = Some (Finalize_requested (Finalize_start snapshot expected results))
+\<and> local' = Some (Read_existing_data snapshot results expected)))
          \<or> (event = None
             \<and> (\<exists>snapshot results expected existing metas outstanding.
      local = Some (Read_existing_data snapshot results expected)

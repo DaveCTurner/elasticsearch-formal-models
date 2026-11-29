@@ -141,7 +141,10 @@ proof -
       assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                       \<and> system_created sys' = system_created sys \<union> event_snapshots event
                       \<and> event_snapshots event \<inter> system_created sys = {}
-                      \<and> (\<forall>snapshot_id expected. event = Some (Send_finalize_request (Finalize_start snapshot_id expected))
+                      \<and> (\<forall>snapshot_id expected request_results. event = Some (Send_finalize_request (Finalize_start
+                                                                                                         snapshot_id
+                                                                                                         expected
+                                                                                                         request_results))
                            \<longrightarrow> Finalize_component \<in> participants)
                       \<and> (\<forall>snapshot_id published. event = Some (Receive_finalize_response
                                                             (Finalize_done snapshot_id published))
@@ -279,7 +282,10 @@ proof -
     assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                     \<and> system_created sys' = system_created sys \<union> event_snapshots event
                     \<and> event_snapshots event \<inter> system_created sys = {}
-                    \<and> (\<forall>snapshot_id expected. event = Some (Send_finalize_request (Finalize_start snapshot_id expected))
+                    \<and> (\<forall>snapshot_id expected request_results. event = Some (Send_finalize_request (Finalize_start
+                                                                                                       snapshot_id
+                                                                                                       expected
+                                                                                                       request_results))
                          \<longrightarrow> Finalize_component \<in> participants)
                     \<and> (\<forall>snapshot_id published. event = Some (Receive_finalize_response
                                                           (Finalize_done snapshot_id published))
@@ -336,7 +342,10 @@ next
   assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                   \<and> system_created sys' = system_created sys \<union> event_snapshots event
                   \<and> event_snapshots event \<inter> system_created sys = {}
-                  \<and> (\<forall>snapshot_id expected. event = Some (Send_finalize_request (Finalize_start snapshot_id expected))
+                  \<and> (\<forall>snapshot_id expected request_results. event = Some (Send_finalize_request (Finalize_start
+                                                                                                     snapshot_id
+                                                                                                     expected
+                                                                                                     request_results))
                        \<longrightarrow> Finalize_component \<in> participants)
                   \<and> (\<forall>snapshot_id published. event = Some (Receive_finalize_response
                                                         (Finalize_done snapshot_id published))
@@ -419,8 +428,8 @@ next
   with in_metadata assms(4) position show ?thesis
     by (auto simp: snapshot_metadata_blobs_def)
 next
-  fix snapshot expected
-  assume "finalize_start snapshot expected local shared local' shared'"
+  fix snapshot expected request_results
+  assume "finalize_start snapshot expected request_results local shared local' shared'"
   with assms(3) show ?thesis by (auto simp: finalize_start_def)
 next
   fix new_data expected

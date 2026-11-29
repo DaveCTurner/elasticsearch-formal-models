@@ -65,6 +65,16 @@ record snapshot_entry =
   shards :: "shard_key \<Rightarrow> shard_status option"
   repository_state_id :: generation
 
+text \<open>
+  The shard generations that an entry holds as @{text SUCCESS}: the generations that the
+  finalization of the snapshot builds its shard generations from
+  (@{text "SnapshotsServiceUtils.buildGenerations"}).
+\<close>
+
+definition entry_shard_results :: "snapshot_entry \<Rightarrow> shard_results"
+  where "entry_shard_results entry key =
+    (case shards entry key of Some (Shard_success reported) \<Rightarrow> Some reported | _ \<Rightarrow> None)"
+
 definition completed :: "snapshot_entry \<Rightarrow> bool"
   where "completed entry \<longleftrightarrow>
     (\<forall>key status. shards entry key = Some status \<longrightarrow> (\<exists>generation. status = Shard_success generation))"
@@ -535,7 +545,10 @@ inductive sip_step :: "sip_state \<Rightarrow> sip_event option \<Rightarrow> si
          \<forall>earlier \<in> set before. \<not> completed earlier \<rbrakk> \<Longrightarrow>
        sip_step
            state
-           (Some (Send_finalize_request (Finalize_start (snapshot entry) (safe_generation state))))
+           (Some (Send_finalize_request (Finalize_start
+                                             (snapshot entry)
+                                             (safe_generation state)
+                                             (entry_shard_results entry))))
            (state\<lparr>write_task := Write_finalizing (snapshot entry) (safe_generation state)\<rparr>)"
   | end_repository_data_write_task:
       "\<lbrakk> write_task state = Write_choosing; \<not> executing_deletion (deletions state);

@@ -87,8 +87,8 @@ proof -
     then show ?thesis
       using store shared' by (auto simp: snapshot_metadata_blobs_def)
   next
-    fix snapshot expected
-    assume "finalize_start snapshot expected local shared local' shared'"
+    fix snapshot expected request_results
+    assume "finalize_start snapshot expected request_results local shared local' shared'"
     then show ?thesis by (auto simp: finalize_start_def)
   next
     fix new_data expected

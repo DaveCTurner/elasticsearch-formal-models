@@ -156,10 +156,13 @@ qed
 lemma finalizer_step_indices:
   assumes "finalizer_step local shared event local' shared'"
   shows "finalize_indices local' \<subseteq> finalize_indices local
-         \<union> {index. \<exists>snapshot_id expected shard.
+         \<union> {index. \<exists>snapshot_id expected request_results shard.
                 local = None
-                \<and> event = Some (Finalize_requested (Finalize_start snapshot_id expected))
-                \<and> finalize_results shared snapshot_id (index, shard) \<noteq> None}
+                \<and> event = Some (Finalize_requested (Finalize_start
+                                                        snapshot_id
+                                                        expected
+                                                        request_results))
+                \<and> request_results (index, shard) \<noteq> None}
          \<union> {index. \<exists>snapshot_id results expected.
                 local = Some (Read_existing_data snapshot_id results expected)
                 \<and> index \<in> safe_data_indices (finalize_store shared) expected}"
@@ -182,8 +185,18 @@ proof (elim disjE)
       by (auto simp: finalize_write_metadata_blob_def finalize_indices_def)
   qed
 next
-  assume "\<exists>snapshot_id expected. event = Some (Finalize_requested (Finalize_start snapshot_id expected))
-                                 \<and> finalize_start snapshot_id expected local shared local' shared'"
+  assume "\<exists>snapshot_id expected request_results. event = Some (Finalize_requested (Finalize_start
+                                                                                       snapshot_id
+                                                                                       expected
+                                                                                       request_results))
+                                                 \<and> finalize_start
+                                                       snapshot_id
+                                                       expected
+                                                       request_results
+                                                       local
+                                                       shared
+                                                       local'
+                                                       shared'"
   then show ?thesis by (auto simp: finalize_start_def finalize_indices_def)
 next
   assume "\<exists>new_data expected. event = Some (Root_write_sent (Write_index_gen new_data expected))
