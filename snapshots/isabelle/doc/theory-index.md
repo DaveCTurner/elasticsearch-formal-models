@@ -133,10 +133,12 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Result_Links | 186 | 11 |
 | System_Root_Data_Link | 302 | 12 |
 | System_Settled_Links | 795 | 29 |
-| System_Shard_Generation_Links | 1007 | 25 |
+| System_Shard_Generation_Links | 1017 | 25 |
 | System_Shard_History | 1535 | 42 |
+| System_Snapshot_Safety | 360 | 8 |
 | System_Snapshot_Status_Links | 567 | 12 |
 | System_Snapshot_Status_Records | 757 | 19 |
+| System_Sound_History | 568 | 10 |
 | System_State | 128 | 58 |
 | System_Step_Writes | 390 | 9 |
 | System_Steps | 470 | 15 |
