@@ -99,5 +99,6 @@ session Snapshots = HOL +
     "System_Discharge"
     "System_Snapshot_Links"
     "System_Live_Set"
+    "System_Container_Links"
     "System_Obligations"
     "System_Closure"
