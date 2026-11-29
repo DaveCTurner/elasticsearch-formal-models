@@ -49,7 +49,7 @@ names and invariants earlier ones chose.
 | M6.4 | [M6-2.md](M6-2.md) | Use case: snapshot and delete concurrently, abort, dedup-versus-delete | done (`System_Scheduling_Safety`; abort not modelled, fault-plan.md; see M6-2-report.md) |
 | M6.5 | [M6-2.md](M6-2.md) | Use case: restore alongside create and delete | done (`System_Restore_Safety`; see M6-2-report.md) |
 | M6.6 | [M6-6.md](M6-6.md) | Headline theorems at the system layer; retire the monolith | done (`System_Headline`, `System_Generation_Safety`; the monolith deleted; see M6-6-report.md) |
-| M6-R | M6-R.md | Review and refactor M6 | todo |
+| M6-R | M6-R.md | Review and refactor M6 | done (bfd2a11) |
 | M6-C | M6-C.md | Contract review of M6 | todo |
 
 Status values: todo, running, done (with commit hash), blocked (see `<id>-notes.md`).
