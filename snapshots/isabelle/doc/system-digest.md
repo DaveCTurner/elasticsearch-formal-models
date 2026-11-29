@@ -77,3 +77,8 @@ Every clause or link is a `system => bool` definition `C`, with `C_initial` (for
 4. If one big `auto` times out, split by conjunct or by position (CLAUDE.md, proof tips). New clauses are appended to `live_set` and to `snapshot_links` last.
 
 - `System_Data_Wellformed`: `data_wellformed`, `link_data_wellformed` (in `live_set`). `System_Confinement`: lemma P `protected_blob_index_live`.
+
+## Joint commits (M5-AC)
+`root_publish_finalize` (Root, Finalize, SIP) and `root_publish_delete` (Root, Delete, SIP) change the register and the master's safe generation in one step, so `link_register_safe` (`System_Generation_Links`) is the equality of the two in every state and
+`link_register_safe_step` (`System_Generation_Step`) is short. The SIP events are `Receive_finalize_response`, `Receive_delete_published` (commit) and `Receive_delete_done` (removal of the entry); the SIP rules are `finalize_snapshot_done`, `publish_delete_snapshots`,
+`finish_delete_snapshots`. `link_report_copy` (`System_Held_Containers`) is the delete's copy at `Report_deleted`.

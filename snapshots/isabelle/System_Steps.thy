@@ -27,9 +27,12 @@ text \<open>
   \<^item> @{text root_request_finalize}, @{text root_request_delete}: the finalizer or the delete hands
     the data to the root protocol (FN or DC, RP).
   \<^item> @{text root_publish_finalize}, @{text root_publish_delete}: the commit of the new root
-    generation in the register (RP) and the caller's receipt of it (FN or DC).
-  \<^item> @{text finalize_report}, @{text delete_request}, @{text delete_report}: the finalizer's and the
-    delete's reports to the master (FN or DC, SIP) and the master's request to the delete.
+    generation in the register (RP), the caller's receipt of it (FN or DC) and the master's task that
+    sets its safe generation (SIP): the finalize's task also removes the snapshot entry, the delete's
+    task re-bases the entries and keeps the delete entry. One joint step each, as one cluster-state task
+    in the Java.
+  \<^item> @{text delete_request}, @{text delete_report}: the master's request to the delete and the delete's
+    response, after which the master removes the delete entry.
   \<^item> @{text finalize_list}, @{text delete_list}: the list of blobs to remove, from the finalizer or
     the delete to the removal tails (FN or DC, RT).
   \<^item> @{text restore_marker}: the in-use marker of a restore, set and cleared (RS, SIP).
@@ -38,15 +41,15 @@ text \<open>
   object, apart from the joint events above, where the other side changes none.
 
   Abstractions and what is not a step of any component.
+  \<^item> The commit of a root generation and the master's update of its safe generation are not an
+    abstraction: they are one joint step, as the one cluster-state task of @{text "BlobStoreRepository.java:3221-3262"},
+    so the register's generation is the master's safe generation in every state. A delete's response
+    and the master's removal of its entry (@{text RemoveSnapshotDeletionAndContinueTask}) are a later
+    step (@{text delete_report}).
   \<^item> The master publishes an @{text INIT} marker in a step of its own (@{text publish_markers}),
     after the step that started the shard. In the Java the marker is the status of the entry, so
     the data node sees it as soon as the cluster state reaches it. The model lets the data node
     see it later, which is the asynchrony of cluster-state application.
-  \<^item> The commit of a root generation and the master's update of its entries are one cluster-state
-    task in the Java. The model has the register change with the root protocol's commit and the
-    entries change with the finalizer's report that follows (@{text finalize_report}), so for
-    that interval the register is ahead of the master's safe generation. The write slot is held
-    throughout, so no operation starts in it.
   \<^item> The repository cleanup (@{text TransportCleanupRepositoryAction}) is not a component of the
     model: it writes a root generation through the root protocol and nothing here models that.
     Its end (@{const Cleanup_done}) is a step of the master only when it reports the generation

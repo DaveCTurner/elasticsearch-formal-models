@@ -28,7 +28,8 @@ report and runs from a list fixed earlier.
 
 ## Events out
 
-- **`delete_done`**, reported after the new root is committed and before the removals run (the Java calls
+- **`delete_done`**, reported after the new root is committed (the commit task also sets the master's safe generation and re-bases the entries, one joint
+  step with RP's commit; the delete entry is removed after the response by a later task) and before the removals run (the Java calls
   `l.onResponse(newRepositoryData)` before `cleanupUnlinkedRootAndIndicesBlobs` and
   `cleanupUnlinkedShardLevelBlobs`).
 - Removal tasks, one blob per step in any order, that only log failure.

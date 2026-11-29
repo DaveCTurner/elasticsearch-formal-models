@@ -45,8 +45,8 @@ Per repository, the entries of the in-progress collections:
 `delete_request` (`Delete_start snapshots expected_generation`). In: `shard_snapshot_result`
 (`Shard_snapshot_result snapshot index shard outcome`, with `outcome` = `Shard_snapshot_success generation` |
 `Shard_snapshot_failure`), `finalize_response` (`Finalize_done snapshot generation` | `Finalize_failed snapshot`),
-`delete_response` (`Delete_done` | `Delete_failed`; the machine's own event `Receive_delete_done` widens `Delete_done` with the
-new safe generation and the new shard generations, which the Java has in the `RepositoryData` of the response), `restore_marker` (`Restore_in_use snapshot` | `Restore_finish
+`delete_response` (`Delete_done` | `Delete_failed`; the machine's own events are `Receive_delete_published` (the commit: the new safe generation and the new shard generations, which the Java has in the
+`RepositoryData` of the response, joint with RP's commit) and `Receive_delete_done` (the response, after which the delete entry is removed)), `restore_marker` (`Restore_in_use snapshot` | `Restore_finish
 snapshot`, set and cleared by RS), and `task_result` (`Task_applied` | `Task_failed` | `Task_ambiguous`) for its own
 cluster-state tasks. The failure constructors are in the types and are not taken in the happy path. The model's
 `INIT` marker carries the index as well as the shard (the text above omits it), and no event carries a node

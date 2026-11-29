@@ -30,8 +30,9 @@ published in a committed generation. The master's scheduling layer sees `finaliz
   runs**.
 - **`finalize_failed(S)`**: possibly ambiguous (the root blob may have been written).
 - **`cleanup_list(blobs)`**: the list of blobs the cleanup tail removes, fixed at the commit step and emitted after `finalize_done`.
-  The tail (see DC) is a separate, later activity that is not the finalizer's. The component emits it as a step of its own (`Emit_cleanup_list`) after
-  `Report_finalized`.
+  The tail (see DC) is a separate, later activity that is not the finalizer's. The component emits it as a step of its own (`Emit_cleanup_list`) right after
+  the commit step, which is one joint step with the root protocol's commit and the master's task that removes the entry and sets the safe generation
+  (`BlobStoreRepository.java:3221-3262`).
 
 **Alphabet** (`Boundary_Events.thy`). In: `finalize_request` (`Finalize_start snapshot expected_generation`). Out:
 `finalize_response` (`Finalize_done snapshot generation` | `Finalize_failed snapshot`) and `cleanup_request` (`Cleanup_list blobs`, with `blobs` a `blob_name set`; the type was added to `Boundary_Events.thy` for this event and is DC's in event). `Finalize_failed` is in the
@@ -104,7 +105,7 @@ claim and write had already happened (RP). A finalize that reports failure may h
 ## Existing model
 
 **The component** (`Finalizer_Contract`, `_Rely`, `_Steps`, `_Guarantees`; imports data-level theories only, not RP). Positions `Read_existing_data`,
-`Write_snapshot_metadata`, `Await_publication`, `Report_finalized`, `Emit_cleanup_list`. Events: `Finalize_start` in, `Root_write_sent` and `Root_published` to and from RP,
+`Write_snapshot_metadata`, `Await_publication`, `Emit_cleanup_list`. Events: `Finalize_start` in, `Root_write_sent` and `Root_published` to and from RP,
 `Finalize_done` and `Cleanup_list` out. Rely `finalizer_rely`: `rely_finalize_shard_results_stay` (FN-R1), `rely_finalize_expected_stays` (FN-R2 b),
 `rely_finalize_references_stay` (FN-G2's protected set, DC-G2), `rely_finalize_metadata_unwritten` (FN-R3, FN-R4), `rely_finalize_blobs_write_once` (FN-R5),
 `rely_finalize_fresh` (FN-R3, A3). Proved in every reachable state (`finalizer_guarantee_holds`): FN-G1 `fn_g1_publication`, `fn_published_contains_snapshot`

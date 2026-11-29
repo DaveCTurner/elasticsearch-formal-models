@@ -328,3 +328,6 @@ Formalisation plan (about six links, appended to `live_set`): (1) H1, H2 for `Sh
 | `obligation_removal_containers_unwritten` (DC-G6) | `System_Removal_Obligations` | `live_set`, `system_step_new_blob_live` |
 | `obligation_removal_finalize_list_unprotected`, `obligation_removal_delete_list_unprotected` | `System_Closure` (`live_set_step`) | L1a, L1b, L4, `live_delete_listed`, K3, `link_held_cleanup` |
 | `obligation_removal_listed_blobs_unprotected` (DC-R4, DC-G2) | `System_Listed_Blobs` | L1a `live_used_uuids`, L1b `live_fresh_snapshots`, K2 `link_held_unlisted`, `link_markers_exact`, `link_records_init`, `link_register_safe`, `link_expected_safe`, `link_finalize_slot`, `link_flight_removals` (through K2 at the new state), the footprint lemmas, and D65 |
+
+**Later change (M5-AC, D68).** `Report_finalized`, `finalize_report`, `finalize_report_done` and the window in which `link_register_safe` allowed the register to be ahead of the safe generation no longer exist: the commits are joint steps with the
+master's update, `link_register_safe` is the plain equality, and the delete's report is `delete_report` (`Receive_delete_done` only removes the entry). The paragraphs above describe the earlier two-step design.

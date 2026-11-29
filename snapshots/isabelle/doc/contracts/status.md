@@ -16,6 +16,8 @@ free when the milestone named in the note adds the thing that was missing. The l
 
 ## System (M5.5, M5.6)
 
+
+M5-AC (D68): the commit of a finalize or a delete is one joint step with the master's update of its safe generation; `Report_finalized`/`finalize_report` are removed and the delete entry is removed by the later `delete_report`. FN-G5 (`fn_g5_cleanup_list_fixed`), DC-G3 and RP-G6 keep their statements; the commit step of the finalize now also removes the snapshot entry.
 The components are composed in `System_State`, `System_Views`, `System_Steps` and `System_Frame`. `System_Closure.system_closure` proves that every step of the system, from a reachable
 state in which every component's guarantee holds, preserves every component's guarantee. M5.6 discharged the last rely obligation: the locale `system_obligations` is removed, and `system_guarantee_holds`
 (also stated as `System_Unconditional.system_guarantee_holds_unconditional`) holds in every reachable state with no hypothesis (D66). One guard was added to the finalizer's start, `finalize_results_covered` (D65), an assumption in the shape of a precondition that the coordinator should confirm.
