@@ -7,6 +7,8 @@
   from `store_new_blob` and `link_records_init`; K1 for presence). `live_set = live_set_held (the old live_set) /\ link_shard_chain`; every `live_set_def` use now also unfolds `live_set_held_def`.
 - **Name check at create** (D72): `System_Steps.create_name_ok`, a premise of `sip_alone`: the name of a create is not a name in the data at the safe generation (Java `ensureSnapshotNameAvailableInRepo`, `SnapshotsService.java:2132`). Positional `sip_alone(6)` is now `sip_alone(7)`.
 - **Guard `finalize_results_covered` removed** (D73): `chain_covered` (chain + K1), used in `System_Listed_Steps`.
+- **`link_success_blobs`** (new `live_set` clause, `System_Success_Blobs`, which now defines `live_set = live_set_held /\ link_shard_chain /\ link_success_blobs`): the shard-level `snap-` blob of an entry's success is present (the report, `record_entries_agree`; no removal list names a snapshot with an entry, L1b). With K1 and `chain_covered`: `chain_results_ok`.
+- **`System_Create_Safety.finalize_start_guards_implied`**: every finalize request the master can send in a reachable state has `expected` = the safe generation, intact, and complete (`finalize_results_ok`) and covered results: the two guards exclude no execution. They stay in the start rule only because the position invariants of the finalizer are stated from them (see D73).
 - **Part 2, first theorems** (`System_Create_Safety`, from `system_guarantee_and_live_set`): `repository_never_corrupted` (data at the safe generation is `intact`; the monolith says the register's generation: same, via `link_register_safe`), `index_blobs_write_once` (same), `blobs_never_overwritten` (same),
   `generation_monotonic` (same, for the safe generation, a step lemma), `blobs_immutable` (a present blob keeps its content until a removal deletes it: for every blob, so it covers the root `snap-`/`meta-` and shard `snap-` blobs; weaker than the monolith's `finalized_snapshot_blobs_never_change` only in allowing removal of an unreferenced blob).
 
@@ -14,9 +16,9 @@
 | Guard | Kind | Status |
 | --- | --- | --- |
 | `finalize_results_covered` | was assumption in disguise | **proved and removed** (D73) |
-| `finalize_results_ok` | consequence of invariants | open: needs a link "snap-S of an entry's success is present" (report gives it, L1b `live_fresh_snapshots` keeps it out of removal lists; K1 and `chain_covered` give the data blobs). It is also a conjunct of `finalize_position_ok`, so "removing" it needs a rely-form (D73) |
+| `finalize_results_ok` | consequence of invariants | **proved implied** (`chain_results_ok`, `finalize_start_guards_implied`); kept in the start rule as the source of the position invariants (removing it needs a rely-form conjunct in the finalizer contract, D73) |
 | `delete_data_sound` | assumption in disguise | open: `link_history_sound` (below) |
-| `intact expected` (finalize, delete start) | consequence | follows from `repository_never_corrupted` and the SIP event's `expected = safe_generation`; not turned into a lemma on the start rules |
+| `intact expected` (finalize, delete start) | consequence | **proved implied** for finalize (`finalize_start_guards_implied`); delete: same argument (`sip_step_send_delete`), not stated |
 | `targets <= snapshots old` | consequence of `link_delete_targets` | not done |
 | root `meta-`/`snap-` blobs absent (finalize start) | consequence of A3 and a link not yet stated (a blob of S exists only if a finalize of S ran) | open |
 | `targets <> {}`, status published, `history name = None`, `reused <= listed_files history` | faithful Java conditions / modelling choices | keep |

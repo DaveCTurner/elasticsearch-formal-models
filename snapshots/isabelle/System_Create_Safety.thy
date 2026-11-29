@@ -87,4 +87,38 @@ proof -
   show ?thesis by auto
 qed
 
+section \<open>The start guards of a finalize that the system implies\<close>
+
+text \<open>
+  The guards of @{const finalize_start} that are facts about the state, not about the finalizer: the
+  expected generation is the safe generation of the master and is intact, and the results the master
+  sends are complete in the store and covered (@{const finalize_results_ok}, @{const finalize_results_covered}).
+  Every request the master can send in a reachable state satisfies them, so the guards exclude no
+  execution of the system (D70, D73). They stay in the start rule only because the position invariants of
+  the finalizer are stated from them. The absence of the root blobs of the snapshot is not covered here.
+\<close>
+
+theorem finalize_start_guards_implied:
+  assumes reachable: "system_reachable sys"
+    and "sip_step
+             (system_sip sys)
+             (Some (Send_finalize_request (Finalize_start snapshot_id expected request_results)))
+             sip_after"
+  shows "expected = safe_generation (system_sip sys)
+         \<and> intact (system_store (system_common sys)) expected
+         \<and> finalize_results_ok (system_store (system_common sys)) snapshot_id request_results
+         \<and> finalize_results_covered (system_store (system_common sys)) snapshot_id request_results"
+proof -
+  from system_guarantee_and_live_set[OF reachable]
+  have live: "live_set sys" by blast
+  from live have chain: "link_shard_chain sys" and blobs: "link_success_blobs sys" and held_ok: "link_held_ok sys"
+    by (simp_all add: live_set_def live_set_held_def)
+  from assms(2) have expected: "expected = safe_generation (system_sip sys)"
+    by (cases rule: sip_step.cases) auto
+  from sip_step_send_finalize_entry[OF assms(2)] obtain entry where member: "entry \<in> set (entries (system_sip sys))"
+    and named: "snapshot entry = snapshot_id" and results: "request_results = entry_shard_results entry" by blast
+  from chain_results_ok[OF chain held_ok blobs member] chain_covered[OF chain held_ok member] named results
+  show ?thesis using expected repository_never_corrupted[OF reachable] by simp
+qed
+
 end

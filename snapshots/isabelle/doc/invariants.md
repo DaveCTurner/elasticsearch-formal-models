@@ -196,3 +196,6 @@ Statements matched. Three prose errors were corrected: the claim that `rewrite_g
 **`create_name_ok`** (an assumption of the step `sip_alone`, `System_Steps`, not a clause): a create refuses a snapshot name that is in the repository data at the safe generation (`ensureSnapshotNameAvailableInRepo`, D72). With the rule's own check against the entries it is the basis of `inj_on snapshot_name_of (snapshots data)` (not yet proved as a clause: the link that the names of the entries and of the data are disjoint is open).
 
 **D73 addendum.** `success_files` includes that the success generation is `Shard_generation uuid`; with K1 it gives `chain_covered` (the data blobs of an entry's shard-level `snap-` blob are among those of the generation blob it names), which replaced the guard `finalize_results_covered`.
+
+**`link_success_blobs`** (`System_Success_Blobs`, D73): for an entry of the master holding `Shard_success` for a shard, the shard-level `snap-` blob of the entry's snapshot is present. Holds because the report accepts only after the blob is written (`record_entries_agree`), a snapshot with an entry is in no removal list (`live_fresh_snapshots`, L1b), and a finalize commit only re-labels the successes of entries. With K1 and `link_shard_chain` it gives `chain_results_ok`.
+

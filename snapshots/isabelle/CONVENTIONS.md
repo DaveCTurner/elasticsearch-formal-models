@@ -133,7 +133,8 @@ snapshots/isabelle/
                           remove is dead, the lemmas that carry each clause through the steps, and `live_set` with its induction
   System_Container_Links.thy, System_Index_Growth.thy, System_Root_Data_Link.thy, System_Register_Indices.thy
                           the links from the components' index ids to the entries and the data, and the growth of `live_indices` (in progress)
-  System_Shard_History.thy  the chain of shard generations along the master's entries (`shard_chain_ok`, SH-G6 at the system layer, `link_shard_chain`) and its step lemma; defines `live_set` (`live_set_held` and the chain)
+  System_Shard_History.thy  the chain of shard generations along the master's entries (`shard_chain_ok`, SH-G6 at the system layer, `link_shard_chain`) and its step lemma; `chain_covered`
+  System_Success_Blobs.thy  the presence of the shard-level blob of an entry's success (`link_success_blobs`), `chain_results_ok`, and `live_set` (`live_set_held`, the chain and these blobs)
   System_Obligations.thy  the obligations that remain, as the hypotheses of a locale (each takes the live set as a premise), and the marker conjuncts derived from the publication fact
   System_Closure.thy      the closure theorem: every step preserves every component's guarantee given the live set, and guarantee and live set hold together in every reachable state
   System_Create_Safety.thy  the use-case theorems of the create use case at the system layer, each from `system_guarantee_and_live_set`
