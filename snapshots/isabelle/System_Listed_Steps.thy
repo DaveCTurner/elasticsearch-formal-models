@@ -703,11 +703,25 @@ next
                                                    snapshot_id
                                                    request_results
                                                    expected)"
-        from fstep request have covered: "finalize_results_covered
-                                              (system_store (system_common sys))
-                                              snapshot_id
-                                              request_results"
-          by (auto simp: finalizer_step_def finalize_start_def finalize_view_def)
+        from sstep request have sstep'': "sip_step
+                                              (system_sip sys)
+                                              (Some (Send_finalize_request (Finalize_start
+                                                                                snapshot_id
+                                                                                expected
+                                                                                request_results)))
+                                              (system_sip sys')"
+          by simp
+        from sip_step_send_finalize_entry[OF sstep'']
+        obtain request_entry where
+          request_entry: "request_entry \<in> set (entries (system_sip sys))"
+          and "snapshot request_entry = snapshot_id" and "request_results = entry_shard_results request_entry" by blast
+        from live have chain: "link_shard_chain sys" and held_ok: "link_held_ok sys"
+          by (simp_all add: live_set_def live_set_held_def)
+        from chain_covered[OF chain held_ok request_entry] \<open>snapshot request_entry = _\<close> \<open>request_results = _\<close>
+        have covered: "finalize_results_covered
+                           (system_store (system_common sys))
+                           snapshot_id
+                           request_results" by simp
         from sstep request have sstep': "sip_step
                                              (system_sip sys)
                                              (Some (Send_finalize_request (Finalize_start
