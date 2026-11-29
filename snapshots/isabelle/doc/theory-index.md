@@ -92,7 +92,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | Snapshots_In_Progress_Write_Slot | 617 | 13 |
 | Snapshots_Service | 124 | 6 |
 | System | 318 | 23 |
-| System_Closure | 317 | 18 |
+| System_Closure | 374 | 20 |
 | System_Confinement | 443 | 9 |
 | System_Container_Links | 414 | 14 |
 | System_Data_Wellformed | 497 | 21 |
@@ -111,11 +111,11 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Live_Set | 317 | 5 |
 | System_Live_Uuids | 342 | 6 |
 | System_Marker_Links | 571 | 12 |
-| System_Obligations | 175 | 4 |
+| System_Obligations | 167 | 4 |
 | System_Record_Links | 217 | 7 |
 | System_Register_Indices | 154 | 2 |
-| System_Removal_Obligations | 46 | 1 |
-| System_Restore_Links | 1472 | 48 |
+| System_Removal_Obligations | 74 | 2 |
+| System_Restore_Links | 1475 | 48 |
 | System_Result_Links | 340 | 17 |
 | System_Root_Data_Link | 307 | 12 |
 | System_Settled_Links | 776 | 29 |
