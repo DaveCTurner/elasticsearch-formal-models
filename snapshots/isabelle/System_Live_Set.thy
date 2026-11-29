@@ -56,7 +56,8 @@ definition shard_record_indices :: "shard_records \<Rightarrow> index_id set"
 
 text \<open>
   The indices the finalize in flight writes metadata for, or has put in its new data: the indices
-  of its shard results until the data is built, and of the new data until it has reported. Once it has
+  of its shard results until it has read the existing data, then also those of the existing data and of
+  its metadata (the indices of the results), and of the new data once built until it has reported. Once it has
   reported, the finalize only hands its list over: it writes nothing and protects nothing, so it names
   no index (a delete that runs while the list is still to be handed over may drop an index that its
   new data named).
@@ -69,7 +70,8 @@ definition finalize_indices :: "finalize_local \<Rightarrow> index_id set"
      | Some (Read_existing_data snapshot_id results position_generation) \<Rightarrow>
          {index. \<exists>shard. results (index, shard) \<noteq> None}
      | Some (Write_snapshot_metadata snapshot_id results position_generation existing metas written) \<Rightarrow>
-         {index. \<exists>shard. results (index, shard) \<noteq> None}
+         {index. \<exists>shard. results (index, shard) \<noteq> None} \<union> {index. metas index \<noteq> None}
+         \<union> data_indices existing
      | Some (Finalizer_Contract.Await_publication snapshot_id position_generation existing new_data) \<Rightarrow>
          data_indices new_data
      | Some (Report_finalized snapshot_id position_generation existing new_data published written) \<Rightarrow>
