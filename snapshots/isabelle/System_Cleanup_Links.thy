@@ -661,7 +661,7 @@ proof (rule ccontr)
     by (simp_all add: system_guarantee_def sip_guarantee_def)
   from exclusion task have executing: "executing_deletion (deletions (system_sip sys))"
     by (simp add: exclusion_def write_slot_exclusion_def)
-  from has obtain generation where "shards entry key = Some (Snapshots_In_Progress.Shard_init generation)"
+  from has obtain generation where "shards entry key = Some (Shard_Snapshot_Status.Shard_init generation)"
     by (auto simp: has_active_def)
   with queued[unfolded executing_queued_def] executing member
   show False by (cases key) fastforce

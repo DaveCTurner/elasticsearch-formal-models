@@ -38,7 +38,7 @@ proof (induct entries_list)
 next
   case (Cons first rest)
   show ?case
-  proof (cases "shards first key = Some Snapshots_In_Progress.Shard_queued")
+  proof (cases "shards first key = Some Shard_Snapshot_Status.Shard_queued")
     case True
     with Cons.prems show ?thesis
       by (auto simp: entry_keeps_def split: if_splits)
@@ -65,25 +65,25 @@ proof (induct entries_list arbitrary: started)
   then show ?case by simp
 next
   case (Cons first rest)
-  from Cons.prems have "entry' = first\<lparr>shards := \<lambda>key. if shards first key = Some Snapshots_In_Progress.Shard_queued
+  from Cons.prems have "entry' = first\<lparr>shards := \<lambda>key. if shards first key = Some Shard_Snapshot_Status.Shard_queued
                                                           \<and> key \<notin> started
-                                  then Some (Snapshots_In_Progress.Shard_init (start_generation key)) else shards first key\<rparr>
+                                  then Some (Shard_Snapshot_Status.Shard_init (start_generation key)) else shards first key\<rparr>
                         \<or> entry' \<in> set (start_queued_shards
                                             start_generation
-                                            (started \<union> {key. shards first key = Some Snapshots_In_Progress.Shard_queued
+                                            (started \<union> {key. shards first key = Some Shard_Snapshot_Status.Shard_queued
                                                         \<and> key \<notin> started})
                                             rest)"
     by (auto simp: Let_def)
   then show ?case
   proof
-    assume "entry' = first\<lparr>shards := \<lambda>key. if shards first key = Some Snapshots_In_Progress.Shard_queued
+    assume "entry' = first\<lparr>shards := \<lambda>key. if shards first key = Some Shard_Snapshot_Status.Shard_queued
                                               \<and> key \<notin> started
-                                  then Some (Snapshots_In_Progress.Shard_init (start_generation key)) else shards first key\<rparr>"
+                                  then Some (Shard_Snapshot_Status.Shard_init (start_generation key)) else shards first key\<rparr>"
     then show ?thesis by (auto simp: entry_keeps_def intro!: bexI[of _ first])
   next
     assume "entry' \<in> set (start_queued_shards
                               start_generation
-                              (started \<union> {key. shards first key = Some Snapshots_In_Progress.Shard_queued
+                              (started \<union> {key. shards first key = Some Shard_Snapshot_Status.Shard_queued
                                           \<and> key \<notin> started})
                               rest)"
     from Cons.hyps[OF this] show ?thesis by auto
@@ -101,7 +101,7 @@ proof -
   proof -
     fix key
     show "(shards (rewrite_generations finished entry) key \<noteq> None) = (shards entry key \<noteq> None)"
-      by (cases "shards entry key") (auto simp: rewrite_generations_def split: option.splits shard_status.splits)
+      by (cases "shards entry key") (auto simp: rewrite_generations_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
   qed
   then show ?thesis by (simp add: entry_keeps_def rewrite_generations_def)
 qed
@@ -120,7 +120,7 @@ next
   case (update_shard_snapshot_status snapshot_id index shard generation before entry after previous)
   with assms(2) have "entry' \<in> set before
                       \<or> entry' \<in> set (hand_over_shard (index, shard) generation after)
-                      \<or> entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Snapshots_In_Progress.Shard_success generation)\<rparr>"
+                      \<or> entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_success generation)\<rparr>"
     by auto
   then show ?thesis
   proof (elim disjE)
@@ -131,7 +131,7 @@ next
     from hand_over_shard_keeps[OF this] update_shard_snapshot_status
     show ?thesis by auto
   next
-    assume "entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Snapshots_In_Progress.Shard_success generation)\<rparr>"
+    assume "entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_success generation)\<rparr>"
     with update_shard_snapshot_status show ?thesis
       by (auto simp: entry_keeps_def intro!: bexI[of _ entry])
   qed

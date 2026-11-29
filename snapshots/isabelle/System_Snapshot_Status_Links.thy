@@ -37,7 +37,7 @@ lemma system_snapshot_statuses_step:
   shows "status \<in> system_snapshot_statuses (system_common sys)
          \<or> (\<exists>entry index shard previous.
               entry \<in> set (entries (system_sip sys))
-              \<and> shards entry (index, shard) = Some (Snapshots_In_Progress.Shard_init previous)
+              \<and> shards entry (index, shard) = Some (Shard_Snapshot_Status.Shard_init previous)
               \<and> status = Init_shard_snapshot_status (snapshot entry) index shard previous)"
 proof (cases "Shard_component \<in> participants")
   case False
@@ -104,7 +104,7 @@ proof -
       with assms(3) show ?thesis by (auto simp: link_snapshot_statuses_def)
     next
       assume "\<exists>entry index' shard' previous'. entry \<in> set (entries (system_sip sys))
-                                              \<and> shards entry (index', shard') = Some (Snapshots_In_Progress.Shard_init previous')
+                                              \<and> shards entry (index', shard') = Some (Shard_Snapshot_Status.Shard_init previous')
                                               \<and> Init_shard_snapshot_status
                                                     snapshot_id
                                                     index
@@ -117,7 +117,7 @@ proof -
                                                      shard'
                                                      previous'"
       then obtain entry where member: "entry \<in> set (entries (system_sip sys))"
-        and init: "shards entry (index, shard) = Some (Snapshots_In_Progress.Shard_init previous)"
+        and init: "shards entry (index, shard) = Some (Shard_Snapshot_Status.Shard_init previous)"
         and named: "snapshot_id = snapshot entry" by auto
       from assms(2) member named have "snapshot_id \<in> system_created sys"
         by (auto simp: live_entries_created_def entry_snapshots_def)

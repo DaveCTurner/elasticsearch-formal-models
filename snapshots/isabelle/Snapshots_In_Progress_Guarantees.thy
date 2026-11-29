@@ -310,7 +310,7 @@ lemma rewrite_generations_active:
   "shards (rewrite_generations finished entry) key = Some (Shard_init generation)
      \<longleftrightarrow> shards entry key = Some (Shard_init generation)"
   by (cases "shards finished key"; cases "shards entry key";
-      auto simp: rewrite_generations_def split: shard_status.splits option.splits)+
+      auto simp: rewrite_generations_def split: Shard_Snapshot_Status.shard_snapshot_status.splits option.splits)+
 
 lemma finished_delete_not_executing:
   assumes "deletion_queue_shape deletion_list" and "deletion_list = before @ deletion # after"

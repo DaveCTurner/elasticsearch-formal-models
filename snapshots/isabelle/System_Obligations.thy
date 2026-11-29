@@ -62,7 +62,7 @@ proof (intro allI impI)
   from assms(3) have held_ok: "link_held_ok sys" and exact: "link_snapshot_statuses_exact sys"
     by (simp_all add: live_set_def)
   from assms(4) obtain entry index' shard' previous where entry: "entry \<in> set (entries (system_sip sys))"
-    and holds: "shards entry (index', shard') = Some (Snapshots_In_Progress.Shard_init previous)"
+    and holds: "shards entry (index', shard') = Some (Shard_Snapshot_Status.Shard_init previous)"
     and common: "system_common sys' = (system_common sys)\<lparr>system_snapshot_statuses :=
         insert (Init_shard_snapshot_status (snapshot entry) index' shard' previous) (system_snapshot_statuses (system_common sys))\<rparr>"
     by (auto simp: snapshot_status_published_def)
@@ -76,7 +76,7 @@ proof (intro allI impI)
     case True
     from exact[unfolded link_snapshot_statuses_exact_def, rule_format, OF True]
     obtain entry2 where "entry2 \<in> set (entries (system_sip sys))"
-      and "shards entry2 (index, shard) = Some (Snapshots_In_Progress.Shard_init (Shard_generation uuid))"
+      and "shards entry2 (index, shard) = Some (Shard_Snapshot_Status.Shard_init (Shard_generation uuid))"
       by blast
     then show ?thesis by (auto simp: held_generation_def shard_held_def)
   next

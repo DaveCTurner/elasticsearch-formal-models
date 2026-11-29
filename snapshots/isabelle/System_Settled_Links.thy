@@ -10,9 +10,9 @@ text \<open>
   is started, and a success is at most rewritten to a later generation.
 \<close>
 
-definition shard_settled :: "shard_status option \<Rightarrow> bool"
+definition shard_settled :: "Shard_Snapshot_Status.shard_snapshot_status option \<Rightarrow> bool"
   where "shard_settled status =
-    (case status of None \<Rightarrow> True | Some (Snapshots_In_Progress.Shard_success _) \<Rightarrow> True | Some _ \<Rightarrow> False)"
+    (case status of None \<Rightarrow> True | Some (Shard_Snapshot_Status.Shard_success _) \<Rightarrow> True | Some _ \<Rightarrow> False)"
 
 definition entry_settled :: "snapshot_entry \<Rightarrow> snapshot_entry \<Rightarrow> bool"
   where "entry_settled entry entry' =
@@ -34,7 +34,7 @@ proof (induct entries_list)
 next
   case (Cons first rest)
   show ?case
-  proof (cases "shards first key = Some Snapshots_In_Progress.Shard_queued")
+  proof (cases "shards first key = Some Shard_Snapshot_Status.Shard_queued")
     case True
     with Cons.prems show ?thesis
       by (auto simp: entry_settled_def shard_settled_def split: if_splits)
@@ -61,26 +61,26 @@ proof (induct entries_list arbitrary: started)
   then show ?case by simp
 next
   case (Cons first rest)
-  from Cons.prems have "entry' = first\<lparr>shards := \<lambda>key. if shards first key = Some Snapshots_In_Progress.Shard_queued
+  from Cons.prems have "entry' = first\<lparr>shards := \<lambda>key. if shards first key = Some Shard_Snapshot_Status.Shard_queued
                                                           \<and> key \<notin> started
-                                  then Some (Snapshots_In_Progress.Shard_init (start_generation key)) else shards first key\<rparr>
+                                  then Some (Shard_Snapshot_Status.Shard_init (start_generation key)) else shards first key\<rparr>
                         \<or> entry' \<in> set (start_queued_shards
                                             start_generation
-                                            (started \<union> {key. shards first key = Some Snapshots_In_Progress.Shard_queued
+                                            (started \<union> {key. shards first key = Some Shard_Snapshot_Status.Shard_queued
                                                         \<and> key \<notin> started})
                                             rest)"
     by (auto simp: Let_def)
   then show ?case
   proof
-    assume "entry' = first\<lparr>shards := \<lambda>key. if shards first key = Some Snapshots_In_Progress.Shard_queued
+    assume "entry' = first\<lparr>shards := \<lambda>key. if shards first key = Some Shard_Snapshot_Status.Shard_queued
                                               \<and> key \<notin> started
-                                  then Some (Snapshots_In_Progress.Shard_init (start_generation key)) else shards first key\<rparr>"
+                                  then Some (Shard_Snapshot_Status.Shard_init (start_generation key)) else shards first key\<rparr>"
     then show ?thesis
       by (auto simp: entry_settled_def shard_settled_def intro!: bexI[of _ first])
   next
     assume "entry' \<in> set (start_queued_shards
                               start_generation
-                              (started \<union> {key. shards first key = Some Snapshots_In_Progress.Shard_queued
+                              (started \<union> {key. shards first key = Some Shard_Snapshot_Status.Shard_queued
                                           \<and> key \<notin> started})
                               rest)"
     from Cons.hyps[OF this] show ?thesis by auto
@@ -95,7 +95,7 @@ lemma rebase_entries_settled:
 lemma rewrite_generations_settled: "entry_settled entry (rewrite_generations finished entry)"
 proof -
   have "\<And>key. shard_settled (shards entry key) \<Longrightarrow> shard_settled (shards (rewrite_generations finished entry) key)"
-    by (auto simp: rewrite_generations_def shard_settled_def split: option.splits shard_status.splits)
+    by (auto simp: rewrite_generations_def shard_settled_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
   then show ?thesis by (simp add: entry_settled_def rewrite_generations_def)
 qed
 
@@ -115,7 +115,7 @@ next
   case (update_shard_snapshot_status snapshot_id index shard generation before entry after previous)
   with assms(2) have "entry' \<in> set before
                       \<or> entry' \<in> set (hand_over_shard (index, shard) generation after)
-                      \<or> entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Snapshots_In_Progress.Shard_success generation)\<rparr>"
+                      \<or> entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_success generation)\<rparr>"
     by auto
   then show ?thesis
   proof (elim disjE)
@@ -126,7 +126,7 @@ next
     from hand_over_shard_settled[OF this] update_shard_snapshot_status
     show ?thesis by auto
   next
-    assume "entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Snapshots_In_Progress.Shard_success generation)\<rparr>"
+    assume "entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_success generation)\<rparr>"
     with update_shard_snapshot_status show ?thesis
       by (auto simp: entry_settled_def shard_settled_def intro!: bexI[of _ entry])
   qed
@@ -182,11 +182,11 @@ text \<open>
 definition entry_started :: "snapshot_entry \<Rightarrow> snapshot_entry \<Rightarrow> bool"
   where "entry_started entry entry' =
     (snapshot entry' = snapshot entry
-     \<and> (\<forall>key generation. shards entry' key = Some (Snapshots_In_Progress.Shard_init generation)
-          \<longrightarrow> shards entry key = Some (Snapshots_In_Progress.Shard_init generation)
-            \<or> shards entry key = Some Snapshots_In_Progress.Shard_queued)
-     \<and> (\<forall>key. shards entry' key = Some Snapshots_In_Progress.Shard_queued
-          \<longrightarrow> shards entry key = Some Snapshots_In_Progress.Shard_queued))"
+     \<and> (\<forall>key generation. shards entry' key = Some (Shard_Snapshot_Status.Shard_init generation)
+          \<longrightarrow> shards entry key = Some (Shard_Snapshot_Status.Shard_init generation)
+            \<or> shards entry key = Some Shard_Snapshot_Status.Shard_queued)
+     \<and> (\<forall>key. shards entry' key = Some Shard_Snapshot_Status.Shard_queued
+          \<longrightarrow> shards entry key = Some Shard_Snapshot_Status.Shard_queued))"
 
 lemma entry_started_refl: "entry_started entry entry"
   by (simp add: entry_started_def)
@@ -203,7 +203,7 @@ proof (induct entries_list)
 next
   case (Cons first rest)
   show ?case
-  proof (cases "shards first key = Some Snapshots_In_Progress.Shard_queued")
+  proof (cases "shards first key = Some Shard_Snapshot_Status.Shard_queued")
     case True
     with Cons.prems show ?thesis
       by (auto simp: entry_started_def split: if_splits)
@@ -230,26 +230,26 @@ proof (induct entries_list arbitrary: started)
   then show ?case by simp
 next
   case (Cons first rest)
-  from Cons.prems have "entry' = first\<lparr>shards := \<lambda>key. if shards first key = Some Snapshots_In_Progress.Shard_queued
+  from Cons.prems have "entry' = first\<lparr>shards := \<lambda>key. if shards first key = Some Shard_Snapshot_Status.Shard_queued
                                                           \<and> key \<notin> started
-                                  then Some (Snapshots_In_Progress.Shard_init (start_generation key)) else shards first key\<rparr>
+                                  then Some (Shard_Snapshot_Status.Shard_init (start_generation key)) else shards first key\<rparr>
                         \<or> entry' \<in> set (start_queued_shards
                                             start_generation
-                                            (started \<union> {key. shards first key = Some Snapshots_In_Progress.Shard_queued
+                                            (started \<union> {key. shards first key = Some Shard_Snapshot_Status.Shard_queued
                                                         \<and> key \<notin> started})
                                             rest)"
     by (auto simp: Let_def)
   then show ?case
   proof
-    assume "entry' = first\<lparr>shards := \<lambda>key. if shards first key = Some Snapshots_In_Progress.Shard_queued
+    assume "entry' = first\<lparr>shards := \<lambda>key. if shards first key = Some Shard_Snapshot_Status.Shard_queued
                                               \<and> key \<notin> started
-                                  then Some (Snapshots_In_Progress.Shard_init (start_generation key)) else shards first key\<rparr>"
+                                  then Some (Shard_Snapshot_Status.Shard_init (start_generation key)) else shards first key\<rparr>"
     then show ?thesis
       by (auto simp: entry_started_def intro!: bexI[of _ first])
   next
     assume "entry' \<in> set (start_queued_shards
                               start_generation
-                              (started \<union> {key. shards first key = Some Snapshots_In_Progress.Shard_queued
+                              (started \<union> {key. shards first key = Some Shard_Snapshot_Status.Shard_queued
                                           \<and> key \<notin> started})
                               rest)"
     from Cons.hyps[OF this] show ?thesis by auto
@@ -262,7 +262,7 @@ lemma rebase_entries_started:
   by (auto simp: rebase_entries_def entry_started_def split: if_splits)
 
 lemma rewrite_generations_started: "entry_started entry (rewrite_generations finished entry)"
-  by (auto simp: entry_started_def rewrite_generations_def split: option.splits shard_status.splits)
+  by (auto simp: entry_started_def rewrite_generations_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
 
 lemma entry_started_trans: "entry_started a b \<Longrightarrow> entry_started b c \<Longrightarrow> entry_started a c"
   unfolding entry_started_def by metis
@@ -280,7 +280,7 @@ next
   case (update_shard_snapshot_status snapshot_id index shard generation before entry after previous)
   with assms(2) have "entry' \<in> set before
                       \<or> entry' \<in> set (hand_over_shard (index, shard) generation after)
-                      \<or> entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Snapshots_In_Progress.Shard_success generation)\<rparr>"
+                      \<or> entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_success generation)\<rparr>"
     by auto
   then show ?thesis
   proof (elim disjE)
@@ -291,7 +291,7 @@ next
     from hand_over_shard_started[OF this] update_shard_snapshot_status
     show ?thesis by auto
   next
-    assume "entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Snapshots_In_Progress.Shard_success generation)\<rparr>"
+    assume "entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_success generation)\<rparr>"
     with update_shard_snapshot_status show ?thesis
       by (auto simp: entry_started_def intro!: bexI[of _ entry])
   qed
@@ -344,7 +344,7 @@ definition link_snapshot_status_unique :: "system \<Rightarrow> bool"
     (\<forall>snapshot_id index shard previous generation entry.
        Init_shard_snapshot_status snapshot_id index shard previous \<in> system_snapshot_statuses (system_common sys)
        \<longrightarrow> entry \<in> set (entries (system_sip sys)) \<longrightarrow> snapshot entry = snapshot_id
-       \<longrightarrow> shards entry (index, shard) = Some (Snapshots_In_Progress.Shard_init generation)
+       \<longrightarrow> shards entry (index, shard) = Some (Shard_Snapshot_Status.Shard_init generation)
        \<longrightarrow> generation = previous)"
 
 lemma link_snapshot_status_unique_initial:
@@ -370,11 +370,11 @@ proof -
     assume status: "Init_shard_snapshot_status snapshot_id index shard previous \<in> system_snapshot_statuses (system_common sys')"
       and member: "entry' \<in> set (entries (system_sip sys'))"
       and named: "snapshot entry' = snapshot_id"
-      and init: "shards entry' (index, shard) = Some (Snapshots_In_Progress.Shard_init generation)"
+      and init: "shards entry' (index, shard) = Some (Shard_Snapshot_Status.Shard_init generation)"
     have origin: "snapshot_id \<in> system_created sys \<Longrightarrow>
         \<exists>old \<in> set (entries (system_sip sys)). snapshot old = snapshot_id
-                                               \<and> (shards old (index, shard) = Some (Snapshots_In_Progress.Shard_init generation)
-                                                  \<or> shards old (index, shard) = Some Snapshots_In_Progress.Shard_queued)"
+                                               \<and> (shards old (index, shard) = Some (Shard_Snapshot_Status.Shard_init generation)
+                                                  \<or> shards old (index, shard) = Some Shard_Snapshot_Status.Shard_queued)"
     proof -
       assume created: "snapshot_id \<in> system_created sys"
       from system_step_sip_events[OF assms(5)] show ?thesis
@@ -424,14 +424,14 @@ proof -
         by (auto simp: link_snapshot_statuses_def)
       from origin[OF created] obtain old where
         old: "old \<in> set (entries (system_sip sys))" "snapshot old = snapshot_id"
-        "shards old (index, shard) = Some (Snapshots_In_Progress.Shard_init generation)
-         \<or> shards old (index, shard) = Some Snapshots_In_Progress.Shard_queued" by blast
-      with nonq have "shards old (index, shard) = Some (Snapshots_In_Progress.Shard_init generation)"
+        "shards old (index, shard) = Some (Shard_Snapshot_Status.Shard_init generation)
+         \<or> shards old (index, shard) = Some Shard_Snapshot_Status.Shard_queued" by blast
+      with nonq have "shards old (index, shard) = Some (Shard_Snapshot_Status.Shard_init generation)"
         by (auto simp: nonqueued_def)
       with assms(4) old_snapshot_status old show ?thesis by (auto simp: link_snapshot_status_unique_def)
     next
       assume "\<exists>entry index' shard' previous'. entry \<in> set (entries (system_sip sys))
-                                              \<and> shards entry (index', shard') = Some (Snapshots_In_Progress.Shard_init previous')
+                                              \<and> shards entry (index', shard') = Some (Shard_Snapshot_Status.Shard_init previous')
                                               \<and> Init_shard_snapshot_status
                                                     snapshot_id
                                                     index
@@ -445,7 +445,7 @@ proof -
                                                      previous'"
       then obtain entry index' shard' previous' where
         entry: "entry \<in> set (entries (system_sip sys))"
-        "shards entry (index', shard') = Some (Snapshots_In_Progress.Shard_init previous')"
+        "shards entry (index', shard') = Some (Shard_Snapshot_Status.Shard_init previous')"
         and eq: "Init_shard_snapshot_status snapshot_id index shard previous
                  = Init_shard_snapshot_status (snapshot entry) index' shard' previous'" by blast
       from eq have eqs: "snapshot_id = snapshot entry" "index' = index" "shard' = shard" "previous' = previous"
@@ -454,8 +454,8 @@ proof -
         by (auto simp: live_entries_created_def entry_snapshots_def)
       from origin[OF created] obtain old where
         old: "old \<in> set (entries (system_sip sys))" "snapshot old = snapshot_id"
-        "shards old (index, shard) = Some (Snapshots_In_Progress.Shard_init generation)
-         \<or> shards old (index, shard) = Some Snapshots_In_Progress.Shard_queued" by blast
+        "shards old (index, shard) = Some (Shard_Snapshot_Status.Shard_init generation)
+         \<or> shards old (index, shard) = Some Shard_Snapshot_Status.Shard_queued" by blast
       from distinct_snapshots_same[OF distinct old(1) entry(1)] old(2) eqs(1)
       have "old = entry" by simp
       with old(3) entry(2) eqs show ?thesis by auto
@@ -512,7 +512,7 @@ proof (cases rule: sip_step.cases)
   from assms(3) update_shard_snapshot_status
   have "entry' \<in> set before
         \<or> entry' \<in> set (hand_over_shard (index, shard) generation after)
-        \<or> entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Snapshots_In_Progress.Shard_success generation)\<rparr>"
+        \<or> entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_success generation)\<rparr>"
     by auto
   then show ?thesis
   proof (elim disjE)
@@ -525,7 +525,7 @@ proof (cases rule: sip_step.cases)
     with assms(4) distinct update_shard_snapshot_status
     show ?thesis by (auto simp: entry_settled_def)
   next
-    assume "entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Snapshots_In_Progress.Shard_success generation)\<rparr>"
+    assume "entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_success generation)\<rparr>"
     then show ?thesis by (simp add: shard_settled_def)
   qed
 qed
@@ -762,7 +762,7 @@ proof (rule ccontr)
     by (auto simp: link_shard_blobs_def)
   moreover from assms(3) obtain entry index' shard' previous' where
     entry: "entry \<in> set (entries (system_sip sys))"
-    "shards entry (index', shard') = Some (Snapshots_In_Progress.Shard_init previous')"
+    "shards entry (index', shard') = Some (Shard_Snapshot_Status.Shard_init previous')"
     and common: "system_common sys' = (system_common sys)\<lparr>system_snapshot_statuses :=
          insert (Init_shard_snapshot_status (snapshot entry) index' shard' previous') (system_snapshot_statuses (system_common sys))\<rparr>"
     by (auto simp: snapshot_status_published_def)

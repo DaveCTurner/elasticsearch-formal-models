@@ -266,7 +266,7 @@ proof (intro allI impI)
       from init[unfolded link_records_init_def, rule_format, OF has_record]
       obtain generation_before entry where
         entry_member: "entry \<in> set (entries (system_sip sys))"
-        and init_status: "shards entry key = Some (Snapshots_In_Progress.Shard_init generation_before)"
+        and init_status: "shards entry key = Some (Shard_Snapshot_Status.Shard_init generation_before)"
         and previous: "record_previous_ok
                            (system_store (system_common sys))
                            key
@@ -335,7 +335,7 @@ proof (intro allI impI)
                             =
                              Some (Shard_generation_content history)"
             from init_status gen_before key
-            have init': "shards entry (index, shard) = Some (Snapshots_In_Progress.Shard_init (Shard_generation previous))"
+            have init': "shards entry (index, shard) = Some (Shard_Snapshot_Status.Shard_init (Shard_generation previous))"
               by simp
             have held: "held_generation sys index shard previous"
               unfolding held_generation_def shard_held_def

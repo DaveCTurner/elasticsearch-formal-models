@@ -52,7 +52,7 @@ proof -
     by blast
   from assms(1)[unfolded link_snapshot_statuses_exact_def, rule_format, OF status]
   obtain entry where "entry \<in> set (entries (system_sip sys))"
-    and "shards entry (index, shard) = Some (Snapshots_In_Progress.Shard_init (Shard_generation uuid))"
+    and "shards entry (index, shard) = Some (Shard_Snapshot_Status.Shard_init (Shard_generation uuid))"
     by blast
   then have "held_generation sys index shard uuid" by (auto simp: held_generation_def shard_held_def)
   moreover from name have "blob_name \<in> generation_blobs
@@ -236,7 +236,7 @@ proof -
           using update Shard_generation by simp
         from init[unfolded link_records_init_def, rule_format, OF this]
         obtain generation_before entry where entry: "entry \<in> set (entries (system_sip sys'))"
-          and shards: "shards entry (index, shard) = Some (Snapshots_In_Progress.Shard_init generation_before)"
+          and shards: "shards entry (index, shard) = Some (Shard_Snapshot_Status.Shard_init generation_before)"
           and ok: "record_previous_ok
                        (system_store (system_common sys'))
                        (index, shard)

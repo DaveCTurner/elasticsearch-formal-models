@@ -1,5 +1,5 @@
 theory Snapshots_In_Progress
-  imports Contract_Events Boundary_Events
+  imports Contract_Events Boundary_Events Shard_Snapshot_Status
 begin
 
 section \<open>The snapshots-in-progress machine\<close>
@@ -41,18 +41,6 @@ text \<open>The key of a shard of a repository, @{text RepositoryShardId}: an in
 type_synonym shard_key = "index_id \<times> shard_id"
 
 text \<open>
-  The status of one shard snapshot (@{text SnapshotsInProgress.ShardSnapshotStatus}). @{text
-  Shard_queued} is @{text QUEUED}: the shard snapshot waits for an earlier one of the same shard
-  or for an executing delete, and has no generation. @{text Shard_init} is @{text INIT}: it holds
-  the shard generation the data node starts from. @{text Shard_success} is @{text SUCCESS}: it
-  holds the shard generation the data node reported. The node is left out (no event carries one).
-  @{text FAILED}, @{text ABORTED}, @{text MISSING}, @{text WAITING} and
-  @{text PAUSED_FOR_NODE_REMOVAL} are not modelled.
-\<close>
-
-datatype shard_status = Shard_queued | Shard_init shard_generation | Shard_success shard_generation
-
-text \<open>
   A snapshot entry (@{text SnapshotsInProgress.Entry}), one per snapshot in start order in a
   list. @{text shards} has a status for each shard of the snapshot and none for any other key.
   @{text repository_state_id} is the root generation the entry expects. The state of the entry
@@ -62,7 +50,7 @@ text \<open>
 
 record snapshot_entry =
   snapshot :: snapshot_id
-  shards :: "shard_key \<Rightarrow> shard_status option"
+  shards :: "shard_key \<Rightarrow> Shard_Snapshot_Status.shard_snapshot_status option"
   repository_state_id :: generation
 
 text \<open>
@@ -205,7 +193,7 @@ text \<open>
   generations are rules about this list.
 \<close>
 
-primrec chain :: "shard_key \<Rightarrow> snapshot_entry list \<Rightarrow> shard_status list"
+primrec chain :: "shard_key \<Rightarrow> snapshot_entry list \<Rightarrow> Shard_Snapshot_Status.shard_snapshot_status list"
   where
     "chain key [] = []"
   | "chain key (entry # rest) =
@@ -216,7 +204,7 @@ text \<open>
   @{text Shard_success} in the list, else the given base (@{text InFlightShardSnapshotStates.generationForShard}).
 \<close>
 
-primrec latest_generation :: "shard_generation \<Rightarrow> shard_status list \<Rightarrow> shard_generation"
+primrec latest_generation :: "shard_generation \<Rightarrow> Shard_Snapshot_Status.shard_snapshot_status list \<Rightarrow> shard_generation"
   where
     "latest_generation base [] = base"
   | "latest_generation base (status # rest) =
@@ -234,7 +222,7 @@ text \<open>
   the shard active, else started from the generation in flight.
 \<close>
 
-definition initial_shard_status :: "sip_state \<Rightarrow> shard_key \<Rightarrow> shard_status"
+definition initial_shard_status :: "sip_state \<Rightarrow> shard_key \<Rightarrow> Shard_Snapshot_Status.shard_snapshot_status"
   where "initial_shard_status state key =
     (if executing_deletion (deletions state)
         \<or> (\<exists>entry \<in> set (entries state). \<exists>generation. shards entry key = Some (Shard_init generation))

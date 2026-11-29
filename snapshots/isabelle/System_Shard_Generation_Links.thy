@@ -161,7 +161,7 @@ lemma sip_step_finalize_done_copy:
                               \<and> write_task state' = Write_choosing
                               \<and> repository_shard_generations state' =
                                   (\<lambda>key. case shards entry key of
-                                           Some (Snapshots_In_Progress.Shard_success success) \<Rightarrow> success
+                                           Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
                                          | _ \<Rightarrow> repository_shard_generations state key)"
   using assms by (cases rule: sip_step.cases) (auto simp: finalize_snapshot_state_def Let_def)
 
@@ -341,7 +341,7 @@ definition finalize_data_from_entry :: "sip_state \<Rightarrow> snapshot_id \<Ri
        \<and> completed entry
        \<and> (\<forall>key. delete_done_shard_generations new_data key =
               (case shards entry key of
-                 Some (Snapshots_In_Progress.Shard_success success) \<Rightarrow> success
+                 Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
                | _ \<Rightarrow> repository_shard_generations state key)))"
 
 definition link_finalize_data :: "system \<Rightarrow> bool"
@@ -589,7 +589,7 @@ proof -
         "completed entry"
         "\<forall>key. delete_done_shard_generations new_data key =
            (case shards entry key of
-              Some (Snapshots_In_Progress.Shard_success success) \<Rightarrow> success
+              Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
             | _ \<Rightarrow> repository_shard_generations (system_sip sys) key)"
         by (auto simp: finalize_data_from_entry_def)
       from task[OF old] have slot: "\<exists>snapshot_id expected.
@@ -603,7 +603,7 @@ proof -
         by (rule fun_cong[OF copy_fun])
       from member entry show "finalize_data_from_entry (system_sip sys'') snapshot_id new_data"
         by (auto simp: finalize_data_from_entry_def copy intro!: bexI[of _ entry]
-            split: option.splits Snapshots_In_Progress.shard_status.splits)
+            split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
     qed
     from c1 c2 show "link_finalize_results sys'' \<and> link_finalize_data sys''" by blast
   qed
@@ -781,7 +781,7 @@ proof -
       using data fresh by (simp add: finalize_add_snapshot_def)
     have gens: "\<forall>key :: index_id \<times> nat. delete_done_shard_generations new_data key =
         (case shards entry key of
-           Some (Snapshots_In_Progress.Shard_success success) \<Rightarrow> success
+           Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
          | _ \<Rightarrow> repository_shard_generations (system_sip sys) key)"
     proof
       fix key :: "index_id \<times> nat"
@@ -791,12 +791,12 @@ proof -
         using copy' key by simp
       show "delete_done_shard_generations new_data key =
         (case shards entry key of
-           Some (Snapshots_In_Progress.Shard_success success) \<Rightarrow> success
+           Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
          | _ \<Rightarrow> repository_shard_generations (system_sip sys) key)"
         using entry(4) copy_key key new_data
         by (cases "shards entry key")
            (auto simp: entry_shard_results_def delete_done_shard_generations_def add_snapshot_def
-             split: option.splits Snapshots_In_Progress.shard_status.splits)
+             split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
     qed
     from root_request_finalize have "system_sip sys' = system_sip sys" by simp
     moreover from root_request_finalize new have fineq: "system_finalize sys' = finalize_after" by simp
@@ -943,7 +943,7 @@ proof -
     then obtain entry0 where entry0: "entry0 \<in> set (entries (system_sip sys))" "snapshot entry0 = snapshot_id"
       "\<forall>key. delete_done_shard_generations new_data key =
          (case shards entry0 key of
-            Some (Snapshots_In_Progress.Shard_success success) \<Rightarrow> success
+            Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
           | _ \<Rightarrow> repository_shard_generations (system_sip sys) key)"
       by (auto simp: finalize_data_from_entry_def)
     from sip_step_finalize_done_copy[OF sip] obtain before entry after where
@@ -951,7 +951,7 @@ proof -
       and safe: "safe_generation sip_after = reported"
       and copy': "repository_shard_generations sip_after =
          (\<lambda>key. case shards entry key of
-                  Some (Snapshots_In_Progress.Shard_success success) \<Rightarrow> success
+                  Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
                 | _ \<Rightarrow> repository_shard_generations (system_sip sys) key)" by blast
     from assms(1) have distinct: "distinct_snapshots (system_sip sys)"
       by (simp add: system_guarantee_def sip_guarantee_def)

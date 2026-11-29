@@ -453,11 +453,11 @@ proof -
   have held: "\<And>index shard uuid. results (index, shard) = Some (Shard_generation uuid)
       \<Longrightarrow> held_generation sys' index shard uuid
         \<and> shards entry (index, shard)
-= Some (Snapshots_In_Progress.Shard_success (Shard_generation uuid))"proof -
-    fix index shard uuid assume "results (index, shard) = Some (Shard_generation uuid)"with results have succ: "shards entry (index, shard) = Some (Snapshots_In_Progress.Shard_success (Shard_generation uuid))"by (auto simp: entry_shard_results_def split: option.splits shard_status.splits)
+= Some (Shard_Snapshot_Status.Shard_success (Shard_generation uuid))"proof -
+    fix index shard uuid assume "results (index, shard) = Some (Shard_generation uuid)"with results have succ: "shards entry (index, shard) = Some (Shard_Snapshot_Status.Shard_success (Shard_generation uuid))"by (auto simp: entry_shard_results_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
     with entry entries' show "held_generation sys' index shard uuid
                               \<and> shards entry (index, shard)
-= Some (Snapshots_In_Progress.Shard_success (Shard_generation uuid))"by (auto simp: held_generation_def shard_held_def)
+= Some (Shard_Snapshot_Status.Shard_success (Shard_generation uuid))"by (auto simp: held_generation_def shard_held_def)
   qed
   from member obtain root where root: "root \<in> snapshot_shard_blobs snapshot_id results"and "blob_name = root \<or> blob_name \<in> blob_children (system_store (system_common sys)) root"by (auto simp: finalize_results_protects_def blob_closure_def)
   then consider (self) "blob_name = root"| (child) "blob_name \<in> blob_children (system_store (system_common sys)) root"by blast

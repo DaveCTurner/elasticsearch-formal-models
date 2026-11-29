@@ -24,7 +24,7 @@ text \<open>
   is executing, no entry has an active shard. Each lemma takes it as a hypothesis.
 \<close>
 
-definition chain_before :: "shard_status \<Rightarrow> shard_status \<Rightarrow> bool"
+definition chain_before :: "Shard_Snapshot_Status.shard_snapshot_status \<Rightarrow> Shard_Snapshot_Status.shard_snapshot_status \<Rightarrow> bool"
   where "chain_before status next_status \<longleftrightarrow>
     ((status = Shard_queued \<or> (\<exists>generation. status = Shard_init generation)) \<longrightarrow> next_status = Shard_queued)"
 
@@ -70,7 +70,7 @@ lemma latest_generation_append:
 
 lemma latest_generation_no_success:
   "(\<And>generation. Shard_success generation \<notin> set xs) \<Longrightarrow> latest_generation base xs = base"
-  by (induction xs arbitrary: base) (auto split: shard_status.splits)
+  by (induction xs arbitrary: base) (auto split: Shard_Snapshot_Status.shard_snapshot_status.splits)
 
 lemma latest_generation_last_success:
   "latest_generation base (xs @ [Shard_success generation]) = generation"
@@ -158,7 +158,7 @@ text \<open>
   chain. The first queued status becomes started with the given generation.
 \<close>
 
-primrec start_first_queued :: "shard_generation \<Rightarrow> shard_status list \<Rightarrow> shard_status list"
+primrec start_first_queued :: "shard_generation \<Rightarrow> Shard_Snapshot_Status.shard_snapshot_status list \<Rightarrow> Shard_Snapshot_Status.shard_snapshot_status list"
   where
     "start_first_queued generation [] = []"
   | "start_first_queued generation (status # rest) =
@@ -269,7 +269,7 @@ next
   qed
 qed
 
-definition rewrite_status :: "snapshot_entry \<Rightarrow> shard_key \<Rightarrow> shard_status \<Rightarrow> shard_status"
+definition rewrite_status :: "snapshot_entry \<Rightarrow> shard_key \<Rightarrow> Shard_Snapshot_Status.shard_snapshot_status \<Rightarrow> Shard_Snapshot_Status.shard_snapshot_status"
   where "rewrite_status finished key status =
     (case (shards finished key, status) of
       (Some (Shard_success new_generation), Shard_success _) \<Rightarrow> Shard_success new_generation
@@ -278,7 +278,7 @@ definition rewrite_status :: "snapshot_entry \<Rightarrow> shard_key \<Rightarro
 lemma shards_rewrite_generations:
   "shards (rewrite_generations finished entry) key = map_option (rewrite_status finished key) (shards entry key)"
   by (cases "shards entry key")
-    (auto simp: rewrite_generations_def rewrite_status_def split: option.splits shard_status.splits)
+    (auto simp: rewrite_generations_def rewrite_status_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
 
 lemma chain_rewrite_generations:
   "chain key (map (rewrite_generations finished) entry_list) =

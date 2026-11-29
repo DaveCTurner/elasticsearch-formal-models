@@ -63,7 +63,7 @@ proof
     from assms(6) this(1) obtain entry where member: "entry \<in> set (entries (system_sip sys))"
       and named: "request_results = entry_shard_results entry" by blast
     from results named have "shards entry (index, shard) \<noteq> None"
-      by (auto simp: entry_shard_results_def split: option.splits shard_status.splits)
+      by (auto simp: entry_shard_results_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
     with member show ?thesis by (auto simp: live_indices_def entry_indices_def)
   next
     fix snapshot_id results expected

@@ -334,7 +334,7 @@ proof -
       then obtain entry where "entry \<in> set (entries (system_sip sys))" "snapshot entry = snapshot_id"
         by (auto simp: entry_snapshots_def)
       with link have "nonqueued entry (index, shard)" by blast
-      then obtain status where "shards entry (index, shard) = Some status" "status \<noteq> Snapshots_In_Progress.Shard_queued"
+      then obtain status where "shards entry (index, shard) = Some status" "status \<noteq> Shard_Snapshot_Status.Shard_queued"
         by (auto simp: nonqueued_def)
       with queued executing \<open>entry \<in> _\<close> show False by (auto simp: executing_queued_def)
     qed
@@ -472,7 +472,7 @@ text \<open>
 \<close>
 
 definition has_active :: "snapshot_entry \<Rightarrow> shard_key \<Rightarrow> bool"
-  where "has_active entry key = (\<exists>generation. shards entry key = Some (Snapshots_In_Progress.Shard_init generation))"
+  where "has_active entry key = (\<exists>generation. shards entry key = Some (Shard_Snapshot_Status.Shard_init generation))"
 
 lemma hand_over_shard_active:
   "entry \<in> set entries_list \<Longrightarrow> has_active entry key
@@ -484,7 +484,7 @@ proof (induct entries_list)
 next
   case (Cons first rest)
   show ?case
-  proof (cases "shards first other = Some Snapshots_In_Progress.Shard_queued")
+  proof (cases "shards first other = Some Shard_Snapshot_Status.Shard_queued")
     case True
     show ?thesis
     proof (cases "entry = first")
@@ -514,8 +514,8 @@ next
   proof (cases "entry = first")
     case True
     with Cons.prems show ?thesis
-      by (auto simp: has_active_def Let_def intro!: bexI[of _ "first\<lparr>shards := \<lambda>key. if shards first key = Some Snapshots_In_Progress.Shard_queued
-                                                                                        \<and> key \<notin> started then Some (Snapshots_In_Progress.Shard_init (start_generation key)) else shards first key\<rparr>"])
+      by (auto simp: has_active_def Let_def intro!: bexI[of _ "first\<lparr>shards := \<lambda>key. if shards first key = Some Shard_Snapshot_Status.Shard_queued
+                                                                                        \<and> key \<notin> started then Some (Shard_Snapshot_Status.Shard_init (start_generation key)) else shards first key\<rparr>"])
   next
     case False
     with Cons.prems have "entry \<in> set rest" by auto
@@ -560,7 +560,7 @@ proof (cases rule: sip_step.cases)
       case False
       with update_shard_snapshot_status \<open>entry = entry0\<close> assms(3)
       show ?thesis
-        by (auto simp: has_active_def intro!: bexI[of _ "entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Snapshots_In_Progress.Shard_success generation)\<rparr>"])
+        by (auto simp: has_active_def intro!: bexI[of _ "entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_success generation)\<rparr>"])
     qed
   next
     assume "entry \<in> set after"
@@ -625,7 +625,7 @@ lemma system_snapshot_statuses_new:
   assumes "system_step participants sys sys'"
     and "status \<in> system_snapshot_statuses (system_common sys')" and "status \<notin> system_snapshot_statuses (system_common sys)"
   shows "\<exists>entry index shard previous. entry \<in> set (entries (system_sip sys))
-                                      \<and> shards entry (index, shard) = Some (Snapshots_In_Progress.Shard_init previous)
+                                      \<and> shards entry (index, shard) = Some (Shard_Snapshot_Status.Shard_init previous)
                                       \<and> status = Init_shard_snapshot_status
                                                      (snapshot entry)
                                                      index

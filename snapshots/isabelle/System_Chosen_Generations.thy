@@ -786,7 +786,7 @@ proof -
                    \<longrightarrow> (\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
                                                                \<and> request_results = entry_shard_results entry)"
       by blast
-    from fresh have successes: "\<forall>key generation. Snapshots_In_Progress.Shard_success generation \<in> set (chain key (entries (system_sip sys)))
+    from fresh have successes: "\<forall>key generation. Shard_Snapshot_Status.Shard_success generation \<in> set (chain key (entries (system_sip sys)))
                                   \<longrightarrow> generation \<in> used_generations sys"
       by (simp add: generations_fresh_def generations_used_def)
     have "\<forall>snapshot_id expected request_results.
@@ -802,9 +802,9 @@ proof -
       proof (intro allI impI)
         fix key generation
         assume "request_results key = Some generation"
-        with results have "shards entry key = Some (Snapshots_In_Progress.Shard_success generation)"
-          by (cases "shards entry key") (auto simp: entry_shard_results_def split: shard_status.splits)
-        with entry have "Snapshots_In_Progress.Shard_success generation \<in> set (chain key (entries (system_sip sys)))"
+        with results have "shards entry key = Some (Shard_Snapshot_Status.Shard_success generation)"
+          by (cases "shards entry key") (auto simp: entry_shard_results_def split: Shard_Snapshot_Status.shard_snapshot_status.splits)
+        with entry have "Shard_Snapshot_Status.Shard_success generation \<in> set (chain key (entries (system_sip sys)))"
           unfolding chain_members by blast
         with successes grow show "generation \<in> used_generations sys'" by blast
       qed

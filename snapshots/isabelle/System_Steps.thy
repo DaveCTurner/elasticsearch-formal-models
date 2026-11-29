@@ -215,7 +215,7 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
        system_step {Sip_component} sys sys'"
   | publish_snapshot_statuses:
       "\<lbrakk> snapshot_status_entry \<in> set (entries (system_sip sys));
-         shards snapshot_status_entry (snapshot_status_index, snapshot_status_shard) = Some (Snapshots_In_Progress.Shard_init snapshot_status_previous);
+         shards snapshot_status_entry (snapshot_status_index, snapshot_status_shard) = Some (Shard_Snapshot_Status.Shard_init snapshot_status_previous);
          sys' = sys\<lparr>system_common := (system_common sys)\<lparr>system_snapshot_statuses :=
                    insert (Init_shard_snapshot_status
                                (snapshot snapshot_status_entry)

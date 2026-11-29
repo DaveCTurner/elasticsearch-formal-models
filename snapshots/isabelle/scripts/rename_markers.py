@@ -31,9 +31,16 @@ def rename_line(line, keep_words):
         return rename_token(tok, False)
     return TOKEN.sub(sub, line)
 
+def rename_status(text):
+    """The common base type (D64): SIP's shard_status becomes Shard_Snapshot_Status.shard_snapshot_status."""
+    text = text.replace("datatype shard_status =", "datatype shard_snapshot_status =")
+    text = re.sub(r"(?<![A-Za-z0-9_'.])(?:Snapshots_In_Progress\.)?shard_status\b", "Shard_Snapshot_Status.shard_snapshot_status", text)
+    return re.sub(r"Snapshots_In_Progress\.(Shard_(?:init|success|queued))\b", r"Shard_Snapshot_Status.\1", text)
+
 def rename(text):
     """Standalone 'marker' words (local variables, prose) are renamed only in files that do not mention the restore's in-use markers."""
     keep_words = bool(RESTORE_FILE.search(text))
+    text = rename_status(text)
     return "\n".join(rename_line(line, keep_words) for line in text.split("\n"))
 
 if __name__ == "__main__":

@@ -19,7 +19,7 @@ text \<open>
   why the blobs a finalization lists are not held by anyone.
 \<close>
 
-definition success_pair :: "shard_generation \<Rightarrow> shard_status \<Rightarrow> shard_status \<Rightarrow> bool"
+definition success_pair :: "shard_generation \<Rightarrow> Shard_Snapshot_Status.shard_snapshot_status \<Rightarrow> Shard_Snapshot_Status.shard_snapshot_status \<Rightarrow> bool"
   where "success_pair repository_generation first second =
     (case (first, second) of
        (Shard_success first_generation, Shard_success second_generation) \<Rightarrow>
@@ -227,12 +227,12 @@ text \<open>
 lemma rewrite_status_success:
   "(\<exists>generation. rewrite_status finished key status = Shard_success generation)
    \<longleftrightarrow> (\<exists>generation. status = Shard_success generation)"
-  by (cases status) (auto simp: rewrite_status_def split: option.splits shard_status.splits)
+  by (cases status) (auto simp: rewrite_status_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
 
 lemma rewrite_status_init:
   "(\<exists>generation. rewrite_status finished key status = Shard_init generation)
    \<longleftrightarrow> (\<exists>generation. status = Shard_init generation)"
-  by (cases status) (auto simp: rewrite_status_def split: option.splits shard_status.splits)
+  by (cases status) (auto simp: rewrite_status_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
 
 lemma shards_rewrite_some:
   "shards (rewrite_generations finished entry) key = Some status
@@ -250,14 +250,14 @@ proof -
     assume "\<exists>key generation. \<exists>old. shards entry key = Some old
                                    \<and> Shard_init generation = rewrite_status finished key old"
     then show "\<exists>key generation. shards entry key = Some (Shard_init generation)"
-      using rewrite_status_init by (metis shard_status.inject(2))
+      using rewrite_status_init by (metis Shard_Snapshot_Status.shard_snapshot_status.inject(2))
   next
     assume "\<exists>key generation. shards entry key = Some (Shard_init generation)"
     then obtain key generation where "shards entry key = Some (Shard_init generation)" by blast
     then show "\<exists>key generation. \<exists>old. shards entry key = Some old
                                       \<and> Shard_init generation = rewrite_status finished key old"
       by (intro exI[of _ key] exI[of _ generation] exI[of _ "Shard_init generation"])
-         (simp add: rewrite_status_def split: option.splits shard_status.splits)
+         (simp add: rewrite_status_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
   qed
   show ?thesis by (simp add: writing_to_repository_def completed init)
 qed

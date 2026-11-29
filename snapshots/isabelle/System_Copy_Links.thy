@@ -323,7 +323,7 @@ lemma sip_commit_no_old_generation:
                    (Some (Receive_finalize_response (Finalize_done snapshot_id published)))
                    state'"
     and member: "entry0 \<in> set (entries state)" and snap: "snapshot entry0 = snapshot_id"
-    and success: "shards entry0 key = Some (Snapshots_In_Progress.Shard_success success)"
+    and success: "shards entry0 key = Some (Shard_Snapshot_Status.Shard_success success)"
     and differs: "success \<noteq> repository_shard_generations state key"
   shows "\<not> shard_held state' key (repository_shard_generations state key)"
   using step
@@ -336,14 +336,14 @@ proof (cases rule: sip_step.cases)
     by (simp add: distinct_snapshots_def)
   from member split snap entry_snap dist have same: "entry0 = entry"
     by (auto simp: distinct_append)
-  with success have success': "shards entry key = Some (Snapshots_In_Progress.Shard_success success)" by simp
+  with success have success': "shards entry key = Some (Shard_Snapshot_Status.Shard_success success)" by simp
   show ?thesis
   proof
     assume "shard_held state' key (repository_shard_generations state key)"
     then consider (repository) "repository_shard_generations state' key = repository_shard_generations state key"
       | (held_entry) other where "other \<in> set (entries state')"
-          "shards other key = Some (Snapshots_In_Progress.Shard_init (repository_shard_generations state key))
-           \<or> shards other key = Some (Snapshots_In_Progress.Shard_success (repository_shard_generations state key))"
+          "shards other key = Some (Shard_Snapshot_Status.Shard_init (repository_shard_generations state key))
+           \<or> shards other key = Some (Shard_Snapshot_Status.Shard_success (repository_shard_generations state key))"
       by (auto simp: shard_held_def)
     then show False
     proof cases
@@ -358,8 +358,8 @@ proof (cases rule: sip_step.cases)
         by (simp add: finalize_snapshot_state_def Let_def)
       from rebase_entries_held[OF this] obtain mid where
         mid: "mid \<in> set (map (rewrite_generations entry) before @ after)" and eq: "shards mid = shards other" by blast
-      from held_entry(2) eq have "shards mid key = Some (Snapshots_In_Progress.Shard_init (repository_shard_generations state key))
-                                  \<or> shards mid key = Some (Snapshots_In_Progress.Shard_success (repository_shard_generations state key))"
+      from held_entry(2) eq have "shards mid key = Some (Shard_Snapshot_Status.Shard_init (repository_shard_generations state key))
+                                  \<or> shards mid key = Some (Shard_Snapshot_Status.Shard_success (repository_shard_generations state key))"
         by metis
       from commit_leaves_no_old_generation[OF queueing ordered split success' differs mid this]
       show False by simp
@@ -556,16 +556,16 @@ proof -
     by (auto simp: link_finalize_data_def)
   then obtain entry0 where member0: "entry0 \<in> set (entries (system_sip sys))" and snap: "snapshot entry0 = snapshot_id"
     and gens: "\<And>key. delete_done_shard_generations new_data key
-         = (case shards entry0 key of Some (Snapshots_In_Progress.Shard_success success) \<Rightarrow> success
+         = (case shards entry0 key of Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
             | _ \<Rightarrow> repository_shard_generations (system_sip sys) key)"
     by (auto simp: finalize_data_from_entry_def)
   from gens[of "(index, shard)"] new_gen have updated_eq: "updated = (case shards entry0 (index, shard) of
-        Some (Snapshots_In_Progress.Shard_success success) \<Rightarrow> success
+        Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
         | _ \<Rightarrow> repository_shard_generations (system_sip sys) (index, shard))"
     by (simp add: delete_done_shard_generations_def)
-  then obtain success where success: "shards entry0 (index, shard) = Some (Snapshots_In_Progress.Shard_success success)"
+  then obtain success where success: "shards entry0 (index, shard) = Some (Shard_Snapshot_Status.Shard_success success)"
     and "updated = success"
-    using differs old by (auto split: option.splits shard_status.splits)
+    using differs old by (auto split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
   with differs old have "success \<noteq> repository_shard_generations (system_sip sys) (index, shard)" by simp
   from sip_commit_no_old_generation[OF sip(1) ordered sip(2) sstep member0 snap success this]
   show ?thesis using old by (simp add: held_generation_def)
