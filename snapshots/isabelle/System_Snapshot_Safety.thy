@@ -23,8 +23,7 @@ definition delete_started :: "system \<Rightarrow> snapshot_id \<Rightarrow> boo
        deletion_state deletion = Delete_started \<and> snapshot_id \<in> deletion_snapshots deletion)"
 
 text \<open>
-  Every blob a restore of a finalized snapshot reads is present (the monolith's
-  @{text created_snapshot_restorable}; the statement is about the blobs, not about the success of the
+  Every blob a restore of a finalized snapshot reads is present (the statement is about the blobs, not about the success of the
   restore). The system layer needs no premise that no delete has started: the snapshot is in the
   data at the safe generation, which is intact.
 \<close>
@@ -209,9 +208,7 @@ proof -
 qed
 
 text \<open>
-  A finalized snapshot stays finalized in every step, until a delete of it starts (the monolith's
-  @{text finalized_in_safe_data} and the part of @{text no_lost_updates} that concerns the data at
-  the safe generation): a finalize adds a snapshot, a delete removes only the snapshots of a
+  A finalized snapshot stays finalized in every step, until a delete of it starts: a finalize adds a snapshot, a delete removes only the snapshots of a
   started deletion.
 \<close>
 
@@ -265,9 +262,8 @@ qed
 
 text \<open>
   No lost update: a root generation blob that a step writes holds data that contains every snapshot
-  that is finalized when it is written, unless a delete of it has started (the monolith's
-  @{text no_lost_updates}, which quantifies over the written generations from the finalization of the
-  snapshot; here the statement is about the write itself, and @{thm finalized_stays} gives the rest).
+  that is finalized when it is written, unless a delete of it has started (the statement is about the write itself, and
+  @{thm finalized_stays} gives the rest).
   A writer building on stale data would drop a finalized snapshot while every blob still looked intact.
 \<close>
 

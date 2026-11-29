@@ -105,7 +105,7 @@ theorem system_guarantee_holds: "system_reachable sys \<Longrightarrow> system_g
   using system_guarantee_and_live_set by blast
 
 text \<open>
-  The statement without a locale: no hypothesis of any kind (D66). Every component's guarantee
+  The statement without a locale: no hypothesis of any kind. Every component's guarantee
   holds in every reachable state of the system.
 \<close>
 

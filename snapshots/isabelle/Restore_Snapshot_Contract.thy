@@ -464,8 +464,7 @@ text \<open>
   shared state, indexed by the local state, in two named conjuncts, both about the footprint
   @{const restore_protects}. Nothing is assumed about any other blob, so the environment may write
   and remove them freely, and may replace a metadata blob of a snapshot by another valid capture
-  between two restores (RS-G5). The composition proves each conjunct (the M5.3 report has the
-  table).
+  between two restores (RS-G5). The composition proves each conjunct (@{text System_Discharge}).
 
   The blobs a restore has still to read are present afterwards (RS-R3, and RS-R2: a snapshot that a
   restore uses is not deleted, SIP-G7, so no removal list names its blobs). Discharged by: the

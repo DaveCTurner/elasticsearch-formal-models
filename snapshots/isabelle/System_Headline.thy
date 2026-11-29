@@ -15,8 +15,8 @@ text \<open>
 
   \<^item> The model's steps (@{const system_step}): the master, the shard snapshotters, the finalizer, the
     delete, the removal tails, the restores, the root protocol and the cluster-state update that
-    commits a finalize or a delete (D68) are the only actors. The failure rules (shard and node
-    failure, ambiguous writes, zombie masters, takeover) are not yet in the model (M7 to M11): the
+    commits a finalize or a delete are the only actors. The failure rules (shard and node
+    failure, ambiguous writes, zombie masters, takeover) are not modelled: the
     theorems say nothing about executions with them. One cluster writes the repository (A4), and
     cluster-state updates are linearizable compare-and-set (A2), so one task is one step and the
     write slot has one holder.
@@ -28,28 +28,25 @@ text \<open>
     clauses L1a, L1b); an index id is fresh when the index first enters the data or the entries, and a
     delete preserves every index id an entry names (the event carries @{text "preserved = entry_indices"}).
     The create's guard @{const create_indices_ok} says that it resolves index names against the safe data
-    current when its task runs, and @{text create_name_ok} that it refuses a name already in the data
-    (D65, D72).
+    current when its task runs, and @{text create_name_ok} that it refuses a name already in the data.
   \<^item> A9: an overwriting write of a metadata blob and every read is atomic, and any version of a
     snapshot's metadata is valid. A10: a remote reader finds a root by listing and the pending
-    generation is not readable until M8, so the readable generation is the safe generation alone.
-    A12 needs no guard any more (D73): the shard-level blob of a result is covered by its generation
+    generation is not modelled as readable, so the readable generation is the safe generation alone.
+    A12 needs no guard: the shard-level blob of a result is covered by its generation
     blob, which is a theorem (@{text chain_covered}).
   \<^item> Java changes the theorems depend on: JAVA-6 (the root generation is resolved before any write),
     JAVA-8 (a create generates its snapshot UUID afresh in its task), JAVA-9 (a restore starts on the safe
     data, encoded as @{const restore_starts_safe}), JAVA-10 (the delete's commit preserves the index ids of
     the entries), JAVA-12 (the create's data matches the repository metadata). JAVA-11 (a delete that
-    survives a loss and regain of mastership) is not an issue, and is a proof obligation of the takeover
-    milestone (M11).
+    survives a loss and regain of mastership) is not an issue, and is a proof obligation of the takeover model.
   \<^item> The remaining modelling guards, which restrict the executions: the delete's targets are among the
     snapshots of the data it reads (@{text "targets \<subseteq> snapshots old"}), @{const restore_starts_safe}
     (JAVA-9), @{const create_indices_ok} (JAVA-12) and @{text create_name_ok}. The guards on the start of
     a finalize and of a delete that say the data is intact and sound are proved implied by every request
-    the master can send (@{thm finalize_start_guards_implied}, @{thm delete_start_guards_implied};
-    D74, D75).
+    the master can send (@{thm finalize_start_guards_implied}, @{thm delete_start_guards_implied}).
 
-  The headline theorems of the plan that are not here: @{text failed_shard_not_claimed} (M9, the failure
-  rules) and @{text remote_observed_snapshot_restorable} (M8, the remote reader).
+  The headline theorems of the plan that are not here: @{text failed_shard_not_claimed} (it needs the failure
+  rules) and @{text remote_observed_snapshot_restorable} (it needs the remote reader).
 \<close>
 
 subsection \<open>The repository is never corrupted\<close>
@@ -95,7 +92,7 @@ text \<open>
   After a delete of a snapshot has started, including one whose outcome the master never learned, the
   snapshot is in the data at the safe generation either not at all or fully restorable, and no other
   snapshot is affected (@{thm delete_leaves_others}). Restated over both generations when a pending
-  generation is readable (M8).
+  generation is readable.
 \<close>
 
 theorem delete_is_all_or_nothing:
@@ -139,7 +136,7 @@ subsection \<open>Scheduling\<close>
 
 text \<open>
   At most one shard snapshot is active per shard, a delete overlaps neither a snapshot nor another delete,
-  a cleanup is exclusive, and at most one writer holds the root (D77).
+  a cleanup is exclusive, and at most one writer holds the root.
 \<close>
 
 theorem scheduling_exclusion:

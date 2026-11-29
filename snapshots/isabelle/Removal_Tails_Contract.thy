@@ -253,8 +253,8 @@ text \<open>
   and says nothing about the blobs that nothing can remove. Each cites its contract id and the
   component that discharges it. Nothing in the rely forbids the environment from creating blobs,
   removing blobs, or changing the view as long as the protected set keeps off the blobs the
-  records can still remove. What the composition must prove for each conjunct is in the M5.2
-  report.
+  records can still remove. What the composition must prove for each conjunct is
+  proved in @{text System_Removal_Obligations}.
 \<close>
 
 text \<open>

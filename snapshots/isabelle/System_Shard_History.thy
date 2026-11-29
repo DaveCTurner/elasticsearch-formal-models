@@ -1414,9 +1414,9 @@ lemma shard_chain_ok_member:
      (auto split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
 
 text \<open>
-  The results of a completed entry are covered (D65): the data blobs of the shard-level
-  @{text "snap-"} blob of each are among those of the shard generation blob it names. This was
-  the guard @{text finalize_results_covered} of the start of a finalize (D65, D67): it follows from
+  The results of a completed entry are covered: the data blobs of the shard-level
+  @{text "snap-"} blob of each are among those of the shard generation blob it names. So the start of a
+  finalize needs no guard for it: it follows from
   the chain (the files of the snapshot are included in its entry of the generation blob) and from
   K1 (the generation blob is present).
 \<close>

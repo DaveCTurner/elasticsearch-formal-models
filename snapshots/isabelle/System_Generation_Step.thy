@@ -4,6 +4,12 @@ begin
 
 section \<open>The register's generation under every step\<close>
 
+text \<open>
+  The link @{text link_register_safe} is kept by every step of the system, and the link
+  @{text link_expected_safe} (a finalize or delete that has not yet written its root blob expects the
+  safe generation) is defined and kept. Together they give @{text expected_is_register_generation}.
+\<close>
+
 lemma link_register_safe_step:
   assumes "system_guarantee sys" and "link_register_safe sys" and "system_step participants sys sys'"
   shows "link_register_safe sys'"

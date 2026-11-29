@@ -19,8 +19,7 @@ text \<open>
   The system is the composition of the components of one repository: the snapshots-in-progress
   machine (SIP), the shard snapshotter (SH), the root protocol (RP), the finalizer (FN), the
   snapshot delete (DC), the removal tails (the second part of DC) and restore (RS). It is built
-  from the components' own state types and rules, and from nothing else: no theory of the
-  monolithic model is imported (D1, D2).
+  from the components' own state types and rules, and from nothing else.
 
   The state has two parts.
 

@@ -4,6 +4,13 @@ begin
 
 section \<open>The register's reported and the generations the operations expect\<close>
 
+text \<open>
+  The shapes of the finalize and the delete as the master and the cluster-state update see them (what
+  the position of each carries, when it has published, when it has reported), and the link
+  @{text link_register_safe}: the generation the root protocol holds is the safe generation of the
+  master, except between a root write and its commit. The next theory proves the link is kept.
+\<close>
+
 lemma finalizer_step_expected:
   assumes "finalizer_step local shared event local' shared'" and "local' = Some position'"
     and "finalize_position_expected position' = Some expected"

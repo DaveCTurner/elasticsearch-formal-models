@@ -4,13 +4,17 @@ begin
 
 section \<open>The generations are ordered, the safe generation never decreases, and a finalized snapshot is immutable\<close>
 
+text \<open>
+  Use-case theorems about the repository generations over the system: the safe generation is never
+  the corrupted sentinel and never above the pending generation, it never decreases, and a finalized
+  snapshot keeps its shards and its blobs. Each is proved from the unconditional closure.
+\<close>
+
 subsection \<open>The order of the generations\<close>
 
 text \<open>
   The safe generation is never the corrupted sentinel, so the corruption detector of the Java
-  (@{text markRepoCorrupted}) never fires, and the pending generation is never below it (the
-  monolith's @{text repository_never_marked_corrupted} and
-  @{text pending_generation_at_least_generation}, both RP-G5).
+  (@{text markRepoCorrupted}) never fires, and the pending generation is never below it (RP-G5).
 \<close>
 
 theorem generations_ordered:
@@ -27,8 +31,7 @@ proof -
 qed
 
 text \<open>
-  Over any run of steps from a reachable state, the safe generation never decreases (the monolith's
-  @{text generation_read_never_decreases}).
+  Over any run of steps from a reachable state, the safe generation never decreases.
 \<close>
 
 theorem safe_generation_never_decreases:
@@ -52,8 +55,7 @@ subsection \<open>A finalized snapshot is immutable while no delete of it has st
 
 text \<open>
   In a step of the system, a snapshot that is finalized and has no delete started stays finalized
-  with the same shards and the same references (the monolith's @{text finalized_snapshot_shards_immutable};
-  a finalize adds another snapshot and keeps the others, a delete keeps every snapshot it does not
+  with the same shards and the same references (a finalize adds another snapshot and keeps the others, a delete keeps every snapshot it does not
   target).
 \<close>
 
@@ -130,9 +132,7 @@ qed
 
 text \<open>
   The blobs a finalized snapshot names (@{const snapshot_blobs}: its root and index metadata blobs, its
-  shard-level @{text "snap-"} blobs and the data blobs those list) are present (the monolith's
-  @{text finalized_snapshot_blobs_present}). The monolith's second conjunct, that they are of the
-  kinds a restore reads, was the premise of its cleanup argument, which the protected set replaces
+  shard-level @{text "snap-"} blobs and the data blobs those list) are present, and the protected set keeps them against every removal
   (@{thm removal_keeps_safe_data_blobs}).
 \<close>
 
@@ -155,7 +155,7 @@ qed
 
 text \<open>
   No step changes a blob a finalized snapshot names, while the snapshot is in the data at the safe
-  generation (the monolith's @{text finalized_snapshot_blobs_never_change}, for one step; a removal
+  generation (for one step; a removal
   takes only blobs the protected set does not cover, and that set covers the data at the safe
   generation).
 \<close>
