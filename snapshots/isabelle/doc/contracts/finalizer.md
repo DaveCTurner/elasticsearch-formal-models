@@ -1,6 +1,6 @@
 # Finalizer (FN)
 
-Status: partly modelled (a primary component proves G1, G2, G4, G5; G3, failure and a stale master are not modelled). Subsystem layer. Per-row status: [status.md](status.md).
+Status: modelled to the M5 close (a primary component proves G1, G2, G4, G5, composed in the system where FN-R1 to FN-R5 are discharged, with the assumption of FN-R1 (c); G3, failure and a stale master are not modelled). Subsystem layer. Per-row status: [status.md](status.md).
 
 ## Java
 
@@ -20,24 +20,24 @@ published in a committed generation. The master's scheduling layer sees `finaliz
 
 ## Events in
 
-- **`finalize_start(snapshot S, expected generation g)`**: every shard of `S` has reported
-  success with a generation (SIP). The shard results are read from the cluster state (the SIP machine keeps them in its
-  entries), not carried by the event.
+- **`finalize_start(snapshot S, expected generation g, shard results)`**: every shard of `S` has reported
+  success with a generation (SIP). The event **carries** the results: they are the generations of the master's entry for `S` at that step (D53, D54), as in the Java
+  (`SnapshotsService.java:2383`, `buildGenerations`). The finalizer reads them from nowhere else.
 
 ## Events out
 
 - **`finalize_done(S, new safe generation)`**: reported when the new root is committed, **before the cleanup
-  runs**.
+  runs**. The commit is one joint step with the root protocol's register commit and the master's task that removes the entry and sets the safe generation (D68;
+  `BlobStoreRepository.java:3221-3262`); no separate step reports it. The register's generation therefore equals SIP's safe generation in every state.
 - **`finalize_failed(S)`**: possibly ambiguous (the root blob may have been written).
 - **`cleanup_list(blobs)`**: the list of blobs the cleanup tail removes, fixed at the commit step and emitted after `finalize_done`.
   The tail (see DC) is a separate, later activity that is not the finalizer's. The component emits it as a step of its own (`Emit_cleanup_list`) right after
   the commit step, which is one joint step with the root protocol's commit and the master's task that removes the entry and sets the safe generation
   (`BlobStoreRepository.java:3221-3262`).
 
-**Alphabet** (`Boundary_Events.thy`). In: `finalize_request` (`Finalize_start snapshot expected_generation`). Out:
+**Alphabet** (`Boundary_Events.thy`). In: `finalize_request` (`Finalize_start snapshot expected_generation shard_results`). Out:
 `finalize_response` (`Finalize_done snapshot generation` | `Finalize_failed snapshot`) and `cleanup_request` (`Cleanup_list blobs`, with `blobs` a `blob_name set`; the type was added to `Boundary_Events.thy` for this event and is DC's in event). `Finalize_failed` is in the
-type and is not taken in the happy path; it is possibly ambiguous (FN-G3), the root blob may have landed. The shard
-results of the text above are read from cluster state in the model, not carried by the event.
+type and is not taken in the happy path; it is possibly ambiguous (FN-G3), the root blob may have landed.
 
 ## Internal steps
 
@@ -69,9 +69,17 @@ unreachable because the start guard needs the snapshot's root blobs absent. The 
 
 ## Rely conditions
 
-- **FN-R1 (shard results).** Every blob a shard result names is present at `finalize_start` and stays so
+- **FN-R1 (shard results).** (a) Every blob a shard result names is present at `finalize_start` and stays so
   until the new root is committed. Discharged by: SH-G1 (present when reported), DC-G2 and SIP-G3 (not removed
-  meanwhile).
+  meanwhile); system: `obligation_finalize_shard_results_stay`. The start part is the guard `finalize_results_ok` (no system link proves it).
+  (b) The results are the master's entry's `Shard_success` generations at finalization, not a value recorded earlier (D53: a ghost written once at the report is stale
+  when an earlier snapshot's finalize rewrites the entry); system: `link_finalize_results`.
+  (c) **Assumption (D65, D67, accepted by M5-C): the results are covered.** Each result names a generation `g`, and the children of the shard-level `snap-S` blob of the snapshot are among the children of the shard generation
+  blob `index-g` (guard `finalize_results_covered` of `finalize_start`). *Why it holds:* SH-G1 writes the generation blob and then the shard-level blob from one set of files, and the
+  generation blob lists every file of every snapshot it holds, so for the generation the shard itself reported `snap-S` is covered. For a result rewritten by a later snapshot's finalize
+  (`rewrite_generations` replaces a `Shard_success` generation by the finished snapshot's `g'`) it holds because `g'` was built on the history that includes `S`'s entry (SIP-G2 hand-over plus SH-G6, the history half of
+  SH-G1, which is **not yet modelled**). So the guard excludes nothing in the model, but the argument for the rewritten case is a sketch until SH-G6 is built. *It must go* when a fault milestone lets the two blobs
+  differ (M9, a partial write) and be replaced by the system clause `link_success_files`; scheduled in `fault-plan.md`. Depends on it: the finalize half of `obligation_removal_listed_blobs_unprotected` (`System_Listed_Steps.finalize_results_gap`).
 - **FN-R2 (publication).** The root protocol's contract holds. In the component this is two things. (a) A *guard on receiving `Published g`* (the event
   `Root_published`): `g` is above the expected generation and above `empty_repo_gen`, and the root blob of `g` holds exactly the data FN sent (RP-G4 and RP-G6,
   restated). (b) The rely conjuncts `rely_finalize_expected_stays` (the root `index-<expected>` and what its data reaches stay until the request is sent) and
@@ -111,9 +119,9 @@ claim and write had already happened (RP). A finalize that reports failure may h
 `rely_finalize_fresh` (FN-R3, A3). Proved in every reachable state (`finalizer_guarantee_holds`): FN-G1 `fn_g1_publication`, `fn_published_contains_snapshot`
 (with `keeps_snapshots existing new_data`, where the existing data is the data of `g` only while FN-R2 keeps `g` intact); FN-G2 `fn_g2_write_before_reference`,
 `finalizer_step_store`; FN-G4 `fn_g4_add_snapshot_idempotent` (it is the definition); FN-G5 `fn_g5_cleanup_list_unreferenced`, `fn_g5_cleanup_list_fixed`,
-`fn_g5_emitted_list`. FN-G3 is not modelled. The component reads a view of the shard results (`finalize_results`, copied at the start) and the blob store; the shard results
-are therefore FN's *read-only shared input*, a footprint item the contract's Events in describes only as "read from the cluster state". Its events to RP
-(`Root_write_sent`, `Root_published`) are not yet connected to RP's `Root_requested` and `Root_answered` (M5.4).
+`fn_g5_emitted_list`. FN-G3 is not modelled. The shard results are a parameter of the start event (`Finalize_start`, taken from the master's entry, D54); the component has no results field. Its events to RP
+(`Root_write_sent`, `Root_published`) are RP's `Root_requested` and `Root_answered` in the system, and the commit is the joint step `root_publish_finalize` (Root, Finalize, SIP; M5.4, D68). Where the
+system proves each conjunct of `finalizer_rely`: `System_Discharge.obligation_finalize_*`.
 
 **The monolith** (still the evidence for the system-level theorems): 
 `Blob_Store_Repository.thy` (the `finalize_snapshot` record),

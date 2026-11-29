@@ -1,7 +1,7 @@
 # Snapshots in progress (SIP)
 
-Status: partly modelled: the blob-free machine `Snapshots_In_Progress*.thy` proves SIP-G1 to G5, G7 and G10 on its own; SIP-G6, G8,
-abort and the link to the monolith are not built (M3 review). The scheduling layer: **no blobs appear in this document.**
+Status: partly modelled: the blob-free machine `Snapshots_In_Progress*.thy` proves SIP-G1 to G5, G7 and G10 on its own and is a component of the system since M5.5; SIP-G6, G8,
+abort and the link to the monolith are not built (M3 review; M5-C). The scheduling layer: **no blobs appear in this document.**
 Per-row status: [status.md](status.md).
 
 ## Java
@@ -35,13 +35,14 @@ Per repository, the entries of the in-progress collections:
 
 - **`INIT` shard snapshot status (snapshot, shard, generation)**: published to the data node that holds the primary.
   Subsystem SH reacts to it.
-- **`finalize_start(snapshot, expected generation)`**: when every shard of a snapshot is complete. The shard results are read
-  from the cluster state by the finalizer (FN), not carried by the event.
+- **`finalize_start(snapshot, expected generation, shard results)`**: when every shard of a snapshot is complete. The event carries the
+  shard results, which are the generations of the entry's `Shard_success` statuses at that step (D53, D54; the Java reads the current entry,
+  `SnapshotsService.java:2383`, `buildGenerations`). They are not read from anywhere else.
 - **`delete_start(snapshots)`**, **`cleanup_start`**.
 - Abort of a snapshot (`ABORTED` shard snapshot statuses).
 
 **Alphabet** (`Boundary_Events.thy`). Out: `data_node_status` (`Init_shard_snapshot_status snapshot index shard generation`,
-`Abort_shard_snapshot_status snapshot index shard`), `finalize_request` (`Finalize_start snapshot expected_generation`),
+`Abort_shard_snapshot_status snapshot index shard`), `finalize_request` (`Finalize_start snapshot expected_generation shard_results`),
 `delete_request` (`Delete_start snapshots expected_generation`). In: `shard_snapshot_result`
 (`Shard_snapshot_result snapshot index shard outcome`, with `outcome` = `Shard_snapshot_success generation` |
 `Shard_snapshot_failure`), `finalize_response` (`Finalize_done snapshot generation` | `Finalize_failed snapshot`),
@@ -62,7 +63,8 @@ identifier yet (added when the data node is a separate actor).
 - **SIP-G3 (delete excludes work).** A delete becomes `STARTED` only when no entry of the repository is writing to it (no
   completed entry, which is finalizing, and no entry with an active shard) and no delete is already `STARTED`. While a delete
   is `STARTED` (executing) no shard snapshot is active and no finalization runs, and a snapshot that arrives then has
-  every shard `QUEUED` until the delete ends. **A `WAITING` delete does not queue anything**: a snapshot that arrives
+  every shard `QUEUED` until the delete ends (the invariant `executing_queued`, D31). **A delete is started only when there is no entry at all** (the Java's guard is 'no entry
+  writing', which the queueing clauses strengthen: an entry that is not writing has a queued shard behind a writing one, `delete_start_no_entries`). **A `WAITING` delete does not queue anything**: a snapshot that arrives
   while a delete is only waiting starts its shards at once, and the delete keeps waiting until that snapshot is done
   (`SSU.shards`, `readyToExecute = hasExecutingDeletion == false`). A delete request never fails because another delete
   runs: it is merged into the `WAITING` entry, or is made `WAITING` behind a `STARTED` one, or does nothing when a `STARTED`
@@ -77,7 +79,9 @@ identifier yet (added when the data node is a separate actor).
   before the tail runs, and the tail overlaps later snapshots, deletes and restores. SIP has no state for it. The
   tail's safety is DC-G2 and DC-G3, not scheduling. (Added after the M2 contract review.)
 - **SIP-G5 (one root writer).** At most one operation writes a root generation at a time (the repository-data write slot,
-  `repositoriesRunningRepositoryDataWriteTasks`: a finalization or an executing delete). The write in the slot expects the
+  `repositoriesRunningRepositoryDataWriteTasks`: a finalization or an executing delete). The commit of a finalize (`Receive_finalize_response`: remove the entry, re-base, set the safe generation, start ready deletes) and of a delete
+  (`Receive_delete_published`: re-base entries and deletes, set the repository's shard generations and the safe generation, keep the delete entry) are one step each, joint with
+  the register's commit (D68). The write in the slot expects the
   safe generation, and the `repositoryStateId` of every snapshot and delete entry is re-based to the new safe generation when
   a generation is committed. The re-basing is done by `BlobStoreRepository` (`updateRepositoryGenerationsIfNecessary`, in
   the commit task of `writeIndexGen`) writing into SIP's entries; the model gives it to SIP's commit steps. The Java reads
@@ -119,6 +123,8 @@ decides otherwise, and its late result is rejected (SIP-G6). An ambiguous task e
 master re-drives the entries (MT).
 
 ## Existing model
+
+**In the system** (M5.5, M5-AC): `system_sip` is SIP's local state; the joint rules `root_publish_finalize`, `root_publish_delete`, `delete_report` and the SIP rules of `System_Steps` drive it, and `system_closure` preserves `sip_guarantee`. The restore events (`Restore_marker_sent`) are SIP's `start_restore` and `restore_finish`.
 
 **The blob-free machine** (M3.4): `Snapshots_In_Progress.thy` (`sip_state`, `sip_event`, `sip_step` with 13 rules each naming its Java
 method, `sip_rely_input` for SIP-R1 to R3, and the instance `sip` of `labelled_rely_guarantee` with `'shared = unit`),
