@@ -100,4 +100,85 @@ next
   then show ?thesis by (auto simp: delete_emit_removal_list_def delete_indices_def)
 qed
 
+lemma finalize_read_existing_data_at:
+  assumes "finalize_read_existing_data local shared local' shared'"
+  shows "\<exists>snapshot_id results expected existing metas outstanding.
+           local = Some (Read_existing_data snapshot_id results expected)
+           \<and> local' = Some (Write_snapshot_metadata snapshot_id results expected existing metas outstanding)
+           \<and> repository_data_at (finalize_store shared) expected = Some existing
+           \<and> (\<forall>index. (metas index \<noteq> None) = (\<exists>shard. results (index, shard) \<noteq> None))"
+  using assms unfolding finalize_read_existing_data_def
+proof (elim exE conjE)
+  fix snapshot_id results expected existing metas repository_store'
+  assume "local = Some (Read_existing_data snapshot_id results expected)"
+    and read: "if expected = empty_repo_gen
+          then existing = empty_repository_data \<and> repository_store' = finalize_store shared
+          else (Blob_content (Repository_data_blob existing), repository_store') \<in>
+                 read_blob (Index_generation_blob expected) (finalize_store shared)"
+    and "\<forall>index. (metas index \<noteq> None) = (\<exists>shard. results (index, shard) \<noteq> None)"
+    and "local' = Some (Write_snapshot_metadata snapshot_id results expected existing metas
+                          (new_metadata_blobs snapshot_id existing metas))"
+  then show ?thesis
+    by (cases "expected = empty_repo_gen")
+       (auto simp: repository_data_at_def read_blob_def split: option.splits)
+qed
+
+lemma finalizer_step_indices:
+  assumes "finalizer_step local shared event local' shared'"
+  shows "finalize_indices local' \<subseteq> finalize_indices local
+         \<union> {index. \<exists>snapshot_id expected shard.
+                local = None
+                \<and> event = Some (Finalize_requested (Finalize_start snapshot_id expected))
+                \<and> finalize_results shared snapshot_id (index, shard) \<noteq> None}
+         \<union> {index. \<exists>snapshot_id results expected.
+                local = Some (Read_existing_data snapshot_id results expected)
+                \<and> index \<in> safe_data_indices (finalize_store shared) expected}"
+  using assms unfolding finalizer_step_def
+proof (elim disjE)
+  assume "event = None \<and> (finalize_read_existing_data local shared local' shared'
+         \<or> finalize_write_metadata_blob local shared local' shared')"
+  then have h: "finalize_read_existing_data local shared local' shared'
+         \<or> finalize_write_metadata_blob local shared local' shared'" by blast
+  show ?thesis
+  proof (cases "finalize_read_existing_data local shared local' shared'")
+    case True
+    from finalize_read_existing_data_at[OF True]
+    show ?thesis by (auto simp: finalize_indices_def safe_data_indices_def)
+  next
+    case False
+    with h have "finalize_write_metadata_blob local shared local' shared'" by blast
+    then show ?thesis
+      by (auto simp: finalize_write_metadata_blob_def finalize_indices_def)
+  qed
+next
+  assume "\<exists>snapshot_id expected. event = Some (Finalize_requested (Finalize_start snapshot_id expected))
+          \<and> finalize_start snapshot_id expected local shared local' shared'"
+  then show ?thesis by (auto simp: finalize_start_def finalize_indices_def)
+next
+  assume "\<exists>new_data expected. event = Some (Root_write_sent (Write_index_gen new_data expected))
+          \<and> finalize_send_write_index_gen new_data expected local shared local' shared'"
+  then obtain new_data expected where "finalize_send_write_index_gen new_data expected local shared local' shared'"
+    by blast
+  then obtain snapshot_id results existing metas where
+    "local = Some (Write_snapshot_metadata snapshot_id results expected existing metas {})"
+    and "local' = Some (finalize_position.Await_publication snapshot_id expected existing
+                           (finalize_add_snapshot snapshot_id results metas existing))"
+    unfolding finalize_send_write_index_gen_def by blast
+  then show ?thesis
+    using data_indices_finalize_add_snapshot[of snapshot_id results metas existing]
+    by (auto simp: finalize_indices_def)
+next
+  assume "\<exists>new_generation. event = Some (Root_published (Published new_generation))
+          \<and> finalize_receive_published new_generation local shared local' shared'"
+  then show ?thesis by (auto simp: finalize_receive_published_def finalize_indices_def)
+next
+  assume "\<exists>snapshot_id new_generation. event = Some (Finalize_reported (Finalize_done snapshot_id new_generation))
+          \<and> finalize_report_done snapshot_id new_generation local shared local' shared'"
+  then show ?thesis by (auto simp: finalize_report_done_def finalize_indices_def)
+next
+  assume "\<exists>cleanup_list. event = Some (Cleanup_emitted (Cleanup_list cleanup_list))
+          \<and> finalize_emit_cleanup_list cleanup_list local shared local' shared'"
+  then show ?thesis by (auto simp: finalize_emit_cleanup_list_def finalize_indices_def)
+qed
+
 end
