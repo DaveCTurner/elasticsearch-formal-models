@@ -33,7 +33,7 @@ Every clause or link is a `system => bool` definition `C`, with `C_initial` (for
   `live_set` now lives in `System_Dropping_Containers`. The step lemma for the whole set is `system_guarantee_and_live_set` in `System_Closure`; no live-set hypothesis remains.
 
 ## The L3 clause and the restore links (done)
-- `System_Record_Links`: `link_records_active`. `System_Restore_Links`: `link_restores`, `link_delete_targets`, `link_old_data`, `link_restore_rows` (each with `_initial`, `_step`), the lemma `link_restore_data_holds`, `register_data`, `register_data_kept`, `system_step_register_cases`, `system_step_restore_cases`.
+- `System_Record_Links`: `link_records_active`. `System_Restore_Links` (restores and the master), `System_Register_Restore_Data` (`link_old_data`), `System_Restore_Rows` (`link_restore_rows`): `link_restores`, `link_delete_targets`, `link_old_data`, `link_restore_rows` (each with `_initial`, `_step`), the lemma `link_restore_data_holds`, `register_data`, `register_data_kept`, `system_step_register_cases`, `system_step_restore_cases`.
 - `System_Dropping_Containers`: `live_minted`, `link_store_minted`, `link_runs_minted`, `dropping`, `dropping_containers` (+ `_initial`, `_step`, `_live_containers`), `system_step_new_blob_live` (a new blob's container is a live index), and **`live_set`** with `live_set_initial` at the end.
 - `System_Removal_Obligations`: derived rely obligations (`obligation_removal_containers_unwritten`).
 

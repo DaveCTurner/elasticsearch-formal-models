@@ -1,5 +1,5 @@
 theory System_Dropping_Containers
-  imports System_Restore_Links
+  imports System_Restore_Rows
 begin
 
 section \<open>Every index of the system is minted, and so is the index of any blob in the store\<close>
