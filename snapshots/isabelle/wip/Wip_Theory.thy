@@ -3183,4 +3183,15 @@ proof (intro allI impI)
     using cleanup_part delete_part unfolding pending_blobs_def by blast
 qed
 
+lemma link_held_pending_blobs_initial:
+  assumes "system_initial sys"
+  shows "link_held_pending_blobs sys"
+  using assms
+  by (simp add: link_held_pending_blobs_def pending_blobs_def system_initial_def finalizer_initial_def
+      delete_initial_def)
+
+lemma link_held_pending_split:
+  "link_held_pending sys \<longleftrightarrow> link_held_pending_blobs sys \<and> link_held_pending_containers sys"
+  unfolding link_held_pending_def link_held_pending_blobs_def link_held_pending_containers_def by blast
+
 end
