@@ -70,6 +70,7 @@ record system =
   system_restore :: restore_local
   system_created :: "snapshot_id set"
   system_minted_indices :: "index_id set"
+  system_orphans :: "blob_name set"
   system_common :: system_shared
 
 text \<open>
@@ -84,6 +85,13 @@ text \<open>
   ids that a create has ever taken as new. A create resolves an index name as the Java does
   (@{text RepositoryData.resolveNewIndices}): the id in the safe data if the name is there, the id of
   an entry in flight if one has the name, and otherwise a fresh id, which is outside this set.
+
+  @{text system_orphans} is a ghost of the proofs too: the blobs that a failed or ambiguous write
+  may have created and that no data, position or record references any more. The Java leaves such a
+  blob in the repository (a failed finalize cleans nothing up, a failed shard snapshot leaves its new
+  generation blob), and nothing lists it for removal. Every clause that says a present blob is
+  referenced or minted admits a blob of this set. The failure steps of the system add to it; it is
+  empty initially.
 \<close>
 
 subsection \<open>The view the protected set reads\<close>

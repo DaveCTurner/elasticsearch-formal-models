@@ -77,7 +77,8 @@ definition system_initial :: "system \<Rightarrow> bool"
     \<and> system_removal.removal_initial (system_removal sys) (removal_shared_of sys)
     \<and> restore_initial (system_restore sys) (restore_view (system_common sys))
     \<and> system_created sys = {}
-    \<and> system_minted_indices sys = {}"
+    \<and> system_minted_indices sys = {}
+    \<and> system_orphans sys = {}"
 
 text \<open>
   The guarantee of the system is the conjunction of the guarantees of the components, each on its
