@@ -66,7 +66,7 @@ lemma obligation_marker_published:
                  \<in> system_markers (system_common sys')
                \<longrightarrow> shard_generation_blob_ok (system_store (system_common sys)) index shard uuid)"
 proof -
-  from assms(3) have "link_shard_blobs sys" "link_marker_unique sys" by (simp_all add: live_set_def)
+  from assms(3) have "link_shard_blobs sys" "link_marker_unique sys" by (simp_all add: live_set_def live_set_base_def)
   from marker_published_blob_absent[OF this assms(4)] obligation_marker_previous[OF assms]
   show ?thesis by blast
 qed

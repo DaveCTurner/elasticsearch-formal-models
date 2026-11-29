@@ -195,13 +195,13 @@ subsection \<open>Lemma P\<close>
 lemma protected_blob_index_live:
   assumes shard_g: "shard_guarantee (system_shard sys) (shard_view (system_common sys))"
     and restore_g: "restore_guarantee (system_restore sys) (restore_view (system_common sys))"
-    and live: "live_set sys"
+    and live: "live_set_base sys"
     and protected: "blob_name \<in> system_protected (removal_shared_of sys)"
     and indexed: "blob_index blob_name = Some index"
   shows "index \<in> live_indices sys"
 proof -
   from live have clinks: "container_links sys" and links: "snapshot_links sys"
-    and wellformed: "link_data_wellformed sys" by (simp_all add: live_set_def)
+    and wellformed: "link_data_wellformed sys" by (simp_all add: live_set_base_def)
   from clinks have markers: "link_markers_init sys" and root_data: "link_root_data sys"
     and register: "link_register_safe sys" and expected: "link_expected_safe sys"
     by (simp_all add: container_links_def)

@@ -88,11 +88,14 @@ definition finalize_generations_used :: "shard_generation set \<Rightarrow> fina
          results_used used results
        \<and> data_generations_used used existing
      | Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data) \<Rightarrow>
-         data_generations_used used existing \<and> data_generations_used used new_data
+         data_generations_used used existing
+       \<and> data_generations_used used new_data
      | Some (Report_finalized snapshot_id expected existing new_data published cleanup_list) \<Rightarrow>
-         data_generations_used used existing \<and> data_generations_used used new_data
+         data_generations_used used existing
+       \<and> data_generations_used used new_data
      | Some (Emit_cleanup_list snapshot_id expected existing new_data published cleanup_list) \<Rightarrow>
-         data_generations_used used existing \<and> data_generations_used used new_data)"
+         data_generations_used used existing
+       \<and> data_generations_used used new_data)"
 
 lemma finalize_generations_used_mono:
   assumes "finalize_generations_used used local" and "used \<subseteq> used'"
@@ -918,8 +921,8 @@ qed
 
 subsection \<open>The live set\<close>
 
-definition live_set :: "system \<Rightarrow> bool"
-  where "live_set sys =
+definition live_set_base :: "system \<Rightarrow> bool"
+  where "live_set_base sys =
     (live_used_uuids sys
      \<and> live_fresh_snapshots sys
      \<and> dropping_containers sys
@@ -945,14 +948,14 @@ definition live_set :: "system \<Rightarrow> bool"
      \<and> link_generations_chosen sys
      \<and> link_store_typed sys)"
 
-lemma live_set_initial:
+lemma live_set_base_initial:
   assumes "system_initial sys"
-  shows "live_set sys"
+  shows "live_set_base sys"
 proof -
   from assms have "removal_records (system_removal sys) = Map.empty"
     by (simp add: system_initial_def system_removal.removal_initial_def)
   then show ?thesis
-    by (simp add: live_set_def live_used_uuids_def live_fresh_snapshots_def
+    by (simp add: live_set_base_def live_used_uuids_def live_fresh_snapshots_def
         live_root_blobs_def snapshot_links_initial[OF assms] live_delete_listed_initial[OF assms]
         live_publications_initial[OF assms] container_links_initial[OF assms]
         dropping_containers_initial[OF assms] link_records_active_initial[OF assms]
