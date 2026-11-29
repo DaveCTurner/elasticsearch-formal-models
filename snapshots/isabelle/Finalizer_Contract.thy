@@ -154,6 +154,23 @@ definition finalize_results_ok :: "repository_blob_store \<Rightarrow> snapshot_
          \<and> (\<forall>uuid. generation = Shard_generation uuid
               \<longrightarrow> shard_generation_blob_ok repository_store index shard uuid))"
 
+text \<open>
+  The shard-level @{text "snap-"} blob of a result lists data blobs of the shard generation blob the
+  result names: the generation blob lists every file of every snapshot it holds (SH-G1, the write of
+  the shard generation blob precedes that of the @{text "snap-"} blob and lists the same files).
+  Every result names a generation (the shard snapshotter reports no other). D65: this is a guard of
+  the start, a precondition of the same kind as @{const finalize_results_ok}; it excludes nothing in
+  the model, where the two blobs are written from one set of files, and it is what lets the system
+  show that a finalize does not newly protect a listed data blob.
+\<close>
+
+definition finalize_results_covered :: "repository_blob_store \<Rightarrow> snapshot_id \<Rightarrow> shard_results \<Rightarrow> bool"
+  where "finalize_results_covered repository_store snapshot results =
+    (\<forall>index shard generation. results (index, shard) = Some generation
+       \<longrightarrow> (\<exists>uuid. generation = Shard_generation uuid
+                  \<and> blob_children repository_store (Shard_snapshot_blob index shard snapshot)
+                      \<subseteq> blob_children repository_store (Shard_generation_blob index shard uuid)))"
+
 subsection \<open>The rules\<close>
 
 text \<open>
@@ -182,6 +199,7 @@ definition finalize_start ::
      \<and> finalize_store shared (Snapshot_info_blob snapshot) = None
      \<and> finalize_store shared (Global_metadata_blob snapshot) = None
      \<and> finalize_results_ok (finalize_store shared) snapshot request_results
+     \<and> finalize_results_covered (finalize_store shared) snapshot request_results
      \<and> local' = Some (Read_existing_data snapshot request_results expected)
      \<and> shared' = shared)"
 

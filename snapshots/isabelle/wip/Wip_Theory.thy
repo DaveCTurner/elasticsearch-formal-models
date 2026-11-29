@@ -773,16 +773,85 @@ proof -
     by (auto simp: exclusion_def write_slot_exclusion_def entry_snapshots_def)
 qed
 
-text \<open>The gap: the closure of the results a finalize starts with.\<close>
+lemma snapshot_shard_blobs_cases:
+  assumes "root \<in> snapshot_shard_blobs snapshot results"
+  obtains (snapshot_blob) index shard where "root = Shard_snapshot_blob index shard snapshot"
+      "results (index, shard) \<noteq> None"
+    | (generation_blob) index shard uuid where "root = Shard_generation_blob index shard uuid"
+      "results (index, shard) = Some (Shard_generation uuid)"
+  using assms by (auto simp: snapshot_shard_blobs_def)
+
+lemma sip_step_send_finalize_same:
+  assumes "sip_step state (Some (Send_finalize_request request)) state'"
+  shows "entries state' = entries state"
+  using assms by (cases rule: sip_step.cases) auto
 
 lemma finalize_results_gap:
-  assumes "system_guarantee sys" and "live_set sys" and "live_set sys'"
-    and "sip_step (system_sip sys) (Some (Send_finalize_request (Finalize_start snapshot expected results)))
+  assumes sstep: "sip_step (system_sip sys) (Some (Send_finalize_request (Finalize_start snapshot expected results)))
            (system_sip sys')"
-    and "blob_name \<in> finalize_results_protects (system_store (system_common sys))
+    and store: "system_store (system_common sys') = system_store (system_common sys)"
+    and covered: "finalize_results_covered (system_store (system_common sys)) snapshot results"
+    and member: "blob_name \<in> finalize_results_protects (system_store (system_common sys))
                          (Read_existing_data snapshot results expected)"
   shows "newly_ok sys sys' blob_name"
-  sorry
+proof -
+  from sip_step_send_finalize_entry[OF sstep] obtain entry where entry: "entry \<in> set (entries (system_sip sys))"
+    and snap: "snapshot entry = snapshot" and results: "results = entry_shard_results entry" by blast
+  have entries': "entries (system_sip sys') = entries (system_sip sys)"
+    by (rule sip_step_send_finalize_same[OF sstep])
+  have held: "\<And>index shard uuid. results (index, shard) = Some (Shard_generation uuid)
+      \<Longrightarrow> held_generation sys' index shard uuid \<and> shards entry (index, shard)
+            = Some (Snapshots_In_Progress.Shard_success (Shard_generation uuid))"
+  proof -
+    fix index shard uuid
+    assume "results (index, shard) = Some (Shard_generation uuid)"
+    with results have succ: "shards entry (index, shard) = Some (Snapshots_In_Progress.Shard_success (Shard_generation uuid))"
+      by (auto simp: entry_shard_results_def split: option.splits shard_status.splits)
+    with entry entries' show "held_generation sys' index shard uuid \<and> shards entry (index, shard)
+            = Some (Snapshots_In_Progress.Shard_success (Shard_generation uuid))"
+      by (auto simp: held_generation_def shard_held_def)
+  qed
+  from member obtain root where root: "root \<in> snapshot_shard_blobs snapshot results"
+    and "blob_name = root \<or> blob_name \<in> blob_children (system_store (system_common sys)) root"
+    by (auto simp: finalize_results_protects_def blob_closure_def)
+  then consider (self) "blob_name = root" | (child) "blob_name \<in> blob_children (system_store (system_common sys)) root"
+    by blast
+  then show ?thesis
+  proof cases
+    case self
+    show ?thesis
+    proof (cases rule: snapshot_shard_blobs_cases[OF root])
+      case (snapshot_blob index shard)
+      with self entry snap show ?thesis
+        by (auto simp: newly_ok_def entry_snapshots_def image_def intro!: bexI[of _ entry])
+    next
+      case (generation_blob index shard uuid)
+      from held[OF generation_blob(2)] self generation_blob show ?thesis
+        by (auto simp: newly_ok_def generation_blobs_def store)
+    qed
+  next
+    case child
+    show ?thesis
+    proof (cases rule: snapshot_shard_blobs_cases[OF root])
+      case (snapshot_blob index shard)
+      from results snapshot_blob(2) obtain generation where gen: "results (index, shard) = Some generation"
+        by auto
+      from covered[unfolded finalize_results_covered_def, rule_format, OF gen] obtain uuid where
+        generation: "generation = Shard_generation uuid"
+        and sub: "blob_children (system_store (system_common sys)) (Shard_snapshot_blob index shard snapshot)
+                  \<subseteq> blob_children (system_store (system_common sys)) (Shard_generation_blob index shard uuid)"
+        by blast
+      from child snapshot_blob(1) sub have "blob_name \<in> blob_children (system_store (system_common sys))
+          (Shard_generation_blob index shard uuid)" by blast
+      with held[of index shard uuid] gen generation show ?thesis
+        by (auto simp: newly_ok_def generation_blobs_def store)
+    next
+      case (generation_blob index shard uuid)
+      from held[OF generation_blob(2)] child generation_blob show ?thesis
+        by (auto simp: newly_ok_def generation_blobs_def store)
+    qed
+  qed
+qed
 
 lemma finalize_part:
   assumes reachable: "system_reachable sys" and guarantee: "system_guarantee sys"
@@ -912,7 +981,7 @@ next
                            (Some (Finalize_requested request)) (system_finalize sys')
                            (finalize_view (system_common sys))"
       and common: "system_common sys' = system_common sys" and not_root: "Root_component \<notin> participants"
-      and sip_step: "sip_step (system_sip sys) (Some (Send_finalize_request request)) (system_sip sys')"
+      and sstep: "sip_step (system_sip sys) (Some (Send_finalize_request request)) (system_sip sys')"
     from finalize_step_new[OF finalize_g fstep] member common
     have "blob_name \<in> finalize_protects (system_finalize sys) (finalize_view (system_common sys))
          \<or> (\<exists>snapshot expected request_results.
@@ -939,9 +1008,14 @@ next
         by (auto simp: finalize_position_footprint_def)
       then show ?thesis
       proof
-        assume "blob_name \<in> finalize_results_protects (system_store (system_common sys))
+        assume results_member: "blob_name \<in> finalize_results_protects (system_store (system_common sys))
                                               (Read_existing_data snapshot request_results expected)"
-        from finalize_results_gap[OF guarantee live live' _ this] sip_step request show ?thesis by auto
+        from fstep request have covered: "finalize_results_covered (system_store (system_common sys)) snapshot request_results"
+          by (auto simp: finalizer_step_def finalize_start_def finalize_view_def)
+        from sstep request have sstep': "sip_step (system_sip sys)
+            (Some (Send_finalize_request (Finalize_start snapshot expected request_results))) (system_sip sys')"
+          by simp
+        from finalize_results_gap[OF sstep' _ covered results_member] common show ?thesis by simp
       next
         assume "blob_name \<in> finalize_expected_protects (system_store (system_common sys))
                                               (Read_existing_data snapshot request_results expected)"
