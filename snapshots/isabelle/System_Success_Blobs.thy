@@ -255,6 +255,82 @@ proof (intro ballI allI impI)
   qed
 qed
 
+subsection \<open>The results of an entry are complete in the store\<close>
+
+text \<open>
+  The results of any entry of the master are complete (FN-R1 at the start, SH-G1): for each shard
+  with a success, the shard-level blob is present with every data blob it lists (they are among
+  those of the generation blob, @{thm chain_covered}), and the generation blob it names is present
+  with its data blobs (K1). This is what the guard @{const finalize_results_ok} of the start of a
+  finalize says; the master offers a finalize only for an entry of its own.
+\<close>
+
+lemma chain_results_ok:
+  assumes chain: "link_shard_chain sys" and held_ok: "link_held_ok sys" and blobs: "link_success_blobs sys"
+    and member: "entry \<in> set (entries (system_sip sys))"
+  shows "finalize_results_ok
+             (system_store (system_common sys))
+             (snapshot entry)
+             (entry_shard_results entry)"
+  unfolding finalize_results_ok_def
+proof (intro allI impI)
+  fix index shard generation
+  assume result: "entry_shard_results entry (index, shard) = Some generation"
+  then have success: "shards entry (index, shard) = Some (Shard_Snapshot_Status.Shard_success generation)"
+    by (auto simp: entry_shard_results_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+  from chain_covered[OF chain held_ok member, unfolded finalize_results_covered_def, rule_format, OF result]
+  obtain uuid where named: "generation = Shard_generation uuid"
+    and covered: "blob_children (system_store (system_common sys)) (Shard_snapshot_blob
+                                                                        index
+                                                                        shard
+                                                                        (snapshot entry))
+                    \<subseteq> blob_children (system_store (system_common sys)) (Shard_generation_blob
+                                                                            index
+                                                                            shard
+                                                                            uuid)"
+    by blast
+  have held: "shard_held (system_sip sys) (index, shard) generation"
+    unfolding shard_held_def using member success by (intro disjI2 bexI[of _ entry]) simp_all
+  from held_ok held named have generation_ok: "shard_generation_blob_ok
+                                                   (system_store (system_common sys))
+                                                   index
+                                                   shard
+                                                   uuid"
+    by (auto simp: link_held_ok_def held_generation_def)
+  from blobs[unfolded link_success_blobs_def, rule_format, OF member success]
+  obtain files where
+    present: "system_store (system_common sys) (Shard_snapshot_blob index shard (snapshot entry)) = Some (Shard_snapshot_content files)"
+    by blast
+  from generation_ok obtain listing where blob: "system_store (system_common sys) (Shard_generation_blob
+                                                                                       index
+                                                                                       shard
+                                                                                       uuid)
+                                                 =
+                                                  Some (Shard_generation_content listing)"
+    and children: "stored_data_blobs index shard (listed_files listing) \<subseteq> present_blobs (system_store (system_common sys))"
+    by (auto simp: shard_generation_blob_ok_def)
+  from covered present blob children have "stored_data_blobs index shard files \<subseteq> present_blobs (system_store (system_common sys))"
+    by (auto simp: blob_children_def)
+  with present have "shard_snapshot_blob_ok
+                         (system_store (system_common sys))
+                         index
+                         shard
+                         (snapshot entry)"
+    unfolding shard_snapshot_blob_ok_def by blast
+  with generation_ok named show "shard_snapshot_blob_ok
+                                     (system_store (system_common sys))
+                                     index
+                                     shard
+                                     (snapshot entry)
+                                 \<and> (\<forall>uuid. generation = Shard_generation uuid
+                                      \<longrightarrow> shard_generation_blob_ok
+                                            (system_store (system_common sys))
+                                            index
+                                            shard
+                                            uuid)"
+    by auto
+qed
+
 subsection \<open>The live set\<close>
 
 text \<open>
