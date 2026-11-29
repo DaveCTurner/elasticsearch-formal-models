@@ -35,6 +35,7 @@ session Snapshots = HOL +
     "Root_Protocol_Steps"
     "Root_Protocol_Guarantees"
     "Root_Protocol_Footprint"
+    "Root_Protocol_Faults"
     "Finalizer_Contract"
     "Finalizer_Rely"
     "Finalizer_Steps"

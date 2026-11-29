@@ -1,5 +1,5 @@
 theory Root_Protocol_Faults
-  imports Root_Protocol_Guarantees
+  imports Root_Protocol_Guarantees Repository_Data_Footprints
 begin
 
 section \<open>The root protocol under an ambiguous write and the resolution of the root generation\<close>
@@ -472,6 +472,652 @@ proof -
       \<longrightarrow> root_resolution_ok (root_store shared') (root_metadata shared') operation'"
     using local' shared' metadata' bounds data none by (auto split: if_splits)
   ultimately show ?thesis using guarantee by (simp add: root_fault_guarantee_def)
+qed
+
+subsection \<open>Rules that write a root blob\<close>
+
+lemma unresolved_intact_root_write:
+  assumes "unresolved_intact repository_store metadata"
+    and "repository_store (Index_generation_blob new) = None"
+    and "references_present repository_store repository_data"
+    and "new \<noteq> empty_repo_gen"
+  shows "unresolved_intact
+           (repository_store(Index_generation_blob new \<mapsto> Repository_data_blob repository_data))
+           metadata"
+  unfolding unresolved_intact_def
+proof (intro allI impI)
+  fix root_generation
+  assume lower: "generation metadata < root_generation"
+    and upper: "root_generation \<le> pending_generation metadata"
+    and present: "(repository_store(Index_generation_blob new \<mapsto> Repository_data_blob repository_data))
+                    (Index_generation_blob root_generation) \<noteq> None"
+  show "intact (repository_store(Index_generation_blob new \<mapsto> Repository_data_blob repository_data))
+               root_generation"
+  proof (cases "root_generation = new")
+    case True
+    have "reachable_blobs (repository_store(Index_generation_blob new \<mapsto> Repository_data_blob repository_data))
+            repository_data = reachable_blobs repository_store repository_data"
+      by (rule reachable_blobs_root_write)
+    with assms(3,4) True show ?thesis
+      by (auto simp: intact_def references_present_def present_blobs_def repository_data_at_def)
+  next
+    case False
+    with present have "repository_store (Index_generation_blob root_generation) \<noteq> None" by simp
+    with assms(1) lower upper have "intact repository_store root_generation"
+      by (simp add: unresolved_intact_def)
+    from intact_root_write[OF this False] show ?thesis .
+  qed
+qed
+
+text \<open>
+  A write at the position that writes the root blob, when the blob lands (it was written, or the
+  store failed after writing it), leaves the guarantee, whatever position the write moves to,
+  provided the clause of that position holds.
+\<close>
+
+lemma fault_guarantee_landed:
+  assumes "root_fault_guarantee local shared"
+    and "root_operation local = Some (Write_root_blob repository_data expected new)"
+    and "root_store shared' = (root_store shared)(Index_generation_blob new \<mapsto> Repository_data_blob repository_data)"
+    and "root_metadata shared' = root_metadata shared"
+    and "root_written_data local' = (root_written_data local)(new \<mapsto> repository_data)"
+    and "root_claimed_generations local' = root_claimed_generations local"
+    and "root_index_blob_written_twice local' = root_index_blob_written_twice local"
+    and "\<And>operation. root_operation local' = Some operation
+           \<Longrightarrow> root_write_ok (root_store shared') (root_metadata shared') operation
+             \<and> root_resolution_ok (root_store shared') (root_metadata shared') operation"
+  shows "root_fault_guarantee local' shared'"
+proof -
+  from assms(1) have base: "root_guarantee local shared"
+    and unresolved: "unresolved_intact (root_store shared) (root_metadata shared)"
+    and written: "written_roots_present local shared"
+    by (simp_all add: root_fault_guarantee_def)
+  from root_guarantee_operation[OF base assms(2), unfolded root_write_ok.simps]
+  have ok: "expected = generation (root_metadata shared)" "new = pending_generation (root_metadata shared)"
+    "expected < new" "roots_below (root_store shared) new"
+    "references_present (root_store shared) repository_data"
+    by blast+
+  from ok(4) have absent: "root_store shared (Index_generation_blob new) = None"
+    by (auto simp: roots_below_def)
+  from base have ordered: "generations_ordered (root_metadata shared)"
+    and above: "roots_not_above_pending local shared"
+    and written_data: "roots_are_written_data local shared"
+    and intact: "root_safe_generation_intact shared"
+    and twice: "\<not> root_index_blob_written_twice local"
+    by (simp_all add: root_guarantee_def)
+  have guarantee: "root_guarantee local' shared'"
+    unfolding root_guarantee_def
+  proof (intro conjI allI impI)
+    show "generations_ordered (root_metadata shared')" using ordered assms(4) by simp
+    show "roots_not_above_pending local' shared'"
+      using above assms(3,4,6) ok(2) by (auto simp: roots_not_above_pending_def split: if_splits)
+    show "roots_are_written_data local' shared'"
+      using written_data assms(3,5) by (auto simp: roots_are_written_data_def split: if_splits)
+    show "root_safe_generation_intact shared'"
+      using intact_root_write[of "root_store shared" "generation (root_metadata shared)" new
+          "Repository_data_blob repository_data"] intact ok assms(3,4)
+      by (simp add: root_safe_generation_intact_def)
+    show "\<not> root_index_blob_written_twice local'" using twice assms(7) by simp
+    fix operation'
+    assume "root_operation local' = Some operation'"
+    from assms(8)[OF this] show "root_write_ok
+                                     (root_store shared')
+                                     (root_metadata shared')
+                                     operation'"
+      by simp
+  qed
+  from ordered ok(1,3) have not_empty: "new \<noteq> empty_repo_gen"
+    by (simp add: generations_ordered_def)
+  have "unresolved_intact (root_store shared') (root_metadata shared')"
+    using unresolved_intact_root_write[OF unresolved absent ok(5) not_empty] assms(3,4) by simp
+  moreover have "written_roots_present local' shared'"
+    using written assms(3,4,5) absent
+    by (auto simp: written_roots_present_def split: if_splits)
+  ultimately show ?thesis
+    using guarantee assms(8) by (auto simp: root_fault_guarantee_def)
+qed
+
+lemma root_write_index_blob_failed_guarantee:
+  assumes "root_fault_guarantee local shared" and "root_write_index_blob_failed
+                                                       local
+                                                       shared
+                                                       local'
+                                                       shared'"
+  shows "root_fault_guarantee local' shared'"
+proof -
+  from assms(2) obtain repository_data expected new repository_store' where
+    operation: "root_operation local = Some (Write_root_blob repository_data expected new)"
+    and failed: "(Write_failed, repository_store') \<in>
+        write_blob
+            True
+            (Index_generation_blob new)
+            (Repository_data_blob repository_data)
+            (root_store shared)"
+    and local': "local' = local\<lparr>
+      root_operation    := Some Fail_publish,
+      root_written_data := (if repository_store' (Index_generation_blob new) \<noteq> None
+                            then (root_written_data local)(new \<mapsto> repository_data)
+                            else root_written_data local)
+    \<rparr>"
+    and shared': "shared' = shared\<lparr>root_store := repository_store'\<rparr>"
+    by (auto simp: root_write_index_blob_failed_def)
+  from assms(1) have base: "root_guarantee local shared" by (simp add: root_fault_guarantee_def)
+  from root_guarantee_operation[OF base operation, unfolded root_write_ok.simps]
+  have "roots_below (root_store shared) new" by blast
+  then have absent: "root_store shared (Index_generation_blob new) = None"
+    by (auto simp: roots_below_def)
+  from write_blob_failed[OF failed] absent
+  have cases: "repository_store' = root_store shared
+               \<or> repository_store' = (root_store shared)(Index_generation_blob new \<mapsto> Repository_data_blob repository_data)"
+    by (auto simp: write_blob_effect_def)
+  from cases show ?thesis
+  proof
+    assume same: "repository_store' = root_store shared"
+    show ?thesis
+      using absent same
+      by (intro fault_guarantee_position[OF assms(1)]) (auto simp: local' shared')
+  next
+    assume landed: "repository_store' = (root_store shared)(Index_generation_blob new
+                                                            \<mapsto> Repository_data_blob repository_data)"
+    show ?thesis
+      using landed
+      by (intro fault_guarantee_landed[OF assms(1) operation]) (auto simp: local' shared')
+  qed
+qed
+
+subsection \<open>The copy of the resolution\<close>
+
+lemma root_resolve_copy_guarantee:
+  assumes "root_fault_guarantee local shared" and "root_resolve_copy local shared local' shared'"
+  shows "root_fault_guarantee local' shared'"
+proof -
+  from assms(2) obtain latest repository_data response repository_store' where
+    operation: "root_operation local = Some (Resolve_copy latest repository_data)"
+    and wrote: "(response, repository_store') \<in>
+        write_blob
+            True
+            (Index_generation_blob (generation (root_metadata shared) + 1))
+            (Repository_data_blob repository_data)
+            (root_store shared)"
+    and local': "local' = local\<lparr>
+      root_operation    := (case response of
+                              Write_succeeded \<Rightarrow> Some (Resolve_adopt
+                                                          latest
+                                                          (generation (root_metadata shared) + 1)
+                                                          repository_data)
+                            | Already_exists \<Rightarrow> Some Resolve_list
+                            | Write_failed \<Rightarrow> Some Fail_publish),
+      root_written_data := (if response \<noteq> Already_exists
+                               \<and> repository_store' (Index_generation_blob (generation (root_metadata shared) + 1))
+                                 \<noteq> None
+                            then (root_written_data local)(generation (root_metadata shared) + 1
+                                                             \<mapsto> repository_data)
+                            else root_written_data local)
+    \<rparr>"
+    and shared': "shared' = shared\<lparr>root_store := repository_store'\<rparr>"
+    by (auto simp: root_resolve_copy_def)
+  let ?next = "generation (root_metadata shared) + 1"
+  from assms(1) have base: "root_guarantee local shared"
+    and unresolved: "unresolved_intact (root_store shared) (root_metadata shared)"
+    and written: "written_roots_present local shared"
+    and ok: "root_resolution_ok
+                 (root_store shared)
+                 (root_metadata shared)
+                 (Resolve_copy latest repository_data)"
+    using operation by (auto simp: root_fault_guarantee_def)
+  from ok have bounds: "latest \<le> generation (root_metadata shared)"
+    "generation (root_metadata shared) < pending_generation (root_metadata shared)"
+    and data: "repository_data_at (root_store shared) (generation (root_metadata shared)) = Some repository_data"
+    and none: "\<And>root_generation. generation (root_metadata shared) < root_generation
+                \<Longrightarrow> root_store shared (Index_generation_blob root_generation) = None"
+    by auto
+  have absent: "root_store shared (Index_generation_blob ?next) = None" by (rule none) simp
+  from base have ordered: "generations_ordered (root_metadata shared)"
+    and above: "roots_not_above_pending local shared"
+    and written_data: "roots_are_written_data local shared"
+    and intact: "root_safe_generation_intact shared"
+    and twice: "\<not> root_index_blob_written_twice local"
+    by (simp_all add: root_guarantee_def)
+  from intact data have present: "references_present (root_store shared) repository_data"
+    by (auto simp: root_safe_generation_intact_def intact_def references_present_def)
+  from ordered have not_empty: "?next \<noteq> empty_repo_gen" by (simp add: generations_ordered_def)
+  from wrote absent have outcomes:
+    "(response = Write_succeeded
+      \<and> repository_store' = (root_store shared)(Index_generation_blob ?next \<mapsto> Repository_data_blob repository_data))
+     \<or> (response = Write_failed \<and> repository_store' = root_store shared)
+     \<or> (response = Write_failed
+        \<and> repository_store' = (root_store shared)(Index_generation_blob ?next \<mapsto> Repository_data_blob repository_data))"
+    by (auto simp: write_blob_def write_blob_effect_def write_blob_response_def)
+  have landed: "repository_store' = (root_store shared)(Index_generation_blob ?next \<mapsto> Repository_data_blob repository_data)
+      \<Longrightarrow> root_fault_guarantee local' shared'"
+  proof -
+    assume landed: "repository_store' = (root_store shared)(Index_generation_blob ?next \<mapsto> Repository_data_blob repository_data)"
+    from outcomes landed have response: "response \<noteq> Already_exists" by auto
+    have local'': "root_written_data local' = (root_written_data local)(?next \<mapsto> repository_data)"
+      using local' landed response by simp
+    have position: "root_operation local' = Some (Resolve_adopt latest ?next repository_data)
+                    \<or> root_operation local' = Some Fail_publish"
+      using local' outcomes response by (auto split: write_response.splits)
+    have guarantee: "root_guarantee local' shared'"
+      unfolding root_guarantee_def
+    proof (intro conjI allI impI)
+      show "generations_ordered (root_metadata shared')" using ordered shared' by simp
+      show "roots_not_above_pending local' shared'"
+        using above shared' landed local' bounds(2)
+        by (auto simp: roots_not_above_pending_def split: if_splits)
+      show "roots_are_written_data local' shared'"
+        using written_data shared' landed local'' by (auto simp: roots_are_written_data_def split: if_splits)
+      show "root_safe_generation_intact shared'"
+        using intact_root_write[of "root_store shared" "generation (root_metadata shared)" ?next
+            "Repository_data_blob repository_data"] intact shared' landed
+        by (simp add: root_safe_generation_intact_def)
+      show "\<not> root_index_blob_written_twice local'" using twice local' by simp
+      fix operation'
+      assume "root_operation local' = Some operation'"
+      with position show "root_write_ok (root_store shared') (root_metadata shared') operation'" by auto
+    qed
+    have "unresolved_intact (root_store shared') (root_metadata shared')"
+      using unresolved_intact_root_write[OF unresolved absent present not_empty] landed shared' by simp
+    moreover have "written_roots_present local' shared'"
+      using written landed shared' local'' absent
+      by (auto simp: written_roots_present_def split: if_splits)
+    moreover have "\<forall>operation'. root_operation local' = Some operation'
+        \<longrightarrow> root_resolution_ok (root_store shared') (root_metadata shared') operation'"
+    proof (intro allI impI)
+      fix operation'
+      assume "root_operation local' = Some operation'"
+      with position consider (adopt) "operation' = Resolve_adopt latest ?next repository_data"
+        | (fail) "operation' = Fail_publish" by auto
+      then show "root_resolution_ok (root_store shared') (root_metadata shared') operation'"
+      proof cases
+        case adopt
+        have "\<And>root_generation. latest \<le> root_generation \<Longrightarrow> root_generation \<le> ?next
+                \<Longrightarrow> repository_data_at (root_store shared') root_generation = Some repository_data"
+        proof -
+          fix root_generation
+          assume lower: "latest \<le> root_generation" and upper: "root_generation \<le> ?next"
+          show "repository_data_at (root_store shared') root_generation = Some repository_data"
+          proof (cases "root_generation = ?next")
+            case True
+            with landed shared' not_empty show ?thesis by (simp add: repository_data_at_def)
+          next
+            case False
+            with upper have "root_generation \<le> generation (root_metadata shared)" by simp
+            from ok lower this have old: "repository_data_at (root_store shared) root_generation = Some repository_data"
+              by simp
+            from False landed shared' have "root_generation \<noteq> empty_repo_gen \<longrightarrow>
+                root_store shared' (Index_generation_blob root_generation)
+                  = root_store shared (Index_generation_blob root_generation)" by simp
+            from repository_data_at_same_root[where repository_store'="root_store shared'"
+                and repository_store="root_store shared" and root_generation=root_generation, OF this]
+              old shared' show ?thesis by simp
+          qed
+        qed
+        moreover have "\<And>root_generation. ?next < root_generation
+            \<Longrightarrow> root_store shared' (Index_generation_blob root_generation) = None"
+          using landed shared' none by auto
+        ultimately show ?thesis
+          using adopt bounds shared' by simp
+      qed simp
+    qed
+    ultimately show ?thesis using guarantee by (simp add: root_fault_guarantee_def)
+  qed
+  from outcomes show ?thesis
+  proof (elim disjE conjE)
+    assume "response = Write_succeeded" "repository_store' = (root_store shared)(Index_generation_blob ?next
+                                                              \<mapsto> Repository_data_blob repository_data)"
+    then show ?thesis by (intro landed) simp
+  next
+    assume "response = Write_failed" and same: "repository_store' = root_store shared"
+    then show ?thesis
+      using absent same bounds
+      by (intro fault_guarantee_position[OF assms(1)]) (auto simp: local' shared')
+  next
+    assume "response = Write_failed" "repository_store' = (root_store shared)(Index_generation_blob ?next
+                                                              \<mapsto> Repository_data_blob repository_data)"
+    then show ?thesis by (intro landed) simp
+  qed
+qed
+
+subsection \<open>The rules of the happy path\<close>
+
+text \<open>
+  The extra clauses survive the rules that take the write from the request to the commit. Only
+  the claim and the commit change the range of generations above the safe one, and the write of
+  the root blob changes the store at the root blob of the pending generation.
+\<close>
+
+lemma root_start_write_index_gen_fault_guarantee:
+  assumes "root_fault_guarantee local shared"
+    and "root_start_write_index_gen repository_data expected local shared local' shared'"
+  shows "root_fault_guarantee local' shared'"
+  using assms(2)
+  by (intro fault_guarantee_position[OF assms(1)])
+    (auto simp: root_start_write_index_gen_def references_present_def
+      dest: root_guarantee_operation[OF conjunct1[OF assms(1)[unfolded root_fault_guarantee_def]]])
+
+lemma root_ensure_safe_generation_exists_fault_guarantee:
+  assumes "root_fault_guarantee local shared"
+    and "root_ensure_safe_generation_exists local shared local' shared'"
+  shows "root_fault_guarantee local' shared'"
+proof -
+  from assms(2) obtain repository_data expected new where
+    operation: "root_operation local = Some (Ensure_root_exists repository_data expected new)"
+    by (auto simp: root_ensure_safe_generation_exists_def)
+  from assms(1) have base: "root_guarantee local shared" by (simp add: root_fault_guarantee_def)
+  have "root_guarantee local' shared'"
+    by (rule root_ensure_safe_generation_exists_guarantee[OF base assms(2)])
+  moreover from assms(2) operation have same:
+    "root_store shared' = root_store shared" "root_metadata shared' = root_metadata shared"
+    "root_written_data local' = root_written_data local"
+    "root_operation local' = Some (Write_root_blob repository_data expected new)
+     \<or> root_operation local' = Some (Mark_root_corrupted expected)"
+    by (auto simp: root_ensure_safe_generation_exists_def blob_exists_def split: if_splits)
+  ultimately show ?thesis
+    using assms(1) base
+    by (auto simp: root_fault_guarantee_def written_roots_present_def)
+qed
+
+lemma root_set_pending_generation_fault_guarantee:
+  assumes "root_fault_guarantee local shared"
+    and "root_set_pending_generation local shared local' shared'"
+  shows "root_fault_guarantee local' shared'"
+proof -
+  from assms(2) obtain repository_data expected new metadata' where
+    operation: "root_operation local = Some (Claim_generation repository_data expected)"
+    and equal: "pending_generation (root_metadata shared) = generation (root_metadata shared)"
+    and task: "(new, metadata') = set_pending_generation_task (root_metadata shared)"
+    and local': "local' = local\<lparr>
+      root_operation           := Some (Ensure_root_exists repository_data expected new),
+      root_claimed_generations := insert new (root_claimed_generations local)
+    \<rparr>"
+    and shared': "shared' = shared\<lparr>root_metadata := metadata'\<rparr>"
+    by (auto simp: root_set_pending_generation_def)
+  from assms(1) have base: "root_guarantee local shared"
+    and unresolved: "unresolved_intact (root_store shared) (root_metadata shared)"
+    and written: "written_roots_present local shared"
+    by (simp_all add: root_fault_guarantee_def)
+  from root_set_pending_generation_guarantee[OF base assms(2)]
+  have base': "root_guarantee local' shared'" .
+  from task have metadata': "metadata' = (root_metadata shared)\<lparr>pending_generation := new\<rparr>"
+    and new: "new = pending_generation (root_metadata shared) + 1"
+    by (simp_all add: set_pending_generation_task_def)
+  from base have above: "roots_not_above_pending local shared" by (simp add: root_guarantee_def)
+  have absent: "root_store shared (Index_generation_blob new) = None"
+    using above new by (auto simp: roots_not_above_pending_def)
+  have "unresolved_intact (root_store shared') (root_metadata shared')"
+    unfolding unresolved_intact_def
+  proof (intro allI impI)
+    fix root_generation
+    assume lower: "generation (root_metadata shared') < root_generation"
+      and upper: "root_generation \<le> pending_generation (root_metadata shared')"
+      and present: "root_store shared' (Index_generation_blob root_generation) \<noteq> None"
+    from lower upper shared' metadata' new equal have "root_generation = new" by auto
+    with present shared' absent show "intact (root_store shared') root_generation" by simp
+  qed
+  moreover have "written_roots_present local' shared'"
+    using written shared' metadata' local' by (simp add: written_roots_present_def)
+  moreover have "\<forall>operation'. root_operation local' = Some operation'
+      \<longrightarrow> root_resolution_ok (root_store shared') (root_metadata shared') operation'"
+    using local' by auto
+  ultimately show ?thesis using base' by (simp add: root_fault_guarantee_def)
+qed
+
+lemma root_mark_repo_corrupted_fault_guarantee:
+  assumes "root_fault_guarantee local shared" and "root_mark_repo_corrupted
+                                                       local
+                                                       shared
+                                                       local'
+                                                       shared'"
+  shows "root_fault_guarantee local' shared'"
+proof -
+  from assms(2) obtain expected where "root_operation local = Some (Mark_root_corrupted expected)"
+    by (auto simp: root_mark_repo_corrupted_def)
+  from root_guarantee_operation[of local shared] assms(1) this
+  show ?thesis
+    by (simp add: root_fault_guarantee_def)
+qed
+
+lemma root_write_index_blob_fault_guarantee:
+  assumes "root_fault_guarantee local shared" and "root_write_index_blob local shared local' shared'"
+  shows "root_fault_guarantee local' shared'"
+proof -
+  from assms(2) obtain repository_data expected new response repository_store' where
+    operation: "root_operation local = Some (Write_root_blob repository_data expected new)"
+    and blob_write: "(response, repository_store') \<in>
+        write_blob
+            True
+            (Index_generation_blob new)
+            (Repository_data_blob repository_data)
+            (root_store shared)"
+    and not_failed: "response \<noteq> Write_failed"
+    and local': "local' = local\<lparr>
+      root_operation                := (case response of
+                                          Write_succeeded \<Rightarrow> Some (Commit_root
+                                                                      repository_data
+                                                                      expected
+                                                                      new)
+                                        | _ \<Rightarrow> None),
+      root_written_data             := (case response of
+                                          Write_succeeded \<Rightarrow> (root_written_data local)(new \<mapsto> repository_data)
+                                        | _ \<Rightarrow> root_written_data local),
+      root_index_blob_written_twice := (root_index_blob_written_twice local
+                                        \<or> response = Already_exists)
+    \<rparr>"
+    and shared': "shared' = shared\<lparr>root_store := repository_store'\<rparr>"
+    by (auto simp: root_write_index_blob_def)
+  from assms(1) have base: "root_guarantee local shared" by (simp add: root_fault_guarantee_def)
+  from root_guarantee_operation[OF base operation, unfolded root_write_ok.simps]
+  have "roots_below (root_store shared) new" by blast
+  then have absent: "root_store shared (Index_generation_blob new) = None"
+    by (auto simp: roots_below_def)
+  from write_blob_create_if_absent_absent[OF blob_write absent not_failed]
+  have response: "response = Write_succeeded"
+    and store': "repository_store' = (root_store shared)(Index_generation_blob new
+                                                           \<mapsto> Repository_data_blob repository_data)"
+    by simp_all
+  from base have twice: "\<not> root_index_blob_written_twice local" by (simp add: root_guarantee_def)
+  have local'': "root_operation local' = Some (Commit_root repository_data expected new)"
+    "root_written_data local' = (root_written_data local)(new \<mapsto> repository_data)"
+    "root_claimed_generations local' = root_claimed_generations local"
+    "root_index_blob_written_twice local' = root_index_blob_written_twice local"
+    using local' response twice by simp_all
+  from root_write_index_blob_guarantee[OF base assms(2)]
+  have base': "root_guarantee local' shared'" .
+  show ?thesis
+    using store' shared' local''
+    by (intro fault_guarantee_landed[OF assms(1) operation])
+      (auto dest: root_guarantee_operation[OF base'])
+qed
+
+lemma root_set_safe_generation_fault_guarantee:
+  assumes "root_fault_guarantee local shared"
+    and "root_set_safe_generation new local shared local' shared'"
+  shows "root_fault_guarantee local' shared'"
+proof -
+  from assms(2) obtain repository_data expected metadata' where
+    operation: "root_operation local = Some (Commit_root repository_data expected new)"
+    and task: "(True, metadata') = set_safe_generation_task expected new (root_metadata shared)"
+    and local': "local' = local\<lparr>root_operation := None\<rparr>"
+    and shared': "shared' = shared\<lparr>root_metadata := metadata'\<rparr>"
+    by (auto simp: root_set_safe_generation_def)
+  from assms(1) have base: "root_guarantee local shared"
+    and written: "written_roots_present local shared"
+    by (simp_all add: root_fault_guarantee_def)
+  from root_guarantee_operation[OF base operation, unfolded root_write_ok.simps]
+  have ok: "new = pending_generation (root_metadata shared)" by blast
+  from task ok have metadata': "metadata' = \<lparr>generation = new, pending_generation = new\<rparr>"
+    by (auto simp: set_safe_generation_task_def split: if_splits)
+  from root_set_safe_generation_guarantee[OF base assms(2)]
+  have base': "root_guarantee local' shared'" .
+  from base have above: "roots_not_above_pending local shared" by (simp add: root_guarantee_def)
+  have "written_roots_present local' shared'"
+  proof (unfold written_roots_present_def, intro allI impI)
+    fix root_generation repository_data'
+    assume lower: "generation (root_metadata shared') \<le> root_generation"
+      and recorded: "root_written_data local' root_generation = Some repository_data'"
+    from lower shared' metadata' have "new \<le> root_generation" by simp
+    from written lower shared' metadata' recorded local' ok
+    show "root_store shared' (Index_generation_blob root_generation)
+          = Some (Repository_data_blob repository_data')"
+    proof -
+      from assms(1) base have "generation (root_metadata shared) \<le> new"
+        using root_guarantee_operation[OF base operation] by (simp add: root_write_ok.simps)
+      with \<open>new \<le> root_generation\<close> have "generation (root_metadata shared) \<le> root_generation" by simp
+      with written recorded local' shared' show ?thesis
+        by (auto simp: written_roots_present_def)
+    qed
+  qed
+  moreover have "unresolved_intact (root_store shared') (root_metadata shared')"
+    using shared' metadata' by (simp add: unresolved_intact_def)
+  ultimately show ?thesis
+    using base' local' by (simp add: root_fault_guarantee_def)
+qed
+
+subsection \<open>The local-step obligation\<close>
+
+lemma root_fault_guarantee_initial:
+  assumes "root_initial local shared"
+  shows "root_fault_guarantee local shared"
+proof -
+  from assms have "root_guarantee local shared"
+    using root_guarantee_initial unfolding root_protocol.guarantee_initial_def by blast
+  with assms show ?thesis
+    by (auto simp: root_fault_guarantee_def unresolved_intact_def written_roots_present_def root_initial_def
+        initial_repository_metadata_def)
+qed
+
+theorem root_fault_step_guarantee:
+  assumes "root_fault_guarantee local shared" and "root_fault_step local shared event local' shared'"
+  shows "root_fault_guarantee local' shared'"
+  using assms(2) unfolding root_fault_step_def
+proof (elim disjE conjE exE)
+  assume "root_protocol_step local shared event local' shared'"
+  then show ?thesis
+    unfolding root_protocol_step_def
+    by (elim disjE conjE exE)
+      (auto intro: root_set_pending_generation_fault_guarantee[OF assms(1)]
+        root_ensure_safe_generation_exists_fault_guarantee[OF assms(1)]
+        root_mark_repo_corrupted_fault_guarantee[OF assms(1)]
+        root_write_index_blob_fault_guarantee[OF assms(1)]
+        root_start_write_index_gen_fault_guarantee[OF assms(1)]
+        root_set_safe_generation_fault_guarantee[OF assms(1)])
+qed (auto intro: root_write_index_blob_failed_guarantee[OF assms(1)]
+        root_start_resolution_guarantee[OF assms(1)]
+        root_resolve_list_guarantee[OF assms(1)]
+        root_resolve_read_guarantee[OF assms(1)]
+        root_resolve_copy_guarantee[OF assms(1)]
+        root_answer_publish_failed_guarantee[OF assms(1)]
+        root_resolve_adopt_guarantee[OF assms(1)])
+
+subsection \<open>RP-G4 and RP-G7\<close>
+
+text \<open>
+  RP-G4 (a failed write): the write that fails leaves the register alone, so the safe generation is
+  unchanged and the pending generation stays at the generation of the root blob, which is in the
+  store with the data of the write or as before (absent, when the write is of a new generation). The write answers failure and the caller learns
+  nothing about the blob.
+\<close>
+
+lemma rp_g4_failed_write_leaves_orphan:
+  assumes "root_operation local = Some (Write_root_blob repository_data expected new)"
+    and "root_write_index_blob_failed local shared local' shared'"
+  shows "root_metadata shared' = root_metadata shared
+         \<and> root_operation local' = Some Fail_publish
+         \<and> (root_store shared' (Index_generation_blob new) = root_store shared (Index_generation_blob new)
+            \<or> root_store shared' (Index_generation_blob new) = Some (Repository_data_blob repository_data))
+         \<and> (\<forall>blob_name. blob_name \<noteq> Index_generation_blob new
+               \<longrightarrow> root_store shared' blob_name = root_store shared blob_name)"
+proof -
+  from assms(2) obtain repository_store' where
+    "root_operation local = Some (Write_root_blob repository_data expected new)"
+    and failed: "(Write_failed, repository_store') \<in>
+        write_blob
+            True
+            (Index_generation_blob new)
+            (Repository_data_blob repository_data)
+            (root_store shared)"
+    and "root_operation local' = Some Fail_publish" "shared' = shared\<lparr>root_store := repository_store'\<rparr>"
+    using assms(1) by (auto simp: root_write_index_blob_failed_def)
+  moreover from write_blob_failed[OF failed]
+  have "repository_store' = root_store shared
+        \<or> repository_store' = (root_store shared)(Index_generation_blob new \<mapsto> Repository_data_blob repository_data)"
+    by (auto simp: write_blob_effect_def split: if_splits)
+  ultimately show ?thesis using failed write_blob_frame by auto
+qed
+
+text \<open>
+  RP-G7 (the greatest root is found): after the listing, no root blob is above @{text latest}, and
+  no root generation at or above the safe generation that a write recorded is above it.
+\<close>
+
+lemma rp_g7_latest_is_greatest:
+  assumes "root_fault_guarantee local shared"
+    and "root_operation local = Some (Resolve_read latest)"
+  shows "generation (root_metadata shared) \<le> latest
+         \<and> latest \<le> pending_generation (root_metadata shared)
+         \<and> (\<forall>root_generation. latest < root_generation
+               \<longrightarrow> root_store shared (Index_generation_blob root_generation) = None
+                 \<and> root_written_data local root_generation = None)"
+proof -
+  from assms have ok: "generation (root_metadata shared) \<le> latest"
+    "latest \<le> pending_generation (root_metadata shared)"
+    "\<And>root_generation. latest < root_generation
+       \<Longrightarrow> root_store shared (Index_generation_blob root_generation) = None"
+    and written: "written_roots_present local shared"
+    by (auto simp: root_fault_guarantee_def)
+  have "\<And>root_generation. latest < root_generation \<Longrightarrow> root_written_data local root_generation = None"
+  proof (rule ccontr)
+    fix root_generation
+    assume above: "latest < root_generation" and "root_written_data local root_generation \<noteq> None"
+    then obtain repository_data where recorded: "root_written_data local root_generation = Some repository_data"
+      by auto
+    from written ok(1) above recorded have "root_store shared (Index_generation_blob root_generation) \<noteq> None"
+      by (auto simp: written_roots_present_def)
+    with ok(3)[OF above] show False by simp
+  qed
+  with ok show ?thesis by auto
+qed
+
+text \<open>
+  RP-G7 (the resolution): when the last candidate, the pending generation, is made the safe
+  generation, the pending generation equals the safe generation, the data at the safe generation is
+  the data read at the greatest root found, @{text d}, every generation from that root up holds the
+  same data (the copies), and the write that waited fails. Nothing written below the greatest root
+  is lost, and a write that follows builds on this data.
+\<close>
+
+theorem rp_g7_resolution:
+  assumes "root_fault_guarantee local shared"
+    and "root_operation local = Some (Resolve_adopt
+                                          latest
+                                          (pending_generation (root_metadata shared))
+                                          repository_data)"
+    and "root_resolve_adopt
+             (pending_generation (root_metadata shared))
+             repository_data
+             local
+             shared
+             local'
+             shared'"
+  shows "generation (root_metadata shared') = pending_generation (root_metadata shared')
+         \<and> (\<forall>root_generation. latest \<le> root_generation
+               \<longrightarrow> root_generation \<le> generation (root_metadata shared')
+               \<longrightarrow> repository_data_at (root_store shared') root_generation = Some repository_data)
+         \<and> root_operation local' = Some Fail_publish"
+proof -
+  from assms(3) obtain metadata' where
+    task: "(True, metadata') = resolve_generation_task (pending_generation (root_metadata shared)) (root_metadata shared)"
+    and local': "root_operation local' = Some Fail_publish"
+    and shared': "shared' = shared\<lparr>root_metadata := metadata'\<rparr>"
+    using assms(2) by (auto simp: root_resolve_adopt_def)
+  from assms(1,2) have ok: "generation (root_metadata shared) \<le> pending_generation (root_metadata shared)"
+    "\<And>root_generation. latest \<le> root_generation \<Longrightarrow> root_generation \<le> pending_generation (root_metadata shared)
+       \<Longrightarrow> repository_data_at (root_store shared) root_generation = Some repository_data"
+    by (auto simp: root_fault_guarantee_def)
+  from task ok(1) have "metadata' = (root_metadata shared)\<lparr>generation := pending_generation (root_metadata shared)\<rparr>"
+    by (auto simp: resolve_generation_task_def split: if_splits)
+  with shared' ok(2) local' show ?thesis by simp
 qed
 
 end
