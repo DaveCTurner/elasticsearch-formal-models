@@ -181,7 +181,7 @@ proof -
     and finalize_results: "link_finalize_results sys" and finalize_data: "link_finalize_data sys"
     and shard_copy: "link_shard_copy sys" and data_wellformed: "link_data_wellformed sys"
     and chosen_generations: "link_generations_chosen sys" and store_typed: "link_store_typed sys"
-    by (simp_all add: live_set_def live_set_base_def)
+    by (simp_all add: live_set_def live_set_held_def live_set_base_def)
   from links have created: "live_entries_created sys" and snapshot_status_links: "link_snapshot_statuses sys"
     by (simp_all add: snapshot_links_def)
   from links have store_link: "link_store sys" by (simp add: snapshot_links_def)
@@ -247,7 +247,8 @@ proof -
     and pending_blobs: "link_held_pending_blobs sys"
     and pending_containers: "link_held_pending_containers sys"
     and flight: "link_flight_removals sys" and report_copy: "link_report_copy sys"
-    by (simp_all add: live_set_def)
+    and shard_chain: "link_shard_chain sys"
+    by (simp_all add: live_set_def live_set_held_def)
   from base have typed: "link_store_typed sys" and chosen: "link_generations_chosen sys"
     and finalize_data: "link_finalize_data sys" and shard_copy: "link_shard_copy sys"
     and wellformed: "link_data_wellformed sys" and dropping: "dropping_containers sys"
@@ -290,9 +291,11 @@ proof -
           report_copy step])
   have flight': "link_flight_removals sys'"
     by (rule link_flight_removals_step[OF guarantee pending_blobs init records delete_slot flight step])
+  have shard_chain': "link_shard_chain sys'"
+    by (rule link_shard_chain_step[OF guarantee init held_ok shard_chain step])
   from base' finalize_copy' delete_copy' fresh_rewrites' exact' init' held_ok' unlisted' held_containers'
-    cleanup' pending_blobs' pending_containers' flight' report_copy'
-  show ?thesis by (simp add: live_set_def)
+    cleanup' pending_blobs' pending_containers' flight' report_copy' shard_chain'
+  show ?thesis by (simp add: live_set_def live_set_held_def)
 qed
 
 

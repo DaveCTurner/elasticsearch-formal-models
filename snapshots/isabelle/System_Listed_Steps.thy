@@ -520,8 +520,8 @@ next
   from guarantee have root_g: "root_guarantee (system_root sys) (root_view (system_common sys))"
     and finalize_g: "finalizer_guarantee (system_finalize sys) (finalize_view (system_common sys))"
     by (simp_all add: system_guarantee_def)
-  from live have base: "live_set_base sys" by (simp add: live_set_def)
-  from live' have base': "live_set_base sys'" by (simp add: live_set_def)
+  from live have base: "live_set_base sys" by (simp add: live_set_def live_set_held_def)
+  from live' have base': "live_set_base sys'" by (simp add: live_set_def live_set_held_def)
   from base have links: "snapshot_links sys" by (simp add: live_set_base_def)
   from links have finalize_slot: "link_finalize_slot sys" by (simp add: snapshot_links_def)
   from base' have clinks': "container_links sys'" by (simp add: live_set_base_def)

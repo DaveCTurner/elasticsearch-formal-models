@@ -1,5 +1,5 @@
 theory System_Removal_Obligations
-  imports System_Confinement System_Flight_Removals
+  imports System_Confinement System_Shard_History
 begin
 
 section \<open>The rely obligations of the removal tails that follow from the live set\<close>
@@ -20,7 +20,7 @@ proof -
   assume live: "live_set sys" and others: "others_step Removal_component sys sys'"
   from others obtain participants where guarantee: "system_guarantee sys"
     and step: "system_step participants sys sys'" by (auto simp: others_step_def)
-  from live have dropping: "dropping_containers sys" by (simp add: live_set_def live_set_base_def)
+  from live have dropping: "dropping_containers sys" by (simp add: live_set_def live_set_held_def live_set_base_def)
   show ?thesis unfolding system_removal.rely_removal_containers_unwritten_def
   proof (intro allI impI)
     fix key tail_record blob_name
@@ -62,12 +62,12 @@ proof (rule ccontr)
   from assms(1) have shard: "shard_guarantee (system_shard sys) (shard_view (system_common sys))"
     and restore: "restore_guarantee (system_restore sys) (restore_view (system_common sys))"
     by (simp_all add: system_guarantee_def)
-  from assms(2) have base: "live_set_base sys" by (simp add: live_set_def)
+  from assms(2) have base: "live_set_base sys" by (simp add: live_set_def live_set_held_def)
   from protected_blob_index_live[OF shard restore base protected indexed]
   have "index \<in> live_indices sys" .
   moreover from index assms(3) have "index \<in> dropping sys"
     by (simp add: dropping_def delete_dropped_def)
-  moreover from assms(2) have "dropping_containers sys" by (simp add: live_set_def live_set_base_def)
+  moreover from assms(2) have "dropping_containers sys" by (simp add: live_set_def live_set_held_def live_set_base_def)
   ultimately show False by (simp add: dropping_containers_def)
 qed
 

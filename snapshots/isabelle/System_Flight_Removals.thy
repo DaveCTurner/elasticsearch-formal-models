@@ -529,8 +529,8 @@ text \<open>
   The clauses are appended in the order that the proof of their steps needs.
 \<close>
 
-definition live_set :: "system \<Rightarrow> bool"
-  where "live_set sys =
+definition live_set_held :: "system \<Rightarrow> bool"
+  where "live_set_held sys =
     (live_set_base sys
      \<and> link_finalize_copy sys
      \<and> link_delete_copy sys
@@ -546,11 +546,11 @@ definition live_set :: "system \<Rightarrow> bool"
      \<and> link_flight_removals sys
      \<and> link_report_copy sys)"
 
-lemma live_set_initial:
+lemma live_set_held_initial:
   assumes "system_initial sys"
-  shows "live_set sys"
+  shows "live_set_held sys"
   using assms
-  by (simp add: live_set_def live_set_base_initial link_finalize_copy_initial link_delete_copy_initial
+  by (simp add: live_set_held_def live_set_base_initial link_finalize_copy_initial link_delete_copy_initial
       link_rewrites_fresh_initial link_snapshot_statuses_exact_initial link_records_init_initial
       link_held_ok_initial link_held_unlisted_initial link_held_containers_initial
       link_held_cleanup_initial link_held_pending_blobs_initial link_held_pending_containers_initial

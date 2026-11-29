@@ -60,7 +60,7 @@ proof (intro allI impI)
                       (Shard_generation uuid)
                     \<in> system_snapshot_statuses (system_common sys')"
   from assms(3) have held_ok: "link_held_ok sys" and exact: "link_snapshot_statuses_exact sys"
-    by (simp_all add: live_set_def)
+    by (simp_all add: live_set_def live_set_held_def)
   from assms(4) obtain entry index' shard' previous where entry: "entry \<in> set (entries (system_sip sys))"
     and holds: "shards entry (index', shard') = Some (Shard_Snapshot_Status.Shard_init previous)"
     and common: "system_common sys' = (system_common sys)\<lparr>system_snapshot_statuses :=
@@ -115,7 +115,7 @@ lemma obligation_snapshot_status_published:
                  \<in> system_snapshot_statuses (system_common sys')
                \<longrightarrow> shard_generation_blob_ok (system_store (system_common sys)) index shard uuid)"
 proof -
-  from assms(3) have "link_shard_blobs sys" "link_snapshot_status_unique sys" by (simp_all add: live_set_def live_set_base_def)
+  from assms(3) have "link_shard_blobs sys" "link_snapshot_status_unique sys" by (simp_all add: live_set_def live_set_held_def live_set_base_def)
   from snapshot_status_published_blob_absent[OF this assms(4)] obligation_snapshot_status_previous[OF assms]
   show ?thesis by blast
 qed

@@ -25,7 +25,7 @@ next
   from guarantee have root_g: "root_guarantee (system_root sys) (root_view (system_common sys))"
     and delete_g: "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
     by (simp_all add: system_guarantee_def)
-  from live' have base': "live_set_base sys'" by (simp add: live_set_def)
+  from live' have base': "live_set_base sys'" by (simp add: live_set_def live_set_held_def)
   from base' have clinks': "container_links sys'" by (simp add: live_set_base_def)
   from clinks' have register': "link_register_safe sys'" by (simp add: container_links_def)
   have in_delete: "blob_name \<in> delete_protects (system_delete sys) (delete_view (system_common sys))
@@ -321,7 +321,7 @@ next
                                    indices)"
           using local' by simp
         from live have register: "link_register_safe sys"
-          by (simp add: live_set_def live_set_base_def container_links_def)
+          by (simp add: live_set_def live_set_held_def live_set_base_def container_links_def)
         from safe[unfolded restore_starts_safe_def, rule_format, OF new_run] none
         have "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
                 = Some repository_data" "generation (system_metadata (system_common sys)) = safe_generation (system_sip sys)"
@@ -372,7 +372,7 @@ proof -
   then show ?thesis
   proof (elim disjE)
     assume mm: "blob_name \<in> snapshot_status_blobs (system_store (system_common sys')) (system_snapshot_statuses (system_common sys'))"
-    from live' have "link_snapshot_statuses_exact sys'" by (simp add: live_set_def)
+    from live' have "link_snapshot_statuses_exact sys'" by (simp add: live_set_def live_set_held_def)
     from snapshot_status_blobs_held[OF this mm] show ?thesis by (auto simp: newly_ok_def)
   next
     assume "blob_name \<in> shard_protects (system_shard sys') (shard_view (system_common sys'))"
@@ -412,8 +412,8 @@ proof -
   from system_step_frame_locals[OF step] not_removal
   have same: "system_removal sys' = system_removal sys" by simp
   from live have used: "live_used_uuids sys" and fresh: "live_fresh_snapshots sys"
-    by (simp_all add: live_set_def live_set_base_def)
-  from live' have unlisted': "link_held_unlisted sys'" by (simp add: live_set_def)
+    by (simp_all add: live_set_def live_set_held_def live_set_base_def)
+  from live' have unlisted': "link_held_unlisted sys'" by (simp add: live_set_def live_set_held_def)
   show ?thesis unfolding system_removal.rely_removal_listed_blobs_unprotected_def
   proof (intro allI impI)
     fix key rem_record blob_name

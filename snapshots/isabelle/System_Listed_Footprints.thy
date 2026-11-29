@@ -231,7 +231,7 @@ proof -
         with relied show ?thesis by (simp add: listed_files_def stored_data_blobs_def)
       next
         case (Shard_generation uuid)
-        from live' have init: "link_records_init sys'" by (simp add: live_set_def)
+        from live' have init: "link_records_init sys'" by (simp add: live_set_def live_set_held_def)
         have "system_shard sys' (index, shard) = Some (Read_history snapshot index shard uuid)"
           using update Shard_generation by simp
         from init[unfolded link_records_init_def, rule_format, OF this]
@@ -350,7 +350,7 @@ proof -
         then show ?thesis by (rule disjI1)
       next
         assume name: "blob_name \<in> {Shard_snapshot_blob index shard snapshot_id}"
-        from live have init: "link_records_init sys" by (simp add: live_set_def)
+        from live have init: "link_records_init sys" by (simp add: live_set_def live_set_held_def)
         from init[unfolded link_records_init_def, rule_format, OF has_record]
         obtain generation_before entry where "entry \<in> set (entries (system_sip sys))"
           and "snapshot entry = fst (shard_position_target (Upload_data
