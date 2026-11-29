@@ -326,4 +326,34 @@ proof -
   qed
 qed
 
+
+section \<open>The root blobs of a snapshot are absent when its finalize starts\<close>
+
+text \<open>
+  The last guard of @{const finalize_start} that the state implies (FN-R3, the id is fresh): when the
+  finalizer is idle and the master offers the finalize of a snapshot it has an entry for, no root
+  @{text "snap-"} or @{text "meta-"} blob of the snapshot is present, because
+  @{const link_store} says that such a blob of a snapshot with an entry belongs to a finalize that
+  holds the snapshot.
+\<close>
+
+theorem finalize_start_blobs_absent:
+  assumes reachable: "system_reachable sys" and idle: "system_finalize sys = None"
+    and "sip_step
+             (system_sip sys)
+             (Some (Send_finalize_request (Finalize_start snapshot_id expected request_results)))
+             sip_after"
+  shows "system_store (system_common sys) (Snapshot_info_blob snapshot_id) = None
+         \<and> system_store (system_common sys) (Global_metadata_blob snapshot_id) = None"
+proof -
+  from system_guarantee_and_live_set[OF reachable]
+  have live: "live_set sys" by blast
+  from live have store: "link_store sys"
+    by (simp add: live_set_def live_set_held_def live_set_base_def snapshot_links_def)
+  from sip_step_send_finalize_entry[OF assms(3)] obtain entry where
+    "entry \<in> set (entries (system_sip sys))" "snapshot entry = snapshot_id" by blast
+  then have "snapshot_id \<in> entry_snapshots (system_sip sys)" by (auto simp: entry_snapshots_def)
+  with store idle show ?thesis by (auto simp: link_store_def)
+qed
+
 end
