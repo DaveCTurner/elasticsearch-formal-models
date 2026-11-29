@@ -337,3 +337,9 @@ Entry format:
     before M5.6 resumes. M5-R then reviews the rest briefly at the end of M5.
   - Why: agents on M5.6 run out of context reading very large theories (`System_Snapshot_Links` is about 2,500 lines).
   - Risk and how to reverse: the split moves lemmas the M5.6 report names; the M5-R agent updates that report. Reverse by reverting the split commits.
+- **D47: A generated theory index from Isabelle's theory export, regenerated at the end of each agent run** (user direction)
+  - Decision: `scripts/make_theory_index.py` builds the session with `-o export_theory` (removing this session's heap and database only) and writes `doc/theory-index.md` and `doc/index/<Theory>.txt`
+    (kind, name, line range). Agents grep it instead of reading whole theory files. A little drift is accepted; agents regenerate it at the end of their run (`steps/COMMON.md`, `CLAUDE.md`).
+  - Why: user: agents run out of context reading large theories; Isabelle already has the entities and source positions in its session database.
+  - Risk and how to reverse: tested only on a toy session so far (143 generated entities for one datatype, reduced to 12 by a filter); the cost and output size for the full session are unknown. The
+    M5-R reorganisation agent runs it first and reports the time and size. Remove the instruction from `COMMON.md` if it is too slow.

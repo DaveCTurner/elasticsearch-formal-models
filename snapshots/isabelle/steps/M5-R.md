@@ -28,6 +28,9 @@ finished: its theories are in progress and **must keep their statements**. The r
 5. **Speed.** Report the slowest theories and commands before and after, and rewrite any proof near the 5-second per-command limit in a more structured way (CLAUDE.md), especially any `auto` over a
    many-conjunct statement.
 
+6. **Run the theory index for the first time** (`python3 -I scripts/make_theory_index.py --build`, D47) once the splits are done, check that `doc/index/` looks right (entities and line ranges against the
+   sources), fix the script if the output is noisy or wrong, and report the time and the size of `doc/index/`. Commit it.
+
 ## Not in scope
 
 No new theorems, rules, guards or clauses. Do not change the live set's clauses, the obligations or the locale hypotheses: M5.6 will prove them. Do not touch the component theories except to

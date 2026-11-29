@@ -101,3 +101,10 @@ completion only if the work is in the shared path. So:
   for what it holds (not `Dev` or `Scratch`), commit it with a message beginning `<step id>: WIP` that says which lemma fails and why, and say in your hand-back which files are unfinished.
 - A successor starts from that file: finish it, add it to `ROOT`, and commit when it builds.
 - Do not kill processes you did not start.
+
+## The theory index (D47)
+
+`doc/theory-index.md` and `doc/index/<Theory>.txt` list every definition, type, locale and theorem of each theory with its source line range, generated from Isabelle's theory export by
+`scripts/make_theory_index.py`. To find something, `grep -rn NAME doc/index` and then read only that line range of the theory; do not read whole theory files. The index may drift from the sources.
+**At the end of your run, regenerate it** with `python3 -I scripts/make_theory_index.py --build` (it removes this session's heap and rebuilds with `-o export_theory`, about the cost of one full build; run it
+only when no other agent is building) and commit `doc/theory-index.md` and `doc/index/` with the message `<step id>: Regenerate the theory index`. If it fails, say so in your hand-back and do not retry more than once.
