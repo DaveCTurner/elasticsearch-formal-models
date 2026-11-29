@@ -113,15 +113,15 @@ failure outcomes are not modelled (DESIGN.md section 3.1). The theory of each ru
 
 | Rule | Java | Atomicity | Abstraction | Ported from | Name |
 | --- | --- | --- | --- | --- | --- |
-| `start_shard_snapshot` | `snapshots/SnapshotShardsService.java:668-675` (`startNewShards`) | the enqueue of `snapshotShard` is local | The shard is found by its `INIT` marker in the shared set (an environment step adds it), not by the shard status in the cluster state. A shard starts once: its marker leaves only at the report. | `start_snapshot_shard` | none |
+| `start_shard_snapshot` | `snapshots/SnapshotShardsService.java:668-675` (`startNewShards`) | the enqueue of `snapshotShard` is local | The shard is found by its `INIT` shard snapshot status in the shared set (an environment step adds it), not by the shard status in the cluster state. A shard starts once: its status leaves only at the report. | `start_snapshot_shard` | none |
 | `read_shard_generation_blob` | BSR 4250-4358 (`buildBlobStoreIndexShardSnapshots`) | one blob read | The recovery path for a missing blob is not modelled: a read of an absent blob has no step. | `read_shard_generation` | `Read_history` position |
 | `write_generation_blob` | BSR 3687-3716 (diff 3591-3659, history entry 3683) | one blob write in the shard's own container; the diff is local and merges into it | Any file of the history may be reused (the Java's name, size and checksum comparison is not modelled). No guard against an entry of the same name in the history, where the Java aborts: unreachable because the snapshot id is fresh (**open**, as `write_shard_generation_blob`). | `write_shard_generation_blob` | none |
 | `upload_data_blob` | BSR 4399-4468 (`snapshotFile`, write at 4445) | one blob write per file; uploads run concurrently | Multi-part files and the verification read (4465) are not modelled. | `write_data_blob` | none |
 | `write_shard_level_snapshot_blob` | BSR 3799 | one blob write, on the thread of the last upload | Lists all the files of the snapshot. | `write_shard_snapshot_blob` | renamed (the monolith's name is also defined there) |
-| `report_shard_result` | `snapshots/SnapshotShardsService.java:836-848` (`notifySuccessfulSnapshotShard`) | the request runs as one master-service task; the event is shared with SIP | Failure reports are not modelled. The data node's side removes the record and answers the marker. The report writes no blob. | `report_shard_generation` | event `Shard_snapshot_result` |
+| `report_shard_result` | `snapshots/SnapshotShardsService.java:836-848` (`notifySuccessfulSnapshotShard`) | the request runs as one master-service task; the event is shared with SIP | Failure reports are not modelled. The data node's side removes the record and answers the status. The report writes no blob. | `report_shard_generation` | event `Shard_snapshot_result` |
 
-Only in the component: the overwrite and used-UUID ghosts (proof aids for A3 and "no overwrite"), the `INIT` marker set as shared state, the
-rely `shard_rely` (`rely_shard_history_stays`, `_confined`, `_markers`, `_fresh`) and `shard_guarantee_after_rely`.
+Only in the component: the overwrite and used-UUID ghosts (proof aids for A3 and "no overwrite"), the `INIT` shard snapshot status set as shared state, the
+rely `shard_rely` (`rely_shard_history_stays`, `_confined`, `_snapshot_statuses`, `_fresh`) and `shard_guarantee_after_rely`.
 
 ### `Root_Protocol_Contract.thy` (`writeIndexGen`, `getRepositoryData`)
 

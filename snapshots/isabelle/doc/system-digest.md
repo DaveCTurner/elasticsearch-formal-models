@@ -4,25 +4,25 @@ Line numbers are as of the M5-R split and drift; `grep -rn NAME doc/index` gives
 Every clause or link is a `system => bool` definition `C`, with `C_initial` (for `system_initial`) and `C_step` (assumes `system_guarantee sys`, the earlier links, `system_step participants sys sys'`).
 
 ## State, views, steps
-- `System_State` (131 lines): `system_shared` L60 (store, markers, shard results, metadata; extends `repository_ghosts`), `system` L68 (the components' local states, `system_common`, the ghosts `system_created`,
+- `System_State` (131 lines): `system_shared` L60 (store, statuses, shard results, metadata; extends `repository_ghosts`), `system` L68 (the components' local states, `system_common`, the ghosts `system_created`,
   `system_minted_indices`), `protection_view` L106, `component` L122 (Sip, Shard, Root, Finalize, Delete, Removal, Restore).
 - `System_Views` (435): per component `<c>_view`/`<c>_inject` (shard L19, root L42, finalize L61, delete L85, restore L106), `removal_shared_of` L135, the footprints `<c>_footprint_state` L170 to L200,
-  `marker_blobs` L161, `system_protected` L203 (union of the footprints and the marker blobs).
+  `snapshot_status_blobs` L161, `system_protected` L203 (union of the footprints and the status blobs).
 - `System_Steps` (460): `system_initial` L67, `system_guarantee` L86 (the SIP guarantee plus every component's guarantee), `sip_local_event` L105, `event_snapshots` L138, `event_indices` L148,
   `entry_indices` L156, `safe_data_indices` L162, `create_indices_ok` L174, `record_shard_result` L188, `restore_starts_safe` L210, **`system_step participants sys sys'`** (inductive, L220 to L435: `sip_alone`, then one rule per
   component step and per joint event), `system_any_step` L439, `system_reachable` L444, `others_step` L454.
-- `System_Frame` (337): the frame lemmas (`system_step_frame_locals` L114, `..._metadata`, `..._results`, `..._markers`; `sip_moved`, `shard_moved`, `root_moved` L189 to L207), and `*_closure`-style facts that a component that moves keeps its guarantee.
-- `System_Writers` (491): `<c>_writes` L16 to L86 (who writes the shared part), `marker_published` L88, `system_step_writer` L97, `record_read_uuid_used` L230.
+- `System_Frame` (337): the frame lemmas (`system_step_frame_locals` L114, `..._metadata`, `..._results`, `..._snapshot_statuses`; `sip_moved`, `shard_moved`, `root_moved` L189 to L207), and `*_closure`-style facts that a component that moves keeps its guarantee.
+- `System_Writers` (491): `<c>_writes` L16 to L86 (who writes the shared part), `snapshot_status_published` L88, `system_step_writer` L97, `record_read_uuid_used` L230.
 - `System_Step_Writes` (389): `new_blob_written` L24, `uuids_used_after` L35, `system_guarantee_no_overwrite` L67, **`system_step_store`** L70 (what any step does to each blob).
 - `System_Discharge` (547): the rely obligations that follow from `system_step_store`: `obligation_<component>_<conjunct>` (shard_fresh L49, root_roots_unwritten L122, finalize_metadata_unwritten L148, ...), `system_dc_g2`.
 
 ## The links (the facts that connect components), one chain
 - `System_Entry_Links` (287): `blob_derived_snapshot` L15, `entry_snapshots` L26, `live_entries_created` L79 (the entries name only created snapshots), `entry_grows` L124 with `hand_over_shard_grows`, `start_queued_shards_grows`.
 - `System_Write_Slot_Links` (747): `finalize_position_snapshot` L143, `finalize_position_emitting` L180, `delete_position_emitting` L217, `link_finalize_created` L294, `link_finalize_slot` L394, `link_delete_slot` L402.
-- `System_Marker_Links` (561): `link_markers` L17, `step_entries_started` L265, `step_entry_snapshots`, `store_new_blob` L443 (every new blob of a step is named after a snapshot or UUID of a writer), `shard_record_marker` L550.
+- `System_Snapshot_Status_Links` (561): `link_snapshot_statuses` L17, `step_entries_started` L265, `step_entry_snapshots`, `store_new_blob` L443 (every new blob of a step is named after a snapshot or UUID of a writer), `shard_record_snapshot_status` L550.
 - `System_Store_Links` (276): `link_store` L16 (blobs named after a snapshot belong to a minted snapshot), `link_entries_minted` L207, **`snapshot_links`** L243 (conjunction of all the links above) and `snapshot_links_step` L260.
   `link_store_step` L40 is the model for a long per-rule proof (`system_step.cases` and one `case` per component).
-- `System_Delete_Listed` (678): `delete_position_listed` L46, `present_blob_dead` L248, **`live_delete_listed`** L344, `has_active` L474, `system_markers_new` L623, `shard_result_removes_markers` L667.
+- `System_Delete_Listed` (678): `delete_position_listed` L46, `present_blob_dead` L248, **`live_delete_listed`** L344, `has_active` L474, `system_snapshot_statuses_new` L623, `shard_result_removes_snapshot_statuses` L667.
 
 ## The live set (the clauses L1a, L1b, L3, L4 and their friends)
 - `System_Live_Clauses` (368): the names the other components hold (`removal_record_blobs` L47, `shard_record_indices` L54, `finalize_indices` L66, `delete_indices` L93), the clauses **`live_used_uuids`** (L1a) L109,
@@ -38,7 +38,7 @@ Every clause or link is a `system => bool` definition `C`, with `C_initial` (for
 - `System_Removal_Obligations`: derived rely obligations (`obligation_removal_containers_unwritten`).
 
 ## L3 groundwork (older notes)
-- `System_Container_Links` (411): `link_markers_init` L17, `restore_indices` L143, `register_indices` L178, `live_indices` L182, growth lemmas `live_indices_entries` L206, `live_indices_records` L231, `live_indices_restores` L277, `finalizer_step_shape`.
+- `System_Container_Links` (411): `link_snapshot_statuses_init` L17, `restore_indices` L143, `register_indices` L178, `live_indices` L182, growth lemmas `live_indices_entries` L206, `live_indices_records` L231, `live_indices_restores` L277, `finalizer_step_shape`.
 - `System_Index_Growth` (236): `delete_step_indices` L40, `finalizer_step_indices` L156 (component level: the indices a delete or finalize names grow only when it reads the data at its expected generation).
 - `System_Root_Data_Link` (306): `link_root_data` (the root write in flight carries the data of the awaiting operation), `link_root_data_initial` L83, `link_root_data_step` L113.
 - `System_Register_Indices` (153): `root_step_generation_change` L11, `register_indices_step` L69. Plan and remaining links: `steps/M5-9-report.md`.
@@ -48,13 +48,13 @@ Every clause or link is a `system => bool` definition `C`, with `C_initial` (for
 - `System_Held_Containers`: removal tail shapes, K2c `link_held_containers`, K3c `link_held_pending_containers`, `pending_blobs`, `pending_containers`, `link_held_unlisted_step`.
 - `System_Copy_Links`: L_fc `link_finalize_copy`, L_fd `link_delete_copy`, `link_held_cleanup` (K3a).
 - `System_Cleanup_Links`: L_rw `link_rewrites_fresh`, `link_held_cleanup_step`, `delete_no_records`.
-- `System_Marker_Records`: `link_markers_exact`, `link_records_init`.
+- `System_Snapshot_Status_Records`: `link_snapshot_statuses_exact`, `link_records_init`.
 - `System_Flight_Removals`: `link_flight_removals`, `link_held_pending_blobs` (K3), and **`live_set`** (`live_set_base` plus the twelve clauses above; `live_set_initial`).
 - `System_Closure`: `live_set_base_step` and `live_set_step` (the latter needs only `finalize_closure`, not `system_closure`, so it precedes the obligation for the removal lists).
 
 ## Obligations and closure
-- `System_Obligations`: `obligation_marker_previous` is a theorem (K1 and `link_markers_exact`); the locale `system_obligations` is removed (M5.6 done, D66), so no hypothesis remains. History: it had one hypothesis, `obligation_removal_listed_blobs_unprotected`
-  (the finalize and delete list halves and the container obligations are theorems: `System_Confinement` lemma P, `System_Closure` `live_set_step`) (`..._containers_unwritten` is now a lemma of `System_Removal_Obligations`); derived `obligation_shard_markers` L103.
+- `System_Obligations`: `obligation_snapshot_status_previous` is a theorem (K1 and `link_snapshot_statuses_exact`); the locale `system_obligations` is removed (M5.6 done, D66), so no hypothesis remains. History: it had one hypothesis, `obligation_removal_listed_blobs_unprotected`
+  (the finalize and delete list halves and the container obligations are theorems: `System_Confinement` lemma P, `System_Closure` `live_set_step`) (`..._containers_unwritten` is now a lemma of `System_Removal_Obligations`); derived `obligation_shard_snapshot_statuses` L103.
 - `System_Closure`: the `<c>_environment` lemmas, `<c>_closure`, `live_set_base_step`, `live_set_step`, `obligation_removal_container_blobs_unprotected`. Then `System_Listed_Footprints`, `System_Listed_Steps` and `System_Listed_Blobs` (the two-state proof of `obligation_removal_listed_blobs_unprotected`: `newly_ok`, `protected_new`, per-component `<c>_part`), then `System_Unconditional` (`removal_environment`, `removal_closure`, `system_closure`, `system_guarantee_and_live_set`, `system_guarantee_holds`, `system_guarantee_holds_unconditional`).
 - `System_Invariant` (42) is the older invariant conjunction used by `Safety`; unrelated to the live set.
 

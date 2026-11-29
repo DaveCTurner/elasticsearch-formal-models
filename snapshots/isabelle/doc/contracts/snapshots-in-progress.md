@@ -33,15 +33,15 @@ Per repository, the entries of the in-progress collections:
 
 ## Events out
 
-- **`INIT` marker(snapshot, shard, generation)**: published to the data node that holds the primary.
+- **`INIT` shard snapshot status (snapshot, shard, generation)**: published to the data node that holds the primary.
   Subsystem SH reacts to it.
 - **`finalize_start(snapshot, expected generation)`**: when every shard of a snapshot is complete. The shard results are read
   from the cluster state by the finalizer (FN), not carried by the event.
 - **`delete_start(snapshots)`**, **`cleanup_start`**.
-- Abort of a snapshot (`ABORTED` shard markers).
+- Abort of a snapshot (`ABORTED` shard snapshot statuses).
 
-**Alphabet** (`Boundary_Events.thy`). Out: `shard_marker` (`Init_marker snapshot index shard generation`,
-`Abort_marker snapshot index shard`), `finalize_request` (`Finalize_start snapshot expected_generation`),
+**Alphabet** (`Boundary_Events.thy`). Out: `data_node_status` (`Init_shard_snapshot_status snapshot index shard generation`,
+`Abort_shard_snapshot_status snapshot index shard`), `finalize_request` (`Finalize_start snapshot expected_generation`),
 `delete_request` (`Delete_start snapshots expected_generation`). In: `shard_snapshot_result`
 (`Shard_snapshot_result snapshot index shard outcome`, with `outcome` = `Shard_snapshot_success generation` |
 `Shard_snapshot_failure`), `finalize_response` (`Finalize_done snapshot generation` | `Finalize_failed snapshot`),
@@ -49,14 +49,14 @@ Per repository, the entries of the in-progress collections:
 `RepositoryData` of the response, joint with RP's commit) and `Receive_delete_done` (the response, after which the delete entry is removed)), `restore_marker` (`Restore_in_use snapshot` | `Restore_finish
 snapshot`, set and cleared by RS), and `task_result` (`Task_applied` | `Task_failed` | `Task_ambiguous`) for its own
 cluster-state tasks. The failure constructors are in the types and are not taken in the happy path. The model's
-`INIT` marker carries the index as well as the shard (the text above omits it), and no event carries a node
+`INIT` shard snapshot status carries the index as well as the shard (the text above omits it), and no event carries a node
 identifier yet (added when the data node is a separate actor).
 
 ## Guarantees (all blob-free)
 
 - **SIP-G1 (one active shard snapshot per shard).** For each shard, at most one shard snapshot has an
-  `INIT` marker. Later snapshots of that shard are `QUEUED` in start order.
-- **SIP-G2 (generation hand-over).** The generation in a shard's `INIT` marker is the generation of the
+  `INIT` shard snapshot status. Later snapshots of that shard are `QUEUED` in start order.
+- **SIP-G2 (generation hand-over).** The generation in a shard's `INIT` shard snapshot status is the generation of the
   previous completed shard snapshot of that shard (`_new` if none), handed through cluster state. The next
   snapshot of the shard starts from the predecessor's *reported* generation.
 - **SIP-G3 (delete excludes work).** A delete becomes `STARTED` only when no entry of the repository is writing to it (no
@@ -84,7 +84,7 @@ identifier yet (added when the data node is a separate actor).
   the expected generation of a write from the repository data in hand, not from the entry's `repositoryStateId`, which only
   an assertion reads: both are the safe generation.
 - **SIP-G6 (stale result rejected).** A `shard_snapshot_result` is accepted only for the node that holds the
-  shard's current `INIT` marker and only while the shard status is not complete. A late or duplicate result
+  shard's current `INIT` shard snapshot status and only while the shard status is not complete. A late or duplicate result
   from a failed, aborted or replaced node is ignored and does not change the recorded generation (JAVA-2).
 - **SIP-G7 (in-use).** A snapshot that has a restore in progress, is being cloned, or is protected as the source of a mounted
   searchable snapshot is not deleted (`SDSB.checkConcurrentClonesAndRestores`), and a restore of a snapshot that a delete entry
@@ -114,7 +114,7 @@ rely conditions from this document alone.
 
 ## Faults and zombies
 
-A zombie master's tasks fail (CS-G2). A disconnected data node still holds its marker until the master
+A zombie master's tasks fail (CS-G2). A disconnected data node still holds its shard snapshot status until the master
 decides otherwise, and its late result is rejected (SIP-G6). An ambiguous task ends the session, and the new
 master re-drives the entries (MT).
 

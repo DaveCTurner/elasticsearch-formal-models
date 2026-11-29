@@ -123,7 +123,7 @@ snapshots/isabelle/
   System_Step_Writes.thy  what any step does to each blob, the used UUIDs and the overwrite flag (`system_step_store`)
   System_Discharge.thy    the obligations that follow from `system_step_store` and the removal guarantee, as theorems `obligation_<component>_<conjunct>`; DC-G2
                           for the system (`system_dc_g2`)
-  System_Entry_Links.thy, System_Write_Slot_Links.thy, System_Marker_Links.thy, System_Store_Links.thy
+  System_Entry_Links.thy, System_Write_Slot_Links.thy, System_Snapshot_Status_Links.thy, System_Store_Links.thy
                           the links between the master's entries, the finalize and delete in flight, the markers and the store, preserved by every step
                           (`snapshot_links`, `snapshot_links_step`); one theory per link family, in a chain
   System_Delete_Listed.thy   the blobs a delete has listed are named after minted snapshots without an entry (`live_delete_listed`)
