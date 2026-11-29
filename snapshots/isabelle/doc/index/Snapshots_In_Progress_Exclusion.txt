@@ -20,8 +20,8 @@ lemma rebase_deletions_fields L168-L174
 lemma rebase_entries_no_init L178-L187
 lemma queued_not_completed L189-L193
 lemma hand_over_keeps_completed L195-L210
-lemma shape_preserved L214-L303
-lemma executing_replaced_waiting L305-L308
-lemma not_writing_no_init L310-L311
-lemma no_init_after_start_ready L318-L332
-lemma delete_excludes_work_preserved L334-L516
+lemma shape_preserved L214-L322
+lemma executing_replaced_waiting L324-L327
+lemma not_writing_no_init L329-L330
+lemma no_init_after_start_ready L337-L351
+lemma delete_excludes_work_preserved L353-L593
