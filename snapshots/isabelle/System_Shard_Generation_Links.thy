@@ -334,15 +334,18 @@ definition link_finalize_results :: "system \<Rightarrow> bool"
        \<longrightarrow> (\<exists>entry \<in> set (entries (system_sip sys)).
               snapshot entry = snapshot_id \<and> completed entry \<and> entry_shard_results entry = results))"
 
-definition finalize_data_from_entry :: "sip_state \<Rightarrow> snapshot_id \<Rightarrow> repository_data \<Rightarrow> bool"
-  where "finalize_data_from_entry state snapshot_id new_data =
+definition finalize_data_from_entry ::
+  "sip_state \<Rightarrow> snapshot_id \<Rightarrow> repository_data \<Rightarrow> repository_data \<Rightarrow> bool"
+  where "finalize_data_from_entry state snapshot_id existing new_data =
     (\<exists>entry \<in> set (entries state).
        snapshot entry = snapshot_id
        \<and> completed entry
        \<and> (\<forall>key. delete_done_shard_generations new_data key =
               (case shards entry key of
                  Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
-               | _ \<Rightarrow> repository_shard_generations state key)))"
+               | _ \<Rightarrow> repository_shard_generations state key))
+       \<and> snapshot_id \<notin> snapshots existing
+       \<and> (\<exists>metas. new_data = add_snapshot snapshot_id (entry_shard_results entry) metas existing))"
 
 definition link_finalize_data :: "system \<Rightarrow> bool"
   where "link_finalize_data sys =
@@ -361,7 +364,7 @@ definition link_finalize_data :: "system \<Rightarrow> bool"
                                           expected
                                           existing
                                           new_data)
-          \<longrightarrow> finalize_data_from_entry (system_sip sys) snapshot_id new_data))"
+          \<longrightarrow> finalize_data_from_entry (system_sip sys) snapshot_id existing new_data))"
 
 definition link_shard_copy :: "system \<Rightarrow> bool"
   where "link_shard_copy sys =
@@ -418,7 +421,7 @@ lemma link_finalize_data_await:
                                          expected
                                          existing
                                          new_data)"
-  shows "finalize_data_from_entry (system_sip sys) snapshot_id new_data"
+  shows "finalize_data_from_entry (system_sip sys) snapshot_id existing new_data"
   using assms unfolding link_finalize_data_def by blast
 
 lemma finalize_read_existing_not_member:
@@ -584,13 +587,15 @@ proof -
                                                          existing
                                                          new_data)" by simp
       from link_finalize_data_await[OF assms(5) old]
-      have "finalize_data_from_entry (system_sip sys) snapshot_id new_data" .
+      have "finalize_data_from_entry (system_sip sys) snapshot_id existing new_data" .
       then obtain entry where entry: "entry \<in> set (entries (system_sip sys))" "snapshot entry = snapshot_id"
         "completed entry"
         "\<forall>key. delete_done_shard_generations new_data key =
            (case shards entry key of
               Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
             | _ \<Rightarrow> repository_shard_generations (system_sip sys) key)"
+        "snapshot_id \<notin> snapshots existing"
+        "\<exists>metas. new_data = add_snapshot snapshot_id (entry_shard_results entry) metas existing"
         by (auto simp: finalize_data_from_entry_def)
       from task[OF old] have slot: "\<exists>snapshot_id expected.
           write_task (system_sip sys) = Write_finalizing snapshot_id expected" by auto
@@ -601,7 +606,11 @@ proof -
       have copy: "\<And>key. repository_shard_generations (system_sip sys'') key
                           = repository_shard_generations (system_sip sys) key"
         by (rule fun_cong[OF copy_fun])
-      from member entry show "finalize_data_from_entry (system_sip sys'') snapshot_id new_data"
+      from member entry show "finalize_data_from_entry
+                                  (system_sip sys'')
+                                  snapshot_id
+                                  existing
+                                  new_data"
         by (auto simp: finalize_data_from_entry_def copy intro!: bexI[of _ entry]
             split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
     qed
@@ -802,6 +811,7 @@ proof -
     moreover from root_request_finalize new have fineq: "system_finalize sys' = finalize_after" by simp
     ultimately show ?thesis
       using new entry gens
+      using fresh new_data
       by (auto simp: link_finalize_results_def link_finalize_data_def finalize_data_from_entry_def)
   next
     case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data
@@ -939,7 +949,7 @@ proof -
                        = Some (Repository_data_blob new_data)"
       and above: "empty_repo_gen < reported" by simp_all
     from link_finalize_data_await[OF assms(4) pos]
-    have "finalize_data_from_entry (system_sip sys) snapshot_id new_data" .
+    have "finalize_data_from_entry (system_sip sys) snapshot_id existing new_data" .
     then obtain entry0 where entry0: "entry0 \<in> set (entries (system_sip sys))" "snapshot entry0 = snapshot_id"
       "\<forall>key. delete_done_shard_generations new_data key =
          (case shards entry0 key of

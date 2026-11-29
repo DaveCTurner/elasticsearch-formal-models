@@ -552,7 +552,7 @@ proof -
     by (auto simp: link_finalize_copy_def)
   with old_gen have old: "repository_shard_generations (system_sip sys) (index, shard) = Shard_generation uuid"
     by (simp add: delete_done_shard_generations_def)
-  from data before have "finalize_data_from_entry (system_sip sys) snapshot_id new_data"
+  from data before have "finalize_data_from_entry (system_sip sys) snapshot_id existing new_data"
     by (auto simp: link_finalize_data_def)
   then obtain entry0 where member0: "entry0 \<in> set (entries (system_sip sys))" and snap: "snapshot entry0 = snapshot_id"
     and gens: "\<And>key. delete_done_shard_generations new_data key
