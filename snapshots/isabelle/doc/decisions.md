@@ -349,3 +349,8 @@ Entry format:
   - Why: the growth lemmas become component-level facts about one read, and the system level needs only that the read happens at the register's generation.
   - Risk and how to reverse: none for the model; a proof structure. If the session split is unwanted, move the theory and list it in the `Snapshots` session.
 
+
+- **D49: The growth theory is merged into `Snapshots`; the System_* theories are split by topic into import chains** (my decision, M5-R)
+  - Decision: `System_Snapshot_Links`, `System_Live_Set` and `System_Writers` are split into theories of under 800 lines named for what they hold, and `growth/System_Index_Growth` becomes three theories of the `Snapshots` session; the session `Snapshots_Growth` is deleted (supersedes D48's session split).
+  - Why: agents ran out of context reading 1,400 to 2,500 line theories, and two sessions made the M5.6 loop more complicated. A chain of imports keeps the dependency order trivially correct; no statement changed (`scripts/compare_statements.py`).
+  - Risk and how to reverse: none for the model; imports are wider than needed, so a late edit rechecks all later theories of the chain.
