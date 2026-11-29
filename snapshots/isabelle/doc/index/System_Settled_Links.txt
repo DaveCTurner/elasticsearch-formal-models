@@ -28,5 +28,3 @@ lemma sip_step_receive_settled L492-L525
 lemma system_step_marker_lost L527-L603
 lemma link_shard_blobs_step L605-L733
 lemma marker_published_blob_absent L736-L773
-definition live_set L783-L802
-lemma live_set_initial L804-L819
