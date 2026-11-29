@@ -9,10 +9,4 @@ lemma start_queued_shards_keeps L60-L91
 lemma rebase_entries_keeps L93-L96
 lemma rewrite_generations_keeps L98-L107
 lemma sip_step_entries_keeps L109-L178
-definition link_results L182-L187
-lemma link_results_initial L189-L192
-lemma system_step_results L194-L207
-lemma sip_step_receive_result L209-L217
-lemma distinct_snapshots_same L219-L223
-lemma link_results_old L225-L262
-lemma link_results_step L264-L337
+lemma distinct_snapshots_same L180-L184

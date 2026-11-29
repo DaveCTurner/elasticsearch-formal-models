@@ -25,6 +25,6 @@ definition link_shard_blobs L468-L474
 lemma link_shard_blobs_initial L476-L483
 lemma shard_step_none_markers L485-L490
 lemma sip_step_receive_settled L492-L525
-lemma system_step_marker_lost L527-L603
-lemma link_shard_blobs_step L605-L733
-lemma marker_published_blob_absent L736-L773
+lemma system_step_marker_lost L527-L602
+lemma link_shard_blobs_step L604-L732
+lemma marker_published_blob_absent L735-L772
