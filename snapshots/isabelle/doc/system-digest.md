@@ -30,17 +30,22 @@ Every clause or link is a `system => bool` definition `C`, with `C_initial` (for
 - `System_Live_Roots` (369): `removal_root_in_list`, `removal_internal_lists`, `delete_removals_root_below`: the removal lists and the root blobs (L4 pieces).
 - `System_Live_Uuids` (341): `removal_internal_blobs`, `cleanup_blob_uuid`, `delete_removals_uuid` (L1a pieces).
 - `System_Live_Set` (345): `listable_blobs` L18, `removal_internal_listable`, `delete_removals_derived`, **`live_set`** L323 (the conjunction: used_uuids, fresh_snapshots, containers, root_blobs, publications, snapshot_links, delete_listed), `live_set_initial` L333.
-  The step lemma for the whole set is proved inside `System_Closure` (`system_guarantee_and_live_set` L247) with the hypothesis `obligation_live_set_preserved_l3`.
+  `live_set` now lives in `System_Dropping_Containers`. The step lemma for the whole set is `system_guarantee_and_live_set` in `System_Closure`; no live-set hypothesis remains.
 
-## Work in progress: L3 (live indices), still to prove
+## The L3 clause and the restore links (done)
+- `System_Record_Links`: `link_records_active`. `System_Restore_Links`: `link_restores`, `link_delete_targets`, `link_old_data`, `link_restore_rows` (each with `_initial`, `_step`), the lemma `link_restore_data_holds`, `register_data`, `register_data_kept`, `system_step_register_cases`, `system_step_restore_cases`.
+- `System_Dropping_Containers`: `live_minted`, `link_store_minted`, `link_runs_minted`, `dropping`, `dropping_containers` (+ `_initial`, `_step`, `_live_containers`), `system_step_new_blob_live` (a new blob's container is a live index), and **`live_set`** with `live_set_initial` at the end.
+- `System_Removal_Obligations`: derived rely obligations (`obligation_removal_containers_unwritten`).
+
+## L3 groundwork (older notes)
 - `System_Container_Links` (411): `link_markers_init` L17, `restore_indices` L143, `register_indices` L178, `live_indices` L182, growth lemmas `live_indices_entries` L206, `live_indices_records` L231, `live_indices_restores` L277, `finalizer_step_shape`.
 - `System_Index_Growth` (236): `delete_step_indices` L40, `finalizer_step_indices` L156 (component level: the indices a delete or finalize names grow only when it reads the data at its expected generation).
 - `System_Root_Data_Link` (306): `link_root_data` (the root write in flight carries the data of the awaiting operation), `link_root_data_initial` L83, `link_root_data_step` L113.
 - `System_Register_Indices` (153): `root_step_generation_change` L11, `register_indices_step` L69. Plan and remaining links: `steps/M5-9-report.md`.
 
 ## Obligations and closure
-- `System_Obligations` (171): locale `system_obligations` L43 with the open hypotheses `obligation_marker_published` L44, `obligation_removal_listed_blobs_unprotected`, `..._container_blobs_unprotected`, `..._containers_unwritten`,
-  `..._finalize_list_unprotected`, `..._delete_list_unprotected`, `obligation_live_set_preserved_l3` L88; derived `obligation_shard_markers` L103.
+- `System_Obligations` (171): locale `system_obligations` L43 with the five open hypotheses `obligation_marker_published`, `obligation_removal_listed_blobs_unprotected`, `..._container_blobs_unprotected`,
+  `..._finalize_list_unprotected`, `..._delete_list_unprotected` (`..._containers_unwritten` is now a lemma of `System_Removal_Obligations`); derived `obligation_shard_markers` L103.
 - `System_Closure` (279): the `<c>_environment` lemmas L25 to L86, `<c>_closure` L96 to L196, `system_closure` L205, `system_guarantee_and_live_set` L247, `system_guarantee_holds` L274.
 - `System_Invariant` (42) is the older invariant conjunction used by `Safety`; unrelated to the live set.
 
