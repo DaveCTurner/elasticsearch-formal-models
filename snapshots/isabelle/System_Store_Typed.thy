@@ -218,7 +218,7 @@ proof -
                   event
                   (system_shard sys')
                   shared_after"
-      and "system_common sys' = (shard_inject shared_after (system_common sys))\<lparr>system_results := results\<rparr>"
+      and "system_common sys' = shard_inject shared_after (system_common sys)"
       by (auto simp: shard_writes_def)
     with shard_step_typed[OF step'] store show ?thesis
       by (auto simp: link_store_typed_def shard_inject_def shard_view_def)

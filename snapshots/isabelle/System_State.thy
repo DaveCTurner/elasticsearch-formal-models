@@ -50,9 +50,6 @@ text \<open>
   \<^item> @{text system_markers}: the @{text INIT} markers published for the data node
     (@{const Init_marker}). The master publishes a marker for a shard it has started
     (@{text publish_markers} in @{text System_Steps}), the data node's report removes it.
-  \<^item> @{text system_results}: the generation each shard of each snapshot in progress reported.
-    The master records a result when the data node's report is accepted, and the finalizer reads
-    the results of its snapshot when it starts (D8).
   \<^item> @{const chosen_uuids} and @{const overwrote_blob}, from @{type repository_ghosts}: ghosts of the
     proofs, not Java state.
 \<close>
@@ -61,7 +58,6 @@ record system_shared = repository_ghosts +
   system_store :: repository_blob_store
   system_metadata :: repository_metadata
   system_markers :: "shard_marker set"
-  system_results :: "snapshot_id \<Rightarrow> shard_results"
 
 subsection \<open>The local states and the system state\<close>
 

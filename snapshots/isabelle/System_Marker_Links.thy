@@ -74,8 +74,7 @@ next
       and eq: "sys' = sys\<lparr>
         system_sip    := sip_after,
         system_shard  := shard_after,
-        system_common := (shard_inject shared_after (system_common sys))\<lparr>
-          system_results := record_shard_result result (system_results (system_common sys))\<rparr>
+        system_common := shard_inject shared_after (system_common sys)
       \<rparr>"
       by blast+
     from step_frame[OF step] have "shard_markers shared_after \<subseteq> shard_markers (shard_view (system_common sys))"
@@ -504,8 +503,7 @@ proof -
         and eq: "sys' = sys\<lparr>
           system_sip    := sip_after,
           system_shard  := shard_after,
-          system_common := (shard_inject shared_after (system_common sys))\<lparr>
-            system_results := record_shard_result result (system_results (system_common sys))\<rparr>
+          system_common := shard_inject shared_after (system_common sys)
         \<rparr>"
         by blast+
       from assms(3,4) eq have "shard_store shared_after blob_name \<noteq> shard_store (shard_view (system_common sys)) blob_name"

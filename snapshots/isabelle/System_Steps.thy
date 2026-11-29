@@ -73,7 +73,6 @@ definition system_initial :: "system \<Rightarrow> bool"
     \<and> delete_initial (system_delete sys) (delete_view (system_common sys))
     \<and> system_removal.removal_initial (system_removal sys) (removal_shared_of sys)
     \<and> restore_initial (system_restore sys) (restore_view (system_common sys))
-    \<and> system_results (system_common sys) = (\<lambda>snapshot_id index_shard. None)
     \<and> system_created sys = {}
     \<and> system_minted_indices sys = {}"
 
@@ -185,18 +184,6 @@ text \<open>
   reported, for the snapshot and the shard.
 \<close>
 
-definition record_shard_result ::
-  "shard_snapshot_result \<Rightarrow> (snapshot_id \<Rightarrow> shard_results) \<Rightarrow> (snapshot_id \<Rightarrow> shard_results)"
-  where "record_shard_result result results =
-    (case result of
-       Shard_snapshot_result
-           reported_snapshot
-           reported_index
-           reported_shard
-           (Shard_snapshot_success reported) \<Rightarrow>
-         results(reported_snapshot := (results reported_snapshot)((reported_index, reported_shard) \<mapsto> reported))
-     | _ \<Rightarrow> results)"
-
 text \<open>
   The data that a restore resolves its snapshot in is the repository data of the master's safe
   generation, the data current when the restore is started (RS-R5, the generation of
@@ -297,8 +284,7 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
          sys' = sys\<lparr>
            system_sip    := sip_after,
            system_shard  := shard_after,
-           system_common := (shard_inject shared_after (system_common sys))\<lparr>
-             system_results := record_shard_result result (system_results (system_common sys))\<rparr>
+           system_common := shard_inject shared_after (system_common sys)
          \<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Shard_component, Sip_component} sys sys'"
   | finalize_request:

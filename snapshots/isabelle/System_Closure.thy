@@ -191,7 +191,7 @@ proof -
   from links have finalize_slot: "link_finalize_slot sys" and delete_slot: "link_delete_slot sys"
     by (simp_all add: snapshot_links_def)
   from clinks have markers: "link_markers_init sys" and data: "link_root_data sys"
-    and results: "link_results sys" and register: "link_register_safe sys"
+    and register: "link_register_safe sys"
     and expected: "link_expected_safe sys"
     by (simp_all add: container_links_def)
   from dropping_containers_live_containers[OF dropping]
@@ -202,7 +202,7 @@ proof -
   have restore_data: "link_restore_data sys" .
   from live_fresh_snapshots_step[OF guarantee links containers listed fresh step]
     live_delete_listed_step[OF guarantee links listed step]
-    dropping_containers_step[OF guarantee finalize_slot delete_slot register expected results markers data
+    dropping_containers_step[OF guarantee finalize_slot delete_slot register expected markers data
       records runs_minted restore_data dropping step]
     live_used_uuids_step[OF guarantee uuids step]
     snapshot_links_step[OF guarantee links step]
@@ -210,7 +210,7 @@ proof -
     live_root_blobs_step[OF guarantee publications roots step]
     live_publications_step[OF guarantee publications step]
     link_records_active_step[OF markers records step]
-    live_minted_step[OF guarantee finalize_slot delete_slot register expected results markers data minted step]
+    live_minted_step[OF guarantee finalize_slot delete_slot register expected markers data minted step]
     link_store_minted_step[OF guarantee minted store_minted step]
     link_runs_minted_step[OF store_minted runs_minted step]
     link_restores_step[OF restores step]

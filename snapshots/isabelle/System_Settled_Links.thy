@@ -572,8 +572,7 @@ next
       and eq: "sys' = sys\<lparr>
         system_sip    := sip_after,
         system_shard  := shard_after,
-        system_common := (shard_inject shared_after (system_common sys))\<lparr>
-          system_results := record_shard_result result (system_results (system_common sys))\<rparr>
+        system_common := shard_inject shared_after (system_common sys)
       \<rparr>"
       by blast+
     from step obtain snapshot index' shard' new where

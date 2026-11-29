@@ -16,14 +16,14 @@ text \<open>
 definition shard_writes :: "component set \<Rightarrow> system \<Rightarrow> system \<Rightarrow> bool"
   where "shard_writes participants sys sys' \<longleftrightarrow>
     Shard_component \<in> participants
-    \<and> (\<exists>event shared_after results.
+    \<and> (\<exists>event shared_after.
          shard_snapshotter_step
              (system_shard sys)
              (shard_view (system_common sys))
              event
              (system_shard sys')
              shared_after
-         \<and> system_common sys' = (shard_inject shared_after (system_common sys))\<lparr>system_results := results\<rparr>)"
+         \<and> system_common sys' = shard_inject shared_after (system_common sys))"
 
 definition root_writes :: "component set \<Rightarrow> system \<Rightarrow> system \<Rightarrow> bool"
   where "root_writes participants sys sys' \<longleftrightarrow>
@@ -114,8 +114,7 @@ next
 next
   case (shard_alone shard_after shared_after)
   then have "shard_writes participants sys sys'"
-    by (auto simp: shard_writes_def shard_inject_def intro!: exI[of _ None] exI[of _ shared_after]
-        exI[of _ "system_results (system_common sys)"])
+    by (auto simp: shard_writes_def shard_inject_def intro!: exI[of _ None] exI[of _ shared_after])
   then show ?thesis by simp
 next
   case (root_alone root_after shared_after)
@@ -145,8 +144,7 @@ next
 next
   case (shard_result result shard_after shared_after sip_after)
   then have "shard_writes participants sys sys'"
-    by (auto simp: shard_writes_def intro!: exI[of _ "Some result"] exI[of _ shared_after]
-        exI[of _ "record_shard_result result (system_results (system_common sys))"])
+    by (auto simp: shard_writes_def intro!: exI[of _ "Some result"] exI[of _ shared_after])
   then show ?thesis by simp
 next
   case (finalize_request request sip_after finalize_after)

@@ -21,7 +21,7 @@ lemma sip_step_send_finalize_entry:
 
 lemma finalizer_step_live:
   assumes "link_finalize_slot sys" and "link_delete_slot sys" and "link_register_safe sys"
-    and "link_expected_safe sys" and "link_results sys"
+    and "link_expected_safe sys"
     and "finalizer_step
              (system_finalize sys)
              (finalize_view (system_common sys))
@@ -38,7 +38,7 @@ lemma finalizer_step_live:
 proof
   fix index
   assume "index \<in> finalize_indices local'"
-  with finalizer_step_indices[OF assms(6)] have
+  with finalizer_step_indices[OF assms(5)] have
     "index \<in> finalize_indices (system_finalize sys)
      \<or> (\<exists>snapshot_id expected request_results shard. system_finalize sys = None
                                                      \<and> event = Some (Finalize_requested (Finalize_start
@@ -60,7 +60,7 @@ proof
     fix snapshot_id expected request_results shard
     assume "event = Some (Finalize_requested (Finalize_start snapshot_id expected request_results))"
       and results: "request_results (index, shard) \<noteq> None"
-    from assms(7) this(1) obtain entry where member: "entry \<in> set (entries (system_sip sys))"
+    from assms(6) this(1) obtain entry where member: "entry \<in> set (entries (system_sip sys))"
       and named: "request_results = entry_shard_results entry" by blast
     from results named have "shards entry (index, shard) \<noteq> None"
       by (auto simp: entry_shard_results_def split: option.splits shard_status.splits)
@@ -186,29 +186,29 @@ text \<open>
 
 lemma live_indices_step:
   assumes "system_guarantee sys" and "link_finalize_slot sys" and "link_delete_slot sys"
-    and "link_register_safe sys" and "link_expected_safe sys" and "link_results sys"
+    and "link_register_safe sys" and "link_expected_safe sys"
     and "link_markers_init sys" and "link_root_data sys"
     and "system_step participants sys sys'" and "index \<in> live_indices sys'"
   shows "index \<in> live_indices sys
          \<or> (index \<notin> system_minted_indices sys \<and> index \<in> system_minted_indices sys')"
 proof -
-  from assms(10) have "index \<in> entry_indices (system_sip sys')
-                       \<or> index \<in> shard_record_indices (system_shard sys')
-                       \<or> index \<in> finalize_indices (system_finalize sys')
-                       \<or> index \<in> delete_indices (system_delete sys')
-                       \<or> index \<in> restore_indices (system_restore sys')
-                       \<or> index \<in> register_indices sys'"
+  from assms(9) have "index \<in> entry_indices (system_sip sys')
+                      \<or> index \<in> shard_record_indices (system_shard sys')
+                      \<or> index \<in> finalize_indices (system_finalize sys')
+                      \<or> index \<in> delete_indices (system_delete sys')
+                      \<or> index \<in> restore_indices (system_restore sys')
+                      \<or> index \<in> register_indices sys'"
     by (simp add: live_indices_def)
   then show ?thesis
   proof (elim disjE)
     assume "index \<in> entry_indices (system_sip sys')"
-    from live_indices_entries[OF assms(9) this] show ?thesis by (auto simp: live_indices_def)
+    from live_indices_entries[OF assms(8) this] show ?thesis by (auto simp: live_indices_def)
   next
     assume "index \<in> shard_record_indices (system_shard sys')"
-    from live_indices_records[OF assms(7,9) this] show ?thesis by (auto simp: live_indices_def)
+    from live_indices_records[OF assms(6,8) this] show ?thesis by (auto simp: live_indices_def)
   next
     assume "index \<in> finalize_indices (system_finalize sys')"
-    from system_step_finalizer[OF assms(9)] show ?thesis
+    from system_step_finalizer[OF assms(8)] show ?thesis
     proof
       assume "system_finalize sys' = system_finalize sys"
       with \<open>index \<in> finalize_indices (system_finalize sys')\<close>
@@ -240,12 +240,12 @@ proof -
                                                          request_results))
                    \<longrightarrow> (\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
                                                                \<and> request_results = entry_shard_results entry)" by blast
-      from finalizer_step_live[OF assms(2,3,4,5,6) this] \<open>index \<in> finalize_indices (system_finalize sys')\<close>
+      from finalizer_step_live[OF assms(2,3,4,5) this] \<open>index \<in> finalize_indices (system_finalize sys')\<close>
       show ?thesis by auto
     qed
   next
     assume "index \<in> delete_indices (system_delete sys')"
-    from system_step_deleter[OF assms(9)] show ?thesis
+    from system_step_deleter[OF assms(8)] show ?thesis
     proof
       assume "system_delete sys' = system_delete sys"
       with \<open>index \<in> delete_indices (system_delete sys')\<close>
@@ -268,10 +268,10 @@ proof -
     qed
   next
     assume "index \<in> restore_indices (system_restore sys')"
-    from live_indices_restores[OF assms(9) this] show ?thesis by (auto simp: live_indices_def)
+    from live_indices_restores[OF assms(8) this] show ?thesis by (auto simp: live_indices_def)
   next
     assume "index \<in> register_indices sys'"
-    from register_indices_step[OF assms(1,8,9)] this
+    from register_indices_step[OF assms(1,7,8)] this
     show ?thesis by (auto simp: live_indices_def)
   qed
 qed
@@ -283,7 +283,6 @@ definition container_links :: "system \<Rightarrow> bool"
   where "container_links sys =
     (link_markers_init sys
      \<and> link_root_data sys
-     \<and> link_results sys
      \<and> link_register_safe sys
      \<and> link_expected_safe sys)"
 
@@ -292,7 +291,7 @@ lemma container_links_initial:
   shows "container_links sys"
   using assms
   by (simp add: container_links_def link_markers_init_initial link_root_data_initial
-      link_results_initial link_register_safe_initial link_expected_safe_initial)
+      link_register_safe_initial link_expected_safe_initial)
 
 lemma container_links_step:
   assumes "system_guarantee sys" and "snapshot_links sys" and "container_links sys"
@@ -303,13 +302,12 @@ proof -
     and delete_slot: "link_delete_slot sys"
     by (simp_all add: snapshot_links_def)
   from assms(3) have markers: "link_markers_init sys" and data: "link_root_data sys"
-    and results: "link_results sys" and register: "link_register_safe sys"
+    and register: "link_register_safe sys"
     and expected: "link_expected_safe sys"
     by (simp_all add: container_links_def)
   show ?thesis
     unfolding container_links_def
     using link_markers_init_step[OF markers assms(4)] link_root_data_step[OF data assms(4)]
-      link_results_step[OF assms(1) created results assms(4)]
       link_register_safe_step[OF assms(1) finalize_slot delete_slot register assms(4)]
       link_expected_safe_step[OF finalize_slot delete_slot expected assms(4)]
     by blast

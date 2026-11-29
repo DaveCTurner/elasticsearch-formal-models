@@ -141,7 +141,7 @@ proof -
                      event
                      (system_shard sys')
                      shared_after"
-      and common: "system_common sys' = (shard_inject shared_after (system_common sys))\<lparr>system_results := results\<rparr>"
+      and common: "system_common sys' = shard_inject shared_after (system_common sys)"
       by (auto simp: shard_writes_def)
     have store': "system_store (system_common sys') = shard_store shared_after"
       and chosen': "chosen_uuids (system_common sys') = chosen_uuids shared_after"

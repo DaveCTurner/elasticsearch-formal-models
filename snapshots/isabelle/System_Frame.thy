@@ -15,9 +15,6 @@ text \<open>
 
 subsection \<open>Views do not see what other components own\<close>
 
-lemma shard_view_results [simp]: "shard_view (shared\<lparr>system_results := results\<rparr>) = shard_view shared"
-  by (simp add: shard_view_def)
-
 lemma shard_view_inject_simp [simp]: "shard_view (shard_inject component shared) = component"
   by (rule shard_view_inject)
 
@@ -125,20 +122,6 @@ lemma system_step_frame_metadata:
   by (cases rule: system_step.cases)
      (auto simp: shard_inject_def finalize_inject_def delete_inject_def restore_inject_def
       removal_inject_def)
-
-lemma system_step_frame_results:
-  assumes "system_step participants sys sys'"
-    and "Shard_component \<notin> participants"
-  shows "system_results (system_common sys') = system_results (system_common sys)"
-  using assms
-  by (cases rule: system_step.cases)
-     (auto simp: shard_inject_def finalize_inject_def delete_inject_def restore_inject_def
-      removal_inject_def root_inject_def)
-
-text \<open>
-  The markers are written by the shard snapshotter and by the master's publication; no other
-  component writes them.
-\<close>
 
 lemma system_step_frame_markers:
   assumes "system_step participants sys sys'"

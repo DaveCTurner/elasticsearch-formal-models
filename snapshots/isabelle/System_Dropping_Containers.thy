@@ -44,19 +44,19 @@ lemma system_step_minted_mono:
 
 lemma live_minted_step:
   assumes "system_guarantee sys" and "link_finalize_slot sys" and "link_delete_slot sys"
-    and "link_register_safe sys" and "link_expected_safe sys" and "link_results sys"
+    and "link_register_safe sys" and "link_expected_safe sys"
     and "link_markers_init sys" and "link_root_data sys" and "live_minted sys"
     and "system_step participants sys sys'"
   shows "live_minted sys'"
 proof (unfold live_minted_def, rule subsetI)
   fix index
   assume "index \<in> live_indices sys'"
-  from live_indices_step[OF assms(1-8) assms(10) this]
+  from live_indices_step[OF assms(1-7) assms(9) this]
   show "index \<in> system_minted_indices sys'"
   proof
     assume "index \<in> live_indices sys"
-    with assms(9) have "index \<in> system_minted_indices sys" by (auto simp: live_minted_def)
-    with system_step_minted_mono[OF assms(10)] show ?thesis by blast
+    with assms(8) have "index \<in> system_minted_indices sys" by (auto simp: live_minted_def)
+    with system_step_minted_mono[OF assms(9)] show ?thesis by blast
   qed simp
 qed
 
@@ -1023,32 +1023,32 @@ qed
 
 lemma dropping_containers_step:
   assumes "system_guarantee sys" and "link_finalize_slot sys" and "link_delete_slot sys"
-    and "link_register_safe sys" and "link_expected_safe sys" and "link_results sys"
+    and "link_register_safe sys" and "link_expected_safe sys"
     and "link_markers_init sys" and "link_root_data sys" and "link_records_active sys"
     and "link_runs_minted sys" and "link_restore_data sys" and "dropping_containers sys"
     and "system_step participants sys sys'"
   shows "dropping_containers sys'"
 proof -
-  note mono = system_step_minted_mono[OF assms(13)]
+  note mono = system_step_minted_mono[OF assms(12)]
   have old: "\<forall>index \<in> dropping sys.
                index \<notin> live_indices sys' \<and> index \<in> system_minted_indices sys'"
   proof (intro ballI conjI)
     fix index
     assume member: "index \<in> dropping sys"
-    with assms(12) have not_live: "index \<notin> live_indices sys"
+    with assms(11) have not_live: "index \<notin> live_indices sys"
       and minted: "index \<in> system_minted_indices sys" by (auto simp: dropping_containers_def)
     from minted mono show "index \<in> system_minted_indices sys'" by blast
     show "index \<notin> live_indices sys'"
     proof
       assume "index \<in> live_indices sys'"
-      from live_indices_step[OF assms(1-8) assms(13) this] not_live minted
+      from live_indices_step[OF assms(1-7) assms(12) this] not_live minted
       show False by blast
     qed
   qed
-  from system_step_removal_left[OF assms(13)]
+  from system_step_removal_left[OF assms(12)]
   have removal: "removal_left (system_removal sys')
                    \<subseteq> removal_left (system_removal sys) \<union> delete_dropped (system_delete sys)" .
-  from system_step_delete_dropped[OF assms(13)] show ?thesis
+  from system_step_delete_dropped[OF assms(12)] show ?thesis
   proof
     assume "delete_dropped (system_delete sys') \<subseteq> delete_dropped (system_delete sys)"
     with removal have "dropping sys' \<subseteq> dropping sys" by (auto simp: dropping_def)
@@ -1090,7 +1090,7 @@ proof -
         system_delete := delete_after,
         system_common := root_inject shared_after (system_common sys)
       \<rparr>" by blast
-    from dropping_commit[OF assms(1,2,3,9,10,11,13) rstep dstep eq]
+    from dropping_commit[OF assms(1,2,3,8,9,10,12) rstep dstep eq]
     have commit: "\<forall>index \<in> delete_dropped (system_delete sys').
                     index \<notin> live_indices sys' \<and> index \<in> system_minted_indices sys'" .
     from eq have "removal_left (system_removal sys') = removal_left (system_removal sys)" by simp
