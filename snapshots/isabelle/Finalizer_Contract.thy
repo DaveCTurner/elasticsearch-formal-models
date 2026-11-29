@@ -74,6 +74,9 @@ record finalize_shared = repository_ghosts +
 text \<open>
   The events at the interface: the request that starts a finalize, the request sent to the root
   protocol, the result that comes back, the report to the master and the cleanup list.
+  @{text Finalize_failure_reported} is the report of a finalize that failed on its own, before
+  any request went to the root protocol (a failed metadata write); a failure of the root write
+  comes back as the result @{text Publish_failed}.
 \<close>
 
 datatype finalizer_event =
@@ -81,6 +84,7 @@ datatype finalizer_event =
   | Root_write_sent root_write_request
   | Root_published root_write_result
   | Cleanup_emitted cleanup_request
+  | Finalize_failure_reported snapshot_id
 
 subsection \<open>Data-level definitions\<close>
 
