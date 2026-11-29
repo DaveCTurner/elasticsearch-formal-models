@@ -131,7 +131,7 @@ Events: `Root_requested` labels the start, `Root_answered (Published g)` the com
 `rely_root_references_stay` (RP-R3 b). Proved in every reachable state (`root_guarantee_holds`): RP-G1 `rp_g1_unique_claims`; RP-G2 `rp_g2_write_creates_root`,
 `root_index_blobs_write_once`; RP-G3 `rp_g3_write_before_reference`; RP-G4's task `rp_g4_atomic_commit`, `rp_g4_superseded_claim_fails` (the failed commit
 has no step, so the rejection is stated, not exercised); RP-G5 `rp_g5_safe_generation`, `rp_g5_corruption_detector_never_fires`, `root_generation_monotonic`;
-RP-G6 `rp_g6_commit_built_on_safe`; RP-G8 `rp_g8_master_read`. RP-G7 and every failure outcome are not modelled. FN's events `Root_write_sent` and
+RP-G6 `rp_g6_commit_built_on_safe`; RP-G8 `rp_g8_master_read`. RP-G4 and RP-G7 under an ambiguous write are proved for the component in `Root_Protocol_Faults` (`root_fault_step`, `root_fault_guarantee`, `rp_g4_failed_write_leaves_orphan`, `rp_g7_latest_is_greatest`, `rp_g7_resolution`; D80); they are not yet rules of the system step (M7.2). FN's events `Root_write_sent` and
 `Root_published` are not yet connected to `Root_requested` and `Root_answered` (M5.4).
 
 **The monolith** (still the evidence for the system-level theorems): 

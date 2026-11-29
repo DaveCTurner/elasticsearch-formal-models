@@ -1,6 +1,6 @@
 # Blob container (BC)
 
-Status: partly modelled (reliable store: one outcome per operation). Shared object. Per-row status: [status.md](status.md).
+Status: partly modelled (a write has the outcomes success, failure without effect and failure after taking effect, M7.1; the other operations one outcome). Shared object. Per-row status: [status.md](status.md).
 
 ## Java
 
@@ -79,8 +79,7 @@ operations late, and the container does not distinguish it from any other.
 `Blob_Container.thy` (the operations as sets of outcomes, with BC-G1, BC-G3 and BC-G4 as lemmas: `write_blob_frame`,
 `write_blob_create_if_absent_keeps_content`, `delete_blobs_absent_unchanged`; BC-G2 is how the store is a map),
 `Repository_Data.thy` (the blob names, `blob_shard`, `blob_children`, and the kinds), `Repository_Data_Cleanup.thy`
-(`restore_read_blob`, `cleanup_blob`). Each operation has a singleton outcome set, so the fault outcomes of the table above
-are added by extending the set (M7). `list_blobs_by_prefix` exists but no rule calls it (BC-G5 is unused until RP-G7).
+(`restore_read_blob`, `cleanup_blob`). `write_blob` has the three outcomes (`Write_succeeded` or `Already_exists` with the effect, `Write_failed` with no effect, `Write_failed` with the effect: the ambiguous write); the rules of the components name `Write_succeeded`. The other operations have singleton outcome sets, and a partial blob and a partial delete are added by extending the set (M9). `list_blobs_by_prefix` exists but no rule calls it (BC-G5 is unused until RP-G7).
 `index.latest` has no blob name in the model (H1).
 
 ## Open questions

@@ -60,6 +60,10 @@ Every clause or link is a `system => bool` definition `C`, with `C_initial` (for
 - `System_Settled_Links`: `entry_settled`, `entry_started`: a settled shard of an entry never starts again.
 - `System_Store_Typed`: `store_typed`, `link_store_typed`: every blob has content that fits its name.
 
+## Faults (M7.1)
+- `Blob_Container`: `write_blob` has the outcomes success, `Write_failed` without effect and `Write_failed` with effect (`write_blob_store_cases`, `write_blob_failed`, `write_blob_create_if_absent_absent`); the component rules name `Write_succeeded` (the root rule also allows `Already_exists`).
+- `Root_Protocol_Faults` (component only, not in `system_step`): `root_fault_step`, `root_fault_guarantee`, `root_fault_step_guarantee`, `rp_g4_failed_write_leaves_orphan`, `rp_g7_latest_is_greatest`, `rp_g7_resolution`. Positions `Fail_publish`, `Resolve_list`, `Resolve_read`, `Resolve_adopt`, `Resolve_copy` are constructors of `root_write` (clauses `True` in `root_write_ok`); the claim requires `pending = generation`.
+
 ## Obligations and closure
 - `System_Obligations`: `obligation_snapshot_status_previous` is a theorem (K1 and `link_snapshot_statuses_exact`); the locale `system_obligations` is removed (D66), so no hypothesis remains. History: it had one hypothesis, `obligation_removal_listed_blobs_unprotected`
   (the finalize and delete list halves and the container obligations are theorems: `System_Confinement` lemma P, `System_Closure` `live_set_step`) (`..._containers_unwritten` is now a lemma of `System_Removal_Obligations`); derived `obligation_shard_snapshot_statuses`.
