@@ -51,12 +51,9 @@ blob, partial delete) have no model yet: every operation has one outcome.
 | CS-G4 | not modelled | none | The data node reads the state directly (`start_snapshot_shard`, `report_shard_generation`). Stale views come with the zombie data node (M7 with the zombie data node, M9). |
 | CS-G5 | not modelled | none | Deferred on purpose (JAVA-7). |
 
-## SIP, snapshots in progress (M3-C)
+## SIP, snapshots in progress (M3-C; connected by M5.5; M5-C)
 
-Two models implement it. The **SIP machine** (`Snapshots_In_Progress*.thy`, M3.4) is blob-free, is its own contract and proves the
-rows marked below. It is **not connected to the monolith** (the system of M2, one snapshot in progress), on which every other
-contract is still proved. Rows say where each holds; no rely condition of another contract is marked discharged by the machine
-until the system layer uses it (M6).
+Two models implement it. The **SIP machine** (`Snapshots_In_Progress*.thy`, M3.4) is blob-free and proves the rows marked below. Since M5.5 it is a **component of the system** (`System_State`, `System_Steps`) and `system_closure` preserves its guarantee together with the others; the monolith (one snapshot in progress) is still the evidence for the rows that cite it and is retired at M6.6. Rows say where each holds. The rely rows of other contracts that cite a SIP guarantee are discharged at the system layer (see the System section and each row).
 
 | Id | Status | Evidence | Note |
 | --- | --- | --- | --- |
