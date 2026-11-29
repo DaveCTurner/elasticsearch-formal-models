@@ -1,5 +1,5 @@
 theory System_Obligations
-  imports System_Discharge System_Live_Set
+  imports System_Discharge System_Live_Indices
 begin
 
 section \<open>The obligations: the rely conjuncts that cross components\<close>

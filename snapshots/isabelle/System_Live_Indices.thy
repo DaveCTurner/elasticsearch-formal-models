@@ -294,4 +294,34 @@ proof -
     by blast
 qed
 
+subsection \<open>The live set\<close>
+
+text \<open>
+  The three clauses of the removal lists and the link of the lists in flight to the safe generation
+  that the proof of the roots needs (@{const live_publications}).
+\<close>
+
+definition live_set :: "system \<Rightarrow> bool"
+  where "live_set sys =
+    (live_used_uuids sys
+     \<and> live_fresh_snapshots sys
+     \<and> live_containers sys
+     \<and> live_root_blobs sys
+     \<and> live_publications sys
+     \<and> snapshot_links sys
+     \<and> live_delete_listed sys
+     \<and> container_links sys)"
+
+lemma live_set_initial:
+  assumes "system_initial sys"
+  shows "live_set sys"
+proof -
+  from assms have "removal_records (system_removal sys) = Map.empty"
+    by (simp add: system_initial_def system_removal.removal_initial_def)
+  then show ?thesis
+    by (simp add: live_set_def live_used_uuids_def live_fresh_snapshots_def live_containers_def
+        live_root_blobs_def snapshot_links_initial[OF assms] live_delete_listed_initial[OF assms]
+        live_publications_initial[OF assms] container_links_initial[OF assms])
+qed
+
 end
