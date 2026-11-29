@@ -295,3 +295,8 @@ we do not stop. Instead:
 Milestones are not blocked by an open entry. A milestone is done when its
 theorems are proved *relative to the recorded fixes*, with the entries
 listed in the README's status line.
+
+## Shared types between components (D64)
+
+Components never import other components (D1). A type that two components both use, because it is one concept of the Java, lives in a common base theory (data-level, imported by both and listed before them in `ROOT`), for example the shard snapshot status of
+`SnapshotsInProgress` that SIP keeps per shard and the shard snapshotter is handed. Do not duplicate the datatype in each component under two names.

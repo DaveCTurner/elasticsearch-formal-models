@@ -443,3 +443,8 @@ Entry format:
     written when the step before them has closed.
   - Why: the user asked to continue through the later milestones unsupervised; this order puts each document after the thing it describes.
   - Risk and how to reverse: the M6 steps may turn out small (the system closure is already unconditional) and can then be merged into fewer runs, with the subdivision stated.
+- **D64: Markers are renamed to the shard snapshot status, with a common base type (part of M5-R)** (user direction)
+  - Decision: the model's `Init_marker` is the Java's `ShardSnapshotStatus` in state `INIT` as seen by the data node, so it is renamed accordingly, and the status type is shared: SIP's per-shard status and the shard snapshotter's handed-over status become one
+    datatype in a common base theory. Components still never import components, but they may import common base types (CONVENTIONS.md, 'Shared types between components'). It is done in M5-R as a meaning-preserving rename with a statement comparison, after M5-AC.
+  - Why: user: 'marker' is not a term in the code; the user would call it `ShardSnapshotStatus`.
+  - Risk and how to reverse: a wide rename (`Init_marker`, `shard_markers`, `publish_markers`, the `link_marker*` links and their theories); if unifying the datatypes changes a statement, the agent does the rename and proposes the rest.
