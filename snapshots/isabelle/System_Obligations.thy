@@ -37,14 +37,52 @@ text \<open>
   guarantees. Its preservation by every step is a theorem of @{text System_Closure}.
 \<close>
 
-locale system_obligations =
-  assumes obligation_marker_previous:
-    "\<lbrakk> system_reachable sys; system_guarantee sys; live_set sys; marker_published sys sys' \<rbrakk> \<Longrightarrow>
-       (\<forall>marker_snapshot index shard uuid.
+text \<open>
+  The marker obligation is a theorem: the new marker names a generation that an entry of the
+  snapshots in progress holds as the initial generation of its shard (the publication step reads it
+  from the entry; the older markers by the exact markers), and the master holds the generation of
+  every entry (K1), so its blob is intact.
+\<close>
+
+lemma obligation_marker_previous:
+  assumes "system_reachable sys" and "system_guarantee sys" and "live_set sys"
+    and "marker_published sys sys'"
+  shows "(\<forall>marker_snapshot index shard uuid.
              Init_marker marker_snapshot index shard (Shard_generation uuid)
                \<in> system_markers (system_common sys')
              \<longrightarrow> shard_generation_blob_ok (system_store (system_common sys)) index shard uuid)"
-    and obligation_removal_listed_blobs_unprotected:
+proof (intro allI impI)
+  fix marker_snapshot index shard uuid
+  assume marker: "Init_marker marker_snapshot index shard (Shard_generation uuid)
+                    \<in> system_markers (system_common sys')"
+  from assms(3) have held_ok: "link_held_ok sys" and exact: "link_markers_exact sys"
+    by (simp_all add: live_set_def)
+  from assms(4) obtain entry index' shard' previous where entry: "entry \<in> set (entries (system_sip sys))"
+    and holds: "shards entry (index', shard') = Some (Snapshots_In_Progress.Shard_init previous)"
+    and common: "system_common sys' = (system_common sys)\<lparr>system_markers :=
+        insert (Init_marker (snapshot entry) index' shard' previous) (system_markers (system_common sys))\<rparr>"
+    by (auto simp: marker_published_def)
+  have "held_generation sys index shard uuid"
+  proof (cases "Init_marker marker_snapshot index shard (Shard_generation uuid)
+                  \<in> system_markers (system_common sys)")
+    case True
+    from exact[unfolded link_markers_exact_def, rule_format, OF True]
+    obtain entry2 where "entry2 \<in> set (entries (system_sip sys))"
+      and "shards entry2 (index, shard) = Some (Snapshots_In_Progress.Shard_init (Shard_generation uuid))"
+      by blast
+    then show ?thesis by (auto simp: held_generation_def shard_held_def)
+  next
+    case False
+    with marker common have "Init_marker marker_snapshot index shard (Shard_generation uuid)
+                             = Init_marker (snapshot entry) index' shard' previous" by simp
+    with entry holds show ?thesis by (auto simp: held_generation_def shard_held_def)
+  qed
+  with held_ok show "shard_generation_blob_ok (system_store (system_common sys)) index shard uuid"
+    by (simp add: link_held_ok_def)
+qed
+
+locale system_obligations =
+  assumes obligation_removal_listed_blobs_unprotected:
     "\<lbrakk> live_set sys; others_step Removal_component sys sys' \<rbrakk> \<Longrightarrow>
        system_removal.rely_removal_listed_blobs_unprotected
            (system_removal sys)
