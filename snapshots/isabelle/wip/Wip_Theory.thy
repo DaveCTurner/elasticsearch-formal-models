@@ -1403,4 +1403,108 @@ proof (cases rule: sip_step.cases)
   qed
 qed
 
+
+lemma finalizer_step_report_event:
+  assumes "finalizer_step local shared event local' shared'"
+    and "local = Some (Report_finalized snapshot_id expected existing new_data published cleanup_list)"
+  shows "event = Some (Finalize_reported (Finalize_done snapshot_id published))
+         \<and> local' = Some (Emit_cleanup_list snapshot_id expected existing new_data published cleanup_list)"
+  using finalizer_step_shape[OF assms(1)] assms(2) by (elim disjE exE conjE) auto
+
+lemma system_step_finalize_report:
+  assumes step: "system_step participants sys sys'"
+    and before: "system_finalize sys = Some (Report_finalized snapshot_id expected existing new_data published cleanup_list)"
+    and after: "system_finalize sys' = Some (Emit_cleanup_list snapshot_id' expected' existing' new_data' published' cleanup_list')"
+  shows "sip_step (system_sip sys)
+           (Some (Receive_finalize_response (Finalize_done snapshot_id published))) (system_sip sys')
+         \<and> snapshot_id' = snapshot_id \<and> existing' = existing \<and> new_data' = new_data
+         \<and> published' = published \<and> cleanup_list' = cleanup_list"
+  using step
+proof (cases rule: system_step.cases)
+  case (finalize_report response finalize_after sip_after)
+  from finalizer_step_report_event[OF finalize_report(2) before] finalize_report(3,4) after
+  show ?thesis by simp
+next
+  case (finalize_alone finalize_after shared_after)
+  from finalizer_step_report_event[OF finalize_alone(2) before] show ?thesis by simp
+next
+  case (finalize_request request finalize_after sip_after)
+  from finalizer_step_report_event[OF finalize_request(3) before] show ?thesis by simp
+next
+  case (root_request_finalize request finalize_after root_after)
+  from finalizer_step_report_event[OF root_request_finalize(2) before] show ?thesis by simp
+next
+  case (root_publish_finalize result root_after shared_after finalize_after)
+  from finalizer_step_report_event[OF root_publish_finalize(3) before] show ?thesis by simp
+next
+  case (finalize_list request finalize_after removal_after)
+  from finalizer_step_report_event[OF finalize_list(2) before] show ?thesis by simp
+qed (use before after in simp_all)
+
+definition link_held_cleanup :: "system \<Rightarrow> bool"
+  where "link_held_cleanup sys =
+    (\<forall>snapshot_id expected existing new_data published cleanup_list index shard uuid.
+       system_finalize sys = Some (Emit_cleanup_list snapshot_id expected existing new_data published cleanup_list)
+       \<longrightarrow> Shard_generation_blob index shard uuid \<in> cleanup_list
+       \<longrightarrow> \<not> held_generation sys index shard uuid)"
+
+text \<open>
+  The cleanup list of a finalize names a shard generation blob only when the old data held the
+  generation and the new data replaces it, and then the commit that the finalize reports leaves no
+  copy of the generation in the master's state.
+\<close>
+
+lemma cleanup_list_shard_generation:
+  assumes "Shard_generation_blob index shard uuid \<in> cleanup_old_metadata_blobs expected published existing new_data"
+  shows "shard_generations existing index shard = Some (Shard_generation uuid)
+         \<and> (\<exists>updated. shard_generations new_data index shard = Some updated
+                       \<and> updated \<noteq> Shard_generation uuid)"
+  using assms
+  by (auto simp: cleanup_old_metadata_blobs_def obsolete_root_blobs_def obsolete_shard_generation_blobs_def)
+
+lemma link_held_cleanup_report:
+  assumes guarantee: "system_guarantee sys" and fc: "link_finalize_copy sys" and data: "link_finalize_data sys"
+    and fresh: "link_generations_chosen sys"
+    and step: "system_step participants sys sys'"
+    and before: "system_finalize sys = Some (Report_finalized snapshot_id expected existing new_data published cleanup_list)"
+    and after: "system_finalize sys' = Some (Emit_cleanup_list snapshot_id expected existing new_data published cleanup_list)"
+    and member: "Shard_generation_blob index shard uuid \<in> cleanup_list"
+    and ok: "cleanup_list = cleanup_old_metadata_blobs expected published existing new_data"
+  shows "\<not> held_generation sys' index shard uuid"
+proof -
+  from guarantee have sip: "queueing (system_sip sys)" "distinct_snapshots (system_sip sys)"
+    by (simp_all add: system_guarantee_def sip_guarantee_def)
+  from fresh have ordered: "success_chain_ordered (system_sip sys)"
+    by (simp add: link_generations_chosen_def generations_fresh_def)
+  from system_step_finalize_report[OF step before after]
+  have sstep: "sip_step (system_sip sys)
+          (Some (Receive_finalize_response (Finalize_done snapshot_id published))) (system_sip sys')" by simp
+  from cleanup_list_shard_generation[of index shard uuid expected published existing new_data] member ok
+  obtain updated where old_gen: "shard_generations existing index shard = Some (Shard_generation uuid)"
+    and new_gen: "shard_generations new_data index shard = Some updated"
+    and differs: "updated \<noteq> Shard_generation uuid" by auto
+  from fc before have copy: "delete_done_shard_generations existing (index, shard)
+        = repository_shard_generations (system_sip sys) (index, shard)"
+    by (auto simp: link_finalize_copy_def)
+  with old_gen have old: "repository_shard_generations (system_sip sys) (index, shard) = Shard_generation uuid"
+    by (simp add: delete_done_shard_generations_def)
+  from data before have "finalize_data_from_entry (system_sip sys) snapshot_id new_data"
+    by (auto simp: link_finalize_data_def)
+  then obtain entry0 where member0: "entry0 \<in> set (entries (system_sip sys))" and snap: "snapshot entry0 = snapshot_id"
+    and gens: "\<And>key. delete_done_shard_generations new_data key
+         = (case shards entry0 key of Some (Snapshots_In_Progress.Shard_success success) \<Rightarrow> success
+            | _ \<Rightarrow> repository_shard_generations (system_sip sys) key)"
+    by (auto simp: finalize_data_from_entry_def)
+  from gens[of "(index, shard)"] new_gen have updated_eq: "updated = (case shards entry0 (index, shard) of
+        Some (Snapshots_In_Progress.Shard_success success) \<Rightarrow> success
+        | _ \<Rightarrow> repository_shard_generations (system_sip sys) (index, shard))"
+    by (simp add: delete_done_shard_generations_def)
+  then obtain success where success: "shards entry0 (index, shard) = Some (Snapshots_In_Progress.Shard_success success)"
+    and "updated = success"
+    using differs old by (auto split: option.splits shard_status.splits)
+  with differs old have "success \<noteq> repository_shard_generations (system_sip sys) (index, shard)" by simp
+  from sip_commit_no_old_generation[OF sip(1) ordered sip(2) sstep member0 snap success this]
+  show ?thesis using old by (simp add: held_generation_def)
+qed
+
 end
