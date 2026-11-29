@@ -8,8 +8,8 @@ lemma restore_step_runs L147-L174
 definition register_indices L178-L180
 definition live_indices L182-L186
 lemma shard_step_record_keys L188-L197
-lemma system_step_sip_indices L199-L204
-lemma live_indices_entries L206-L229
-lemma live_indices_records L231-L275
-lemma live_indices_restores L277-L331
-lemma finalizer_step_shape L335-L409
+lemma system_step_sip_indices L199-L205
+lemma live_indices_entries L207-L232
+lemma live_indices_records L234-L278
+lemma live_indices_restores L280-L334
+lemma finalizer_step_shape L338-L412
