@@ -322,3 +322,9 @@ Entry format:
     Links (`System_Container_Links`) say where a component first gets an id. The container obligations use L3 at `sys'` (the tails do not move) and a state lemma that a footprint blob in a container has the container's index in `live_indices`.
   - Why: it replaces a per-component, per-clause case analysis of L3 by six small set inclusions, and the obligations need no step induction.
   - Risk and how to reverse: none for the model; it is a proof structure. The links must each be preserved by the 20 rules.
+- **D44: Restores that never fail for missing objects in the owning cluster are a later milestone, M18** (user direction)
+  - Decision: a running restore in the cluster that owns (has write access to) the repository should not fail because objects are missing, and a restore that cannot be served should fail before shards are
+    created (JAVA-9: failed recoveries leave the cluster `red`). This is not repository corruption, so it is deferred to M18, after the takeover milestone M11. Until then the model assumes JAVA-9's fix
+    (`restore_starts_safe`, D42) and RS-G2 is read as "while in use".
+  - Why: user: model it eventually, defer it.
+  - Risk and how to reverse: until M18 the theorems depend on JAVA-9's fix.

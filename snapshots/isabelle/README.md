@@ -460,12 +460,19 @@ milestones teach us more. Every milestone ends with a code review (M<n>-R) and a
   change, and the create's capture of the metadata followed by its read of the data. It is the model of JAVA-12 (the ordering race) and of the
   baseline problem of JAVA-6 as seen by readers of the cache, and it restates A11's assumption (the create reads the safe data current when its
   task runs) as a theorem about this local view. Its own milestone, as requested.
+- **M18, restores in the owning cluster do not fail for missing objects (later, after M11; not a repository-integrity property).** In the cluster that owns
+  the repository (has write access), a running restore never hits a missing blob: no restore fails because a delete, a cleanup or a tail removed what it
+  needs, and a restore that cannot be served fails **before** any shard is created (no shards whose recoveries then fail, no `red` cluster health; JAVA-9). It
+  strengthens RS-G2 from "the snapshot stays readable while in use" to "a restore that has started never fails on a missing object", which includes the
+  window between the restore's reads and its in-use marker. Safety of the repository is unaffected; this is a property of the cluster's behaviour. It needs the
+  restore's read of the data and its marker to be modelled as separate steps (the model sets the marker at the start, as the contract says), and the fixed
+  behaviour of JAVA-9 as the assumption it replaces (the guard `restore_starts_safe`, D42).
 
 Liveness is not planned. The modelling effort is for safety.
 
 Candidate Java issues in `JAVA_ISSUES.md` are resolved when their milestone arrives, not before: JAVA-3 at M5
 (reasoned not an issue, confirmed by the delete proof), JAVA-4, JAVA-6 and JAVA-8 at M7, JAVA-1 and JAVA-2 at M9,
-JAVA-7 at M16, JAVA-12 at M17.
+JAVA-7 at M16, JAVA-12 at M17, JAVA-9 at M18.
 
 If M1 to M5 turn out painful, change the abstraction before continuing. They
 are the cheapest place to discover that it is wrong.
