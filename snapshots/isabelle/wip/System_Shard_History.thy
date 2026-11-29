@@ -549,5 +549,6 @@ next
       with unchanged Shard_queued show ?thesis by simp
     qed
   qed
+qed
 
 end
