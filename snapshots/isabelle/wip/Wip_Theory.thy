@@ -790,4 +790,156 @@ next
   qed
 qed
 
+
+section \<open>The containers of the tails are not those of a held generation\<close>
+
+fun event_containers :: "removal_event option \<Rightarrow> index_id set"
+  where "event_containers (Some (Delete_list_received (Delete_cleanup_list blobs containers))) = containers"
+  | "event_containers event = {}"
+
+lemma removal_step_containers:
+  assumes "system_removal.removal_step local shared event local' shared'"
+    and "removal_records local' key = Some entry" and "index \<in> removal_containers_left entry"
+  shows "(\<exists>entry0. removal_records local key = Some entry0 \<and> index \<in> removal_containers_left entry0)
+         \<or> index \<in> event_containers event"
+  using assms(1)
+  unfolding system_removal.removal_step_def system_removal.removal_create_record_def
+    system_removal.removal_remove_blob_def system_removal.removal_list_container_def
+    system_removal.removal_finish_record_def
+proof (elim disjE conjE exE)
+  fix blobs key1
+  assume "event = Some (Finalize_list_received (Cleanup_list blobs))"
+    and "local' = local\<lparr>removal_records := (removal_records local)(key1 \<mapsto> \<lparr>
+              removal_list_blobs = blobs, removal_list_containers = {}, removal_blobs_left = blobs,
+              removal_containers_left = {}\<rparr>), removal_received := insert (blobs, {}) (removal_received local)\<rparr>"
+  with assms(2,3) show ?thesis by (cases "key = key1") auto
+next
+  fix blobs containers key1
+  assume "event = Some (Delete_list_received (Delete_cleanup_list blobs containers))"
+    and "local' = local\<lparr>removal_records := (removal_records local)(key1 \<mapsto> \<lparr>
+              removal_list_blobs = blobs, removal_list_containers = containers, removal_blobs_left = blobs,
+              removal_containers_left = containers\<rparr>), removal_received := insert (blobs, containers) (removal_received local)\<rparr>"
+  with assms(2,3) show ?thesis by (cases "key = key1") auto
+next
+  fix key1 blob1 old_record response store1
+  assume "removal_records local key1 = Some old_record"
+    and "local' = local\<lparr>removal_records := (removal_records local)
+           (key1 \<mapsto> old_record\<lparr>removal_blobs_left := removal_blobs_left old_record - {blob1}\<rparr>)\<rparr>"
+  with assms(2,3) show ?thesis by (cases "key = key1") auto
+next
+  fix key1 container1 old_record found store1
+  assume "removal_records local key1 = Some old_record"
+    and "local' = local\<lparr>removal_records := (removal_records local)
+           (key1 \<mapsto> old_record\<lparr>removal_blobs_left := removal_blobs_left old_record \<union> found,
+                         removal_containers_left := removal_containers_left old_record - {container1}\<rparr>)\<rparr>"
+  with assms(2,3) show ?thesis by (cases "key = key1") auto
+next
+  fix key1 old_record
+  assume "removal_records local key1 = Some old_record"
+    and "local' = local\<lparr>removal_records := (removal_records local)(key1 := None)\<rparr>"
+  with assms(2,3) show ?thesis by (cases "key = key1") auto
+qed
+
+lemma link_held_containersD:
+  assumes "link_held_containers sys" and "removal_records (system_removal sys) key = Some entry"
+    and "held_generation sys index shard uuid"
+  shows "index \<notin> removal_containers_left entry"
+  using assms unfolding link_held_containers_def by blast
+
+lemma link_held_containers_step:
+  assumes guarantee: "system_guarantee sys" and containers: "link_held_containers sys"
+    and pending: "link_held_pending sys" and dropping: "dropping_containers sys"
+    and wellformed: "link_data_wellformed sys"
+    and step: "system_step participants sys sys'"
+  shows "link_held_containers sys'"
+  unfolding link_held_containers_def
+proof (intro allI impI)
+  fix key entry index shard uuid
+  assume entry': "removal_records (system_removal sys') key = Some entry"
+    and held': "held_generation sys' index shard uuid"
+  show "index \<notin> removal_containers_left entry"
+  proof
+    assume in': "index \<in> removal_containers_left entry"
+    from removal_step_shape[OF step] show False
+    proof (elim disjE exE conjE)
+      assume same: "system_removal sys' = system_removal sys"
+      from entry' same in' have entry: "removal_records (system_removal sys) key = Some entry" by simp
+      have dropped: "index \<in> dropping sys"
+        using entry in' by (auto simp: dropping_def removal_left_def ran_def)
+      with dropping have not_live: "index \<notin> live_indices sys" by (simp add: dropping_containers_def)
+      from held_step[OF step held'] show False
+      proof (elim disjE exE conjE)
+        assume "held_generation sys index shard uuid"
+        with link_held_containersD[OF containers entry] in' show False by blast
+      next
+        fix snapshot_id
+        assume "system_shard sys (index, shard) = Some (Report_result snapshot_id index shard uuid)"
+        then have "index \<in> shard_record_indices (system_shard sys)" by (auto simp: shard_record_indices_def)
+        with not_live show False by (simp add: live_indices_def)
+      next
+        fix run rewrite_map new_data published removals
+        assume position: "system_delete sys = Some (Report_deleted run rewrite_map new_data published removals)"
+          and gen: "shard_generations new_data index shard = Some (Shard_generation uuid)"
+        from wellformed position have "data_wellformed new_data"
+          by (simp add: link_data_wellformed_def delete_data_wellformed_def)
+        from data_wellformedD[OF this, of index shard] gen have "index \<in> data_indices new_data" by simp
+        then have "index \<in> delete_indices (system_delete sys)" using position by (simp add: delete_indices_def)
+        with not_live show False by (simp add: live_indices_def)
+      qed
+    next
+      fix rem_after shared_after
+      assume rstep: "system_removal.removal_step (system_removal sys) (removal_shared_of sys) None rem_after shared_after"
+        and rem': "system_removal sys' = rem_after" and sip: "system_sip sys' = system_sip sys"
+      from entry' rem' have entry'': "removal_records rem_after key = Some entry" by simp
+      from removal_step_containers[OF rstep entry'' in'] obtain entry0 where
+        "removal_records (system_removal sys) key = Some entry0" "index \<in> removal_containers_left entry0"
+        by auto
+      with held' sip have "held_generation sys index shard uuid" by (simp add: held_generation_def)
+      with link_held_containersD[OF containers \<open>removal_records (system_removal sys) key = Some entry0\<close>]
+        \<open>index \<in> removal_containers_left entry0\<close> show False by blast
+    next
+      fix request finalize_after rem_after
+      assume rstep: "system_removal.removal_step (system_removal sys) (removal_shared_of sys)
+                       (Some (Finalize_list_received request)) rem_after (removal_shared_of sys)"
+        and rem': "system_removal sys' = rem_after" and sip: "system_sip sys' = system_sip sys"
+      from entry' rem' have entry'': "removal_records rem_after key = Some entry" by simp
+      from removal_step_containers[OF rstep entry'' in'] obtain entry0 where
+        "removal_records (system_removal sys) key = Some entry0" "index \<in> removal_containers_left entry0"
+        by (cases request) auto
+      with held' sip have "held_generation sys index shard uuid" by (simp add: held_generation_def)
+      with link_held_containersD[OF containers \<open>removal_records (system_removal sys) key = Some entry0\<close>]
+        \<open>index \<in> removal_containers_left entry0\<close> show False by blast
+    next
+      fix request delete_after rem_after
+      assume dstep: "delete_step (system_delete sys) (delete_view (system_common sys))
+                       (Some (Removal_emitted request)) delete_after (delete_view (system_common sys))"
+        and rstep: "system_removal.removal_step (system_removal sys) (removal_shared_of sys)
+                       (Some (Delete_list_received request)) rem_after (removal_shared_of sys)"
+        and rem': "system_removal sys' = rem_after" and sip: "system_sip sys' = system_sip sys"
+      obtain blobs containers_list where request: "request = Delete_cleanup_list blobs containers_list"
+        by (cases request)
+      from delete_step_removal_emitted[OF dstep[unfolded request]] obtain run rewrite_map new_data published where
+        position: "system_delete sys = Some (Emit_removal_list run rewrite_map new_data published (blobs, containers_list))"
+        by blast
+      from held' sip have held: "held_generation sys index shard uuid" by (simp add: held_generation_def)
+      from entry' rem' have entry'': "removal_records rem_after key = Some entry" by simp
+      from removal_step_containers[OF rstep entry'' in']
+      have "(\<exists>entry0. removal_records (system_removal sys) key = Some entry0
+                  \<and> index \<in> removal_containers_left entry0) \<or> index \<in> containers_list"
+        by (simp add: request)
+      then show False
+      proof
+        assume "\<exists>entry0. removal_records (system_removal sys) key = Some entry0
+                  \<and> index \<in> removal_containers_left entry0"
+        then obtain entry0 where "removal_records (system_removal sys) key = Some entry0"
+          "index \<in> removal_containers_left entry0" by blast
+        with link_held_containersD[OF containers _ held] show False by blast
+      next
+        assume "index \<in> containers_list"
+        with pending held position show False by (auto simp: link_held_pending_def pending_containers_def)
+      qed
+    qed
+  qed
+qed
+
 end
