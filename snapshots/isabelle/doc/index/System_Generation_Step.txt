@@ -2,9 +2,9 @@
 lemma link_register_safe_step L7-L261
 definition link_expected_safe L272-L279
 lemma link_expected_safe_initial L281-L284
-lemma finalizer_step_expected_safe L286-L294
-lemma delete_step_expected_safe L296-L303
-lemma link_expected_safe_transfer L305-L319
-lemma link_expected_safe_step L321-L459
-lemma expected_is_register_generation(1) L466-L515
-lemma expected_is_register_generation(2) L466-L515
+lemma finalizer_step_expected_safe L286-L297
+lemma delete_step_expected_safe L299-L306
+lemma link_expected_safe_transfer L308-L322
+lemma link_expected_safe_step L324-L465
+lemma expected_is_register_generation(1) L472-L521
+lemma expected_is_register_generation(2) L472-L521

@@ -12,4 +12,4 @@ lemma system_step_sip_indices L199-L205
 lemma live_indices_entries L207-L232
 lemma live_indices_records L234-L278
 lemma live_indices_restores L280-L334
-lemma finalizer_step_shape L338-L412
+lemma finalizer_step_shape L338-L411

@@ -3,4 +3,4 @@ lemma data_indices_finalize_add_snapshot L13-L18
 lemma delete_read_old_data_at L20-L38
 lemma delete_step_indices L40-L120
 lemma finalize_read_existing_data_at L122-L154
-lemma finalizer_step_indices L156-L234
+lemma finalizer_step_indices L156-L247

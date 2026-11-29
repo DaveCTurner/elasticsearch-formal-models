@@ -11,3 +11,4 @@ lemma cleanup_excludes_operations_preserved L365-L426
 lemma restores_not_deleted_preserved L428-L547
 lemma exclusion_preserved L549-L555
 lemma cleanup_not_with_write L562-L580
+lemma sip_step_finalizing_keeps_entry L590-L614
