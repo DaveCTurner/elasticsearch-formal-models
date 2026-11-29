@@ -10,10 +10,10 @@ lemma link_rewrites_fresh_initial L135-L138
 lemma link_rewrites_fresh_step L140-L392
 lemma remove_snapshots_generation L397-L402
 lemma finalize_existing_in_used L404-L414
-lemma link_held_cleanup_step L416-L595
-lemma link_held_pending_delete_report L606-L649
-lemma delete_no_records L654-L677
-lemma system_step_shard_delete L679-L682
-lemma generation_blobs_shrink L684-L689
-lemma delete_removals_uuid_chosen L691-L707
-lemma link_held_cleanup_initial L709-L712
+lemma link_held_cleanup_step L416-L589
+lemma link_held_pending_delete_report L600-L640
+lemma delete_no_records L645-L668
+lemma system_step_shard_delete L670-L673
+lemma generation_blobs_shrink L675-L680
+lemma delete_removals_uuid_chosen L682-L698
+lemma link_held_cleanup_initial L700-L703

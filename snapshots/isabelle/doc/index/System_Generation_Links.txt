@@ -14,10 +14,10 @@ lemma sip_step_safe_cases L211-L221
 lemma sip_step_send_finalize L223-L229
 lemma sip_step_send_delete L231-L234
 lemma sip_step_finalize_done L236-L243
-lemma sip_step_delete_done L245-L249
+lemma sip_step_delete_published L245-L249
 lemma root_step_generation_stays L253-L257
 lemma root_step_published L259-L266
 lemma slots_exclusive L268-L273
-definition link_register_safe L281-L287
-lemma link_register_safe_initial L289-L294
-lemma link_register_safe_transfer L296-L333
+definition link_register_safe L281-L283
+lemma link_register_safe_initial L285-L290
+lemma link_register_safe_transfer L292-L297

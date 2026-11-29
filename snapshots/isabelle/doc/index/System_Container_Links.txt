@@ -9,7 +9,7 @@ definition register_indices L178-L180
 definition live_indices L182-L186
 lemma shard_step_record_keys L188-L197
 lemma system_step_sip_indices L199-L205
-lemma live_indices_entries L207-L232
-lemma live_indices_records L234-L278
-lemma live_indices_restores L280-L334
-lemma finalizer_step_shape L338-L396
+lemma live_indices_entries L207-L233
+lemma live_indices_records L235-L279
+lemma live_indices_restores L281-L335
+lemma finalizer_step_shape L339-L397

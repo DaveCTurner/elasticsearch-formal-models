@@ -9,10 +9,10 @@ definition live_containers L122-L129
 definition live_root_blobs L131-L135
 lemma sip_guarantee_write_task(1) L145-L150
 lemma sip_guarantee_write_task(2) L145-L150
-lemma sip_step_safe_generation L152-L172
-lemma sip_step_finalize_response L174-L181
-lemma sip_step_delete_done L183-L187
-lemma system_step_safe_generation L189-L202
-definition live_publications L212-L225
-lemma live_publications_initial L227-L234
-lemma live_publications_step L236-L371
+lemma sip_step_safe_generation L152-L178
+lemma sip_step_finalize_response L180-L187
+lemma sip_step_delete_done L189-L193
+lemma system_step_safe_generation L195-L208
+definition live_publications L218-L231
+lemma live_publications_initial L233-L240
+lemma live_publications_step L242-L375

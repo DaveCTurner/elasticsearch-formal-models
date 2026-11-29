@@ -3,4 +3,5 @@ lemma queueing_same_entries L15-L22
 lemma latest_generation_all_same L26-L28
 lemma chain_rebase_entries L30-L38
 lemma queueing_finalize L40-L190
-lemma queueing_finish_delete L194-L280
+lemma queueing_publish_delete L194-L222
+lemma queueing_finish_delete L224-L301

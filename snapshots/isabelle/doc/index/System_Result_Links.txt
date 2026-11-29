@@ -8,5 +8,5 @@ lemma hand_over_shard_keeps L32-L58
 lemma start_queued_shards_keeps L60-L91
 lemma rebase_entries_keeps L93-L96
 lemma rewrite_generations_keeps L98-L107
-lemma sip_step_entries_keeps L109-L178
-lemma distinct_snapshots_same L180-L184
+lemma sip_step_entries_keeps L109-L177
+lemma distinct_snapshots_same L179-L183

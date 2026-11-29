@@ -12,5 +12,5 @@ lemma finalize_closure L125-L137
 lemma delete_closure L139-L151
 lemma restore_closure L153-L165
 lemma live_set_base_step L167-L225
-lemma live_set_step L233-L294
-lemma obligation_removal_container_blobs_unprotected L303-L344
+lemma live_set_step L233-L296
+lemma obligation_removal_container_blobs_unprotected L305-L346
