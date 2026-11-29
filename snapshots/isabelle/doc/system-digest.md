@@ -85,3 +85,8 @@ Every clause or link is a `system => bool` definition `C`, with `C_initial` (for
 `root_publish_finalize` (Root, Finalize, SIP) and `root_publish_delete` (Root, Delete, SIP) change the register and the master's safe generation in one step, so `link_register_safe` (`System_Generation_Links`) is the equality of the two in every state and
 `link_register_safe_step` (`System_Generation_Step`) is short. The SIP events are `Receive_finalize_response`, `Receive_delete_published` (commit) and `Receive_delete_done` (removal of the entry); the SIP rules are `finalize_snapshot_done`, `publish_delete_snapshots`,
 `finish_delete_snapshots`. `link_report_copy` (`System_Held_Containers`) is the delete's copy at `Report_deleted`.
+
+## M6.1 additions (after `System_Create_Safety`)
+- `System_Sound_History`: `link_history_sound` (not in `live_set`: proved by induction over `system_reachable`, `history_sound_at_safe_generation`, D75), `history_sound_finalize`, `names_step`, `delete_start_guards_implied`.
+- `System_Snapshot_Safety`: `finalized`, `delete_started`, `safe_data_step` (what a step does to the data at the safe generation: kept, finalize commit, delete commit), `created_snapshot_restorable`, `finalized_stays`, `no_lost_updates`, `finalize_start_blobs_absent`.
+- `finalize_data_from_entry` (System_Shard_Generation_Links) now has the argument `existing` and says the snapshot is new and `new_data = add_snapshot snapshot (entry_shard_results entry) metas existing`.

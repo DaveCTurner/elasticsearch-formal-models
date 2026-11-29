@@ -1,4 +1,4 @@
-# M6.1 report (in progress: Part 0 mostly done, Part 2 begun; the step continues under the same id)
+# M6.1 report (done)
 
 ## Done and committed (all in ROOT, full build green)
 - **SH-G6 at the component** (D71): history ghost in `Upload_data`, `Report_result`; `record_entries_agree`; `write_generation_blob` aborts on a duplicate name. System link `history_follows`/`record_history` in `link_records_init`.
@@ -24,13 +24,29 @@
 | `targets <> {}`, status published, `history name = None`, `reused <= listed_files history` | faithful Java conditions / modelling choices | keep |
 | `create_indices_ok`, `create_name_ok`, `restore_starts_safe`, `event_snapshots disjoint system_created` | explicit assumptions A11/JAVA-10/12, JAVA-9, A3, D72 | keep |
 
-## Not done, in order, for the next agent
-1. **`link_history_sound`** (`repository_data_at store safe = Some data -> delete_data_sound store data`). Steps: (a) every step that keeps the safe generation: `delete_data_sound_stays` (Delete_Snapshots_Rely) with `blobs_kept (referenced_blobs data)`, from `repository_never_corrupted`-style intactness before and after (needs `root_guarantee` of sys', available from the closure lemmas in `System_Closure`)
-   and `system_step_store(1)`; (b) delete commit (`root_publish_delete`): the delete's `Await_publication` position invariant (`delete_position_ok`, `inj_on` and `history_sound` of `new_data`); (c) finalize commit (`root_publish_finalize`): needs `new_data = finalize_add_snapshot snapshot results metas existing` as a conjunct of `finalize_position_ok` at `Await_publication` and `Emit_cleanup_list`
-   (new component conjunct; created at `finalize_send_write_index_gen`, line about 288 of `Finalizer_Contract`), `existing` = the data at the safe generation (slot held, `link_expected_safe`, `link_finalize_copy`), and for each shard of S and each older snapshot T: `shard_chain_ok_extends_end`/`generation_extends_trans` give the entry of T in `g_F` (K1 for presence).
-2. **Names**: the link "names of the entries and names of the snapshots of the data at the safe generation are disjoint, and entry names are distinct" (create: `create_name_ok` + the rule's own check; finalize commit adds `name F` and removes the entry; delete commit shrinks the data), then `inj_on snapshot_name_of (snapshots data)` follows; combine with 1.
-3. Remove the guards `delete_data_sound`, `finalize_results_ok` as in D73 (or keep them with a redundancy lemma and say so), prove the remaining audit rows (`targets <= snapshots old`, root blobs absent).
-4. **Part 2 remaining**: `created_snapshot_restorable`, `no_lost_updates` (needs ghosts or definitions for `finalized` and `delete_started`: the data at the safe generation containing S, a deletion entry naming S), compared with `Safety.thy`.
-5. Update `steps/README.md` to done when 1 to 4 are finished, `doc/contracts/status.md`, the digest, and regenerate the theory index.
+## Finished in the last run (all in ROOT, green)
+- `System_Sound_History`: `link_history_sound` and `history_sound_at_safe_generation` (reachable-state induction, D75: it is not a `live_set` clause because its step needs the guarantees after the step), `delete_start_guards_implied`.
+- `System_Snapshot_Safety`: `created_snapshot_restorable`, `finalized_stays`, `no_lost_updates`, `finalize_start_blobs_absent`; `finalized`/`delete_started` defined from the state.
+- `finalize_data_from_entry` extended (argument `existing`, snapshot new, built data).
 
-Build command: `isabelle build -b -o threads=8 -o parallel_proofs=1 -o timeout=300 -o quick_and_dirty=false -D .` (last line: `Finished Snapshots`).
+## Final guard audit
+| Guard | Kind | Result |
+| --- | --- | --- |
+| `finalize_results_covered` | assumption in disguise | proved and removed (D73) |
+| `finalize_results_ok`, `intact expected` (finalize) | consequence | proved implied (`finalize_start_guards_implied`) |
+| root `meta-`/`snap-` blobs absent (finalize) | consequence | proved implied (`finalize_start_blobs_absent`, from `link_store` and the idle finalizer) |
+| `delete_data_sound`, `intact expected` (delete) | consequence | proved implied (`delete_start_guards_implied`) |
+| delete `targets <> {}`, `targets <= snapshots old` | master input not tied to the data | recorded assumption: Java resolves names against the repository data (`SnapshotsService`), `removeSnapshots` refuses a missing snapshot; failure not modelled |
+| `history name = None`, `reused <= listed_files history`, status published | faithful Java conditions | keep |
+| `create_indices_ok`, `create_name_ok`, `restore_starts_safe`, `event_snapshots` disjoint | explicit assumptions A11/JAVA-10/12, A3/JAVA-8 | keep, reasons in status.md |
+
+## Statements against the monolith (`Safety.thy`)
+| System theorem | Monolith | |
+| --- | --- | --- |
+| `repository_never_corrupted`, `index_blobs_write_once`, `blobs_never_overwritten`, `generation_monotonic` | same names | same (register generation = safe generation, `link_register_safe`) |
+| `blobs_immutable` | `finalized_snapshot_blobs_never_change` | weaker only in allowing removal of an unreferenced blob; for every blob |
+| `created_snapshot_restorable` | same | stronger: no delete premise; `finalized` = in the data at the safe generation, defined from the state |
+| `finalized_stays` | `finalized_in_safe_data` / the history | same content, by one step, until a `Delete_started` entry names the snapshot |
+| `no_lost_updates` | same | different form: about each root blob written (its data contains every finalized, not delete-started snapshot); with `finalized_stays` the same content, no ghost of the finalization generation |
+
+The delete's targets condition is the only assumption left from D70. Build: `isabelle build -b -o threads=8 -o parallel_proofs=1 -o timeout=300 -o quick_and_dirty=false -D .` (last line `Finished Snapshots`).

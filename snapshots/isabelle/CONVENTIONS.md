@@ -138,6 +138,8 @@ snapshots/isabelle/
   System_Obligations.thy  the obligations that remain, as the hypotheses of a locale (each takes the live set as a premise), and the marker conjuncts derived from the publication fact
   System_Closure.thy      the closure theorem: every step preserves every component's guarantee given the live set, and guarantee and live set hold together in every reachable state
   System_Create_Safety.thy  the use-case theorems of the create use case at the system layer, each from `system_guarantee_and_live_set`
+  System_Sound_History.thy  `link_history_sound` (sound shard history and distinct names at the safe generation), over the reachable states; `delete_start_guards_implied`
+  System_Snapshot_Safety.thy  `finalized`, `delete_started`, `created_snapshot_restorable`, `finalized_stays`, `no_lost_updates`, `finalize_start_blobs_absent`
   Map_Utilities.thy       map restriction, update and domain lemmas (only if shared by several theories)
 
   Blob_Container.thy      BlobContainer: blobs, operations and their outcomes

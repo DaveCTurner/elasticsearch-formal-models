@@ -43,7 +43,7 @@ names and invariants earlier ones chose.
 | M5-AC | [M5-AC.md](M5-AC.md) | The SIP commit is atomic with the register's safe-generation update (D60, user-confirmed); drop the two-step window and its links and guards | done |
 | M5-R | [M5-R.md](M5-R.md) | Review and refactor M5 | done (8dd0f98); the oversized theories that remain are accepted, D69 |
 | M5-C | [M5-C.md](M5-C.md) | Contract review of M5 | done (21dce3e) |
-| M6.1 | [M6-1.md](M6-1.md) | Use case: create a snapshot, from the contracts | in progress (Part 0 partly done, see M6-1-report.md) |
+| M6.1 | [M6-1.md](M6-1.md) | Use case: create a snapshot, from the contracts | done (see M6-1-report.md; the delete targets guard stays an assumption) |
 | M6.2 | M6-2.md | Use case: delete, `delete_is_all_or_nothing`, non-vacuous `delete_started` | todo |
 | M6.3 | M6-3.md | Use case: concurrent snapshots | todo |
 | M6.4 | M6-4.md | Use case: snapshot and delete concurrently, abort, dedup-versus-delete | todo |
