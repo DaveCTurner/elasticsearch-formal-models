@@ -148,3 +148,4 @@ session Snapshots = HOL +
     "System_Sound_History"
     "System_Snapshot_Safety"
     "System_Delete_Safety"
+    "System_Concurrent_Safety"
