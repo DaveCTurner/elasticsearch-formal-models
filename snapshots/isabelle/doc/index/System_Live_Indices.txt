@@ -8,5 +8,3 @@ lemma live_indices_step L175-L257
 definition container_links L262-L268
 lemma container_links_initial L270-L275
 lemma container_links_step L277-L296
-definition live_set L305-L314
-lemma live_set_initial L316-L326
