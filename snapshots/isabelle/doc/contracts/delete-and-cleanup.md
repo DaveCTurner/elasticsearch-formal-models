@@ -110,6 +110,11 @@ the old data referenced and the new data does not.
   `delete_data_sound` of the delete's start stands for a system clause (`link_history_sound`) that no `System_*` theory states. It
   excludes no step of the model's own writers, but it is an assumption in the shape of a guard. To be proved with SH-G6 (M6.1, M6.2: `fault-plan.md`).
 
+## Assumptions and Java issues this contract depends on (M5-C)
+
+A3 for UUIDs, snapshot ids and **index ids** (DC-R4, DC-R6), **JAVA-8** (DC-R4: the retried create of #167743), **A11 with JAVA-10** (the delete's commit preserves every index id the entries name; L3) and **JAVA-12** (the create reads the current safe data), A9 (BC-G2, reads), JAVA-3 (no
+retention window, DC-G7; confirmed by the delete proof only against the master), **JAVA-9** (RS-R5: the restore's guard), **JAVA-11** (a delete through an ABA failover: DC-G4 and DC-G5 must hold for it, M11). DC-R7's guard (`delete_data_sound`) is undischarged (status.md).
+
 ## Independence
 
 A removal commutes with every operation that does not read or write the blob it removes. The finalize cleanup

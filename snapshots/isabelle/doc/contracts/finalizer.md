@@ -110,6 +110,12 @@ A zombie finalizer (old master) writes the metadata blobs with names derived fro
 with a valid capture (A9). Its root protocol step fails (CS-G2), so no generation contains its data unless the
 claim and write had already happened (RP). A finalize that reports failure may have written the root.
 
+## Assumptions and Java issues this contract depends on (M5-C)
+
+A3 (fresh UUIDs; FN-R3, `rely_finalize_fresh`), **JAVA-8** (the snapshot id is generated afresh when the create task runs; FN-R3, a Java change, `JAVA-ISSUES.md`), A9 (FN-R5, JAVA-5: any version of a snapshot's metadata is valid),
+**JAVA-6** (the root generation is resolved before a write, so the finalize's expected generation is the safe generation: `link_expected_safe`, FN-R2), the guard `finalize_results_covered` (FN-R1 (c), D65) and the start guard `finalize_results_ok`.
+Across a session boundary FN-R3 is open (M7).
+
 ## Existing model
 
 **The component** (`Finalizer_Contract`, `_Rely`, `_Steps`, `_Guarantees`; imports data-level theories only, not RP). Positions `Read_existing_data`,
