@@ -115,3 +115,9 @@ For the System_* theories read `doc/system-digest.md` first: it says what each h
 
 The full build now takes about 40 seconds with `-o threads=8 -o parallel_proofs=1 -o timeout=300` (CLAUDE.md has the command, which needs `-b` so the heap is written), and a new theory can be checked in about 8 seconds with `process_theories` against the built
 heap (CLAUDE.md, 'The fast loop'). Develop new theories in `wip/` (not listed in `ROOT`) with the fast loop, and run the full build before each commit. `process_theories` uses ONE thread (so a hang is the last line of the log); `threads`, `parallel_proofs` and `timeout` may differ between the tools, `quick_and_dirty=false` must always be passed and the build must use `-b` (CLAUDE.md).
+
+## A WIP branch for a change that cannot be built in small green steps (D88)
+
+Some fault steps add a rule that breaks many theories at once: no green build exists until they are all repaired. Do NOT carry that work as a patch file. Instead: `git switch -c <step>-wip` (for example `m7-1-wip`), apply or write the change there, and **commit after every repaired theory even while the full build is red**
+(titles `<step id>: WIP ...`, saying which theories still fail). The next run, with the same step id, starts with `git switch <step>-wip` and sees exactly the failing state. When the full build is green and the reports are updated, switch back to the main branch (`2026/11/27/snapshots-model`) and `git merge --ff-only <step>-wip`
+(or `git merge` if the main branch moved), delete the WIP branch, and continue on main. The main branch always builds green. Never leave the working tree on a WIP branch without saying so in your hand-back. Use the build in the working tree (`isabelle build -b ...`) on whichever branch is checked out; remember that switching branches changes the sources, so the heap is stale: run the build after switching.
