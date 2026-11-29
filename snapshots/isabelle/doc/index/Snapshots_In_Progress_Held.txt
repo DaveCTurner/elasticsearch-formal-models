@@ -4,9 +4,9 @@ lemma chain_success_member L23-L26
 lemma hand_over_held L28-L49
 lemma start_queued_held L51-L81
 lemma rewrite_generations_held L83-L90
-lemma held_create L92-L129
-lemma held_update L131-L176
-lemma held_finalize L178-L220
-lemma held_publish_delete L222-L243
-lemma held_delete L245-L291
-lemma sip_step_held L293-L324
+lemma held_create L92-L132
+lemma held_update L134-L179
+lemma held_finalize L181-L223
+lemma held_publish_delete L225-L246
+lemma held_delete L248-L294
+lemma sip_step_held L296-L332

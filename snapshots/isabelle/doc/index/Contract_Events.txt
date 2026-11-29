@@ -10,4 +10,3 @@ theorem contract_refinement.refinement_holds L94-L148
 definition joint_event_step L171-L177
 lemma joint_event_step_first_side L179-L182
 lemma joint_event_step_second_side L184-L187
-lemma joint_event_step_intro L189-L192

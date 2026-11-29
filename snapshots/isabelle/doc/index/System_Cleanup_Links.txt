@@ -13,7 +13,6 @@ lemma finalize_existing_in_used L404-L414
 lemma link_held_cleanup_step L416-L590
 lemma link_held_pending_delete_report L601-L641
 lemma delete_no_records L646-L669
-lemma system_step_shard_delete L671-L674
-lemma generation_blobs_shrink L676-L681
-lemma delete_removals_uuid_chosen L683-L699
-lemma link_held_cleanup_initial L701-L704
+lemma generation_blobs_shrink L671-L676
+lemma delete_removals_uuid_chosen L678-L694
+lemma link_held_cleanup_initial L696-L699

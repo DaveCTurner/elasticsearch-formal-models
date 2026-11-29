@@ -35,4 +35,3 @@ lemma snapshot_status_published_adds(1) L472-L476
 lemma snapshot_status_published_adds(2) L472-L476
 lemma snapshot_status_generation_stays L483-L522
 theorem system_dc_g2 L532-L537
-theorem system_removal_removes_unprotected L539-L545

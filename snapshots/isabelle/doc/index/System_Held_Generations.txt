@@ -14,7 +14,6 @@ lemma generation_ok_step L345-L374
 lemma link_held_ok_step L376-L443
 lemma generation_blobs_step L446-L477
 lemma link_held_unlisted_general L484-L599
-lemma link_held_unlisted_shrink L601-L610
-lemma held_generation_initial L614-L619
-lemma link_held_ok_initial L621-L624
-lemma link_held_unlisted_initial L626-L629
+lemma held_generation_initial L603-L608
+lemma link_held_ok_initial L610-L613
+lemma link_held_unlisted_initial L615-L618

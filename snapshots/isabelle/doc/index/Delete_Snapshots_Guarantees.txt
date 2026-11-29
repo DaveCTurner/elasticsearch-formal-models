@@ -17,10 +17,3 @@ theorem dc_g6_removals_unreferenced(1) L474-L491
 theorem dc_g6_removals_unreferenced(2) L474-L491
 theorem dc_g6_removals_unreferenced(3) L474-L491
 theorem dc_g1_removals_fixed L498-L508
-lemma stale_root_blobs_complete L518-L525
-lemma unreferenced_index_metadata_complete L532-L574
-lemma removed_containers_complete L578-L580
-lemma shard_removal_blobs_complete(1) L590-L599
-lemma shard_removal_blobs_complete(2) L590-L599
-lemma shard_removal_blobs_complete(3) L590-L599
-lemma shard_removal_blobs_complete(4) L590-L599

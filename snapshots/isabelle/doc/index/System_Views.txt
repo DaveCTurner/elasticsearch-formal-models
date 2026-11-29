@@ -63,7 +63,6 @@ lemma system_removal.rely_removal_containers_unwritten_def L410-L451
 lemma system_removal.rely_removal_listed_blobs_unprotected_def L410-L451
 lemma system_removal.removal.composite_step_cases L410-L451
 lemma system_removal.removal.composite_step_def L410-L451
-lemma system_removal.removal.environment_step_composite L410-L451
 lemma system_removal.removal.environment_step_local_and_shared L410-L451
 lemma system_removal.removal.environment_step_local_only L410-L451
 lemma system_removal.removal.environment_step_shared_only L410-L451
@@ -72,7 +71,6 @@ lemma system_removal.removal.guarantee_environment_step_def L410-L451
 lemma system_removal.removal.guarantee_holds L410-L451
 lemma system_removal.removal.guarantee_initial_def L410-L451
 lemma system_removal.removal.guarantee_local_step_def L410-L451
-lemma system_removal.removal.local_step_composite L410-L451
 lemma system_removal.removal.local_step_def L410-L451
 lemma system_removal.removal.rely_preserves_def L410-L451
 lemma system_removal.removal.system.invariant_rule L410-L451
@@ -114,4 +112,3 @@ lemma system_removal.removal_unprotected_def L410-L451
 lemma system_removal.removal_unprotected_shrinks L410-L451
 lemma system_removal.store_shrinks_def L410-L451
 lemma system_removal.store_shrinks_removal L410-L451
-lemma system_removal.store_shrinks_same L410-L451

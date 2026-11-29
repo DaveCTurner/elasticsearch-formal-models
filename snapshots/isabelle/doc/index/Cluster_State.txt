@@ -20,8 +20,6 @@ datatype shard_snapshot_status.Shard_success L90-L90
 type shard_snapshot_status L90-L90
 type shard_statuses L94-L94
 type snapshots_in_progress L103-L103
-definition success_generations L107-L109
-definition all_shards_succeeded L113-L115
-definition create_snapshot_task L123-L128
-definition report_shard_success_task L136-L146
-definition complete_snapshot_task L153-L154
+definition create_snapshot_task L111-L116
+definition report_shard_success_task L124-L134
+definition complete_snapshot_task L141-L142
