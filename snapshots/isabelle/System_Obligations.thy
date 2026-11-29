@@ -40,13 +40,9 @@ text \<open>
 \<close>
 
 locale system_obligations =
-  assumes obligation_marker_published:
+  assumes obligation_marker_previous:
     "\<lbrakk> system_reachable sys; system_guarantee sys; live_set sys; marker_published sys sys' \<rbrakk> \<Longrightarrow>
-       (\<forall>marker_snapshot index shard previous.
-          Init_marker marker_snapshot index shard previous \<in> system_markers (system_common sys')
-          \<longrightarrow> Init_marker marker_snapshot index shard previous \<notin> system_markers (system_common sys)
-          \<longrightarrow> system_store (system_common sys) (Shard_snapshot_blob index shard marker_snapshot) = None)
-       \<and> (\<forall>marker_snapshot index shard uuid.
+       (\<forall>marker_snapshot index shard uuid.
              Init_marker marker_snapshot index shard (Shard_generation uuid)
                \<in> system_markers (system_common sys')
              \<longrightarrow> shard_generation_blob_ok (system_store (system_common sys)) index shard uuid)"
@@ -81,6 +77,23 @@ locale system_obligations =
 
 context system_obligations
 begin
+
+lemma obligation_marker_published:
+  assumes "system_reachable sys" and "system_guarantee sys" and "live_set sys"
+    and "marker_published sys sys'"
+  shows "(\<forall>marker_snapshot index shard previous.
+          Init_marker marker_snapshot index shard previous \<in> system_markers (system_common sys')
+          \<longrightarrow> Init_marker marker_snapshot index shard previous \<notin> system_markers (system_common sys)
+          \<longrightarrow> system_store (system_common sys) (Shard_snapshot_blob index shard marker_snapshot) = None)
+         \<and> (\<forall>marker_snapshot index shard uuid.
+               Init_marker marker_snapshot index shard (Shard_generation uuid)
+                 \<in> system_markers (system_common sys')
+               \<longrightarrow> shard_generation_blob_ok (system_store (system_common sys)) index shard uuid)"
+proof -
+  from assms(3) have "link_shard_blobs sys" "link_marker_unique sys" by (simp_all add: live_set_def)
+  from marker_published_blob_absent[OF this assms(4)] obligation_marker_previous[OF assms]
+  show ?thesis by blast
+qed
 
 lemma shard_markers_view [simp]: "shard_markers (shard_view shared) = system_markers shared"
   by (simp add: shard_view_def)
