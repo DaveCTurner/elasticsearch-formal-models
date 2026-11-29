@@ -332,3 +332,8 @@ Entry format:
   - Decision: no scratch directories or sessions. An unfinished proof is committed as a WIP theory not yet in `ROOT`, with a message saying what fails, so another agent can complete it. Written into `steps/COMMON.md`.
   - Why: user: if an agent gets stuck with an incomplete build, another agent can bring it to completion if it is in the shared path.
   - Risk and how to reverse: WIP files can accumulate; the review step lists any theory that is not in `ROOT`.
+- **D46: The M5 reorganisation runs early, between M5.6 agents** (user direction)
+  - Decision: when the running M5.6 agent stops, a fresh agent does the reorganisation part of M5-R (split the 800-plus-line theories by topic, write `doc/system-digest.md`, no change of any statement)
+    before M5.6 resumes. M5-R then reviews the rest briefly at the end of M5.
+  - Why: agents on M5.6 run out of context reading very large theories (`System_Snapshot_Links` is about 2,500 lines).
+  - Risk and how to reverse: the split moves lemmas the M5.6 report names; the M5-R agent updates that report. Reverse by reverting the split commits.
