@@ -1,6 +1,17 @@
-theory Wip_Theory
-  imports "Snapshots.Snapshots_In_Progress_Generations"
+theory Snapshots_In_Progress_Held
+  imports Snapshots_In_Progress_Generations
 begin
+
+text \<open>
+  The generations a shard key can hold at a state: the master's copy of the shard generation
+  (@{const repository_shard_generations}) and the generation of every @{text Shard_init} or
+  @{text Shard_success} of an entry. A step of the SIP introduces no new held generation except the
+  one a shard reports (@{text update_shard_snapshot_status}) and the new generations of a delete
+  (@{text finish_delete_snapshots}); a finalize commit and every other rule only moves generations
+  that were already held. This is the SIP half of the held-generations invariant: the system level
+  asks of the two new kinds that their blobs are protected by the footprint of the record or the
+  delete that produces them.
+\<close>
 
 definition shard_held :: "sip_state \<Rightarrow> shard_key \<Rightarrow> shard_generation \<Rightarrow> bool"
   where "shard_held state key held_generation \<longleftrightarrow>
@@ -50,9 +61,14 @@ proof (induction es arbitrary: started)
   then show ?case by simp
 next
   case (Cons head rest)
-  from Cons.prems(1) consider (first) "entry = head\<lparr>shards := \<lambda>key. if key \<in> {key. shards head key = Some Shard_queued \<and> key \<notin> started}
+  from Cons.prems(1) consider (first) "entry = head\<lparr>shards := \<lambda>key. if key \<in> {key. shards head key = Some Shard_queued
+                                                                              \<and> key \<notin> started}
                                             then Some (Snapshots_In_Progress.Shard_init (start key)) else shards head key\<rparr>"
-    | (rest_case) "entry \<in> set (start_queued_shards start (started \<union> {key. shards head key = Some Shard_queued \<and> key \<notin> started}) rest)"
+    | (rest_case) "entry \<in> set (start_queued_shards
+                                    start
+                                    (started \<union> {key. shards head key = Some Shard_queued
+                                                \<and> key \<notin> started})
+                                    rest)"
     by (auto simp: Let_def)
   then show ?case
   proof cases
@@ -79,17 +95,21 @@ lemma rebase_entries_held:
   using assms by (auto simp: rebase_entries_def split: if_splits)
 
 lemma held_create:
-  assumes "state' = state\<lparr>entries := entries state @ [\<lparr>snapshot = snapshot_id,
-      shards = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
-      repository_state_id = safe_generation state\<rparr>]\<rparr>"
+  assumes "state' = state\<lparr>entries := entries state @ [\<lparr>
+    snapshot            = snapshot_id,
+    shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
+    repository_state_id = safe_generation state
+  \<rparr>]\<rparr>"
     and "shard_held state' key g"
   shows "shard_held state key g"
 proof -
-  let ?new = "\<lparr>snapshot = snapshot_id,
-      shards = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
-      repository_state_id = safe_generation state\<rparr>"
+  let ?new = "\<lparr>
+    snapshot            = snapshot_id,
+    shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
+    repository_state_id = safe_generation state
+  \<rparr>"
   from assms have "shard_held state key g
-      \<or> shards ?new key = Some (Snapshots_In_Progress.Shard_init g)"
+                   \<or> shards ?new key = Some (Snapshots_In_Progress.Shard_init g)"
     by (auto simp: shard_held_def initial_shard_status_def split: if_splits)
   then show ?thesis
   proof (elim disjE)
@@ -107,7 +127,7 @@ proof -
       with g show ?thesis by (simp add: inflight_generation_def shard_held_def)
     next
       assume "\<exists>generation. Snapshots_In_Progress.Shard_success generation \<in> set (chain key (entries state))
-                \<and> latest_generation (repository_shard_generations state key) (chain key (entries state)) = generation"
+                           \<and> latest_generation (repository_shard_generations state key) (chain key (entries state)) = generation"
       with g chain_success_member show ?thesis by (fastforce simp: inflight_generation_def shard_held_def)
     qed
   qed
@@ -198,15 +218,20 @@ proof -
     next
       case later
       from held_entry(2) same have "shards mid key = Some (Snapshots_In_Progress.Shard_init g)
-          \<or> shards mid key = Some (Snapshots_In_Progress.Shard_success g)" by metis
+                                    \<or> shards mid key = Some (Snapshots_In_Progress.Shard_success g)" by metis
       with later split show ?thesis unfolding shard_held_def by auto
     qed
   qed
 qed
 
 lemma held_delete:
-  assumes "entries state' = rebase_entries old new
-             (start_queued_shards (inflight_generation news (entries state)) {} (entries state))"
+  assumes "entries state' = rebase_entries
+                                old
+                                new
+                                (start_queued_shards
+                                     (inflight_generation news (entries state))
+                                     {}
+                                     (entries state))"
     and "repository_shard_generations state' = news"
     and "shard_held state' key g"
   shows "shard_held state key g \<or> news key = g"
@@ -222,13 +247,19 @@ proof -
     with assms(2) show ?thesis by simp
   next
     case (held_entry other)
-    from rebase_entries_held[of other old new "start_queued_shards (inflight_generation news (entries state)) {} (entries state)"]
+    from rebase_entries_held[of other old new "start_queued_shards
+                                                   (inflight_generation news (entries state))
+                                                   {}
+                                                   (entries state)"]
       held_entry(1) assms(1)
-    obtain mid where mid: "mid \<in> set (start_queued_shards (inflight_generation news (entries state)) {} (entries state))"
+    obtain mid where mid: "mid \<in> set (start_queued_shards
+                                          (inflight_generation news (entries state))
+                                          {}
+                                          (entries state))"
       and same: "shards mid = shards other" by auto
     from start_queued_held[OF mid] held_entry(2) same
     consider (existing) "\<exists>e \<in> set (entries state). shards e key = Some (Snapshots_In_Progress.Shard_init g)
-              \<or> shards e key = Some (Snapshots_In_Progress.Shard_success g)"
+                                                   \<or> shards e key = Some (Snapshots_In_Progress.Shard_success g)"
       | (started) "g = inflight_generation news (entries state) key" by metis
     then show ?thesis
     proof cases
@@ -243,7 +274,7 @@ proof -
         with started show ?thesis by (simp add: inflight_generation_def)
       next
         assume "\<exists>generation. Snapshots_In_Progress.Shard_success generation \<in> set (chain key (entries state))
-                  \<and> latest_generation (news key) (chain key (entries state)) = generation"
+                             \<and> latest_generation (news key) (chain key (entries state)) = generation"
         with started chain_success_member show ?thesis by (fastforce simp: inflight_generation_def shard_held_def)
       qed
     qed
@@ -255,12 +286,13 @@ lemma sip_step_held:
   shows "shard_held state key g
          \<or> (\<exists>snapshot_id index shard. event = Some (Receive_shard_result
                 (Shard_snapshot_result snapshot_id index shard (Shard_snapshot_success g)))
-              \<and> key = (index, shard))
+                                      \<and> key = (index, shard))
          \<or> (\<exists>generation news. event = Some (Receive_delete_done generation news) \<and> news key = g)"
   using assms(1)
 proof (cases rule: sip_step.cases)
   case (create_snapshot snapshot_id keys)
-  from held_create[of _ state snapshot_id keys key g] assms(2) create_snapshot show ?thesis by auto
+  from held_create[of _ state snapshot_id keys key g] assms(2) create_snapshot
+  show ?thesis by auto
 next
   case (update_shard_snapshot_status snapshot_id index shard generation before entry after previous)
   from held_update[of state before entry after state' "(index, shard)" generation key g] assms(2)

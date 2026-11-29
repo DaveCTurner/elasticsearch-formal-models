@@ -57,6 +57,7 @@ session Snapshots = HOL +
     "Snapshots_In_Progress_Write_Slot"
     "Snapshots_In_Progress_Guarantees"
     "Snapshots_In_Progress_Generations"
+    "Snapshots_In_Progress_Held"
     "Repository_Data_References"
     "Repository_Ghosts"
     "Repository_Data_Remove"
