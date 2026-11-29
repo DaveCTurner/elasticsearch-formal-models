@@ -258,27 +258,28 @@ system with these fixes in place, so they are part of every statement of the res
 The reasoning for JAVA-3 and the assumption for JAVA-5 (A9) are not Java
 changes. See JAVA_ISSUES.md.
 
-**What the proved statements say, where they differ from the sketches above (end of M2).**
-The statements are in `Safety.thy`.
+**The theorems as proved (M6.6).** They are in `System_Headline.thy`, over `system_reachable`, each proved by citing the use-case theory that states it (`System_Create_Safety`, `System_Snapshot_Safety`, `System_Delete_Safety`, `System_Concurrent_Safety`, `System_Scheduling_Safety`, `System_Restore_Safety`, `System_Generation_Safety`), which in turn are proved from `system_guarantee_and_live_set`. The sketches above differ in these ways.
 
-- `readable_generations` is the safe generation alone. The pending generation is added when the
-  remote reader is modelled.
-- `finalized` is the set of snapshots whose finalize completed. `delete_started` is the empty set,
-  because deletes are not modelled, so the premise `¬ delete_started` is vacuous and the statements
-  hold for all finalized snapshots.
-- `no_lost_updates` is over the ghost `written_repository_data`, which holds the data of every
-  generation whose root blob was ever written, and over `finalization_generations`, the generation
-  that first held the snapshot. It is proved for the system with one master and no failover, where
-  the master's expected generation equals the safe generation throughout a finalize. A stale master
-  would write data that lacks later snapshots (`steps/M2-5-report.md`), so the statement is not
-  claimed for such a master.
-- `generation_monotonic` has `reset_step` equal to the empty relation. The model has no rule that
-  lowers the safe generation, and `mark_repo_corrupted` is unreachable, so the theorem says the
-  generation never decreases, without exception. This is weaker than the sketch only in that the
-  exceptional step does not exist yet.
-- The shard generation blob is a map from snapshot name to data files, as `BlobStoreIndexShardSnapshots`
-  is, and the lower bound of the sound shard generation invariant is per snapshot, an inclusion
-  (DESIGN.md section 15). The shard-state identifier is left out.
+- `readable_generations` is the safe generation alone (`safe_generation (system_sip sys)`, equal to the register's generation, `link_register_safe`). The pending generation is added when the remote reader is modelled (M8).
+- `finalized` is "in the data at the safe generation" and `delete_started` is "a deletion entry in state `Delete_started` names the snapshot". Both are defined from the state, with no history ghost (D75).
+- `created_snapshot_restorable` needs no `delete_started` premise: the data at the safe generation is intact whatever a delete has done. `delete_is_all_or_nothing` is stated for the safe generation (D77).
+- `no_lost_updates` is about a root generation blob written in a step (it contains every snapshot finalized then and not under delete); `finalized_stays` gives the rest.
+- `generation_monotonic` has no `reset_step`: no rule lowers the safe generation, and `generations_ordered` shows `mark_repo_corrupted` never fires.
+- `repository_never_corrupted` and `scheduling_exclusion` are as sketched. `failed_shard_not_claimed` is M9 and `remote_observed_snapshot_restorable` is M8; neither is in `System_Headline`.
+
+| Sketch | System-layer theorem |
+| --- | --- |
+| `repository_never_corrupted` | `System_Headline.repository_never_corrupted` (from `System_Create_Safety`) |
+| `created_snapshot_restorable` | `System_Headline.created_snapshot_restorable` (`System_Snapshot_Safety`) |
+| `index_blobs_write_once` | `System_Headline.index_blobs_write_once` |
+| `delete_is_all_or_nothing` | `System_Headline.delete_is_all_or_nothing` (`System_Delete_Safety`) |
+| `no_lost_updates` | `System_Headline.no_lost_updates` (`System_Snapshot_Safety`) |
+| `generation_monotonic` | `System_Headline.generation_monotonic`; over a run `safe_generation_never_decreases` |
+| `scheduling_exclusion` | `System_Headline.scheduling_exclusion` (`System_Scheduling_Safety`) |
+
+### What the theorems assume
+
+The prose is at the top of `System_Headline.thy`; `doc/invariants.md` section 9 maps each assumption to the invariants that use it. In short: the theorems are about the model's steps only (no ambiguous writes, zombie masters, shard or node failure, takeover: M7 to M11); they assume A1 to A11 of section 5 as encoded (A3, A11 as the freshness of names and the guards `create_indices_ok` and `create_name_ok`; A9 as atomic overwrites and reads; A10 as listing-based root discovery, the safe generation being the only readable one); A12 is a theorem since D73. They depend on the Java changes JAVA-6, JAVA-8, JAVA-9 (`restore_starts_safe`), JAVA-10 and JAVA-12, and on JAVA-11 as a takeover proof obligation. The modelling guards that restrict executions are the delete's `targets ⊆ snapshots old`, `restore_starts_safe`, `create_indices_ok` and `create_name_ok` (D65, D72, D74).
 
 ## 5. Assumptions (the explicit list)
 
