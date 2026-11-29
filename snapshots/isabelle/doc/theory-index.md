@@ -9,12 +9,14 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | Cluster_State | 159 | 25 |
 | Contract_Events | 190 | 11 |
 | Delete_Snapshots_Contract | 815 | 91 |
+| Delete_Snapshots_Faults | 157 | 7 |
 | Delete_Snapshots_Footprint | 697 | 23 |
 | Delete_Snapshots_Guarantees | 513 | 18 |
 | Delete_Snapshots_Rely | 705 | 17 |
 | Delete_Snapshots_Steps | 371 | 9 |
 | Delete_Snapshots_Writes | 734 | 8 |
-| Finalizer_Contract | 620 | 59 |
+| Finalizer_Contract | 624 | 60 |
+| Finalizer_Faults | 167 | 7 |
 | Finalizer_Footprint | 548 | 20 |
 | Finalizer_Guarantees | 308 | 12 |
 | Finalizer_Rely | 373 | 11 |
