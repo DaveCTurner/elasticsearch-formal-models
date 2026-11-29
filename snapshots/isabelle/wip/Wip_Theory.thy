@@ -127,4 +127,129 @@ proof -
   qed
 qed
 
+
+lemma generation_blobs_extends:
+  assumes "store_extends repository_store repository_store'"
+    and "repository_store (Shard_generation_blob index shard uuid) \<noteq> None"
+  shows "generation_blobs repository_store' index shard uuid
+           = generation_blobs repository_store index shard uuid"
+  using assms by (simp add: generation_blobs_def blob_children_def store_extends_def)
+
+lemma generation_ok_removed:
+  assumes "shard_generation_blob_ok repository_store index shard uuid"
+    and "removed \<notin> generation_blobs repository_store index shard uuid"
+  shows "shard_generation_blob_ok (repository_store(removed := None)) index shard uuid"
+    and "generation_blobs (repository_store(removed := None)) index shard uuid
+           = generation_blobs repository_store index shard uuid"
+proof -
+  from assms(1) obtain entries where
+    content: "repository_store (Shard_generation_blob index shard uuid) = Some (Shard_generation_content entries)"
+    and present: "stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs repository_store"
+    by (auto simp: shard_generation_blob_ok_def)
+  from assms(2) have other: "removed \<noteq> Shard_generation_blob index shard uuid"
+    by (simp add: generation_blobs_def)
+  have children: "stored_data_blobs index shard (listed_files entries)
+        \<subseteq> generation_blobs repository_store index shard uuid"
+    using content by (auto simp: generation_blobs_def blob_children_def)
+  show "shard_generation_blob_ok (repository_store(removed := None)) index shard uuid"
+    using content present children assms(2) other
+    by (auto simp: shard_generation_blob_ok_def present_blobs_def)
+  show "generation_blobs (repository_store(removed := None)) index shard uuid
+           = generation_blobs repository_store index shard uuid"
+    using content other by (simp add: generation_blobs_def blob_children_def)
+qed
+
+
+text \<open>The closure of a generation that a shard record is about to report is protected.\<close>
+
+lemma report_generation_protected:
+  assumes "system_shard sys (index, shard) = Some (Report_result snapshot_id index shard uuid)"
+  shows "generation_blobs (system_store (system_common sys)) index shard uuid
+           \<subseteq> system_protected (removal_shared_of sys)"
+proof -
+  have "record_relied_blobs (shard_store (shard_view (system_common sys)))
+          (Report_result snapshot_id index shard uuid)
+        \<subseteq> shard_protects (system_shard sys) (shard_view (system_common sys))"
+    using shard_protects_record[of "system_shard sys" "(index, shard)" _ "shard_view (system_common sys)", OF assms] by simp
+  then show ?thesis
+    by (auto simp: system_protected_views generation_blobs_def shard_view_def)
+qed
+
+lemma delete_generation_protected:
+  assumes "system_delete sys = Some (Report_deleted run rewrite_map new_data published removals)"
+    and "shard_generations new_data index shard = Some (Shard_generation uuid)"
+  shows "generation_blobs (system_store (system_common sys)) index shard uuid
+           \<subseteq> system_protected (removal_shared_of sys)"
+proof -
+  have root: "Shard_generation_blob index shard uuid \<in> referenced_blobs new_data"
+    using assms(2) by (auto simp: referenced_blobs_def shard_generation_blobs_def)
+  have "generation_blobs (system_store (system_common sys)) index shard uuid
+          \<subseteq> reachable_blobs (system_store (system_common sys)) new_data"
+    using root by (auto simp: generation_blobs_def reachable_blobs_def blob_closure_def)
+  also have "\<dots> \<subseteq> delete_protects (system_delete sys) (delete_view (system_common sys))"
+    using assms(1)
+    by (auto simp: delete_protects_def delete_position_footprint_def delete_view_def)
+  finally show ?thesis by (auto simp: system_protected_views)
+qed
+
+lemma held_step:
+  assumes "system_step participants sys sys'" and "held_generation sys' index shard uuid"
+  shows "held_generation sys index shard uuid
+         \<or> (\<exists>snapshot_id. system_shard sys (index, shard)
+                          = Some (Report_result snapshot_id index shard uuid))
+         \<or> (\<exists>run rewrite_map new_data published removals.
+               system_delete sys = Some (Report_deleted run rewrite_map new_data published removals)
+               \<and> shard_generations new_data index shard = Some (Shard_generation uuid))"
+proof (cases "system_sip sys' = system_sip sys")
+  case True
+  with assms(2) show ?thesis by (simp add: held_generation_def)
+next
+  case False
+  from system_step_sip_generations[OF assms(1) False] obtain event where
+    step: "sip_step (system_sip sys) event (system_sip sys')"
+    and report: "\<forall>snapshot_id index shard generation.
+        event = Some (Receive_shard_result
+                        (Shard_snapshot_result snapshot_id index shard (Shard_snapshot_success generation)))
+        \<longrightarrow> (\<exists>uuid. generation = Shard_generation uuid
+                  \<and> system_shard sys (index, shard) = Some (Report_result snapshot_id index shard uuid)
+                  \<and> system_shard sys' = (system_shard sys)((index, shard) := None)
+                  \<and> chosen_uuids (system_common sys') = chosen_uuids (system_common sys))"
+    and deleted: "\<forall>generation new_shard_generations.
+        event = Some (Receive_delete_done generation new_shard_generations)
+        \<longrightarrow> (\<exists>run rewrite_map new_data removals.
+               system_delete sys = Some (Report_deleted run rewrite_map new_data generation removals)
+               \<and> new_shard_generations = delete_done_shard_generations new_data)"
+    by blast
+  have "shard_held (system_sip sys') (index, shard) (Shard_generation uuid)"
+    using assms(2) by (simp add: held_generation_def)
+  from sip_step_held[OF step this] have
+    "shard_held (system_sip sys) (index, shard) (Shard_generation uuid)
+     \<or> (\<exists>snapshot_id index' shard'. event = Some (Receive_shard_result
+          (Shard_snapshot_result snapshot_id index' shard' (Shard_snapshot_success (Shard_generation uuid))))
+          \<and> (index, shard) = (index', shard'))
+     \<or> (\<exists>generation news. event = Some (Receive_delete_done generation news)
+          \<and> news (index, shard) = Shard_generation uuid)"
+    by blast
+  then show ?thesis
+  proof (elim disjE exE conjE)
+    assume "shard_held (system_sip sys) (index, shard) (Shard_generation uuid)"
+    then show ?thesis by (simp add: held_generation_def)
+  next
+    fix snapshot_id index' shard'
+    assume "event = Some (Receive_shard_result
+          (Shard_snapshot_result snapshot_id index' shard' (Shard_snapshot_success (Shard_generation uuid))))"
+      and "(index, shard) = (index', shard')"
+    with report show ?thesis by auto
+  next
+    fix generation news
+    assume ev: "event = Some (Receive_delete_done generation news)"
+      and held: "news (index, shard) = Shard_generation uuid"
+    from deleted ev obtain run rewrite_map new_data removals where
+      "system_delete sys = Some (Report_deleted run rewrite_map new_data generation removals)"
+      and "news = delete_done_shard_generations new_data" by blast
+    with held show ?thesis
+      by (auto simp: delete_done_shard_generations_def split: option.splits)
+  qed
+qed
+
 end
