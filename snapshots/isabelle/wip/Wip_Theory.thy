@@ -1123,4 +1123,65 @@ proof (intro allI impI)
   qed
 qed
 
+
+section \<open>K3a: the cleanup list of a finalize\<close>
+
+text \<open>
+  What a step does to the finalize and to the master's copy: either the finalize stays and the copy
+  stays or a delete reports (which needs the delete's write slot), or the finalize moves and the
+  copy stays unless this is its own report.
+\<close>
+
+lemma system_step_finalize_copy:
+  assumes "system_step participants sys sys'"
+  shows "(system_finalize sys' = system_finalize sys
+          \<and> (repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
+             \<or> (\<exists>reported reported_shards.
+                   sip_step (system_sip sys) (Some (Receive_delete_done reported reported_shards)) (system_sip sys'))))
+         \<or> (\<exists>event shared_after.
+               finalizer_step (system_finalize sys) (finalize_view (system_common sys)) event
+                 (system_finalize sys') shared_after
+               \<and> ((\<forall>response. event \<noteq> Some (Finalize_reported response))
+                    \<longrightarrow> repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)))"
+  using assms
+proof (cases rule: system_step.cases)
+  case (sip_alone event sip_after)
+  from sip_local_event_cases[OF sip_alone(3)] have nf: "\<forall>snapshot_id reported.
+              event \<noteq> Some (Receive_finalize_response (Finalize_done snapshot_id reported))"
+    and nd: "\<forall>reported shards. event \<noteq> Some (Receive_delete_done reported shards)" by simp_all
+  from sip_step_copy_stays[OF sip_alone(2) nf nd] sip_alone(6) show ?thesis by simp
+next
+  case (shard_result result shard_after shared_after sip_after)
+  from sip_step_copy_stays[OF shard_result(3)] shard_result(4) show ?thesis by simp
+next
+  case (finalize_alone finalize_after shared_after)
+  with finalize_alone show ?thesis by auto
+next
+  case (finalize_request request finalize_after sip_after)
+  from sip_step_copy_stays[OF finalize_request(2)] finalize_request(3,4) show ?thesis by auto
+next
+  case (root_request_finalize request finalize_after root_after)
+  then show ?thesis by auto
+next
+  case (root_publish_finalize result root_after shared_after finalize_after)
+  then show ?thesis by auto
+next
+  case (finalize_report response finalize_after sip_after)
+  then show ?thesis
+    by (intro disjI2 exI[of _ "Some (Finalize_reported response)"]
+        exI[of _ "finalize_view (system_common sys)"]) auto
+next
+  case (delete_report reported_generation reported_shards delete_after sip_after)
+  then show ?thesis by auto
+next
+  case (finalize_list request finalize_after removal_after)
+  then show ?thesis by auto
+next
+  case (delete_request request sip_after delete_after)
+  from sip_step_copy_stays[OF delete_request(2)] delete_request(3,4) show ?thesis by auto
+next
+  case (restore_marker marker restore_after sip_after)
+  from sip_step_copy_stays[OF restore_marker(3)] restore_marker(4,5) show ?thesis by auto
+qed (auto)
+
 end
