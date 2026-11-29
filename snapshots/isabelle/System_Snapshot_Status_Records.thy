@@ -296,6 +296,27 @@ next
   with store present show ?thesis by simp
 qed
 
+text \<open>
+  The history a shard snapshot read is the entries of the generation blob the master's status named
+  as the previous generation: empty for a shard with no generation, else the content of that blob.
+\<close>
+
+definition history_follows ::
+  "repository_blob_store \<Rightarrow> index_id \<times> shard_id \<Rightarrow> shard_snapshot_files \<Rightarrow> shard_generation \<Rightarrow> bool"
+  where "history_follows store key history generation_before =
+    ((generation_before = New_shard_generation \<and> history = Map.empty)
+     \<or> (\<exists>previous. generation_before = Shard_generation previous
+                   \<and> store (Shard_generation_blob (fst key) (snd key) previous)
+                       = Some (Shard_generation_content history)))"
+
+text \<open>The history ghost of a position that holds one.\<close>
+
+primrec record_history :: "shard_snapshot \<Rightarrow> shard_snapshot_files option"
+  where "record_history (Read_history snapshot_id index shard previous) = None"
+  | "record_history (Write_generation snapshot_id index shard history) = Some history"
+  | "record_history (Upload_data snapshot_id index shard new files outstanding history) = Some history"
+  | "record_history (Report_result snapshot_id index shard new history) = Some history"
+
 primrec record_previous_ok ::
   "repository_blob_store \<Rightarrow> index_id \<times> shard_id \<Rightarrow> shard_snapshot \<Rightarrow> shard_generation \<Rightarrow> bool"
   where "record_previous_ok
@@ -311,24 +332,21 @@ primrec record_previous_ok ::
          (Write_generation snapshot_id index shard history)
          generation_before
      =
-       ((generation_before = New_shard_generation \<and> history = Map.empty)
-        \<or> (\<exists>previous. generation_before = Shard_generation previous
-                      \<and> store (Shard_generation_blob (fst key) (snd key) previous)
-                          = Some (Shard_generation_content history)))"
+       history_follows store key history generation_before"
   | "record_previous_ok
          store
          key
          (Upload_data snapshot_id index shard new files outstanding history)
          generation_before
      =
-      True"
+       history_follows store key history generation_before"
   | "record_previous_ok
          store
          key
          (Report_result snapshot_id index shard new history)
          generation_before
      =
-      True"
+       history_follows store key history generation_before"
 
 definition link_records_init :: "system \<Rightarrow> bool"
   where "link_records_init sys =
@@ -347,6 +365,33 @@ lemma link_records_init_initial:
   shows "link_records_init sys"
   using assms by (simp add: link_records_init_def system_initial_def shard_initial_def)
 
+lemma history_follows_stays:
+  assumes guarantee: "system_guarantee sys" and unlisted: "link_held_unlisted sys"
+    and step: "system_step participants sys sys'"
+    and entry: "entry \<in> set (entries (system_sip sys))"
+    and init: "shards entry key = Some (Shard_Snapshot_Status.Shard_init generation_before)"
+    and ok: "history_follows (system_store (system_common sys)) key history generation_before"
+  shows "history_follows (system_store (system_common sys')) key history generation_before"
+  using ok unfolding history_follows_def
+proof (elim disjE exE conjE)
+  fix previous
+  assume gen: "generation_before = Shard_generation previous"
+    and present: "system_store (system_common sys) (Shard_generation_blob
+                                                        (fst key)
+                                                        (snd key)
+                                                        previous)
+                  =
+                   Some (Shard_generation_content history)"
+  from entry init gen have "held_generation sys (fst key) (snd key) previous"
+    by (auto simp: held_generation_def shard_held_def)
+  from held_blob_stays[OF guarantee unlisted step this present] gen
+  show "generation_before = New_shard_generation \<and> history = Map.empty
+        \<or> (\<exists>previous. generation_before = Shard_generation previous
+                      \<and> system_store (system_common sys')
+                          (Shard_generation_blob (fst key) (snd key) previous)
+                          = Some (Shard_generation_content history))" by blast
+qed blast
+
 lemma record_previous_ok_stays:
   assumes guarantee: "system_guarantee sys" and unlisted: "link_held_unlisted sys"
     and step: "system_step participants sys sys'"
@@ -354,28 +399,7 @@ lemma record_previous_ok_stays:
     and init: "shards entry key = Some (Shard_Snapshot_Status.Shard_init generation_before)"
     and ok: "record_previous_ok (system_store (system_common sys)) key operation generation_before"
   shows "record_previous_ok (system_store (system_common sys')) key operation generation_before"
-proof (cases operation)
-  case (Write_generation snapshot_id index shard history)
-  with ok show ?thesis
-  proof (simp, elim disjE exE conjE)
-    fix previous
-    assume gen: "generation_before = Shard_generation previous"
-      and present: "system_store (system_common sys) (Shard_generation_blob
-                                                          (fst key)
-                                                          (snd key)
-                                                          previous)
-                    =
-                     Some (Shard_generation_content history)"
-    from entry init gen have "held_generation sys (fst key) (snd key) previous"
-      by (auto simp: held_generation_def shard_held_def)
-    from held_blob_stays[OF guarantee unlisted step this present] gen
-    show "generation_before = New_shard_generation \<and> history = Map.empty
-          \<or> (\<exists>previous. generation_before = Shard_generation previous
-                        \<and> system_store (system_common sys')
-                            (Shard_generation_blob (fst key) (snd key) previous)
-                            = Some (Shard_generation_content history))" by blast
-  qed blast
-qed (use ok in simp_all)
+  using ok history_follows_stays[OF guarantee unlisted step entry init] by (cases operation) auto
 
 lemma shard_step_records_init:
   assumes step: "shard_snapshotter_step records shared event records' shared'"
@@ -408,7 +432,9 @@ lemma shard_step_records_init:
                                                                               snapshot_id
                                                                               index
                                                                               shard
-                                                                              history))
+                                                                              history)
+                        \<and> (\<forall>history. record_history operation' = Some history
+                                \<longrightarrow> record_history operation = Some history))
          \<or> (records key = None
             \<and> (\<exists>snapshot_id previous. Init_shard_snapshot_status
                                           snapshot_id
@@ -613,6 +639,7 @@ proof (intro allI impI)
                                                               index
                                                               shard
                                                               history"
+          "\<forall>history. record_history operation' = Some history \<longrightarrow> record_history operation = Some history"
       | (start) snapshot_id previous where
           "system_shard sys key = None"
           "Init_shard_snapshot_status snapshot_id (fst key) (snd key) previous \<in> shard_snapshot_statuses (shard_view (system_common sys))"
@@ -662,7 +689,7 @@ proof (intro allI impI)
                      key
                      operation'
                      generation_before"
-        using op ok content by (auto simp: shard_view_def)
+        using op ok content by (auto simp: shard_view_def history_follows_def)
       from stays[OF member init ok'] entry' named op
       show ?thesis
         by (intro exI[of _ generation_before] exI[of _ entry']) simp
@@ -680,11 +707,18 @@ proof (intro allI impI)
                                                                           index
                                                                           shard
                                                                           history"
+        and hist: "\<forall>history. record_history operation' = Some history \<longrightarrow> record_history operation = Some history"
         by simp_all
       from records[unfolded link_records_init_def, rule_format, OF old]
       obtain generation_before entry where
         member: "entry \<in> set (entries (system_sip sys))" and named: "snapshot entry = fst (shard_position_target operation)"
-        and init: "shards entry key = Some (Shard_Snapshot_Status.Shard_init generation_before)" by blast
+        and init: "shards entry key = Some (Shard_Snapshot_Status.Shard_init generation_before)"
+        and ok_old: "record_previous_ok
+                         (system_store (system_common sys))
+                         key
+                         operation
+                         generation_before" by blast
+      note ok_old' = stays[OF member init ok_old]
       from survive[OF member init] obtain entry' where
         entry': "entry' \<in> set (entries (system_sip sys'))" "snapshot entry' = snapshot entry"
         "shards entry' key = Some (Shard_Snapshot_Status.Shard_init generation_before)" by blast
@@ -693,7 +727,7 @@ proof (intro allI impI)
                      key
                      operation'
                      generation_before"
-        using no_read no_write by (cases operation') auto
+        using no_read no_write hist ok_old' by (cases operation'; cases operation) auto
       from entry' named target ok' show ?thesis
         by (intro exI[of _ generation_before] exI[of _ entry']) simp
     next
@@ -710,7 +744,7 @@ proof (intro allI impI)
         entry': "entry' \<in> set (entries (system_sip sys'))" "snapshot entry' = snapshot entry"
         "shards entry' key = Some (Shard_Snapshot_Status.Shard_init previous)" by blast
       have a: "record_previous_ok (system_store (system_common sys')) key operation' previous"
-        using op by (cases previous) auto
+        using op by (cases previous) (auto simp: history_follows_def)
       have b: "snapshot entry = fst (shard_position_target operation')"
         using op named by (cases previous) auto
       have c: "snapshot entry' = fst (shard_position_target operation')" using entry'(2) b by simp

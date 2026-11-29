@@ -322,7 +322,7 @@ proof (intro allI impI)
         next
           assume old_file: "blob_name \<in> stored_data_blobs index shard (listed_files history)"
           from previous key show False
-          proof (simp, elim disjE conjE exE)
+          proof (simp add: history_follows_def, elim disjE conjE exE)
             assume "history = Map.empty"
             with old_file show False by (simp add: stored_data_blobs_def)
           next
