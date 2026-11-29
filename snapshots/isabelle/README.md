@@ -421,7 +421,7 @@ the model teaches us where the real joints are.
    work on the relationships between subsystems: create (M6.1), delete (M6.2, `delete_is_all_or_nothing`, a
    non-vacuous `delete_started`), concurrent snapshots (M6.3), a snapshot and a delete concurrently with abort and
    the dedup-versus-delete race (M6.4, `scheduling_exclusion`), restore alongside (M6.5), and the headline theorems
-   at the system layer, after which the monolith is retired (M6.6). Budget most of the remaining
+   at the system layer (M6.6, `System_Headline`), after which the monolith was retired (done: deleted, tags `m2` and `m3` keep it). Budget most of the remaining
    time here. A stall here still leaves M1 to M5 as a complete result.
 8. **M7, the faults begin (phase F): store outcomes, zombie masters and the two Java fixes.** The blob container
    fault model (ambiguous success, partial `delete_blobs_ignoring_if_not_exists`, partial blobs, DESIGN.md

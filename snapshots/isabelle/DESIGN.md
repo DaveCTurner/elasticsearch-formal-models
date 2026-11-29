@@ -41,8 +41,8 @@ allowed to be simpler than the final one.
 ## 2. Boundaries between theories
 
 `SnapshotsService` (master side) and `BlobStoreRepository` both take part in
-updating `RepositoryData`, so the line between `Snapshots_Service.thy` and
-`Blob_Store_Repository.thy` needs care. The model is one transition system with
+updating `RepositoryData`, so the line between the master's and the repository's
+components needs care (the monolith's `Snapshots_Service.thy` and `Blob_Store_Repository.thy`, kept by tag `m3`). The model is one transition system with
 one invariant over all rules, so the split affects grouping and traceability,
 not soundness. Three decisions keep it clean:
 
@@ -229,7 +229,7 @@ The master's blob-store work races with other masters, so model:
   because it was disconnected or its shard was reassigned). Nodes can join,
   leave, crash and be disconnected, and the master reacts to node membership
   through cluster-state updates. The failure rules are in section 8.
-## 6. Root-blob protocol (`Blob_Store_Repository.thy`)
+## 6. Root-blob protocol (historical monolith theories: `Blob_Store_Repository.thy`; tag `m3`; the component theories replace them)
 
 The `writeIndexGen` protocol, abstracted over what `repository_data` contains.
 It is read from the Java at the pinned commit (steps/M0-java-notes.md section 3):
@@ -295,7 +295,7 @@ This protocol is small and is proved first (README.md section 6, M1 step 2,
 for reader (a)). It
 validates the whole approach and, from M7, exercises the zombie-master
 machinery on the simplest protocol.
-## 7. Shard snapshot (`Blob_Store_Repository.thy`, `Snapshot_Shards_Service.thy`)
+## 7. Shard snapshot (historical monolith theories: `Blob_Store_Repository.thy`, `Snapshot_Shards_Service.thy`; tag `m3`; the component theories replace them)
 
 The data-node steps of `BlobStoreRepository.snapshotShard`, in the order the
 code performs them (steps/M0-java-notes.md section 1). This differs from the
@@ -325,7 +325,7 @@ modified. A *referenced* shard generation blob lists only data blobs that exist.
 It is not true of every shard generation blob in the store, because step 3 puts
 the blob in place before the data blobs it lists. Deduplication (reusing a data blob named by the previous generation) is
 modelled explicitly. It is the main hazard in section 10.
-## 8. Shard failure, node failure, disconnects and reassignment (`Snapshot_Shards_Service.thy`, `Snapshots_Service.thy`)
+## 8. Shard failure, node failure, disconnects and reassignment (historical monolith theories: `Snapshot_Shards_Service.thy`, `Snapshots_Service.thy`; tag `m3`; the component theories replace them)
 
 Shard snapshots are the part of the system most exposed to the environment, so
 failures are first-class rules of the step relation and not exceptions to it.
@@ -411,7 +411,7 @@ commit or fails the shard (checksum verification before upload). Then
 "restorable" means "restores what the commit contained". A data node that
 uploads corrupt bytes and reports success is explicitly outside the
 guarantee, and the README must say so next to the theorem.
-## 9. Snapshot finalization (`Blob_Store_Repository.thy`)
+## 9. Snapshot finalization (historical monolith theories: `Blob_Store_Repository.thy`; tag `m3`; the component theories replace them)
 
 Master-side `finalizeSnapshot` (steps/M0-java-notes.md section 2). It first
 obtains the existing `repository_data`. Then, concurrently and in any order, it
@@ -441,7 +441,7 @@ the root protocol does not imply the root blob was not written.
 The first headline theorem lands here: with a single sequential operation and
 masters that can fail over, the repository is intact at every step, and a
 finalized snapshot is restorable.
-## 10. Delete, clone, cleanup, and concurrency (`Blob_Store_Repository.thy`, `Snapshots_Service.thy`)
+## 10. Delete, clone, cleanup, and concurrency (historical monolith theories: `Blob_Store_Repository.thy`, `Snapshots_Service.thy`; tag `m3`; the component theories replace them)
 
 This is where most of the risk and most of the value is, so the concurrent
 snapshot and delete rules are built early (M6, before any fault model) and get
@@ -502,7 +502,7 @@ the most time. Clone and cleanup follow at M10.
 
 We expect this layer to need ghost state. For example, each in-flight actor
 carries `blobs_still_referenceable`, the set of blobs it may still reference.
-## 11. New-master takeover and generation recovery (`Snapshots_Service.thy`, `Blob_Store_Repository.thy`)
+## 11. New-master takeover and generation recovery (historical monolith theories: `Snapshots_Service.thy`, `Blob_Store_Repository.thy`; tag `m3`; the component theories replace them)
 
 Zombie masters (section 5, M7) are the old master still acting. This section is the
 other half, and is deliberately a later milestone (M11): the *new* master picking
@@ -531,7 +531,7 @@ cluster state does not know its generation.
   guarantee it needs (it is the main user of a consistent
   `list_blobs_by_prefix`). This is the case where assumption A2 alone is not
   enough, hence A8.
-## 12. Restore (`Restore_Service.thy`)
+## 12. Restore (historical monolith theories: `Restore_Service.thy`; tag `m3`; the component theories replace them)
 
 A read-only operation (`RestoreService`, `FileRestoreContext`): choose a
 snapshot from a generation, read the blobs under `restorable`. Its content is
@@ -577,7 +577,7 @@ repository-local. At M13 the model is refined in place:
   needs a justification in the traceability table.
 
 Because the earlier rules were already repository-local, the lift should be
-mostly a change to `System.thy` and the theorem statements in `Safety.thy`. If
+mostly a change to the system theories (`System_State`, `System_Steps`) and the theorem statements in `System_Headline.thy`. If
 a rule turns out to depend on state outside its repository, that is a finding.
 
 The rest of M13 is the part that was genuinely absent before:
@@ -959,9 +959,9 @@ Each use case is proved from the contracts alone.
   M2.2: a shard snapshot reuses a blob that a delete of an earlier snapshot would remove. `scheduling_exclusion` in its
   final form.
 - **M6.5** Restore alongside create and delete (the in-use rule).
-- **M6.6** The headline theorems at the system layer, from the composition. Then **retire the monolith**: delete the
-  monolithic theories (the tags `m2` and `m3` keep them), after checking that every headline theorem of `Safety.thy` is
-  proved at the system layer.
+- **M6.6** (done) The headline theorems at the system layer, from the composition (`System_Headline.thy`). Then the monolith
+  was retired: the monolithic theories were deleted (the tags `m2` and `m3` keep them), after checking that every theorem of
+  its `Safety.thy` is proved at the system layer or superseded (`steps/M6-6-report.md`, D78).
 - **M6-R, M6-C.**
 
 ### M7 onward: the faults (phase F), in order of bug yield

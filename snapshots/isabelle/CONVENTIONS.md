@@ -135,7 +135,7 @@ snapshots/isabelle/
                           the links from the components' index ids to the entries and the data, and the growth of `live_indices` (in progress)
   System_Shard_History.thy  the chain of shard generations along the master's entries (`shard_chain_ok`, SH-G6 at the system layer, `link_shard_chain`) and its step lemma; `chain_covered`
   System_Success_Blobs.thy  the presence of the shard-level blob of an entry's success (`link_success_blobs`), `chain_results_ok`, and `live_set` (`live_set_held`, the chain and these blobs)
-  System_Obligations.thy  the obligations that remain, as the hypotheses of a locale (each takes the live set as a premise), and the marker conjuncts derived from the publication fact
+  System_Obligations.thy  the obligations of the components' rely conditions, all proved (no locale hypothesis remains), and the marker conjuncts derived from the publication fact
   System_Closure.thy      the closure theorem: every step preserves every component's guarantee given the live set, and guarantee and live set hold together in every reachable state
   System_Create_Safety.thy  the use-case theorems of the create use case at the system layer, each from `system_guarantee_and_live_set`
   System_Sound_History.thy  `link_history_sound` (sound shard history and distinct names at the safe generation), over the reachable states; `delete_start_guards_implied`
@@ -144,6 +144,8 @@ snapshots/isabelle/
   System_Concurrent_Safety.thy  concurrent snapshots: `at_most_one_active_shard_snapshot`, `generation_hand_over`, `shard_generations_fresh`, `finalizes_serialised`, `concurrent_snapshots_safe`
   System_Scheduling_Safety.thy  `scheduling_exclusion` (four predicates over the system), `delete_waits_for_snapshots`, `snapshot_during_delete_queued`, `held_generation_never_listed`, `dedup_blobs_not_removed`
   System_Restore_Safety.thy  the restore use case: `restore_writes_nothing`, `restore_footprint_present_and_kept`, `restore_reads_present_blobs`, `restoring_snapshot_not_delete_target`, `restoring_snapshot_stays`
+  System_Generation_Safety.thy  the generations are ordered (`generations_ordered`), `safe_generation_never_decreases` over a run, a finalized snapshot's shards and blobs are immutable
+  System_Headline.thy     the headline theorems of README.md section 4 at the system layer, with the assumptions stated in prose at its top
   Map_Utilities.thy       map restriction, update and domain lemmas (only if shared by several theories)
 
   Blob_Container.thy      BlobContainer: blobs, operations and their outcomes
@@ -154,57 +156,7 @@ snapshots/isabelle/
   Cluster_State.thy       RepositoryMetadata, SnapshotsInProgress, SnapshotDeletionsInProgress,
                           RepositoryCleanupInProgress, RestoreInProgress, node membership,
                           the compare-and-set register, keyed by project_repo
-  Blob_Store_Repository.thy   BlobStoreRepository: getRepositoryData, writeIndexGen, snapshotShard,
-                          finalizeSnapshot, deleteSnapshots, cloneSnapshot, cleanup
-  Blob_Store_Repository_Snapshot_Shard.thy, Blob_Store_Repository_Finalize.thy (with the cleanup),
-  Blob_Store_Repository_Write_Index_Gen.thy, Blob_Store_Repository_Restore_Reads.thy
-                          the rules of BlobStoreRepository, one theory per group of Java methods;
-                          Blob_Store_Repository.thy holds the in-flight records and the state
-  Snapshot_Shards_Service.thy SnapshotShardsService: the data-node side, including abort and failure
-  Snapshots_Service.thy   SnapshotsService: the master side, scheduling, node events, takeover
-  Restore_Service.thy     RestoreService, FileRestoreContext, restore from a read-only repository
   Repositories_Service.thy    RepositoriesService: register, update, unregister (introduced at M13)
-  System.thy              global state, actors (masters, data nodes, remote readers), environment
-                          steps, the per-repository step lifted to the whole system
-  Generation_Invariants.thy (clauses and helpers), Generation_Preservation_Data_Node.thy and
-  Generation_Preservation.thy (one lemma per rule: the data node's, then the master's),
-  Integrity_Invariants.thy, Restore_Invariants.thy,
-  Repository_Data_Consistency.thy, Shard_Generation_Invariants.thy, Snapshot_Immutability.thy,
-  Scheduling_Invariants.thy, Protection_Invariants.thy
-                          the invariant, factored by property family (see below). This
-                          family list is a first guess, and is revised when M5 and M6
-                          show where the real boundaries are.
-                          Restore_Invariants holds the clauses about restores in flight and
-                          the clauses that say finalized snapshots stay in the safe generation's
-                          data. Restore_Invariants (the clauses and the preservation of
-                          the restore records) is followed by one theory per finalized-snapshot
-                          clause: Restore_Finalize_Extends, Restore_Finalization_History,
-                          Restore_In_Progress_Snapshots and Restore_Later_Snapshots, and by
-                          Restore_Step (the family's preservation lemma for every step). The integrity family is large, so it is split into a chain
-                          of theories: Integrity_Invariants (the clauses and helper lemmas),
-                          Integrity_Snapshot_Shard (start of a snapshot, the frame lemmas for the
-                          shard records, helpers on the blobs an operation has still to write),
-                          Integrity_Data_Node_Writes (the data node's blob writes),
-                          Integrity_Data_Node_Report (the data node's report to the master),
-                          Integrity_Finalize (the master's finalize),
-                          Integrity_Write_Index_Gen (the root-blob protocol) and Integrity_Step
-                          (the preservation lemma for every step). The protection family (no
-                          pending cleanup lists a blob that a readable generation or an operation
-                          in flight needs) is its own chain: Protection_Invariants (the protected
-                          blobs, the clauses, helper lemmas), Protection_Data_Node,
-                          Protection_Finalize, Protection_Write_Index_Gen, Protection_Cleanup (the
-                          preservation lemmas by group of rules) and Protection_Step (the lemma for
-                          every step); Integrity_Step comes after it.
-                          The sound shard generation family is a chain of five theories:
-                          Shard_Generation_Invariants (definitions, data-level facts, clauses),
-                          Shard_Generation_Steps (what every step does to the blobs and the UUIDs),
-                          Shard_Generation_Frames (transfer and frame lemmas),
-                          Shard_Generation_Master (the rules of the master) and
-                          Shard_Generation_Preservation (the rules of the data node and the lemma
-                          for every step). Repository_Data_Consistency and Snapshot_Immutability
-                          are single theories, each with its clauses and one lemma per rule.
-  System_Invariant.thy    the conjunction of the families and its preservation by every step
-  Safety.thy              the headline theorems of README.md section 4, derived from System_Invariant
 ```
 
 The list is the end state and is fixed now. A theory is created when its
@@ -219,17 +171,14 @@ that belongs to one of these components.
   (`repository_data`, `repository_metadata`, and so on) stay in that
   component's theory, and a basics theory exists only for things used by
   theories that cannot import each other.
-- **Invariants are factored by property family, not by component or milestone.**
-  Each family theory holds its clauses and one preservation lemma per rule, and
-  each lemma assumes the clauses it depends on in the pre-state. The
-  dependencies form a DAG that sets the theory order. Clauses that need each
-  other are proved together as one family. Families are named for what they say
-  (generations, integrity, shard generations, scheduling, protection of
-  referenceable blobs). `System_Invariant.thy` is only the conjunction, and
-  `Safety.thy` only derives the README.md section 4 theorems from it, split by
-  the groups in DESIGN.md section 15 and DESIGN.md section 16 if it grows.
-  Cross-component clauses, such as the dedup-versus-delete invariant, live in
-  the family they belong to and import the component theories they mention.
+- **Invariants are the live set and the components' guarantees.** The system theory has one conjunction of
+  named clauses (`live_set`, one theory per family of links, `System_Live_*` to `System_Success_Blobs`), each
+  preserved by every step, and the components' own guarantees (`system_guarantee`); the use-case theories
+  (`System_*_Safety`) derive the README.md section 4 theorems from `system_guarantee_and_live_set`, and
+  `System_Headline.thy` collects them. The earlier monolith (one global state record, invariants factored by
+  property family, `Safety.thy`) is deleted (M6.6); the tags `m2` and `m3` keep it.
+  Cross-component clauses, such as the dedup-versus-delete invariant, live in the link family they belong to and
+  import the component theories they mention.
 - Build from the repository root with Isabelle2025-2:
   `isabelle build -D snapshots/isabelle -o quick_and_dirty=false`.
   No `sorry` is allowed to be committed.

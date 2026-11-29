@@ -59,7 +59,6 @@ Every clause or link is a `system => bool` definition `C`, with `C_initial` (for
 - `System_Obligations`: `obligation_snapshot_status_previous` is a theorem (K1 and `link_snapshot_statuses_exact`); the locale `system_obligations` is removed (M5.6 done, D66), so no hypothesis remains. History: it had one hypothesis, `obligation_removal_listed_blobs_unprotected`
   (the finalize and delete list halves and the container obligations are theorems: `System_Confinement` lemma P, `System_Closure` `live_set_step`) (`..._containers_unwritten` is now a lemma of `System_Removal_Obligations`); derived `obligation_shard_snapshot_statuses` L103.
 - `System_Closure`: the `<c>_environment` lemmas, `<c>_closure`, `live_set_base_step`, `live_set_step`, `obligation_removal_container_blobs_unprotected`. Then `System_Listed_Footprints`, `System_Listed_Steps` and `System_Listed_Blobs` (the two-state proof of `obligation_removal_listed_blobs_unprotected`: `newly_ok`, `protected_new`, per-component `<c>_part`), then `System_Unconditional` (`removal_environment`, `removal_closure`, `system_closure`, `system_guarantee_and_live_set`, `system_guarantee_holds`, `system_guarantee_holds_unconditional`).
-- `System_Invariant` (42) is the older invariant conjunction used by `Safety`; unrelated to the live set.
 
 ## Per component (contract theory prefix; position type; step relation; guarantee; footprint)
 | Component | Prefix | Position | Step | Guarantee | Footprint |
@@ -96,3 +95,7 @@ Every clause or link is a `system => bool` definition `C`, with `C_initial` (for
 - `System_Concurrent_Safety`: `active_shard_snapshots`, `at_most_one_active_shard_snapshot`, `shard_snapshots_queued_behind_active`, `generation_hand_over`, `shard_generations_fresh`, `finalizes_serialised`, `concurrent_snapshots_safe`.
 - `System_Scheduling_Safety`: the predicates `at_most_one_active_shard_snapshot`, `no_delete_overlap`, `cleanup_exclusive`, `at_most_one_root_writer` (over `system`), `scheduling_exclusion`, `delete_waits_for_snapshots`, `snapshot_during_delete_queued`, `held_generation_never_listed`, `dedup_blobs_not_removed`; helper lemmas `sip_guarantee_of_reachable`, `links_of_reachable`.
 - `System_Restore_Safety`: `restore_writes_nothing`, `restore_footprint_present_and_kept`, `restore_reads_present_blobs`, `restoring_snapshot_not_delete_target`, `restoring_snapshot_stays`.
+
+## M6.6 additions (after `System_Restore_Safety`)
+- `System_Generation_Safety`: `generations_ordered` (the safe generation is not the corrupted sentinel and is at most the pending generation), `safe_generation_never_decreases` (over `system_any_step\<^sup>*\<^sup>*`), `finalized_snapshot_shards_immutable` (one step: a finalized snapshot with no delete started keeps its shards and references in the data at the safe generation), `finalized_snapshot_blobs_present`, `finalized_snapshot_blobs_never_change` (one step).
+- `System_Headline` (last theory): the README section 4 theorems over `system_reachable`, each by citing the use-case theory; the assumptions in prose at its top. The monolith (`System`, `Safety`, `Integrity_*`, ...) no longer exists; the tags `m2`, `m3` keep it.
