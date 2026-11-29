@@ -2143,4 +2143,49 @@ proof (intro allI impI)
   qed
 qed
 
+
+section \<open>K3b: the removal list of a delete when it is created\<close>
+
+text \<open>
+  At the report of the delete to the master, every generation the master holds for a shard is the
+  one the new data names, so its blobs are reachable from the new data, which the removal list
+  does not name.
+\<close>
+
+lemma link_held_pending_delete_report:
+  assumes guarantee: "system_guarantee sys"
+    and step: "system_step participants sys sys'"
+    and before: "system_delete sys = Some (Report_deleted run rewrite_map new_data published removals)"
+    and after: "system_delete sys' = Some (Emit_removal_list run rewrite_map new_data published removals)"
+    and held': "held_generation sys' index shard uuid"
+  shows "fst removals \<inter> generation_blobs (system_store (system_common sys')) index shard uuid = {}"
+proof -
+  from system_step_delete_report[OF step before after]
+  have sstep: "sip_step (system_sip sys)
+           (Some (Receive_delete_done published (delete_done_shard_generations new_data))) (system_sip sys')"
+    and common: "system_common sys' = system_common sys" by simp_all
+  from guarantee have queued: "executing_queued (system_sip sys)"
+    by (simp add: system_guarantee_def sip_guarantee_def)
+  from held' have "shard_held (system_sip sys') (index, shard) (Shard_generation uuid)"
+    by (simp add: held_generation_def)
+  from sip_delete_done_held[OF sstep queued this]
+  have "delete_done_shard_generations new_data (index, shard) = Shard_generation uuid" by simp
+  then have gen: "shard_generations new_data index shard = Some (Shard_generation uuid)"
+    by (simp add: delete_done_shard_generations_def split: option.splits)
+  from guarantee before have ok: "removals_unreferenced (system_store (system_common sys)) new_data removals"
+    by (auto simp: system_guarantee_def delete_guarantee_def delete_view_def)
+  have root: "Shard_generation_blob index shard uuid \<in> referenced_blobs new_data"
+    using gen by (auto simp: referenced_blobs_def shard_generation_blobs_def)
+  have "generation_blobs (system_store (system_common sys)) index shard uuid
+          \<subseteq> reachable_blobs (system_store (system_common sys)) new_data"
+    using root by (auto simp: generation_blobs_def reachable_blobs_def blob_closure_def)
+  then show ?thesis using ok common by (auto simp: removals_unreferenced_def)
+qed
+
+
+lemma link_held_cleanup_initial:
+  assumes "system_initial sys"
+  shows "link_held_cleanup sys"
+  using assms by (simp add: link_held_cleanup_def system_initial_def finalizer_initial_def)
+
 end
