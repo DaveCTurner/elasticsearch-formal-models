@@ -436,3 +436,10 @@ Entry format:
     located by rerunning the theory in the fast loop.
   - Why: user correction; the measurements remove the 2.5-minute rebuild.
   - Risk and how to reverse: none known; a timeout of 300 may need raising if the session grows. D61's statement that the options must be identical was wrong in its reason: the missing `-b` was the cause.
+- **D63: The order after M5.6 is M5-AC, M5-R (rest), M5-C, tag `m5`, then M6** (my decision; user direction to keep going through the later milestones)
+  - Decision: after M5.6 closes (no locale hypotheses, `system_guarantee_holds_unconditional`), the work runs in this order, one fresh agent per step with the same brief each time it must be continued: (1) M5-AC, the atomic SIP commit (D60), because the
+    invariants document and the contract review should describe the final clause set; (2) the rest of M5-R (`steps/M5-R.md`: duplication, timings, oversized theories, the invariants document); (3) M5-C, the contract review (`steps/M5-C.md`); (4) tag `m5`;
+    (5) M6.1 to M6.6 (use cases as system-layer theorems, retiring the monolith at M6.6), each followed by M6-R and M6-C; (6) the fault milestones M7 onward, in the order of `DESIGN.md` section 18. Briefs for M5-AC, M5-C and M6.1 are written; the others are
+    written when the step before them has closed.
+  - Why: the user asked to continue through the later milestones unsupervised; this order puts each document after the thing it describes.
+  - Risk and how to reverse: the M6 steps may turn out small (the system closure is already unconditional) and can then be merged into fewer runs, with the subdivision stated.
