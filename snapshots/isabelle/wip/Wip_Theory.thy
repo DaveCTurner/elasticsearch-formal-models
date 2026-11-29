@@ -1596,11 +1596,174 @@ lemma delete_step_run:
              \<or> (\<exists>rewrite_map. local = Some (Delete_Snapshots_Contract.Await_publication run' rewrite_map new_data')))
          \<and> (\<forall>run' rewrite_map' new_data' published' removals'. local' = Some (Report_deleted run' rewrite_map' new_data' published' removals')
            \<longrightarrow> (\<exists>rewrite_map. local = Some (Delete_Snapshots_Contract.Await_publication run' rewrite_map new_data'))
-             \<or> (\<exists>rewrite_map. local = Some (Report_deleted run' rewrite_map' new_data' published' removals')))"
+             \<or> local = Some (Report_deleted run' rewrite_map' new_data' published' removals'))"
   using assms unfolding delete_step_def delete_list_root_blobs_def delete_read_old_data_def
     delete_list_index_containers_def delete_list_shard_def delete_read_shard_generation_def
     delete_write_shard_generation_def delete_start_def delete_send_write_index_gen_def
     delete_receive_published_def delete_report_done_def delete_emit_removal_list_def
   by (elim disjE exE conjE) auto
+
+
+text \<open>
+  The data a delete rewrites (its old data, read at the safe generation) has the shard generations
+  of the master's copy until the delete reports.
+\<close>
+
+definition link_delete_copy :: "system \<Rightarrow> bool"
+  where "link_delete_copy sys =
+    (\<forall>position old. system_delete sys = Some position
+       \<longrightarrow> delete_position_old position = Some old
+       \<longrightarrow> (\<forall>key. delete_done_shard_generations old key
+                  = repository_shard_generations (system_sip sys) key))"
+
+lemma link_delete_copy_initial:
+  assumes "system_initial sys"
+  shows "link_delete_copy sys"
+  using assms by (simp add: link_delete_copy_def system_initial_def delete_initial_def)
+
+lemma link_delete_copy_step:
+  assumes guarantee: "system_guarantee sys" and slot: "link_delete_slot sys" and safe: "link_expected_safe sys"
+    and copy: "link_shard_copy sys" and dc: "link_delete_copy sys" and step: "system_step participants sys sys'"
+  shows "link_delete_copy sys'"
+  unfolding link_delete_copy_def
+proof (intro allI impI)
+  fix position' old' key
+  assume new: "system_delete sys' = Some position'"
+    and ex: "delete_position_old position' = Some old'"
+  have not_emitting: "\<not> delete_position_emitting position'"
+    using ex by (cases position') auto
+  from guarantee have dg: "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
+    by (simp add: system_guarantee_def)
+  from system_step_delete_copy[OF step] show
+    "delete_done_shard_generations old' key = repository_shard_generations (system_sip sys') key"
+  proof (rule disjE)
+    assume first: "system_delete sys' = system_delete sys
+      \<and> (repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
+          \<or> (\<exists>snapshot_id published.
+                 sip_step (system_sip sys) (Some (Receive_finalize_response (Finalize_done snapshot_id published)))
+                   (system_sip sys')))"
+    then have same: "system_delete sys' = system_delete sys"
+      and rest: "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
+          \<or> (\<exists>snapshot_id published.
+                 sip_step (system_sip sys) (Some (Receive_finalize_response (Finalize_done snapshot_id published)))
+                   (system_sip sys'))"
+      by blast+
+    from same new have old: "system_delete sys = Some position'" by simp
+    from dc old ex have eq: "delete_done_shard_generations old' key
+        = repository_shard_generations (system_sip sys) key"
+      using dc[unfolded link_delete_copy_def] old ex by blast
+    show ?thesis
+    proof (cases "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)")
+      case True
+      with eq show ?thesis by simp
+    next
+      case False
+      with rest obtain snapshot_id published where
+        sipstep: "sip_step (system_sip sys) (Some (Receive_finalize_response (Finalize_done snapshot_id published)))
+                     (system_sip sys')"
+        by blast
+      from sip_step_finalize_done_task[OF sipstep] obtain expected where
+        finalizing: "write_task (system_sip sys) = Write_finalizing snapshot_id expected" by blast
+      from slot old not_emitting obtain expected' where
+        "write_task (system_sip sys) = Write_deleting expected'"
+        by (auto simp: link_delete_slot_def)
+      with finalizing show ?thesis by simp
+    qed
+  next
+    assume "\<exists>event shared_after.
+               delete_step (system_delete sys) (delete_view (system_common sys)) event
+                 (system_delete sys') shared_after
+               \<and> ((\<forall>reported reported_shards. event \<noteq> Some (Delete_reported (Delete_done reported reported_shards)))
+                    \<longrightarrow> repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys))"
+    then obtain event shared_after where
+      fstep: "delete_step (system_delete sys) (delete_view (system_common sys)) event
+                     (system_delete sys') shared_after"
+      and keep: "(\<forall>reported reported_shards. event \<noteq> Some (Delete_reported (Delete_done reported reported_shards)))
+                 \<longrightarrow> repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)"
+      by blast
+    have no_report: "\<forall>reported reported_shards. event \<noteq> Some (Delete_reported (Delete_done reported reported_shards))"
+      using delete_step_shape[OF fstep] new ex by (elim disjE exE conjE) auto
+    with keep have copy_same:
+      "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)" by blast
+    note run = delete_step_run[OF fstep]
+    have old_eq: "\<And>position. system_delete sys = Some position
+         \<Longrightarrow> delete_position_old position = Some old'
+         \<Longrightarrow> delete_done_shard_generations old' key
+             = repository_shard_generations (system_sip sys') key"
+    proof -
+      fix position
+      assume "system_delete sys = Some position" "delete_position_old position = Some old'"
+      then have "delete_done_shard_generations old' key = repository_shard_generations (system_sip sys) key"
+        using dc[unfolded link_delete_copy_def] by blast
+      with copy_same show "delete_done_shard_generations old' key
+             = repository_shard_generations (system_sip sys') key" by simp
+    qed
+    show ?thesis
+    proof (cases position')
+      case (Rewrite_shards run' rewrite_map')
+      with run new have "(\<exists>rewrite_map. system_delete sys = Some (Rewrite_shards run' rewrite_map))
+          \<or> (\<exists>targets expected root_blobs.
+                system_delete sys = Some (List_index_containers targets expected root_blobs (run_old run'))
+                \<and> expected = run_expected run')" by blast
+      then show ?thesis
+      proof (elim disjE exE conjE)
+        fix rewrite_map
+        assume pos: "system_delete sys = Some (Rewrite_shards run' rewrite_map)"
+        from ex Rewrite_shards have "delete_position_old (Rewrite_shards run' rewrite_map) = Some old'" by simp
+        from old_eq[OF pos this] show ?thesis .
+      next
+        fix targets expected root_blobs
+        assume pos: "system_delete sys = Some (List_index_containers targets expected root_blobs (run_old run'))"
+          and expected: "expected = run_expected run'"
+        from dg pos have ok: "repository_data_at (system_store (system_common sys)) expected = Some (run_old run')"
+          by (auto simp: delete_guarantee_def delete_view_def)
+        from safe pos have "expected = safe_generation (system_sip sys)"
+          by (auto simp: link_expected_safe_def)
+        with copy obtain repository_data where
+          data: "repository_data_at (system_store (system_common sys)) expected = Some repository_data"
+          and gens: "\<And>index shard. repository_shard_generations (system_sip sys) (index, shard)
+                       = delete_done_shard_generations repository_data (index, shard)"
+          by (auto simp: link_shard_copy_def)
+        from data ok have "repository_data = run_old run'" by simp
+        with ex Rewrite_shards have old'_eq: "repository_data = old'" by simp
+        from gens copy_same obtain index shard where "key = (index, shard)" by (cases key) auto
+        with old'_eq gens copy_same show ?thesis by simp
+      qed
+    next
+      case (Await_publication run' rewrite_map' new_data')
+      with run new have "(\<exists>rewrite_map. system_delete sys = Some (Rewrite_shards run' rewrite_map))
+          \<or> (\<exists>rewrite_map. system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run' rewrite_map new_data'))"
+        by blast
+      then show ?thesis
+      proof (elim disjE exE)
+        fix rewrite_map
+        assume pos: "system_delete sys = Some (Rewrite_shards run' rewrite_map)"
+        from ex Await_publication have "delete_position_old (Rewrite_shards run' rewrite_map) = Some old'" by simp
+        from old_eq[OF pos this] show ?thesis .
+      next
+        fix rewrite_map
+        assume pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run' rewrite_map new_data')"
+        from ex Await_publication have "delete_position_old (Delete_Snapshots_Contract.Await_publication run' rewrite_map new_data') = Some old'" by simp
+        from old_eq[OF pos this] show ?thesis .
+      qed
+    next
+      case (Report_deleted run' rewrite_map' new_data' published' removals')
+      with run new have "(\<exists>rewrite_map. system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run' rewrite_map new_data'))
+          \<or> system_delete sys = Some (Report_deleted run' rewrite_map' new_data' published' removals')"
+        by blast
+      then show ?thesis
+      proof (elim disjE exE)
+        fix rewrite_map
+        assume pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run' rewrite_map new_data')"
+        from ex Report_deleted have "delete_position_old (Delete_Snapshots_Contract.Await_publication run' rewrite_map new_data') = Some old'" by simp
+        from old_eq[OF pos this] show ?thesis .
+      next
+        assume pos: "system_delete sys = Some (Report_deleted run' rewrite_map' new_data' published' removals')"
+        from ex Report_deleted have "delete_position_old (Report_deleted run' rewrite_map' new_data' published' removals') = Some old'" by simp
+        from old_eq[OF pos this] show ?thesis .
+      qed
+    qed (use ex in simp_all)
+  qed
+qed
 
 end
