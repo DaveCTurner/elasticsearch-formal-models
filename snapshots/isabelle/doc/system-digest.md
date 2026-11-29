@@ -51,6 +51,7 @@ Every clause or link is a `system => bool` definition `C`, with `C_initial` (for
 - `System_Snapshot_Status_Records`: `link_snapshot_statuses_exact`, `link_records_init`.
 - `System_Flight_Removals`: `link_flight_removals`, `link_held_pending_blobs` (K3), and **`live_set`** (`live_set_base` plus the twelve clauses above; `live_set_initial`).
 - `System_Shard_History` (after `System_Flight_Removals`): `generation_entries`, `generation_extends`, `success_files`, `shard_chain_ok`, **`link_shard_chain`** (D72), its steps (`sip_step_chain`, `chain_transfer`, `shard_chain_ok_report`, `shard_chain_ok_finalize`, **`link_shard_chain_step`**) and **`live_set`** = `live_set_held` (the former `live_set`) and the chain.
+- `System_Create_Safety` (after `System_Unconditional`): the use-case theorems at the system layer (`repository_never_corrupted`, `index_blobs_write_once`, `blobs_never_overwritten`, `generation_monotonic`, `blobs_immutable`).
 - `System_Closure`: `live_set_base_step` and `live_set_step` (the latter needs only `finalize_closure`, not `system_closure`, so it precedes the obligation for the removal lists).
 
 ## Obligations and closure
