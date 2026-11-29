@@ -88,11 +88,11 @@ definition finalize_generations_used :: "shard_generation set \<Rightarrow> fina
          results_used used results
        \<and> data_generations_used used existing
      | Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data) \<Rightarrow>
-         data_generations_used used new_data
+         data_generations_used used existing \<and> data_generations_used used new_data
      | Some (Report_finalized snapshot_id expected existing new_data published cleanup_list) \<Rightarrow>
-         data_generations_used used new_data
+         data_generations_used used existing \<and> data_generations_used used new_data
      | Some (Emit_cleanup_list snapshot_id expected existing new_data published cleanup_list) \<Rightarrow>
-         data_generations_used used new_data)"
+         data_generations_used used existing \<and> data_generations_used used new_data)"
 
 lemma finalize_generations_used_mono:
   assumes "finalize_generations_used used local" and "used \<subseteq> used'"
