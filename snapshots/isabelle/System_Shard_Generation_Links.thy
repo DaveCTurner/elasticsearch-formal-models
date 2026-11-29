@@ -1,5 +1,5 @@
 theory System_Shard_Generation_Links
-  imports System_Settled_Links
+  imports System_Data_Wf
 begin
 
 section \<open>The master's copy of the shard generations is the data's at the safe generation\<close>
@@ -1089,7 +1089,8 @@ definition live_set :: "system \<Rightarrow> bool"
      \<and> link_marker_unique sys
      \<and> link_finalize_results sys
      \<and> link_finalize_data sys
-     \<and> link_shard_copy sys)"
+     \<and> link_shard_copy sys
+     \<and> link_data_wf sys)"
 
 lemma live_set_initial:
   assumes "system_initial sys"
@@ -1107,7 +1108,7 @@ proof -
         link_delete_targets_initial[OF assms] link_old_data_initial[OF assms]
         link_restore_rows_initial[OF assms] link_shard_blobs_initial[OF assms] link_marker_unique_initial[OF assms]
         link_finalize_results_initial[OF assms] link_finalize_data_initial[OF assms]
-        link_shard_copy_initial[OF assms])
+        link_shard_copy_initial[OF assms] link_data_wf_initial[OF assms])
 qed
 
 
