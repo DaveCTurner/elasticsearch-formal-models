@@ -367,7 +367,8 @@ lemma generation_blobs_kind:
       split: option.splits blob_content.splits)
 
 lemma cleanup_pending_disjoint:
-  assumes guarantee: "system_guarantee sys" and cleanup: "link_held_cleanup sys"
+  assumes fg: "finalizer_guarantee (system_finalize sys) (finalize_view (system_common sys))"
+    and cleanup: "link_held_cleanup sys"
     and position: "system_finalize sys = Some (Emit_cleanup_list
                                                    snapshot_id
                                                    expected
@@ -381,8 +382,6 @@ proof (rule Int_emptyI)
   fix blob_name
   assume listed: "blob_name \<in> cleanup_list"
     and member: "blob_name \<in> generation_blobs (system_store (system_common sys)) index shard uuid"
-  from guarantee have fg: "finalizer_guarantee (system_finalize sys) (finalize_view (system_common sys))"
-    by (simp add: system_guarantee_def)
   from fg position have "finalize_position_ok (finalize_view (system_common sys))
          (Emit_cleanup_list snapshot_id expected existing new_data published cleanup_list)"
     by (simp add: finalizer_guarantee_def)
@@ -400,7 +399,8 @@ proof (rule Int_emptyI)
 qed
 
 lemma link_held_pending_blobs_step:
-  assumes guarantee: "system_guarantee sys" and guarantee': "system_guarantee sys'"
+  assumes guarantee: "system_guarantee sys"
+    and guarantee': "finalizer_guarantee (system_finalize sys') (finalize_view (system_common sys'))"
     and held_ok: "link_held_ok sys" and pending: "link_held_pending_blobs sys"
     and flight: "link_flight_removals sys" and cleanup': "link_held_cleanup sys'"
     and step: "system_step participants sys sys'"

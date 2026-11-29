@@ -228,6 +228,76 @@ proof -
 qed
 
 text \<open>
+  The live set after a step: the clauses of the live set before the held generations by their
+  step lemma, and the clauses about the held generations, which need the guarantee after the step
+  (from the closure) and the clauses before them after the step.
+\<close>
+
+lemma live_set_step:
+  assumes reachable: "system_reachable sys" and guarantee: "system_guarantee sys"
+    and live: "live_set sys" and step: "system_step participants sys sys'"
+  shows "live_set sys'"
+proof -
+  from finalize_closure[OF reachable guarantee step]
+  have guarantee': "finalizer_guarantee (system_finalize sys') (finalize_view (system_common sys'))" .
+  from live_set_base_step[OF reachable guarantee live step]
+  have base': "live_set_base sys'" .
+  from live have base: "live_set_base sys" and finalize_copy: "link_finalize_copy sys"
+    and delete_copy: "link_delete_copy sys" and fresh_rewrites: "link_rewrites_fresh sys"
+    and exact: "link_markers_exact sys" and init: "link_records_init sys"
+    and held_ok: "link_held_ok sys" and unlisted: "link_held_unlisted sys"
+    and held_containers: "link_held_containers sys" and cleanup: "link_held_cleanup sys"
+    and pending_blobs: "link_held_pending_blobs sys"
+    and pending_containers: "link_held_pending_containers sys"
+    and flight: "link_flight_removals sys"
+    by (simp_all add: live_set_def)
+  from base have typed: "link_store_typed sys" and chosen: "link_generations_chosen sys"
+    and finalize_data: "link_finalize_data sys" and shard_copy: "link_shard_copy sys"
+    and wellformed: "link_data_wellformed sys" and dropping: "dropping_containers sys"
+    and records: "link_records_active sys" and links: "snapshot_links sys"
+    and clinks: "container_links sys"
+    by (simp_all add: live_set_base_def)
+  from base' have chosen': "link_generations_chosen sys'"
+    by (simp add: live_set_base_def)
+  from links have finalize_slot: "link_finalize_slot sys" and delete_slot: "link_delete_slot sys"
+    by (simp_all add: snapshot_links_def)
+  from clinks have expected: "link_expected_safe sys" by (simp add: container_links_def)
+  have pending: "link_held_pending sys"
+    using pending_blobs pending_containers by (simp add: link_held_pending_split)
+  have finalize_copy': "link_finalize_copy sys'"
+    by (rule link_finalize_copy_step[OF finalize_slot expected shard_copy finalize_copy step])
+  have delete_copy': "link_delete_copy sys'"
+    by (rule link_delete_copy_step[OF guarantee delete_slot expected shard_copy delete_copy step])
+  have fresh_rewrites': "link_rewrites_fresh sys'"
+    by (rule link_rewrites_fresh_step[OF chosen chosen' finalize_slot delete_slot fresh_rewrites step])
+  have exact': "link_markers_exact sys'"
+    by (rule link_markers_exact_step[OF exact step])
+  have init': "link_records_init sys'"
+    by (rule link_records_init_step[OF guarantee unlisted exact init step])
+  have held_ok': "link_held_ok sys'"
+    by (rule link_held_ok_step[OF guarantee typed held_ok unlisted step])
+  have unlisted': "link_held_unlisted sys'"
+    by (rule link_held_unlisted_step[OF guarantee typed held_ok unlisted held_containers pending step])
+  have held_containers': "link_held_containers sys'"
+    by (rule link_held_containers_step[OF guarantee held_containers pending dropping wellformed step])
+  have cleanup': "link_held_cleanup sys'"
+    by (rule link_held_cleanup_step[OF guarantee cleanup finalize_copy delete_copy finalize_data chosen
+          fresh_rewrites step])
+  have pending_blobs': "link_held_pending_blobs sys'"
+    by (rule link_held_pending_blobs_step[OF guarantee guarantee' held_ok pending_blobs flight cleanup'
+          step])
+  have pending_containers': "link_held_pending_containers sys'"
+    by (rule link_held_pending_containers_step[OF guarantee pending_containers dropping wellformed
+          step])
+  have flight': "link_flight_removals sys'"
+    by (rule link_flight_removals_step[OF guarantee pending_blobs init records delete_slot flight step])
+  from base' finalize_copy' delete_copy' fresh_rewrites' exact' init' held_ok' unlisted' held_containers'
+    cleanup' pending_blobs' pending_containers' flight'
+  show ?thesis by (simp add: live_set_def)
+qed
+
+
+text \<open>
   A blob in the container of a dropped index is not protected: the protected set names only blobs
   of live indices (lemma P), and a dropped index is not live (the clause for the dropping
   containers) in the state after the step.
@@ -346,75 +416,6 @@ lemma system_guarantee_initial: "system_initial sys \<Longrightarrow> system_gua
     system_removal.removal_guarantee_initial[unfolded system_removal.removal.guarantee_initial_def]
     restore_guarantee_initial[unfolded restore.guarantee_initial_def]
   by blast
-
-text \<open>
-  The live set after a step: the clauses of the live set before the held generations by their
-  step lemma, and the clauses about the held generations, which need the guarantee after the step
-  (from the closure) and the clauses before them after the step.
-\<close>
-
-lemma live_set_step:
-  assumes reachable: "system_reachable sys" and guarantee: "system_guarantee sys"
-    and live: "live_set sys" and step: "system_step participants sys sys'"
-  shows "live_set sys'"
-proof -
-  from system_closure[OF reachable guarantee live step]
-  have guarantee': "system_guarantee sys'" .
-  from live_set_base_step[OF reachable guarantee live step]
-  have base': "live_set_base sys'" .
-  from live have base: "live_set_base sys" and finalize_copy: "link_finalize_copy sys"
-    and delete_copy: "link_delete_copy sys" and fresh_rewrites: "link_rewrites_fresh sys"
-    and exact: "link_markers_exact sys" and init: "link_records_init sys"
-    and held_ok: "link_held_ok sys" and unlisted: "link_held_unlisted sys"
-    and held_containers: "link_held_containers sys" and cleanup: "link_held_cleanup sys"
-    and pending_blobs: "link_held_pending_blobs sys"
-    and pending_containers: "link_held_pending_containers sys"
-    and flight: "link_flight_removals sys"
-    by (simp_all add: live_set_def)
-  from base have typed: "link_store_typed sys" and chosen: "link_generations_chosen sys"
-    and finalize_data: "link_finalize_data sys" and shard_copy: "link_shard_copy sys"
-    and wellformed: "link_data_wellformed sys" and dropping: "dropping_containers sys"
-    and records: "link_records_active sys" and links: "snapshot_links sys"
-    and clinks: "container_links sys"
-    by (simp_all add: live_set_base_def)
-  from base' have chosen': "link_generations_chosen sys'"
-    by (simp add: live_set_base_def)
-  from links have finalize_slot: "link_finalize_slot sys" and delete_slot: "link_delete_slot sys"
-    by (simp_all add: snapshot_links_def)
-  from clinks have expected: "link_expected_safe sys" by (simp add: container_links_def)
-  have pending: "link_held_pending sys"
-    using pending_blobs pending_containers by (simp add: link_held_pending_split)
-  have finalize_copy': "link_finalize_copy sys'"
-    by (rule link_finalize_copy_step[OF finalize_slot expected shard_copy finalize_copy step])
-  have delete_copy': "link_delete_copy sys'"
-    by (rule link_delete_copy_step[OF guarantee delete_slot expected shard_copy delete_copy step])
-  have fresh_rewrites': "link_rewrites_fresh sys'"
-    by (rule link_rewrites_fresh_step[OF chosen chosen' finalize_slot delete_slot fresh_rewrites step])
-  have exact': "link_markers_exact sys'"
-    by (rule link_markers_exact_step[OF exact step])
-  have init': "link_records_init sys'"
-    by (rule link_records_init_step[OF guarantee unlisted exact init step])
-  have held_ok': "link_held_ok sys'"
-    by (rule link_held_ok_step[OF guarantee typed held_ok unlisted step])
-  have unlisted': "link_held_unlisted sys'"
-    by (rule link_held_unlisted_step[OF guarantee typed held_ok unlisted held_containers pending step])
-  have held_containers': "link_held_containers sys'"
-    by (rule link_held_containers_step[OF guarantee held_containers pending dropping wellformed step])
-  have cleanup': "link_held_cleanup sys'"
-    by (rule link_held_cleanup_step[OF guarantee cleanup finalize_copy delete_copy finalize_data chosen
-          fresh_rewrites step])
-  have pending_blobs': "link_held_pending_blobs sys'"
-    by (rule link_held_pending_blobs_step[OF guarantee guarantee' held_ok pending_blobs flight cleanup'
-          step])
-  have pending_containers': "link_held_pending_containers sys'"
-    by (rule link_held_pending_containers_step[OF guarantee pending_containers dropping wellformed
-          step])
-  have flight': "link_flight_removals sys'"
-    by (rule link_flight_removals_step[OF guarantee pending_blobs init records delete_slot flight step])
-  from base' finalize_copy' delete_copy' fresh_rewrites' exact' init' held_ok' unlisted' held_containers'
-    cleanup' pending_blobs' pending_containers' flight'
-  show ?thesis by (simp add: live_set_def)
-qed
 
 text \<open>
   The guarantee of every component and the live set hold in every reachable state of the system.
