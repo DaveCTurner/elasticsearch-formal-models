@@ -1,6 +1,6 @@
 # Restore (RS)
 
-Status: partly modelled (no `RestoreInProgress`, no failed read, no delete to race). Subsystem layer. A read-only subsystem.
+Status: modelled to the M5 close as a primary component (`Restore_Snapshot_*`, `Restore_Service`) composed in the system, where RS-R2 to RS-R5 are discharged; not modelled: a failed read, the in-use marker as a cluster-state field (it is the event `Restore_marker_sent`, joint with SIP's `RestoreInProgress`), searchable snapshots. Subsystem layer. A read-only subsystem.
 Per-row status: [status.md](status.md).
 
 ## Java
@@ -56,11 +56,16 @@ shard-level `snap-S.dat` of its shard and the non-virtual data blobs it names, c
 
 - **RS-R1 (restorable at start).** `S` is restorable in the data of the safe generation once its creation was
   acknowledged. Discharged by: FN-G1, RP-G6.
-- **RS-R2 (in use).** While a restore of `S` is in progress, `S` is not deleted. Discharged by: SIP-G7.
+- **RS-R2 (in use).** While a restore of `S` is in progress, `S` is not deleted, and a restore of a snapshot that a delete entry covers is refused.
+  The in-use rule: SIP's `delete_request_allowed` refuses a delete of a snapshot with a restore, and `start_restore` refuses a restore of a snapshot of a started or waiting
+  delete, in the same cluster state, so at most one succeeds. Discharged by: SIP-G7 (system: `link_delete_targets`, `link_restores`).
+  **Java gap (JAVA-9, D17):** the Java's master reads the data before the task that sets the marker; the model's guard `restore_starts_safe` hides the failure.
 - **RS-R3 (no removal of read kinds).** No removal task deletes a blob of the kinds a restore reads while the
   snapshot is in use. Discharged by: DC-G2, DC-G6.
 - **RS-R4 (atomic reads).** A9. Discharged by: BC-G2.
-- **RS-R5 (safe generation read).** The master reads the data of the safe generation. Discharged by: RP-G8.
+- **RS-R5 (safe generation read).** The data a restore resolves its snapshot in is the data of the safe generation *at the step that records the restore*. In the component the generation of `restore_start` is a parameter; the system fixes it by the guard `restore_starts_safe`
+  (D42; D68 removed its equality conjunct because the register and the safe generation never differ). RP-G8 says only that the master's *read* is of the safe generation; a read that is one commit behind by the time the restore is recorded is JAVA-9 (assumed fixed, as a Java change) and is
+  what M18 models. Discharged by: RP-G8 and the guard (assumption JAVA-9).
 
 ## Independence
 
@@ -88,7 +93,7 @@ as in the Java.
 ## Open questions
 
 - The searchable-snapshot read path is not modelled, and neither is the in-use marker: `RestoreInProgress` is replaced by
-  one record per shard (`start_restore_shards`). RS-R2 and DC-R3 hold in M2 only because no delete exists (M5).
+  one record per shard (`start_restore_shards`). RS-R2 and DC-R3 are discharged at the system layer with deletes (M5-C); the marker is the event `Restore_marker_sent`.
 - The restore reads every stored file: the local diff against the target shard is not modelled, so the model's reads are a
   superset of the Java's. Safe, since RS-G2 covers all of them.
 - The snapshot is chosen by id, the Java chooses it by name.

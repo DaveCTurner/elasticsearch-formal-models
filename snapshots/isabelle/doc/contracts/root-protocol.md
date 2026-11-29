@@ -62,7 +62,7 @@ model, which reads the cluster state, is stronger than the Java in RP-G1.
   the generation's root blob is written.
 - **RP-G4 (atomic commit).** The safe generation, the caller's state filter and the re-basing change in one
   task. A write whose claim has been superseded fails in step 3 (`generation != g` or `pending != g_new`), so a
-  zombie master cannot commit. The commit is a **joint event** with SIP (`Published`): RP's side is the register change
+  zombie master cannot commit. The commit is a **joint event** with SIP and with the caller (`Published`; in the system `root_publish_finalize` and `root_publish_delete`, one step, D68, so the register's generation equals SIP's safe generation in every state): RP's side is the register change
   (`generation`, `pending`); the state filter and the re-basing of the expected generation of other operations are **SIP's side** of
   the same step (SIP-G5), not RP's work, and the component leaves them out.
 - **RP-G5 (safe generation).** The safe generation never decreases, is never the corrupted sentinel, and its
@@ -72,9 +72,10 @@ model, which reads the cluster state, is stronger than the Java in RP-G1.
   at it is the data the caller read (component: `rp_g6_commit_built_on_safe`, with `start_carries_request` and
   `internal_steps_carry_data`). RP does **not** promise that the published data keeps the snapshots of the data it was built on:
   a delete removes snapshots, so that is false for it. "Keeps snapshots" is the caller's: FN-G1 for a finalize (it adds one and
-  keeps the rest), and for a delete DC's own statement of exactly which snapshots it removes (DC-G5, DC-G6; not yet modelled, M5). The system-level
+  keeps the rest), and for a delete DC's own statement of exactly which snapshots it removes (DC-G5 `dc_g5_published_data`, DC-G6; modelled in M5.1). The system-level
   consequence, that a finalized snapshot is in every generation written from its finalization on until a delete of it starts
-  (`no_lost_updates`), follows from RP-G6 and FN-G1 together and is proved at the system layer.
+  (`no_lost_updates` in the monolith), follows from RP-G6 and FN-G1 together. At the system layer it is carried by the links (`link_old_data`: the data a finalize or delete
+  built on is the register's data; `link_register_safe`: the register's generation is the safe generation in every state, D68) and not yet restated as a theorem (M6.6).
 - **RP-G7 (resolution, JAVA-6).** Before a write starts with `pending > generation`, the model resolves the
   state: list the root, take the greatest existing generation in `[generation, pending]`, read it and make it
   safe; copy it forward with create-if-absent until `generation == pending`; a generation above `pending` is
