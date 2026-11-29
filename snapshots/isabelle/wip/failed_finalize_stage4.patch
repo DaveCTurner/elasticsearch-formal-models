@@ -42,7 +42,7 @@ index ec5f702..e149c52 100644
      link_generations_chosen_step[OF guarantee chosen_generations data step]
      link_store_typed_step[OF guarantee store_typed step]
 diff --git a/snapshots/isabelle/System_Copy_Links.thy b/snapshots/isabelle/System_Copy_Links.thy
-index 7b235cf..15b428e 100644
+index 7b235cf..6698f26 100644
 --- a/snapshots/isabelle/System_Copy_Links.thy
 +++ b/snapshots/isabelle/System_Copy_Links.thy
 @@ -31,7 +31,8 @@ lemma system_step_finalize_copy:
@@ -55,6 +55,15 @@ index 7b235cf..15b428e 100644
    using assms
  proof (cases rule: system_step.cases)
    case (sip_alone event sip_after)
+@@ -58,7 +59,7 @@ next
+   case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data
+       finalize_after sip_after)
+   then show ?thesis
+-    by (intro disjI2 exI[of _ "Some (Root_published (Published new_generation))"]
++    by (intro disjI2 disjI1 exI[of _ "Some (Root_published (Published new_generation))"]
+         exI[of _ "finalize_view (system_common sys)"]) auto
+ next
+   case (delete_report reported_generation reported_shards delete_after sip_after)
 @@ -81,6 +82,10 @@ next
    case (restore_marker marker restore_after sip_after)
    from sip_step_copy_stays[OF restore_marker(3)] restore_marker(4,5)
@@ -169,7 +178,47 @@ index 7b235cf..15b428e 100644
  qed (use before after in simp_all)
  
  definition link_held_cleanup :: "system \<Rightarrow> bool"
-@@ -705,8 +711,7 @@ definition link_delete_copy :: "system \<Rightarrow> bool"
+@@ -582,6 +588,14 @@ lemma sip_step_finalize_done_task:
+   shows "\<exists>expected. write_task state = Write_finalizing snapshot_id expected"
+   using assms by (cases rule: sip_step.cases) auto
+ 
++lemma sip_step_finalize_failed_task:
++  assumes "sip_step
++               state
++               (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
++               state'"
++  shows "\<exists>expected. write_task state = Write_finalizing snapshot_id expected"
++  using assms by (cases rule: sip_step.cases) auto
++
+ lemma system_step_delete_copy:
+   assumes "system_step participants sys sys'"
+   shows "(system_delete sys' = system_delete sys
+@@ -590,7 +604,13 @@ lemma system_step_delete_copy:
+                    sip_step
+                        (system_sip sys)
+                        (Some (Receive_finalize_response (Finalize_done snapshot_id published)))
+-                       (system_sip sys'))))
++                       (system_sip sys'))
++             \<or> (\<exists>snapshot_id.
++                   sip_step
++                       (system_sip sys)
++                       (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
++                       (system_sip sys')
++                   \<and> failed_finalize_handed (system_sip sys) snapshot_id \<subseteq> system_handed sys')))
+          \<or> (\<exists>event shared_after.
+                delete_step
+                    (system_delete sys)
+@@ -637,6 +657,9 @@ next
+   case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data
+       finalize_after sip_after)
+   then show ?thesis by (intro disjI1 conjI disjI2 exI[of _ snapshot_id] exI[of _ new_generation]) auto
++next
++  case (finalize_write_failed failed_id finalize_after shared_after sip_after)
++  then show ?thesis by (intro disjI1 conjI disjI2 exI[of _ failed_id]) auto
+ next
+   case (finalize_request request finalize_after sip_after)
+   from sip_step_copy_stays[OF finalize_request(2)] finalize_request(3,4)
+@@ -705,8 +728,7 @@ definition link_delete_copy :: "system \<Rightarrow> bool"
    where "link_delete_copy sys =
      (\<forall>position old. system_delete sys = Some position
         \<longrightarrow> delete_position_old position = Some old
@@ -179,7 +228,7 @@ index 7b235cf..15b428e 100644
  
  lemma link_delete_copy_initial:
    assumes "system_initial sys"
-@@ -722,15 +727,15 @@ lemma link_delete_copy_step:
+@@ -722,15 +744,15 @@ lemma link_delete_copy_step:
    shows "link_delete_copy sys'"
    unfolding link_delete_copy_def
  proof (intro allI impI)
@@ -198,8 +247,32 @@ index 7b235cf..15b428e 100644
    proof (rule disjE)
      assume first: "system_delete sys' = system_delete sys
                     \<and> (repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
-@@ -748,13 +753,12 @@ proof (intro allI impI)
-                             (system_sip sys'))"
+@@ -738,38 +760,55 @@ proof (intro allI impI)
+                              sip_step
+                                  (system_sip sys)
+                                  (Some (Receive_finalize_response (Finalize_done snapshot_id published)))
+-                                 (system_sip sys')))"
++                                 (system_sip sys'))
++                      \<or> (\<exists>snapshot_id.
++                             sip_step
++                                 (system_sip sys)
++                                 (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
++                                 (system_sip sys')
++                             \<and> failed_finalize_handed (system_sip sys) snapshot_id \<subseteq> system_handed sys'))"
+     then have same: "system_delete sys' = system_delete sys"
+       and rest: "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
+                  \<or> (\<exists>snapshot_id published.
+                         sip_step
+                             (system_sip sys)
+                             (Some (Receive_finalize_response (Finalize_done snapshot_id published)))
+-                            (system_sip sys'))"
++                            (system_sip sys'))
++                 \<or> (\<exists>snapshot_id.
++                        sip_step
++                            (system_sip sys)
++                            (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
++                            (system_sip sys')
++                        \<and> failed_finalize_handed (system_sip sys) snapshot_id \<subseteq> system_handed sys')"
        by blast+
      from same new have old: "system_delete sys = Some position'" by simp
 -    from dc old ex have eq: "delete_done_shard_generations old' key
@@ -213,8 +286,40 @@ index 7b235cf..15b428e 100644
 +      show ?thesis by (rule finalize_copy_agrees_frame[OF True grows eq])
      next
        case False
-       with rest obtain snapshot_id published where
-@@ -798,15 +802,13 @@ proof (intro allI impI)
+-      with rest obtain snapshot_id published where
+-        sipstep: "sip_step
+-                      (system_sip sys)
+-                      (Some (Receive_finalize_response (Finalize_done snapshot_id published)))
+-                      (system_sip sys')"
+-        by blast
+-      from sip_step_finalize_done_task[OF sipstep]
+-      obtain expected where
+-        finalizing: "write_task (system_sip sys) = Write_finalizing snapshot_id expected" by blast
+       from slot old not_emitting obtain expected' where
+-        "write_task (system_sip sys) = Write_deleting expected'"
++        deleting: "write_task (system_sip sys) = Write_deleting expected'"
+         by (auto simp: link_delete_slot_def)
+-      with finalizing show ?thesis by simp
++      from False rest consider
++        (committed) snapshot_id published where
++          "sip_step (system_sip sys)
++               (Some (Receive_finalize_response (Finalize_done snapshot_id published))) (system_sip sys')"
++        | (aborted) snapshot_id where
++          "sip_step (system_sip sys)
++               (Some (Receive_finalize_response (Finalize_failed snapshot_id))) (system_sip sys')"
++        by blast
++      then show ?thesis
++      proof cases
++        case committed
++        from sip_step_finalize_done_task[OF committed] deleting show ?thesis by auto
++      next
++        case aborted
++        from sip_step_finalize_failed_task[OF aborted] deleting show ?thesis by auto
++      qed
+     qed
+   next
+     assume "\<exists>event shared_after.
+@@ -798,15 +837,13 @@ proof (intro allI impI)
      note run = delete_step_run[OF fstep]
      have old_eq: "\<And>position. system_delete sys = Some position
           \<Longrightarrow> delete_position_old position = Some old'
@@ -233,7 +338,7 @@ index 7b235cf..15b428e 100644
      qed
      show ?thesis
      proof (cases position')
-@@ -839,13 +841,12 @@ proof (intro allI impI)
+@@ -839,13 +876,12 @@ proof (intro allI impI)
            by (auto simp: link_expected_safe_def)
          with copy obtain repository_data where
            data: "repository_data_at (system_store (system_common sys)) expected = Some repository_data"
@@ -474,6 +579,59 @@ index 14055e9..db59d6c 100644
      show ?thesis
        by (auto simp: finalize_inject_def finalize_view_def)
    next
+diff --git a/snapshots/isabelle/System_Listed_Steps.thy b/snapshots/isabelle/System_Listed_Steps.thy
+index ad801a8..237da7f 100644
+--- a/snapshots/isabelle/System_Listed_Steps.thy
++++ b/snapshots/isabelle/System_Listed_Steps.thy
+@@ -113,6 +113,14 @@ lemma system_step_finalize_cases:
+                                    (system_root sys')
+                                    shared'
+                              \<and> system_common sys' = root_inject shared' (system_common sys))
++         \<or> (\<exists>failed_id shared'. finalizer_fault_step
++                                      (system_finalize sys)
++                                      (finalize_view (system_common sys))
++                                      (Some (Finalize_failure_reported failed_id))
++                                      (system_finalize sys')
++                                      shared'
++                                  \<and> system_common sys' = finalize_inject shared' (system_common sys)
++                                  \<and> Root_component \<notin> participants)
+          \<or> Removal_component \<in> participants"
+   using assms by (cases rule: system_step.cases) auto
+ 
+@@ -570,7 +578,15 @@ next
+                                          (Some (Root_answered result))
+                                          (system_root sys')
+                                          shared'
+-                                   \<and> system_common sys' = root_inject shared' (system_common sys))"
++                                   \<and> system_common sys' = root_inject shared' (system_common sys))
++               \<or> (\<exists>failed_id shared'. finalizer_fault_step
++                                            (system_finalize sys)
++                                            (finalize_view (system_common sys))
++                                            (Some (Finalize_failure_reported failed_id))
++                                            (system_finalize sys')
++                                            shared'
++                                        \<and> system_common sys' = finalize_inject shared' (system_common sys)
++                                        \<and> Root_component \<notin> participants)"
+     by blast
+   from cases show ?thesis
+   proof (elim disjE exE conjE)
+@@ -814,6 +830,16 @@ next
+     from finalize_protects_receive_published[OF receive] m'
+     have "blob_name \<in> finalize_protects (system_finalize sys) (finalize_view (system_common sys))" by blast
+     then show ?thesis by (rule disjI1[OF in_finalize])
++  next
++    fix failed_id shared'
++    assume fstep: "finalizer_fault_step
++                       (system_finalize sys)
++                       (finalize_view (system_common sys))
++                       (Some (Finalize_failure_reported failed_id))
++                       (system_finalize sys')
++                       shared'"
++    from finalizer_fault_step_failure_ends[OF fstep] member
++    show ?thesis by (simp add: finalize_protects_def)
+   qed
+ qed
+ 
 diff --git a/snapshots/isabelle/System_Live_Clauses.thy b/snapshots/isabelle/System_Live_Clauses.thy
 index 44b8b29..4ebf1d8 100644
 --- a/snapshots/isabelle/System_Live_Clauses.thy
@@ -665,10 +823,28 @@ index 9459917..6ff8ed1 100644
            and fresh: "event_snapshots event \<inter> system_created sys = {}" by blast
          have "\<forall>entry' \<in> set (entries (system_sip sys')). snapshot entry' = snapshot_id
 diff --git a/snapshots/isabelle/System_Shard_Generation_Links.thy b/snapshots/isabelle/System_Shard_Generation_Links.thy
-index 55c0329..fef208b 100644
+index 55c0329..13dddbe 100644
 --- a/snapshots/isabelle/System_Shard_Generation_Links.thy
 +++ b/snapshots/isabelle/System_Shard_Generation_Links.thy
-@@ -242,7 +242,22 @@ lemma system_step_copy_cases:
+@@ -166,6 +166,17 @@ lemma sip_step_finalize_done_copy:
+                                          | _ \<Rightarrow> repository_shard_generations state key)"
+   using assms by (cases rule: sip_step.cases) (auto simp: finalize_snapshot_state_def Let_def)
+ 
++lemma sip_step_finalize_failed_copy:
++  assumes "sip_step state (Some (Receive_finalize_response (Finalize_failed snapshot_id))) state'"
++  shows "\<exists>before entry after. entries state = before @ entry # after
++                              \<and> snapshot entry = snapshot_id
++                              \<and> safe_generation state' = safe_generation state
++                              \<and> repository_shard_generations state' =
++                                  (\<lambda>key. case shards entry key of
++                                           Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
++                                         | _ \<Rightarrow> repository_shard_generations state key)"
++  using assms by (cases rule: sip_step.cases) (auto simp: finalize_snapshot_state_def Let_def)
++
+ lemma sip_step_delete_published_copy:
+   assumes "sip_step state (Some (Receive_delete_published reported reported_shards)) state'"
+   shows "repository_shard_generations state' = reported_shards
+@@ -242,7 +253,22 @@ lemma system_step_copy_cases:
                 \<and> system_store (system_common sys) (Index_generation_blob reported)
                     = Some (Repository_data_blob new_data)
                 \<and> system_store (system_common sys') = system_store (system_common sys)
@@ -692,7 +868,16 @@ index 55c0329..fef208b 100644
    using assms
  proof (cases rule: system_step.cases)
    case (sip_alone event sip_after)
-@@ -299,8 +314,21 @@ next
+@@ -288,7 +314,7 @@ next
+   have "root_store shared_after = system_store (system_common sys)"
+     using root_answered_keeps_store[OF root_publish_delete(2)] by (simp add: root_view_def)
+   with root_publish_delete blob above show ?thesis
+-    by (intro disjI2 disjI2 exI[of _ publish_generation] exI[of _ publish_run] exI[of _ publish_rewrite]
++    by (intro disjI2 disjI2 disjI1 exI[of _ publish_generation] exI[of _ publish_run] exI[of _ publish_rewrite]
+         exI[of _ publish_data] exI[of _ publish_sip]) (auto simp: root_inject_def delete_view_def)
+ next
+   case (delete_report reported_generation reported_shards delete_after sip_after)
+@@ -299,8 +325,21 @@ next
    from sip_step_copy_stays[OF restore_marker(3)] sip_step_safe_stays[OF restore_marker(3)]
      restore_marker(5)
    show ?thesis by simp
@@ -714,7 +899,7 @@ index 55c0329..fef208b 100644
  subsection \<open>The shard generations of the data a finalize builds\<close>
  
  text \<open>
-@@ -327,10 +355,22 @@ definition finalize_data_from_entry ::
+@@ -327,10 +366,22 @@ definition finalize_data_from_entry ::
         \<and> (\<forall>key. delete_done_shard_generations new_data key =
                (case shards entry key of
                   Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
@@ -738,7 +923,7 @@ index 55c0329..fef208b 100644
  definition link_finalize_data :: "system \<Rightarrow> bool"
    where "link_finalize_data sys =
      ((\<forall>snapshot_id results expected existing metas outstanding.
-@@ -348,7 +388,8 @@ definition link_finalize_data :: "system \<Rightarrow> bool"
+@@ -348,7 +399,8 @@ definition link_finalize_data :: "system \<Rightarrow> bool"
                                            expected
                                            existing
                                            new_data)
@@ -748,7 +933,7 @@ index 55c0329..fef208b 100644
  
  definition link_shard_copy :: "system \<Rightarrow> bool"
    where "link_shard_copy sys =
-@@ -356,7 +397,9 @@ definition link_shard_copy :: "system \<Rightarrow> bool"
+@@ -356,7 +408,9 @@ definition link_shard_copy :: "system \<Rightarrow> bool"
         repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
           = Some repository_data
         \<and> (\<forall>index shard. repository_shard_generations (system_sip sys) (index, shard)
@@ -759,7 +944,7 @@ index 55c0329..fef208b 100644
  
  lemma link_finalize_results_initial:
    assumes "system_initial sys"
-@@ -375,15 +418,25 @@ lemma link_shard_copy_initial:
+@@ -375,15 +429,25 @@ lemma link_shard_copy_initial:
    by (simp add: link_shard_copy_def system_initial_def sip_initial_def initial_sip_state_def
        repository_data_at_def delete_done_shard_generations_def empty_repository_data_def)
  
@@ -788,7 +973,7 @@ index 55c0329..fef208b 100644
  qed
  
  lemma link_finalize_data_write:
-@@ -408,6 +461,16 @@ lemma link_finalize_data_await:
+@@ -408,6 +472,16 @@ lemma link_finalize_data_await:
    shows "finalize_data_from_entry (system_sip sys) snapshot_id existing new_data"
    using assms unfolding link_finalize_data_def by blast
  
@@ -805,7 +990,7 @@ index 55c0329..fef208b 100644
  lemma finalize_read_existing_not_member:
    assumes "finalize_read_existing_data local shared local' shared'"
      and "local = Some (Read_existing_data snapshot_id results expected)"
-@@ -515,6 +578,7 @@ proof -
+@@ -515,6 +589,7 @@ proof -
              event \<noteq> Some (Receive_finalize_response (Finalize_done snapshot_id reported))
        \<Longrightarrow> \<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id))
        \<Longrightarrow> system_sip sys'' = sip_after \<Longrightarrow> system_finalize sys'' = system_finalize sys
@@ -813,7 +998,7 @@ index 55c0329..fef208b 100644
        \<Longrightarrow> link_finalize_results sys'' \<and> link_finalize_data sys''"
    proof -
      fix event sip_after and sys'' :: system
-@@ -523,6 +587,7 @@ proof -
+@@ -523,6 +598,7 @@ proof -
                   event \<noteq> Some (Receive_finalize_response (Finalize_done snapshot_id reported))"
        and nfail: "\<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id))"
        and s1: "system_sip sys'' = sip_after" and s2: "system_finalize sys'' = system_finalize sys"
@@ -821,7 +1006,7 @@ index 55c0329..fef208b 100644
      have c1: "link_finalize_results sys''"
        unfolding link_finalize_results_def
      proof (intro allI impI)
-@@ -582,7 +647,7 @@ proof -
+@@ -582,7 +658,7 @@ proof -
          "\<forall>key. delete_done_shard_generations new_data key =
             (case shards entry key of
                Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
@@ -830,7 +1015,7 @@ index 55c0329..fef208b 100644
          "snapshot_id \<notin> snapshots existing"
          "\<exists>metas. new_data = add_snapshot snapshot_id (entry_shard_results entry) metas existing"
          by (auto simp: finalize_data_from_entry_def)
-@@ -602,12 +667,15 @@ proof -
+@@ -602,12 +678,15 @@ proof -
                                    new_data"
          by (auto simp: finalize_data_from_entry_def copy intro!: bexI[of _ entry]
              split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
@@ -847,7 +1032,7 @@ index 55c0329..fef208b 100644
    from assms(7) show ?thesis
    proof (cases rule: system_step.cases)
      case (sip_alone event sip_after)
-@@ -615,7 +683,7 @@ proof -
+@@ -615,7 +694,7 @@ proof -
                  event \<noteq> Some (Receive_finalize_response (Finalize_done snapshot_id reported))"
        by simp
      from sip_alone have "system_sip sys' = sip_after" "system_finalize sys' = system_finalize sys" by auto
@@ -856,7 +1041,7 @@ index 55c0329..fef208b 100644
      show ?thesis by blast
    next
      case (publish_snapshot_statuses snapshot_status_entry snapshot_status_index snapshot_status_shard snapshot_status_previous)
-@@ -718,7 +786,7 @@ proof -
+@@ -718,7 +797,7 @@ proof -
      case (shard_result result shard_after shared_after sip_after)
      from shard_result have "system_sip sys' = sip_after" "system_finalize sys' = system_finalize sys"
        by auto
@@ -865,7 +1050,7 @@ index 55c0329..fef208b 100644
    next
      case (finalize_request request sip_after finalize_after)
      obtain snapshot_id expected request_results where
-@@ -771,28 +839,28 @@ proof -
+@@ -771,28 +850,28 @@ proof -
      from assms(6) obtain data0 where at0: "repository_data_at (system_store (system_common sys))
                                                (safe_generation (system_sip sys)) = Some data0"
        and copy: "\<forall>index shard. repository_shard_generations (system_sip sys) (index, shard)
@@ -903,7 +1088,7 @@ index 55c0329..fef208b 100644
          by (cases "shards entry key")
             (auto simp: entry_shard_results_def delete_done_shard_generations_def add_snapshot_def
               split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
-@@ -802,6 +870,7 @@ proof -
+@@ -802,6 +881,7 @@ proof -
      ultimately show ?thesis
        using new entry gens
        using fresh new_data
@@ -911,7 +1096,7 @@ index 55c0329..fef208b 100644
        by (auto simp: link_finalize_results_def link_finalize_data_def finalize_data_from_entry_def)
    next
      case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data
-@@ -824,7 +893,7 @@ proof -
+@@ -824,7 +904,7 @@ proof -
      obtain targets expected where request: "request = Delete_start targets expected" by (cases request)
      from delete_request have "system_sip sys' = sip_after" "system_finalize sys' = system_finalize sys"
        by auto
@@ -920,7 +1105,7 @@ index 55c0329..fef208b 100644
      show ?thesis by blast
    next
      case (root_request_delete request delete_after root_after)
-@@ -833,12 +902,12 @@ proof -
+@@ -833,12 +913,12 @@ proof -
      case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data delete_after publish_sip)
      from root_publish_delete have "system_sip sys' = publish_sip" "system_finalize sys' = system_finalize sys"
        by auto
@@ -935,7 +1120,7 @@ index 55c0329..fef208b 100644
    next
      case (finalize_list request finalize_after removal_after)
      from finalizer_step_shape[OF finalize_list(2)]
-@@ -853,44 +922,74 @@ proof -
+@@ -853,44 +933,74 @@ proof -
      case (restore_marker marker restore_after sip_after)
      from restore_marker have "system_sip sys' = sip_after" "system_finalize sys' = system_finalize sys"
        by auto
@@ -1033,7 +1218,7 @@ index 55c0329..fef208b 100644
      qed
    next
      assume "\<exists>snapshot_id reported expected existing new_data finalize_after sip_after.
-@@ -944,7 +1043,7 @@ proof -
+@@ -944,7 +1054,7 @@ proof -
        "\<forall>key. delete_done_shard_generations new_data key =
           (case shards entry0 key of
              Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
@@ -1042,7 +1227,7 @@ index 55c0329..fef208b 100644
        by (auto simp: finalize_data_from_entry_def)
      from sip_step_finalize_done_copy[OF sip] obtain before entry after where
        entries: "entries (system_sip sys) = before @ entry # after" "snapshot entry = snapshot_id"
-@@ -957,10 +1056,64 @@ proof -
+@@ -957,10 +1067,64 @@ proof -
        by (simp add: system_guarantee_def sip_guarantee_def)
      from entries entry0 have "entry0 = entry"
        using distinct_snapshots_same[OF distinct entry0(1)] by auto
@@ -1111,6 +1296,75 @@ index 55c0329..fef208b 100644
    next
      assume "\<exists>reported run rewrite_map new_data sip_after.
                 sip_step
+@@ -992,6 +1156,68 @@ proof -
+       "safe_generation sip_after = reported" by simp_all
+     with store sipeq blob above show ?thesis
+       unfolding link_shard_copy_def by (auto simp: repository_data_at_def)
++  next
++    assume "\<exists>snapshot_id sip_after.
++               sip_step
++                   (system_sip sys)
++                   (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
++                   sip_after
++               \<and> (\<exists>results expected existing metas outstanding.
++                     system_finalize sys = Some (Write_snapshot_metadata
++                                                     snapshot_id
++                                                     results
++                                                     expected
++                                                     existing
++                                                     metas
++                                                     outstanding))
++               \<and> system_sip sys' = sip_after
++               \<and> system_handed sys' = system_handed sys \<union> failed_finalize_handed (system_sip sys) snapshot_id"
++    then obtain snapshot_id sip_after where
++      sip: "sip_step
++                (system_sip sys)
++                (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
++                sip_after"
++      and sipeq: "system_sip sys' = sip_after"
++      and handed: "system_handed sys' = system_handed sys \<union> failed_finalize_handed (system_sip sys) snapshot_id"
++      by blast
++    from sip_step_finalize_failed_copy[OF sip] obtain before entry after where
++      entries: "entries (system_sip sys) = before @ entry # after" "snapshot entry = snapshot_id"
++      and safe: "safe_generation sip_after = safe_generation (system_sip sys)"
++      and copy': "repository_shard_generations sip_after =
++         (\<lambda>key. case shards entry key of
++                  Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
++                | _ \<Rightarrow> repository_shard_generations (system_sip sys) key)" by blast
++    from safe sipeq have sameg: "safe_generation (system_sip sys') = safe_generation (system_sip sys)" by simp
++    from at_same[OF sameg] have at': "repository_data_at (system_store (system_common sys'))
++                                    (safe_generation (system_sip sys')) = Some repository_data" .
++    show ?thesis
++    proof (rule link_shard_copy_of[OF at'])
++      fix index shard
++      show "repository_shard_generations (system_sip sys') (index, shard)
++              = delete_done_shard_generations repository_data (index, shard)
++            \<or> ((index, shard), repository_shard_generations (system_sip sys') (index, shard))
++                \<in> system_handed sys'"
++      proof (cases "\<exists>success. shards entry (index, shard)
++                          = Some (Shard_Snapshot_Status.Shard_success success)")
++        case True
++        then obtain success where succ: "shards entry (index, shard)
++              = Some (Shard_Snapshot_Status.Shard_success success)" by blast
++        from copy' sipeq succ have c3: "repository_shard_generations (system_sip sys') (index, shard) = success"
++          by simp
++        from entries succ have "((index, shard), success) \<in> failed_finalize_handed (system_sip sys) snapshot_id"
++          unfolding failed_finalize_handed_def by auto
++        with handed c3 show ?thesis by simp
++      next
++        case False
++        have notsucc: "(case shards entry (index, shard) of
++               Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
++             | _ \<Rightarrow> (x :: shard_generation)) = x" for x
++          using False by (auto split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
++        from copy' sipeq notsucc have k1: "repository_shard_generations (system_sip sys') (index, shard)
++              = repository_shard_generations (system_sip sys) (index, shard)" by metis
++        from copy[of index shard] k1 handed show ?thesis by auto
++      qed
++    qed
+   qed
+ qed
+ 
 diff --git a/snapshots/isabelle/System_Snapshot_Status_Links.thy b/snapshots/isabelle/System_Snapshot_Status_Links.thy
 index 3498a3b..f01b510 100644
 --- a/snapshots/isabelle/System_Snapshot_Status_Links.thy
