@@ -333,9 +333,11 @@ qed
 lemma sip_step_finalizing_stays:
   assumes "sip_step state event state'" and "write_task state = Write_finalizing snapshot_id expected"
   shows "write_task state' = write_task state
-         \<or> (\<exists>published. event = Some (Receive_finalize_response (Finalize_done snapshot_id published)))"
+         \<or> (\<exists>published. event = Some (Receive_finalize_response (Finalize_done snapshot_id published)))
+         \<or> event = Some (Receive_finalize_response (Finalize_failed snapshot_id))"
   using assms
-  by (cases rule: sip_step.cases) (auto simp: finalize_snapshot_state_def finish_delete_state_def Let_def)
+  by (cases rule: sip_step.cases)
+     (auto simp: finalize_snapshot_state_def finish_delete_state_def fail_delete_state_def Let_def)
 
 lemma sip_step_publish_delete_slot:
   assumes "sip_step state (Some (Receive_delete_published published news)) state'"
@@ -347,10 +349,12 @@ lemma sip_step_deleting_stays:
   shows "write_task state' = write_task state
          \<or> (\<exists>published reported_shards. event = Some (Receive_delete_published published reported_shards)
                                         \<and> write_task state' = Write_deleting published)
-         \<or> (\<exists>published. event = Some (Receive_delete_done published))"
+         \<or> (\<exists>published. event = Some (Receive_delete_done published))
+         \<or> event = Some Receive_delete_failed"
   using assms
   by (cases rule: sip_step.cases)
-     (auto simp: finalize_snapshot_state_def publish_delete_state_def finish_delete_state_def Let_def)
+     (auto simp: finalize_snapshot_state_def publish_delete_state_def finish_delete_state_def fail_delete_state_def
+         fail_delete_state_def Let_def)
 
 lemma sip_step_finalize_request_slot:
   assumes "sip_step
@@ -412,7 +416,9 @@ lemma system_step_sip_events:
                     \<and> (\<forall>published reported_shards. event = Some (Receive_delete_published published reported_shards)
                          \<longrightarrow> Delete_component \<in> participants)
                     \<and> (\<forall>published. event = Some (Receive_delete_done published)
-                         \<longrightarrow> Delete_component \<in> participants))"
+                         \<longrightarrow> Delete_component \<in> participants)
+                    \<and> (\<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+                    \<and> event \<noteq> Some Receive_delete_failed)"
   using assms
   by (cases rule: system_step.cases) (auto simp: event_snapshots_def sip_local_event_def)
 
@@ -471,12 +477,16 @@ proof (cases "Finalize_component \<in> participants")
                       \<and> (\<forall>published reported_shards. event = Some (Receive_delete_published published reported_shards)
                            \<longrightarrow> Delete_component \<in> participants)
                       \<and> (\<forall>published. event = Some (Receive_delete_done published)
-                           \<longrightarrow> Delete_component \<in> participants)"
+                           \<longrightarrow> Delete_component \<in> participants)
+                      \<and> (\<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+                      \<and> event \<noteq> Some Receive_delete_failed"
       then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
         and fresh: "event_snapshots event \<inter> system_created sys = {}"
         and no_finalize: "\<And>published. event \<noteq> Some (Receive_finalize_response
                                             (Finalize_done (finalize_position_snapshot position) published))"
-        using False by blast
+        and no_failed: "event \<noteq> Some (Receive_finalize_response
+                                            (Finalize_failed (finalize_position_snapshot position)))"
+        using False by metis
       show ?thesis
       proof (cases "finalize_position_emitting position")
         case True
@@ -490,7 +500,7 @@ proof (cases "Finalize_component \<in> participants")
         from slot not_emitting obtain expected where
           wt: "write_task (system_sip sys) = Write_finalizing (finalize_position_snapshot position) expected"
           by auto
-        from sip_step_finalizing_stays[OF step wt] no_finalize not_emitting wt
+        from sip_step_finalizing_stays[OF step wt] no_finalize no_failed not_emitting wt
         show ?thesis by auto
       qed
     qed
@@ -649,11 +659,14 @@ proof (cases "Delete_component \<in> participants")
                       \<and> (\<forall>published reported_shards. event = Some (Receive_delete_published published reported_shards)
                            \<longrightarrow> Delete_component \<in> participants)
                       \<and> (\<forall>published. event = Some (Receive_delete_done published)
-                           \<longrightarrow> Delete_component \<in> participants)"
+                           \<longrightarrow> Delete_component \<in> participants)
+                      \<and> (\<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+                      \<and> event \<noteq> Some Receive_delete_failed"
       then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
         and no_done: "\<And>published. event \<noteq> Some (Receive_delete_done published)"
+        and no_failed: "event \<noteq> Some Receive_delete_failed"
         using False by blast
-      from sip_step_deleting_stays[OF step wt] no_done wt
+      from sip_step_deleting_stays[OF step wt] no_done no_failed wt
       show ?thesis by auto
     qed
   qed

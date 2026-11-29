@@ -159,7 +159,9 @@ proof -
                       \<and> (\<forall>published reported_shards. event = Some (Receive_delete_published published reported_shards)
                            \<longrightarrow> Delete_component \<in> participants)
                       \<and> (\<forall>published. event = Some (Receive_delete_done published)
-                           \<longrightarrow> Delete_component \<in> participants)"
+                           \<longrightarrow> Delete_component \<in> participants)
+                      \<and> (\<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+                      \<and> event \<noteq> Some Receive_delete_failed"
       then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
         and created': "system_created sys' = system_created sys \<union> event_snapshots event"
         and fresh: "event_snapshots event \<inter> system_created sys = {}" by blast
@@ -291,7 +293,9 @@ proof -
                     \<and> (\<forall>published reported_shards. event = Some (Receive_delete_published published reported_shards)
                          \<longrightarrow> Delete_component \<in> participants)
                     \<and> (\<forall>published. event = Some (Receive_delete_done published)
-                         \<longrightarrow> Delete_component \<in> participants)"
+                         \<longrightarrow> Delete_component \<in> participants)
+                    \<and> (\<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+                    \<and> event \<noteq> Some Receive_delete_failed"
     then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
       and created': "system_created sys' = system_created sys \<union> event_snapshots event"
       and fresh: "event_snapshots event \<inter> system_created sys = {}" by blast
@@ -353,7 +357,9 @@ next
                   \<and> (\<forall>published reported_shards. event = Some (Receive_delete_published published reported_shards)
                        \<longrightarrow> Delete_component \<in> participants)
                   \<and> (\<forall>published. event = Some (Receive_delete_done published)
-                       \<longrightarrow> Delete_component \<in> participants)"
+                       \<longrightarrow> Delete_component \<in> participants)
+                  \<and> (\<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+                  \<and> event \<noteq> Some Receive_delete_failed"
   then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
     and fresh: "event_snapshots event \<inter> system_created sys = {}" by blast
   from sip_step_entry_snapshots[OF step] assms(1,2) fresh

@@ -107,6 +107,9 @@ next
   next
     case (Receive_restore_marker marker)
     with Some sip_step_entry_snapshots[OF step] show ?thesis by (intro inj_on_subset[OF inj]) auto
+  next
+    case Receive_delete_failed
+    with Some sip_step_entry_snapshots[OF step] show ?thesis by (intro inj_on_subset[OF inj]) auto
   qed
 qed
 

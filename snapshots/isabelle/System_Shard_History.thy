@@ -939,6 +939,122 @@ proof -
     qed
     show ?thesis unfolding chain_facts_def
       by (rule disjI2, rule conjI[OF h_chain conjI[OF h_origin h_held]])
+    next
+    case (finalize_snapshot_failed snapshot_id expected before entry after)
+    have entries_eq: "entries state = before @ entry # after" and completed: "completed entry"
+      using finalize_snapshot_failed by simp_all
+    have entries': "entries state' = rebase_entries
+                                         (safe_generation state)
+                                         (safe_generation state)
+                                         (map (rewrite_generations entry) before @ after)"
+      using finalize_snapshot_failed by (simp add: finalize_snapshot_state_def Let_def)
+    have copy: "\<And>key. repository_shard_generations state' key
+                  = (case shards entry key of
+                       Some (Shard_Snapshot_Status.Shard_success shard_gen) \<Rightarrow> shard_gen
+                     | _ \<Rightarrow> repository_shard_generations state key)"
+      using finalize_snapshot_failed by (simp add: finalize_snapshot_state_def Let_def)
+    have origin: "\<And>shard_entry key shard_gen. shard_entry \<in> set (map (rewrite_generations entry) before @ after)
+                    \<Longrightarrow> shards shard_entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)
+                    \<Longrightarrow> (\<exists>old \<in> set (entries state). snapshot old = snapshot shard_entry
+                                                   \<and> (\<exists>old_gen. shards old key = Some (Shard_Snapshot_Status.Shard_success old_gen)))
+                      \<and> shard_held state key shard_gen"
+    proof -
+      fix shard_entry key shard_gen
+      assume member: "shard_entry \<in> set (map (rewrite_generations entry) before @ after)"
+        and success: "shards shard_entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+      from member consider (rewritten) old where "old \<in> set before" "shard_entry = rewrite_generations entry old"
+        | (later) "shard_entry \<in> set after" by auto
+      then show "(\<exists>old \<in> set (entries state). snapshot old = snapshot shard_entry
+                                              \<and> (\<exists>old_gen. shards old key = Some (Shard_Snapshot_Status.Shard_success old_gen)))
+                 \<and> shard_held state key shard_gen"
+      proof cases
+        case rewritten
+        with success obtain old_status where old_status: "shards old key = Some old_status"
+          and "rewrite_status entry key old_status = Shard_Snapshot_Status.Shard_success shard_gen"
+          by (auto simp: shards_rewrite_generations)
+        then have old_success: "\<exists>old_gen. old_status = Shard_Snapshot_Status.Shard_success old_gen"
+          by (cases old_status) (auto simp: rewrite_status_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+        then obtain old_gen where "old_status = Shard_Snapshot_Status.Shard_success old_gen" by blast
+        have new_gen: "shard_gen = old_gen
+                       \<or> shards entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+          using \<open>rewrite_status entry key old_status = _\<close> \<open>old_status = _\<close>
+          by (auto simp: rewrite_status_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+        from rewritten entries_eq have "old \<in> set (entries state)" "entry \<in> set (entries state)" by auto
+        with new_gen old_status \<open>old_status = _\<close> rewritten
+        show ?thesis
+          by (auto simp: shard_held_def rewrite_generations_def)
+      next
+        case later
+        with entries_eq success show ?thesis by (auto simp: shard_held_def)
+      qed
+    qed
+    have h_chain: "\<forall>key. shard_chain_ok
+                             store
+                             key
+                             (repository_shard_generations state' key)
+                             (entries state')"
+    proof
+      fix key
+      have ok: "shard_chain_ok
+                    store
+                    key
+                    (repository_shard_generations state key)
+                    (before @ entry # after)"
+        using chain[rule_format, of key] entries_eq by simp
+      have gens: "gens_present
+                      store
+                      key
+                      (repository_shard_generations state key)
+                      (before @ entry # after)"
+        unfolding gens_present_def
+      proof (intro conjI ballI allI impI)
+        have "shard_held state key (repository_shard_generations state key)" by (simp add: shard_held_def)
+        from present[rule_format, OF this] show "generation_entries
+                                                     store
+                                                     key
+                                                     (repository_shard_generations state key) \<noteq> None" .
+      next
+        fix shard_entry shard_gen
+        assume member: "shard_entry \<in> set (before @ entry # after)"
+          and success: "shards shard_entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+        from member entries_eq have in_state: "shard_entry \<in> set (entries state)" by simp
+        have "shard_held state key shard_gen"
+          unfolding shard_held_def using in_state success by (intro disjI2 bexI[of _ shard_entry]) simp_all
+        from present[rule_format, OF this] show "generation_entries store key shard_gen \<noteq> None" .
+      qed
+      from shard_chain_ok_finalize[OF ok gens completed]
+      show "shard_chain_ok store key (repository_shard_generations state' key) (entries state')"
+        using entries' copy by (simp add: shard_chain_ok_rebase)
+    qed
+    have h_origin: "\<forall>shard_entry key shard_gen. shard_entry \<in> set (entries state')
+             \<longrightarrow> shards shard_entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)
+             \<longrightarrow> (\<exists>old \<in> set (entries state). snapshot old = snapshot shard_entry
+                                            \<and> (\<exists>old_gen. shards old key = Some (Shard_Snapshot_Status.Shard_success old_gen)))
+               \<and> shard_held state key shard_gen"
+    proof (intro allI impI)
+      fix shard_entry key shard_gen
+      assume member: "shard_entry \<in> set (entries state')"
+        and succ: "shards shard_entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+      from member entries' obtain source where source: "source \<in> set (map (rewrite_generations entry) before @ after)"
+        and "shard_entry = source
+             \<or> shard_entry = source\<lparr>repository_state_id := (safe_generation state)\<rparr>"
+        by (auto simp: rebase_entries_def split: if_splits)
+      then have "snapshot shard_entry = snapshot source" "shards shard_entry key = shards source key"
+        by auto
+      with source succ origin[of source key shard_gen]
+      show
+        "(\<exists>old \<in> set (entries state). snapshot old = snapshot shard_entry
+                                      \<and> (\<exists>old_gen. shards old key = Some (Shard_Snapshot_Status.Shard_success old_gen)))
+         \<and> shard_held state key shard_gen" by simp
+    qed
+    have h_held: "\<forall>key. shard_held state key (repository_shard_generations state' key)"
+    proof
+      fix key
+      show "shard_held state key (repository_shard_generations state' key)"
+        using copy entries_eq by (auto simp: shard_held_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+    qed
+    show ?thesis unfolding chain_facts_def
+      by (rule disjI2, rule conjI[OF h_chain conjI[OF h_origin h_held]])
   next
     case (publish_delete_snapshots generation new_shard_generations)
     from publish_delete_snapshots queued have "\<forall>entry \<in> set (entries state). \<forall>key status. shards entry key = Some status \<longrightarrow> status = Shard_queued"
@@ -958,7 +1074,20 @@ proof -
             \<forall>key shard_gen. shards entry key \<noteq> Some (Shard_Snapshot_Status.Shard_success shard_gen)"
       by (rule start_queued_shards_no_success) (use all_queued in fastforce)
     with finish_delete_snapshots show ?thesis
-      unfolding chain_facts_def by (intro disjI1) (simp add: finish_delete_state_def Let_def)
+      unfolding chain_facts_def by (intro disjI1) (simp add: finish_delete_state_def fail_delete_state_def Let_def)
+    next
+    case (finish_delete_failed expected before deletion after)
+    from finish_delete_failed have "executing_deletion (deletions state)" unfolding executing_deletion_def by auto
+    with queued have all_queued: "\<forall>entry \<in> set (entries state). \<forall>key status. shards entry key = Some status \<longrightarrow> status = Shard_queued"
+      by (simp add: executing_queued_def)
+    have "\<forall>entry \<in> set (start_queued_shards
+                            (inflight_generation (repository_shard_generations state) (entries state))
+                            {}
+                            (entries state)).
+            \<forall>key shard_gen. shards entry key \<noteq> Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+      by (rule start_queued_shards_no_success) (use all_queued in fastforce)
+    with finish_delete_failed show ?thesis
+      unfolding chain_facts_def by (intro disjI1) (simp add: fail_delete_state_def Let_def)
   next
     case start_repository_cleanup
     then show ?thesis by (intro unchanged) simp_all

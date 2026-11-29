@@ -383,11 +383,43 @@ next
   qed
   from only_writing_entry_other_empty[OF queueing idle _ _ old_guard] finalize_snapshot_done
   show ?thesis by (simp add: finalize_snapshot_state_def Let_def rebase_entries_def)
+  next
+  case (finalize_snapshot_failed snapshot_id expected before entry after)
+  let ?remaining = "map (rewrite_generations entry) before @ after"
+  have unchanged: "\<not> (\<forall>other_entry \<in> set ?remaining. \<not> writing_to_repository other_entry) \<Longrightarrow> False"
+  proof -
+    assume not_all: "\<not> (\<forall>other_entry \<in> set ?remaining. \<not> writing_to_repository other_entry)"
+    have "executing_deletion (deletions state') \<longleftrightarrow> executing_deletion (deletions state)"
+      using not_all finalize_snapshot_failed start_ready_deletions_same executing_rebase_deletions_iff
+      by (simp add: finalize_snapshot_state_def Let_def)
+    with started idle show False by simp
+  qed
+  from unchanged have guard: "\<forall>other_entry \<in> set ?remaining. \<not> writing_to_repository other_entry" by blast
+  have old_guard: "\<forall>other_entry \<in> set (before @ after). \<not> writing_to_repository other_entry"
+  proof
+    fix other_entry assume "other_entry \<in> set (before @ after)"
+    then consider (earlier) "other_entry \<in> set before" | (later) "other_entry \<in> set after" by auto
+    then show "\<not> writing_to_repository other_entry"
+    proof cases
+      case earlier
+      then have "rewrite_generations entry other_entry \<in> set ?remaining" by simp
+      with guard have "\<not> writing_to_repository (rewrite_generations entry other_entry)" by blast
+      then show ?thesis by (simp add: rewrite_generations_writing)
+    next
+      case later
+      then show ?thesis using guard by simp
+    qed
+  qed
+  from only_writing_entry_other_empty[OF queueing idle _ _ old_guard] finalize_snapshot_failed
+  show ?thesis by (simp add: finalize_snapshot_state_def Let_def rebase_entries_def)
 next
   case (publish_delete_snapshots generation new_shard_generations)
   with idle show ?thesis by (auto simp: executing_deletion_def)
 next
   case (finish_delete_snapshots generation before deletion after)
+  with idle show ?thesis by (auto simp: executing_deletion_def)
+  next
+  case (finish_delete_failed expected before deletion after)
   with idle show ?thesis by (auto simp: executing_deletion_def)
 qed (use started idle in \<open>auto simp: executing_deletion_def\<close>)
 
@@ -903,6 +935,20 @@ proof (rule generations_fresh_no_success)
     by (auto simp: finish_delete_state_def Let_def)
 qed
 
+lemma generations_fresh_fail_delete:
+  assumes queued: "\<forall>entry \<in> set (entries state). \<forall>key status. shards entry key = Some status \<longrightarrow> status = Shard_queued"
+    and fresh: "generations_fresh used state" and sub: "used \<subseteq> used'"
+  shows "generations_fresh used' (fail_delete_state state before after)"
+proof (rule generations_fresh_no_success)
+  show "\<forall>entry \<in> set (entries (fail_delete_state state before after)). \<forall>key status.
+          shards entry key = Some status \<longrightarrow> (\<forall>generation. status \<noteq> Shard_success generation)"
+    using start_queued_shards_nonsuccess[OF queued] by (simp add: fail_delete_state_def Let_def)
+  from fresh have "\<forall>key. repository_shard_generations state key \<in> used"
+    unfolding generations_fresh_def success_chain_ordered_def generations_used_def by blast
+  with sub show "\<forall>key. repository_shard_generations (fail_delete_state state before after) key \<in> used'"
+    by (auto simp: fail_delete_state_def Let_def)
+qed
+
 lemma generations_fresh_step:
   assumes step: "sip_step state event state'" and queueing: "queueing state"
     and queued: "executing_queued state" and fresh: "generations_fresh used state" and sub: "used \<subseteq> used'"
@@ -950,6 +996,13 @@ next
   from generations_fresh_commit[OF queueing fresh split completed]
   have "generations_fresh used state'" using rule by simp
   then show ?thesis using sub by (auto intro: generations_fresh_same)
+  next
+  case (finalize_snapshot_failed snapshot_id expected before entry after)
+  note rule = finalize_snapshot_failed
+  from rule have split: "entries state = before @ entry # after" and completed: "completed entry" by blast+
+  from generations_fresh_commit[OF queueing fresh split completed]
+  have "generations_fresh used state'" using rule by simp
+  then show ?thesis using sub by (auto intro: generations_fresh_same)
 next
   case (publish_delete_snapshots generation new_shard_generations)
   from queued publish_delete_snapshots have all_queued:
@@ -966,6 +1019,13 @@ next
     by (auto simp: executing_queued_def executing_deletion_def)
   from generations_fresh_finish_delete[OF all_queued fresh sub]
   show ?thesis using finish_delete_snapshots by simp
+  next
+  case (finish_delete_failed expected before deletion after)
+  from queued finish_delete_failed have all_queued:
+    "\<forall>entry \<in> set (entries state). \<forall>key status. shards entry key = Some status \<longrightarrow> status = Shard_queued"
+    by (auto simp: executing_queued_def executing_deletion_def)
+  from generations_fresh_fail_delete[OF all_queued fresh sub]
+  show ?thesis using finish_delete_failed by simp
 qed (use fresh sub in \<open>auto intro: generations_fresh_same\<close>)
 
 end

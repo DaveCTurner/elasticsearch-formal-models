@@ -69,6 +69,11 @@ next
   then show ?thesis
     by (auto simp: entry_snapshots_map finalize_snapshot_state_def Let_def rebase_entries_snapshots
         rewrite_generations_snapshot comp_def)
+  next
+  case (finalize_snapshot_failed snapshot_id expected before entry after)
+  then show ?thesis
+    by (auto simp: entry_snapshots_map finalize_snapshot_state_def Let_def rebase_entries_snapshots
+        rewrite_generations_snapshot comp_def)
 next
   case (publish_delete_snapshots generation new_shard_generations)
   then show ?thesis
@@ -76,7 +81,11 @@ next
 next
   case (finish_delete_snapshots generation before deletion after)
   then show ?thesis
-    by (auto simp: entry_snapshots_map finish_delete_state_def Let_def start_queued_shards_snapshots)
+    by (auto simp: entry_snapshots_map finish_delete_state_def fail_delete_state_def Let_def start_queued_shards_snapshots)
+  next
+  case (finish_delete_failed expected before deletion after)
+  then show ?thesis
+    by (auto simp: entry_snapshots_map fail_delete_state_def Let_def start_queued_shards_snapshots)
 qed (auto simp: entry_snapshots_map)
 
 definition live_entries_created :: "system \<Rightarrow> bool"
@@ -266,6 +275,27 @@ next
     assume "mid \<in> set after"
     with mid(2) finalize_snapshot_done show ?thesis by auto
   qed
+  next
+  case (finalize_snapshot_failed snapshot_id expected before entry after)
+  with assms(2) have rebased: "entry' \<in> set (rebase_entries
+                                                 (safe_generation state)
+                                                 (safe_generation state)
+                                                 (map (rewrite_generations entry) before @ after))"
+    by (auto simp: finalize_snapshot_state_def Let_def)
+  from rebase_entries_grows[OF rebased] obtain mid where
+    mid: "mid \<in> set (map (rewrite_generations entry) before @ after)" "entry_grows mid entry'" by blast
+  from mid(1) have "(\<exists>old \<in> set before. mid = rewrite_generations entry old) \<or> mid \<in> set after" by auto
+  then show ?thesis
+  proof
+    assume "\<exists>old \<in> set before. mid = rewrite_generations entry old"
+    then obtain old where "old \<in> set before" "mid = rewrite_generations entry old" by blast
+    with mid(2) finalize_snapshot_failed rewrite_generations_grows[of old entry]
+    show ?thesis
+      by (auto simp: entry_grows_def)
+  next
+    assume "mid \<in> set after"
+    with mid(2) finalize_snapshot_failed show ?thesis by auto
+  qed
 next
   case (publish_delete_snapshots generation new_shard_generations)
   with assms(2) have "entry' \<in> set (rebase_entries
@@ -280,7 +310,17 @@ next
                                         (inflight_generation (repository_shard_generations state) (entries state))
                                         {}
                                         (entries state))"
-    by (auto simp: finish_delete_state_def Let_def)
+    by (auto simp: finish_delete_state_def fail_delete_state_def Let_def)
+  from start_queued_shards_grows[OF this]
+  show ?thesis
+    by (auto simp: entry_grows_def)
+  next
+  case (finish_delete_failed expected before deletion after)
+  with assms(2) have "entry' \<in> set (start_queued_shards
+                                        (inflight_generation (repository_shard_generations state) (entries state))
+                                        {}
+                                        (entries state))"
+    by (auto simp: fail_delete_state_def Let_def)
   from start_queued_shards_grows[OF this]
   show ?thesis
     by (auto simp: entry_grows_def)

@@ -608,6 +608,47 @@ next
     by (simp add: finalize_snapshot_done finalize_snapshot_state_def Let_def)
   show ?thesis
     using e' m(2) ent by (auto intro!: disjI1 bexI[of _ entry'])
+  next
+  case (finalize_snapshot_failed snapshot_id expected before entry0 after)
+  from assms(2) finalize_snapshot_failed have member: "entry \<in> set before
+                                                       \<or> entry = entry0
+                                                       \<or> entry \<in> set after"
+    by auto
+  have "entry \<noteq> entry0"
+  proof
+    assume "entry = entry0"
+    from finalize_snapshot_failed have comp: "completed entry0" by blast
+    with \<open>entry = entry0\<close> assms(3) show False unfolding completed_def has_active_def by blast
+  qed
+  with member have "entry \<in> set before \<or> entry \<in> set after" by blast
+  then have mid: "\<exists>mid \<in> set (map (rewrite_generations entry0) before @ after).
+        snapshot mid = snapshot entry \<and> has_active mid key"
+  proof
+    assume "entry \<in> set before"
+    then have mem: "rewrite_generations entry0 entry \<in> set (map (rewrite_generations entry0) before @ after)"
+      by auto
+    have act: "has_active (rewrite_generations entry0 entry) key"
+      using assms(3) rewrite_generations_active(2)[of entry0 entry key] by (auto simp: has_active_def)
+    show ?thesis by (rule bexI[OF _ mem]) (simp add: rewrite_generations_snapshot act)
+  next
+    assume "entry \<in> set after"
+    with assms(3) show ?thesis by (auto intro!: bexI[of _ entry])
+  qed
+  then obtain mid where m: "mid \<in> set (map (rewrite_generations entry0) before @ after)"
+    "snapshot mid = snapshot entry" "has_active mid key" by blast
+  from rebase_entries_active[OF m(1) m(3), of "safe_generation state" "safe_generation state"] obtain entry' where
+    e': "entry' \<in> set (rebase_entries
+                           (safe_generation state)
+                           (safe_generation state)
+                           (map (rewrite_generations entry0) before @ after))"
+    "snapshot entry' = snapshot mid" "has_active entry' key" by blast
+  have ent: "entries state' = rebase_entries
+                                  (safe_generation state)
+                                  (safe_generation state)
+                                  (map (rewrite_generations entry0) before @ after)"
+    by (simp add: finalize_snapshot_failed finalize_snapshot_state_def Let_def)
+  show ?thesis
+    using e' m(2) ent by (auto intro!: disjI1 bexI[of _ entry'])
 next
   case (publish_delete_snapshots generation new_shard_generations)
   from rebase_entries_active[OF assms(2,3), of "safe_generation state" generation] publish_delete_snapshots
@@ -618,7 +659,13 @@ next
   from start_queued_shards_active[OF assms(2,3), of "inflight_generation (repository_shard_generations state) (entries state)" "{}"]
     finish_delete_snapshots
   show ?thesis
-    by (auto simp: finish_delete_state_def Let_def)
+    by (auto simp: finish_delete_state_def fail_delete_state_def Let_def)
+  next
+  case (finish_delete_failed expected before deletion after)
+  from start_queued_shards_active[OF assms(2,3), of "inflight_generation (repository_shard_generations state) (entries state)" "{}"]
+    finish_delete_failed
+  show ?thesis
+    by (auto simp: fail_delete_state_def Let_def)
 qed (use assms(2,3) in \<open>auto intro!: bexI[of _ entry]\<close>)
 
 lemma system_snapshot_statuses_new:

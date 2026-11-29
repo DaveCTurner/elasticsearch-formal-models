@@ -105,6 +105,14 @@ proof -
     moreover from finalize_snapshot_done have "map snapshot (entries state') = map snapshot before @ map snapshot after"
       by (simp add: finalize_snapshot_state_def Let_def map_snapshot_rebase_entries o_def)
     ultimately show ?thesis by (simp add: distinct_snapshots_def)
+    next
+    case (finalize_snapshot_failed snapshot_id expected before entry after)
+    from distinct finalize_snapshot_failed have "distinct (map snapshot before @ snapshot entry # map snapshot after)"
+      by simp
+    then have "distinct (map snapshot before @ map snapshot after)" by (auto simp: distinct_append)
+    moreover from finalize_snapshot_failed have "map snapshot (entries state') = map snapshot before @ map snapshot after"
+      by (simp add: finalize_snapshot_state_def Let_def map_snapshot_rebase_entries o_def)
+    ultimately show ?thesis by (simp add: distinct_snapshots_def)
   next
     case (publish_delete_snapshots generation new_shard_generations)
     with distinct show ?thesis
@@ -113,6 +121,10 @@ proof -
     case (finish_delete_snapshots generation before deletion after)
     with distinct show ?thesis
       by (simp add: distinct_snapshots_def finish_delete_state_def Let_def map_snapshot_start_queued_shards)
+    next
+    case (finish_delete_failed expected before deletion after)
+    with distinct show ?thesis
+      by (simp add: distinct_snapshots_def fail_delete_state_def Let_def map_snapshot_start_queued_shards)
   next
     case start_repository_cleanup
     with distinct show ?thesis by (simp add: distinct_snapshots_def)
@@ -181,6 +193,12 @@ proof -
       using finalize_snapshot_done by simp_all
     from queueing_finalize[OF assms(1) eq finished, of generation]
     show ?thesis using finalize_snapshot_done by simp
+    next
+    case (finalize_snapshot_failed snapshot_id expected before entry after)
+    have eq: "entries state = before @ entry # after" and finished: "completed entry"
+      using finalize_snapshot_failed by simp_all
+    from queueing_finalize[OF assms(1) eq finished, of "safe_generation state"]
+    show ?thesis using finalize_snapshot_failed by simp
   next
     case (publish_delete_snapshots generation new_shard_generations)
     have "no_active_shard_while_executing state"
@@ -195,6 +213,14 @@ proof -
       using no_active by (simp add: no_active_shard_while_executing_def)
     from queueing_finish_delete[OF assms(1) this executing, of before deletion after]
     show ?thesis using finish_delete_snapshots by simp
+    next
+    case (finish_delete_failed expected before deletion after)
+    have executing: "executing_deletion (deletions state)"
+      using finish_delete_failed by (auto simp: executing_deletion_def)
+    have "no_active_shard_while_executing state"
+      using no_active by (simp add: no_active_shard_while_executing_def)
+    from queueing_fail_delete[OF assms(1) this executing, of before after]
+    show ?thesis using finish_delete_failed by simp
   next
     case start_repository_cleanup
     then show ?thesis using queueing_same_entries[OF assms(1), of state'] by simp
@@ -323,6 +349,19 @@ proof -
        (auto simp: deletion_queue_shape_def split: list.splits)
   then show ?thesis
     by (auto simp: executing_deletion_def deletions_without_snapshots_def)
+qed
+
+lemma failed_delete_not_executing:
+  assumes "deletion_queue_shape deletion_list" and "deletion_list = before @ deletion # after"
+    and "deletion_state deletion = Delete_started"
+  shows "\<not> executing_deletion (before @ after)"
+proof -
+  have "\<forall>other \<in> set (before @ after). deletion_state other \<noteq> Delete_started"
+    using assms
+    by (cases before; cases after; cases deletion_list)
+       (auto simp: deletion_queue_shape_def split: list.splits)
+  then show ?thesis
+    by (auto simp: executing_deletion_def)
 qed
 
 lemma executing_queued_preserved:
@@ -469,6 +508,84 @@ proof -
           by (simp add: executing_queued_def finalize_snapshot_state_def Let_def rebase_entries_def)
       qed
     qed
+    next
+    case (finalize_snapshot_failed snapshot_id expected before entry after)
+    show ?thesis
+    proof (cases "executing_deletion (deletions state)")
+      case True
+      with not_finalizing finalize_snapshot_failed
+      show ?thesis
+        by (auto simp: sip_rely_input.simps)
+    next
+      case False
+      show ?thesis
+      proof (cases "executing_deletion (deletions state')")
+        case False
+        then show ?thesis by (simp add: executing_queued_def)
+      next
+        case True
+        with finalize_snapshot_failed have "executing_deletion
+            (start_ready_deletions (map (rewrite_generations entry) before @ after) (deletions state))"
+          by (simp add: finalize_snapshot_state_def Let_def executing_rebase_deletions)
+        from start_ready_executing[OF this] \<open>\<not> executing_deletion (deletions state)\<close>
+        have no_writing: "\<forall>other_entry \<in> set (map (rewrite_generations entry) before @ after).
+                            \<not> writing_to_repository other_entry" by blast
+        have "map (rewrite_generations entry) before @ after = []"
+        proof (rule no_writing_no_entries[OF _ no_writing])
+          fix key
+          assume "Shard_queued \<in> set (chain key (map (rewrite_generations entry) before @ after))"
+          then obtain queued_entry where qe: "queued_entry \<in> set (map (rewrite_generations entry) before @ after)"
+            and "shards queued_entry key = Some Shard_queued" by (auto simp: chain_members)
+          then obtain old_entry where old: "old_entry \<in> set before \<union> set after"
+            and "shards old_entry key = Some Shard_queued"
+          proof -
+            from qe have "queued_entry \<in> rewrite_generations entry ` set before
+                          \<or> queued_entry \<in> set after"
+              by auto
+            then show ?thesis
+            proof
+              assume "queued_entry \<in> rewrite_generations entry ` set before"
+              then obtain earlier_entry where "earlier_entry \<in> set before" "queued_entry = rewrite_generations entry earlier_entry" by blast
+              with rewrite_generations_active(1)[of entry earlier_entry key] \<open>shards queued_entry key = _\<close>
+              show ?thesis using that by auto
+            next
+              assume "queued_entry \<in> set after"
+              with \<open>shards queued_entry key = _\<close> show ?thesis using that by auto
+            qed
+          qed
+          with finalize_snapshot_failed have "Shard_queued \<in> set (chain key (entries state))"
+            by (auto simp: chain_members)
+          from follow[OF False this] obtain init_generation where
+            "Shard_init init_generation \<in> set (chain key (entries state))" by blast
+          then obtain init_entry where init_member: "init_entry \<in> set (entries state)"
+            and init_shard: "shards init_entry key = Some (Shard_init init_generation)"
+            by (auto simp: chain_members)
+          from finalize_snapshot_failed have finished_completed: "completed entry" by simp
+          have "init_entry \<noteq> entry"
+          proof
+            assume "init_entry = entry"
+            with init_shard have "shards entry key = Some (Shard_init init_generation)" by simp
+            with finished_completed show False unfolding completed_def by blast
+          qed
+          with \<open>init_entry \<in> set (entries state)\<close> finalize_snapshot_failed
+          have "init_entry \<in> set before \<union> set after" by auto
+          then show
+            "\<exists>init_generation. Shard_init init_generation \<in> set (chain key (map (rewrite_generations entry) before @ after))"
+          proof
+            assume "init_entry \<in> set before"
+            with init_shard rewrite_generations_active(2)[of entry init_entry key init_generation]
+            show ?thesis
+              by (auto simp: chain_members intro!: bexI[of _ "rewrite_generations entry init_entry"])
+          next
+            assume "init_entry \<in> set after"
+            with init_shard show ?thesis by (auto simp: chain_members intro!: bexI[of _ init_entry])
+          qed
+        qed
+        then show ?thesis
+          using finalize_snapshot_failed
+          by (simp add: executing_queued_def finalize_snapshot_state_def Let_def rebase_entries_def)
+      qed
+    qed
   next
     case (publish_delete_snapshots generation new_shard_generations)
     show ?thesis
@@ -522,6 +639,44 @@ proof -
         from started_entries_writing[OF executing[OF exec_old] this]
         show ?thesis using finish_delete_snapshots
           by (simp add: executing_queued_def finish_delete_state_def Let_def)
+      qed
+    qed
+    next
+    case (finish_delete_failed expected before deletion after)
+    show ?thesis
+    proof (cases "executing_deletion (deletions state')")
+      case False
+      then show ?thesis by (simp add: executing_queued_def)
+    next
+      case True
+      from finish_delete_failed have exec_old: "executing_deletion (deletions state)"
+        by (auto simp: executing_deletion_def)
+      from True finish_delete_failed have "executing_deletion (start_ready_deletions
+            (start_queued_shards
+                 (inflight_generation (repository_shard_generations state) (entries state))
+                 {}
+                 (entries state))
+            ((before @ after)))"
+        by (simp add: fail_delete_state_def Let_def)
+      from start_ready_executing[OF this] show ?thesis
+      proof
+        assume "executing_deletion ((before @ after))"
+        moreover from assms(2) have "deletion_queue_shape (deletions state)"
+          by (simp add: exclusion_def)
+        moreover from finish_delete_failed have dl: "deletions state = before @ deletion # after"
+          and st: "deletion_state deletion = Delete_started" by blast+
+        ultimately have False
+          using failed_delete_not_executing[OF _ dl st] by blast
+        then show ?thesis by simp
+      next
+        assume "\<forall>other_entry \<in> set (start_queued_shards
+                                        (inflight_generation (repository_shard_generations state) (entries state))
+                                        {}
+                                        (entries state)).
+                  \<not> writing_to_repository other_entry"
+        from started_entries_writing[OF executing[OF exec_old] this]
+        show ?thesis using finish_delete_failed
+          by (simp add: executing_queued_def fail_delete_state_def Let_def)
       qed
     qed
   qed (use assms(3) in \<open>auto simp: executing_queued_def executing_deletion_def\<close>)

@@ -319,6 +319,11 @@ next
   from held_finalize[of state before entry after state' "safe_generation state" generation key some_generation] assms(2)
     finalize_snapshot_done show ?thesis
     by (auto simp: finalize_snapshot_state_def Let_def)
+  next
+  case (finalize_snapshot_failed snapshot_id expected before entry after)
+  from held_finalize[of state before entry after state' "safe_generation state" "safe_generation state" key some_generation] assms(2)
+    finalize_snapshot_failed show ?thesis
+    by (auto simp: finalize_snapshot_state_def Let_def)
 next
   case (publish_delete_snapshots generation new_shard_generations)
   from held_publish_delete[of state' "safe_generation state" generation state new_shard_generations key some_generation] assms(2)
@@ -329,6 +334,11 @@ next
   from held_delete[of state' "repository_shard_generations state" state key some_generation] assms(2)
     finish_delete_snapshots show ?thesis
     by (auto simp: finish_delete_state_def Let_def shard_held_def)
+  next
+  case (finish_delete_failed expected before deletion after)
+  from held_delete[of state' "repository_shard_generations state" state key some_generation] assms(2)
+    finish_delete_failed show ?thesis
+    by (auto simp: fail_delete_state_def Let_def shard_held_def)
 qed (use assms(2) in \<open>auto simp: shard_held_def\<close>)
 
 end

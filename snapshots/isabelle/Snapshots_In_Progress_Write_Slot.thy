@@ -190,6 +190,9 @@ proof -
   next
     case (finalize_snapshot_done snapshot_id generation before entry after)
     then show ?thesis by (simp add: write_slot_exclusion_def finalize_snapshot_state_def Let_def)
+    next
+    case (finalize_snapshot_failed snapshot_id expected before entry after)
+    then show ?thesis by (simp add: write_slot_exclusion_def finalize_snapshot_state_def Let_def)
   next
     case (publish_delete_snapshots generation new_shard_generations)
     from publish_delete_snapshots have "deletions state \<noteq> []" by (auto simp: executing_deletion_def)
@@ -199,6 +202,9 @@ proof -
   next
     case (finish_delete_snapshots generation before deletion after)
     then show ?thesis by (simp add: write_slot_exclusion_def finish_delete_state_def Let_def)
+    next
+    case (finish_delete_failed expected before deletion after)
+    then show ?thesis by (simp add: write_slot_exclusion_def fail_delete_state_def Let_def)
   next
     case start_repository_cleanup
     then have "entries state = []" "deletions state = []" by simp_all
@@ -312,6 +318,37 @@ proof -
       with deletions_ok show "deletion_repository_state_id deletion = safe_generation state'"
         using finalize_snapshot_done by (auto simp: finalize_snapshot_state_def Let_def)
     qed
+    next
+    case (finalize_snapshot_failed snapshot_id expected before entry after)
+    let ?remaining = "map (rewrite_generations entry) before @ after"
+    have remaining_ok: "\<And>remaining. remaining \<in> set ?remaining \<Longrightarrow> repository_state_id remaining = safe_generation state"
+      using finalize_snapshot_failed entries_ok by (auto simp: rewrite_generations_def)
+    show ?thesis unfolding operations_expect_safe_generation_def
+    proof (intro conjI ballI)
+      fix updated assume "updated \<in> set (entries state')"
+      with finalize_snapshot_failed have "updated \<in> set (rebase_entries (safe_generation state) (safe_generation state) ?remaining)"
+        by (simp add: finalize_snapshot_state_def Let_def)
+      with rebase_entries_ids obtain original where "original \<in> set ?remaining"
+        "repository_state_id original = safe_generation state \<longrightarrow> repository_state_id updated = (safe_generation state)"
+        by blast
+      with remaining_ok finalize_snapshot_failed show "repository_state_id updated = safe_generation state'"
+        by (auto simp: finalize_snapshot_state_def Let_def)
+    next
+      fix deletion assume "deletion \<in> set (deletions state')"
+      with finalize_snapshot_failed have "deletion \<in> set (rebase_deletions
+                                                              (safe_generation state)
+                                                              (safe_generation state)
+                                                              (start_ready_deletions ?remaining (deletions state)))"
+        by (simp add: finalize_snapshot_state_def Let_def)
+      from rebase_ready_deletions_origin[OF this] obtain original where
+        "original \<in> set (deletions state)"
+        "deletion_repository_state_id original = safe_generation state \<longrightarrow>
+          deletion_repository_state_id deletion = (safe_generation state)"
+        "deletion_repository_state_id original \<noteq> safe_generation state \<longrightarrow>
+          deletion_repository_state_id deletion = deletion_repository_state_id original" by blast
+      with deletions_ok show "deletion_repository_state_id deletion = safe_generation state'"
+        using finalize_snapshot_failed by (auto simp: finalize_snapshot_state_def Let_def)
+    qed
   next
     case (publish_delete_snapshots generation new_shard_generations)
     show ?thesis unfolding operations_expect_safe_generation_def
@@ -377,6 +414,39 @@ proof -
       show "deletion_repository_state_id updated = safe_generation state'"
         by (auto simp: finish_delete_state_def Let_def)
     qed
+    next
+    case (finish_delete_failed expected before deletion after)
+    let ?started = "start_queued_shards
+                        (inflight_generation (repository_shard_generations state) (entries state))
+                        {}
+                        (entries state)"
+    let ?remaining = "(before @ after)"
+    show ?thesis unfolding operations_expect_safe_generation_def
+    proof (intro conjI ballI)
+      fix updated assume "updated \<in> set (entries state')"
+      with finish_delete_failed have started: "updated \<in> set ?started"
+        by (simp add: fail_delete_state_def Let_def)
+      from start_queued_shards_ids[rule_format, OF started]
+      obtain original where "original \<in> set (entries state)"
+        "repository_state_id updated = repository_state_id original" by blast
+      with entries_ok finish_delete_failed
+      show "repository_state_id updated = safe_generation state'"
+        by (auto simp: fail_delete_state_def Let_def)
+    next
+      fix updated assume "updated \<in> set (deletions state')"
+      with finish_delete_failed have "updated \<in> set (start_ready_deletions ?started ?remaining)"
+        by (simp add: fail_delete_state_def Let_def)
+      from start_ready_deletions_snapshots[rule_format, OF this]
+      obtain remaining where remaining: "remaining \<in> set ?remaining"
+        "deletion_repository_state_id updated = deletion_repository_state_id remaining" by blast
+      from deletions_without_snapshots_fields remaining(1)
+      obtain original where original: "original \<in> set (before @ after)"
+        "deletion_repository_state_id remaining = deletion_repository_state_id original" by blast
+      from original(1) finish_delete_failed have "original \<in> set (deletions state)" by auto
+      with deletions_ok remaining(2) original(2) finish_delete_failed
+      show "deletion_repository_state_id updated = safe_generation state'"
+        by (auto simp: fail_delete_state_def Let_def)
+    qed
   next
     case start_repository_cleanup
     then show ?thesis using entries_ok deletions_ok by (auto simp: operations_expect_safe_generation_def)
@@ -438,6 +508,9 @@ proof -
   next
     case (finalize_snapshot_done snapshot_id generation before entry after)
     with none_if_entry show ?thesis by (simp add: cleanup_excludes_operations_def finalize_snapshot_state_def Let_def)
+    next
+    case (finalize_snapshot_failed snapshot_id expected before entry after)
+    with none_if_entry show ?thesis by (simp add: cleanup_excludes_operations_def finalize_snapshot_state_def Let_def)
   next
     case (publish_delete_snapshots generation new_shard_generations)
     then obtain deletion where "deletion \<in> set (deletions state)" by (auto simp: executing_deletion_def)
@@ -448,6 +521,9 @@ proof -
   next
     case (finish_delete_snapshots generation before deletion after)
     with none_if_deletion show ?thesis by (simp add: cleanup_excludes_operations_def finish_delete_state_def Let_def)
+    next
+    case (finish_delete_failed expected before deletion after)
+    with none_if_deletion show ?thesis by (simp add: cleanup_excludes_operations_def fail_delete_state_def Let_def)
   next
     case start_repository_cleanup
     then show ?thesis by (simp add: cleanup_excludes_operations_def)
@@ -540,6 +616,24 @@ proof -
         "original \<in> set (deletions state)" "deletion_snapshots updated = deletion_snapshots original" by blast
       with not_deleted[OF restored] show "restored \<notin> deletion_snapshots updated" by simp
     qed
+    next
+    case (finalize_snapshot_failed snapshot_id expected before entry after)
+    let ?remaining = "map (rewrite_generations entry) before @ after"
+    show ?thesis unfolding restores_not_deleted_def
+    proof (intro ballI)
+      fix restored updated
+      assume "restored \<in> set (restores state')" and "updated \<in> set (deletions state')"
+      with finalize_snapshot_failed have restored: "restored \<in> set (restores state)"
+        and updated: "updated \<in> set (rebase_deletions
+                                         (safe_generation state)
+                                         (safe_generation state)
+                                         (start_ready_deletions ?remaining (deletions state)))"
+        by (simp_all add: finalize_snapshot_state_def Let_def)
+      from rebase_ready_deletions_origin[OF updated]
+      obtain original where
+        "original \<in> set (deletions state)" "deletion_snapshots updated = deletion_snapshots original" by blast
+      with not_deleted[OF restored] show "restored \<notin> deletion_snapshots updated" by simp
+    qed
   next
     case (publish_delete_snapshots generation new_shard_generations)
     show ?thesis unfolding restores_not_deleted_def
@@ -578,6 +672,31 @@ proof -
       obtain original where original:
         "original \<in> set (before @ after)" "deletion_snapshots remaining \<subseteq> deletion_snapshots original" by blast
       from original(1) finish_delete_snapshots have "original \<in> set (deletions state)" by auto
+      with not_deleted[OF restored] remaining(2) original(2)
+      show "restored \<notin> deletion_snapshots updated"
+        by auto
+    qed
+    next
+    case (finish_delete_failed expected before deletion after)
+    let ?started = "start_queued_shards
+                        (inflight_generation (repository_shard_generations state) (entries state))
+                        {}
+                        (entries state)"
+    let ?remaining = "(before @ after)"
+    show ?thesis unfolding restores_not_deleted_def
+    proof (intro ballI)
+      fix restored updated
+      assume "restored \<in> set (restores state')" and "updated \<in> set (deletions state')"
+      with finish_delete_failed have restored: "restored \<in> set (restores state)"
+        and updated: "updated \<in> set (start_ready_deletions ?started ?remaining)"
+        by (simp_all add: fail_delete_state_def Let_def)
+      from start_ready_deletions_snapshots[rule_format, OF updated]
+      obtain remaining where remaining:
+        "remaining \<in> set ?remaining" "deletion_snapshots updated = deletion_snapshots remaining" by blast
+      from deletions_without_snapshots_fields remaining(1)
+      obtain original where original:
+        "original \<in> set (before @ after)" "deletion_snapshots remaining \<subseteq> deletion_snapshots original" by blast
+      from original(1) finish_delete_failed have "original \<in> set (deletions state)" by auto
       with not_deleted[OF restored] remaining(2) original(2)
       show "restored \<notin> deletion_snapshots updated"
         by auto
@@ -645,6 +764,7 @@ lemma sip_step_finalizing_keeps_entry:
     and "entry \<in> set (entries state)" and "completed entry"
   shows "(\<exists>snapshot_id new_generation.
             event = Some (Receive_finalize_response (Finalize_done snapshot_id new_generation)))
+         \<or> (\<exists>snapshot_id. event = Some (Receive_finalize_response (Finalize_failed snapshot_id)))
          \<or> (write_task state' = write_task state \<and> entry \<in> set (entries state'))"
   using assms(1)
 proof (cases rule: sip_step.cases)
@@ -658,6 +778,9 @@ proof (cases rule: sip_step.cases)
 next
   case (finalize_snapshot_done snapshot_id generation before entry0 after)
   then show ?thesis by blast
+  next
+  case (finalize_snapshot_failed snapshot_id expected before entry0 after)
+  then show ?thesis by blast
 next
   case (publish_delete_snapshots generation new_shard_generations)
   with assms(2,3) have False
@@ -665,6 +788,11 @@ next
   then show ?thesis by simp
 next
   case (finish_delete_snapshots generation before deletion after)
+  with assms(2,3) have False
+    by (auto simp: exclusion_def delete_excludes_work_def executing_deletion_def)
+  then show ?thesis by simp
+  next
+  case (finish_delete_failed expected before deletion after)
   with assms(2,3) have False
     by (auto simp: exclusion_def delete_excludes_work_def executing_deletion_def)
   then show ?thesis by simp

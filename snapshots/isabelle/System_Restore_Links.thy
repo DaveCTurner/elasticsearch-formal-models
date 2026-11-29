@@ -28,7 +28,7 @@ lemma sip_step_restores_same:
     and "\<forall>marker. event \<noteq> Some (Receive_restore_marker marker)"
   shows "restores state' = restores state"
   using assms
-  by (cases rule: sip_step.cases) (auto simp: finalize_snapshot_state_def publish_delete_state_def finish_delete_state_def Let_def)
+  by (cases rule: sip_step.cases) (auto simp: finalize_snapshot_state_def publish_delete_state_def finish_delete_state_def fail_delete_state_def Let_def)
 
 lemma sip_local_event_no_marker:
   assumes "sip_local_event state event"
@@ -76,6 +76,7 @@ lemma sip_step_started_kept:
     and "deletion_state deletion = Delete_started"
     and "\<exists>expected. write_task state = Write_deleting expected"
     and "\<forall>reported. event \<noteq> Some (Receive_delete_done reported)"
+    and "event \<noteq> Some Receive_delete_failed"
   shows "\<exists>kept \<in> set (deletions state'). deletion_state kept = Delete_started
                                          \<and> deletion_snapshots kept = deletion_snapshots deletion"
   using assms
@@ -526,7 +527,8 @@ lemma link_delete_targets_sip_only:
   assumes "link_delete_slot sys" and "link_delete_targets sys"
     and "system_delete sys' = system_delete sys"
     and "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
-                 \<and> (\<forall>reported. event \<noteq> Some (Receive_delete_done reported))"
+                 \<and> (\<forall>reported. event \<noteq> Some (Receive_delete_done reported))
+                 \<and> event \<noteq> Some Receive_delete_failed"
   shows "link_delete_targets sys'"
   unfolding link_delete_targets_def
 proof (intro allI impI)
@@ -541,8 +543,9 @@ proof (intro allI impI)
   have slot: "\<exists>expected. write_task (system_sip sys) = Write_deleting expected" .
   from assms(4) obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
     and not_done: "\<forall>reported. event \<noteq> Some (Receive_delete_done reported)"
+    and not_failed: "event \<noteq> Some Receive_delete_failed"
     by blast
-  from sip_step_started_kept[OF step member started slot not_done]
+  from sip_step_started_kept[OF step member started slot not_done not_failed]
   obtain kept where
     "kept \<in> set (deletions (system_sip sys'))" "deletion_state kept = Delete_started"
     "deletion_snapshots kept = deletion_snapshots deletion" by blast
@@ -562,6 +565,7 @@ lemma link_delete_targets_joint:
              (system_delete sys')
              shared'"
     and "\<forall>request. delete_event \<noteq> Some (Delete_requested request)"
+    and "event \<noteq> Some Receive_delete_failed"
   shows "link_delete_targets sys'"
   unfolding link_delete_targets_def
 proof (intro allI impI)
@@ -578,7 +582,7 @@ proof (intro allI impI)
     and covered: "delete_position_targets position \<subseteq> deletion_snapshots deletion" by blast
   from assms(1)[unfolded link_delete_slot_def, rule_format, OF pos quiet0]
   have slot: "\<exists>expected. write_task (system_sip sys) = Write_deleting expected" .
-  from sip_step_started_kept[OF assms(3) member started slot assms(4)]
+  from sip_step_started_kept[OF assms(3) member started slot assms(4) assms(7)]
   obtain kept where
     "kept \<in> set (deletions (system_sip sys'))" "deletion_state kept = Delete_started"
     "deletion_snapshots kept = deletion_snapshots deletion" by blast
@@ -632,13 +636,15 @@ proof -
   have sip_only: "\<And>event sip_after. sip_step (system_sip sys) event sip_after \<Longrightarrow> system_sip sys' = sip_after
       \<Longrightarrow> system_delete sys' = system_delete sys
       \<Longrightarrow> (\<forall>reported. event \<noteq> Some (Receive_delete_done reported))
+      \<Longrightarrow> event \<noteq> Some Receive_delete_failed
       \<Longrightarrow> link_delete_targets sys'"
     by (rule link_delete_targets_sip_only[OF assms(1,2)]) auto
   from assms(3) show ?thesis
   proof (cases rule: system_step.cases)
     case (sip_alone event sip_after)
     then show ?thesis
-      by (intro sip_only[of event sip_after]) (auto dest: sip_local_event_no_delete_done)
+      by (intro sip_only[of event sip_after])
+         (auto dest: sip_local_event_no_delete_done conjunct2[OF sip_local_event_no_failure])
   next
     case (shard_result result shard_after shared_after sip_after)
     then show ?thesis by (intro sip_only[of "Some (Receive_shard_result result)" sip_after]) auto

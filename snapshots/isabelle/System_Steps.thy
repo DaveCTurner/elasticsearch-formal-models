@@ -114,6 +114,14 @@ definition sip_local_event :: "sip_state \<Rightarrow> sip_event option \<Righta
      | Some (Cleanup_done reported) \<Rightarrow> reported = safe_generation state
      | Some _ \<Rightarrow> False)"
 
+text \<open>A local event of the master is not the report of a failed finalize or of a failed delete.\<close>
+
+lemma sip_local_event_no_failure:
+  assumes "sip_local_event state event"
+  shows "(\<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+         \<and> event \<noteq> Some Receive_delete_failed"
+  using assms by (auto simp: sip_local_event_def)
+
 text \<open>
   The snapshot id that an event of the master introduces: the id of a create. A3 for snapshot ids
   (JAVA-8, @{text system_created}): the create task generates the snapshot UUID afresh each time it

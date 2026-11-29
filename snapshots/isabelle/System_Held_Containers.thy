@@ -632,12 +632,12 @@ proof (cases rule: sip_step.cases)
       shards entry key = Some status \<longrightarrow> status = Shard_queued"
     unfolding executing_queued_def by blast
   have copy: "repository_shard_generations state' = repository_shard_generations state"
-    using finish_delete_snapshots by (simp add: finish_delete_state_def Let_def)
+    using finish_delete_snapshots by (simp add: finish_delete_state_def fail_delete_state_def Let_def)
   have entries': "entries state' = start_queued_shards
                                        (inflight_generation (repository_shard_generations state) (entries state))
                                        {}
                                        (entries state)"
-    using finish_delete_snapshots by (simp add: finish_delete_state_def Let_def)
+    using finish_delete_snapshots by (simp add: finish_delete_state_def fail_delete_state_def Let_def)
   from held_delete[OF entries' copy held]
   show ?thesis
   proof

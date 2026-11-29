@@ -109,8 +109,9 @@ lemma sip_step_copy_stays:
   assumes "sip_step state event state'"
     and "\<forall>snapshot_id reported. event \<noteq> Some (Receive_finalize_response (Finalize_done snapshot_id reported))"
     and "\<forall>reported shards. event \<noteq> Some (Receive_delete_published reported shards)"
+    and "\<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id))"
   shows "repository_shard_generations state' = repository_shard_generations state"
-  using assms by (cases rule: sip_step.cases) (auto simp: finish_delete_state_def Let_def)
+  using assms by (cases rule: sip_step.cases) (auto simp: finish_delete_state_def fail_delete_state_def Let_def)
 
 lemma sip_step_safe_stays:
   assumes "sip_step state event state'"
@@ -250,7 +251,7 @@ proof (cases rule: system_step.cases)
     and nd: "\<forall>reported shards. event \<noteq> Some (Receive_delete_published reported shards)"
     and nc: "\<forall>reported. event = Some (Cleanup_done reported) \<longrightarrow> reported = safe_generation (system_sip sys)"
     by simp_all
-  from sip_step_copy_stays[OF sip_alone(2) nf nd] sip_step_safe_stays[OF sip_alone(2) nf nd nc] sip_alone(7)
+  from sip_step_copy_stays[OF sip_alone(2) nf nd conjunct1[OF sip_local_event_no_failure[OF sip_alone(3)]]] sip_step_safe_stays[OF sip_alone(2) nf nd nc] sip_alone(7)
   show ?thesis by simp
 next
   case (shard_result result shard_after shared_after sip_after)
@@ -477,6 +478,7 @@ proof -
       sip_step (system_sip sys) event sip_after
       \<Longrightarrow> \<forall>snapshot_id reported.
             event \<noteq> Some (Receive_finalize_response (Finalize_done snapshot_id reported))
+      \<Longrightarrow> \<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id))
       \<Longrightarrow> (\<exists>snapshot_id expected. write_task (system_sip sys) = Write_finalizing snapshot_id expected)
       \<Longrightarrow> entry \<in> set (entries (system_sip sys)) \<Longrightarrow> completed entry
       \<Longrightarrow> entry \<in> set (entries sip_after)
@@ -486,11 +488,12 @@ proof -
     assume sip: "sip_step (system_sip sys) event sip_after"
       and nf: "\<forall>snapshot_id reported.
                  event \<noteq> Some (Receive_finalize_response (Finalize_done snapshot_id reported))"
+      and nfail: "\<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id))"
       and "\<exists>snapshot_id expected. write_task (system_sip sys) = Write_finalizing snapshot_id expected"
       and member: "entry \<in> set (entries (system_sip sys))" and finished: "completed entry"
     then obtain snapshot_id expected where
       slot: "write_task (system_sip sys) = Write_finalizing snapshot_id expected" by blast
-    from sip_step_finalizing_keeps_entry[OF sip excl slot member finished] nf
+    from sip_step_finalizing_keeps_entry[OF sip excl slot member finished] nf nfail
     have kept: "write_task sip_after = write_task (system_sip sys) \<and> entry \<in> set (entries sip_after)" by blast
     show "entry \<in> set (entries sip_after)
           \<and> repository_shard_generations sip_after = repository_shard_generations (system_sip sys)"
@@ -502,13 +505,15 @@ proof -
     next
       case False
       then have nd: "\<forall>reported shards. event \<noteq> Some (Receive_delete_published reported shards)" by blast
-      from sip_step_copy_stays[OF sip nf nd] kept show ?thesis by blast
+      from sip_step_copy_stays[OF sip nf nd nfail] kept
+      show ?thesis by blast
     qed
   qed
   have keep: "\<And>event sip_after sys''.
       sip_step (system_sip sys) event sip_after
       \<Longrightarrow> \<forall>snapshot_id reported.
             event \<noteq> Some (Receive_finalize_response (Finalize_done snapshot_id reported))
+      \<Longrightarrow> \<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id))
       \<Longrightarrow> system_sip sys'' = sip_after \<Longrightarrow> system_finalize sys'' = system_finalize sys
       \<Longrightarrow> link_finalize_results sys'' \<and> link_finalize_data sys''"
   proof -
@@ -516,6 +521,7 @@ proof -
     assume sip: "sip_step (system_sip sys) event sip_after"
       and nf: "\<forall>snapshot_id reported.
                  event \<noteq> Some (Receive_finalize_response (Finalize_done snapshot_id reported))"
+      and nfail: "\<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id))"
       and s1: "system_sip sys'' = sip_after" and s2: "system_finalize sys'' = system_finalize sys"
     have c1: "link_finalize_results sys''"
       unfolding link_finalize_results_def
@@ -531,7 +537,7 @@ proof -
         entry: "entry \<in> set (entries (system_sip sys))" "snapshot entry = snapshot_id"
         "completed entry" "entry_shard_results entry = results"
         by (auto simp: link_finalize_results_def)
-      from held[OF sip nf slot entry(1,3)] s1 entry
+      from held[OF sip nf nfail slot entry(1,3)] s1 entry
       show "\<exists>entry \<in> set (entries (system_sip sys'')).
           snapshot entry = snapshot_id \<and> completed entry \<and> entry_shard_results entry = results"
         by auto
@@ -582,7 +588,7 @@ proof -
         by (auto simp: finalize_data_from_entry_def)
       from task[OF old] have slot: "\<exists>snapshot_id expected.
           write_task (system_sip sys) = Write_finalizing snapshot_id expected" by auto
-      from held[OF sip nf slot entry(1,3)] s1
+      from held[OF sip nf nfail slot entry(1,3)] s1
       have member: "entry \<in> set (entries (system_sip sys''))"
         and copy_fun: "repository_shard_generations (system_sip sys'')
                      = repository_shard_generations (system_sip sys)" by auto
@@ -609,7 +615,8 @@ proof -
                 event \<noteq> Some (Receive_finalize_response (Finalize_done snapshot_id reported))"
       by simp
     from sip_alone have "system_sip sys' = sip_after" "system_finalize sys' = system_finalize sys" by auto
-    with keep[OF sip_alone(2) nf] show ?thesis by blast
+    with keep[OF sip_alone(2) nf conjunct1[OF sip_local_event_no_failure[OF sip_alone(3)]]]
+    show ?thesis by blast
   next
     case (publish_snapshot_statuses snapshot_status_entry snapshot_status_index snapshot_status_shard snapshot_status_previous)
     then show ?thesis using frame by auto

@@ -169,6 +169,8 @@ text \<open>
   \<^item> @{text Receive_delete_published}: the commit of the delete's new root generation, with the new
     shard generations of the repository data (which the Java has in the @{text RepositoryData} that
     the delete's response carries). @{text Receive_delete_done}: the delete's report, a later task.
+    @{text Receive_delete_failed}: the delete failed before it committed. A failed finalize arrives as
+    @{text Receive_finalize_response} with @{const Finalize_failed}.
   \<^item> @{text Cleanup_done}: the root generation after the cleanup, equal to the expected one when
     the cleanup had nothing to write.
 \<close>
@@ -183,6 +185,7 @@ datatype sip_event =
   | Receive_finalize_response finalize_response
   | Receive_delete_published generation "shard_key \<Rightarrow> shard_generation"
   | Receive_delete_done generation
+  | Receive_delete_failed
   | Send_finalize_request finalize_request
   | Send_delete_request delete_request
 
@@ -392,6 +395,28 @@ definition finish_delete_state ::
        write_task := Write_choosing
      \<rparr>)"
 
+text \<open>
+  The end of a delete that failed before its commit, the same later task without the removal of the
+  deleted ids from the other deletes (@{text RemoveSnapshotDeletionAndContinueTask} with the
+  identity @{text filterDeletions}, @{text "SnapshotsService.java:1040-1050"}): the snapshots are still
+  in the repository. The queued shards start from the shard generations of the repository, which a
+  failed delete did not change.
+\<close>
+
+definition fail_delete_state ::
+  "sip_state \<Rightarrow> deletion_entry list \<Rightarrow> deletion_entry list \<Rightarrow> sip_state"
+  where "fail_delete_state state before after =
+    (let remaining = before @ after;
+         started = start_queued_shards
+                       (inflight_generation (repository_shard_generations state) (entries state))
+                       {}
+                       (entries state)
+     in state\<lparr>
+       entries    := started,
+       deletions  := start_ready_deletions started remaining,
+       write_task := Write_choosing
+     \<rparr>)"
+
 subsection \<open>The environment: SIP-R1 to SIP-R3\<close>
 
 text \<open>
@@ -437,6 +462,7 @@ primrec sip_rely_input :: "sip_state \<Rightarrow> sip_event \<Rightarrow> bool"
   | "sip_rely_input state (Receive_delete_published generation _) =
       (\<exists>expected. write_task state = Write_deleting expected \<and> expected \<le> generation)"
   | "sip_rely_input state (Receive_delete_done generation) = (write_task state = Write_deleting generation)"
+  | "sip_rely_input state Receive_delete_failed = False"
   | "sip_rely_input state (Send_finalize_request _) = False"
   | "sip_rely_input state (Send_delete_request _) = False"
 
@@ -582,6 +608,20 @@ inductive sip_step :: "sip_state \<Rightarrow> sip_event option \<Rightarrow> si
            state
            (Some (Receive_delete_done generation))
            (finish_delete_state state before deletion after)"
+  | finalize_snapshot_failed:
+      "\<lbrakk> write_task state = Write_finalizing snapshot_id expected;
+         entries state = before @ entry # after;
+         snapshot entry = snapshot_id; \<forall>earlier \<in> set before. snapshot earlier \<noteq> snapshot_id;
+         completed entry \<rbrakk> \<Longrightarrow>
+       sip_step
+           state
+           (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+           (finalize_snapshot_state state before entry after (safe_generation state))"
+  | finish_delete_failed:
+      "\<lbrakk> write_task state = Write_deleting expected;
+         deletions state = before @ deletion # after; deletion_state deletion = Delete_started;
+         \<forall>earlier \<in> set before. deletion_state earlier \<noteq> Delete_started \<rbrakk> \<Longrightarrow>
+       sip_step state (Some Receive_delete_failed) (fail_delete_state state before after)"
   | start_repository_cleanup:
       "\<lbrakk> sip_rely_input state Cleanup_repository; cleanup state = None; deletions state = [];
          entries state = [] \<rbrakk> \<Longrightarrow>
@@ -636,6 +676,13 @@ text \<open>
     state for).
   \<^item> @{text publish_delete_snapshots} and @{text finish_delete_snapshots}: the two tasks of a delete's end, see
     @{text publish_delete_state} and @{text finish_delete_state}.
+  \<^item> @{text finalize_snapshot_failed} and @{text finish_delete_failed}: the failure of the write that holds
+    the slot, before its commit (@{text removeFailedSnapshotFromClusterState},
+    @{text "SnapshotsService.java:2683-2740"}, and the removal after a failed delete). The failed
+    finalization is the commit of a finalization at the safe generation: the entry is removed, the shard
+    generations of its successful shards go to the entries behind it and to the repository's copy, because
+    the Java hands over the updated shard generations even on failure (they may be in a root blob that
+    landed), and the safe generation stays.
   \<^item> @{text start_repository_cleanup} and @{text finish_repository_cleanup}: the two tasks of
     @{text "TransportCleanupRepositoryAction.cleanupRepo"} (@{text "TransportCleanupRepositoryAction.java:156-300"}).
     It fails unless there is no cleanup, no delete and no snapshot entry, whatever their states, and

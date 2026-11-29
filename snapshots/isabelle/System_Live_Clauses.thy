@@ -164,6 +164,10 @@ proof (cases rule: sip_step.cases)
   case (finalize_snapshot_done snapshot_id published before entry after)
   with sip_guarantee_write_task[OF assms(1)] show ?thesis
     by (auto simp: finalize_snapshot_state_def Let_def)
+  next
+  case (finalize_snapshot_failed snapshot_id published before entry after)
+  with sip_guarantee_write_task[OF assms(1)] show ?thesis
+    by (auto simp: finalize_snapshot_state_def Let_def)
 next
   case (publish_delete_snapshots published new_shard_generations)
   with sip_guarantee_write_task[OF assms(1)] show ?thesis
@@ -171,7 +175,11 @@ next
 next
   case (finish_delete_snapshots published before deletion after)
   with sip_guarantee_write_task[OF assms(1)] show ?thesis
-    by (auto simp: finish_delete_state_def Let_def)
+    by (auto simp: finish_delete_state_def fail_delete_state_def Let_def)
+  next
+  case (finish_delete_failed published before deletion after)
+  with sip_guarantee_write_task[OF assms(1)] show ?thesis
+    by (auto simp: fail_delete_state_def Let_def)
 next
   case (finish_repository_cleanup published expected)
   with assms(3) show ?thesis by auto
