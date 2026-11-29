@@ -40,9 +40,10 @@ names and invariants earlier ones chose.
 | M5.4 | [M5-4.md](M5-4.md) | The `protects` footprints of the shard snapshotter, finalizer, root protocol and delete (D14) | done (11e9ae4) |
 | M5.5 | [M5-5.md](M5-5.md) | The system: composite state, views, step relation, frame lemma, closure theorem with explicit rely obligations | done (3058350, 4c2ef73) |
 | M5.6 | [M5-6.md](M5-6.md) | The rely discharge: every pair of components, the protected set, and the live-set invariant that closes the six remaining obligations. One goal, unchanged; unconditional `system_guarantee_holds` | **in progress**: 21 of 27 obligations proved; L4 proved; L1, L3, L2 open. Attempts so far, each a continuation, not a new goal: [M5-7](M5-7.md), [M5-8](M5-8.md), [M5-9](M5-9.md) briefs and reports (last report [M5-9-report.md](M5-9-report.md)) |
+| M5-AC | [M5-AC.md](M5-AC.md) | The SIP commit is atomic with the register's safe-generation update (D60, user-confirmed); drop the two-step window and its links and guards | todo, after M5.6 |
 | M5-R | [M5-R.md](M5-R.md) | Review and refactor M5 | early reorganisation done (steps 1 to 3, 6, 7); review proper after M5.6 |
-| M5-C | M5-C.md | Contract review of M5 | todo |
-| M6.1 | M6-1.md | Use case: create a snapshot, from the contracts | todo |
+| M5-C | [M5-C.md](M5-C.md) | Contract review of M5 | todo |
+| M6.1 | [M6-1.md](M6-1.md) | Use case: create a snapshot, from the contracts | todo |
 | M6.2 | M6-2.md | Use case: delete, `delete_is_all_or_nothing`, non-vacuous `delete_started` | todo |
 | M6.3 | M6-3.md | Use case: concurrent snapshots | todo |
 | M6.4 | M6-4.md | Use case: snapshot and delete concurrently, abort, dedup-versus-delete | todo |
