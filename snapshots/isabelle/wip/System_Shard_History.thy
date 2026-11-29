@@ -307,4 +307,87 @@ next
   qed
 qed
 
+lemma system_step_generation_stays:
+  assumes guarantee: "system_guarantee sys" and held_ok: "link_held_ok sys"
+    and step: "system_step participants sys sys'"
+    and held: "shard_gen = New_shard_generation
+               \<or> (\<exists>uuid. shard_gen = Shard_generation uuid \<and> shard_held (system_sip sys) (index, shard) shard_gen)"
+  shows "generation_stays (system_store (system_common sys)) (system_store (system_common sys')) (index, shard) shard_gen"
+  using held
+proof
+  assume "shard_gen = New_shard_generation"
+  then show ?thesis by (simp add: generation_stays_def generation_entries_def)
+next
+  assume "\<exists>uuid. shard_gen = Shard_generation uuid \<and> shard_held (system_sip sys) (index, shard) shard_gen"
+  then obtain uuid where gen: "shard_gen = Shard_generation uuid"
+    and held': "shard_held (system_sip sys) (index, shard) shard_gen" by blast
+  from held_ok held' gen have "shard_generation_blob_ok (system_store (system_common sys)) index shard uuid"
+    by (auto simp: link_held_ok_def held_generation_def)
+  then obtain listing_old where present:
+    "system_store (system_common sys) (Shard_generation_blob index shard uuid) = Some (Shard_generation_content listing_old)"
+    by (auto simp: shard_generation_blob_ok_def)
+  from system_step_store(1)[OF guarantee step] present
+  have "system_store (system_common sys') (Shard_generation_blob index shard uuid)
+          = Some (Shard_generation_content listing_old)
+        \<or> system_store (system_common sys') (Shard_generation_blob index shard uuid) = None" by auto
+  then show ?thesis using present gen by (auto simp: generation_stays_def generation_entries_def)
+qed
+
+lemma system_step_snapshot_blob_stays:
+  assumes guarantee: "system_guarantee sys" and init: "link_records_init sys"
+    and step: "system_step participants sys sys'"
+    and member: "entry \<in> set (entries (system_sip sys))"
+    and success: "shards entry (index, shard) = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+  shows "snapshot_blob_stays (system_store (system_common sys)) (system_store (system_common sys')) (index, shard) entry"
+  unfolding snapshot_blob_stays_def
+proof (intro allI impI)
+  fix files
+  assume present': "system_store (system_common sys')
+        (Shard_snapshot_blob (fst (index, shard)) (snd (index, shard)) (snapshot entry)) = Some (Shard_snapshot_content files)"
+  let ?name = "Shard_snapshot_blob index shard (snapshot entry)"
+  show "system_store (system_common sys)
+        (Shard_snapshot_blob (fst (index, shard)) (snd (index, shard)) (snapshot entry)) = Some (Shard_snapshot_content files)"
+  proof (cases "system_store (system_common sys) ?name")
+    case None
+    from present' have present_new: "system_store (system_common sys') ?name \<noteq> None" by simp
+    have derived: "blob_derived_snapshot ?name = Some (snapshot entry)" by (simp add: blob_derived_snapshot_def)
+    from store_new_blob[OF guarantee step None present_new derived]
+    have "(\<exists>index' shard' operation. system_shard sys (index', shard') = Some operation
+                                  \<and> shard_position_target operation = (snapshot entry, index', shard')
+                                  \<and> ?name = Shard_snapshot_blob index' shard' (snapshot entry))
+          \<or> (\<exists>position. system_finalize sys = Some position
+                       \<and> finalize_position_snapshot position = snapshot entry
+                       \<and> (?name = Snapshot_info_blob (snapshot entry) \<or> ?name = Global_metadata_blob (snapshot entry)))" .
+    then show ?thesis
+    proof
+      assume "\<exists>index' shard' operation. system_shard sys (index', shard') = Some operation
+                                  \<and> shard_position_target operation = (snapshot entry, index', shard')
+                                  \<and> ?name = Shard_snapshot_blob index' shard' (snapshot entry)"
+      then obtain operation where located: "system_shard sys (index, shard) = Some operation"
+        and target: "shard_position_target operation = (snapshot entry, index, shard)" by auto
+      from init[unfolded link_records_init_def, rule_format, OF located] obtain generation_before entry' where
+        member': "entry' \<in> set (entries (system_sip sys))"
+        and named: "snapshot entry' = fst (shard_position_target operation)"
+        and init': "shards entry' (index, shard) = Some (Shard_Snapshot_Status.Shard_init generation_before)"
+        by (auto simp: record_previous_ok.simps)
+      from guarantee have "distinct_snapshots (system_sip sys)" by (simp add: system_guarantee_def sip_guarantee_def)
+      then have inj: "inj_on snapshot (set (entries (system_sip sys)))"
+        unfolding distinct_snapshots_def by (simp add: distinct_map)
+      from inj_onD[OF inj _ member' member] named target have "entry' = entry" by simp
+      with init' success show ?thesis by simp
+    next
+      assume "\<exists>position. system_finalize sys = Some position
+                       \<and> finalize_position_snapshot position = snapshot entry
+                       \<and> (?name = Snapshot_info_blob (snapshot entry) \<or> ?name = Global_metadata_blob (snapshot entry))"
+      then show ?thesis by auto
+    qed
+  next
+    case (Some content)
+    from system_step_store(1)[OF guarantee step] Some
+    have "system_store (system_common sys') ?name = Some content \<or> system_store (system_common sys') ?name = None"
+      by auto
+    with present' Some show ?thesis by auto
+  qed
+qed
+
 end
