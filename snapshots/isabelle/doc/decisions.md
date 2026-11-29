@@ -398,3 +398,7 @@ Entry format:
     Lemma P and the container obligations are independent of it and go first.
   - Why: size is not a reason to stop (D30), and the unconditional closure is the goal of M5.6.
   - Risk and how to reverse: a long run of work; if the clause turns out false in some case, restate it where the evidence says. Fall back to the declared-rely alternative only if the user agrees.
+- **D57: `wellformed` is spelled out, never `wf`** (user direction)
+  - Decision: `wf` also means well-founded in Isabelle, so names such as `data_wf`, `link_data_wf`, `finalize_data_wf`, `delete_data_wf`, `store_wf`, `delete_wf` and the theory `System_Data_Wf` are renamed to use `wellformed`. The rule is in CONVENTIONS.md section 1.
+  - Why: user: `wf` is ambiguous between well-formed and well-founded.
+  - Risk and how to reverse: a meaning-preserving rename touching theories, ROOT, the digest and the theory index; do it as one commit at a clean point, with a statement comparison (renaming only).

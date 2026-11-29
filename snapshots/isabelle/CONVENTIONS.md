@@ -20,6 +20,7 @@ and [DESIGN.md](DESIGN.md) for how the model is built.
 - **Deliberate deviations are noted.** If a model name differs from the Java
   name (for example because Isabelle already uses it), the traceability table
   in section 3 says so.
+- **Spell out `wellformed`; never abbreviate it to `wf`.** In Isabelle `wf` also means well-founded (`wf` is the library predicate for well-founded relations), so a name like `data_wf` is ambiguous. Use `data_wellformed`, `link_data_wellformed`, `System_Data_Wellformed` and so on. In general, avoid abbreviations that have another meaning in Isabelle or the Java.
 - **No single-character variables.** Use `repository_data`, `snapshot_id`,
   `index_id`, `shard_id`, `generation`, `blob_name`, `blob_store`, `state`,
   and so on. This includes the prose below: the root blob is written as
