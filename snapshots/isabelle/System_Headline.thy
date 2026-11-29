@@ -1,0 +1,151 @@
+theory System_Headline
+  imports "Snapshots.System_Generation_Safety"
+begin
+
+section \<open>The headline theorems of the snapshot model\<close>
+
+text \<open>
+  Every theorem below is about every reachable state of the system (@{const system_reachable}), or
+  every step from one. Each is proved by citing the theorem of the use-case theories that states it,
+  and those are proved from the unconditional closure, @{thm system_guarantee_and_live_set}: no
+  locale hypothesis and no @{text sorry} stands behind them.
+
+  \<^bold>\<open>What the theorems assume.\<close> They hold for the executions of the model, so they are as strong as
+  these assumptions, which @{text "doc/invariants.md"} section 9 maps to the invariants that use them.
+
+  \<^item> The model's steps (@{const system_step}): the master, the shard snapshotters, the finalizer, the
+    delete, the removal tails, the restores, the root protocol and the cluster-state update that
+    commits a finalize or a delete (D68) are the only actors. The failure rules (shard and node
+    failure, ambiguous writes, zombie masters, takeover) are not yet in the model (M7 to M11): the
+    theorems say nothing about executions with them. One cluster writes the repository (A4), and
+    cluster-state updates are linearizable compare-and-set (A2), so one task is one step and the
+    write slot has one holder.
+  \<^item> A1: nobody outside Elasticsearch changes a blob, and a successful write stays durable. A5, A6, A7
+    keep the model keyed by snapshot and index ids, make a shard upload faithful or failed, and keep
+    repositories disjoint.
+  \<^item> A3 and A11, as the freshness of names and the rules that encode them: a snapshot id, a blob UUID and a
+    shard generation never repeat (the ghosts @{text system_created}, @{text system_minted_indices} and the
+    clauses L1a, L1b); an index id is fresh when the index first enters the data or the entries, and a
+    delete preserves every index id an entry names (the event carries @{text "preserved = entry_indices"}).
+    The create's guard @{const create_indices_ok} says that it resolves index names against the safe data
+    current when its task runs, and @{text create_name_ok} that it refuses a name already in the data
+    (D65, D72).
+  \<^item> A9: an overwriting write of a metadata blob and every read is atomic, and any version of a
+    snapshot's metadata is valid. A10: a remote reader finds a root by listing and the pending
+    generation is not readable until M8, so the readable generation is the safe generation alone.
+    A12 needs no guard any more (D73): the shard-level blob of a result is covered by its generation
+    blob, which is a theorem (@{text chain_covered}).
+  \<^item> Java changes the theorems depend on: JAVA-6 (the root generation is resolved before any write),
+    JAVA-8 (a create generates its snapshot UUID afresh in its task), JAVA-9 (a restore starts on the safe
+    data, encoded as @{const restore_starts_safe}), JAVA-10 (the delete's commit preserves the index ids of
+    the entries), JAVA-12 (the create's data matches the repository metadata). JAVA-11 (a delete that
+    survives a loss and regain of mastership) is not an issue, and is a proof obligation of the takeover
+    milestone (M11).
+  \<^item> The remaining modelling guards, which restrict the executions: the delete's targets are among the
+    snapshots of the data it reads (@{text "targets \<subseteq> snapshots old"}), @{const restore_starts_safe}
+    (JAVA-9), @{const create_indices_ok} (JAVA-12) and @{text create_name_ok}. The guards on the start of
+    a finalize and of a delete that say the data is intact and sound are proved implied by every request
+    the master can send (@{thm finalize_start_guards_implied}, @{thm delete_start_guards_implied};
+    D74, D75).
+
+  The headline theorems of the plan that are not here: @{text failed_shard_not_claimed} (M9, the failure
+  rules) and @{text remote_observed_snapshot_restorable} (M8, the remote reader).
+\<close>
+
+subsection \<open>The repository is never corrupted\<close>
+
+text \<open>The data at the safe generation, which every reader and every restore uses, is intact.\<close>
+
+theorem repository_never_corrupted:
+  assumes "system_reachable sys"
+  shows "intact (system_store (system_common sys)) (safe_generation (system_sip sys))"
+  using System_Create_Safety.repository_never_corrupted[OF assms] .
+
+subsection \<open>A finalized snapshot is restorable\<close>
+
+text \<open>
+  Every blob a restore of a finalized snapshot reads is present (finalized: in the data at the safe
+  generation). No premise that no delete has started is needed: the data at the safe generation is
+  intact, whatever a delete has done. A delete of the snapshot removes it from that data before any of
+  its blobs, and @{thm delete_is_all_or_nothing} says so.
+\<close>
+
+theorem created_snapshot_restorable:
+  assumes "system_reachable sys" and "finalized sys snapshot_id"
+  shows "restorable
+             (system_store (system_common sys))
+             (safe_generation (system_sip sys))
+             snapshot_id"
+  using System_Snapshot_Safety.created_snapshot_restorable[OF assms] .
+
+subsection \<open>Root blobs are written once\<close>
+
+text \<open>No create-if-absent write of a root blob ever finds the blob present, and no write replaces a blob.\<close>
+
+theorem index_blobs_write_once:
+  assumes "system_reachable sys"
+  shows "\<not> root_index_blob_written_twice (system_root sys)"
+    and "\<not> overwrote_blob (system_common sys)"
+  using System_Create_Safety.index_blobs_write_once[OF assms]
+    System_Create_Safety.blobs_never_overwritten[OF assms] by blast+
+
+subsection \<open>A delete is all or nothing\<close>
+
+text \<open>
+  After a delete of a snapshot has started, including one whose outcome the master never learned, the
+  snapshot is in the data at the safe generation either not at all or fully restorable, and no other
+  snapshot is affected (@{thm delete_leaves_others}). Restated over both generations when a pending
+  generation is readable (M8).
+\<close>
+
+theorem delete_is_all_or_nothing:
+  assumes "system_reachable sys" and "delete_started sys snapshot_id"
+  shows "\<not> finalized sys snapshot_id
+         \<or> restorable
+               (system_store (system_common sys))
+               (safe_generation (system_sip sys))
+               snapshot_id"
+  using System_Delete_Safety.delete_is_all_or_nothing[OF assms] .
+
+subsection \<open>No lost updates\<close>
+
+text \<open>
+  A root generation blob that a step writes holds data that contains every snapshot that is finalized
+  when it is written, unless a delete of it has started; and a finalized snapshot stays finalized in
+  every step until a delete of it starts (@{thm finalized_stays}).
+\<close>
+
+theorem no_lost_updates:
+  assumes "system_reachable sys" and "system_step participants sys sys'"
+    and "finalized sys snapshot_id" and "\<not> delete_started sys snapshot_id"
+    and "system_store (system_common sys) (Index_generation_blob root_generation) = None"
+    and "system_store (system_common sys') (Index_generation_blob root_generation) = Some (Repository_data_blob written)"
+  shows "snapshot_id \<in> snapshots written"
+  using System_Snapshot_Safety.no_lost_updates[OF assms] .
+
+subsection \<open>The safe generation is monotonic\<close>
+
+text \<open>
+  In every step the safe generation does not decrease, and over any run it does not (@{thm safe_generation_never_decreases}).
+  The pending generation is never below it and it is never the corrupted sentinel (@{thm generations_ordered}).
+\<close>
+
+theorem generation_monotonic:
+  assumes "system_reachable sys" and "system_step participants sys sys'"
+  shows "safe_generation (system_sip sys) \<le> safe_generation (system_sip sys')"
+  using System_Create_Safety.generation_monotonic[OF assms] .
+
+subsection \<open>Scheduling\<close>
+
+text \<open>
+  At most one shard snapshot is active per shard, a delete overlaps neither a snapshot nor another delete,
+  a cleanup is exclusive, and at most one writer holds the root (D77).
+\<close>
+
+theorem scheduling_exclusion:
+  assumes "system_reachable sys"
+  shows "at_most_one_active_shard_snapshot sys" and "no_delete_overlap sys"
+    and "cleanup_exclusive sys" and "at_most_one_root_writer sys"
+  using System_Scheduling_Safety.scheduling_exclusion[OF assms] by blast+
+
+end
