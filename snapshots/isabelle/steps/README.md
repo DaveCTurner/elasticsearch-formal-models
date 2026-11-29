@@ -48,7 +48,7 @@ names and invariants earlier ones chose.
 | M6.3 | [M6-2.md](M6-2.md) | Use case: concurrent snapshots | done (`System_Concurrent_Safety`; see M6-2-report.md) |
 | M6.4 | [M6-2.md](M6-2.md) | Use case: snapshot and delete concurrently, abort, dedup-versus-delete | done (`System_Scheduling_Safety`; abort not modelled, fault-plan.md; see M6-2-report.md) |
 | M6.5 | [M6-2.md](M6-2.md) | Use case: restore alongside create and delete | done (`System_Restore_Safety`; see M6-2-report.md) |
-| M6.6 | M6-6.md | Headline theorems at the system layer; retire the monolith | todo |
+| M6.6 | [M6-6.md](M6-6.md) | Headline theorems at the system layer; retire the monolith | todo |
 | M6-R | M6-R.md | Review and refactor M6 | todo |
 | M6-C | M6-C.md | Contract review of M6 | todo |
 
