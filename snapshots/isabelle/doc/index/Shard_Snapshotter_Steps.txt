@@ -6,4 +6,4 @@ lemma guarantee_after_record_step L114-L233
 lemma guarantee_after_record_only L237-L246
 lemma start_shard_snapshot_guarantee L255-L290
 lemma read_shard_generation_blob_guarantee L297-L346
-lemma write_generation_blob_guarantee L354-L509
+lemma write_generation_blob_guarantee L354-L512
