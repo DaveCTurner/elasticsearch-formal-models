@@ -132,6 +132,137 @@ lemma finalize_receive_publish_failed_guarantee:
   shows "finalizer_guarantee local' shared'"
   using assms by (auto simp: finalize_receive_publish_failed_def finalizer_guarantee_def)
 
+text \<open>
+  What the failed metadata write does to the store: nothing, or it adds the one metadata blob that it
+  names (the write took effect and reported the failure).
+\<close>
+
+lemma finalize_write_metadata_blob_failed_store:
+  assumes "finalizer_guarantee local shared"
+    and "finalize_write_metadata_blob_failed local shared local' shared'"
+  shows "finalize_store shared' = finalize_store shared
+         \<or> (\<exists>blob_name content. finalize_store shared blob_name = None
+                                \<and> is_metadata_blob blob_name
+                                \<and> finalize_store shared' = (finalize_store shared)(blob_name \<mapsto> content))"
+    and "chosen_uuids shared' = chosen_uuids shared"
+proof -
+  from assms(2) obtain snapshot results expected existing metas outstanding blob_name
+      repository_store' where
+    position: "local = Some (Write_snapshot_metadata
+                                 snapshot
+                                 results
+                                 expected
+                                 existing
+                                 metas
+                                 outstanding)"
+    and member: "blob_name \<in> outstanding"
+    and written: "(Write_failed, repository_store') \<in>
+        write_blob False blob_name (metadata_blob_content blob_name) (finalize_store shared)"
+    and shared': "shared' = shared\<lparr>
+      finalize_store := repository_store',
+      overwrote_blob := (overwrote_blob shared \<or> finalize_store shared blob_name \<noteq> None)
+    \<rparr>"
+    by (auto simp: finalize_write_metadata_blob_failed_def)
+  from assms(1) position have "outstanding \<subseteq> snapshot_metadata_blobs snapshot metas"
+    and "\<forall>other \<in> outstanding. finalize_store shared other = None"
+    by (auto simp: finalizer_guarantee_def)
+  with member have metadata: "blob_name \<in> snapshot_metadata_blobs snapshot metas"
+    and blob_absent: "finalize_store shared blob_name = None" by blast+
+  from metadata have kind: "is_metadata_blob blob_name" by (auto simp: snapshot_metadata_blobs_def)
+  from write_blob_store_cases[OF written] blob_absent
+  have "repository_store' = finalize_store shared
+        \<or> repository_store' = (finalize_store shared)(blob_name \<mapsto> metadata_blob_content blob_name)"
+    by (auto simp: write_blob_effect_def)
+  then show "finalize_store shared' = finalize_store shared
+             \<or> (\<exists>blob_name content. finalize_store shared blob_name = None
+                                    \<and> is_metadata_blob blob_name
+                                    \<and> finalize_store shared' = (finalize_store shared)(blob_name \<mapsto> content))"
+    using shared' blob_absent kind by auto
+  show "chosen_uuids shared' = chosen_uuids shared" using shared' by simp
+qed
+
+lemma finalizer_fault_step_store:
+  assumes "finalizer_guarantee local shared"
+    and "finalizer_fault_step local shared event local' shared'"
+  shows "store_extends (finalize_store shared) (finalize_store shared')"
+    and "\<And>blob_name. finalize_store shared' blob_name \<noteq> finalize_store shared blob_name
+            \<Longrightarrow> is_metadata_blob blob_name"
+proof -
+  have "(store_extends (finalize_store shared) (finalize_store shared')
+         \<and> (\<forall>blob_name. finalize_store shared' blob_name \<noteq> finalize_store shared blob_name
+             \<longrightarrow> is_metadata_blob blob_name))"
+    using assms(2) unfolding finalizer_fault_step_def
+  proof (elim disjE conjE exE)
+    assume "finalizer_step local shared event local' shared'"
+    then show ?thesis using finalizer_step_store[OF assms(1)] by blast
+  next
+    fix snapshot
+    assume "finalize_write_metadata_blob_failed local shared local' shared'"
+    from finalize_write_metadata_blob_failed_store(1)[OF assms(1) this]
+    show ?thesis by (auto simp: store_extends_refl store_extends_write split: if_splits)
+  next
+    assume "finalize_receive_publish_failed local shared local' shared'"
+    then show ?thesis by (auto simp: finalize_receive_publish_failed_def store_extends_refl)
+  qed
+  then show "store_extends (finalize_store shared) (finalize_store shared')"
+    and "\<And>blob_name. finalize_store shared' blob_name \<noteq> finalize_store shared blob_name
+            \<Longrightarrow> is_metadata_blob blob_name" by blast+
+qed
+
+lemma finalizer_fault_step_chosen:
+  assumes "finalizer_fault_step local shared event local' shared'"
+  shows "chosen_uuids shared \<subseteq> chosen_uuids shared'"
+  using assms unfolding finalizer_fault_step_def
+proof (elim disjE conjE exE)
+  assume "finalizer_step local shared event local' shared'"
+  then show ?thesis
+    unfolding finalizer_step_def finalize_read_existing_data_def finalize_write_metadata_blob_def
+      finalize_start_def finalize_send_write_index_gen_def finalize_receive_published_def
+      finalize_emit_cleanup_list_def
+    by auto
+next
+  assume "finalize_write_metadata_blob_failed local shared local' shared'"
+  then show ?thesis by (auto simp: finalize_write_metadata_blob_failed_def)
+next
+  assume "finalize_receive_publish_failed local shared local' shared'"
+  then show ?thesis by (auto simp: finalize_receive_publish_failed_def)
+qed
+
+lemma finalizer_fault_step_failure_ends:
+  assumes "finalizer_fault_step
+               local
+               shared
+               (Some (Finalize_failure_reported snapshot))
+               local'
+               shared'"
+  shows "local' = None"
+  using assms unfolding finalizer_fault_step_def finalizer_step_def finalize_read_existing_data_def
+    finalize_write_metadata_blob_def finalize_start_def finalize_send_write_index_gen_def
+    finalize_receive_published_def finalize_emit_cleanup_list_def
+    finalize_write_metadata_blob_failed_def finalize_receive_publish_failed_def
+  by auto
+
+lemma finalizer_fault_step_failure_writing:
+  assumes "finalizer_fault_step
+               local
+               shared
+               (Some (Finalize_failure_reported failed_snapshot))
+               local'
+               shared'"
+  shows "\<exists>results expected existing metas outstanding.
+           local = Some (Write_snapshot_metadata
+                             failed_snapshot
+                             results
+                             expected
+                             existing
+                             metas
+                             outstanding)"
+  using assms unfolding finalizer_fault_step_def finalizer_step_def finalize_read_existing_data_def
+    finalize_write_metadata_blob_def finalize_start_def finalize_send_write_index_gen_def
+    finalize_receive_published_def finalize_emit_cleanup_list_def
+    finalize_write_metadata_blob_failed_def finalize_receive_publish_failed_def
+  by auto
+
 theorem finalizer_fault_step_guarantee:
   assumes "finalizer_guarantee local shared" and "finalizer_fault_step
                                                       local
