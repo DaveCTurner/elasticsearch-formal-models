@@ -34,16 +34,18 @@ definition generation_extends ::
 
 text \<open>
   A reported shard snapshot of an entry: the shard_gen blob it reported has an entry for the
-  snapshot that includes the files of the shard-level @{text "snap-"} blob.
+  snapshot that includes the files of the shard-level @{text "snap-"} blob. The shard names a
+  generation by a UUID (the shard snapshotter reports no other).
 \<close>
 
 definition success_files ::
   "repository_blob_store \<Rightarrow> index_id \<times> shard_id \<Rightarrow> snapshot_entry \<Rightarrow> shard_generation \<Rightarrow> bool"
   where "success_files store key entry shard_gen =
-    (\<forall>files listing.
-       store (Shard_snapshot_blob (fst key) (snd key) (snapshot entry)) = Some (Shard_snapshot_content files)
-       \<longrightarrow> generation_entries store key shard_gen = Some listing
-       \<longrightarrow> entry_includes listing (snapshot_name_of (snapshot entry)) files)"
+    ((\<exists>uuid. shard_gen = Shard_generation uuid)
+     \<and> (\<forall>files listing.
+          store (Shard_snapshot_blob (fst key) (snd key) (snapshot entry)) = Some (Shard_snapshot_content files)
+          \<longrightarrow> generation_entries store key shard_gen = Some listing
+          \<longrightarrow> entry_includes listing (snapshot_name_of (snapshot entry)) files))"
 
 text \<open>
   The chain of one shard along the listing, in order, from the shard_gen that the master's copy
@@ -328,16 +330,24 @@ next
         and stays_blob: "snapshot_blob_stays store store' key entry" by simp_all
       have files_ok': "success_files store' key entry shard_gen"
         unfolding success_files_def
-      proof (intro allI impI)
-        fix files listing
-        assume blob: "store' (Shard_snapshot_blob (fst key) (snd key) (snapshot entry)) = Some (Shard_snapshot_content files)"
-          and listing: "generation_entries store' key shard_gen = Some listing"
-        from stays_blob blob have "store (Shard_snapshot_blob (fst key) (snd key) (snapshot entry)) = Some (Shard_snapshot_content files)"
-          unfolding snapshot_blob_stays_def by blast
-        moreover from stays_gen listing have "generation_entries store key shard_gen = Some listing"
-          unfolding generation_stays_def by blast
-        ultimately show "entry_includes listing (snapshot_name_of (snapshot entry)) files"
-          using files_ok unfolding success_files_def by blast
+      proof (rule conjI)
+        show "\<exists>uuid. shard_gen = Shard_generation uuid" using files_ok unfolding success_files_def by blast
+      next
+        show "\<forall>files listing.
+                store' (Shard_snapshot_blob (fst key) (snd key) (snapshot entry)) = Some (Shard_snapshot_content files)
+                \<longrightarrow> generation_entries store' key shard_gen = Some listing
+                \<longrightarrow> entry_includes listing (snapshot_name_of (snapshot entry)) files"
+        proof (intro allI impI)
+          fix files listing
+          assume blob: "store' (Shard_snapshot_blob (fst key) (snd key) (snapshot entry)) = Some (Shard_snapshot_content files)"
+            and listing: "generation_entries store' key shard_gen = Some listing"
+          from stays_blob blob have "store (Shard_snapshot_blob (fst key) (snd key) (snapshot entry)) = Some (Shard_snapshot_content files)"
+            unfolding snapshot_blob_stays_def by blast
+          moreover from stays_gen listing have "generation_entries store key shard_gen = Some listing"
+            unfolding generation_stays_def by blast
+          ultimately show "entry_includes listing (snapshot_name_of (snapshot entry)) files"
+            using files_ok unfolding success_files_def by blast
+        qed
       qed
       have extends': "generation_extends store' key current shard_gen"
         unfolding generation_extends_def
@@ -563,6 +573,7 @@ lemma shard_chain_ok_rewrite:
     and "generation_extends store key (shard_chain_end key current before) shard_gen"
     and "generation_entries store key shard_gen \<noteq> None"
     and finished: "shards finished key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+    and named: "\<exists>uuid. shard_gen = Shard_generation uuid"
   shows "shard_chain_ok store key shard_gen (map (rewrite_generations finished) before)"
   using assms(1-4)
 proof (induction before arbitrary: current)
@@ -601,7 +612,22 @@ next
         using rewritten success finished by (simp add: rewrite_status_def)
       have "success_files store key (rewrite_generations finished entry) shard_gen"
         unfolding success_files_def
-      proof (intro allI impI)
+      proof (rule conjI)
+        show "\<exists>uuid. shard_gen = Shard_generation uuid" by (rule named)
+      next
+        show "\<forall>files listing.
+                store (Shard_snapshot_blob
+                           (fst key)
+                           (snd key)
+                           (snapshot (rewrite_generations finished entry)))
+                =
+                 Some (Shard_snapshot_content files)
+                \<longrightarrow> generation_entries store key shard_gen = Some listing
+                \<longrightarrow> entry_includes
+                      listing
+                      (snapshot_name_of (snapshot (rewrite_generations finished entry)))
+                      files"
+        proof (intro allI impI)
         fix files listing
         assume blob: "store (Shard_snapshot_blob
                                  (fst key)
@@ -624,6 +650,7 @@ next
                                         (snapshot_name_of (snapshot (rewrite_generations finished entry)))
                                         files"
           unfolding entry_includes_def by (auto simp: rewrite_generations_def)
+        qed
       qed
       moreover have "shard_chain_ok store key shard_gen (map (rewrite_generations finished) rest)"
         by (rule Cons.IH[OF rest_ok rest_present]) (use ext_rest Cons.prems(4) in simp_all)
@@ -701,8 +728,10 @@ next
   from present finished have present_before: "gens_present store key current before"
     and present_gen: "generation_entries store key shard_gen \<noteq> None"
     unfolding gens_present_def by auto
+  from ok_rest finished have "success_files store key finished shard_gen" by simp
+  then have named: "\<exists>uuid. shard_gen = Shard_generation uuid" unfolding success_files_def by blast
   have "shard_chain_ok store key shard_gen (map (rewrite_generations finished) before)"
-    by (rule shard_chain_ok_rewrite[OF ok_before present_before extends present_gen finished])
+    by (rule shard_chain_ok_rewrite[OF ok_before present_before extends present_gen finished named])
   then show ?thesis using Some success ok_after finished
     by (simp add: shard_chain_ok_append shard_chain_end_rewrite)
 qed
