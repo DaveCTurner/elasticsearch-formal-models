@@ -19,15 +19,68 @@ text \<open>
   why the blobs a finalization lists are not held by anyone.
 \<close>
 
+definition success_pair :: "shard_generation \<Rightarrow> shard_status \<Rightarrow> shard_status \<Rightarrow> bool"
+  where "success_pair repository_generation first second =
+    (case (first, second) of
+       (Shard_success first_generation, Shard_success second_generation) \<Rightarrow>
+         (second_generation \<noteq> first_generation \<or> first_generation = repository_generation)
+         \<and> (second_generation = repository_generation \<longrightarrow> first_generation = repository_generation)
+     | _ \<Rightarrow> True)"
+
+lemma success_pair_success:
+  "success_pair repository_generation (Shard_success first) (Shard_success second)
+   \<longleftrightarrow> (second \<noteq> first \<or> first = repository_generation)
+       \<and> (second = repository_generation \<longrightarrow> first = repository_generation)"
+  unfolding success_pair_def by simp
+
+lemma success_pair_left:
+  "\<forall>generation. first \<noteq> Shard_success generation \<Longrightarrow> success_pair repository_generation first second"
+  by (cases first; cases second) (auto simp: success_pair_def)
+
+lemma success_pair_right:
+  "\<forall>generation. second \<noteq> Shard_success generation \<Longrightarrow> success_pair repository_generation first second"
+  by (cases first; cases second) (auto simp: success_pair_def)
+
 definition success_chain_ordered :: "sip_state \<Rightarrow> bool"
   where "success_chain_ordered state \<longleftrightarrow>
-    (\<forall>key before first_generation middle second_generation after.
-       chain key (entries state)
-         = before @ Shard_success first_generation # middle @ Shard_success second_generation # after
-       \<longrightarrow> (second_generation \<noteq> first_generation
-          \<or> first_generation = repository_shard_generations state key)
+    (\<forall>key. sorted_wrt (success_pair (repository_shard_generations state key)) (chain key (entries state)))"
+
+text \<open>
+  The generations of the successes and of the repository are among the generations @{text used}
+  so far (the uuids the shard snapshots have chosen, at the system level).
+\<close>
+
+definition generations_used :: "shard_generation set \<Rightarrow> sip_state \<Rightarrow> bool"
+  where "generations_used used state \<longleftrightarrow>
+    (\<forall>key generation. Shard_success generation \<in> set (chain key (entries state)) \<longrightarrow> generation \<in> used)
+    \<and> (\<forall>key. repository_shard_generations state key \<in> used)"
+
+definition generations_fresh :: "shard_generation set \<Rightarrow> sip_state \<Rightarrow> bool"
+  where "generations_fresh used state \<longleftrightarrow> success_chain_ordered state \<and> generations_used used state"
+
+lemma success_chain_ordered_pair:
+  assumes "success_chain_ordered state"
+    and "chain key (entries state)
+          = before @ Shard_success first_generation # middle @ Shard_success second_generation # after"
+  shows "(second_generation \<noteq> first_generation \<or> first_generation = repository_shard_generations state key)
          \<and> (second_generation = repository_shard_generations state key
-            \<longrightarrow> first_generation = repository_shard_generations state key))"
+            \<longrightarrow> first_generation = repository_shard_generations state key)"
+proof -
+  from spec[OF assms(1)[unfolded success_chain_ordered_def], of key] assms(2)
+  have "sorted_wrt (success_pair (repository_shard_generations state key))
+          (before @ Shard_success first_generation # middle @ Shard_success second_generation # after)"
+    by simp
+  then have tail: "sorted_wrt (success_pair (repository_shard_generations state key))
+          (Shard_success first_generation # middle @ Shard_success second_generation # after)"
+    by (simp only: sorted_wrt_append)
+  then have all_pairs: "\<forall>other \<in> set (middle @ Shard_success second_generation # after).
+               success_pair (repository_shard_generations state key) (Shard_success first_generation) other"
+    using tail by (metis sorted_wrt.simps(2))
+  have "success_pair (repository_shard_generations state key)
+               (Shard_success first_generation) (Shard_success second_generation)"
+    by (rule bspec[OF all_pairs]) simp
+  then show ?thesis using success_pair_success by blast
+qed
 
 lemma latest_generation_cases:
   "latest_generation base statuses = base
@@ -114,7 +167,7 @@ proof -
         by (auto simp: in_set_conv_decomp)
       with chain_split have "chain key (entries state) = chain key before @ Shard_success new_generation
                                # middle @ Shard_success held_generation # rest" by simp
-      from ordered[unfolded success_chain_ordered_def, rule_format, OF this] differs
+      from success_chain_ordered_pair[OF ordered this] differs
       show ?thesis by auto
     next
       case init
@@ -147,7 +200,7 @@ proof -
         with whole have "chain key (entries state) = chain key before @ Shard_success new_generation
                            # middle_before @ Shard_success generation # (middle_after @ Shard_init held_generation # rest)"
           by simp
-        from ordered[unfolded success_chain_ordered_def, rule_format, OF this] differs held_eq latest
+        from success_chain_ordered_pair[OF ordered this] differs held_eq latest
         show ?thesis by auto
       qed
     qed
