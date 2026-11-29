@@ -99,10 +99,6 @@ proof -
     assume "finalize_receive_published new_generation local shared local' shared'"
     then show ?thesis by (auto simp: finalize_receive_published_def)
   next
-    fix snapshot new_generation
-    assume "finalize_report_done snapshot new_generation local shared local' shared'"
-    then show ?thesis by (auto simp: finalize_report_done_def)
-  next
     fix cleanup_list
     assume "finalize_emit_cleanup_list cleanup_list local shared local' shared'"
     then show ?thesis by (auto simp: finalize_emit_cleanup_list_def)
@@ -117,7 +113,7 @@ qed
 subsection \<open>FN-G1 and FN-G2\<close>
 
 text \<open>
-  FN-G1 (publication). When the finalize reports done, the root blob of the generation it was
+  FN-G1 (publication). When the finalize receives the commit, the root blob of the generation it was
   published as holds the data it built. That data contains the snapshot, keeps every snapshot of
   the data the finalize read, and every blob it references is present (the root blob and the
   metadata blobs it wrote, the shard generation, shard snapshot and data blobs of the shard
@@ -130,36 +126,28 @@ theorem fn_g1_publication:
     and "finalizer_step
              local
              shared
-             (Some (Finalize_reported (Finalize_done snapshot new_generation)))
+             (Some (Root_published (Published new_generation)))
              local'
              shared'"
-  obtains new_data existing where
+  obtains snapshot new_data existing where
     "finalize_store shared (Index_generation_blob new_generation) = Some (Repository_data_blob new_data)"
     "intact (finalize_store shared) new_generation"
     "snapshot \<in> snapshots new_data"
     "keeps_snapshots existing new_data"
 proof -
-  from assms(2) obtain expected existing new_data cleanup_list where
-    position: "local = Some (Report_finalized
-                                 snapshot
-                                 expected
-                                 existing
-                                 new_data
-                                 new_generation
-                                 cleanup_list)"
-    by (auto simp: finalizer_step_def finalize_report_done_def)
+  from assms(2) obtain snapshot expected existing new_data where
+    position: "local = Some (Await_publication snapshot expected existing new_data)"
+    and above: "empty_repo_gen < new_generation"
+    and blob: "finalize_store shared (Index_generation_blob new_generation)
+                 = Some (Repository_data_blob new_data)"
+    by (auto simp: finalizer_step_def finalize_receive_published_def)
   from finalizer_guarantee_position[OF finalizer_guarantee_holds[OF assms(1)] position]
-  have blob: "finalize_store shared (Index_generation_blob new_generation)
-                = Some (Repository_data_blob new_data)"
-    and refs: "references_present (finalize_store shared) new_data"
+  have refs: "references_present (finalize_store shared) new_data"
     and member: "snapshot \<in> snapshots new_data"
     and keeps: "keeps_snapshots existing new_data"
     by (simp_all only: finalize_position_ok.simps)
-  have above: "empty_repo_gen < new_generation"
-    using finalizer_guarantee_position[OF finalizer_guarantee_holds[OF assms(1)] position]
-    by (simp only: finalize_position_ok.simps)
-  with blob have "intact (finalize_store shared) new_generation"
-    using refs by (auto simp: intact_def repository_data_at_def references_present_def)
+  with above blob have "intact (finalize_store shared) new_generation"
+    by (auto simp: intact_def repository_data_at_def references_present_def)
   with blob member keeps that show thesis by blast
 qed
 
@@ -271,7 +259,7 @@ text \<open>
 theorem fn_g5_cleanup_list_fixed:
   assumes "finalize_receive_published new_generation local shared local' shared'"
   obtains snapshot expected existing new_data where
-    "local' = Some (Report_finalized
+    "local' = Some (Emit_cleanup_list
                         snapshot
                         expected
                         existing
@@ -279,24 +267,6 @@ theorem fn_g5_cleanup_list_fixed:
                         new_generation
                         (cleanup_old_metadata_blobs expected new_generation existing new_data))"
   using assms by (auto simp: finalize_receive_published_def)
-
-lemma fn_g5_cleanup_list_carried:
-  assumes "finalize_report_done snapshot new_generation local shared local' shared'"
-    and "local = Some (Report_finalized
-                           snapshot
-                           expected
-                           existing
-                           new_data
-                           new_generation
-                           cleanup_list)"
-  shows "local' = Some (Emit_cleanup_list
-                            snapshot
-                            expected
-                            existing
-                            new_data
-                            new_generation
-                            cleanup_list)"
-  using assms by (auto simp: finalize_report_done_def)
 
 text \<open>
   The list that is emitted is the function of the generations and the two data that it was fixed as,

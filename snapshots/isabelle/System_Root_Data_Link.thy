@@ -179,11 +179,6 @@ next
     using delete_request delete_await_leaves_rule[OF delete_request(3)]
     by (auto simp: link_root_data_def)
 next
-  case (finalize_report response finalize_after sip_after)
-  from assms(1) show ?thesis
-    using finalize_report finalizer_await_leaves_rule[OF finalize_report(2)]
-    by (auto simp: link_root_data_def)
-next
   case (delete_report reported_generation reported_shards delete_after sip_after)
   from assms(1) show ?thesis
     using delete_report delete_await_leaves_rule[OF delete_report(2)]
@@ -294,8 +289,8 @@ next
     qed
   qed
 next
-  case (root_publish_finalize result root_after shared_after finalize_after)
-  from root_step_answered[OF root_publish_finalize(2)] root_publish_finalize(4)
+  case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data finalize_after sip_after)
+  from root_step_answered[OF root_publish_finalize(2)] root_publish_finalize(6)
   show ?thesis by (auto simp: link_root_data_def)
 next
   case (root_publish_delete result root_after delete_after shared_after)

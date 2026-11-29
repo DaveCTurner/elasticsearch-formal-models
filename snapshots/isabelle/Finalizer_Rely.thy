@@ -341,31 +341,6 @@ proof -
     show ?thesis
       by (simp add: Await_publication)
   next
-    case (Report_finalized snapshot expected existing new_data published cleanup_list)
-    from assms(1) have
-      blob: "finalize_store shared (Index_generation_blob published)
-               = Some (Repository_data_blob new_data)"
-      and refs: "references_present (finalize_store shared) new_data"
-      and used: "shard_generations_used shared existing"
-      and rest: "empty_repo_gen < published
-                 \<and> snapshot \<in> snapshots new_data
-                 \<and> keeps_snapshots existing new_data
-                 \<and> cleanup_list = cleanup_old_metadata_blobs expected published existing new_data"
-      unfolding Report_finalized finalize_position_ok.simps by blast+
-    from protected Report_finalized have
-      reach: "\<forall>blob_name \<in> reachable_blobs (finalize_store shared) new_data.
-         finalize_store shared blob_name \<noteq> None \<longrightarrow> finalize_store shared' blob_name \<noteq> None"
-      and root: "finalize_store shared' (Index_generation_blob published) \<noteq> None"
-      using blob by auto
-    from finalize_kept_content[OF once _ root] blob
-    have blob':
-      "finalize_store shared' (Index_generation_blob published) = Some (Repository_data_blob new_data)"
-      by simp
-    from finalize_reachable_stays[OF refs once reach] blob' rest
-      shard_generations_used_rely[OF used fresh]
-    show ?thesis
-      by (simp add: Report_finalized)
-  next
     case (Emit_cleanup_list snapshot expected existing new_data published cleanup_list)
     with assms(1) have "shard_generations_used shared existing" by simp
     from shard_generations_used_rely[OF this fresh] assms(1) Emit_cleanup_list

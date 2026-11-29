@@ -313,28 +313,26 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
       "\<lbrakk> root_protocol_step
              (system_root sys)
              (root_view (system_common sys))
-             (Some (Root_answered result))
+             (Some (Root_answered (Published new_generation)))
              root_after shared_after;
+         system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                         snapshot_id
+                                         expected
+                                         existing
+                                         new_data);
          finalizer_step
              (system_finalize sys)
              (finalize_view (system_common sys))
-             (Some (Root_published result))
+             (Some (Root_published (Published new_generation)))
              finalize_after (finalize_view (system_common sys));
+         sip_step (system_sip sys) (Some (Receive_finalize_response (Finalize_done snapshot_id new_generation))) sip_after;
          sys' = sys\<lparr>
            system_root     := root_after,
            system_finalize := finalize_after,
+           system_sip      := sip_after,
            system_common   := root_inject shared_after (system_common sys)
          \<rparr> \<rbrakk> \<Longrightarrow>
-       system_step {Root_component, Finalize_component} sys sys'"
-  | finalize_report:
-      "\<lbrakk> finalizer_step
-             (system_finalize sys)
-             (finalize_view (system_common sys))
-             (Some (Finalize_reported response))
-             finalize_after (finalize_view (system_common sys));
-         sip_step (system_sip sys) (Some (Receive_finalize_response response)) sip_after;
-         sys' = sys\<lparr>system_sip := sip_after, system_finalize := finalize_after\<rparr> \<rbrakk> \<Longrightarrow>
-       system_step {Finalize_component, Sip_component} sys sys'"
+       system_step {Root_component, Finalize_component, Sip_component} sys sys'"
   | delete_request:
       "\<lbrakk> sip_step (system_sip sys) (Some (Send_delete_request request)) sip_after;
          delete_step

@@ -354,7 +354,7 @@ proof (rule finalizer_guarantee_with_position[OF assms(1)])
     and above: "empty_repo_gen < new_generation"
     and blob: "finalize_store shared (Index_generation_blob new_generation)
                  = Some (Repository_data_blob new_data)"
-    and local': "local' = Some (Report_finalized
+    and local': "local' = Some (Emit_cleanup_list
                                     snapshot
                                     expected
                                     existing
@@ -371,39 +371,6 @@ proof (rule finalizer_guarantee_with_position[OF assms(1)])
     "snapshot \<in> snapshots new_data" "keeps_snapshots existing new_data"
     "shard_generations_used shared existing"
     by (simp_all only: finalize_position_ok.simps)
-  with above blob position' local' show "finalize_position_ok shared position" by (auto simp: finalize_position_ok.simps)
-qed
-
-lemma finalize_report_done_guarantee:
-  assumes "finalizer_guarantee local shared"
-    and "finalize_report_done snapshot new_generation local shared local' shared'"
-  shows "finalizer_guarantee local' shared'"
-proof (rule finalizer_guarantee_with_position[OF assms(1)])
-  from assms(2) show "shared' = shared" by (auto simp: finalize_report_done_def)
-  fix position
-  assume position': "local' = Some position"
-  from assms(2) obtain expected existing new_data cleanup_list where
-    position0: "local = Some (Report_finalized
-                                  snapshot
-                                  expected
-                                  existing
-                                  new_data
-                                  new_generation
-                                  cleanup_list)"
-    and local': "local' = Some (Emit_cleanup_list
-                                    snapshot
-                                    expected
-                                    existing
-                                    new_data
-                                    new_generation
-                                    cleanup_list)"
-    by (auto simp: finalize_report_done_def)
-  from finalizer_guarantee_position[OF assms(1) position0]
-  have "shard_generations_used shared existing
-        \<and> snapshot \<in> snapshots new_data
-        \<and> keeps_snapshots existing new_data
-        \<and> cleanup_list = cleanup_old_metadata_blobs expected new_generation existing new_data"
-    by (simp only: finalize_position_ok.simps)
   with position' local' show "finalize_position_ok shared position" by (auto simp: finalize_position_ok.simps)
 qed
 
@@ -445,11 +412,6 @@ next
   fix new_generation
   assume "finalize_receive_published new_generation local shared local' shared'"
   from finalize_receive_published_guarantee[OF assms(1) this]
-  show ?thesis .
-next
-  fix snapshot new_generation
-  assume "finalize_report_done snapshot new_generation local shared local' shared'"
-  from finalize_report_done_guarantee[OF assms(1) this]
   show ?thesis .
 next
   fix cleanup_list

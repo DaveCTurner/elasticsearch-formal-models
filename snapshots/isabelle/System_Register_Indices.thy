@@ -116,8 +116,8 @@ next
     from root_step_generation_change[OF root_g root_alone(2)] changed root_alone(3)
     show ?thesis by (auto simp: root_inject_def root_view_def)
   next
-    case (root_publish_finalize result root_after shared_after finalize_after)
-    from root_step_generation_change[OF root_g root_publish_finalize(2)] changed root_publish_finalize(4)
+    case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data finalize_after sip_after)
+    from root_step_generation_change[OF root_g root_publish_finalize(2)] changed root_publish_finalize(6)
     obtain data expected new where "root_operation (system_root sys) = Some (Commit_root
                                                                                  data
                                                                                  expected
@@ -128,7 +128,7 @@ next
       and "new \<noteq> empty_repo_gen"
       by (auto simp: root_inject_def root_view_def)
     with assms(2) show ?thesis
-      using root_publish_finalize(4)
+      using root_publish_finalize(6)
       by (auto simp: link_root_data_def register_indices_def safe_data_indices_def
           repository_data_at_def root_inject_def finalize_indices_def delete_indices_def)
   next

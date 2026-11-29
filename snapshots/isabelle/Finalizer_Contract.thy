@@ -52,9 +52,9 @@ text \<open>
     empty the data is built and the request is sent;
   \<^item> @{text Await_publication}: the request is sent. Holds the expected generation, the existing
     data and the new data;
-  \<^item> @{text Report_finalized}: the new root is committed. Holds the generation it was published
-    as and the cleanup list, which is fixed here and never recomputed;
-  \<^item> @{text Emit_cleanup_list}: the finalize has been reported done, the list is about to go out.
+  \<^item> @{text Emit_cleanup_list}: the new root is committed and the master has the finalize's
+    response (one cluster-state task, so the same step). Holds the generation it was published
+    as and the cleanup list, which is fixed here and never recomputed, about to go out.
 \<close>
 
 datatype finalize_position =
@@ -62,7 +62,6 @@ datatype finalize_position =
   | Write_snapshot_metadata snapshot_id shard_results generation repository_data
       "index_id \<Rightarrow> uuid option" "blob_name set"
   | Await_publication snapshot_id generation repository_data repository_data
-  | Report_finalized snapshot_id generation repository_data repository_data generation "blob_name set"
   | Emit_cleanup_list snapshot_id generation repository_data repository_data generation "blob_name set"
 
 text \<open>The local state: the finalize in flight, at most one (SIP-G5).\<close>
@@ -81,7 +80,6 @@ datatype finalizer_event =
     Finalize_requested finalize_request
   | Root_write_sent root_write_request
   | Root_published root_write_result
-  | Finalize_reported finalize_response
   | Cleanup_emitted cleanup_request
 
 subsection \<open>Data-level definitions\<close>
@@ -309,39 +307,13 @@ definition finalize_receive_published ::
        \<and> empty_repo_gen < new_generation
        \<and> finalize_store shared (Index_generation_blob new_generation)
            = Some (Repository_data_blob new_data)
-       \<and> local' = Some (Report_finalized
-                            snapshot
-                            expected
-                            existing
-                            new_data
-                            new_generation
-                            (cleanup_old_metadata_blobs expected new_generation existing new_data))
-       \<and> shared' = shared)"
-
-text \<open>
-  The report to the master (@{text "l.onResponse"}, @{text "BlobStoreRepository.java:2135-2147"}):
-  the event @{const Finalize_done}, before the cleanup runs.
-\<close>
-
-definition finalize_report_done ::
-  "snapshot_id \<Rightarrow> generation \<Rightarrow> finalize_local \<Rightarrow> finalize_shared \<Rightarrow> finalize_local
-    \<Rightarrow> finalize_shared \<Rightarrow> bool"
-  where "finalize_report_done snapshot new_generation local shared local' shared' =
-    (\<exists>expected existing new_data cleanup_list.
-       local = Some (Report_finalized
-                         snapshot
-                         expected
-                         existing
-                         new_data
-                         new_generation
-                         cleanup_list)
        \<and> local' = Some (Emit_cleanup_list
                             snapshot
                             expected
                             existing
                             new_data
                             new_generation
-                            cleanup_list)
+                            (cleanup_old_metadata_blobs expected new_generation existing new_data))
        \<and> shared' = shared)"
 
 text \<open>
@@ -382,9 +354,6 @@ definition finalizer_step ::
      \<or> (\<exists>new_generation.
           event = Some (Root_published (Published new_generation))
           \<and> finalize_receive_published new_generation local shared local' shared')
-     \<or> (\<exists>snapshot new_generation.
-          event = Some (Finalize_reported (Finalize_done snapshot new_generation))
-          \<and> finalize_report_done snapshot new_generation local shared local' shared')
      \<or> (\<exists>cleanup_list.
           event = Some (Cleanup_emitted (Cleanup_list cleanup_list))
           \<and> finalize_emit_cleanup_list cleanup_list local shared local' shared'))"
@@ -425,15 +394,6 @@ primrec finalize_position_results :: "finalize_position \<Rightarrow> (snapshot_
      =
       Some (snapshot, results)"
   | "finalize_position_results (Await_publication snapshot expected existing new_data) = None"
-  | "finalize_position_results (Report_finalized
-                                    snapshot
-                                    expected
-                                    existing
-                                    new_data
-                                    published
-                                    cleanup_list)
-     =
-      None"
   | "finalize_position_results (Emit_cleanup_list
                                     snapshot
                                     expected
@@ -467,15 +427,6 @@ primrec finalize_position_expected :: "finalize_position \<Rightarrow> generatio
      =
       Some expected"
   | "finalize_position_expected (Await_publication snapshot expected existing new_data) = None"
-  | "finalize_position_expected (Report_finalized
-                                     snapshot
-                                     expected
-                                     existing
-                                     new_data
-                                     published
-                                     cleanup_list)
-     =
-      None"
   | "finalize_position_expected (Emit_cleanup_list
                                      snapshot
                                      expected
@@ -522,9 +473,6 @@ primrec finalize_position_protected :: "repository_blob_store \<Rightarrow> fina
                                                        new_data)
      =
       reachable_blobs repository_store new_data"
-  | "finalize_position_protected repository_store
-       (Report_finalized snapshot expected existing new_data published cleanup_list)
-     = insert (Index_generation_blob published) (reachable_blobs repository_store new_data)"
   | "finalize_position_protected repository_store
        (Emit_cleanup_list snapshot expected existing new_data published cleanup_list) = {}"
 
@@ -650,21 +598,6 @@ primrec finalize_position_ok :: "finalize_shared \<Rightarrow> finalize_position
      \<and> references_present (finalize_store shared) new_data
      \<and> snapshot \<in> snapshots new_data
      \<and> keeps_snapshots existing new_data)"
-  | "finalize_position_ok shared (Report_finalized
-                                      snapshot
-                                      expected
-                                      existing
-                                      new_data
-                                      published
-                                      cleanup_list)
-     =
-    (empty_repo_gen < published
-     \<and> shard_generations_used shared existing
-     \<and> finalize_store shared (Index_generation_blob published) = Some (Repository_data_blob new_data)
-     \<and> references_present (finalize_store shared) new_data
-     \<and> snapshot \<in> snapshots new_data
-     \<and> keeps_snapshots existing new_data
-     \<and> cleanup_list = cleanup_old_metadata_blobs expected published existing new_data)"
   | "finalize_position_ok shared (Emit_cleanup_list
                                       snapshot
                                       expected

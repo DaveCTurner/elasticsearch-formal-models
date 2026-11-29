@@ -77,15 +77,7 @@ primrec finalize_position_existing_all :: "finalize_position \<Rightarrow> repos
                                          new_data)
      =
       Some existing"
-  | "finalize_position_existing_all (Report_finalized
-                                         snapshot_id
-                                         expected
-                                         existing
-                                         new_data
-                                         published
-                                         cleanup_list)
-     =
-      Some existing"
+
   | "finalize_position_existing_all (Emit_cleanup_list
                                          snapshot_id
                                          expected
@@ -365,7 +357,7 @@ proof (intro allI impI)
                    event
                    (system_finalize sys')
                    shared_after
-               \<and> ((\<forall>response. event \<noteq> Some (Finalize_reported response))
+               \<and> ((\<forall>response. event \<noteq> Some (Root_published response))
                     \<longrightarrow> repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys))"
         then obtain event shared_after where
           fstep: "finalizer_step
@@ -573,7 +565,7 @@ proof (intro allI impI)
                    event
                    (system_finalize sys')
                    shared_after
-               \<and> ((\<forall>response. event \<noteq> Some (Finalize_reported response))
+               \<and> ((\<forall>response. event \<noteq> Some (Root_published response))
                     \<longrightarrow> repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys))"
     then obtain event shared_after where
       fstep: "finalizer_step
@@ -583,46 +575,21 @@ proof (intro allI impI)
                   (system_finalize sys')
                   shared_after" by blast
     from finalizer_step_shape[OF fstep] new have
-      "\<exists>snapshot_id' expected' existing' new_data' published' cleanup_list'.
-         system_finalize sys = Some (Report_finalized
+      "\<exists>snapshot_id' expected' existing' new_data'.
+         system_finalize sys = Some (Finalizer_Contract.Await_publication
                                          snapshot_id'
                                          expected'
                                          existing'
-                                         new_data'
-                                         published'
-                                         cleanup_list')"
+                                         new_data')"
       by (elim disjE exE conjE) auto
-    then obtain snapshot_id' expected' existing' new_data' published' cleanup_list' where
-      before: "system_finalize sys = Some (Report_finalized
+    then obtain snapshot_id' expected' existing' new_data' where
+      before: "system_finalize sys = Some (Finalizer_Contract.Await_publication
                                                snapshot_id'
                                                expected'
                                                existing'
-                                               new_data'
-                                               published'
-                                               cleanup_list')"
+                                               new_data')"
       by blast
-    from finalizer_step_report_event[OF fstep before] new
-    have same: "snapshot_id' = snapshot_id
-                \<and> expected' = expected
-                \<and> existing' = existing
-                \<and> new_data' = new_data
-                \<and> published' = published
-                \<and> cleanup_list' = cleanup_list" by simp
-    from guarantee have fg: "finalizer_guarantee (system_finalize sys) (finalize_view (system_common sys))"
-      by (simp add: system_guarantee_def)
-    from fg before have "finalize_position_ok (finalize_view (system_common sys))
-         (Report_finalized snapshot_id' expected' existing' new_data' published' cleanup_list')"
-      by (simp add: finalizer_guarantee_def)
-    then have ok: "cleanup_list'
-                   = cleanup_old_metadata_blobs expected' published' existing' new_data'" by simp
-    from same before new have after: "system_finalize sys' = Some (Emit_cleanup_list
-                                                                       snapshot_id'
-                                                                       expected'
-                                                                       existing'
-                                                                       new_data'
-                                                                       published'
-                                                                       cleanup_list')" by simp
-    from link_held_cleanup_report[OF guarantee fc data chosen step before after _ ok] member same
+    from link_held_cleanup_report[OF guarantee fc data chosen step before new member]
     show ?thesis by simp
   qed
 qed

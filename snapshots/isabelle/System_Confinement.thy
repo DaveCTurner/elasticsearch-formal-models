@@ -356,13 +356,6 @@ proof -
         from reachable_blobs_index[OF \<open>data_wellformed new_data\<close> this indexed] pos Await_publication
         show ?thesis by (auto simp: live_indices_def finalize_indices_def)
       next
-        case (Report_finalized snapshot_id expected existing new_data published cleanup_list)
-        with finalize_wellformed pos have "data_wellformed new_data" by (simp add: finalize_data_wellformed_def)
-        from prot Report_finalized indexed
-        have "blob_name \<in> reachable_blobs (system_store (system_common sys)) new_data" by auto
-        from reachable_blobs_index[OF \<open>data_wellformed new_data\<close> this indexed] pos Report_finalized
-        show ?thesis by (auto simp: live_indices_def finalize_indices_def)
-      next
         case (Emit_cleanup_list snapshot_id expected existing new_data published cleanup_list)
         with prot show ?thesis by simp
       qed

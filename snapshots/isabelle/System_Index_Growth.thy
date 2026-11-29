@@ -231,16 +231,6 @@ next
                            \<and> finalize_receive_published new_generation local shared local' shared'"
   then show ?thesis by (auto simp: finalize_receive_published_def finalize_indices_def)
 next
-  assume "\<exists>snapshot_id new_generation. event = Some (Finalize_reported (Finalize_done snapshot_id new_generation))
-                                       \<and> finalize_report_done
-                                             snapshot_id
-                                             new_generation
-                                             local
-                                             shared
-                                             local'
-                                             shared'"
-  then show ?thesis by (auto simp: finalize_report_done_def finalize_indices_def)
-next
   assume "\<exists>cleanup_list. event = Some (Cleanup_emitted (Cleanup_list cleanup_list))
                          \<and> finalize_emit_cleanup_list cleanup_list local shared local' shared'"
   then show ?thesis by (auto simp: finalize_emit_cleanup_list_def finalize_indices_def)

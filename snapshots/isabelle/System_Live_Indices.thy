@@ -138,10 +138,7 @@ next
   case (root_request_finalize request finalize_after root_after)
   then show ?thesis by auto
 next
-  case (root_publish_finalize result root_after shared_after finalize_after)
-  then show ?thesis by auto
-next
-  case (finalize_report response finalize_after sip_after)
+  case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data finalize_after sip_after)
   then show ?thesis by auto
 next
   case (finalize_list request finalize_after removal_after)

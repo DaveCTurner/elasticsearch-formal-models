@@ -452,8 +452,6 @@ proof -
         "finalize_send_write_index_gen new_data expected local shared local' shared'"
     | (publish) new_generation where "event = Some (Root_published (Published new_generation))"
         "finalize_receive_published new_generation local shared local' shared'"
-    | (report) snapshot new_generation where "event = Some (Finalize_reported (Finalize_done snapshot new_generation))"
-        "finalize_report_done snapshot new_generation local shared local' shared'"
     | (emit) cleanup_list where "event = Some (Cleanup_emitted (Cleanup_list cleanup_list))"
         "finalize_emit_cleanup_list cleanup_list local shared local' shared'"
     by blast
@@ -516,11 +514,7 @@ proof -
     show ?thesis by blast
   next
     case (publish new_generation)
-    from finalize_protects_receive_published[OF publish(2)] member publish(1)
-    show ?thesis by blast
-  next
-    case (report snapshot new_generation)
-    from finalize_protects_report_done[OF report(2)] member
+    from finalize_protects_receive_published[OF publish(2)] member
     show ?thesis by blast
   next
     case (emit cleanup_list)

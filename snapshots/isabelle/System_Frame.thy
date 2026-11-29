@@ -194,14 +194,11 @@ next
   case (root_request_finalize request finalize_after root_after)
   with assms(3) show ?thesis by (auto intro: finalizer_step_guarantee)
 next
-  case (root_publish_finalize result root_after shared_after finalize_after)
+  case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data finalize_after sip_after)
   then have "root_store shared_after = system_store (system_common sys)"
     using root_answered_keeps_store by (auto simp: root_view_def)
   with root_publish_finalize assms(3) show ?thesis
     by (auto simp: finalize_view_root_inject intro: finalizer_step_guarantee)
-next
-  case (finalize_report response finalize_after sip_after)
-  with assms(3) show ?thesis by (auto intro: finalizer_step_guarantee)
 next
   case (finalize_list request finalize_after removal_after)
   with assms(3) show ?thesis by (auto intro: finalizer_step_guarantee)

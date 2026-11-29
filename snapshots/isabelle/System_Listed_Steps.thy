@@ -113,14 +113,6 @@ lemma system_step_finalize_cases:
                                    (system_root sys')
                                    shared'
                              \<and> system_common sys' = root_inject shared' (system_common sys))
-         \<or> (\<exists>response. finalizer_step
-                           (system_finalize sys)
-                           (finalize_view (system_common sys))
-                           (Some (Finalize_reported response))
-                           (system_finalize sys')
-                           (finalize_view (system_common sys))
-                       \<and> system_common sys' = system_common sys
-                       \<and> Root_component \<notin> participants)
          \<or> Removal_component \<in> participants"
   using assms by (cases rule: system_step.cases) auto
 
@@ -461,22 +453,14 @@ proof -
   have held: "\<And>index shard uuid. results (index, shard) = Some (Shard_generation uuid)
       \<Longrightarrow> held_generation sys' index shard uuid
         \<and> shards entry (index, shard)
-= Some (Snapshots_In_Progress.Shard_success (Shard_generation uuid))"
-  proof -
-    fix index shard uuid
-    assume "results (index, shard) = Some (Shard_generation uuid)"
-    with results have succ: "shards entry (index, shard) = Some (Snapshots_In_Progress.Shard_success (Shard_generation uuid))"
-      by (auto simp: entry_shard_results_def split: option.splits shard_status.splits)
+= Some (Snapshots_In_Progress.Shard_success (Shard_generation uuid))"proof -
+    fix index shard uuid assume "results (index, shard) = Some (Shard_generation uuid)"with results have succ: "shards entry (index, shard) = Some (Snapshots_In_Progress.Shard_success (Shard_generation uuid))"by (auto simp: entry_shard_results_def split: option.splits shard_status.splits)
     with entry entries' show "held_generation sys' index shard uuid
                               \<and> shards entry (index, shard)
-= Some (Snapshots_In_Progress.Shard_success (Shard_generation uuid))"
-      by (auto simp: held_generation_def shard_held_def)
+= Some (Snapshots_In_Progress.Shard_success (Shard_generation uuid))"by (auto simp: held_generation_def shard_held_def)
   qed
-  from member obtain root where root: "root \<in> snapshot_shard_blobs snapshot_id results"
-    and "blob_name = root \<or> blob_name \<in> blob_children (system_store (system_common sys)) root"
-    by (auto simp: finalize_results_protects_def blob_closure_def)
-  then consider (self) "blob_name = root" | (child) "blob_name \<in> blob_children (system_store (system_common sys)) root"
-    by blast
+  from member obtain root where root: "root \<in> snapshot_shard_blobs snapshot_id results"and "blob_name = root \<or> blob_name \<in> blob_children (system_store (system_common sys)) root"by (auto simp: finalize_results_protects_def blob_closure_def)
+  then consider (self) "blob_name = root"| (child) "blob_name \<in> blob_children (system_store (system_common sys)) root"by blast
   then show ?thesis
   proof cases
     case self
@@ -487,8 +471,7 @@ proof -
         by (auto simp: newly_ok_def entry_snapshots_def image_def intro!: bexI[of _ entry])
     next
       case (generation_blob index shard uuid)
-      from held[OF generation_blob(2)] self generation_blob
-      show ?thesis
+      from held[OF generation_blob(2)] self generation_blob show ?thesis
         by (auto simp: newly_ok_def generation_blobs_def store)
     qed
   next
@@ -496,20 +479,17 @@ proof -
     from root show ?thesis
     proof (cases rule: snapshot_shard_blobs_cases)
       case (snapshot_blob index shard)
-      from results snapshot_blob(2) obtain generation where gen: "results (index, shard) = Some generation"
-        by auto
+      from results snapshot_blob(2) obtain generation where gen: "results (index, shard) = Some generation"by auto
       from covered[unfolded finalize_results_covered_def, rule_format, OF gen]
       obtain uuid where
-        generation: "generation = Shard_generation uuid"
-        and sub: "blob_children (system_store (system_common sys)) (Shard_snapshot_blob
+        generation: "generation = Shard_generation uuid"and sub: "blob_children (system_store (system_common sys)) (Shard_snapshot_blob
                                                                         index
                                                                         shard
                                                                         snapshot_id)
                   \<subseteq> blob_children (system_store (system_common sys)) (Shard_generation_blob
                                                                           index
                                                                           shard
-                                                                          uuid)"
-        by blast
+                                                                          uuid)"by blast
       from child snapshot_blob(1) sub have "blob_name \<in> blob_children (system_store (system_common sys))
           (Shard_generation_blob index shard uuid)" by blast
       with held[of index shard uuid] gen generation
@@ -590,15 +570,7 @@ next
                                          (Some (Root_answered result))
                                          (system_root sys')
                                          shared'
-                                   \<and> system_common sys' = root_inject shared' (system_common sys))
-               \<or> (\<exists>response. finalizer_step
-                                 (system_finalize sys)
-                                 (finalize_view (system_common sys))
-                                 (Some (Finalize_reported response))
-                                 (system_finalize sys')
-                                 (finalize_view (system_common sys))
-                             \<and> system_common sys' = system_common sys
-                             \<and> Root_component \<notin> participants)"
+                                   \<and> system_common sys' = root_inject shared' (system_common sys))"
     by blast
   from cases show ?thesis
   proof (elim disjE exE conjE)
@@ -810,46 +782,24 @@ next
       by (simp add: common finalize_view_def root_inject_def store_eq)
     have m': "blob_name \<in> finalize_protects (system_finalize sys') (finalize_view (system_common sys))"
       using member fview by simp
-    from finalize_step_new[OF finalize_g fstep m'] result'
-    have cases': "blob_name \<in> finalize_protects (system_finalize sys) (finalize_view (system_common sys))
-                  \<or> blob_name = Index_generation_blob new"
-      by auto
-    then show ?thesis
-    proof
-      assume "blob_name \<in> finalize_protects (system_finalize sys) (finalize_view (system_common sys))"
-      then show ?thesis by (rule disjI1[OF in_finalize])
-    next
-      assume name: "blob_name = Index_generation_blob new"
-      from fstep result' obtain snapshot_id expected existing new_data cleanup where
-        local': "system_finalize sys' = Some (Report_finalized
-                                                  snapshot_id
-                                                  expected
-                                                  existing
-                                                  new_data
-                                                  new
-                                                  cleanup)"
-        by (auto simp: finalizer_step_def finalize_receive_published_def)
-      from register'[unfolded link_register_safe_def] local'
-      have gen: "generation (system_metadata (system_common sys')) = new" by auto
-      have view': "root_view (system_common sys') = shared'" by (simp add: common root_view_inject)
-      from gen view' have "generation (root_metadata shared') = new" by (metis root_shared.select_convs(2) root_view_def)
-      with name have m2: "blob_name \<in> root_protects (system_root sys') shared'"
-        by (simp add: root_protects_def root_kept_roots_def)
-      from subsetD[OF root_step_new[OF root_g rstep] m2]
-      have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))" by simp
-      then show ?thesis by (simp add: system_protected_views)
-    qed
-  next
-    fix response
-    assume fstep: "finalizer_step
-                       (system_finalize sys)
-                       (finalize_view (system_common sys))
-                       (Some (Finalize_reported response))
-                       (system_finalize sys')
-                       (finalize_view (system_common sys))"
-      and common: "system_common sys' = system_common sys"
-    from finalize_step_new[OF finalize_g fstep] member[unfolded common]
-    show ?thesis by (cases response) (auto simp: system_protected_views)
+    from fstep have "\<exists>new_generation. result = Published new_generation
+                                      \<and> finalize_receive_published
+                                            new_generation
+                                            (system_finalize sys)
+                                            (finalize_view (system_common sys))
+                                            (system_finalize sys')
+                                            (finalize_view (system_common sys))"
+      by (cases result) (auto simp: finalizer_step_def)
+    then obtain new_generation where
+      receive: "finalize_receive_published
+                    new_generation
+                    (system_finalize sys)
+                    (finalize_view (system_common sys))
+                    (system_finalize sys')
+                    (finalize_view (system_common sys))" by blast
+    from finalize_protects_receive_published[OF receive] m'
+    have "blob_name \<in> finalize_protects (system_finalize sys) (finalize_view (system_common sys))" by blast
+    then show ?thesis by (rule disjI1[OF in_finalize])
   qed
 qed
 

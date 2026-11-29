@@ -30,7 +30,7 @@ lemma system_step_finalize_copy:
                    event
                    (system_finalize sys')
                    shared_after
-               \<and> ((\<forall>response. event \<noteq> Some (Finalize_reported response))
+               \<and> ((\<forall>response. event \<noteq> Some (Root_published response))
                     \<longrightarrow> repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)))"
   using assms
 proof (cases rule: system_step.cases)
@@ -55,12 +55,10 @@ next
   case (root_request_finalize request finalize_after root_after)
   then show ?thesis by auto
 next
-  case (root_publish_finalize result root_after shared_after finalize_after)
-  then show ?thesis by auto
-next
-  case (finalize_report response finalize_after sip_after)
+  case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data
+      finalize_after sip_after)
   then show ?thesis
-    by (intro disjI2 exI[of _ "Some (Finalize_reported response)"]
+    by (intro disjI2 exI[of _ "Some (Root_published (Published new_generation))"]
         exI[of _ "finalize_view (system_common sys)"]) auto
 next
   case (delete_report reported_generation reported_shards delete_after sip_after)
@@ -102,15 +100,7 @@ primrec finalize_position_existing :: "finalize_position \<Rightarrow> repositor
                                      new_data)
      =
       Some existing"
-  | "finalize_position_existing (Report_finalized
-                                     snapshot_id
-                                     expected
-                                     existing
-                                     new_data
-                                     published
-                                     cleanup_list)
-     =
-      Some existing"
+
   | "finalize_position_existing (Emit_cleanup_list
                                      snapshot_id
                                      expected
@@ -198,7 +188,7 @@ proof (intro allI impI)
                    event
                    (system_finalize sys')
                    shared_after
-               \<and> ((\<forall>response. event \<noteq> Some (Finalize_reported response))
+               \<and> ((\<forall>response. event \<noteq> Some (Root_published response))
                     \<longrightarrow> repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys))"
     then obtain event shared_after where
       fstep: "finalizer_step
@@ -207,7 +197,7 @@ proof (intro allI impI)
                   event
                   (system_finalize sys')
                   shared_after"
-      and keep: "(\<forall>response. event \<noteq> Some (Finalize_reported response))
+      and keep: "(\<forall>response. event \<noteq> Some (Root_published response))
                  \<longrightarrow> repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)"
       by blast
     note shape = finalizer_step_shape[OF fstep]
@@ -242,41 +232,9 @@ proof (intro allI impI)
                                                       snapshot_id
                                                       expected
                                                       existing'
-                                                      new_data)
-                                 \<or> (\<exists>snapshot_id expected new_data published.
-                                    system_finalize sys = Some (Finalizer_Contract.Await_publication
-                                                                    snapshot_id
-                                                                    expected
-                                                                    existing'
-                                                                    new_data)
-                                    \<and> position' = Report_finalized
-                                                      snapshot_id
-                                                      expected
-                                                      existing'
-                                                      new_data
-                                                      published
-                                                      (cleanup_old_metadata_blobs
-                                                           expected
-                                                           published
-                                                           existing'
-                                                           new_data))
-                                 \<or> (\<exists>snapshot_id expected new_data published cleanup_list.
-                                    system_finalize sys = Some (Report_finalized
-                                                                    snapshot_id
-                                                                    expected
-                                                                    existing'
-                                                                    new_data
-                                                                    published
-                                                                    cleanup_list)
-                                    \<and> position' = Report_finalized
-                                                      snapshot_id
-                                                      expected
-                                                      existing'
-                                                      new_data
-                                                      published
-                                                      cleanup_list)"
+                                                      new_data)"
       using ex by (elim disjE exE conjE) auto
-    have no_report: "\<forall>response. event \<noteq> Some (Finalize_reported response)"
+    have no_report: "\<forall>response. event \<noteq> Some (Root_published response)"
       using shape new ex by (elim disjE exE conjE) auto
     with keep have copy_same:
       "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)" by blast
@@ -338,24 +296,6 @@ proof (intro allI impI)
                                               existing'
                                               metas
                                               {})"
-      then show ?thesis by (rule old_eq) simp
-    next
-      fix snapshot_id expected new_data published
-      assume "system_finalize sys = Some (Finalizer_Contract.Await_publication
-                                              snapshot_id
-                                              expected
-                                              existing'
-                                              new_data)"
-      then show ?thesis by (rule old_eq) simp
-    next
-      fix snapshot_id expected new_data published cleanup_list
-      assume "system_finalize sys = Some (Report_finalized
-                                              snapshot_id
-                                              expected
-                                              existing'
-                                              new_data
-                                              published
-                                              cleanup_list)"
       then show ?thesis by (rule old_eq) simp
     qed
   qed
@@ -420,34 +360,36 @@ proof (cases rule: sip_step.cases)
 qed
 
 
-lemma finalizer_step_report_event:
+lemma finalizer_step_commit_event:
   assumes "finalizer_step local shared event local' shared'"
-    and "local = Some (Report_finalized
-                           snapshot_id
-                           expected
-                           existing
-                           new_data
-                           published
-                           cleanup_list)"
-  shows "event = Some (Finalize_reported (Finalize_done snapshot_id published))
-         \<and> local' = Some (Emit_cleanup_list
-                              snapshot_id
-                              expected
-                              existing
-                              new_data
-                              published
-                              cleanup_list)"
-  using finalizer_step_shape[OF assms(1)] assms(2) by (elim disjE exE conjE) auto
+    and "local = Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)"
+    and "local' = Some (Emit_cleanup_list
+                            snapshot_id'
+                            expected'
+                            existing'
+                            new_data'
+                            published'
+                            cleanup_list')"
+  shows "event = Some (Root_published (Published published'))
+         \<and> snapshot_id' = snapshot_id
+         \<and> expected' = expected
+         \<and> existing' = existing
+         \<and> new_data' = new_data
+         \<and> cleanup_list' = cleanup_old_metadata_blobs expected published' existing new_data"
+  using finalizer_step_shape[OF assms(1)] assms(2,3) by (elim disjE exE conjE) auto
 
-lemma system_step_finalize_report:
+text \<open>
+  A finalize that goes from awaiting the root to handing over its cleanup list does so in the one
+  step in which the register commits the new root and the master takes the finalize's response.
+\<close>
+
+lemma system_step_finalize_commit:
   assumes step: "system_step participants sys sys'"
-    and before: "system_finalize sys = Some (Report_finalized
+    and before: "system_finalize sys = Some (Finalizer_Contract.Await_publication
                                                  snapshot_id
                                                  expected
                                                  existing
-                                                 new_data
-                                                 published
-                                                 cleanup_list)"
+                                                 new_data)"
     and after: "system_finalize sys' = Some (Emit_cleanup_list
                                                  snapshot_id'
                                                  expected'
@@ -457,37 +399,79 @@ lemma system_step_finalize_report:
                                                  cleanup_list')"
   shows "sip_step
              (system_sip sys)
-             (Some (Receive_finalize_response (Finalize_done snapshot_id published)))
+             (Some (Receive_finalize_response (Finalize_done snapshot_id published')))
              (system_sip sys')
          \<and> snapshot_id' = snapshot_id
+         \<and> expected' = expected
          \<and> existing' = existing
          \<and> new_data' = new_data
-         \<and> published' = published
-         \<and> cleanup_list' = cleanup_list"
+         \<and> cleanup_list' = cleanup_old_metadata_blobs expected published' existing new_data"
   using step
 proof (cases rule: system_step.cases)
-  case (finalize_report response finalize_after sip_after)
-  from finalizer_step_report_event[OF finalize_report(2) before] finalize_report(3,4) after
-  show ?thesis by simp
+  case (root_publish_finalize new_generation root_after shared_after snapshot_id0 expected0 existing0 new_data0
+      finalize_after sip_after)
+  from root_publish_finalize(6) after have fafter: "finalize_after = Some (Emit_cleanup_list
+                                                                               snapshot_id'
+                                                                               expected'
+                                                                               existing'
+                                                                               new_data'
+                                                                               published'
+                                                                               cleanup_list')"
+    by simp
+  from root_publish_finalize(3) before have eq0: "snapshot_id0 = snapshot_id" "expected0 = expected"
+    "existing0 = existing" "new_data0 = new_data" by simp_all
+  from finalizer_step_commit_event[OF root_publish_finalize(4) before fafter]
+  have "new_generation = published'" "snapshot_id' = snapshot_id" "expected' = expected"
+    "existing' = existing" "new_data' = new_data"
+    "cleanup_list' = cleanup_old_metadata_blobs expected published' existing new_data" by simp_all
+  with root_publish_finalize(5,6) eq0 show ?thesis by simp
 next
   case (finalize_alone finalize_after shared_after)
-  from finalizer_step_report_event[OF finalize_alone(2) before]
+  from finalize_alone(3) after have fafter: "finalize_after = Some (Emit_cleanup_list
+                                                                        snapshot_id'
+                                                                        expected'
+                                                                        existing'
+                                                                        new_data'
+                                                                        published'
+                                                                        cleanup_list')"
+    by simp
+  from finalizer_step_commit_event[OF finalize_alone(2) before fafter]
   show ?thesis by simp
 next
-  case (finalize_request request finalize_after sip_after)
-  from finalizer_step_report_event[OF finalize_request(3) before]
+  case (finalize_request request sip_after finalize_after)
+  from finalize_request(4) after have fafter: "finalize_after = Some (Emit_cleanup_list
+                                                                          snapshot_id'
+                                                                          expected'
+                                                                          existing'
+                                                                          new_data'
+                                                                          published'
+                                                                          cleanup_list')"
+    by simp
+  from finalizer_step_commit_event[OF finalize_request(3) before fafter]
   show ?thesis by simp
 next
   case (root_request_finalize request finalize_after root_after)
-  from finalizer_step_report_event[OF root_request_finalize(2) before]
-  show ?thesis by simp
-next
-  case (root_publish_finalize result root_after shared_after finalize_after)
-  from finalizer_step_report_event[OF root_publish_finalize(3) before]
+  from root_request_finalize(4) after have fafter: "finalize_after = Some (Emit_cleanup_list
+                                                                               snapshot_id'
+                                                                               expected'
+                                                                               existing'
+                                                                               new_data'
+                                                                               published'
+                                                                               cleanup_list')"
+    by simp
+  from finalizer_step_commit_event[OF root_request_finalize(2) before fafter]
   show ?thesis by simp
 next
   case (finalize_list request finalize_after removal_after)
-  from finalizer_step_report_event[OF finalize_list(2) before]
+  from finalize_list(4) after have fafter: "finalize_after = Some (Emit_cleanup_list
+                                                                       snapshot_id'
+                                                                       expected'
+                                                                       existing'
+                                                                       new_data'
+                                                                       published'
+                                                                       cleanup_list')"
+    by simp
+  from finalizer_step_commit_event[OF finalize_list(2) before fafter]
   show ?thesis by simp
 qed (use before after in simp_all)
 
@@ -526,33 +510,31 @@ lemma link_held_cleanup_report:
   assumes guarantee: "system_guarantee sys" and fc: "link_finalize_copy sys" and data: "link_finalize_data sys"
     and fresh: "link_generations_chosen sys"
     and step: "system_step participants sys sys'"
-    and before: "system_finalize sys = Some (Report_finalized
+    and before: "system_finalize sys = Some (Finalizer_Contract.Await_publication
                                                  snapshot_id
                                                  expected
                                                  existing
-                                                 new_data
-                                                 published
-                                                 cleanup_list)"
+                                                 new_data)"
     and after: "system_finalize sys' = Some (Emit_cleanup_list
-                                                 snapshot_id
-                                                 expected
-                                                 existing
-                                                 new_data
+                                                 snapshot_id'
+                                                 expected'
+                                                 existing'
+                                                 new_data'
                                                  published
                                                  cleanup_list)"
     and member: "Shard_generation_blob index shard uuid \<in> cleanup_list"
-    and ok: "cleanup_list = cleanup_old_metadata_blobs expected published existing new_data"
   shows "\<not> held_generation sys' index shard uuid"
 proof -
   from guarantee have sip: "queueing (system_sip sys)" "distinct_snapshots (system_sip sys)"
     by (simp_all add: system_guarantee_def sip_guarantee_def)
   from fresh have ordered: "success_chain_ordered (system_sip sys)"
     by (simp add: link_generations_chosen_def generations_fresh_def)
-  from system_step_finalize_report[OF step before after]
+  from system_step_finalize_commit[OF step before after]
   have sstep: "sip_step
                    (system_sip sys)
                    (Some (Receive_finalize_response (Finalize_done snapshot_id published)))
-                   (system_sip sys')" by simp
+                   (system_sip sys')"
+    and ok: "cleanup_list = cleanup_old_metadata_blobs expected published existing new_data" by simp_all
   from cleanup_list_shard_generation[of index shard uuid expected published existing new_data] member ok
   obtain updated where old_gen: "shard_generations existing index shard = Some (Shard_generation uuid)"
     and new_gen: "shard_generations new_data index shard = Some updated"
@@ -641,16 +623,9 @@ next
     by (intro disjI2 exI[of _ "Some (Delete_reported (Delete_done reported_generation reported_shards))"]
         exI[of _ "delete_view (system_common sys)"]) auto
 next
-  case (finalize_report response finalize_after sip_after)
-  show ?thesis
-  proof (cases response)
-    case (Finalize_done snapshot_id published)
-    with finalize_report show ?thesis by (intro disjI1 conjI disjI2 exI) auto
-  next
-    case (Finalize_failed reason)
-    from sip_step_copy_stays[OF finalize_report(3)] Finalize_failed finalize_report(4)
-    show ?thesis by (intro disjI1 conjI disjI1) auto
-  qed
+  case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data
+      finalize_after sip_after)
+  then show ?thesis by (intro disjI1 conjI disjI2 exI[of _ snapshot_id] exI[of _ new_generation]) auto
 next
   case (finalize_request request finalize_after sip_after)
   from sip_step_copy_stays[OF finalize_request(2)] finalize_request(3,4)

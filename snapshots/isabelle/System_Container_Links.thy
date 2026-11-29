@@ -366,8 +366,9 @@ event = Some (Finalize_requested (Finalize_start snapshot expected results))
                                     new_data)
                   \<and> event = Some (Root_published (Published published))
                   \<and> expected < published
+                   \<and> empty_repo_gen < published
                   \<and> finalize_store shared (Index_generation_blob published) = Some (Repository_data_blob new_data)
-                  \<and> local' = Some (Report_finalized
+                  \<and> local' = Some (Emit_cleanup_list
                                        snapshot
                                        expected
                                        existing
@@ -378,22 +379,6 @@ event = Some (Finalize_requested (Finalize_start snapshot expected results))
                                             published
                                             existing
                                             new_data)))
-         \<or> (\<exists>snapshot expected existing new_data published cleanup_list.
-                  local = Some (Report_finalized
-                                    snapshot
-                                    expected
-                                    existing
-                                    new_data
-                                    published
-                                    cleanup_list)
-                  \<and> event = Some (Finalize_reported (Finalize_done snapshot published))
-                  \<and> local' = Some (Emit_cleanup_list
-                                       snapshot
-                                       expected
-                                       existing
-                                       new_data
-                                       published
-                                       cleanup_list))
          \<or> (\<exists>snapshot expected existing new_data published cleanup_list.
                   local = Some (Emit_cleanup_list
                                     snapshot
@@ -407,7 +392,7 @@ event = Some (Finalize_requested (Finalize_start snapshot expected results))
   using assms
   unfolding finalizer_step_def finalize_read_existing_data_def finalize_write_metadata_blob_def
     finalize_start_def finalize_send_write_index_gen_def finalize_receive_published_def
-    finalize_report_done_def finalize_emit_cleanup_list_def
+    finalize_emit_cleanup_list_def
   by (elim disjE exE conjE) auto
 
 end

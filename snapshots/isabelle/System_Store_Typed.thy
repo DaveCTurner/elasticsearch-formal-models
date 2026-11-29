@@ -129,10 +129,6 @@ next
   assume "finalize_receive_published new_generation local shared local' shared'"
   then show ?thesis using assms(3) by (auto simp: finalize_receive_published_def)
 next
-  fix snapshot new_generation
-  assume "finalize_report_done snapshot new_generation local shared local' shared'"
-  then show ?thesis using assms(3) by (auto simp: finalize_report_done_def)
-next
   fix cleanup_list
   assume "finalize_emit_cleanup_list cleanup_list local shared local' shared'"
   then show ?thesis using assms(3) by (auto simp: finalize_emit_cleanup_list_def)

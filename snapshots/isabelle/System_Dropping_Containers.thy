@@ -192,10 +192,6 @@ next
   assume "finalize_receive_published new_generation local shared local' shared'"
   with assms(3) show ?thesis by (auto simp: finalize_receive_published_def)
 next
-  fix snapshot new_generation
-  assume "finalize_report_done snapshot new_generation local shared local' shared'"
-  with assms(3) show ?thesis by (auto simp: finalize_report_done_def)
-next
   fix cleanup_list
   assume "finalize_emit_cleanup_list cleanup_list local shared local' shared'"
   with assms(3) show ?thesis by (auto simp: finalize_emit_cleanup_list_def)
@@ -331,16 +327,17 @@ proof (cases rule: system_step.cases)
   case (finalize_alone finalize_after shared_after)
   with assms(4,5) show ?thesis by (auto simp: finalize_inject_def finalize_view_def)
 next
-  case (root_publish_finalize result root_after shared_after finalize_after)
+  case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data finalize_after sip_after)
   from root_publish_finalize have step: "root_protocol_step
                                              (system_root sys)
                                              (root_view (system_common sys))
-                                             (Some (Root_answered result))
+                                             (Some (Root_answered (Published new_generation)))
                                              root_after
                                              shared_after"
     and eq: "sys' = sys\<lparr>
       system_root     := root_after,
       system_finalize := finalize_after,
+      system_sip      := sip_after,
       system_common   := root_inject shared_after (system_common sys)
     \<rparr>"
     by blast+

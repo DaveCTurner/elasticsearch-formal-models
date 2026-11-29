@@ -90,9 +90,7 @@ definition finalize_generations_used :: "shard_generation set \<Rightarrow> fina
      | Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data) \<Rightarrow>
          data_generations_used used existing
        \<and> data_generations_used used new_data
-     | Some (Report_finalized snapshot_id expected existing new_data published cleanup_list) \<Rightarrow>
-         data_generations_used used existing
-       \<and> data_generations_used used new_data
+
      | Some (Emit_cleanup_list snapshot_id expected existing new_data published cleanup_list) \<Rightarrow>
          data_generations_used used existing
        \<and> data_generations_used used new_data)"
@@ -450,9 +448,6 @@ next
   then show ?thesis using shard_result by (auto simp: shard_inject_def)
 next
   case (finalize_request request sip_after finalize_after)
-  then show ?thesis by auto
-next
-  case (finalize_report response finalize_after sip_after)
   then show ?thesis by auto
 next
   case (delete_request request sip_after delete_after)

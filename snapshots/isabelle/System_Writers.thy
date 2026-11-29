@@ -153,12 +153,9 @@ next
   case (root_request_finalize request finalize_after root_after)
   then show ?thesis by simp
 next
-  case (root_publish_finalize result root_after shared_after finalize_after)
+  case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data finalize_after sip_after)
   then have "root_writes participants sys sys'"
-    by (auto simp: root_writes_def intro!: exI[of _ "Some (Root_answered result)"] exI[of _ shared_after])
-  then show ?thesis by simp
-next
-  case (finalize_report response finalize_after sip_after)
+    by (auto simp: root_writes_def intro!: exI[of _ "Some (Root_answered (Published new_generation))"] exI[of _ shared_after])
   then show ?thesis by simp
 next
   case (delete_request request sip_after delete_after)
@@ -207,7 +204,7 @@ lemma finalizer_step_chosen:
   using assms
   unfolding finalizer_step_def finalize_read_existing_data_def finalize_write_metadata_blob_def
     finalize_start_def finalize_send_write_index_gen_def finalize_receive_published_def
-    finalize_report_done_def finalize_emit_cleanup_list_def
+    finalize_emit_cleanup_list_def
   by auto
 
 lemma delete_step_chosen:

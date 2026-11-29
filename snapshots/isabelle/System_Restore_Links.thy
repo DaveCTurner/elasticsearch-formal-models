@@ -584,9 +584,6 @@ proof -
     case (finalize_request request sip_after finalize_after)
     then show ?thesis by (intro sip_only[of "Some (Send_finalize_request request)" sip_after]) auto
   next
-    case (finalize_report response finalize_after sip_after)
-    then show ?thesis by (intro sip_only[of "Some (Receive_finalize_response response)" sip_after]) auto
-  next
     case (restore_marker marker restore_after sip_after)
     then show ?thesis by (intro sip_only[of "Some (Receive_restore_marker marker)" sip_after]) auto
   next
@@ -602,6 +599,12 @@ proof -
     then show ?thesis
       by (intro link_delete_targets_delete_only[OF assms(2), of _
             "Some (Delete_published result (entry_indices (system_sip sys)))"]) auto
+  next
+    case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data
+        finalize_after sip_after)
+    then show ?thesis
+      by (intro sip_only[of "Some (Receive_finalize_response (Finalize_done snapshot_id new_generation))" sip_after])
+         auto
   next
     case (delete_request request sip_after delete_after)
     from delete_request have sip_step: "sip_step
@@ -653,22 +656,23 @@ lemma system_step_register_cases:
   assumes "system_guarantee sys" and "system_step participants sys sys'"
   shows "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))
          \<or> (generation (system_metadata (system_common sys')) \<noteq> generation (system_metadata (system_common sys))
-            \<and> (\<exists>result root_after shared_after finalize_after.
+            \<and> (\<exists>new_generation root_after shared_after finalize_after sip_after.
                  root_protocol_step
                      (system_root sys)
                      (root_view (system_common sys))
-                     (Some (Root_answered result))
+                     (Some (Root_answered (Published new_generation)))
                      root_after
                      shared_after
                  \<and> finalizer_step
                        (system_finalize sys)
                        (finalize_view (system_common sys))
-                       (Some (Root_published result))
+                       (Some (Root_published (Published new_generation)))
                        finalize_after
                        (finalize_view (system_common sys))
                  \<and> sys' = sys\<lparr>
                    system_root     := root_after,
                    system_finalize := finalize_after,
+                   system_sip      := sip_after,
                    system_common   := root_inject shared_after (system_common sys)
                  \<rparr>))
          \<or> (generation (system_metadata (system_common sys')) \<noteq> generation (system_metadata (system_common sys))
@@ -723,22 +727,23 @@ next
     from root_step_generation_change[OF root_g rstep this]
     show ?thesis by simp
   next
-    case (root_publish_finalize result root_after shared_after finalize_after)
+    case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data finalize_after sip_after)
     from root_publish_finalize have rstep: "root_protocol_step
                                                 (system_root sys)
                                                 (root_view (system_common sys))
-                                                (Some (Root_answered result))
+                                                (Some (Root_answered (Published new_generation)))
                                                 root_after
                                                 shared_after"
       and fstep: "finalizer_step
                       (system_finalize sys)
                       (finalize_view (system_common sys))
-                      (Some (Root_published result))
+                      (Some (Root_published (Published new_generation)))
                       finalize_after
                       (finalize_view (system_common sys))"
       and eq: "sys' = sys\<lparr>
         system_root     := root_after,
         system_finalize := finalize_after,
+        system_sip      := sip_after,
         system_common   := root_inject shared_after (system_common sys)
       \<rparr>"
       by blast+
@@ -911,34 +916,36 @@ proof -
       show ?thesis .
     next
       assume "generation (system_metadata (system_common sys')) \<noteq> generation (system_metadata (system_common sys))"
-        and "\<exists>result root_after shared_after finalize_after.
+        and "\<exists>new_generation root_after shared_after finalize_after sip_after.
                root_protocol_step
                    (system_root sys)
                    (root_view (system_common sys))
-                   (Some (Root_answered result))
+                   (Some (Root_answered (Published new_generation)))
                    root_after
                    shared_after
                \<and> finalizer_step
                      (system_finalize sys)
                      (finalize_view (system_common sys))
-                     (Some (Root_published result))
+                     (Some (Root_published (Published new_generation)))
                      finalize_after
                      (finalize_view (system_common sys))
                \<and> sys' = sys\<lparr>
                  system_root     := root_after,
                  system_finalize := finalize_after,
+                 system_sip      := sip_after,
                  system_common   := root_inject shared_after (system_common sys)
                \<rparr>"
-      then obtain result root_after shared_after finalize_after where
+      then obtain new_generation root_after shared_after finalize_after sip_after where
         fstep: "finalizer_step
                     (system_finalize sys)
                     (finalize_view (system_common sys))
-                    (Some (Root_published result))
+                    (Some (Root_published (Published new_generation)))
                     finalize_after
                     (finalize_view (system_common sys))"
         and eq: "sys' = sys\<lparr>
           system_root     := root_after,
           system_finalize := finalize_after,
+          system_sip      := sip_after,
           system_common   := root_inject shared_after (system_common sys)
         \<rparr>" by blast
       from eq pos' have "finalize_after = Some (Finalizer_Contract.Await_publication
@@ -1026,34 +1033,36 @@ proof -
       show ?thesis .
     next
       assume "generation (system_metadata (system_common sys')) \<noteq> generation (system_metadata (system_common sys))"
-        and "\<exists>result root_after shared_after finalize_after.
+        and "\<exists>new_generation root_after shared_after finalize_after sip_after.
                root_protocol_step
                    (system_root sys)
                    (root_view (system_common sys))
-                   (Some (Root_answered result))
+                   (Some (Root_answered (Published new_generation)))
                    root_after
                    shared_after
                \<and> finalizer_step
                      (system_finalize sys)
                      (finalize_view (system_common sys))
-                     (Some (Root_published result))
+                     (Some (Root_published (Published new_generation)))
                      finalize_after
                      (finalize_view (system_common sys))
                \<and> sys' = sys\<lparr>
                  system_root     := root_after,
                  system_finalize := finalize_after,
+                 system_sip      := sip_after,
                  system_common   := root_inject shared_after (system_common sys)
                \<rparr>"
-      then obtain result root_after shared_after finalize_after where
+      then obtain new_generation root_after shared_after finalize_after sip_after where
         fstep: "finalizer_step
                     (system_finalize sys)
                     (finalize_view (system_common sys))
-                    (Some (Root_published result))
+                    (Some (Root_published (Published new_generation)))
                     finalize_after
                     (finalize_view (system_common sys))"
         and eq: "sys' = sys\<lparr>
           system_root     := root_after,
           system_finalize := finalize_after,
+          system_sip      := sip_after,
           system_common   := root_inject shared_after (system_common sys)
         \<rparr>" by blast
       from eq pos' have dpos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
@@ -1238,40 +1247,42 @@ proof (intro allI impI)
   next
     assume changed: "generation (system_metadata (system_common sys'))
                        \<noteq> generation (system_metadata (system_common sys))"
-      and "\<exists>result root_after shared_after finalize_after.
+      and "\<exists>new_generation root_after shared_after finalize_after sip_after.
                root_protocol_step
                    (system_root sys)
                    (root_view (system_common sys))
-                   (Some (Root_answered result))
+                   (Some (Root_answered (Published new_generation)))
                    root_after
                    shared_after
                \<and> finalizer_step
                      (system_finalize sys)
                      (finalize_view (system_common sys))
-                     (Some (Root_published result))
+                     (Some (Root_published (Published new_generation)))
                      finalize_after
                      (finalize_view (system_common sys))
                \<and> sys' = sys\<lparr>
                  system_root     := root_after,
                  system_finalize := finalize_after,
+                 system_sip      := sip_after,
                  system_common   := root_inject shared_after (system_common sys)
                \<rparr>"
-    then obtain result root_after shared_after finalize_after where
+    then obtain new_generation root_after shared_after finalize_after sip_after where
       rstep: "root_protocol_step
                   (system_root sys)
                   (root_view (system_common sys))
-                  (Some (Root_answered result))
+                  (Some (Root_answered (Published new_generation)))
                   root_after
                   shared_after"
       and fstep: "finalizer_step
                       (system_finalize sys)
                       (finalize_view (system_common sys))
-                      (Some (Root_published result))
+                      (Some (Root_published (Published new_generation)))
                       finalize_after
                       (finalize_view (system_common sys))"
       and eq: "sys' = sys\<lparr>
         system_root     := root_after,
         system_finalize := finalize_after,
+        system_sip      := sip_after,
         system_common   := root_inject shared_after (system_common sys)
       \<rparr>" by blast
     from run' eq have run0: "restore_runs (system_restore sys) key = Some run" by simp
@@ -1284,7 +1295,7 @@ proof (intro allI impI)
                                              expected
                                              existing
                                              new_data)"
-      and result: "result = Published published"
+      and pub0: "published = new_generation"
       and stored: "finalize_store (finalize_view (system_common sys)) (Index_generation_blob published)
                      = Some (Repository_data_blob new_data)"
       by (elim disjE exE conjE) auto
@@ -1298,11 +1309,11 @@ proof (intro allI impI)
     have row': "restore_run_snapshot run \<in> index_snapshots new_data index" by auto
     from changed eq have changed': "generation (system_metadata (root_inject shared_after (system_common sys)))
                                       \<noteq> generation (system_metadata (system_common sys))" by simp
-    from commit_register_data[OF assms(1) rstep[unfolded result] changed']
+    from commit_register_data[OF assms(1) rstep changed']
     obtain new where pub: "Published published = Published new" and nonempty: "new \<noteq> empty_repo_gen"
       and gen: "generation (system_metadata (root_inject shared_after (system_common sys))) = new"
       and store: "system_store (root_inject shared_after (system_common sys)) = system_store (system_common sys)"
-      using result by auto
+      using pub0 by auto
     from pub have "published = new" by simp
     with stored nonempty gen store eq have "register_data sys' = Some new_data"
       by (simp add: register_data_def repository_data_at_def finalize_view_def)

@@ -153,8 +153,7 @@ definition finalize_data_wellformed :: "finalize_local \<Rightarrow> bool"
          data_wellformed existing
      | Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data) \<Rightarrow>
          data_wellformed new_data
-     | Some (Report_finalized snapshot_id expected existing new_data published cleanup_list) \<Rightarrow>
-         data_wellformed new_data
+
      | Some (Emit_cleanup_list snapshot_id expected existing new_data published cleanup_list) \<Rightarrow>
          data_wellformed new_data)"
 
@@ -188,7 +187,7 @@ lemma finalizer_step_read_existing:
   using assms
   unfolding finalizer_step_def finalize_read_existing_data_def finalize_write_metadata_blob_def
     finalize_start_def finalize_send_write_index_gen_def finalize_receive_published_def
-    finalize_report_done_def finalize_emit_cleanup_list_def
+    finalize_emit_cleanup_list_def
   by (elim disjE exE conjE) (auto simp: read_blob_def split: option.splits blob_content.splits)
 
 lemma finalizer_step_data_wellformed:

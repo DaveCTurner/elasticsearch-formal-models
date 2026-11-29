@@ -4,103 +4,6 @@ begin
 
 section \<open>The register's reported and the generations the operations expect\<close>
 
-primrec finalize_published :: "finalize_position \<Rightarrow> generation option"
-  where "finalize_published (Read_existing_data snapshot_id results expected) = None"
-  | "finalize_published (Write_snapshot_metadata
-                             snapshot_id
-                             results
-                             expected
-                             existing
-                             metas
-                             outstanding)
-     =
-      None"
-  | "finalize_published (Finalizer_Contract.Await_publication snapshot_id expected existing new_data) = None"
-  | "finalize_published (Report_finalized
-                             snapshot_id
-                             expected
-                             existing
-                             new_data
-                             published
-                             cleanup_list)
-     =
-       Some published"
-  | "finalize_published (Emit_cleanup_list
-                             snapshot_id
-                             expected
-                             existing
-                             new_data
-                             published
-                             cleanup_list)
-     =
-      None"
-
-lemma finalizer_step_published:
-  assumes "finalizer_step local shared event local' shared'"
-  shows "(\<forall>position' reported. local' = Some position' \<longrightarrow> finalize_published position' = Some reported
-           \<longrightarrow> (\<exists>snapshot_id expected existing new_data.
-                  local = Some (Finalizer_Contract.Await_publication
-                                    snapshot_id
-                                    expected
-                                    existing
-                                    new_data)
-                  \<and> event = Some (Root_published (Published reported))))
-         \<and> (\<forall>position reported. local = Some position \<longrightarrow> finalize_published position = Some reported
-              \<longrightarrow> (\<exists>snapshot_id. event = Some (Finalize_reported (Finalize_done snapshot_id reported)))
-                \<and> (\<forall>position'. local' = Some position' \<longrightarrow> finalize_published position' = None))"
-  using finalizer_step_shape[OF assms]
-  by (elim disjE exE conjE) auto
-
-lemma finalizer_step_root_published:
-  assumes "finalizer_step local shared (Some (Root_published result)) local' shared'"
-  shows "\<exists>reported snapshot_id expected existing new_data position'.
-           result = Published reported
-           \<and> local = Some (Finalizer_Contract.Await_publication
-                               snapshot_id
-                               expected
-                               existing
-                               new_data)
-           \<and> local' = Some position'
-           \<and> finalize_published position' = Some reported"
-  using finalizer_step_shape[OF assms]
-  by (elim disjE exE conjE) auto
-
-lemma finalizer_step_reported:
-  assumes "finalizer_step
-               local
-               shared
-               (Some (Finalize_reported (Finalize_done snapshot_id reported)))
-               local'
-               shared'"
-  shows "\<exists>position position'. local = Some position
-                              \<and> finalize_published position = Some reported
-                              \<and> local' = Some position'
-                              \<and> finalize_published position' = None
-                              \<and> finalize_position_expected position' = None
-                              \<and> \<not> finalize_position_emitting position"
-  using finalizer_step_shape[OF assms]
-  by (elim disjE exE conjE) auto
-
-lemma finalizer_step_quiet:
-  assumes "finalizer_step local shared event local' shared'"
-    and "\<forall>reported. event \<noteq> Some (Root_published (Published reported))"
-    and "\<forall>snapshot_id reported. event \<noteq> Some (Finalize_reported (Finalize_done snapshot_id reported))"
-  shows "(\<forall>position. local = Some position \<longrightarrow> finalize_published position = None)
-         \<and> (\<forall>position'. local' = Some position' \<longrightarrow> finalize_published position' = None)"
-proof (intro conjI allI impI)
-  note published = finalizer_step_published[OF assms(1)]
-  fix position
-  assume "local = Some position"
-  then show "finalize_published position = None"
-    using published assms(2,3) by (cases "finalize_published position") auto
-next
-  note published = finalizer_step_published[OF assms(1)]
-  fix position'
-  assume "local' = Some position'"
-  then show "finalize_published position' = None"
-    using published assms(2) by (cases "finalize_published position'") auto
-qed
-
 lemma finalizer_step_expected:
   assumes "finalizer_step local shared event local' shared'" and "local' = Some position'"
     and "finalize_position_expected position' = Some expected"
@@ -112,10 +15,6 @@ lemma finalizer_step_expected:
          \<or> (\<exists>position. local = Some position \<and> finalize_position_expected position = Some expected)"
   using finalizer_step_shape[OF assms(1)] assms(2,3)
   by (elim disjE exE conjE) auto
-
-lemma finalize_published_not_emitting:
-  "finalize_published position \<noteq> None \<Longrightarrow> \<not> finalize_position_emitting position"
-  by (cases position) simp_all
 
 lemma finalize_expected_not_emitting:
   "finalize_position_expected position \<noteq> None \<Longrightarrow> \<not> finalize_position_emitting position"
@@ -374,21 +273,17 @@ lemma slots_exclusive:
   using assms by (auto simp: link_finalize_slot_def link_delete_slot_def)
 
 text \<open>
-  The register's generation is the safe generation of the master, except while a finalize has
-  committed a new root and not yet reported it (a finalize at its report) or a delete has (a delete at
-  its report): then it is the generation that operation published.
+  The register's generation is the safe generation of the master, except while a delete has
+  committed a new root and not yet reported it (a delete at its report): then it is the generation
+  that delete published.
 \<close>
 
 definition link_register_safe :: "system \<Rightarrow> bool"
   where "link_register_safe sys =
-    ((\<forall>position reported. system_finalize sys = Some position
-        \<longrightarrow> finalize_published position = Some reported
-        \<longrightarrow> generation (system_metadata (system_common sys)) = reported)
-     \<and> (\<forall>position reported. system_delete sys = Some position
+    ((\<forall>position reported. system_delete sys = Some position
         \<longrightarrow> delete_published position = Some reported
         \<longrightarrow> generation (system_metadata (system_common sys)) = reported)
-     \<and> ((\<forall>position. system_finalize sys = Some position \<longrightarrow> finalize_published position = None)
-        \<longrightarrow> (\<forall>position. system_delete sys = Some position \<longrightarrow> delete_published position = None)
+     \<and> ((\<forall>position. system_delete sys = Some position \<longrightarrow> delete_published position = None)
         \<longrightarrow> generation (system_metadata (system_common sys)) = safe_generation (system_sip sys)))"
 
 lemma link_register_safe_initial:
@@ -402,43 +297,23 @@ lemma link_register_safe_transfer:
   assumes "link_register_safe sys"
     and "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
     and "safe_generation (system_sip sys') = safe_generation (system_sip sys)"
-    and "system_finalize sys' = system_finalize sys
-         \<or> ((\<forall>position. system_finalize sys = Some position \<longrightarrow> finalize_published position = None)
-            \<and> (\<forall>position. system_finalize sys' = Some position \<longrightarrow> finalize_published position = None))"
     and "system_delete sys' = system_delete sys
          \<or> ((\<forall>position. system_delete sys = Some position \<longrightarrow> delete_published position = None)
             \<and> (\<forall>position. system_delete sys' = Some position \<longrightarrow> delete_published position = None))"
   shows "link_register_safe sys'"
 proof -
-  from assms(1) have a: "\<And>position reported. system_finalize sys = Some position
-        \<Longrightarrow> finalize_published position = Some reported
-        \<Longrightarrow> generation (system_metadata (system_common sys)) = reported"
-    and b: "\<And>position reported. system_delete sys = Some position
+  from assms(1) have b: "\<And>position reported. system_delete sys = Some position
         \<Longrightarrow> delete_published position = Some reported
         \<Longrightarrow> generation (system_metadata (system_common sys)) = reported"
-    and c: "(\<forall>position. system_finalize sys = Some position \<longrightarrow> finalize_published position = None)
-        \<Longrightarrow> (\<forall>position. system_delete sys = Some position \<longrightarrow> delete_published position = None)
+    and c: "(\<forall>position. system_delete sys = Some position \<longrightarrow> delete_published position = None)
         \<Longrightarrow> generation (system_metadata (system_common sys)) = safe_generation (system_sip sys)"
     unfolding link_register_safe_def by blast+
   show ?thesis
     unfolding link_register_safe_def
   proof (intro conjI allI impI)
     fix position reported
-    assume found: "system_finalize sys' = Some position" and published: "finalize_published position = Some reported"
-    from assms(4) show "generation (system_metadata (system_common sys')) = reported"
-    proof (elim disjE conjE)
-      assume "system_finalize sys' = system_finalize sys"
-      with found have "system_finalize sys = Some position" by simp
-      from a[OF this published] assms(2) show ?thesis by simp
-    next
-      assume "\<forall>position. system_finalize sys = Some position \<longrightarrow> finalize_published position = None"
-        "\<forall>position. system_finalize sys' = Some position \<longrightarrow> finalize_published position = None"
-      with found published show ?thesis by simp
-    qed
-  next
-    fix position reported
     assume found: "system_delete sys' = Some position" and published: "delete_published position = Some reported"
-    from assms(5) show "generation (system_metadata (system_common sys')) = reported"
+    from assms(4) show "generation (system_metadata (system_common sys')) = reported"
     proof (elim disjE conjE)
       assume "system_delete sys' = system_delete sys"
       with found have "system_delete sys = Some position" by simp
@@ -449,13 +324,10 @@ proof -
       with found published show ?thesis by simp
     qed
   next
-    assume nof: "\<forall>position. system_finalize sys' = Some position \<longrightarrow> finalize_published position = None"
-      and nod: "\<forall>position. system_delete sys' = Some position \<longrightarrow> delete_published position = None"
-    have "\<forall>position. system_finalize sys = Some position \<longrightarrow> finalize_published position = None"
-      using assms(4) nof by auto
-    moreover have "\<forall>position. system_delete sys = Some position \<longrightarrow> delete_published position = None"
-      using assms(5) nod by auto
-    ultimately show "generation (system_metadata (system_common sys')) = safe_generation (system_sip sys')"
+    assume nod: "\<forall>position. system_delete sys' = Some position \<longrightarrow> delete_published position = None"
+    have "\<forall>position. system_delete sys = Some position \<longrightarrow> delete_published position = None"
+      using assms(4) nod by auto
+    then show "generation (system_metadata (system_common sys')) = safe_generation (system_sip sys')"
       using c assms(2,3) by simp
   qed
 qed

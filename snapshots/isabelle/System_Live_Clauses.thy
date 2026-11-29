@@ -74,8 +74,6 @@ definition finalize_indices :: "finalize_local \<Rightarrow> index_id set"
          \<union> data_indices existing
      | Some (Finalizer_Contract.Await_publication snapshot_id position_generation existing new_data) \<Rightarrow>
          data_indices new_data
-     | Some (Report_finalized snapshot_id position_generation existing new_data published written) \<Rightarrow>
-         data_indices new_data
      | Some (Emit_cleanup_list
                  snapshot_id
                  position_generation
@@ -284,18 +282,24 @@ proof -
       case True
       from assms(3) True emit show ?thesis
       proof (cases rule: system_step.cases)
-        case (finalize_report response finalize_after sip_after)
-        from finalize_report have fstep: "finalizer_step
-                                              (system_finalize sys)
-                                              (finalize_view (system_common sys))
-                                              (Some (Finalize_reported response))
-                                              finalize_after
-                                              (finalize_view (system_common sys))"
+        case (root_publish_finalize new_generation root_after shared_after snapshot_id0 expected0 existing0 new_data0
+            finalize_after sip_after)
+        from root_publish_finalize have fstep: "finalizer_step
+                                                    (system_finalize sys)
+                                                    (finalize_view (system_common sys))
+                                                    (Some (Root_published (Published new_generation)))
+                                                    finalize_after
+                                                    (finalize_view (system_common sys))"
           and sstep: "sip_step
                           (system_sip sys)
-                          (Some (Receive_finalize_response response))
+                          (Some (Receive_finalize_response (Finalize_done snapshot_id0 new_generation)))
                           sip_after"
-          and new: "sys' = sys\<lparr>system_sip := sip_after, system_finalize := finalize_after\<rparr>"
+          and new: "sys' = sys\<lparr>
+            system_root     := root_after,
+            system_finalize := finalize_after,
+            system_sip      := sip_after,
+            system_common   := root_inject shared_after (system_common sys)
+          \<rparr>"
           by blast+
         from emit new have after: "finalize_after = Some (Emit_cleanup_list
                                                               snapshot_id
@@ -306,9 +310,8 @@ proof -
                                                               cleanup_list)"
           by simp
         from finalizer_step_emit[OF fstep after]
-        have "response = Finalize_done snapshot_id published" by simp
-        with sip_step_finalize_response[OF guarantee sstep[unfolded this]] new
-        show ?thesis by simp
+        have eq: "new_generation = published" by simp
+        show ?thesis using sip_step_finalize_response[OF guarantee sstep] new eq by simp
       qed (auto dest: finalizer_step_emit)
     qed
   qed

@@ -200,11 +200,6 @@ lemma delete_step_report_data:
     delete_receive_published_def delete_report_done_def delete_emit_removal_list_def
   by (elim disjE exE conjE) auto
 
-lemma finalizer_step_reported_done:
-  assumes "finalizer_step local shared (Some (Finalize_reported response)) local' shared'"
-  shows "\<exists>snapshot_id reported. response = Finalize_done snapshot_id reported"
-  using assms unfolding finalizer_step_def by auto
-
 text \<open>
   A step changes the master's copy or its safe generation only by the report of the finalize or of
   the delete, which leave the shared state as it was.
@@ -214,18 +209,23 @@ lemma system_step_copy_cases:
   assumes "system_step participants sys sys'"
   shows "(repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
           \<and> safe_generation (system_sip sys') = safe_generation (system_sip sys))
-         \<or> (\<exists>snapshot_id reported finalize_after sip_after.
+         \<or> (\<exists>snapshot_id reported expected existing new_data finalize_after sip_after.
                sip_step
                    (system_sip sys)
                    (Some (Receive_finalize_response (Finalize_done snapshot_id reported)))
                    sip_after
+               \<and> system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                                 snapshot_id
+                                                 expected
+                                                 existing
+                                                 new_data)
                \<and> finalizer_step
                      (system_finalize sys)
                      (finalize_view (system_common sys))
-                     (Some (Finalize_reported (Finalize_done snapshot_id reported)))
+                     (Some (Root_published (Published reported)))
                      finalize_after
                      (finalize_view (system_common sys))
-               \<and> system_common sys' = system_common sys
+               \<and> system_store (system_common sys') = system_store (system_common sys)
                \<and> system_sip sys' = sip_after)
          \<or> (\<exists>reported reported_shards delete_after sip_after.
                sip_step
@@ -255,17 +255,20 @@ next
   from sip_step_copy_stays[OF shard_result(3)] sip_step_safe_stays[OF shard_result(3)] shard_result(4)
   show ?thesis by simp
 next
+  case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data
+      finalize_after sip_after)
+  have "root_store shared_after = system_store (system_common sys)"
+    using root_answered_keeps_store[OF root_publish_finalize(2)] by (simp add: root_view_def)
+  with root_publish_finalize show ?thesis
+    by (intro disjI2 disjI1 exI[of _ snapshot_id] exI[of _ new_generation] exI[of _ expected] exI[of _ existing]
+        exI[of _ new_data] exI[of _ finalize_after] exI[of _ sip_after]) (auto simp: root_inject_def)
+next
   case (finalize_request request sip_after finalize_after)
   obtain snapshot_id expected request_results where
     request: "request = Finalize_start snapshot_id expected request_results" by (cases request)
   from sip_step_copy_stays[OF finalize_request(2)[unfolded request]]
     sip_step_safe_stays[OF finalize_request(2)[unfolded request]] finalize_request(4)
   show ?thesis by simp
-next
-  case (finalize_report response finalize_after sip_after)
-  obtain snapshot_id reported where "response = Finalize_done snapshot_id reported"
-    using finalizer_step_reported_done[OF finalize_report(2)] by blast
-  with finalize_report show ?thesis by auto
 next
   case (delete_request request sip_after delete_after)
   obtain targets expected where request: "request = Delete_start targets expected" by (cases request)
@@ -326,15 +329,6 @@ definition link_finalize_data :: "system \<Rightarrow> bool"
                                           expected
                                           existing
                                           new_data)
-          \<longrightarrow> finalize_data_from_entry (system_sip sys) snapshot_id new_data)
-     \<and> (\<forall>snapshot_id expected existing new_data published cleanup_list.
-          system_finalize sys = Some (Report_finalized
-                                          snapshot_id
-                                          expected
-                                          existing
-                                          new_data
-                                          published
-                                          cleanup_list)
           \<longrightarrow> finalize_data_from_entry (system_sip sys) snapshot_id new_data))"
 
 definition link_shard_copy :: "system \<Rightarrow> bool"
@@ -392,18 +386,6 @@ lemma link_finalize_data_await:
                                          expected
                                          existing
                                          new_data)"
-  shows "finalize_data_from_entry (system_sip sys) snapshot_id new_data"
-  using assms unfolding link_finalize_data_def by blast
-
-lemma link_finalize_data_report:
-  assumes "link_finalize_data sys"
-    and "system_finalize sys = Some (Report_finalized
-                                         snapshot_id
-                                         expected
-                                         existing
-                                         new_data
-                                         published
-                                         cleanup_list)"
   shows "finalize_data_from_entry (system_sip sys) snapshot_id new_data"
   using assms unfolding link_finalize_data_def by blast
 
@@ -570,43 +552,6 @@ proof -
                                                          existing
                                                          new_data)" by simp
       from link_finalize_data_await[OF assms(5) old]
-      have "finalize_data_from_entry (system_sip sys) snapshot_id new_data" .
-      then obtain entry where entry: "entry \<in> set (entries (system_sip sys))" "snapshot entry = snapshot_id"
-        "completed entry"
-        "\<forall>key. delete_done_shard_generations new_data key =
-           (case shards entry key of
-              Some (Snapshots_In_Progress.Shard_success success) \<Rightarrow> success
-            | _ \<Rightarrow> repository_shard_generations (system_sip sys) key)"
-        by (auto simp: finalize_data_from_entry_def)
-      from task[OF old] have slot: "\<exists>snapshot_id expected.
-          write_task (system_sip sys) = Write_finalizing snapshot_id expected" by auto
-      from held[OF sip nf slot entry(1,3)] s1
-      have member: "entry \<in> set (entries (system_sip sys''))"
-        and copy_fun: "repository_shard_generations (system_sip sys'')
-                     = repository_shard_generations (system_sip sys)" by auto
-      have copy: "\<And>key. repository_shard_generations (system_sip sys'') key
-                          = repository_shard_generations (system_sip sys) key"
-        by (rule fun_cong[OF copy_fun])
-      from member entry show "finalize_data_from_entry (system_sip sys'') snapshot_id new_data"
-        by (auto simp: finalize_data_from_entry_def copy intro!: bexI[of _ entry]
-            split: option.splits Snapshots_In_Progress.shard_status.splits)
-    next
-      fix snapshot_id expected existing new_data published cleanup_list
-      assume pos: "system_finalize sys'' = Some (Report_finalized
-                                                     snapshot_id
-                                                     expected
-                                                     existing
-                                                     new_data
-                                                     published
-                                                     cleanup_list)"
-      with s2 have old: "system_finalize sys = Some (Report_finalized
-                                                         snapshot_id
-                                                         expected
-                                                         existing
-                                                         new_data
-                                                         published
-                                                         cleanup_list)" by simp
-      from link_finalize_data_report[OF assms(5) old]
       have "finalize_data_from_entry (system_sip sys) snapshot_id new_data" .
       then obtain entry where entry: "entry \<in> set (entries (system_sip sys))" "snapshot entry = snapshot_id"
         "completed entry"
@@ -827,47 +772,20 @@ proof -
       using new entry gens
       by (auto simp: link_finalize_results_def link_finalize_data_def finalize_data_from_entry_def)
   next
-    case (root_publish_finalize result root_after shared_after finalize_after)
-    from root_publish_finalize have sipeq: "system_sip sys' = system_sip sys"
-      and fineq: "system_finalize sys' = finalize_after" by auto
-    from finalizer_step_shape[OF root_publish_finalize(3)]
-    obtain snapshot_id expected existing new_data
-      published where
-      pos: "system_finalize sys = Some (Finalizer_Contract.Await_publication
-                                            snapshot_id
-                                            expected
-                                            existing
-                                            new_data)"
-      and new: "finalize_after = Some (Report_finalized
-                                           snapshot_id
-                                           expected
-                                           existing
-                                           new_data
-                                           published
-                                           (cleanup_old_metadata_blobs
-                                                expected
-                                                published
-                                                existing
-                                                new_data))"
-      using root_publish_finalize(3) by auto
-    from link_finalize_data_await[OF assms(5) pos]
-    have "finalize_data_from_entry (system_sip sys) snapshot_id new_data" .
-    with sipeq fineq new show ?thesis
-      by (auto simp: link_finalize_results_def link_finalize_data_def finalize_data_from_entry_def)
-  next
-    case (finalize_report response finalize_after sip_after)
-    from finalizer_step_shape[OF finalize_report(2)]
-    obtain snapshot_id expected existing new_data published
-      cleanup_list where
+    case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data
+        finalize_after sip_after)
+    from root_publish_finalize have fineq: "system_finalize sys' = finalize_after" by auto
+    from finalizer_step_shape[OF root_publish_finalize(4)] root_publish_finalize(3)
+    obtain cleanup_list where
       new: "finalize_after = Some (Emit_cleanup_list
                                        snapshot_id
                                        expected
                                        existing
                                        new_data
-                                       published
+                                       new_generation
                                        cleanup_list)"
-      using finalize_report(2) by auto
-    with finalize_report show ?thesis
+      by auto
+    with fineq show ?thesis
       by (auto simp: link_finalize_results_def link_finalize_data_def)
   next
     case (delete_request request sip_after delete_after)
@@ -941,54 +859,52 @@ proof -
         unfolding link_shard_copy_def by (auto simp: repository_data_at_def)
     qed
   next
-    assume "\<exists>snapshot_id reported finalize_after sip_after.
+    assume "\<exists>snapshot_id reported expected existing new_data finalize_after sip_after.
                sip_step
                    (system_sip sys)
                    (Some (Receive_finalize_response (Finalize_done snapshot_id reported)))
                    sip_after
+               \<and> system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                                 snapshot_id
+                                                 expected
+                                                 existing
+                                                 new_data)
                \<and> finalizer_step
                      (system_finalize sys)
                      (finalize_view (system_common sys))
-                     (Some (Finalize_reported (Finalize_done snapshot_id reported)))
+                     (Some (Root_published (Published reported)))
                      finalize_after
                      (finalize_view (system_common sys))
-               \<and> system_common sys' = system_common sys
+               \<and> system_store (system_common sys') = system_store (system_common sys)
                \<and> system_sip sys' = sip_after"
-    then obtain snapshot_id reported finalize_after sip_after where
+    then obtain snapshot_id reported expected existing new_data finalize_after sip_after where
       sip: "sip_step
                 (system_sip sys)
                 (Some (Receive_finalize_response (Finalize_done snapshot_id reported)))
                 sip_after"
+      and pos: "system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                                snapshot_id
+                                                expected
+                                                existing
+                                                new_data)"
       and fin: "finalizer_step
                     (system_finalize sys)
                     (finalize_view (system_common sys))
-                    (Some (Finalize_reported (Finalize_done snapshot_id reported)))
+                    (Some (Root_published (Published reported)))
                     finalize_after
                     (finalize_view (system_common sys))"
-      and common: "system_common sys' = system_common sys" and sipeq: "system_sip sys' = sip_after"
+      and store: "system_store (system_common sys') = system_store (system_common sys)"
+      and sipeq: "system_sip sys' = sip_after"
       by blast
-    from finalizer_step_shape[OF fin] obtain expected existing new_data cleanup_list where
-      pos: "system_finalize sys = Some (Report_finalized
-                                            snapshot_id
-                                            expected
-                                            existing
-                                            new_data
-                                            reported
-                                            cleanup_list)"
-      using fin by auto
-    from assms(1) pos have ok: "finalize_position_ok (finalize_view (system_common sys))
-                                   (Report_finalized
-                                        snapshot_id
-                                        expected
-                                        existing
-                                        new_data
-                                        reported
-                                        cleanup_list)"
-      by (simp add: system_guarantee_def finalizer_guarantee_def)
+    from finalizer_step_shape[OF fin] pos
+    have rec: "empty_repo_gen < reported
+               \<and> system_store (system_common sys) (Index_generation_blob reported)
+                   = Some (Repository_data_blob new_data)"
+      by (auto simp: finalize_view_def)
     then have blob: "system_store (system_common sys) (Index_generation_blob reported)
                        = Some (Repository_data_blob new_data)"
       and above: "empty_repo_gen < reported" by simp_all
-    from link_finalize_data_report[OF assms(4) pos]
+    from link_finalize_data_await[OF assms(4) pos]
     have "finalize_data_from_entry (system_sip sys) snapshot_id new_data" .
     then obtain entry0 where entry0: "entry0 \<in> set (entries (system_sip sys))" "snapshot entry0 = snapshot_id"
       "\<forall>key. delete_done_shard_generations new_data key =
@@ -1009,7 +925,7 @@ proof -
       using distinct_snapshots_same[OF distinct entry0(1)] by auto
     with entry0(3) copy' have "\<forall>key. repository_shard_generations sip_after key
                                   = delete_done_shard_generations new_data key" by auto
-    with common sipeq safe blob above show ?thesis
+    with store sipeq safe blob above show ?thesis
       unfolding link_shard_copy_def by (auto simp: repository_data_at_def)
   next
     assume "\<exists>reported reported_shards delete_after sip_after.

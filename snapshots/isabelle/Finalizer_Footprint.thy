@@ -304,24 +304,16 @@ proof -
   qed
 qed
 
-text \<open>The commit adds the root blob that holds the new data to the footprint, and nothing else.\<close>
+text \<open>The commit, with the master's response in the same step, only shrinks the footprint.\<close>
 
 lemma finalize_protects_receive_published:
   assumes "finalize_receive_published new_generation local shared local' shared'"
-  shows "finalize_protects local' shared'
-          = finalize_protects local shared \<union> {Index_generation_blob new_generation}"
+  shows "finalize_protects local' shared' \<subseteq> finalize_protects local shared"
   using assms
   by (auto simp: finalize_receive_published_def finalize_protects_def finalize_position_footprint_def
       finalize_results_protects_def finalize_expected_protects_def)
 
-text \<open>The report, and the hand-over of the cleanup list, only shrink it: the finalize ends.\<close>
-
-lemma finalize_protects_report_done:
-  assumes "finalize_report_done snapshot new_generation local shared local' shared'"
-  shows "finalize_protects local' shared' \<subseteq> finalize_protects local shared"
-  using assms
-  by (auto simp: finalize_report_done_def finalize_protects_def finalize_position_footprint_def
-      finalize_results_protects_def finalize_expected_protects_def)
+text \<open>The hand-over of the cleanup list only shrinks it: the finalize ends.\<close>
 
 lemma finalize_protects_emit_cleanup_list:
   assumes "finalize_emit_cleanup_list cleanup_list local shared local' shared'"
@@ -404,15 +396,6 @@ proof -
             finalize_store shared blob_name \<noteq> None \<longrightarrow> finalize_store shared' blob_name \<noteq> None"
       by (auto simp: rely_finalize_references_stay_def)
     from reachable_blobs_stable[OF once present this] Await_publication
-    show ?thesis by simp
-  next
-    case (Report_finalized snapshot expected existing new_data published cleanup_list)
-    with ok have present: "references_present (finalize_store shared) new_data" by simp
-    from references_stay Report_finalized
-    have "\<forall>blob_name \<in> reachable_blobs (finalize_store shared) new_data.
-            finalize_store shared blob_name \<noteq> None \<longrightarrow> finalize_store shared' blob_name \<noteq> None"
-      by (auto simp: rely_finalize_references_stay_def)
-    from reachable_blobs_stable[OF once present this] Report_finalized
     show ?thesis by simp
   qed simp_all
   show ?thesis

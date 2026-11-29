@@ -210,7 +210,7 @@ next
                                                             \<and> finalize_position_snapshot position' = finalize_position_snapshot position"
       by (auto simp: finalizer_step_def finalize_read_existing_data_def finalize_write_metadata_blob_def
           finalize_start_def finalize_send_write_index_gen_def finalize_receive_published_def
-          finalize_report_done_def finalize_emit_cleanup_list_def split: finalize_position.splits)
+          finalize_emit_cleanup_list_def split: finalize_position.splits)
   qed
   from assms(1) True show ?thesis
   proof (cases rule: system_step.cases)
@@ -220,7 +220,7 @@ next
     case (root_request_finalize request finalize_after root_after)
     with internal show ?thesis by auto
   next
-    case (root_publish_finalize result root_after shared_after finalize_after)
+    case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data finalize_after sip_after)
     with internal show ?thesis by auto
   next
     case (finalize_request request sip_after finalize_after)
@@ -232,17 +232,6 @@ next
                                            (finalize_view (system_common sys))"
       by blast
     with assms(2) show ?thesis by (auto simp: finalizer_step_def finalize_start_def)
-  next
-    case (finalize_report response finalize_after sip_after)
-    from finalize_report have fstep: "finalizer_step
-                                          (system_finalize sys)
-                                          (finalize_view (system_common sys))
-                                          (Some (Finalize_reported response))
-                                          finalize_after
-                                          (finalize_view (system_common sys))"
-      and eq: "sys' = sys\<lparr>system_sip := sip_after, system_finalize := finalize_after\<rparr>"
-      by blast+
-    from internal[OF fstep] eq show ?thesis by auto
   next
     case (finalize_list request finalize_after removal_after)
     from finalize_list have fstep: "finalizer_step
@@ -439,10 +428,6 @@ next
   assume "finalize_receive_published new_generation local shared local' shared'"
   with assms(3) show ?thesis by (auto simp: finalize_receive_published_def)
 next
-  fix snapshot new_generation
-  assume "finalize_report_done snapshot new_generation local shared local' shared'"
-  with assms(3) show ?thesis by (auto simp: finalize_report_done_def)
-next
   fix cleanup_list
   assume "finalize_emit_cleanup_list cleanup_list local shared local' shared'"
   with assms(3) show ?thesis by (auto simp: finalize_emit_cleanup_list_def)
@@ -534,16 +519,17 @@ proof -
       from finalizer_step_new_snapshot_blob[OF finalize_g step this assms(5)]
       show ?thesis by auto
     next
-      case (root_publish_finalize result root_after shared_after finalize_after)
+      case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data finalize_after sip_after)
       from root_publish_finalize have step: "root_protocol_step
                                                  (system_root sys)
                                                  (root_view (system_common sys))
-                                                 (Some (Root_answered result))
+                                                 (Some (Root_answered (Published new_generation)))
                                                  root_after
                                                  shared_after"
         and eq: "sys' = sys\<lparr>
           system_root     := root_after,
           system_finalize := finalize_after,
+          system_sip      := sip_after,
           system_common   := root_inject shared_after (system_common sys)
         \<rparr>"
         by blast+

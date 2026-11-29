@@ -90,16 +90,15 @@ lemma finalizer_step_emit:
                             new_data
                             published
                             cleanup_list)"
-  shows "local = Some (Report_finalized
-                           snapshot_id
-                           expected
-                           existing
-                           new_data
-                           published
-                           cleanup_list)
-         \<and> event = Some (Finalize_reported (Finalize_done snapshot_id published))"
-  using assms
-  by (auto simp: finalizer_step_def finalize_report_done_def finalize_read_existing_data_def
+  shows "(\<exists>expected_before existing_before new_before.
+             local = Some (Finalizer_Contract.Await_publication
+                               snapshot_id
+                               expected_before
+                               existing_before
+                               new_before))
+         \<and> event = Some (Root_published (Published published))"
+  using assms(1,2)
+  by (auto simp: finalizer_step_def finalize_read_existing_data_def
       finalize_write_metadata_blob_def finalize_start_def finalize_send_write_index_gen_def
       finalize_receive_published_def finalize_emit_cleanup_list_def)
 
@@ -158,15 +157,6 @@ primrec finalize_position_snapshot :: "finalize_position \<Rightarrow> snapshot_
                                      new_data)
      =
       snapshot_id"
-  | "finalize_position_snapshot (Report_finalized
-                                     snapshot_id
-                                     expected
-                                     existing
-                                     new_data
-                                     published
-                                     cleanup_list)
-     =
-      snapshot_id"
   | "finalize_position_snapshot (Emit_cleanup_list
                                      snapshot_id
                                      expected
@@ -193,15 +183,6 @@ primrec finalize_position_emitting :: "finalize_position \<Rightarrow> bool"
                                      expected
                                      existing
                                      new_data)
-     =
-      False"
-  | "finalize_position_emitting (Report_finalized
-                                     snapshot_id
-                                     expected
-                                     existing
-                                     new_data
-                                     published
-                                     cleanup_list)
      =
       False"
   | "finalize_position_emitting (Emit_cleanup_list
@@ -237,7 +218,7 @@ lemma finalizer_step_position:
   using assms
   by (auto simp: finalizer_step_def finalize_read_existing_data_def finalize_write_metadata_blob_def
       finalize_start_def finalize_send_write_index_gen_def finalize_receive_published_def
-      finalize_report_done_def finalize_emit_cleanup_list_def)
+      finalize_emit_cleanup_list_def)
 
 lemma delete_step_position:
   assumes "delete_step local shared event local' shared'" and "local' = Some position'"
@@ -443,8 +424,7 @@ lemma system_step_sip_events:
 lemma finalizer_step_emitting:
   assumes "finalizer_step local shared event local' shared'" and "local' = Some position'"
     and "finalize_position_emitting position'"
-  shows "\<exists>published. event = Some (Finalize_reported (Finalize_done (finalize_position_snapshot position')
-                                                                    published))"
+  shows "\<exists>published. event = Some (Root_published (Published published))"
 proof (cases position')
   case (Emit_cleanup_list snapshot_id expected existing new_data published cleanup_list)
   with finalizer_step_emit[OF assms(1)] assms(2) show ?thesis by auto
@@ -531,7 +511,7 @@ next
         finalizer_step (system_finalize sys) shared1 event finalize_after shared2
         \<Longrightarrow> finalize_after = Some position'
         \<Longrightarrow> (\<forall>request. event \<noteq> Some (Finalize_requested request))
-        \<Longrightarrow> (\<forall>reported. event \<noteq> Some (Finalize_reported reported))
+        \<Longrightarrow> (\<forall>reported. event \<noteq> Some (Root_published reported))
         \<Longrightarrow> \<not> finalize_position_emitting position'
           \<and> (\<exists>expected. write_task (system_sip sys)
                         = Write_finalizing (finalize_position_snapshot position') expected)"
@@ -540,7 +520,7 @@ next
       assume step: "finalizer_step (system_finalize sys) shared1 event finalize_after shared2"
         and after: "finalize_after = Some position'"
         and no_request: "\<forall>request. event \<noteq> Some (Finalize_requested request)"
-        and no_report: "\<forall>reported. event \<noteq> Some (Finalize_reported reported)"
+        and no_report: "\<forall>reported. event \<noteq> Some (Root_published reported)"
       from finalizer_step_position[OF step after] no_request
       obtain position where
         old: "system_finalize sys = Some position"
@@ -570,9 +550,6 @@ next
       case (root_request_finalize request finalize_after root_after)
       with internal new show ?thesis by auto
     next
-      case (root_publish_finalize result root_after shared_after finalize_after)
-      with internal new show ?thesis by auto
-    next
       case (finalize_request request sip_after finalize_after)
       from finalize_request have sstep: "sip_step
                                              (system_sip sys)
@@ -596,26 +573,30 @@ next
       from sip_step_finalize_request_slot[OF sstep[unfolded req]] eq not_emitting
       show ?thesis by simp
     next
-      case (finalize_report response finalize_after sip_after)
-      from finalize_report have sstep: "sip_step
-                                            (system_sip sys)
-                                            (Some (Receive_finalize_response response))
-                                            sip_after"
+      case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data
+          finalize_after sip_after)
+      from root_publish_finalize have sstep: "sip_step
+                                                  (system_sip sys)
+                                                  (Some (Receive_finalize_response (Finalize_done snapshot_id new_generation)))
+                                                  sip_after"
         and fstep: "finalizer_step
                         (system_finalize sys)
                         (finalize_view (system_common sys))
-                        (Some (Finalize_reported response))
+                        (Some (Root_published (Published new_generation)))
                         finalize_after
                         (finalize_view (system_common sys))"
-        and eq: "sys' = sys\<lparr>system_sip := sip_after, system_finalize := finalize_after\<rparr>"
+        and eq: "sys' = sys\<lparr>
+          system_root     := root_after,
+          system_finalize := finalize_after,
+          system_sip      := sip_after,
+          system_common   := root_inject shared_after (system_common sys)
+        \<rparr>"
         by blast+
       from new eq have after: "finalize_after = Some position'" by simp
-      obtain snapshot_id published where response: "response = Finalize_done snapshot_id published"
-        by (cases response) (use fstep in \<open>auto simp: finalizer_step_def\<close>)
-      with fstep after have emitting: "finalize_position_emitting position'
-                                       \<and> finalize_position_snapshot position' = snapshot_id"
-        by (auto simp: finalizer_step_def finalize_report_done_def)
-      from sip_step_finalize_done_removes[OF distinct sstep[unfolded response]] emitting eq
+      from fstep after root_publish_finalize(3) have emitting: "finalize_position_emitting position'
+                                                                \<and> finalize_position_snapshot position' = snapshot_id"
+        by (auto simp: finalizer_step_def finalize_receive_published_def)
+      from sip_step_finalize_done_removes[OF distinct sstep] emitting eq
       show ?thesis
         by simp
     next
