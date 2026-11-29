@@ -96,18 +96,20 @@ session Snapshots = HOL +
     "System_Steps"
     "System_Frame"
     "System_Writers"
+    "System_Step_Writes"
     "System_Discharge"
     "System_Entry_Links"
     "System_Write_Slot_Links"
     "System_Marker_Links"
     "System_Store_Links"
     "System_Delete_Listed"
+    "System_Live_Clauses"
+    "System_Live_Roots"
+    "System_Live_Uuids"
     "System_Live_Set"
     "System_Container_Links"
+    "System_Index_Growth"
+    "System_Root_Data_Link"
+    "System_Register_Indices"
     "System_Obligations"
     "System_Closure"
-
-session Snapshots_Growth in "growth" = Snapshots +
-  options [timeout = 600]
-  theories
-    "System_Index_Growth"
