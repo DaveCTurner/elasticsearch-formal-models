@@ -2241,4 +2241,153 @@ lemma link_held_cleanup_initial:
   shows "link_held_cleanup sys"
   using assms by (simp add: link_held_cleanup_def system_initial_def finalizer_initial_def)
 
+section \<open>The initial generation of an active shard stays until the shard reports\<close>
+
+lemma hand_over_shard_init:
+  "entry \<in> set entries_list \<Longrightarrow> shards entry key = Some (Snapshots_In_Progress.Shard_init previous)
+    \<Longrightarrow> \<exists>entry' \<in> set (hand_over_shard other shard_generation entries_list).
+          snapshot entry' = snapshot entry \<and> shards entry' key = Some (Snapshots_In_Progress.Shard_init previous)"
+proof (induct entries_list)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons first rest)
+  show ?case
+  proof (cases "shards first other = Some Snapshots_In_Progress.Shard_queued")
+    case True
+    show ?thesis
+    proof (cases "entry = first")
+      case True': True
+      with Cons.prems show ?thesis by (auto simp: has_active_def split: if_splits intro!: bexI[of _ entry])
+    next
+      case False
+      with Cons.prems have "entry \<in> set rest" by auto
+      with True Cons.prems show ?thesis by (auto simp: has_active_def)
+    qed
+  next
+    case False
+    with Cons show ?thesis by (auto simp: has_active_def)
+  qed
+qed
+
+lemma start_queued_shards_init:
+  "entry \<in> set entries_list \<Longrightarrow> shards entry key = Some (Snapshots_In_Progress.Shard_init previous)
+    \<Longrightarrow> \<exists>entry' \<in> set (start_queued_shards start_generation started entries_list).
+          snapshot entry' = snapshot entry \<and> shards entry' key = Some (Snapshots_In_Progress.Shard_init previous)"
+proof (induct entries_list arbitrary: started)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons first rest)
+  show ?case
+  proof (cases "entry = first")
+    case True
+    with Cons.prems show ?thesis
+      by (auto simp: has_active_def Let_def intro!: bexI[of _ "first\<lparr>shards := \<lambda>key. if shards first key = Some Snapshots_In_Progress.Shard_queued
+                                                                                        \<and> key \<notin> started then Some (Snapshots_In_Progress.Shard_init (start_generation key)) else shards first key\<rparr>"])
+  next
+    case False
+    with Cons.prems have "entry \<in> set rest" by auto
+    from Cons.hyps[OF this Cons.prems(2)] show ?thesis by (auto simp: Let_def)
+  qed
+qed
+
+lemma rebase_entries_init:
+  "entry \<in> set entries_list \<Longrightarrow> shards entry key = Some (Snapshots_In_Progress.Shard_init previous)
+    \<Longrightarrow> \<exists>entry' \<in> set (rebase_entries old_gen new_gen entries_list).
+          snapshot entry' = snapshot entry \<and> shards entry' key = Some (Snapshots_In_Progress.Shard_init previous)"
+  by (auto simp: rebase_entries_def has_active_def split: if_splits intro!: bexI[of _ "if repository_state_id entry = old_gen then entry\<lparr>repository_state_id := new_gen\<rparr> else entry"])
+
+lemma sip_step_init_stays:
+  assumes "sip_step state event state'" and "entry \<in> set (entries state)" and "shards entry key = Some (Snapshots_In_Progress.Shard_init previous)"
+  shows "(\<exists>entry' \<in> set (entries state'). snapshot entry' = snapshot entry \<and> shards entry' key = Some (Snapshots_In_Progress.Shard_init previous))
+         \<or> (\<exists>generation. event = Some (Receive_shard_result (Shard_snapshot_result
+                                                                 (snapshot entry)
+                                                                 (fst key)
+                                                                 (snd key)
+                                                                 (Shard_snapshot_success generation))))"
+  using assms(1)
+proof (cases rule: sip_step.cases)
+  case (update_shard_snapshot_status snapshot_id index shard generation before entry0 after previous)
+  from assms(2) update_shard_snapshot_status have "entry \<in> set before
+                                                   \<or> entry = entry0
+                                                   \<or> entry \<in> set after"
+    by auto
+  then show ?thesis
+  proof (elim disjE)
+    assume "entry \<in> set before"
+    with update_shard_snapshot_status show ?thesis
+      using assms(3) by (auto intro!: bexI[of _ entry])
+  next
+    assume "entry = entry0"
+    show ?thesis
+    proof (cases "key = (index, shard)")
+      case True
+      with update_shard_snapshot_status \<open>entry = entry0\<close>
+      show ?thesis by auto
+    next
+      case False
+      with update_shard_snapshot_status \<open>entry = entry0\<close> assms(3)
+      show ?thesis
+        by (auto simp: has_active_def intro!: bexI[of _ "entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Snapshots_In_Progress.Shard_success generation)\<rparr>"])
+    qed
+  next
+    assume "entry \<in> set after"
+    from hand_over_shard_init[OF this assms(3), of "(index, shard)" generation] update_shard_snapshot_status
+    show ?thesis by auto
+  qed
+next
+  case (finalize_snapshot_done snapshot_id generation before entry0 after)
+  from assms(2) finalize_snapshot_done have member: "entry \<in> set before
+                                                     \<or> entry = entry0
+                                                     \<or> entry \<in> set after"
+    by auto
+  have "entry \<noteq> entry0"
+  proof
+    assume "entry = entry0"
+    from finalize_snapshot_done have comp: "completed entry0" by blast
+    with \<open>entry = entry0\<close> assms(3) show False unfolding completed_def has_active_def by blast
+  qed
+  with member have "entry \<in> set before \<or> entry \<in> set after" by blast
+  then have mid: "\<exists>mid \<in> set (map (rewrite_generations entry0) before @ after).
+        snapshot mid = snapshot entry \<and> shards mid key = Some (Snapshots_In_Progress.Shard_init previous)"
+  proof
+    assume "entry \<in> set before"
+    then have mem: "rewrite_generations entry0 entry \<in> set (map (rewrite_generations entry0) before @ after)"
+      by auto
+    have act: "shards (rewrite_generations entry0 entry) key = Some (Snapshots_In_Progress.Shard_init previous)"
+      using assms(3) rewrite_generations_active(2)[of entry0 entry key] by (auto simp: has_active_def)
+    show ?thesis by (rule bexI[OF _ mem]) (simp add: rewrite_generations_snapshot act)
+  next
+    assume "entry \<in> set after"
+    with assms(3) show ?thesis by (auto intro!: bexI[of _ entry])
+  qed
+  then obtain mid where m: "mid \<in> set (map (rewrite_generations entry0) before @ after)"
+    "snapshot mid = snapshot entry" "shards mid key = Some (Snapshots_In_Progress.Shard_init previous)" by blast
+  from rebase_entries_init[OF m(1) m(3), of "safe_generation state" generation] obtain entry' where
+    e': "entry' \<in> set (rebase_entries
+                           (safe_generation state)
+                           generation
+                           (map (rewrite_generations entry0) before @ after))"
+    "snapshot entry' = snapshot mid" "shards entry' key = Some (Snapshots_In_Progress.Shard_init previous)" by blast
+  have ent: "entries state' = rebase_entries
+                                  (safe_generation state)
+                                  generation
+                                  (map (rewrite_generations entry0) before @ after)"
+    by (simp add: finalize_snapshot_done finalize_snapshot_state_def Let_def)
+  show ?thesis
+    using e' m(2) ent by (auto intro!: disjI1 bexI[of _ entry'])
+next
+  case (finish_delete_snapshots generation new_shard_generations before deletion after)
+  from start_queued_shards_init[OF assms(2,3), of "inflight_generation new_shard_generations (entries state)" "{}"]
+  obtain mid where "mid \<in> set (start_queued_shards
+                                   (inflight_generation new_shard_generations (entries state))
+                                   {}
+                                   (entries state))" "snapshot mid = snapshot entry" "shards mid key = Some (Snapshots_In_Progress.Shard_init previous)" by blast
+  from rebase_entries_init[OF this(1) this(3)] this(2) finish_delete_snapshots
+  show ?thesis
+    by (auto simp: finish_delete_state_def Let_def)
+qed (use assms(2,3) in \<open>auto intro!: bexI[of _ entry]\<close>)
+
+
 end
