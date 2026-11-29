@@ -24,7 +24,7 @@ proof -
                                                  outstanding
                                                  history)"
     and member: "uuid \<in> outstanding"
-    and written: "(response, repository_store') \<in>
+    and written: "(Write_succeeded, repository_store') \<in>
         write_blob False (Data_blob index shard uuid) Data_content (shard_store shared)"
     and records': "records' = records
         ((index, shard) \<mapsto> Upload_data
@@ -161,7 +161,7 @@ proof -
                                                  files
                                                  {}
                                                  history)"
-    and written: "(response, repository_store') \<in>
+    and written: "(Write_succeeded, repository_store') \<in>
         write_blob
             False
             (Shard_snapshot_blob index shard snapshot)

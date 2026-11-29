@@ -252,10 +252,10 @@ text \<open>
 definition finalize_write_metadata_blob ::
   "finalize_local \<Rightarrow> finalize_shared \<Rightarrow> finalize_local \<Rightarrow> finalize_shared \<Rightarrow> bool"
   where "finalize_write_metadata_blob local shared local' shared' =
-    (\<exists>snapshot results expected existing metas outstanding blob_name response repository_store'.
+    (\<exists>snapshot results expected existing metas outstanding blob_name repository_store'.
        local = Some (Write_snapshot_metadata snapshot results expected existing metas outstanding)
        \<and> blob_name \<in> outstanding
-       \<and> (response, repository_store') \<in>
+       \<and> (Write_succeeded, repository_store') \<in>
            write_blob False blob_name (metadata_blob_content blob_name) (finalize_store shared)
        \<and> local' = Some (Write_snapshot_metadata
                             snapshot

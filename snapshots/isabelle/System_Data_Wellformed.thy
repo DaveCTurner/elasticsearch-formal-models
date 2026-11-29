@@ -277,11 +277,12 @@ next
             (Repository_data_blob repository_data)
             (root_store shared)"
     and shared': "shared' = shared\<lparr>root_store := repository_store'\<rparr>"
+    and not_failed: "response \<noteq> Write_failed"
     by (auto simp: root_write_index_blob_def)
   show ?thesis
   proof (cases "root_generation = new")
     case True
-    from write_blob_create_if_absent_missing[OF written] assms(2) True
+    from write_blob_create_if_absent_absent[OF written _ not_failed] assms(2) True
     have "repository_store' = (root_store shared)(Index_generation_blob new \<mapsto> Repository_data_blob repository_data)"
       by simp
     with assms(3) shared' True operation show ?thesis by auto

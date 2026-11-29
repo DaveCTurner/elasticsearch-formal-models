@@ -125,7 +125,7 @@ proof -
   from assms(1) obtain snapshot results expected existing metas outstanding blob_name response where
     old: "local = Some (Write_snapshot_metadata snapshot results expected existing metas outstanding)"
     and member: "blob_name \<in> outstanding"
-    and wrote: "(response, finalize_store shared') \<in>
+    and wrote: "(Write_succeeded, finalize_store shared') \<in>
                   write_blob
                       False
                       blob_name

@@ -128,7 +128,7 @@ proof -
                                                                        repository_data
                                                                        expected
                                                                        new)
-                                         | Already_exists \<Rightarrow> None)"
+                                         | _ \<Rightarrow> None)"
     and register: "root_metadata shared' = root_metadata shared"
     by (auto simp: root_write_index_blob_def)
   from root_guarantee_operation[OF assms(2) op]

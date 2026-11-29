@@ -15,6 +15,8 @@ definition store_typed :: "repository_blob_store \<Rightarrow> bool"
     (\<forall>blob_name content. repository_store blob_name = Some content
        \<longrightarrow> content_fits blob_name content)"
 
+text \<open>A write that fails or that reports failure after taking effect also leaves the store typed.\<close>
+
 lemma store_typed_write:
   assumes "store_typed repository_store" and "content_fits blob_name content"
     and "(response, repository_store') \<in> write_blob fail blob_name content repository_store"
@@ -114,7 +116,7 @@ next
                                  metas
                                  outstanding)"
     and member: "blob_name \<in> outstanding"
-    and written: "(response, repository_store') \<in>
+    and written: "(Write_succeeded, repository_store') \<in>
         write_blob False blob_name (metadata_blob_content blob_name) (finalize_store shared)"
     and shared': "finalize_store shared' = repository_store'"
     by (auto simp: finalize_write_metadata_blob_def)

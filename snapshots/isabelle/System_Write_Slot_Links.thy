@@ -34,11 +34,14 @@ next
 next
   assume "write_generation_blob records shared records' shared'"
   then obtain index shard new_generation content response repository_store' where
-    written: "(response, repository_store') \<in> write_blob
-                                                  False
-                                                  (Shard_generation_blob index shard new_generation)
-                                                  content
-                                                  (shard_store shared)"
+    written: "(Write_succeeded, repository_store') \<in> write_blob
+                                                         False
+                                                         (Shard_generation_blob
+                                                              index
+                                                              shard
+                                                              new_generation)
+                                                         content
+                                                         (shard_store shared)"
     and "shard_store shared' = repository_store'"
     unfolding write_generation_blob_def by auto
   from write_blob_overwrite[OF written] \<open>shard_store shared' = repository_store'\<close> assms(2,3)
@@ -46,11 +49,11 @@ next
 next
   assume "upload_data_blob records shared records' shared'"
   then obtain index shard uuid response repository_store' where
-    written: "(response, repository_store') \<in> write_blob
-                                                  False
-                                                  (Data_blob index shard uuid)
-                                                  Data_content
-                                                  (shard_store shared)"
+    written: "(Write_succeeded, repository_store') \<in> write_blob
+                                                         False
+                                                         (Data_blob index shard uuid)
+                                                         Data_content
+                                                         (shard_store shared)"
     and "shard_store shared' = repository_store'"
     unfolding upload_data_blob_def by auto
   from write_blob_overwrite[OF written] \<open>shard_store shared' = repository_store'\<close> assms(2,3)
@@ -59,11 +62,14 @@ next
   assume "write_shard_level_snapshot_blob records shared records' shared'"
   then obtain snapshot index shard new files response repository_store' history where
     current: "records (index, shard) = Some (Upload_data snapshot index shard new files {} history)"
-    and written: "(response, repository_store') \<in> write_blob
-                                                      False
-                                                      (Shard_snapshot_blob index shard snapshot)
-                                                      (Shard_snapshot_content files)
-                                                      (shard_store shared)"
+    and written: "(Write_succeeded, repository_store') \<in> write_blob
+                                                             False
+                                                             (Shard_snapshot_blob
+                                                                  index
+                                                                  shard
+                                                                  snapshot)
+                                                             (Shard_snapshot_content files)
+                                                             (shard_store shared)"
     and "shard_store shared' = repository_store'"
     unfolding write_shard_level_snapshot_blob_def by auto
   from write_blob_overwrite[OF written] \<open>shard_store shared' = repository_store'\<close> assms(2,3) current

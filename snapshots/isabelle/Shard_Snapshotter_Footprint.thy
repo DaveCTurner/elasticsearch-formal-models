@@ -293,7 +293,7 @@ proof -
     and reused: "reused \<subseteq> listed_files history"
     and fresh_generation: "new_generation \<notin> chosen_uuids shared"
     and fresh_files: "data_file_uuid ` new_files \<inter> chosen_uuids shared = {}"
-    and wrote: "(response, shard_store shared') \<in>
+    and wrote: "(Write_succeeded, shard_store shared') \<in>
                   write_blob
                       False
                       (Shard_generation_blob index shard new_generation)
@@ -413,7 +413,7 @@ proof -
                                                     files
                                                     outstanding
                                                     history)"
-    and wrote: "(response, shard_store shared') \<in>
+    and wrote: "(Write_succeeded, shard_store shared') \<in>
                   write_blob False (Data_blob index shard uuid) Data_content (shard_store shared)"
     and update: "records' = records((index, shard) \<mapsto> Upload_data
                                                          snapshot
@@ -537,7 +537,7 @@ proof -
                                                     files
                                                     {}
                                                     history)"
-    and wrote: "(response, shard_store shared') \<in>
+    and wrote: "(Write_succeeded, shard_store shared') \<in>
                   write_blob
                       False
                       (Shard_snapshot_blob index shard snapshot)

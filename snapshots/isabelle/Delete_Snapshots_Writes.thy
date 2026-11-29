@@ -67,7 +67,7 @@ proof -
     position: "local = Some (Rewrite_shards run rewrite_map)"
     and read: "rewrite_map key = Some (Shard_read names entries)"
     and fresh: "new_uuid \<notin> chosen_uuids shared"
-    and written: "(response, repository_store') \<in>
+    and written: "(Write_succeeded, repository_store') \<in>
         write_blob
             False
             (Shard_generation_blob (fst key) (snd key) new_uuid)

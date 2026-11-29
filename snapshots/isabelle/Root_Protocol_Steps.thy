@@ -222,14 +222,15 @@ proof -
                                                                       repository_data
                                                                       expected
                                                                       new)
-                                        | Already_exists \<Rightarrow> None),
+                                        | _ \<Rightarrow> None),
       root_written_data             := (case response of
                                           Write_succeeded \<Rightarrow> (root_written_data local)(new \<mapsto> repository_data)
-                                        | Already_exists \<Rightarrow> root_written_data local),
+                                        | _ \<Rightarrow> root_written_data local),
       root_index_blob_written_twice := (root_index_blob_written_twice local
                                         \<or> response = Already_exists)
     \<rparr>"
     and shared': "shared' = shared\<lparr>root_store := repository_store'\<rparr>"
+    and not_failed: "response \<noteq> Write_failed"
     by (auto simp: root_write_index_blob_def)
   from root_guarantee_operation[OF assms(1) operation, unfolded root_write_ok.simps]
   have ok:
@@ -245,7 +246,7 @@ proof -
     by (simp_all add: root_guarantee_def)
   from ok(4) have absent: "root_store shared (Index_generation_blob new) = None"
     by (auto simp: roots_below_def)
-  from write_blob_create_if_absent_missing[OF blob_write absent]
+  from write_blob_create_if_absent_absent[OF blob_write absent not_failed]
   have
     response: "response = Write_succeeded"
     and store': "repository_store' = (root_store shared)(Index_generation_blob new \<mapsto> Repository_data_blob repository_data)"

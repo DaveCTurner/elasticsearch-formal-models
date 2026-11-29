@@ -233,7 +233,7 @@ proof -
                                  metas
                                  outstanding)"
     and member: "blob_name \<in> outstanding"
-    and written: "(response, repository_store') \<in>
+    and written: "(Write_succeeded, repository_store') \<in>
         write_blob False blob_name (metadata_blob_content blob_name) (finalize_store shared)"
     and local': "local' = Some (Write_snapshot_metadata
                                     snapshot

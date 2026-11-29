@@ -366,11 +366,11 @@ text \<open>
 definition delete_write_shard_generation ::
   "index_id \<times> shard_id \<Rightarrow> delete_local \<Rightarrow> delete_shared \<Rightarrow> delete_local \<Rightarrow> delete_shared \<Rightarrow> bool"
   where "delete_write_shard_generation key local shared local' shared' =
-    (\<exists>run rewrite_map names entries new_uuid response repository_store'.
+    (\<exists>run rewrite_map names entries new_uuid repository_store'.
        local = Some (Rewrite_shards run rewrite_map)
        \<and> rewrite_map key = Some (Shard_read names entries)
        \<and> new_uuid \<notin> chosen_uuids shared
-       \<and> (response, repository_store') \<in>
+       \<and> (Write_succeeded, repository_store') \<in>
            write_blob
                False
                (Shard_generation_blob (fst key) (snd key) new_uuid)

@@ -183,7 +183,7 @@ next
 next
   assume "write_generation_blob records shared records' shared'"
   then obtain snapshot index shard history new_generation reused new_files response repository_store'
-    where written: "(response, repository_store') \<in>
+    where written: "(Write_succeeded, repository_store') \<in>
         write_blob
             False
             (Shard_generation_blob index shard new_generation)
@@ -213,7 +213,7 @@ next
 next
   assume "upload_data_blob records shared records' shared'"
   then obtain snapshot index shard new_generation files outstanding history uuid response repository_store' where
-    written: "(response, repository_store') \<in>
+    written: "(Write_succeeded, repository_store') \<in>
         write_blob False (Data_blob index shard uuid) Data_content (shard_store shared)"
     and records': "records' = records
         ((index, shard) \<mapsto> Upload_data
@@ -236,7 +236,7 @@ next
 next
   assume "write_shard_level_snapshot_blob records shared records' shared'"
   then obtain snapshot index shard new_generation files history response repository_store' where
-    written: "(response, repository_store') \<in>
+    written: "(Write_succeeded, repository_store') \<in>
         write_blob
             False
             (Shard_snapshot_blob index shard snapshot)

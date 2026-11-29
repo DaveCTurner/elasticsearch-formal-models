@@ -99,7 +99,7 @@ proof -
     then obtain run rewrite_map names entries new_uuid response repository_store' where
       position: "local = Some (Rewrite_shards run rewrite_map)"
       and read: "rewrite_map key = Some (Shard_read names entries)"
-      and written: "(response, repository_store') \<in>
+      and written: "(Write_succeeded, repository_store') \<in>
           write_blob
               False
               (Shard_generation_blob (fst key) (snd key) new_uuid)
@@ -403,7 +403,7 @@ proof -
   from assms(2) obtain run rewrite_map names entries new_uuid response repository_store' where
     position: "local = Some (Rewrite_shards run rewrite_map)"
     and read: "rewrite_map key = Some (Shard_read names entries)"
-    and written: "(response, repository_store') \<in>
+    and written: "(Write_succeeded, repository_store') \<in>
         write_blob
             False
             (Shard_generation_blob (fst key) (snd key) new_uuid)

@@ -366,7 +366,7 @@ proof -
     and reused: "reused \<subseteq> listed_files history"
     and fresh_generation: "new_generation \<notin> chosen_uuids shared"
     and fresh_files: "data_file_uuid ` new_files \<inter> chosen_uuids shared = {}"
-    and written: "(response, repository_store') \<in>
+    and written: "(Write_succeeded, repository_store') \<in>
         write_blob
             False
             (Shard_generation_blob index shard new_generation)

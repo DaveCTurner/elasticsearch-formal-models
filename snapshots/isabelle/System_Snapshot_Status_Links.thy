@@ -413,11 +413,11 @@ next
                                  metas
                                  outstanding)"
     and member: "written \<in> outstanding"
-    and written: "(response, repository_store') \<in> write_blob
-                                                      False
-                                                      written
-                                                      (metadata_blob_content written)
-                                                      (finalize_store shared)"
+    and written: "(Write_succeeded, repository_store') \<in> write_blob
+                                                             False
+                                                             written
+                                                             (metadata_blob_content written)
+                                                             (finalize_store shared)"
     and "finalize_store shared' = repository_store'"
     unfolding finalize_write_metadata_blob_def by auto
   from assms(1) position have "outstanding \<subseteq> snapshot_metadata_blobs snapshot metas"

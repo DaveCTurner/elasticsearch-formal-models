@@ -337,11 +337,12 @@ next
             (Repository_data_blob repository_data)
             (root_store shared)"
     and shared': "shared' = shared\<lparr>root_store := repository_store'\<rparr>"
+    and not_failed: "response \<noteq> Write_failed"
     by (auto simp: root_write_index_blob_def)
   show ?thesis
   proof (cases "root_store shared (Index_generation_blob new)")
     case None
-    from write_blob_create_if_absent_missing[OF written None] shared' None
+    from write_blob_create_if_absent_absent[OF written None not_failed] shared' None
     show ?thesis by auto
   next
     case (Some existing)
@@ -412,7 +413,7 @@ next
     position: "local = Some (Rewrite_shards run rewrite_map)"
     and read: "rewrite_map key = Some (Shard_read names entries)"
     and fresh: "new_uuid \<notin> chosen_uuids shared"
-    and written: "(response, repository_store') \<in>
+    and written: "(Write_succeeded, repository_store') \<in>
         write_blob
             False
             (Shard_generation_blob (fst key) (snd key) new_uuid)

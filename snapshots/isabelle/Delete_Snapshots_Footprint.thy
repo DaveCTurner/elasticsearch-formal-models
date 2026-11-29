@@ -315,7 +315,7 @@ proof -
   from assms(1) obtain run rewrite_map names entries new_uuid response retained blobs where
     old: "local = Some (Rewrite_shards run rewrite_map)"
     and fresh: "new_uuid \<notin> chosen_uuids shared"
-    and wrote: "(response, delete_store shared') \<in>
+    and wrote: "(Write_succeeded, delete_store shared') \<in>
                   write_blob
                       False
                       (Shard_generation_blob (fst key) (snd key) new_uuid)

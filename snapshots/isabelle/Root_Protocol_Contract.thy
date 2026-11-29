@@ -191,16 +191,17 @@ definition root_write_index_blob ::
                (Index_generation_blob new)
                (Repository_data_blob repository_data)
                (root_store shared)
+       \<and> response \<noteq> Write_failed
        \<and> local' = local\<lparr>
          root_operation                := (case response of
                                              Write_succeeded \<Rightarrow> Some (Commit_root
                                                                          repository_data
                                                                          expected
                                                                          new)
-                                           | Already_exists \<Rightarrow> None),
+                                           | _ \<Rightarrow> None),
          root_written_data             := (case response of
                                              Write_succeeded \<Rightarrow> (root_written_data local)(new \<mapsto> repository_data)
-                                           | Already_exists \<Rightarrow> root_written_data local),
+                                           | _ \<Rightarrow> root_written_data local),
          root_index_blob_written_twice := (root_index_blob_written_twice local
                                            \<or> response = Already_exists)
        \<rparr>

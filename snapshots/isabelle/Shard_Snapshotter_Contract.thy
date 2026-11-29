@@ -197,14 +197,14 @@ text \<open>
 definition write_generation_blob ::
   "shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_records \<Rightarrow> shard_shared \<Rightarrow> bool"
   where "write_generation_blob records shared records' shared' =
-    (\<exists>snapshot index shard history new_generation reused new_files response repository_store'.
+    (\<exists>snapshot index shard history new_generation reused new_files repository_store'.
        records (index, shard) = Some (Write_generation snapshot index shard history)
        \<and> history (snapshot_name_of snapshot) = None
        \<and> reused \<subseteq> listed_files history
        \<and> new_generation \<notin> chosen_uuids shared
        \<and> data_file_uuid ` new_files \<inter> chosen_uuids shared = {}
        \<and> new_generation \<notin> data_file_uuid ` new_files
-       \<and> (response, repository_store') \<in>
+       \<and> (Write_succeeded, repository_store') \<in>
            write_blob
                False
                (Shard_generation_blob index shard new_generation)
@@ -237,7 +237,7 @@ text \<open>
 definition upload_data_blob ::
   "shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_records \<Rightarrow> shard_shared \<Rightarrow> bool"
   where "upload_data_blob records shared records' shared' =
-    (\<exists>snapshot index shard new_generation files outstanding history uuid response repository_store'.
+    (\<exists>snapshot index shard new_generation files outstanding history uuid repository_store'.
        records (index, shard) = Some (Upload_data
                                           snapshot
                                           index
@@ -247,7 +247,7 @@ definition upload_data_blob ::
                                           outstanding
                                           history)
        \<and> uuid \<in> outstanding
-       \<and> (response, repository_store') \<in>
+       \<and> (Write_succeeded, repository_store') \<in>
            write_blob False (Data_blob index shard uuid) Data_content (shard_store shared)
        \<and> records' = records((index, shard) \<mapsto> Upload_data
                                                  snapshot
@@ -272,7 +272,7 @@ text \<open>
 definition write_shard_level_snapshot_blob ::
   "shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_records \<Rightarrow> shard_shared \<Rightarrow> bool"
   where "write_shard_level_snapshot_blob records shared records' shared' =
-    (\<exists>snapshot index shard new_generation files history response repository_store'.
+    (\<exists>snapshot index shard new_generation files history repository_store'.
        records (index, shard) = Some (Upload_data
                                           snapshot
                                           index
@@ -281,7 +281,7 @@ definition write_shard_level_snapshot_blob ::
                                           files
                                           {}
                                           history)
-       \<and> (response, repository_store') \<in>
+       \<and> (Write_succeeded, repository_store') \<in>
            write_blob
                False
                (Shard_snapshot_blob index shard snapshot)

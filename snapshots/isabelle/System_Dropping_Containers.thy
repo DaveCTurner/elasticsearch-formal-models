@@ -94,14 +94,14 @@ next
   assume "write_generation_blob records shared records' shared'"
   then obtain index shard new_generation content response repository_store' history snapshot where
     current: "records (index, shard) = Some (Write_generation snapshot index shard history)"
-    and written: "(response, repository_store') \<in> write_blob
-                                                      False
-                                                      (Shard_generation_blob
-                                                           index
-                                                           shard
-                                                           new_generation)
-                                                      content
-                                                      (shard_store shared)"
+    and written: "(Write_succeeded, repository_store') \<in> write_blob
+                                                             False
+                                                             (Shard_generation_blob
+                                                                  index
+                                                                  shard
+                                                                  new_generation)
+                                                             content
+                                                             (shard_store shared)"
     and "shard_store shared' = repository_store'"
     unfolding write_generation_blob_def by auto
   from write_blob_overwrite[OF written] \<open>shard_store shared' = repository_store'\<close> assms(2,3) current
@@ -117,11 +117,11 @@ next
                                                  files
                                                  outstanding
                                                  history)"
-    and written: "(response, repository_store') \<in> write_blob
-                                                      False
-                                                      (Data_blob index shard uuid)
-                                                      Data_content
-                                                      (shard_store shared)"
+    and written: "(Write_succeeded, repository_store') \<in> write_blob
+                                                             False
+                                                             (Data_blob index shard uuid)
+                                                             Data_content
+                                                             (shard_store shared)"
     and "shard_store shared' = repository_store'"
     unfolding upload_data_blob_def by auto
   from write_blob_overwrite[OF written] \<open>shard_store shared' = repository_store'\<close> assms(2,3) current
@@ -130,11 +130,14 @@ next
   assume "write_shard_level_snapshot_blob records shared records' shared'"
   then obtain snapshot index shard new files response repository_store' history where
     current: "records (index, shard) = Some (Upload_data snapshot index shard new files {} history)"
-    and written: "(response, repository_store') \<in> write_blob
-                                                      False
-                                                      (Shard_snapshot_blob index shard snapshot)
-                                                      (Shard_snapshot_content files)
-                                                      (shard_store shared)"
+    and written: "(Write_succeeded, repository_store') \<in> write_blob
+                                                             False
+                                                             (Shard_snapshot_blob
+                                                                  index
+                                                                  shard
+                                                                  snapshot)
+                                                             (Shard_snapshot_content files)
+                                                             (shard_store shared)"
     and "shard_store shared' = repository_store'"
     unfolding write_shard_level_snapshot_blob_def by auto
   from write_blob_overwrite[OF written] \<open>shard_store shared' = repository_store'\<close> assms(2,3) current
@@ -166,11 +169,11 @@ next
                                  metas
                                  outstanding)"
     and member: "written \<in> outstanding"
-    and written: "(response, repository_store') \<in> write_blob
-                                                      False
-                                                      written
-                                                      (metadata_blob_content written)
-                                                      (finalize_store shared)"
+    and written: "(Write_succeeded, repository_store') \<in> write_blob
+                                                             False
+                                                             written
+                                                             (metadata_blob_content written)
+                                                             (finalize_store shared)"
     and "finalize_store shared' = repository_store'"
     unfolding finalize_write_metadata_blob_def by auto
   from assms(1) position have "outstanding \<subseteq> snapshot_metadata_blobs snapshot metas"
@@ -234,20 +237,20 @@ next
   then obtain run rewrite_map names entries new_uuid response repository_store' where
     position: "local = Some (Rewrite_shards run rewrite_map)"
     and rewrite: "rewrite_map shard_key = Some (Shard_read names entries)"
-    and written: "(response, repository_store') \<in> write_blob
-                                                      False
-                                                      (Shard_generation_blob
-                                                           (fst shard_key)
-                                                           (snd shard_key)
-                                                           new_uuid)
-                                                      (Shard_generation_content
-                                                         (retain_entries
-                                                            (surviving_names
-                                                                 (run_old run)
-                                                                 (run_targets run)
-                                                                 (fst shard_key))
-                                                            entries))
-                                                      (delete_store shared)"
+    and written: "(Write_succeeded, repository_store') \<in> write_blob
+                                                             False
+                                                             (Shard_generation_blob
+                                                                  (fst shard_key)
+                                                                  (snd shard_key)
+                                                                  new_uuid)
+                                                             (Shard_generation_content
+                                                                (retain_entries
+                                                                   (surviving_names
+                                                                        (run_old run)
+                                                                        (run_targets run)
+                                                                        (fst shard_key))
+                                                                   entries))
+                                                             (delete_store shared)"
     and "delete_store shared' = repository_store'"
     unfolding delete_write_shard_generation_def by auto
   from assms(1) position have ok: "delete_position_ok shared (Rewrite_shards run rewrite_map)"
