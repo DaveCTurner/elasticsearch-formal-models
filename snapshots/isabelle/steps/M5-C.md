@@ -19,3 +19,8 @@ the delete (DC), the removal tails, the restore component (RS), the `protects` f
 ## Acceptance
 
 `doc/contracts/status.md` current to the M5 close; `steps/M5-C-report.md` (up to 70 lines) with what changed and what is still open; every edit committed. Update M5-C in `steps/README.md`. Then the orchestrator tags `m5`.
+
+## Open debt carried from M5.6 (D65, D67)
+
+The finalizer's `finalize_start` has a guard `finalize_results_covered` (D65): every result names a generation, and the shard-level snapshot blob lists only data blobs of that generation blob. It stands in for the invariant `link_success_files`. Decide and record: either state it as an
+explicit assumption of the finalizer's contract (`doc/contracts/finalizer.md`, with the SH-G1 argument for why it holds) or schedule the proof as a `live_set` clause. List it in `doc/invariants.md` (M5-R) under assumptions-in-the-shape-of-guards, with the guards D40 and D42 if M5-AC has not removed them.
