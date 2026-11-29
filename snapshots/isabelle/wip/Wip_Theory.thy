@@ -942,4 +942,67 @@ proof (intro allI impI)
   qed
 qed
 
+
+section \<open>After a delete is done, the master holds the generations of its new data only\<close>
+
+lemma latest_generation_queued:
+  assumes "\<forall>entry \<in> set entry_list. shards entry key = None \<or> shards entry key = Some Shard_queued"
+  shows "latest_generation base (chain key entry_list) = base"
+  using assms by (induction entry_list) (auto split: option.splits)
+
+lemma sip_delete_done_held:
+  assumes step: "sip_step state (Some (Receive_delete_done new_root news)) state'"
+    and queued: "executing_queued state" and held: "shard_held state' key g"
+  shows "news key = g"
+  using step
+proof (cases rule: sip_step.cases)
+  case (finish_delete_snapshots before deletion after)
+  have executing: "executing_deletion (deletions state)"
+    using finish_delete_snapshots by (auto simp: executing_deletion_def)
+  with queued have all_queued: "\<forall>entry \<in> set (entries state). \<forall>key status.
+      shards entry key = Some status \<longrightarrow> status = Shard_queued"
+    unfolding executing_queued_def by blast
+  then have chain_queued: "\<forall>entry \<in> set (entries state).
+      shards entry key = None \<or> shards entry key = Some Shard_queued"
+    by (metis option.exhaust)
+  have copy: "repository_shard_generations state' = news"
+    using finish_delete_snapshots by (auto simp: finish_delete_state_def Let_def)
+  have entries': "entries state' = rebase_entries (safe_generation state) new_root
+         (start_queued_shards (inflight_generation news (entries state)) {} (entries state))"
+    using finish_delete_snapshots by (auto simp: finish_delete_state_def Let_def)
+  from held consider (repository) "repository_shard_generations state' key = g"
+    | (held_entry) other where "other \<in> set (entries state')"
+        "shards other key = Some (Snapshots_In_Progress.Shard_init g)
+         \<or> shards other key = Some (Snapshots_In_Progress.Shard_success g)"
+    by (auto simp: shard_held_def)
+  then show ?thesis
+  proof cases
+    case repository
+    with copy show ?thesis by simp
+  next
+    case (held_entry other)
+    from held_entry(1) entries' obtain mid where mid: "mid \<in> set (start_queued_shards
+                                          (inflight_generation news (entries state)) {} (entries state))"
+      and same: "shards mid = shards other"
+      by (auto simp: rebase_entries_def)
+    from start_queued_held[OF mid] held_entry(2) same
+    consider (existing) "\<exists>e \<in> set (entries state). shards e key = Some (Snapshots_In_Progress.Shard_init g)
+                                                   \<or> shards e key = Some (Snapshots_In_Progress.Shard_success g)"
+      | (started) "g = inflight_generation news (entries state) key" by metis
+    then show ?thesis
+    proof cases
+      case existing
+      then obtain e where "e \<in> set (entries state)" and
+        "shards e key = Some (Snapshots_In_Progress.Shard_init g)
+         \<or> shards e key = Some (Snapshots_In_Progress.Shard_success g)" by blast
+      with all_queued have False by blast
+      then show ?thesis by simp
+    next
+      case started
+      from latest_generation_queued[OF chain_queued, of "news key"] started
+      show ?thesis by (simp add: inflight_generation_def)
+    qed
+  qed
+qed
+
 end
