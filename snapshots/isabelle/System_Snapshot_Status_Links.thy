@@ -307,7 +307,7 @@ proof -
         then obtain entry where member_old: "entry \<in> set (entries (system_sip sys))"
           and grows: "entry_grows entry entry'" by blast
         from grows have same_name: "snapshot entry = snapshot entry'" and
-          carry: "\<forall>k. nonqueued entry k \<longrightarrow> nonqueued entry' k" by (simp_all add: entry_grows_def)
+          carry: "\<forall>key. nonqueued entry key \<longrightarrow> nonqueued entry' key" by (simp_all add: entry_grows_def)
         from assms(2) member_old same_name named have "nonqueued entry key" by simp
         with carry show ?thesis by blast
       next

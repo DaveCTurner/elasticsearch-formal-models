@@ -55,13 +55,13 @@ lemma chain_members: "status \<in> set (chain key entry_list) \<longleftrightarr
   by (induction entry_list) (auto split: option.splits)
 
 lemma chain_map_same:
-  "(\<forall>entry \<in> set entry_list. shards (f entry) key = shards entry key) \<longrightarrow>
-    chain key (map f entry_list) = chain key entry_list"
+  "(\<forall>entry \<in> set entry_list. shards (transform entry) key = shards entry key) \<longrightarrow>
+    chain key (map transform entry_list) = chain key entry_list"
   by (induction entry_list) (auto split: option.splits)
 
 lemma chain_map_status:
-  "(\<forall>entry \<in> set entry_list. shards (f entry) key = map_option update_status (shards entry key)) \<longrightarrow>
-    chain key (map f entry_list) = map update_status (chain key entry_list)"
+  "(\<forall>entry \<in> set entry_list. shards (transform entry) key = map_option update_status (shards entry key)) \<longrightarrow>
+    chain key (map transform entry_list) = map update_status (chain key entry_list)"
   by (induction entry_list) (auto split: option.splits)
 
 lemma latest_generation_append:
@@ -302,9 +302,9 @@ proof -
 qed
 
 lemma split_last_at_init:
-  "xs @ [y] = before @ z # after \<Longrightarrow>
-    (after = [] \<and> before = xs \<and> y = z)
-    \<or> (\<exists>after_init. after = after_init @ [y] \<and> xs = before @ z # after_init)"
+  "xs @ [last_item] = before @ middle_item # after \<Longrightarrow>
+    (after = [] \<and> before = xs \<and> last_item = middle_item)
+    \<or> (\<exists>after_init. after = after_init @ [last_item] \<and> xs = before @ middle_item # after_init)"
   by (cases after rule: rev_cases) (auto simp: append_eq_append_conv2 Cons_eq_append_conv)
 
 subsection \<open>The clauses together\<close>

@@ -99,7 +99,7 @@ proof -
   then show ?thesis by (simp add: entry_settled_def rewrite_generations_def)
 qed
 
-lemma entry_settled_trans: "entry_settled a b \<Longrightarrow> entry_settled b c \<Longrightarrow> entry_settled a c"
+lemma entry_settled_trans: "entry_settled earlier_entry middle_entry \<Longrightarrow> entry_settled middle_entry later_entry \<Longrightarrow> entry_settled earlier_entry later_entry"
   by (simp add: entry_settled_def)
 
 lemma sip_step_entries_settled:
@@ -264,7 +264,7 @@ lemma rebase_entries_started:
 lemma rewrite_generations_started: "entry_started entry (rewrite_generations finished entry)"
   by (auto simp: entry_started_def rewrite_generations_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
 
-lemma entry_started_trans: "entry_started a b \<Longrightarrow> entry_started b c \<Longrightarrow> entry_started a c"
+lemma entry_started_trans: "entry_started earlier_entry middle_entry \<Longrightarrow> entry_started middle_entry later_entry \<Longrightarrow> entry_started earlier_entry later_entry"
   unfolding entry_started_def by metis
 
 lemma sip_step_entries_started:

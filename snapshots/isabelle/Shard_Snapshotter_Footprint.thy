@@ -496,7 +496,7 @@ proof -
       from shard_guarantee_sound[OF assms(2) has]
       have matches: "shard_record_matches_key other operation"
         by (simp add: shard_record_sound_def)
-      have "\<forall>b \<in> record_read_blobs operation. shard_store shared' b = shard_store shared b"
+      have "\<forall>blob_name \<in> record_read_blobs operation. shard_store shared' blob_name = shard_store shared blob_name"
         by (rule other_records_read_blobs_same[OF assms(2) frame _ False has]) simp
       from record_relied_blobs_same[OF this] member
       have "blob_name \<in> record_relied_blobs (shard_store shared') operation" by simp

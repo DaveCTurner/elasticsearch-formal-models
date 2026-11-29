@@ -411,8 +411,8 @@ proof -
             (start_ready_deletions (map (rewrite_generations entry) before @ after) (deletions state))"
           by (simp add: finalize_snapshot_state_def Let_def executing_rebase_deletions)
         from start_ready_executing[OF this] \<open>\<not> executing_deletion (deletions state)\<close>
-        have no_writing: "\<forall>e \<in> set (map (rewrite_generations entry) before @ after).
-                            \<not> writing_to_repository e" by blast
+        have no_writing: "\<forall>other_entry \<in> set (map (rewrite_generations entry) before @ after).
+                            \<not> writing_to_repository other_entry" by blast
         have "map (rewrite_generations entry) before @ after = []"
         proof (rule no_writing_no_entries[OF _ no_writing])
           fix key
@@ -428,8 +428,8 @@ proof -
             then show ?thesis
             proof
               assume "queued_entry \<in> rewrite_generations entry ` set before"
-              then obtain x where "x \<in> set before" "queued_entry = rewrite_generations entry x" by blast
-              with rewrite_generations_active(1)[of entry x key] \<open>shards queued_entry key = _\<close>
+              then obtain earlier_entry where "earlier_entry \<in> set before" "queued_entry = rewrite_generations entry earlier_entry" by blast
+              with rewrite_generations_active(1)[of entry earlier_entry key] \<open>shards queued_entry key = _\<close>
               show ?thesis using that by auto
             next
               assume "queued_entry \<in> set after"
@@ -514,11 +514,11 @@ proof -
           using finished_delete_not_executing[OF _ dl st] by blast
         then show ?thesis by simp
       next
-        assume "\<forall>e \<in> set (start_queued_shards
-                              (inflight_generation (repository_shard_generations state) (entries state))
-                              {}
-                              (entries state)).
-                  \<not> writing_to_repository e"
+        assume "\<forall>other_entry \<in> set (start_queued_shards
+                                        (inflight_generation (repository_shard_generations state) (entries state))
+                                        {}
+                                        (entries state)).
+                  \<not> writing_to_repository other_entry"
         from started_entries_writing[OF executing[OF exec_old] this]
         show ?thesis using finish_delete_snapshots
           by (simp add: executing_queued_def finish_delete_state_def Let_def)

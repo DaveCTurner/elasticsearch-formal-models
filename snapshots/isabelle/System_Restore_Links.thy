@@ -285,7 +285,7 @@ lemma link_restores_initial:
   by (simp add: link_restores_def restore_keys_def restore_snapshot_keys_def system_initial_def
       restore_initial_def sip_initial_def initial_sip_state_def)
 
-lemma count_list_not_member: "x \<notin> set xs \<Longrightarrow> count_list xs x = 0"
+lemma count_list_not_member: "element \<notin> set xs \<Longrightarrow> count_list xs element = 0"
   by (induct xs) auto
 
 lemma link_restores_marker:
@@ -312,10 +312,10 @@ proof -
   qed
 qed
 
-lemma count_list_remove1_same: "count_list (remove1 x xs) x = count_list xs x - 1"
+lemma count_list_remove1_same: "count_list (remove1 element xs) element = count_list xs element - 1"
   by (induct xs) auto
 
-lemma count_list_remove1_other: "y \<noteq> x \<Longrightarrow> count_list (remove1 x xs) y = count_list xs y"
+lemma count_list_remove1_other: "other_element \<noteq> element \<Longrightarrow> count_list (remove1 element xs) other_element = count_list xs other_element"
   by (induct xs) auto
 
 lemma link_restores_step:

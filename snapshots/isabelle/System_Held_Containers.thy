@@ -621,8 +621,8 @@ section \<open>After a delete is done, the master holds the generations of its n
 
 lemma sip_delete_done_held:
   assumes step: "sip_step state (Some (Receive_delete_done reported)) state'"
-    and queued: "executing_queued state" and held: "shard_held state' key g"
-  shows "repository_shard_generations state key = g"
+    and queued: "executing_queued state" and held: "shard_held state' key some_generation"
+  shows "repository_shard_generations state key = some_generation"
   using step
 proof (cases rule: sip_step.cases)
   case (finish_delete_snapshots before deletion after)
@@ -641,7 +641,7 @@ proof (cases rule: sip_step.cases)
   from held_delete[OF entries' copy held]
   show ?thesis
   proof
-    assume "shard_held state key g"
+    assume "shard_held state key some_generation"
     then show ?thesis using all_queued by (cases key) (fastforce simp: shard_held_def)
   qed simp
 qed

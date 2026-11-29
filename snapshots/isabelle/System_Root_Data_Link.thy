@@ -15,9 +15,9 @@ text \<open>
 
 lemma root_step_data:
   assumes "root_protocol_step local shared event local' shared'"
-    and "root_operation local' = Some op'" and "root_write_data op' = Some d"
-  shows "(\<exists>op. root_operation local = Some op \<and> root_write_data op = Some d)
-         \<or> (\<exists>expected. event = Some (Root_requested (Write_index_gen d expected)))"
+    and "root_operation local' = Some op'" and "root_write_data op' = Some root_data"
+  shows "(\<exists>op. root_operation local = Some op \<and> root_write_data op = Some root_data)
+         \<or> (\<exists>expected. event = Some (Root_requested (Write_index_gen root_data expected)))"
   using assms
   unfolding root_protocol_step_def root_set_pending_generation_def root_ensure_safe_generation_exists_def
     root_mark_repo_corrupted_def root_write_index_blob_def root_start_write_index_gen_def

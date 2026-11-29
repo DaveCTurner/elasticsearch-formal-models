@@ -10,7 +10,7 @@ text \<open>
 \<close>
 
 definition either :: "bool \<Rightarrow> bool \<Rightarrow> bool"
-  where "either a b = (a \<or> b)"
+  where "either first second = (first \<or> second)"
 
 subsection \<open>The shape of a step by the component that moves\<close>
 
@@ -341,14 +341,14 @@ next
       using member by (simp add: common)
     from subsetD[OF root_step_new[OF root_g rstep] m]
     have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))
-          \<or> blob_name \<in> (case request of Write_index_gen d e \<Rightarrow> reachable_blobs (system_store (system_common sys)) d)"
+          \<or> blob_name \<in> (case request of Write_index_gen request_generation request_data \<Rightarrow> reachable_blobs (system_store (system_common sys)) request_generation)"
       by (cases request) (auto simp: root_view_def)
     then show ?thesis
     proof
       assume "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))"
       then show ?thesis by (simp add: system_protected_views)
     next
-      assume reach: "blob_name \<in> (case request of Write_index_gen d e \<Rightarrow> reachable_blobs (system_store (system_common sys)) d)"
+      assume reach: "blob_name \<in> (case request of Write_index_gen request_generation request_data \<Rightarrow> reachable_blobs (system_store (system_common sys)) request_generation)"
       from sender[unfolded either_def] show ?thesis
       proof
         assume "finalizer_step
@@ -357,10 +357,10 @@ next
                     (Some (Root_write_sent request))
                     (system_finalize sys')
                     (finalize_view (system_common sys))"
-        then obtain d e where "request = Write_index_gen d e"
+        then obtain request_generation request_data where "request = Write_index_gen request_generation request_data"
           and "finalize_send_write_index_gen
-                   d
-                   e
+                   request_generation
+                   request_data
                    (system_finalize sys)
                    (finalize_view (system_common sys))
                    (system_finalize sys')
@@ -375,10 +375,10 @@ next
                     (Some (Delete_write_sent request))
                     (system_delete sys')
                     (delete_view (system_common sys))"
-        then obtain d e where "request = Write_index_gen d e"
+        then obtain request_generation request_data where "request = Write_index_gen request_generation request_data"
           and "delete_send_write_index_gen
-                   d
-                   e
+                   request_generation
+                   request_data
                    (system_delete sys)
                    (delete_view (system_common sys))
                    (system_delete sys')
@@ -417,9 +417,9 @@ proof -
   from assms(1) have "exclusion (system_sip sys)" by (simp add: system_guarantee_def sip_guarantee_def)
   with slot have "\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = finalize_position_snapshot position"
     by (auto simp: exclusion_def write_slot_exclusion_def)
-  then obtain entry where e: "entry \<in> set (entries (system_sip sys))"
+  then obtain entry where request_data: "entry \<in> set (entries (system_sip sys))"
     and s: "snapshot entry = finalize_position_snapshot position" by blast
-  show ?thesis unfolding entry_snapshots_def using s by (metis e imageI)
+  show ?thesis unfolding entry_snapshots_def using s by (metis request_data imageI)
 qed
 
 lemma snapshot_shard_blobs_cases:

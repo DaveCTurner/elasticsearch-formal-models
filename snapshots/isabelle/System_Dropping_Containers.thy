@@ -253,8 +253,8 @@ next
   from assms(1) position have ok: "delete_position_ok shared (Rewrite_shards run rewrite_map)"
     by (simp add: delete_guarantee_def)
   then have targets: "run_targets run \<subseteq> snapshots (run_old run)"
-    and all: "\<forall>a b progress. rewrite_map (a, b) = Some progress
-                \<longrightarrow> (a, b) \<in> shards_to_rewrite (run_old run) (run_targets run)"
+    and all: "\<forall>index shard progress. rewrite_map (index, shard) = Some progress
+                \<longrightarrow> (index, shard) \<in> shards_to_rewrite (run_old run) (run_targets run)"
     by auto
   from all rewrite have member: "shard_key \<in> shards_to_rewrite (run_old run) (run_targets run)"
     by (cases shard_key) auto

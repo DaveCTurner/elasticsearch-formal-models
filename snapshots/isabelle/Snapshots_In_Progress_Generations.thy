@@ -151,7 +151,7 @@ proof -
         by (cases status) (auto simp: rewrite_status_def)
       with orig earlier(1) have "Shard_init held_generation \<in> set (chain key before)"
         by (auto simp: chain_members)
-      moreover from sorted chain_split have "\<forall>x \<in> set (chain key before). chain_before x (Shard_success new_generation)"
+      moreover from sorted chain_split have "\<forall>status \<in> set (chain key before). chain_before status (Shard_success new_generation)"
         by (auto simp: sorted_wrt_append)
       ultimately show ?thesis by (auto simp: chain_before_def)
     next
@@ -357,24 +357,24 @@ proof (cases rule: sip_step.cases)
 next
   case (finalize_snapshot_done snapshot_id generation before entry after)
   let ?remaining = "map (rewrite_generations entry) before @ after"
-  have unchanged: "\<not> (\<forall>e \<in> set ?remaining. \<not> writing_to_repository e) \<Longrightarrow> False"
+  have unchanged: "\<not> (\<forall>other_entry \<in> set ?remaining. \<not> writing_to_repository other_entry) \<Longrightarrow> False"
   proof -
-    assume not_all: "\<not> (\<forall>e \<in> set ?remaining. \<not> writing_to_repository e)"
+    assume not_all: "\<not> (\<forall>other_entry \<in> set ?remaining. \<not> writing_to_repository other_entry)"
     have "executing_deletion (deletions state') \<longleftrightarrow> executing_deletion (deletions state)"
       using not_all finalize_snapshot_done start_ready_deletions_same executing_rebase_deletions_iff
       by (simp add: finalize_snapshot_state_def Let_def)
     with started idle show False by simp
   qed
-  from unchanged have guard: "\<forall>e \<in> set ?remaining. \<not> writing_to_repository e" by blast
-  have old_guard: "\<forall>e \<in> set (before @ after). \<not> writing_to_repository e"
+  from unchanged have guard: "\<forall>other_entry \<in> set ?remaining. \<not> writing_to_repository other_entry" by blast
+  have old_guard: "\<forall>other_entry \<in> set (before @ after). \<not> writing_to_repository other_entry"
   proof
-    fix e assume "e \<in> set (before @ after)"
-    then consider (earlier) "e \<in> set before" | (later) "e \<in> set after" by auto
-    then show "\<not> writing_to_repository e"
+    fix other_entry assume "other_entry \<in> set (before @ after)"
+    then consider (earlier) "other_entry \<in> set before" | (later) "other_entry \<in> set after" by auto
+    then show "\<not> writing_to_repository other_entry"
     proof cases
       case earlier
-      then have "rewrite_generations entry e \<in> set ?remaining" by simp
-      with guard have "\<not> writing_to_repository (rewrite_generations entry e)" by blast
+      then have "rewrite_generations entry other_entry \<in> set ?remaining" by simp
+      with guard have "\<not> writing_to_repository (rewrite_generations entry other_entry)" by blast
       then show ?thesis by (simp add: rewrite_generations_writing)
     next
       case later
@@ -536,8 +536,8 @@ proof -
         fix earlier later
         assume earlier: "earlier \<in> set (chain key before)"
           and later: "later \<in> set (Shard_success generation # start_first_queued generation (chain key after))"
-        from before_success earlier obtain earlier_generation where e: "earlier = Shard_success earlier_generation" by blast
-        from earlier e have "earlier_generation \<in> used"
+        from before_success earlier obtain earlier_generation where other_entry: "earlier = Shard_success earlier_generation" by blast
+        from earlier other_entry have "earlier_generation \<in> used"
           using generations_fresh_success_used[OF fresh, of earlier_generation key] chain_key_old by simp
         moreover have "repository_shard_generations state key \<in> used" by (rule generations_fresh_repository_used[OF fresh])
         ultimately have differ: "generation \<noteq> earlier_generation" "generation \<noteq> repository_shard_generations state key"
@@ -547,7 +547,7 @@ proof -
         then show "success_pair (repository_shard_generations state key) earlier later"
         proof cases
           case reported
-          with e differ show ?thesis by (simp add: success_pair_success)
+          with other_entry differ show ?thesis by (simp add: success_pair_success)
         next
           case started
           with rest_nonsuccess show ?thesis by (intro success_pair_right) blast
@@ -597,16 +597,26 @@ lemma success_pair_rebase:
     and "success_pair old_generation (Shard_success finished_generation) second"
     and "success_pair old_generation first second"
   shows "success_pair finished_generation first second"
-proof (cases "\<exists>a b. first = Shard_success a \<and> second = Shard_success b")
+proof (cases "\<exists>first_generation second_generation. first = Shard_success first_generation
+                                                   \<and> second = Shard_success second_generation")
   case True
-  then obtain a b where ab: "first = Shard_success a" "second = Shard_success b" by blast
+  then obtain first_generation second_generation where ab: "first = Shard_success first_generation" "second = Shard_success second_generation" by blast
   from assms have h1: "success_pair
                            old_generation
                            (Shard_success finished_generation)
-                           (Shard_success a)"
-    and h2: "success_pair old_generation (Shard_success finished_generation) (Shard_success b)"
-    and h3: "success_pair old_generation (Shard_success a) (Shard_success b)" using ab by simp_all
-  have "success_pair finished_generation (Shard_success a) (Shard_success b)"
+                           (Shard_success first_generation)"
+    and h2: "success_pair
+                 old_generation
+                 (Shard_success finished_generation)
+                 (Shard_success second_generation)"
+    and h3: "success_pair
+                 old_generation
+                 (Shard_success first_generation)
+                 (Shard_success second_generation)" using ab by simp_all
+  have "success_pair
+            finished_generation
+            (Shard_success first_generation)
+            (Shard_success second_generation)"
     using h1 h2 h3 unfolding success_pair_success by metis
   then show ?thesis using ab by simp
 next
