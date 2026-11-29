@@ -14,12 +14,12 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | Cluster_State | 157 | 26 |
 | Contract_Events | 195 | 12 |
 | Delete_Snapshots_Contract | 815 | 91 |
-| Delete_Snapshots_Footprint | 705 | 24 |
+| Delete_Snapshots_Footprint | 706 | 24 |
 | Delete_Snapshots_Guarantees | 602 | 25 |
 | Delete_Snapshots_Rely | 705 | 17 |
 | Delete_Snapshots_Steps | 377 | 10 |
 | Delete_Snapshots_Writes | 734 | 8 |
-| Finalizer_Contract | 670 | 61 |
+| Finalizer_Contract | 688 | 62 |
 | Finalizer_Footprint | 603 | 23 |
 | Finalizer_Guarantees | 338 | 13 |
 | Finalizer_Rely | 398 | 11 |
@@ -77,7 +77,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | Shard_Generation_Preservation | 806 | 14 |
 | Shard_Generation_Steps | 527 | 15 |
 | Shard_Snapshotter_Contract | 545 | 60 |
-| Shard_Snapshotter_Footprint | 689 | 23 |
+| Shard_Snapshotter_Footprint | 694 | 23 |
 | Shard_Snapshotter_Guarantees | 341 | 11 |
 | Shard_Snapshotter_Rely | 353 | 7 |
 | Shard_Snapshotter_Steps | 508 | 8 |
@@ -96,7 +96,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System | 318 | 23 |
 | System_Chosen_Generations | 972 | 39 |
 | System_Cleanup_Links | 748 | 18 |
-| System_Closure | 447 | 21 |
+| System_Closure | 347 | 15 |
 | System_Confinement | 443 | 9 |
 | System_Container_Links | 414 | 14 |
 | System_Copy_Links | 941 | 19 |
@@ -113,6 +113,9 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Held_Generations | 614 | 19 |
 | System_Index_Growth | 250 | 5 |
 | System_Invariant | 43 | 4 |
+| System_Listed_Blobs | 466 | 4 |
+| System_Listed_Footprints | 783 | 15 |
+| System_Listed_Steps | 859 | 15 |
 | System_Live_Clauses | 371 | 17 |
 | System_Live_Indices | 317 | 9 |
 | System_Live_Roots | 370 | 6 |
@@ -120,7 +123,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Live_Uuids | 342 | 6 |
 | System_Marker_Links | 569 | 12 |
 | System_Marker_Records | 712 | 16 |
-| System_Obligations | 189 | 5 |
+| System_Obligations | 176 | 4 |
 | System_Record_Links | 217 | 7 |
 | System_Register_Indices | 154 | 2 |
 | System_Removal_Obligations | 75 | 2 |
@@ -134,6 +137,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Steps | 447 | 14 |
 | System_Store_Links | 277 | 11 |
 | System_Store_Typed | 297 | 14 |
+| System_Unconditional | 116 | 7 |
 | System_Views | 433 | 116 |
 | System_Write_Slot_Links | 766 | 28 |
 | System_Writers | 495 | 17 |
