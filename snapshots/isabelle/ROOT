@@ -112,5 +112,6 @@ session Snapshots = HOL +
     "System_Root_Data_Link"
     "System_Register_Indices"
     "System_Result_Links"
+    "System_Generation_Links"
     "System_Obligations"
     "System_Closure"
