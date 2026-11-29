@@ -59,3 +59,15 @@ ids of dropped containers, which no entry names, L3).
 ## Build
 `cd snapshots/isabelle && python3 -I ../../ZenWithTerms/isabelle-simple/format_isabelle.py *.thy && /Applications/Isabelle2025-2.app/bin/isabelle build -o threads=1 -o timeout=1000 -o quick_and_dirty=false -D .`
 final line: `0:01:57 elapsed time, 0:01:51 cpu time, factor 0.96`.
+
+## Fourth session (M5.6): links B and C and LIM proved
+- **Link B** `link_results` (`System_Result_Links`): `link_results_initial`, `link_results_step` (assumes `system_guarantee`, `live_entries_created`, `link_results`). New relation `entry_keeps` (same snapshot, same shard keys) with `sip_step_entries_keeps`.
+- **Link C** (`System_Generation_Links`, `System_Generation_Step`): `link_register_safe` and `link_expected_safe` with `_initial` and `_step` lemmas (the second needs `link_finalize_slot`, `link_delete_slot`; the first also `system_guarantee`), and
+  `expected_is_register_generation(1,2)`. Component facts: `finalize_published`/`delete_published`, `finalizer_step_published|expected|reported|root_published|quiet`, `delete_step_shape` and the `delete_step_*` lemmas, `sip_step_safe_cases`, `root_step_published`, `slots_exclusive`. D50.
+- **LIM, item (3)** (`System_Live_Indices`): `finalizer_step_live`, `delete_step_live`, `system_step_finalizer`, `system_step_deleter`, and `live_indices_step`: under the guarantee, the slot links, `link_register_safe`, `link_expected_safe`, `link_results`, `link_markers_init`, `link_root_data`, an index of `live_indices sys'`
+  is in `live_indices sys` or is not in `system_minted_indices sys`.
+- **Still to do, in order:** (a) a conjunction `container_links` of `link_markers_init`, `link_root_data`, `link_results`, `link_register_safe`, `link_expected_safe`, with initial and step lemmas, added to the live set (the step lemma needs the earlier links in its hypotheses; `snapshot_links` has `link_finalize_slot`, `link_delete_slot`, `live_entries_created`);
+  (b) restate `live_containers` (L3) on the delete-side A11 basis, with a virtual record for a delete at `Emit_removal_list`, and prove it from `live_indices_step`, `create_indices_ok` and the delete's `preserved` (link E for `Report_deleted`; restore link G where a restore requests a dropped container);
+  (c) derive the six rely obligations and the two emission obligations; (d) L2; (e) drop the locale hypotheses and state `system_guarantee_holds_unconditional`.
+- **Locale hypotheses remaining: seven** (unchanged). Build: `isabelle build -o threads=1 -o timeout=1000 -o quick_and_dirty=false -D .` finishes clean (about two minutes, one session; `process_theories` cannot be used for new theories because the session `Snapshots` is not found as a logic from a Draft session with this ROOT).
+- Pitfalls found: in `cases rule: system_step.cases` the case variables are in order of first occurrence in the rule (`finalize_request request sip_after finalize_after`); `proof` with a chained disjunction on a negated goal picks `notI`: use `elim disjE` or `consider`; a free variable named `generation` clashes with the record field.
