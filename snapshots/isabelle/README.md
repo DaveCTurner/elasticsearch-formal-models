@@ -501,3 +501,5 @@ are the cheapest place to discover that it is wrong.
 - **Over-reliance on fixes.** If the list of required fixes grows long, the
   theorems say little about the system as it ships. Keep the list visible,
   and prioritize reviewing entries that affect the headline theorems.
+
+The safety argument of the M5 system, invariant by invariant, is in [doc/invariants.md](doc/invariants.md).

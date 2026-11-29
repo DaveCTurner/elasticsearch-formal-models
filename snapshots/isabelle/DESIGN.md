@@ -983,3 +983,5 @@ Each use case is proved from the contracts alone.
 - **M16** Much later and deliberately deferred: the full-cluster restart (JAVA-7, CS-G5, MT-G6).
 - **M17** Later, after M11: the repository object's local view of the repository data (applied `metadata`, `latestKnownRepoGen`, the cached `RepositoryData`, the non-atomic `updateState`, best-effort mode, the create's capture and read). Models JAVA-12 and restates A11's current-data assumption as a theorem (the maintainer asked for this as its own milestone).
 - **M18** Later, after M11 (not a repository-integrity property): restores in the cluster that owns the repository never fail on a missing object, and a restore that cannot be served fails before any shard is created (JAVA-9, `red` health). Strengthens RS-G2; needs the restore's data read and in-use marker as separate steps, and replaces the `restore_starts_safe` assumption (D42) by a proof.
+
+See [doc/invariants.md](doc/invariants.md) for the system's invariants in plain language (assumptions, breaking interleavings, where they will change).
