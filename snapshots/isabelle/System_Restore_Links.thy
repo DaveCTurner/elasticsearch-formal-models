@@ -1215,6 +1215,7 @@ subsection \<open>The rows of the running restores are in the data of the regist
 lemma restore_row_source:
   assumes "system_step participants sys sys'"
     and "restore_runs (system_restore sys') key = Some run" and "index \<in> restore_run_indices run"
+    and "generation (system_metadata (system_common sys)) = safe_generation (system_sip sys)"
   shows "(\<exists>run0. restore_runs (system_restore sys) key = Some run0
                  \<and> restore_run_snapshot run0 = restore_run_snapshot run
                  \<and> index \<in> restore_run_indices run0)
@@ -1266,10 +1267,9 @@ next
       with run_after runs0 have run: "run = run0" by simp
       from safe[unfolded restore_starts_safe_def, rule_format, OF run_after] none0 True
       have "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
-              = Some (restore_run_data run)
-            \<and> generation (system_metadata (system_common sys)) = safe_generation (system_sip sys)"
+              = Some (restore_run_data run)"
         by simp
-      with run data0 rows0 assms(3) show ?thesis by (auto simp: register_data_def)
+      with run data0 rows0 assms(3,4) show ?thesis by (auto simp: register_data_def)
     next
       case False
       with run_after runs0 have "restore_runs (system_restore sys) key = Some run" by simp
@@ -1301,6 +1301,7 @@ lemma link_restore_rows_step:
   assumes "system_guarantee sys" and "root_guarantee (system_root sys') (root_view (system_common sys'))"
     and "link_restores sys"
     and "link_delete_targets sys" and "link_old_data sys" and "link_restore_rows sys"
+    and register: "link_register_safe sys"
     and step: "system_step participants sys sys'"
   shows "link_restore_rows sys'"
   unfolding link_restore_rows_def
@@ -1315,7 +1316,7 @@ proof (intro allI impI)
   proof (elim disjE conjE)
     assume same: "generation (system_metadata (system_common sys'))
                     = generation (system_metadata (system_common sys))"
-    from restore_row_source[OF step run' member] show ?thesis
+    from restore_row_source[OF step run' member register[unfolded link_register_safe_def]] show ?thesis
     proof
       assume "\<exists>run0. restore_runs (system_restore sys) key = Some run0
                      \<and> restore_run_snapshot run0 = restore_run_snapshot run

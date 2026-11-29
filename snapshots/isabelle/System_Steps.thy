@@ -166,18 +166,15 @@ definition safe_data_indices :: "repository_blob_store \<Rightarrow> generation 
 
 text \<open>
   The index ids a create may take: each is an id of the safe data, an id of an entry in flight, or
-  fresh (never minted, A3 for index ids). A create does not run between the commit of a root
-  generation in the register and the master's update of its safe generation.
+  fresh (never minted, A3 for index ids).
 \<close>
 
 definition create_indices_ok :: "system \<Rightarrow> sip_event option \<Rightarrow> bool"
   where "create_indices_ok sys event =
-    ((\<forall>index \<in> event_indices event.
+    (\<forall>index \<in> event_indices event.
         index \<in> safe_data_indices (system_store (system_common sys)) (safe_generation (system_sip sys))
         \<or> index \<in> entry_indices (system_sip sys)
-        \<or> index \<notin> system_minted_indices sys)
-     \<and> (event_indices event \<noteq> {}
-         \<longrightarrow> generation (system_metadata (system_common sys)) = safe_generation (system_sip sys)))"
+        \<or> index \<notin> system_minted_indices sys)"
 
 text \<open>
   The result that the master records when it accepts a shard's report: the generation the shard
@@ -188,10 +185,7 @@ text \<open>
   The data that a restore resolves its snapshot in is the repository data of the master's safe
   generation, the data current when the restore is started (RS-R5, the generation of
   @{text restore_start} fixed by the composition). A restore that is new in a step (a record that
-  is not in the restores before) holds the data at the safe generation, and the restore is not
-  started between the commit of a root generation in the register and the master's update of its
-  safe generation, as for a create (@{text create_indices_ok}): the commit and the update are one
-  cluster-state task in the Java.
+  is not in the restores before) holds the data at the safe generation.
 \<close>
 
 definition restore_starts_safe :: "system \<Rightarrow> restore_local \<Rightarrow> bool"
@@ -199,8 +193,7 @@ definition restore_starts_safe :: "system \<Rightarrow> restore_local \<Rightarr
     (\<forall>key run. restore_runs restore_after key = Some run
        \<longrightarrow> restore_runs (system_restore sys) key \<noteq> Some run
        \<longrightarrow> repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
-             = Some (restore_run_data run)
-         \<and> generation (system_metadata (system_common sys)) = safe_generation (system_sip sys))"
+             = Some (restore_run_data run))"
 
 subsection \<open>The step relation\<close>
 

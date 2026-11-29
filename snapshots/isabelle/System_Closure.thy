@@ -213,7 +213,7 @@ proof -
     link_restores_step[OF restores step]
     link_delete_targets_step[OF delete_slot targets step]
     link_old_data_step[OF guarantee guarantee' finalize_slot delete_slot register expected old step]
-    link_restore_rows_step[OF guarantee guarantee' restores targets old rows step]
+    link_restore_rows_step[OF guarantee guarantee' restores targets old rows register step]
     link_shard_blobs_step[OF guarantee store_link shard_blobs step]
     link_marker_unique_step[OF guarantee created marker_links unique step]
     link_finalize_step[OF guarantee finalize_slot expected finalize_results finalize_data shard_copy step]

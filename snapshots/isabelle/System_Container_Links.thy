@@ -206,6 +206,7 @@ lemma system_step_sip_indices:
 
 lemma live_indices_entries:
   assumes "system_step participants sys sys'" and "index \<in> entry_indices (system_sip sys')"
+    and "generation (system_metadata (system_common sys)) = safe_generation (system_sip sys)"
   shows "index \<in> entry_indices (system_sip sys)
          \<or> index \<in> register_indices sys
          \<or> (index \<notin> system_minted_indices sys \<and> index \<in> system_minted_indices sys')"
@@ -227,7 +228,7 @@ next
     assume member: "index \<in> event_indices event"
     with ok have "create_indices_ok sys event" by auto
     with member show ?thesis
-      using minted by (auto simp: create_indices_ok_def register_indices_def safe_data_indices_def)
+      using minted assms(3) by (auto simp: create_indices_ok_def register_indices_def safe_data_indices_def)
   qed simp
 qed
 
@@ -279,6 +280,7 @@ qed
 
 lemma live_indices_restores:
   assumes "system_step participants sys sys'" and "index \<in> restore_indices (system_restore sys')"
+    and "generation (system_metadata (system_common sys)) = safe_generation (system_sip sys)"
   shows "index \<in> restore_indices (system_restore sys) \<or> index \<in> register_indices sys"
 proof (cases "Restore_component \<in> participants")
   case False
@@ -325,10 +327,9 @@ next
                                    = Some (restore_run_data run))"
     with guard have "restore_starts_safe sys restore_after" by blast
     with run after new have safe: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
-                                    = Some (restore_run_data run)
-                                   \<and> generation (system_metadata (system_common sys)) = safe_generation (system_sip sys)"
+                                    = Some (restore_run_data run)"
       unfolding restore_starts_safe_def by auto
-    with new member show ?thesis
+    with new member assms(3) show ?thesis
       by (auto simp: register_indices_def safe_data_indices_def)
   qed
 qed

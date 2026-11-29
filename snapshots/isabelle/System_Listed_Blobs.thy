@@ -320,10 +320,12 @@ next
                                    include_global_state
                                    indices)"
           using local' by simp
+        from live have register: "link_register_safe sys"
+          by (simp add: live_set_def live_set_base_def container_links_def)
         from safe[unfolded restore_starts_safe_def, rule_format, OF new_run] none
         have "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
                 = Some repository_data" "generation (system_metadata (system_common sys)) = safe_generation (system_sip sys)"
-          by (auto simp: restore_new_run_def)
+          using register by (auto simp: restore_new_run_def link_register_safe_def)
         with reach have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))"
           by (auto simp: root_protects_def safe_generation_blobs_def root_view_def)
         then show ?thesis by (simp add: system_protected_views)

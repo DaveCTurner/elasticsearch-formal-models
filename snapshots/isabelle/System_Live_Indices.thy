@@ -199,7 +199,7 @@ proof -
   then show ?thesis
   proof (elim disjE)
     assume "index \<in> entry_indices (system_sip sys')"
-    from live_indices_entries[OF assms(8) this] show ?thesis by (auto simp: live_indices_def)
+    from live_indices_entries[OF assms(8) this assms(4)[unfolded link_register_safe_def]] show ?thesis by (auto simp: live_indices_def)
   next
     assume "index \<in> shard_record_indices (system_shard sys')"
     from live_indices_records[OF assms(6,8) this] show ?thesis by (auto simp: live_indices_def)
@@ -265,7 +265,7 @@ proof -
     qed
   next
     assume "index \<in> restore_indices (system_restore sys')"
-    from live_indices_restores[OF assms(8) this] show ?thesis by (auto simp: live_indices_def)
+    from live_indices_restores[OF assms(8) this assms(4)[unfolded link_register_safe_def]] show ?thesis by (auto simp: live_indices_def)
   next
     assume "index \<in> register_indices sys'"
     from register_indices_step[OF assms(1,7,8)] this
