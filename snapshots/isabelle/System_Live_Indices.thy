@@ -255,4 +255,43 @@ proof -
   qed
 qed
 
+
+subsection \<open>The links of the containers\<close>
+
+definition container_links :: "system \<Rightarrow> bool"
+  where "container_links sys =
+    (link_markers_init sys
+     \<and> link_root_data sys
+     \<and> link_results sys
+     \<and> link_register_safe sys
+     \<and> link_expected_safe sys)"
+
+lemma container_links_initial:
+  assumes "system_initial sys"
+  shows "container_links sys"
+  using assms
+  by (simp add: container_links_def link_markers_init_initial link_root_data_initial
+      link_results_initial link_register_safe_initial link_expected_safe_initial)
+
+lemma container_links_step:
+  assumes "system_guarantee sys" and "snapshot_links sys" and "container_links sys"
+    and "system_step participants sys sys'"
+  shows "container_links sys'"
+proof -
+  from assms(2) have created: "live_entries_created sys" and finalize_slot: "link_finalize_slot sys"
+    and delete_slot: "link_delete_slot sys"
+    by (simp_all add: snapshot_links_def)
+  from assms(3) have markers: "link_markers_init sys" and data: "link_root_data sys"
+    and results: "link_results sys" and register: "link_register_safe sys"
+    and expected: "link_expected_safe sys"
+    by (simp_all add: container_links_def)
+  show ?thesis
+    unfolding container_links_def
+    using link_markers_init_step[OF markers assms(4)] link_root_data_step[OF data assms(4)]
+      link_results_step[OF assms(1) created results assms(4)]
+      link_register_safe_step[OF assms(1) finalize_slot delete_slot register assms(4)]
+      link_expected_safe_step[OF finalize_slot delete_slot expected assms(4)]
+    by blast
+qed
+
 end
