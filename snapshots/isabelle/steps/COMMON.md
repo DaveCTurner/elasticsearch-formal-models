@@ -110,3 +110,9 @@ completion only if the work is in the shared path. So:
 only when no other agent is building) and commit `doc/theory-index.md` and `doc/index/` with the message `<step id>: Regenerate the theory index`. If it fails, say so in your hand-back and do not retry more than once.
 
 For the System_* theories read `doc/system-digest.md` first: it says what each holds and where the key definitions are.
+
+## Fast builds (D61)
+
+The full build now takes about 40 seconds with `-o threads=8 -o parallel_proofs=1` (CLAUDE.md has the command), and a new theory can be checked in about 8 seconds with `process_theories` against the built
+heap (CLAUDE.md, 'The fast loop'). Develop new theories in `wip/` (not listed in `ROOT`) with the fast loop, and run the full build before each commit. Use the same `-o` options everywhere: a mismatch makes
+Isabelle rebuild the session.

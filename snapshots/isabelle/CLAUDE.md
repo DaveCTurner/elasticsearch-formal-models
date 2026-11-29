@@ -55,10 +55,12 @@ expect them to help, and do not run them as a routine step.
 ```sh
 python3 -I ../../ZenWithTerms/isabelle-simple/format_isabelle.py *.thy
 /Applications/Isabelle2025-2.app/bin/isabelle build \
-  -o threads=1 -o timeout=1000 -o quick_and_dirty=false -D .
+  -o threads=8 -o parallel_proofs=1 -o timeout=1000 -o quick_and_dirty=false -D .
 ```
 
-The formatter changes only whitespace and is idempotent. The build must finish with no errors.
+The formatter changes only whitespace and is idempotent. The build must finish with no errors. With `threads=8 -o parallel_proofs=1` a full
+rebuild of the session takes about 40 seconds on the 12-core development machine (it took about 2.5 minutes with `threads=1`; measured in M5.6, D61). Always pass the same `-o` options
+as the build, because Isabelle treats a heap built with different options as stale and rebuilds it.
 Never pass `-o quick_and_dirty` or `-o skip_proofs`, and never commit a `sorry`.
 
 ## Proof tips
@@ -83,3 +85,22 @@ recheck of the `Snapshots` session only, change a theory or delete that session'
 `-o export_theory`; regenerate it at the end of a run, see `steps/COMMON.md`). Use `grep -rn NAME doc/index`, then read that line range only.
 
 For the System_* theories (state, steps, links, live set, obligations, per-component names and the preservation proof pattern) read `doc/system-digest.md` first.
+
+## The fast loop for a new theory (about 8 seconds): `process_theories` on top of the built heap
+
+Do not rebuild the whole session to check a new theory. Build the session once (the command above), then check the new theory against its heap, in a directory that is NOT listed in `ROOT`
+(use `wip/`), importing the session's theories with the `Snapshots.` prefix:
+
+```sh
+/Applications/Isabelle2025-2.app/bin/isabelle process_theories \
+  -d . -D wip -l Snapshots \
+  -o threads=8 -o parallel_proofs=1 -o timeout=1000 -o quick_and_dirty=false \
+  -O Wip_Theory 2>&1 | grep -B2 -A22 "At command\|Timeout\|rror\|Finished" | head -60
+```
+
+- `theory Wip_Theory imports "Snapshots.System_Closure" begin ... end` (the heap supplies every theory of `Snapshots`, so only the new theory is checked: about 1 second plus about 7 seconds to load
+  the heap). Name several theories on the command line if they import each other.
+- The `-o` options MUST be identical to the build's (`threads=8 -o parallel_proofs=1 -o timeout=1000 -o quick_and_dirty=false`). With different options Isabelle rebuilds `Snapshots` first (about 40 seconds).
+- The heap does not exist while a full build is running (Isabelle removes it at the start), so do not run this concurrently with a build.
+- Editing a theory that is already in `Snapshots` needs the full rebuild. When a `wip/` theory builds, move it to the session directory, list it in `ROOT` and commit. An unfinished one stays in `wip/`, is committed
+  as `<step id>: WIP ...` and is listed in your hand-back (D45).

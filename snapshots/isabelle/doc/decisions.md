@@ -420,3 +420,10 @@ Entry format:
     of the finalizer and delete positions, so it is not done in the middle of M5.6. To decide after M5.6, ideally before the fault milestones, which would otherwise carry the window.
   - Why: the review of the invariants against the Java found it; the cost is the interruption.
   - Risk and how to reverse: none now. The guards D40 and D42 stay and model the atomicity until then.
+- **D61: Faster builds: `threads=8 -o parallel_proofs=1` and a `process_theories` loop for new theories** (my decision, from the user's request for a faster feedback loop)
+  - Decision: measured on the 12-core development machine in M5.6, a full clean rebuild of `Snapshots` takes 47 s with `threads=4 -o parallel_proofs=1` and 37 s with `threads=8 -o parallel_proofs=1`, against about 2.5
+    minutes with `threads=1`. A new theory in `wip/` (not in `ROOT`) importing `Snapshots.<Theory>` is checked in about 8 s (heap load about 7 s, theory about 1 s) by
+    `process_theories -d . -D wip -l Snapshots` with the same `-o` options as the build. `CLAUDE.md` and `steps/COMMON.md` are updated.
+  - Why: agents were spending about 40 minutes before their first commit, mostly in 2.5-minute full builds (a transcript trace of one agent: 10 builds, 6 failed).
+  - Risk and how to reverse: more threads use more memory (not observed to matter on this machine) and may change timings; revert to `threads=1` in `CLAUDE.md`. A previous report that `process_theories` does not work for a new theory
+    was an option mismatch or the wrong logic: with `-l Snapshots` and identical options it works.
