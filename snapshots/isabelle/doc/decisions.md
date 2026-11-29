@@ -411,3 +411,11 @@ Entry format:
   - Decision: `obligation_removal_finalize_list_unprotected` and `obligation_removal_delete_list_unprotected` said that the list a finalize or a delete emits avoids the protected set, so the guard of `removal_create_record` does not block the emission. No proof used them. A blocked step is not a step, so the safety result does not need them; that the emission is never blocked is a progress property, outside the scope (feedback: safety, not liveness). They are deleted from `system_obligations`, which keeps `obligation_marker_previous` and `obligation_removal_listed_blobs_unprotected`.
   - Why: unused hypotheses; discharging them is the same work as P1 for the lists, which is needed anyway for the two that remain.
   - Risk and how to reverse: if the coordinator wants the non-blocking statement, restate it as a theorem once P1 for the lists is proved (it is the list-shape lemma applied to the emission).
+- **D60: Making the SIP commit atomic with the register's safe-generation update is deferred until M5.6 is done** (my decision, invariant review)
+  - Decision: in the Java the commit is one cluster-state task (`BlobStoreRepository.java` L3221-3262: set `generation` and `pendingGeneration`, apply the state filter, re-base the entries via
+    `updateRepositoryGenerationsIfNecessary`, L3395-3425). The model splits it into `root_publish_finalize` / `root_publish_delete` followed later by `finalize_report` / `delete_report`, and
+    the window between them produces `link_register_safe`, `link_expected_safe` and the D40 and D42 guards. Making the SIP commit a participant of the root-publish step (one joint step; for the
+    delete, split `finish_delete_state` into the commit part at the register step and the removal part at the report) would drop those, for an estimated 300 to 600 lines. It is a large refactor
+    of the finalizer and delete positions, so it is not done in the middle of M5.6. To decide after M5.6, ideally before the fault milestones, which would otherwise carry the window.
+  - Why: the review of the invariants against the Java found it; the cost is the interruption.
+  - Risk and how to reverse: none now. The guards D40 and D42 stay and model the atomicity until then.
