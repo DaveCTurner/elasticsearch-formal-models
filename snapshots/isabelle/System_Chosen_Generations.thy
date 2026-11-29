@@ -388,4 +388,239 @@ lemma shard_step_news:
     write_generation_blob_def upload_data_blob_def write_shard_level_snapshot_blob_def report_shard_result_def
   by (elim disjE exE conjE) (auto simp: news_of_def shard_record_new_start split: option.splits)
 
+
+subsection \<open>What a step does to the master's events and to the used generations\<close>
+
+lemma system_step_sip_generations:
+  assumes "system_step participants sys sys'" and "system_sip sys' \<noteq> system_sip sys"
+  shows "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
+                 \<and> (\<forall>snapshot_id index shard generation.
+                      event = Some (Receive_shard_result
+                                      (Shard_snapshot_result
+                                           snapshot_id
+                                           index
+                                           shard
+                                           (Shard_snapshot_success generation)))
+                      \<longrightarrow> (\<exists>uuid. generation = Shard_generation uuid
+                                \<and> system_shard sys (index, shard) = Some (Report_result
+                                                                              snapshot_id
+                                                                              index
+                                                                              shard
+                                                                              uuid)
+                                \<and> system_shard sys' = (system_shard sys)((index, shard) := None)
+                                \<and> chosen_uuids (system_common sys') = chosen_uuids (system_common sys)))
+                 \<and> (\<forall>generation new_shard_generations.
+                      event = Some (Receive_delete_done generation new_shard_generations)
+                      \<longrightarrow> (\<exists>run rewrite_map new_data removals.
+                             system_delete sys = Some (Report_deleted
+                                                           run
+                                                           rewrite_map
+                                                           new_data
+                                                           generation
+                                                           removals)
+                             \<and> new_shard_generations = delete_done_shard_generations new_data))"
+  using assms
+proof (cases rule: system_step.cases)
+  case (sip_alone event sip_after)
+  then show ?thesis by (auto simp: sip_local_event_def split: option.splits sip_event.splits)
+next
+  case (shard_result result shard_after shared_after sip_after)
+  from shard_result(2) have step: "shard_snapshotter_step
+                                       (system_shard sys)
+                                       (shard_view (system_common sys))
+                                       (Some result)
+                                       shard_after
+                                       shared_after" by simp
+  have "\<forall>snapshot_id index shard generation.
+          result = Shard_snapshot_result snapshot_id index shard (Shard_snapshot_success generation)
+          \<longrightarrow> (\<exists>uuid. generation = Shard_generation uuid
+                    \<and> system_shard sys (index, shard) = Some (Report_result
+                                                                  snapshot_id
+                                                                  index
+                                                                  shard
+                                                                  uuid)
+                    \<and> shard_after = (system_shard sys)((index, shard) := None)
+                    \<and> chosen_uuids shared_after = chosen_uuids (system_common sys))"
+    using step
+    unfolding shard_snapshotter_step_def report_shard_result_def
+    by (auto simp: shard_view_def)
+  then show ?thesis using shard_result by (auto simp: shard_inject_def)
+next
+  case (finalize_request request sip_after finalize_after)
+  then show ?thesis by auto
+next
+  case (finalize_report response finalize_after sip_after)
+  then show ?thesis by auto
+next
+  case (delete_request request sip_after delete_after)
+  then show ?thesis by auto
+next
+  case (delete_report reported_generation reported_shards delete_after sip_after)
+  from delete_step_report_data[OF delete_report(2)]
+  show ?thesis using delete_report by auto
+qed auto
+
+lemma delete_generations_shape:
+  assumes "delete_step
+               (system_delete sys)
+               (delete_view (system_common sys))
+               event
+               delete_after
+               (delete_view (system_common sys))"
+    and "system_delete sys' = delete_after" and "system_shard sys' = system_shard sys"
+  shows "system_delete sys' = system_delete sys
+         \<or> (\<exists>event shared'.
+              delete_step
+                  (system_delete sys)
+                  (delete_view (system_common sys))
+                  event
+                  (system_delete sys')
+                  shared'
+              \<and> (\<forall>uuid. uuid \<in> chosen_uuids shared' \<longrightarrow> uuid \<notin> chosen_uuids (system_common sys)
+                       \<longrightarrow> uuid \<in> chosen_uuids (system_common sys'))
+              \<and> system_shard sys' = system_shard sys)"
+  using assms
+  by (intro disjI2 exI[of _ event] exI[of _ "delete_view (system_common sys)"] conjI)
+     (simp_all add: delete_view_def)
+
+lemma system_step_delete_generations:
+  assumes "system_step participants sys sys'"
+  shows "system_delete sys' = system_delete sys
+         \<or> (\<exists>event shared'.
+              delete_step
+                  (system_delete sys)
+                  (delete_view (system_common sys))
+                  event
+                  (system_delete sys')
+                  shared'
+              \<and> (\<forall>uuid. uuid \<in> chosen_uuids shared' \<longrightarrow> uuid \<notin> chosen_uuids (system_common sys)
+                       \<longrightarrow> uuid \<in> chosen_uuids (system_common sys'))
+              \<and> system_shard sys' = system_shard sys)"
+  using assms
+proof (cases rule: system_step.cases)
+  case (delete_alone delete_after shared_after)
+  then show ?thesis
+    by (intro disjI2 exI[of _ None] exI[of _ shared_after] conjI) (auto simp: delete_inject_def)
+next
+  case (delete_request request sip_after delete_after)
+  then have eq1: "system_delete sys' = delete_after" and eq2: "system_shard sys' = system_shard sys" by simp_all
+  show ?thesis by (rule delete_generations_shape[OF delete_request(3) eq1 eq2])
+next
+  case (root_request_delete request delete_after root_after)
+  then have eq1: "system_delete sys' = delete_after" and eq2: "system_shard sys' = system_shard sys" by simp_all
+  show ?thesis by (rule delete_generations_shape[OF root_request_delete(2) eq1 eq2])
+next
+  case (root_publish_delete result root_after shared_after delete_after)
+  then have eq1: "system_delete sys' = delete_after" and eq2: "system_shard sys' = system_shard sys" by simp_all
+  show ?thesis by (rule delete_generations_shape[OF root_publish_delete(3) eq1 eq2])
+next
+  case (delete_report reported_generation reported_shards delete_after sip_after)
+  then have eq1: "system_delete sys' = delete_after" and eq2: "system_shard sys' = system_shard sys" by simp_all
+  show ?thesis by (rule delete_generations_shape[OF delete_report(2) eq1 eq2])
+next
+  case (delete_list request delete_after removal_after)
+  then have eq1: "system_delete sys' = delete_after" and eq2: "system_shard sys' = system_shard sys" by simp_all
+  show ?thesis by (rule delete_generations_shape[OF delete_list(2) eq1 eq2])
+qed auto
+
+definition news_distinct :: "system \<Rightarrow> bool"
+  where "news_distinct sys =
+    (\<forall>key other uuid. uuid \<in> news_of (system_shard sys key) \<longrightarrow> uuid \<in> news_of (system_shard sys other)
+       \<longrightarrow> key = other)"
+
+lemma system_step_news:
+  assumes "system_guarantee sys" and "news_distinct sys" and "system_step participants sys sys'"
+  shows "news_distinct sys'"
+    and "\<forall>uuid. uuid \<in> record_news (system_shard sys') \<longrightarrow> uuid \<in> record_news (system_shard sys)
+                                                         \<or> uuid \<notin> chosen_uuids (system_common sys)"
+proof -
+  have main: "news_distinct sys'
+              \<and> (\<forall>uuid. uuid \<in> record_news (system_shard sys') \<longrightarrow>
+uuid \<in> record_news (system_shard sys) \<or> uuid \<notin> chosen_uuids (system_common sys))"
+  proof -
+    from system_step_shard_sip[OF assms(3)]
+    consider (same) "system_shard sys' = system_shard sys"
+      | (moved) event shard_after shared_after where
+          "shard_snapshotter_step
+               (system_shard sys)
+               (shard_view (system_common sys))
+               event
+               shard_after
+               shared_after"
+          "system_shard sys' = shard_after"
+      by blast
+    then show ?thesis
+    proof cases
+      case same
+      with assms(2) show ?thesis by (simp add: news_distinct_def record_news_def)
+    next
+      case moved
+      then obtain event shard_after shared_after where
+        step: "shard_snapshotter_step
+                   (system_shard sys)
+                   (shard_view (system_common sys))
+                   event
+                   shard_after
+                   shared_after"
+        and after: "system_shard sys' = shard_after" by blast
+    from shard_step_news[OF step] have changed: "\<forall>key. shard_after key = system_shard sys key
+                                                       \<or> (\<forall>uuid \<in> news_of (shard_after key). uuid \<in> news_of (system_shard sys key)
+                                                                                             \<or> uuid \<notin> chosen_uuids (system_common sys))"
+      and unique: "\<forall>key other. shard_after key \<noteq> system_shard sys key \<longrightarrow> shard_after other \<noteq> system_shard sys other
+                    \<longrightarrow> key = other"
+      by (simp_all add: shard_view_def)
+    have origin: "\<And>key uuid. uuid \<in> news_of (shard_after key) \<Longrightarrow>
+        uuid \<in> news_of (system_shard sys key)
+        \<or> (uuid \<notin> chosen_uuids (system_common sys) \<and> shard_after key \<noteq> system_shard sys key)"
+      using changed by metis
+    have "news_distinct sys'"
+      unfolding news_distinct_def after
+    proof (intro allI impI)
+      fix key other uuid
+      assume first: "uuid \<in> news_of (shard_after key)" and second: "uuid \<in> news_of (shard_after other)"
+      from origin[OF first] origin[OF second] show "key = other"
+      proof (elim disjE conjE)
+        assume "uuid \<in> news_of (system_shard sys key)" "uuid \<in> news_of (system_shard sys other)"
+        with assms(2) show ?thesis unfolding news_distinct_def by blast
+      next
+        assume "uuid \<in> news_of (system_shard sys key)" "uuid \<notin> chosen_uuids (system_common sys)"
+        with news_chosen[OF assms(1)] show ?thesis by blast
+      next
+        assume "uuid \<notin> chosen_uuids (system_common sys)" "shard_after key \<noteq> system_shard sys key"
+          "uuid \<in> news_of (system_shard sys other)"
+        with news_chosen[OF assms(1)] show ?thesis by blast
+      next
+        assume "uuid \<notin> chosen_uuids (system_common sys)" "shard_after key \<noteq> system_shard sys key"
+          "uuid \<notin> chosen_uuids (system_common sys)" "shard_after other \<noteq> system_shard sys other"
+        with unique show ?thesis by blast
+      qed
+    qed
+    moreover have "\<forall>uuid. uuid \<in> record_news shard_after \<longrightarrow> uuid \<in> record_news (system_shard sys)
+                                                           \<or> uuid \<notin> chosen_uuids (system_common sys)"
+    proof (intro allI impI)
+      fix uuid
+      assume "uuid \<in> record_news shard_after"
+      then obtain key where "uuid \<in> news_of (shard_after key)" unfolding record_news_def by blast
+      from origin[OF this] show "uuid \<in> record_news (system_shard sys)
+                                 \<or> uuid \<notin> chosen_uuids (system_common sys)"
+        unfolding record_news_def by blast
+    qed
+    ultimately show ?thesis using after by simp
+    qed
+  qed
+  from main show "news_distinct sys'" by blast
+  from main show "\<forall>uuid. uuid \<in> record_news (system_shard sys') \<longrightarrow> uuid \<in> record_news (system_shard sys)
+                                                                  \<or> uuid \<notin> chosen_uuids (system_common sys)" by blast
+qed
+
+lemma used_generations_grow:
+  assumes "system_guarantee sys" and "news_distinct sys" and "system_step participants sys sys'"
+  shows "used_generations sys \<subseteq> used_generations sys'"
+proof -
+  from system_step_store(3)[OF assms(1) assms(3)] have chosen: "chosen_uuids (system_common sys)
+        \<subseteq> chosen_uuids (system_common sys')" .
+  from system_step_news(2)[OF assms] show ?thesis
+    using chosen by (auto simp: used_generations_def)
+qed
+
 end
