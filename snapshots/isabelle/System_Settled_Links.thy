@@ -172,4 +172,277 @@ next
     by (auto intro: entry_settled_trans)
 qed (use assms(2) in \<open>auto intro: bexI[of _ entry'] simp: entry_settled_refl\<close>)
 
+
+section \<open>A published shard blob has its marker, or its shard has reported\<close>
+
+text \<open>
+  A shard snapshot blob in the store names a shard whose marker is still published, or whose
+  entry (every entry of the snapshot) no longer has the shard to do: the shard reported, which
+  removed the marker. So a marker published now (for a shard that is still to do) finds no blob.
+\<close>
+
+definition link_shard_blobs :: "system \<Rightarrow> bool"
+  where "link_shard_blobs sys =
+    (\<forall>snapshot_id index shard.
+       system_store (system_common sys) (Shard_snapshot_blob index shard snapshot_id) \<noteq> None
+       \<longrightarrow> (\<exists>previous. Init_marker snapshot_id index shard previous \<in> system_markers (system_common sys))
+         \<or> (\<forall>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
+              \<longrightarrow> shard_settled (shards entry (index, shard))))"
+
+lemma link_shard_blobs_initial:
+  assumes "system_initial sys"
+  shows "link_shard_blobs sys"
+proof -
+  from assms have "system_store (system_common sys) = Map.empty"
+    by (simp add: system_initial_def shard_initial_def shard_view_def)
+  then show ?thesis by (simp add: link_shard_blobs_def)
+qed
+
+lemma shard_step_none_markers:
+  assumes "shard_snapshotter_step records shared None records' shared'"
+  shows "shard_markers shared' = shard_markers shared"
+  using assms
+  by (auto simp: shard_snapshotter_step_def start_shard_snapshot_def read_shard_generation_blob_def
+      write_generation_blob_def upload_data_blob_def write_shard_level_snapshot_blob_def)
+
+lemma sip_step_receive_settled:
+  assumes "sip_step
+               state
+               (Some (Receive_shard_result (Shard_snapshot_result snapshot_id index shard outcome)))
+               state'"
+    and "distinct_snapshots state" and "entry' \<in> set (entries state')"
+    and "snapshot entry' = snapshot_id"
+  shows "shard_settled (shards entry' (index, shard))"
+  using assms(1)
+proof (cases rule: sip_step.cases)
+  case (update_shard_snapshot_status generation before entry after previous)
+  from assms(2) update_shard_snapshot_status
+  have distinct: "distinct (map snapshot (before @ entry # after))"
+    by (simp add: distinct_snapshots_def)
+  from assms(3) update_shard_snapshot_status
+  have "entry' \<in> set before
+        \<or> entry' \<in> set (hand_over_shard (index, shard) generation after)
+        \<or> entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Snapshots_In_Progress.Shard_success generation)\<rparr>"
+    by auto
+  then show ?thesis
+  proof (elim disjE)
+    assume "entry' \<in> set before"
+    with assms(4) update_shard_snapshot_status show ?thesis by auto
+  next
+    assume "entry' \<in> set (hand_over_shard (index, shard) generation after)"
+    from hand_over_shard_settled[OF this] obtain other where
+      "other \<in> set after" "entry_settled other entry'" by blast
+    with assms(4) distinct update_shard_snapshot_status
+    show ?thesis by (auto simp: entry_settled_def)
+  next
+    assume "entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Snapshots_In_Progress.Shard_success generation)\<rparr>"
+    then show ?thesis by (simp add: shard_settled_def)
+  qed
+qed
+
+lemma system_step_marker_lost:
+  assumes "system_step participants sys sys'" and "system_guarantee sys"
+    and "Init_marker snapshot_id index shard previous \<in> system_markers (system_common sys)"
+    and "Init_marker snapshot_id index shard previous \<notin> system_markers (system_common sys')"
+  shows "\<exists>new. sip_step
+                   (system_sip sys)
+                   (Some (Receive_shard_result (Shard_snapshot_result
+                                                    snapshot_id
+                                                    index
+                                                    shard
+                                                    (Shard_snapshot_success (Shard_generation new)))))
+                   (system_sip sys')
+               \<and> system_store (system_common sys') = system_store (system_common sys)"
+proof (cases "Shard_component \<in> participants")
+  case False
+  from system_step_markers[OF assms(1) False] assms(3,4) marker_published_adds(1)
+  show ?thesis by blast
+next
+  case True
+  from assms(1) True show ?thesis
+  proof (cases rule: system_step.cases)
+    case (shard_alone shard_after shared_after)
+    then have step: "shard_snapshotter_step
+                         (system_shard sys)
+                         (shard_view (system_common sys))
+                         None
+                         shard_after
+                         shared_after"
+      and eq: "sys' = sys\<lparr>
+        system_shard  := shard_after,
+        system_common := shard_inject shared_after (system_common sys)
+      \<rparr>"
+      by blast+
+    from shard_step_none_markers[OF step] assms(3,4) eq
+    show ?thesis
+      by (auto simp: shard_inject_def shard_view_def)
+  next
+    case (shard_result result shard_after shared_after sip_after)
+    then have step: "shard_snapshotter_step
+                         (system_shard sys)
+                         (shard_view (system_common sys))
+                         (Some result)
+                         shard_after
+                         shared_after"
+      and sip: "sip_step (system_sip sys) (Some (Receive_shard_result result)) sip_after"
+      and eq: "sys' = sys\<lparr>
+        system_sip    := sip_after,
+        system_shard  := shard_after,
+        system_common := (shard_inject shared_after (system_common sys))\<lparr>
+          system_results := record_shard_result result (system_results (system_common sys))\<rparr>
+      \<rparr>"
+      by blast+
+    from step obtain snapshot index' shard' new where
+      result: "result = Shard_snapshot_result
+                            snapshot
+                            index'
+                            shard'
+                            (Shard_snapshot_success (Shard_generation new))"
+      and report: "report_shard_result
+                       snapshot
+                       index'
+                       shard'
+                       new
+                       (system_shard sys)
+                       (shard_view (system_common sys))
+                       shard_after
+                       shared_after"
+      by (auto simp: shard_snapshotter_step_def)
+    from report have shared_eq: "shared_after = (shard_view (system_common sys))\<lparr>shard_markers :=
+        {marker \<in> shard_markers (shard_view (system_common sys)). marker_target marker \<noteq> (snapshot, index', shard')}\<rparr>"
+      by (simp add: report_shard_result_def)
+    from assms(3,4) eq shared_eq have target: "(snapshot_id, index, shard) = (snapshot, index', shard')"
+      by (auto simp: shard_inject_def shard_view_def)
+    with result sip eq shared_eq show ?thesis
+      by (auto simp: shard_inject_def shard_view_def)
+  qed auto
+qed
+
+lemma link_shard_blobs_step:
+  assumes "system_guarantee sys" and "link_store sys" and "link_shard_blobs sys"
+    and "system_step participants sys sys'"
+  shows "link_shard_blobs sys'"
+proof -
+  from assms(1) have distinct: "distinct_snapshots (system_sip sys)"
+    by (simp add: system_guarantee_def sip_guarantee_def)
+  show ?thesis
+    unfolding link_shard_blobs_def
+  proof (intro allI impI)
+    fix snapshot_id index shard
+    assume present': "system_store (system_common sys') (Shard_snapshot_blob index shard snapshot_id) \<noteq> None"
+    show "(\<exists>previous. Init_marker snapshot_id index shard previous \<in> system_markers (system_common sys'))
+          \<or> (\<forall>entry \<in> set (entries (system_sip sys')). snapshot entry = snapshot_id
+               \<longrightarrow> shard_settled (shards entry (index, shard)))"
+    proof (cases "system_store (system_common sys) (Shard_snapshot_blob index shard snapshot_id) = None")
+      case none: True
+      from store_new_blob[OF assms(1,4) none present']
+      obtain operation where
+        operation: "system_shard sys (index, shard) = Some operation"
+        "shard_position_target operation = (snapshot_id, index, shard)"
+        by auto
+      from assms(1) have shard_g: "shard_guarantee (system_shard sys) (shard_view (system_common sys))"
+        by (simp add: system_guarantee_def)
+      from shard_record_marker[OF shard_g operation]
+      obtain previous where
+        marker: "Init_marker snapshot_id index shard previous \<in> system_markers (system_common sys)"
+        by (auto simp: shard_view_def)
+      have "Init_marker snapshot_id index shard previous \<in> system_markers (system_common sys')"
+      proof (rule ccontr)
+        assume lost: "\<not> ?thesis"
+        from system_step_marker_lost[OF assms(4,1) marker lost] none present'
+        show False by simp
+      qed
+      then show ?thesis by blast
+    next
+      case False
+      then have store_before: "system_store (system_common sys) (Shard_snapshot_blob
+                                                                     index
+                                                                     shard
+                                                                     snapshot_id) \<noteq> None"
+        by simp
+    from system_step_store(1)[OF assms(1,4)] store_before present'
+    have store_same: "system_store (system_common sys') (Shard_snapshot_blob index shard snapshot_id)
+                        = system_store (system_common sys) (Shard_snapshot_blob
+                                                                index
+                                                                shard
+                                                                snapshot_id)"
+      by auto
+    from assms(3) store_before have old: "(\<exists>previous. Init_marker snapshot_id index shard previous
+                                           \<in> system_markers (system_common sys))
+                                          \<or> (\<forall>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
+                                               \<longrightarrow> shard_settled (shards entry (index, shard)))"
+      by (simp add: link_shard_blobs_def)
+    from assms(2) store_before have created: "snapshot_id \<in> system_created sys"
+      by (simp add: link_store_def)
+    show ?thesis
+    proof (cases "\<exists>previous. Init_marker snapshot_id index shard previous \<in> system_markers (system_common sys)")
+      case True
+      then obtain previous where marker: "Init_marker snapshot_id index shard previous
+                                           \<in> system_markers (system_common sys)" by blast
+      show ?thesis
+      proof (cases "Init_marker snapshot_id index shard previous \<in> system_markers (system_common sys')")
+        case True
+        then show ?thesis by blast
+      next
+        case False
+        from system_step_marker_lost[OF assms(4,1) marker False]
+        obtain new where
+          sip: "sip_step
+                    (system_sip sys)
+                    (Some (Receive_shard_result (Shard_snapshot_result
+                                                     snapshot_id
+                                                     index
+                                                     shard
+                                                     (Shard_snapshot_success (Shard_generation new)))))
+                    (system_sip sys')" by blast
+        from sip_step_receive_settled[OF sip distinct]
+        show ?thesis by blast
+      qed
+    next
+      case False
+      with old have settled: "\<forall>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
+                                \<longrightarrow> shard_settled (shards entry (index, shard))" by blast
+      from system_step_sip_events[OF assms(4)] show ?thesis
+      proof
+        assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
+        with settled show ?thesis by simp
+      next
+        assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
+                        \<and> system_created sys' = system_created sys \<union> event_snapshots event
+                        \<and> event_snapshots event \<inter> system_created sys = {}
+                        \<and> (\<forall>snapshot_id expected. event = Some (Send_finalize_request (Finalize_start snapshot_id expected))
+                             \<longrightarrow> Finalize_component \<in> participants)
+                        \<and> (\<forall>snapshot_id published. event = Some (Receive_finalize_response
+                                                              (Finalize_done snapshot_id published))
+                             \<longrightarrow> Finalize_component \<in> participants)
+                        \<and> (\<forall>targets expected. event = Some (Send_delete_request (Delete_start targets expected))
+                             \<longrightarrow> Delete_component \<in> participants)
+                        \<and> (\<forall>published reported_shards. event = Some (Receive_delete_done published reported_shards)
+                             \<longrightarrow> Delete_component \<in> participants)"
+        then obtain event where sip: "sip_step (system_sip sys) event (system_sip sys')"
+          and fresh: "event_snapshots event \<inter> system_created sys = {}" by blast
+        have "\<forall>entry' \<in> set (entries (system_sip sys')). snapshot entry' = snapshot_id
+                \<longrightarrow> shard_settled (shards entry' (index, shard))"
+        proof (intro ballI impI)
+          fix entry'
+          assume member: "entry' \<in> set (entries (system_sip sys'))" and named: "snapshot entry' = snapshot_id"
+          from sip_step_entries_settled[OF sip member]
+          show "shard_settled (shards entry' (index, shard))"
+          proof
+            assume "\<exists>entry \<in> set (entries (system_sip sys)). entry_settled entry entry'"
+            then obtain entry where "entry \<in> set (entries (system_sip sys))" "entry_settled entry entry'" by blast
+            with named settled show ?thesis by (auto simp: entry_settled_def)
+          next
+            assume "\<exists>snapshot_id' keys. event = Some (Create_snapshot snapshot_id' keys)
+                                        \<and> snapshot entry' = snapshot_id'"
+            with named fresh created show ?thesis by (auto simp: event_snapshots_def)
+          qed
+        qed
+        then show ?thesis by blast
+      qed
+    qed
+    qed
+  qed
+qed
+
 end
