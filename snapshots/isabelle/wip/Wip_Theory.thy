@@ -2800,4 +2800,82 @@ proof (intro allI impI)
   qed
 qed
 
+section \<open>K3b: the generation of a shard snapshot in flight is not in the removal list\<close>
+
+primrec record_generation :: "shard_snapshot \<Rightarrow> (index_id \<times> shard_id \<times> uuid) option"
+  where "record_generation (Read_history snapshot_id index shard previous) = None"
+  | "record_generation (Write_generation snapshot_id index shard history) = None"
+  | "record_generation (Upload_data snapshot_id index shard new files outstanding) = Some (index, shard, new)"
+  | "record_generation (Report_result snapshot_id index shard new) = Some (index, shard, new)"
+
+definition link_flight_removals :: "system \<Rightarrow> bool"
+  where "link_flight_removals sys =
+    (\<forall>run rewrite_map new_data published removals key operation index shard new.
+       system_delete sys = Some (Emit_removal_list run rewrite_map new_data published removals)
+       \<longrightarrow> system_shard sys key = Some operation
+       \<longrightarrow> record_generation operation = Some (index, shard, new)
+       \<longrightarrow> fst removals \<inter> generation_blobs (system_store (system_common sys)) index shard new = {})"
+
+lemma link_flight_removals_initial:
+  assumes "system_initial sys"
+  shows "link_flight_removals sys"
+  using assms by (simp add: link_flight_removals_def system_initial_def shard_initial_def)
+
+lemma record_generation_present:
+  assumes "system_guarantee sys" and "system_shard sys key = Some operation"
+    and "record_generation operation = Some (index, shard, new)"
+  shows "system_store (system_common sys) (Shard_generation_blob index shard new) \<noteq> None"
+proof -
+  from assms(1) have "shard_guarantee (system_shard sys) (shard_view (system_common sys))"
+    by (simp add: system_guarantee_def)
+  then have "shard_record_sound key operation (shard_view (system_common sys))"
+    using assms(2) by (cases key) (simp add: shard_guarantee_def)
+  then have ok: "shard_position_ok (shard_view (system_common sys)) operation"
+    by (simp add: shard_record_sound_def)
+  from assms(3) ok show ?thesis
+    by (cases operation)
+       (auto simp: shard_generation_blob_ok_def shard_view_def)
+qed
+
+lemma system_step_shard_cases:
+  assumes "system_step participants sys sys'"
+  shows "system_shard sys' = system_shard sys
+         \<or> (\<exists>event shard_after shared_after.
+              shard_snapshotter_step (system_shard sys) (shard_view (system_common sys)) event shard_after shared_after
+              \<and> system_shard sys' = shard_after
+              \<and> system_store (system_common sys') = shard_store shared_after
+              \<and> system_delete sys' = system_delete sys)"
+  using assms by (cases rule: system_step.cases) (auto simp: shard_inject_def)
+
+lemma system_step_delete_emit_origin:
+  assumes "system_step participants sys sys'"
+    and "system_delete sys' = Some (Emit_removal_list run rewrite_map new_data published removals)"
+  shows "system_delete sys = Some (Emit_removal_list run rewrite_map new_data published removals)
+         \<or> system_delete sys = Some (Report_deleted run rewrite_map new_data published removals)"
+  using assms
+  by (cases rule: system_step.cases) (auto dest: delete_step_emit)
+
+lemma record_generation_start [simp]:
+  "record_generation (shard_start_position snapshot_id index shard previous) = None"
+  by (cases previous) simp_all
+
+lemma shard_step_flight:
+  assumes step: "shard_snapshotter_step records shared event records' shared'"
+    and present: "records' key = Some operation'"
+    and generation: "record_generation operation' = Some (index, shard, new)"
+  shows "(\<exists>operation. records key = Some operation \<and> record_generation operation = Some (index, shard, new))
+         \<or> (\<exists>snapshot_id history reused new_files.
+               records key = Some (Write_generation snapshot_id index shard history)
+               \<and> reused \<subseteq> listed_files history
+               \<and> new \<notin> chosen_uuids shared
+               \<and> data_file_uuid ` new_files \<inter> chosen_uuids shared = {}
+               \<and> shard_store shared' (Shard_generation_blob index shard new)
+                   = Some (Shard_generation_content
+                             (with_added_snapshot history (snapshot_name_of snapshot_id) (reused \<union> new_files))))"
+  using assms
+  unfolding shard_snapshotter_step_def start_shard_snapshot_def read_shard_generation_blob_def
+    write_generation_blob_def upload_data_blob_def write_shard_level_snapshot_blob_def
+    report_shard_result_def write_blob_def write_blob_effect_def
+  by (elim disjE exE conjE) (auto split: if_splits option.splits)
+
 end
