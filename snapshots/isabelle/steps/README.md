@@ -44,10 +44,10 @@ names and invariants earlier ones chose.
 | M5-R | [M5-R.md](M5-R.md) | Review and refactor M5 | done (8dd0f98); the oversized theories that remain are accepted, D69 |
 | M5-C | [M5-C.md](M5-C.md) | Contract review of M5 | done (21dce3e) |
 | M6.1 | [M6-1.md](M6-1.md) | Use case: create a snapshot, from the contracts | done (see M6-1-report.md; the delete targets guard stays an assumption) |
-| M6.2 | M6-2.md | Use case: delete, `delete_is_all_or_nothing`, non-vacuous `delete_started` | todo |
-| M6.3 | M6-3.md | Use case: concurrent snapshots | todo |
-| M6.4 | M6-4.md | Use case: snapshot and delete concurrently, abort, dedup-versus-delete | todo |
-| M6.5 | M6-5.md | Use case: restore alongside create and delete | todo |
+| M6.2 | [M6-2.md](M6-2.md) | Use case: delete, `delete_is_all_or_nothing`, non-vacuous `delete_started` | todo |
+| M6.3 | [M6-2.md](M6-2.md) | Use case: concurrent snapshots | todo |
+| M6.4 | [M6-2.md](M6-2.md) | Use case: snapshot and delete concurrently, abort, dedup-versus-delete | todo |
+| M6.5 | [M6-2.md](M6-2.md) | Use case: restore alongside create and delete | todo |
 | M6.6 | M6-6.md | Headline theorems at the system layer; retire the monolith | todo |
 | M6-R | M6-R.md | Review and refactor M6 | todo |
 | M6-C | M6-C.md | Contract review of M6 | todo |
