@@ -1,5 +1,5 @@
 theory System_Removal_Obligations
-  imports System_Settled_Links
+  imports System_Shard_Generation_Links
 begin
 
 section \<open>The rely obligations of the removal tails that follow from the live set\<close>
