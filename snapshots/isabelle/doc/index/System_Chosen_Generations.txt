@@ -36,5 +36,5 @@ lemma used_generations_grow L594-L602
 definition link_generations_chosen L614-L621
 lemma link_generations_chosen_initial L623-L636
 lemma link_generations_chosen_step L638-L917
-definition live_set L921-L945
-lemma live_set_initial L947-L965
+definition live_set L921-L946
+lemma live_set_initial L948-L966

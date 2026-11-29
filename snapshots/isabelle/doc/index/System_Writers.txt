@@ -14,5 +14,5 @@ lemma record_read_uuid_used L230-L259
 lemma shard_step_store(1) L266-L311
 lemma shard_step_store(2) L266-L311
 lemma root_step_store L317-L364
-lemma delete_step_fresh L371-L455
-lemma removal_step_store L462-L489
+lemma delete_step_fresh L371-L460
+lemma removal_step_store L467-L494

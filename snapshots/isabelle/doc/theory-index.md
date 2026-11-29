@@ -94,8 +94,8 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | Snapshots_In_Progress_Write_Slot | 617 | 13 |
 | Snapshots_Service | 124 | 6 |
 | System | 318 | 23 |
-| System_Chosen_Generations | 968 | 39 |
-| System_Closure | 376 | 20 |
+| System_Chosen_Generations | 969 | 39 |
+| System_Closure | 377 | 20 |
 | System_Confinement | 443 | 9 |
 | System_Container_Links | 414 | 14 |
 | System_Data_Wellformed | 497 | 21 |
@@ -127,7 +127,8 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Step_Writes | 390 | 9 |
 | System_Steps | 461 | 15 |
 | System_Store_Links | 277 | 11 |
+| System_Store_Typed | 297 | 14 |
 | System_Views | 433 | 116 |
 | System_Write_Slot_Links | 766 | 28 |
-| System_Writers | 492 | 17 |
+| System_Writers | 497 | 17 |
 | Transition_System | 37 | 3 |
