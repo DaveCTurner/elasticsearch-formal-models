@@ -25,5 +25,3 @@ lemma link_finalize_data_report L398-L408
 lemma finalize_read_existing_not_member L410-L458
 lemma link_finalize_step L462-L906
 lemma link_shard_copy_step L908-L1060
-definition live_set L1070-L1093
-lemma live_set_initial L1095-L1112
