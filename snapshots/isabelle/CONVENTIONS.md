@@ -118,11 +118,19 @@ snapshots/isabelle/
                           with its participants named
   System_Frame.thy        the frame lemmas (an idle component keeps its local state, the shared part is changed only by its writers) and that a component
                           that moves keeps its guarantee
-  System_Writers.thy      which component writes the shared part in a step (`system_step_writer`), and what any step does to each blob, the used UUIDs and the
-                          overwrite flag (`system_step_store`)
+  System_Writers.thy      which component writes the shared part in a step (`system_step_writer`), and what each writer does to the store and the ghosts
+  System_Step_Writes.thy  what any step does to each blob, the used UUIDs and the overwrite flag (`system_step_store`)
   System_Discharge.thy    the obligations that follow from `system_step_store` and the removal guarantee, as theorems `obligation_<component>_<conjunct>`; DC-G2
                           for the system (`system_dc_g2`)
-  System_Live_Set.thy     the live set: named clauses (used identifiers, containers, root blobs) that say what a removal can still remove is dead
+  System_Entry_Links.thy, System_Write_Slot_Links.thy, System_Marker_Links.thy, System_Store_Links.thy
+                          the links between the master's entries, the finalize and delete in flight, the markers and the store, preserved by every step
+                          (`snapshot_links`, `snapshot_links_step`); one theory per link family, in a chain
+  System_Delete_Listed.thy   the blobs a delete has listed are named after minted snapshots without an entry (`live_delete_listed`)
+  System_Live_Clauses.thy, System_Live_Roots.thy, System_Live_Uuids.thy, System_Live_Set.thy
+                          the live set: named clauses (used identifiers, containers, root blobs, fresh snapshot ids) that say what a removal can still
+                          remove is dead, the lemmas that carry each clause through the steps, and `live_set` with its induction
+  System_Container_Links.thy, System_Index_Growth.thy, System_Root_Data_Link.thy, System_Register_Indices.thy
+                          the links from the components' index ids to the entries and the data, and the growth of `live_indices` (in progress)
   System_Obligations.thy  the obligations that remain, as the hypotheses of a locale (each takes the live set as a premise), and the marker conjuncts derived from the publication fact
   System_Closure.thy      the closure theorem: every step preserves every component's guarantee given the live set, and guarantee and live set hold together in every reachable state
   Map_Utilities.thy       map restriction, update and domain lemmas (only if shared by several theories)
