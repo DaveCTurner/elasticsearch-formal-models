@@ -181,4 +181,63 @@ next
   then show ?thesis by (auto simp: finalize_emit_cleanup_list_def finalize_indices_def)
 qed
 
+section \<open>The data of the root operation in flight is the data an operation awaits\<close>
+
+text \<open>
+  The write in flight of the root protocol carries the new data of the finalize or the delete that
+  sent it, and that operation stays at its awaiting position until the write is answered.
+\<close>
+
+lemma root_step_data:
+  assumes "root_protocol_step local shared event local' shared'"
+    and "root_operation local' = Some op'" and "root_write_data op' = Some d"
+  shows "(\<exists>op. root_operation local = Some op \<and> root_write_data op = Some d)
+         \<or> (\<exists>expected. event = Some (Root_requested (Write_index_gen d expected)))"
+  using assms
+  unfolding root_protocol_step_def root_set_pending_generation_def root_ensure_safe_generation_exists_def
+    root_mark_repo_corrupted_def root_write_index_blob_def root_start_write_index_gen_def
+    root_set_safe_generation_def
+  by (elim disjE exE conjE) (auto split: if_splits write_response.splits)
+
+lemma root_step_answered:
+  assumes "root_protocol_step local shared (Some (Root_answered result)) local' shared'"
+  shows "root_operation local' = None"
+  using assms
+  unfolding root_protocol_step_def root_set_safe_generation_def
+  by auto
+
+lemma finalizer_await_leaves:
+  assumes "finalizer_step local shared event local' shared'"
+    and "local = Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)"
+  shows "\<exists>published. event = Some (Root_published (Published published))"
+  using finalizer_step_shape[OF assms(1)] assms(2) by auto
+
+lemma finalizer_await_new:
+  assumes "finalizer_step local shared event local' shared'"
+    and "local' = Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)"
+  shows "event = Some (Root_write_sent (Write_index_gen new_data expected))"
+  using finalizer_step_shape[OF assms(1)] assms(2) by auto
+
+lemma delete_await_leaves:
+  assumes "delete_step local shared event local' shared'"
+    and "local = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data)"
+  shows "\<exists>published preserved. event = Some (Delete_published (Published published) preserved)"
+  using assms
+  unfolding delete_step_def delete_list_root_blobs_def delete_read_old_data_def
+    delete_list_index_containers_def delete_list_shard_def delete_read_shard_generation_def
+    delete_write_shard_generation_def delete_start_def delete_send_write_index_gen_def
+    delete_receive_published_def delete_report_done_def delete_emit_removal_list_def
+  by (elim disjE exE conjE) auto
+
+lemma delete_await_new:
+  assumes "delete_step local shared event local' shared'"
+    and "local' = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data)"
+  shows "event = Some (Delete_write_sent (Write_index_gen new_data (run_expected run)))"
+  using assms
+  unfolding delete_step_def delete_list_root_blobs_def delete_read_old_data_def
+    delete_list_index_containers_def delete_list_shard_def delete_read_shard_generation_def
+    delete_write_shard_generation_def delete_start_def delete_send_write_index_gen_def
+    delete_receive_published_def delete_report_done_def delete_emit_removal_list_def
+  by (elim disjE exE conjE) auto
+
 end
