@@ -31,6 +31,9 @@ GENERATED_CONST = re.compile(r"(^|\.)(alg_|min_alg_|str_init_|mor_|ctor_|dtor_|r
                              r"Abs_|Rep_)|_inst\.|IITN|\.intros?$|_def$")
 
 
+NOISE = re.compile(r"(_update$|\\.make$|\\.extend$|\\.truncate$|\\.fields$|\\.iso_tuple|\\.more$|\\.ext_|_inst|arity_|_pre_|_triv$|\\.[a-z_]*_def$|\\.[a-z_]*_simps?$)")
+
+
 def run(command, **kwargs):
     return subprocess.run(command, check=True, text=True, **kwargs)
 
@@ -42,13 +45,21 @@ def entities(path):
         attrs = dict(part.split("=", 1) for part in match.group(1).split(Y) if "=" in part)
         if "name" in attrs and "offset" in attrs and "file" in attrs:
             yield (attrs["name"], int(attrs["offset"]), int(attrs.get("end_offset", attrs["offset"])),
-                   attrs["file"], attrs.get("label", ""))
+                   os.path.expanduser(attrs["file"]), attrs.get("label", ""))
+
+
+SYMBOL = re.compile(r"\\<\^?[A-Za-z][A-Za-z0-9_']*>")
+COMMAND = re.compile(r"^(lemma|lemmas|theorem|corollary|definition|primrec|fun|function|abbreviation|datatype|record|"
+                     r"type_synonym|inductive|locale|context|text|section|subsection|subsubsection|declare|"
+                     r"named_theorems|method|notation|setup|end|theory|instantiation|instance|termination)\b")
 
 
 def line_table(file):
-    text = open(file, encoding="utf-8", errors="replace").read()
+    """Offsets of Isabelle are in symbols (`\\<Rightarrow>` counts as one), so decode the symbols first."""
+    raw = open(file, encoding="utf-8", errors="replace").read()
+    text = SYMBOL.sub("?", raw)
     starts = [0] + [i + 1 for i, char in enumerate(text) if char == "\n"]
-    return text, starts
+    return text, starts, raw.split("\n")
 
 
 def line_of(starts, offset):
@@ -106,27 +117,32 @@ def main():
                     source = file
                     if file not in found:
                         found[file] = line_table(file)
-                    text, starts = found[file]
+                    text, starts, raw_lines = found[file]
                     start, end = line_of(starts, offset), line_of(starts, max(end_offset, offset))
                     kind_label = label.replace("command.", "") if label else kind
-                    found.setdefault(("rows", theory), set()).add(
-                        (start, end, kind_label if kind == "theorem" else kind, name))
+                    # the whole block: from the command line holding the name to the line before the next command
+                    while start > 1 and not COMMAND.match(raw_lines[start - 1]):
+                        start -= 1
+                    end = start
+                    while end < len(raw_lines) and not COMMAND.match(raw_lines[end]):
+                        end += 1
+                    while end > start and not raw_lines[end - 1].strip():
+                        end -= 1
+                    command = COMMAND.match(raw_lines[start - 1]).group(1)
+                    found.setdefault(("rows", theory), set()).add((start, end, command, name, kind))
                     lines = len(starts)
             rows = sorted(found.get(("rows", theory), []))
-            # Lines holding a command that generates auxiliary entities (datatype, record, ...).
-            generated_lines = {start for start, end, kind, name in rows
-                               if kind in ("datatype", "codatatype", "record", "typedef")}
             def keep(row):
-                start, end, kind, name = row
-                if kind == "theorem" or kind == "const" or kind == "locale":
-                    short = name.split(".", 1)[1] if name.startswith(theory + ".") else name
-                if kind == "const" and start in generated_lines and GENERATED_CONST.search(short):
+                start, end, command, name, kind = row
+                short = name.split(".", 1)[1] if name.startswith(theory + ".") else name
+                if command in ("lemma", "lemmas", "theorem", "corollary"):
+                    return kind == "theorem"
+                if command in ("section", "subsection", "text", "declare", "end", "theory"):
                     return False
-                return True
-            rows = [row for row in rows if keep(row)]
-            rows = [row for row in rows if not (row[2] in ("datatype", "codatatype", "record") and row[0] == row[1]
-                                                and any(other[0] == row[0] and other[2] == "type" for other in rows)
-                                                and "." in row[3])]
+                # a generating command (datatype, record, definition, primrec, ...): its own names only
+                return kind != "theorem" and not GENERATED_CONST.search(short) and not NOISE.search(short)
+            rows = sorted({(start, end, command if kind != "type" else "type", name)
+                           for start, end, command, name, kind in rows if keep((start, end, command, name, kind))})
             with open(os.path.join(index_dir, theory + ".txt"), "w") as out:
                 out.write("# %s: kind name Lstart-Lend (generated by scripts/make_theory_index.py)\n" % theory)
                 for start, end, kind, name in rows:
