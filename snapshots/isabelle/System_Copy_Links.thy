@@ -22,7 +22,8 @@ lemma system_step_finalize_copy:
                    sip_step
                        (system_sip sys)
                        (Some (Receive_delete_published reported reported_shards))
-                       (system_sip sys'))))
+                       (system_sip sys')
+                   \<and> \<not> root_failing_operation (root_operation (system_root sys)))))
          \<or> (\<exists>event shared_after.
                finalizer_step
                    (system_finalize sys)
@@ -69,6 +70,7 @@ next
   case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data
       delete_after publish_sip)
   then show ?thesis
+    using root_published_not_failing[OF root_publish_delete(2)]
     by (intro disjI1 conjI disjI2 exI[of _ publish_generation] exI[of _ "delete_done_shard_generations publish_data"])
        auto
 next
@@ -175,14 +177,16 @@ proof (intro allI impI)
                              sip_step
                                  (system_sip sys)
                                  (Some (Receive_delete_published reported reported_shards))
-                                 (system_sip sys')))"
+                                 (system_sip sys')
+                             \<and> \<not> root_failing_operation (root_operation (system_root sys))))"
     then have same: "system_finalize sys' = system_finalize sys"
       and rest: "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
                  \<or> (\<exists>reported reported_shards.
                         sip_step
                             (system_sip sys)
                             (Some (Receive_delete_published reported reported_shards))
-                            (system_sip sys'))"
+                            (system_sip sys')
+                        \<and> \<not> root_failing_operation (root_operation (system_root sys)))"
       by blast+
     from same new have old: "system_finalize sys = Some position'" by simp
     from fc old ex have eq: "finalize_copy_agrees sys existing'"
@@ -840,6 +844,10 @@ next
 next
   case (restore_marker marker restore_after sip_after)
   from sip_step_copy_stays[OF restore_marker(3)] restore_marker(4,5)
+  show ?thesis by auto
+next
+  case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)
+  from sip_step_root_resolved[OF root_resolve_adopt(3)] root_resolve_adopt(4)
   show ?thesis by auto
 qed (auto)
 

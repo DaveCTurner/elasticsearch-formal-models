@@ -150,8 +150,11 @@ theorem delete_publishes_removed_data:
                                        rewrite_map
                                        new_data)"
   shows "new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)"
-    and "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some (run_old run)"
-    and "snapshots new_data = snapshots (run_old run) - run_targets run"
+    and "\<not> root_failing_operation (root_operation (system_root sys))
+         \<Longrightarrow> repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+              = Some (run_old run)"
+    and "\<not> root_failing_operation (root_operation (system_root sys))
+         \<Longrightarrow> snapshots new_data = snapshots (run_old run) - run_targets run"
 proof -
   from system_guarantee_and_live_set[OF assms(1)] have guarantee: "system_guarantee sys" and live: "live_set sys" by blast+
   from guarantee have "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
@@ -162,7 +165,9 @@ proof -
     by (auto simp only: delete_position_ok.simps delete_view_def delete_shared.simps)
   from live have register: "link_register_safe sys" and old: "link_old_data sys"
     by (simp_all add: live_set_def live_set_held_def live_set_base_def container_links_def)
-  from old assms(2) have "register_data sys = Some (run_old run)" by (auto simp: link_old_data_def)
+  assume settled: "\<not> root_failing_operation (root_operation (system_root sys))"
+  from link_old_data_awaiting[OF old settled, unfolded old_data_awaiting_def] assms(2)
+  have "register_data sys = Some (run_old run)" by auto
   with register show "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some (run_old run)"
     by (simp add: register_data_def link_register_safe_def)
   from built show "snapshots new_data = snapshots (run_old run) - run_targets run" by simp

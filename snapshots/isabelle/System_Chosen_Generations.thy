@@ -418,7 +418,8 @@ lemma system_step_sip_generations:
                                                            run
                                                            rewrite_map
                                                            new_data)
-                             \<and> new_shard_generations = delete_done_shard_generations new_data))"
+                             \<and> new_shard_generations = delete_done_shard_generations new_data
+                             \<and> \<not> root_failing_operation (root_operation (system_root sys))))"
   using assms
 proof (cases rule: system_step.cases)
   case (sip_alone event sip_after)
@@ -455,7 +456,7 @@ next
 next
   case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data
       delete_after publish_sip)
-  then show ?thesis by auto
+  then show ?thesis using root_published_not_failing[OF root_publish_delete(2)] by auto
 qed auto
 
 lemma delete_generations_shape:

@@ -1,4 +1,0 @@
-case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
-from root_fail_answer_delete have "system_sip sys' = sip_after" "system_finalize sys' = system_finalize sys"
-  by auto
-with grows keep[OF root_fail_answer_delete(5)] show ?thesis by blast

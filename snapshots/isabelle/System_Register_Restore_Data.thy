@@ -69,9 +69,10 @@ lemma system_step_register_cases:
                      shared_after
                  \<and> sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after
                  \<and> sys' = sys\<lparr>
-                   system_root   := root_after,
-                   system_sip    := sip_after,
-                   system_common := root_inject shared_after (system_common sys)
+                   system_root       := root_after,
+                   system_sip        := sip_after,
+                   system_unresolved := {},
+                   system_common     := root_inject shared_after (system_common sys)
                  \<rparr>))"
 proof (cases "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))")
   case True
@@ -251,7 +252,12 @@ lemma link_old_data_initial:
   by (simp add: link_old_data_def old_data_awaiting_def system_initial_def finalizer_initial_def delete_initial_def)
 
 lemma adoption_leaves_failing:
-  assumes "root_fault_step local shared (Some (Root_resolved candidate repository_data)) local' shared'"
+  assumes "root_fault_step
+               local
+               shared
+               (Some (Root_resolved candidate repository_data))
+               local'
+               shared'"
   shows "root_failing_operation (root_operation local')"
 proof -
   from root_adopt_step_unfold[OF root_fault_step_adopt[OF assms]]
@@ -273,24 +279,37 @@ proof -
   have root_moves: "Root_component \<in> participants"
   proof (rule ccontr)
     assume "Root_component \<notin> participants"
-    from system_step_frame_locals[OF step] this failing ended show False by simp
+    from system_step_frame_locals[OF step] this failing ended
+    show False by simp
   qed
   have "\<not> finalize_awaits (system_finalize sys') \<and> \<not> delete_awaits (system_delete sys')"
     using step
   proof (cases rule: system_step.cases)
     case (root_alone root_after shared_after)
-    have rf: "root_fault_step (system_root sys) (root_view (system_common sys)) None root_after shared_after"
+    have rf: "root_fault_step
+                  (system_root sys)
+                  (root_view (system_common sys))
+                  None
+                  root_after
+                  shared_after"
       unfolding root_fault_step_def using root_alone(2) by blast
     have ended_after: "\<not> root_failing_operation (root_operation root_after)"
       using ended root_alone by simp
-    from root_fault_step_failing_ends[OF rf failing ended_after] show ?thesis by simp
+    from root_fault_step_failing_ends[OF rf failing ended_after]
+    show ?thesis by simp
   next
     case (root_fault_alone root_after shared_after)
-    have rf: "root_fault_step (system_root sys) (root_view (system_common sys)) None root_after shared_after"
+    have rf: "root_fault_step
+                  (system_root sys)
+                  (root_view (system_common sys))
+                  None
+                  root_after
+                  shared_after"
       unfolding root_fault_step_def using root_fault_alone(2) by (auto simp: root_fault_alone_step_def)
     have ended_after: "\<not> root_failing_operation (root_operation root_after)"
       using ended root_fault_alone by simp
-    from root_fault_step_failing_ends[OF rf failing ended_after] show ?thesis by simp
+    from root_fault_step_failing_ends[OF rf failing ended_after]
+    show ?thesis by simp
   next
     case (root_fail_answer_finalize root_after snapshot_id expected existing new_data finalize_after sip_after)
     from finalizer_fault_step_publish_failed[OF root_fail_answer_finalize(4)]
@@ -299,7 +318,10 @@ proof -
     proof
       assume "delete_awaits (system_delete sys)"
       then obtain run rewrite_map new_data' where
-        dpos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data')"
+        dpos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                             run
+                                             rewrite_map
+                                             new_data')"
         by (auto simp: delete_awaits_def)
       show False by (rule slots_exclusive[OF slot_finalize slot_delete root_fail_answer_finalize(3) _ dpos]) simp_all
     qed
@@ -313,7 +335,11 @@ proof -
     proof
       assume "finalize_awaits (system_finalize sys)"
       then obtain snapshot_id expected existing new_data' where
-        fpos: "system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data')"
+        fpos: "system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                               snapshot_id
+                                               expected
+                                               existing
+                                               new_data')"
         by (auto simp: finalize_awaits_def)
       show False by (rule slots_exclusive[OF slot_finalize slot_delete fpos _ root_fail_answer_delete(3)]) simp_all
     qed
@@ -323,30 +349,43 @@ proof -
     case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)
     have ended_after: "\<not> root_failing_operation (root_operation root_after)"
       using ended root_resolve_adopt by simp
-    from root_fault_step_failing_ends[OF root_resolve_adopt(2) failing ended_after] show ?thesis by simp
+    from root_fault_step_failing_ends[OF root_resolve_adopt(2) failing ended_after]
+    show ?thesis by simp
   next
     case (root_request_finalize request finalize_after root_after)
-    have rf: "root_fault_step (system_root sys) (root_view (system_common sys)) (Some (Root_requested request))
-            root_after (root_view (system_common sys))"
+    have rf: "root_fault_step
+                  (system_root sys)
+                  (root_view (system_common sys))
+                  (Some (Root_requested request))
+                  root_after
+                  (root_view (system_common sys))"
       unfolding root_fault_step_def using root_request_finalize(3) by blast
     have ended_after: "\<not> root_failing_operation (root_operation root_after)"
       using ended root_request_finalize by simp
-    from root_fault_step_failing_ends[OF rf failing ended_after] show ?thesis by simp
+    from root_fault_step_failing_ends[OF rf failing ended_after]
+    show ?thesis by simp
   next
     case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data
         finalize_after sip_after)
-    from root_published_not_failing[OF root_publish_finalize(2)] failing show ?thesis by simp
+    from root_published_not_failing[OF root_publish_finalize(2)] failing
+    show ?thesis by simp
   next
     case (root_request_delete request delete_after root_after)
-    have rf: "root_fault_step (system_root sys) (root_view (system_common sys)) (Some (Root_requested request))
-            root_after (root_view (system_common sys))"
+    have rf: "root_fault_step
+                  (system_root sys)
+                  (root_view (system_common sys))
+                  (Some (Root_requested request))
+                  root_after
+                  (root_view (system_common sys))"
       unfolding root_fault_step_def using root_request_delete(3) by blast
     have ended_after: "\<not> root_failing_operation (root_operation root_after)"
       using ended root_request_delete by simp
-    from root_fault_step_failing_ends[OF rf failing ended_after] show ?thesis by simp
+    from root_fault_step_failing_ends[OF rf failing ended_after]
+    show ?thesis by simp
   next
     case (root_publish_delete new_generation root_after shared_after run rewrite_map new_data delete_after sip_after)
-    from root_published_not_failing[OF root_publish_delete(2)] failing show ?thesis by simp
+    from root_published_not_failing[OF root_publish_delete(2)] failing
+    show ?thesis by simp
   qed (use root_moves in auto)
   then show "\<not> finalize_awaits (system_finalize sys')" and "\<not> delete_awaits (system_delete sys')" by simp_all
 qed
@@ -371,7 +410,8 @@ next
     then show ?thesis by (simp add: link_old_data_def)
   next
     case settled: False
-    from link_old_data_awaiting[OF assms(7) settled] have ccore: "old_data_awaiting sys" .
+    from link_old_data_awaiting[OF assms(7) settled]
+    have ccore: "old_data_awaiting sys" .
     note cases3 = system_step_register_cases[OF assms(1) step]
     have "old_data_awaiting sys'"
     unfolding old_data_awaiting_def
@@ -528,9 +568,10 @@ next
                    shared_after
                \<and> sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after
                \<and> sys' = sys\<lparr>
-                 system_root   := root_after,
-                 system_sip    := sip_after,
-                 system_common := root_inject shared_after (system_common sys)
+                 system_root       := root_after,
+                 system_sip        := sip_after,
+                 system_unresolved := {},
+                 system_common     := root_inject shared_after (system_common sys)
                \<rparr>"
       then obtain candidate repository_data root_after shared_after sip_after where
         rstep: "root_fault_step
@@ -540,11 +581,13 @@ next
                     root_after
                     shared_after"
         and eq: "sys' = sys\<lparr>
-          system_root   := root_after,
-          system_sip    := sip_after,
-          system_common := root_inject shared_after (system_common sys)
+          system_root       := root_after,
+          system_sip        := sip_after,
+          system_unresolved := {},
+          system_common     := root_inject shared_after (system_common sys)
         \<rparr>" by blast
-      from adoption_leaves_failing[OF rstep] eq ended show ?thesis by simp
+      from adoption_leaves_failing[OF rstep] eq ended
+      show ?thesis by simp
     qed
   next
     fix run rewrite_map new_data
@@ -691,9 +734,10 @@ next
                    shared_after
                \<and> sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after
                \<and> sys' = sys\<lparr>
-                 system_root   := root_after,
-                 system_sip    := sip_after,
-                 system_common := root_inject shared_after (system_common sys)
+                 system_root       := root_after,
+                 system_sip        := sip_after,
+                 system_unresolved := {},
+                 system_common     := root_inject shared_after (system_common sys)
                \<rparr>"
       then obtain candidate repository_data root_after shared_after sip_after where
         rstep: "root_fault_step
@@ -703,11 +747,13 @@ next
                     root_after
                     shared_after"
         and eq: "sys' = sys\<lparr>
-          system_root   := root_after,
-          system_sip    := sip_after,
-          system_common := root_inject shared_after (system_common sys)
+          system_root       := root_after,
+          system_sip        := sip_after,
+          system_unresolved := {},
+          system_common     := root_inject shared_after (system_common sys)
         \<rparr>" by blast
-      from adoption_leaves_failing[OF rstep] eq ended show ?thesis by simp
+      from adoption_leaves_failing[OF rstep] eq ended
+      show ?thesis by simp
     qed
   qed
     then show ?thesis by (simp add: link_old_data_def)

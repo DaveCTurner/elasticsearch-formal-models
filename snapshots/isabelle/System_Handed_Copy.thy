@@ -245,6 +245,7 @@ proof (intro allI impI)
                                                  expected
                                                  existing
                                                  new_data)
+               \<and> \<not> root_failing_operation (root_operation (system_root sys))
                \<and> finalizer_step
                      (system_finalize sys)
                      (finalize_view (system_common sys))
@@ -269,6 +270,7 @@ proof (intro allI impI)
                     (Some (Root_published (Published reported)))
                     finalize_after
                     (finalize_view (system_common sys))"
+      and settled: "\<not> root_failing_operation (root_operation (system_root sys))"
       and store: "system_store (system_common sys') = system_store (system_common sys)"
       and sipeq: "system_sip sys' = sip_after" by blast
     from finalizer_step_shape[OF fin] pos
@@ -282,7 +284,7 @@ proof (intro allI impI)
          (\<lambda>key. case shards entry key of
                   Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
                 | _ \<Rightarrow> repository_shard_generations (system_sip sys) key)" by blast
-    from existing_at_safe[OF old_data register pos] at
+    from existing_at_safe[OF old_data register settled pos] at
     have existing_eq: "existing = data_before" by simp
     from link_finalize_data_await[OF data pos]
     have "finalize_data_from_entry (system_sip sys) snapshot_id existing new_data" .
@@ -346,6 +348,7 @@ proof (intro allI impI)
                                                run
                                                rewrite_map
                                                new_data)
+               \<and> \<not> root_failing_operation (root_operation (system_root sys))
                \<and> empty_repo_gen < reported
                \<and> system_store (system_common sys) (Index_generation_blob reported) = Some (Repository_data_blob new_data)
                \<and> system_store (system_common sys') = system_store (system_common sys)
@@ -355,6 +358,7 @@ proof (intro allI impI)
                 (system_sip sys)
                 (Some (Receive_delete_published reported (delete_done_shard_generations new_data)))
                 sip_after"
+      and settled: "\<not> root_failing_operation (root_operation (system_root sys))"
       and above: "empty_repo_gen < reported"
       and blob: "system_store (system_common sys) (Index_generation_blob reported) = Some (Repository_data_blob new_data)"
       and store: "system_store (system_common sys') = system_store (system_common sys)"

@@ -33,6 +33,82 @@ lemma system_step_shard_cases:
                              \<and> system_common sys' = shard_inject shared' (system_common sys))"
   using assms by (cases rule: system_step.cases) auto
 
+text \<open>
+  The adoption of the resolved generation raises the safe generation to a generation of the root blobs
+  above it, so what the root protects (the kept roots, the data at the safe generation, the unresolved
+  data and the references of the write in flight) does not grow.
+\<close>
+
+lemma root_protects_adopt:
+  assumes "root_adopt_step local shared local' shared'"
+  shows "root_protects local' shared' \<subseteq> root_protects local shared"
+proof
+  fix blob_name
+  assume member: "blob_name \<in> root_protects local' shared'"
+  from root_adopt_step_unfold[OF assms] obtain candidate metadata' where
+    eq: "(True, metadata') = resolve_generation_task candidate (root_metadata shared)"
+    and sh: "shared' = shared\<lparr>root_metadata := metadata'\<rparr>" by blast
+  from eq have bounds: "generation (root_metadata shared) \<le> candidate
+                        \<and> candidate \<le> pending_generation (root_metadata shared)"
+    and meta: "metadata' = (root_metadata shared)\<lparr>generation := candidate\<rparr>"
+    unfolding resolve_generation_task_def by (auto split: if_splits)
+  have refs: "root_write_references (root_store shared') (root_operation local') = {}"
+  proof (cases "root_operation local'")
+    case None
+    then show ?thesis by (simp add: root_write_references_def)
+  next
+    case (Some operation)
+    from root_adopt_step_no_data[OF assms Some] show ?thesis
+      using Some by (simp add: root_write_references_def)
+  qed
+  have store: "root_store shared' = root_store shared" using sh by simp
+  from member show "blob_name \<in> root_protects local shared"
+    unfolding root_protects_def
+  proof (elim UnE)
+    assume "blob_name \<in> root_kept_roots (generation (root_metadata shared'))"
+    with sh meta bounds show "blob_name \<in> root_kept_roots (generation (root_metadata shared))
+        \<union> safe_generation_blobs (root_store shared) (generation (root_metadata shared))
+        \<union> unresolved_blobs (root_store shared) (root_metadata shared)
+        \<union> root_write_references (root_store shared) (root_operation local)"
+      by (auto simp: root_kept_roots_def)
+  next
+    assume safe: "blob_name \<in> safe_generation_blobs (root_store shared') (generation (root_metadata shared'))"
+    show "blob_name \<in> root_kept_roots (generation (root_metadata shared))
+        \<union> safe_generation_blobs (root_store shared) (generation (root_metadata shared))
+        \<union> unresolved_blobs (root_store shared) (root_metadata shared)
+        \<union> root_write_references (root_store shared) (root_operation local)"
+    proof (cases "candidate = generation (root_metadata shared)")
+      case True
+      with safe sh meta show ?thesis by auto
+    next
+      case False
+      with bounds have "generation (root_metadata shared) < candidate" by simp
+      with bounds safe sh meta store show ?thesis
+        by (auto simp: unresolved_blobs_def)
+    qed
+  next
+    assume "blob_name \<in> unresolved_blobs (root_store shared') (root_metadata shared')"
+    then obtain above where above: "candidate < above" "above \<le> pending_generation (root_metadata shared)"
+      and "blob_name \<in> safe_generation_blobs (root_store shared) above"
+      using sh meta store by (auto simp: unresolved_blobs_def)
+    with bounds have "generation (root_metadata shared) < above" by simp
+    with above \<open>blob_name \<in> safe_generation_blobs (root_store shared) above\<close>
+    show "blob_name \<in> root_kept_roots (generation (root_metadata shared))
+        \<union> safe_generation_blobs (root_store shared) (generation (root_metadata shared))
+        \<union> unresolved_blobs (root_store shared) (root_metadata shared)
+        \<union> root_write_references (root_store shared) (root_operation local)"
+      unfolding unresolved_blobs_def by blast
+  next
+    assume "blob_name \<in> root_write_references (root_store shared') (root_operation local')"
+    with refs have False by simp
+    then show "blob_name \<in> root_kept_roots (generation (root_metadata shared))
+        \<union> safe_generation_blobs (root_store shared) (generation (root_metadata shared))
+        \<union> unresolved_blobs (root_store shared) (root_metadata shared)
+        \<union> root_write_references (root_store shared) (root_operation local)"
+      by simp
+  qed
+qed
+
 lemma system_step_root_cases:
   assumes "system_step participants sys sys'" and "Root_component \<in> participants"
   shows "(\<exists>shared'. (root_protocol_step
@@ -85,7 +161,14 @@ lemma system_step_root_cases:
                 (system_root sys')
                 (root_view (system_common sys))
             \<and> system_common sys' = system_common sys)"
-  using assms by (cases rule: system_step.cases) (auto simp: either_def)
+  using assms
+proof (cases rule: system_step.cases)
+  case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)
+  from root_fault_step_adopt[OF root_resolve_adopt(2)]
+  have "root_adopt_step (system_root sys) (root_view (system_common sys)) root_after shared_after"
+    by (auto simp: root_adopt_step_def)
+  with root_resolve_adopt show ?thesis by (intro disjI1 exI[of _ shared_after]) auto
+qed (auto simp: either_def)
 
 lemma system_step_finalize_cases:
   assumes "system_step participants sys sys'" and "Finalize_component \<in> participants"
@@ -390,6 +473,19 @@ next
     from guarantee have "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
       by (simp add: system_guarantee_def root_fault_guarantee_iff)
     from subsetD[OF root_protects_fault_alone[OF this fstep] \<open>blob_name \<in> root_protects (system_root sys') shared'\<close>]
+    have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))" by simp
+    then show ?thesis by (simp add: system_protected_views)
+  next
+    fix shared'
+    assume astep: "root_adopt_step
+                       (system_root sys)
+                       (root_view (system_common sys))
+                       (system_root sys')
+                       shared'"
+      and common: "system_common sys' = root_inject shared' (system_common sys)"
+    have view': "root_view (system_common sys') = shared'" by (simp add: common root_view_inject)
+    have "blob_name \<in> root_protects (system_root sys') shared'" using member by (simp add: view')
+    from subsetD[OF root_protects_adopt[OF astep] this]
     have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))" by simp
     then show ?thesis by (simp add: system_protected_views)
   next

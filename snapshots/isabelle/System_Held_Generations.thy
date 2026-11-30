@@ -255,7 +255,8 @@ lemma held_step:
                                              run
                                              rewrite_map
                                              new_data)
-               \<and> shard_generations new_data index shard = Some (Shard_generation uuid))"
+               \<and> shard_generations new_data index shard = Some (Shard_generation uuid)
+               \<and> \<not> root_failing_operation (root_operation (system_root sys)))"
 proof (cases "system_sip sys' = system_sip sys")
   case True
   with assms(2) show ?thesis by (simp add: held_generation_def)
@@ -287,7 +288,8 @@ next
                                              run
                                              rewrite_map
                                              new_data)
-               \<and> new_shard_generations = delete_done_shard_generations new_data)"
+               \<and> new_shard_generations = delete_done_shard_generations new_data
+               \<and> \<not> root_failing_operation (root_operation (system_root sys)))"
     by blast
   have "shard_held (system_sip sys') (index, shard) (Shard_generation uuid)"
     using assms(2) by (simp add: held_generation_def)
@@ -326,7 +328,8 @@ next
                                      run
                                      rewrite_map
                                      new_data)"
-      and "news = delete_done_shard_generations new_data" by blast
+      and "news = delete_done_shard_generations new_data"
+      and "\<not> root_failing_operation (root_operation (system_root sys))" by blast
     with held show ?thesis
       by (auto simp: delete_done_shard_generations_def split: option.splits)
   qed
@@ -441,6 +444,7 @@ proof (intro allI impI)
                                                     rewrite_map
                                                     new_data)"
       and shard_gen: "shard_generations new_data index shard = Some (Shard_generation uuid)"
+      and "\<not> root_failing_operation (root_operation (system_root sys))"
     from guarantee position have "references_present (system_store (system_common sys)) new_data"
       by (auto simp: system_guarantee_def delete_guarantee_def delete_view_def)
     from shard_generation_blob_ok_reachable[OF this[unfolded references_present_def] shard_gen]
@@ -562,6 +566,7 @@ proof (intro allI impI)
                                                     rewrite_map
                                                     new_data)"
       and shard_gen: "shard_generations new_data index shard = Some (Shard_generation uuid)"
+      and "\<not> root_failing_operation (root_operation (system_root sys))"
     from guarantee position have "references_present (system_store (system_common sys)) new_data"
       by (auto simp: system_guarantee_def delete_guarantee_def delete_view_def)
     from shard_generation_blob_ok_reachable[OF this[unfolded references_present_def] shard_gen]

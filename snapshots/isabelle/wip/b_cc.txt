@@ -1,3 +1,0 @@
-case (root_fail_answer_finalize root_after snapshot_j expected_j existing_j new_j finalize_after sip_after)
-from finalizer_fault_step_publish_failed[OF root_fail_answer_finalize(4)] root_fail_answer_finalize(6) after
-show ?thesis by simp

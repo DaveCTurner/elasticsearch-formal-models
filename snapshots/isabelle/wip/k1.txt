@@ -1,6 +1,0 @@
-case (root_fail_answer_finalize root_after snapshot_id expected existing new_data finalize_after sip_after)
-then show ?thesis by (intro disjI1 conjI disjI2 exI[of _ snapshot_id]) auto
-next
-case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
-from delete_fault_step_publish_failed[OF root_fail_answer_delete(4)] root_fail_answer_delete(6) assms(2)
-show ?thesis by simp

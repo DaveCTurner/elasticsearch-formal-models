@@ -73,6 +73,7 @@ record system =
   system_minted_indices :: "index_id set"
   system_orphans :: "blob_name set"
   system_handed :: "(shard_key \<times> shard_generation) set"
+  system_unresolved :: "repository_data set"
   system_common :: system_shared
 
 text \<open>
@@ -101,6 +102,12 @@ text \<open>
   it start from the generations of the failed snapshot (the Java passes them on when it removes the
   failed entry), and the copy takes them too, though no repository data names them. The copy is
   therefore the data's generation or a handed-over one.
+
+  @{text system_unresolved} is a ghost of the proofs too: the data that the write of a failed publish
+  may have left as a root blob above the safe generation (the new data of the finalize or of the delete
+  whose write failed), until the next resolution adopts a root blob or abandons the candidates. The
+  resolution adopts a root blob whose data is the data at the safe generation (a copy of it) or a
+  member of this set; the clauses about the members say what such an adoption keeps true.
 \<close>
 
 subsection \<open>The view the protected set reads\<close>

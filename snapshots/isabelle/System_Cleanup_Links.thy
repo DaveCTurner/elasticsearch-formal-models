@@ -354,7 +354,8 @@ proof (intro allI impI)
                           sip_step
                               (system_sip sys)
                               (Some (Receive_delete_published reported reported_shards))
-                              (system_sip sys')))"
+                              (system_sip sys')
+                          \<and> \<not> root_failing_operation (root_operation (system_root sys))))"
         then have "system_finalize sys = Some fposition'" using newf by simp
         from old[OF this exf dold exd upd] show False .
       next
@@ -455,6 +456,7 @@ text \<open>
 lemma delete_data_not_cleanup_generation:
   assumes guarantee: "system_guarantee sys" and fresh: "link_rewrites_fresh sys" and unused: "link_cleanup_unused sys"
     and old_data: "link_old_data sys" and register: "link_register_safe sys"
+    and settled: "\<not> root_failing_operation (root_operation (system_root sys))"
     and old: "system_finalize sys = Some (Emit_cleanup_list
                                               snapshot_id
                                               expected
@@ -519,7 +521,7 @@ proof
     assume "rewrite_updates rewrite_map (index, shard) = None
             \<and> shard_generations (run_old run) index shard = Some (Shard_generation uuid)"
     then have old_gen: "shard_generations (run_old run) index shard = Some (Shard_generation uuid)" by blast
-    from old_at_safe[OF old_data register dpos]
+    from old_at_safe[OF old_data register settled dpos]
     have at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
                 = Some (run_old run)" .
     from unused[unfolded link_cleanup_unused_def, rule_format, OF old member at] old_gen
@@ -579,7 +581,8 @@ proof (intro allI impI)
                              sip_step
                                  (system_sip sys)
                                  (Some (Receive_delete_published reported reported_shards))
-                                 (system_sip sys')))"
+                                 (system_sip sys')
+                             \<and> \<not> root_failing_operation (root_operation (system_root sys))))"
     with new have old: "system_finalize sys = Some (Emit_cleanup_list
                                                         snapshot_id
                                                         expected
@@ -626,6 +629,7 @@ proof (intro allI impI)
                                                     rewrite_map
                                                     new_data')"
           and gen': "shard_generations new_data' index shard = Some (Shard_generation uuid)"
+          and settled: "\<not> root_failing_operation (root_operation (system_root sys))"
         from guarantee have dg: "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
           by (simp add: system_guarantee_def)
         from dg dpos have "delete_position_ok (delete_view (system_common sys))
@@ -683,7 +687,7 @@ proof (intro allI impI)
                     =
                      Some (run_old run)"
             by simp
-          from old_at_safe[OF old_data register dpos]
+          from old_at_safe[OF old_data register settled dpos]
           have at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
                       = Some (run_old run)" .
           from unused[unfolded link_cleanup_unused_def, rule_format, OF old member at] old_gen
@@ -862,7 +866,8 @@ proof (intro allI impI)
                              sip_step
                                  (system_sip sys)
                                  (Some (Receive_delete_published reported reported_shards))
-                                 (system_sip sys')))"
+                                 (system_sip sys')
+                             \<and> \<not> root_failing_operation (root_operation (system_root sys))))"
     with new have old: "system_finalize sys = Some (Emit_cleanup_list
                                                         snapshot_id
                                                         expected
@@ -893,6 +898,7 @@ proof (intro allI impI)
                                                    expected'
                                                    existing'
                                                    new_data')
+                 \<and> \<not> root_failing_operation (root_operation (system_root sys))
                  \<and> finalizer_step
                        (system_finalize sys)
                        (finalize_view (system_common sys))
@@ -912,6 +918,7 @@ proof (intro allI impI)
                                                  run
                                                  rewrite_map
                                                  new_data')
+                 \<and> \<not> root_failing_operation (root_operation (system_root sys))
                  \<and> empty_repo_gen < reported
                  \<and> system_store (system_common sys) (Index_generation_blob reported) = Some (Repository_data_blob new_data')
                  \<and> system_store (system_common sys') = system_store (system_common sys)
@@ -925,14 +932,15 @@ proof (intro allI impI)
                                                  run
                                                  rewrite_map
                                                  new_data')"
-        and above: "empty_repo_gen < reported"
+        and settled: "\<not> root_failing_operation (root_operation (system_root sys))"
+      and above: "empty_repo_gen < reported"
         and blob: "system_store (system_common sys) (Index_generation_blob reported) = Some (Repository_data_blob new_data')"
         and store: "system_store (system_common sys') = system_store (system_common sys)"
         and sipeq: "system_sip sys' = sip_after" by blast
       from sip_step_delete_published_copy[OF sstep] sipeq
       have safe: "safe_generation (system_sip sys') = reported" by simp
       from at' store safe blob above have "repository_data = new_data'" by (simp add: repository_data_at_def)
-      with delete_data_not_cleanup_generation[OF guarantee fresh unused old_data register old member dpos]
+      with delete_data_not_cleanup_generation[OF guarantee fresh unused old_data register settled old member dpos]
       show ?thesis by simp
     next
       assume "\<exists>snapshot_id' sip_after.

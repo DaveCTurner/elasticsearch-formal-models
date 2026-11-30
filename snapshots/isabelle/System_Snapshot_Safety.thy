@@ -128,6 +128,7 @@ proof -
                                                  expected
                                                  existing
                                                  new_data)
+               \<and> \<not> root_failing_operation (root_operation (system_root sys))
                \<and> finalizer_step
                      (system_finalize sys)
                      (finalize_view (system_common sys))
@@ -152,6 +153,7 @@ proof -
                     (Some (Root_published (Published reported)))
                     finalize_after
                     (finalize_view (system_common sys))"
+      and settled: "\<not> root_failing_operation (root_operation (system_root sys))"
       and store: "system_store (system_common sys') = system_store (system_common sys)"
       and sipeq: "system_sip sys' = sip_after" by blast
     from finalizer_step_shape[OF fin] pos
@@ -159,7 +161,8 @@ proof -
                \<and> system_store (system_common sys) (Index_generation_blob reported) = Some (Repository_data_blob new_data)"
       by (auto simp: finalize_view_def)
     from sip_step_finalize_done[OF sip] have safe: "safe_generation sip_after = reported" .
-    from old pos have "register_data sys = Some existing" by (auto simp: link_old_data_def)
+    from link_old_data_awaiting[OF old settled, unfolded old_data_awaiting_def] pos
+    have "register_data sys = Some existing" by auto
     then have "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some existing"
       using register by (simp add: register_data_def link_register_safe_def)
     with at have existing: "existing = data" by simp
@@ -180,6 +183,7 @@ proof -
                                                run
                                                rewrite_map
                                                new_data)
+               \<and> \<not> root_failing_operation (root_operation (system_root sys))
                \<and> empty_repo_gen < reported
                \<and> system_store (system_common sys) (Index_generation_blob reported) = Some (Repository_data_blob new_data)
                \<and> system_store (system_common sys') = system_store (system_common sys)
@@ -193,6 +197,7 @@ proof -
                                               run
                                               rewrite_map
                                               new_data)"
+      and settled: "\<not> root_failing_operation (root_operation (system_root sys))"
       and above: "empty_repo_gen < reported"
       and blob: "system_store (system_common sys) (Index_generation_blob reported) = Some (Repository_data_blob new_data)"
       and store: "system_store (system_common sys') = system_store (system_common sys)"
@@ -204,7 +209,8 @@ proof -
     have built: "new_data
                  = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)"
       by (auto simp only: delete_position_ok.simps delete_view_def delete_shared.simps)
-    from old pos have "register_data sys = Some (run_old run)" by (auto simp: link_old_data_def)
+    from link_old_data_awaiting[OF old settled, unfolded old_data_awaiting_def] pos
+    have "register_data sys = Some (run_old run)" by auto
     then have "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some (run_old run)"
       using register by (simp add: register_data_def link_register_safe_def)
     with at have old_data: "data = run_old run" by simp
@@ -338,6 +344,8 @@ proof -
       by blast
     from live have root_data: "link_root_data sys" and old: "link_old_data sys" and register: "link_register_safe sys"
       by (simp_all add: live_set_def live_set_held_def live_set_base_def container_links_def)
+    from operation written' have settled: "\<not> root_failing_operation (root_operation (system_root sys))"
+      by (cases operation) (auto simp: root_failing_operation_def root_failing_write_def)
     from root_data operation written' consider
       (finalize) snapshot_id' expected existing where "system_finalize sys = Some (Finalizer_Contract.Await_publication
                                                                                        snapshot_id'
@@ -352,7 +360,8 @@ proof -
     then show ?thesis
     proof cases
       case finalize
-      from old finalize have "register_data sys = Some existing" by (auto simp: link_old_data_def)
+      from link_old_data_awaiting[OF old settled, unfolded old_data_awaiting_def] finalize
+      have "register_data sys = Some existing" by auto
       with at register have existing: "existing = data" by (simp add: register_data_def link_register_safe_def)
       from guarantee have "finalizer_guarantee (system_finalize sys) (finalize_view (system_common sys))"
         by (simp add: system_guarantee_def)
@@ -362,7 +371,8 @@ proof -
       with member existing show ?thesis by (auto simp: keeps_snapshots_def)
     next
       case delete
-      from old delete have "register_data sys = Some (run_old run)" by (auto simp: link_old_data_def)
+      from link_old_data_awaiting[OF old settled, unfolded old_data_awaiting_def] delete
+      have "register_data sys = Some (run_old run)" by auto
       with at register have old_data: "run_old run = data" by (simp add: register_data_def link_register_safe_def)
       from guarantee have "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
         by (simp add: system_guarantee_def)

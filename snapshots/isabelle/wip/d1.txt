@@ -1,3 +1,0 @@
-case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
-with assms(3) show ?thesis
-  using delete_fault_step_guarantee[OF assms(3)] by auto

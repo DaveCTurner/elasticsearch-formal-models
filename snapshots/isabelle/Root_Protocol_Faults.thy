@@ -1756,7 +1756,10 @@ lemma root_resolve_adopt_busy:
   assumes "root_resolve_adopt candidate repository_data local shared local' shared'"
   shows "root_operation local \<noteq> None"
 proof -
-  from assms obtain latest where "root_operation local = Some (Resolve_adopt latest candidate repository_data)"
+  from assms obtain latest where "root_operation local = Some (Resolve_adopt
+                                                                   latest
+                                                                   candidate
+                                                                   repository_data)"
     unfolding root_resolve_adopt_def by blast
   then show ?thesis by simp
 qed
@@ -1801,7 +1804,10 @@ proof -
   from assms obtain candidate repository_data where
     "root_resolve_adopt candidate repository_data local shared local' shared'"
     unfolding root_adopt_step_def by blast
-  then obtain latest where "root_operation local = Some (Resolve_adopt latest candidate repository_data)"
+  then obtain latest where "root_operation local = Some (Resolve_adopt
+                                                             latest
+                                                             candidate
+                                                             repository_data)"
     unfolding root_resolve_adopt_def by blast
   then show ?thesis by simp
 qed

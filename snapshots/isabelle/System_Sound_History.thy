@@ -133,6 +133,7 @@ lemma history_sound_finalize:
                                               expected
                                               existing
                                               new_data)"
+    and settled: "\<not> root_failing_operation (root_operation (system_root sys))"
     and sound: "history_sound (system_store (system_common sys)) existing"
   shows "history_sound (system_store (system_common sys)) new_data"
 proof -
@@ -156,7 +157,7 @@ proof -
     by blast
   from member obtain before after where entries: "entries (system_sip sys) = before @ entry # after"
     by (auto simp: in_set_conv_decomp)
-  from existing_at_safe[OF old_data register pos]
+  from existing_at_safe[OF old_data register settled pos]
   have at: "repository_data_at ?store (safe_generation (system_sip sys)) = Some existing" .
   from chain_results_ok[OF chain held_ok success_blobs member] named
   have results_ok: "finalize_results_ok ?store snapshot_id (entry_shard_results entry)" by simp
@@ -472,6 +473,7 @@ proof -
                                                  expected
                                                  existing
                                                  new_data)
+               \<and> \<not> root_failing_operation (root_operation (system_root sys))
                \<and> finalizer_step
                      (system_finalize sys)
                      (finalize_view (system_common sys))
@@ -496,6 +498,7 @@ proof -
                     (Some (Root_published (Published reported)))
                     finalize_after
                     (finalize_view (system_common sys))"
+      and settled: "\<not> root_failing_operation (root_operation (system_root sys))"
       and store: "system_store (system_common sys') = system_store (system_common sys)"
       and sipeq: "system_sip sys' = sip_after"
       by blast
@@ -505,14 +508,15 @@ proof -
                    = Some (Repository_data_blob new_data)"
       by (auto simp: finalize_view_def)
     from sip_step_finalize_done[OF sip] have safe: "safe_generation sip_after = reported" .
-    from old pos have "register_data sys = Some existing" by (auto simp: link_old_data_def)
+    from link_old_data_awaiting[OF old settled, unfolded old_data_awaiting_def] pos
+    have "register_data sys = Some existing" by auto
     then have at_old: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
                          = Some existing"
       using register by (simp add: register_data_def link_register_safe_def)
     from sound at_old have sound_old: "history_sound (system_store (system_common sys)) existing"
       and inj_old: "inj_on snapshot_name_of (snapshots existing \<union> entry_snapshots (system_sip sys))"
       by (auto simp: link_history_sound_def)
-    from history_sound_finalize[OF live pos sound_old]
+    from history_sound_finalize[OF live pos settled sound_old]
     have sound_new: "history_sound (system_store (system_common sys)) new_data" .
     from live have data_link: "link_finalize_data sys" by (simp add: live_set_def live_set_held_def live_set_base_def)
     from link_finalize_data_await[OF data_link pos]
@@ -545,6 +549,7 @@ proof -
                                                run
                                                rewrite_map
                                                new_data)
+               \<and> \<not> root_failing_operation (root_operation (system_root sys))
                \<and> empty_repo_gen < reported
                \<and> system_store (system_common sys) (Index_generation_blob reported)
                    = Some (Repository_data_blob new_data)
@@ -559,6 +564,7 @@ proof -
                                               run
                                               rewrite_map
                                               new_data)"
+      and settled: "\<not> root_failing_operation (root_operation (system_root sys))"
       and above: "empty_repo_gen < reported"
       and blob: "system_store (system_common sys) (Index_generation_blob reported) = Some (Repository_data_blob new_data)"
       and store: "system_store (system_common sys') = system_store (system_common sys)"
@@ -572,7 +578,8 @@ proof -
                     = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)
                     \<and> history_sound (system_store (system_common sys)) new_data"
       by (auto simp only: delete_position_ok.simps delete_view_def delete_shared.simps)
-    from old pos have "register_data sys = Some (run_old run)" by (auto simp: link_old_data_def)
+    from link_old_data_awaiting[OF old settled, unfolded old_data_awaiting_def] pos
+    have "register_data sys = Some (run_old run)" by auto
     then have at_old: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
                          = Some (run_old run)"
       using register by (simp add: register_data_def link_register_safe_def)

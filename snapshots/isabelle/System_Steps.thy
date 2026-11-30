@@ -79,7 +79,8 @@ definition system_initial :: "system \<Rightarrow> bool"
     \<and> system_created sys = {}
     \<and> system_minted_indices sys = {}
     \<and> system_orphans sys = {}
-    \<and> system_handed sys = {}"
+    \<and> system_handed sys = {}
+    \<and> system_unresolved sys = {}"
 
 text \<open>
   The guarantee of the system is the conjunction of the guarantees of the components, each on its
@@ -453,14 +454,15 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
              finalize_after (finalize_view (system_common sys));
          sip_step (system_sip sys) (Some (Receive_finalize_response (Finalize_failed snapshot_id))) sip_after;
          sys' = sys\<lparr>
-           system_root     := root_after,
-           system_finalize := finalize_after,
-           system_sip      := sip_after,
-           system_orphans  := system_orphans sys
-                              \<union> failed_publish_orphans
-                                    (system_finalize sys)
-                                    (finalize_store (finalize_view (system_common sys))),
-           system_handed   := system_handed sys \<union> failed_finalize_handed (system_sip sys) snapshot_id
+           system_root       := root_after,
+           system_finalize   := finalize_after,
+           system_sip        := sip_after,
+           system_orphans    := system_orphans sys
+                                \<union> failed_publish_orphans
+                                      (system_finalize sys)
+                                      (finalize_store (finalize_view (system_common sys))),
+           system_handed     := system_handed sys \<union> failed_finalize_handed (system_sip sys) snapshot_id,
+           system_unresolved := insert new_data (system_unresolved sys)
          \<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Root_component, Finalize_component, Sip_component} sys sys'"
   | delete_write_failed:
@@ -498,10 +500,11 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
              delete_after (delete_view (system_common sys));
          sip_step (system_sip sys) (Some Receive_delete_failed) sip_after;
          sys' = sys\<lparr>
-           system_root    := root_after,
-           system_delete  := delete_after,
-           system_sip     := sip_after,
-           system_orphans := system_orphans sys \<union> failed_delete_publish_orphans (system_delete sys)
+           system_root       := root_after,
+           system_delete     := delete_after,
+           system_sip        := sip_after,
+           system_orphans    := system_orphans sys \<union> failed_delete_publish_orphans (system_delete sys),
+           system_unresolved := insert new_data (system_unresolved sys)
          \<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Root_component, Delete_component, Sip_component} sys sys'"
   | root_resolve_adopt:
@@ -512,9 +515,10 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
              root_after shared_after;
          sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after;
          sys' = sys\<lparr>
-           system_root   := root_after,
-           system_sip    := sip_after,
-           system_common := root_inject shared_after (system_common sys)
+           system_root       := root_after,
+           system_sip        := sip_after,
+           system_unresolved := {},
+           system_common     := root_inject shared_after (system_common sys)
          \<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Root_component, Sip_component} sys sys'"
   | root_request_finalize:

@@ -82,7 +82,7 @@ lemma system_guarantee_initial: "system_initial sys \<Longrightarrow> system_gua
     system_removal.removal_guarantee_initial[unfolded system_removal.removal.guarantee_initial_def]
     restore_guarantee_initial[unfolded restore.guarantee_initial_def]
     root_fault_guarantee_initial[unfolded root_fault_guarantee_iff]
-  by blast
+  by (elim conjE) blast
 
 text \<open>
   The guarantee of every component and the live set hold in every reachable state of the system.

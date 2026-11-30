@@ -210,7 +210,8 @@ definition delete_awaits :: "delete_local \<Rightarrow> bool"
 
 lemma finalizer_fault_step_awaiting:
   assumes "finalizer_fault_step local shared event local' shared'"
-  shows "(finalize_awaits local' \<longrightarrow> finalize_awaits local \<or> (\<exists>request. event = Some (Root_write_sent request)))
+  shows "(finalize_awaits local' \<longrightarrow> finalize_awaits local
+                                   \<or> (\<exists>request. event = Some (Root_write_sent request)))
          \<and> (finalize_awaits local \<longrightarrow> \<not> finalize_awaits local'
               \<longrightarrow> (\<exists>result. event = Some (Root_published result)))
          \<and> (\<forall>request. event = Some (Root_write_sent request) \<longrightarrow> finalize_awaits local')"
@@ -238,7 +239,8 @@ qed
 
 lemma delete_fault_step_awaiting:
   assumes "delete_fault_step local shared event local' shared'"
-  shows "(delete_awaits local' \<longrightarrow> delete_awaits local \<or> (\<exists>request. event = Some (Delete_write_sent request)))
+  shows "(delete_awaits local' \<longrightarrow> delete_awaits local
+                                 \<or> (\<exists>request. event = Some (Delete_write_sent request)))
          \<and> (delete_awaits local \<longrightarrow> \<not> delete_awaits local'
               \<longrightarrow> (\<exists>result preserved. event = Some (Delete_published result preserved)))
          \<and> (\<forall>request. event = Some (Delete_write_sent request) \<longrightarrow> delete_awaits local')"
@@ -284,7 +286,12 @@ lemma link_root_requested_step:
   using assms(2)
 proof (cases rule: system_step.cases)
   case (root_alone root_after shared_after)
-  have step: "root_fault_step (system_root sys) (root_view (system_common sys)) None root_after shared_after"
+  have step: "root_fault_step
+                  (system_root sys)
+                  (root_view (system_common sys))
+                  None
+                  root_after
+                  shared_after"
     unfolding root_fault_step_def using root_alone(2) by blast
   show ?thesis
   proof (cases "root_operation (system_root sys) = None")
@@ -301,22 +308,34 @@ next
   show ?thesis by (auto simp: link_root_requested_def)
 next
   case (finalize_alone finalize_after shared_after)
-  have step: "finalizer_fault_step (system_finalize sys) (finalize_view (system_common sys)) None finalize_after
-                shared_after"
+  have step: "finalizer_fault_step
+                  (system_finalize sys)
+                  (finalize_view (system_common sys))
+                  None
+                  finalize_after
+                  shared_after"
     using finalize_alone(2) by (simp add: finalizer_fault_step_def)
   from finalizer_fault_step_awaiting[OF step] assms(1) finalize_alone
   show ?thesis by (auto simp: link_root_requested_def)
 next
   case (delete_alone delete_after shared_after)
-  have step: "delete_fault_step (system_delete sys) (delete_view (system_common sys)) None delete_after
-                shared_after"
+  have step: "delete_fault_step
+                  (system_delete sys)
+                  (delete_view (system_common sys))
+                  None
+                  delete_after
+                  shared_after"
     using delete_alone(2) by (simp add: delete_fault_step_def)
   from delete_fault_step_awaiting[OF step] assms(1) delete_alone
   show ?thesis by (auto simp: link_root_requested_def)
 next
   case (finalize_request request sip_after finalize_after)
-  have step: "finalizer_fault_step (system_finalize sys) (finalize_view (system_common sys))
-                (Some (Finalize_requested request)) finalize_after (finalize_view (system_common sys))"
+  have step: "finalizer_fault_step
+                  (system_finalize sys)
+                  (finalize_view (system_common sys))
+                  (Some (Finalize_requested request))
+                  finalize_after
+                  (finalize_view (system_common sys))"
     using finalize_request(3) by (simp add: finalizer_fault_step_def)
   from finalizer_fault_step_awaiting[OF step] assms(1) finalize_request
   show ?thesis by (auto simp: link_root_requested_def)
@@ -330,8 +349,12 @@ next
   show ?thesis by (simp add: link_root_requested_def)
 next
   case (delete_write_failed key delete_after shared_after sip_after)
-  have step: "delete_fault_step (system_delete sys) (delete_view (system_common sys))
-                (Some (Delete_reported Delete_failed)) delete_after shared_after"
+  have step: "delete_fault_step
+                  (system_delete sys)
+                  (delete_view (system_common sys))
+                  (Some (Delete_reported Delete_failed))
+                  delete_after
+                  shared_after"
     unfolding delete_fault_step_def using delete_write_failed(2) by blast
   from delete_fault_step_awaiting[OF step] assms(1) delete_write_failed
   show ?thesis by (auto simp: link_root_requested_def)
@@ -345,60 +368,91 @@ next
   show ?thesis by (auto simp: link_root_requested_def)
 next
   case (root_request_finalize request finalize_after root_after)
-  have step: "finalizer_fault_step (system_finalize sys) (finalize_view (system_common sys))
-                (Some (Root_write_sent request)) finalize_after (finalize_view (system_common sys))"
+  have step: "finalizer_fault_step
+                  (system_finalize sys)
+                  (finalize_view (system_common sys))
+                  (Some (Root_write_sent request))
+                  finalize_after
+                  (finalize_view (system_common sys))"
     using root_request_finalize(2) by (simp add: finalizer_fault_step_def)
   from finalizer_fault_step_awaiting[OF step] root_request_finalize
   show ?thesis by (auto simp: link_root_requested_def)
 next
   case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data
       finalize_after sip_after)
-  have step: "root_fault_step (system_root sys) (root_view (system_common sys))
-                (Some (Root_answered (Published new_generation))) root_after shared_after"
+  have step: "root_fault_step
+                  (system_root sys)
+                  (root_view (system_common sys))
+                  (Some (Root_answered (Published new_generation)))
+                  root_after
+                  shared_after"
     using root_publish_finalize(2) by (simp add: root_fault_step_def)
   from root_fault_step_answered[OF step] root_publish_finalize
   show ?thesis by (simp add: link_root_requested_def)
 next
   case (delete_request request sip_after delete_after)
-  have step: "delete_fault_step (system_delete sys) (delete_view (system_common sys))
-                (Some (Delete_requested request)) delete_after (delete_view (system_common sys))"
+  have step: "delete_fault_step
+                  (system_delete sys)
+                  (delete_view (system_common sys))
+                  (Some (Delete_requested request))
+                  delete_after
+                  (delete_view (system_common sys))"
     using delete_request(3) by (simp add: delete_fault_step_def)
   from delete_fault_step_awaiting[OF step] assms(1) delete_request
   show ?thesis by (auto simp: link_root_requested_def)
 next
   case (root_request_delete request delete_after root_after)
-  have step: "delete_fault_step (system_delete sys) (delete_view (system_common sys))
-                (Some (Delete_write_sent request)) delete_after (delete_view (system_common sys))"
+  have step: "delete_fault_step
+                  (system_delete sys)
+                  (delete_view (system_common sys))
+                  (Some (Delete_write_sent request))
+                  delete_after
+                  (delete_view (system_common sys))"
     using root_request_delete(2) by (simp add: delete_fault_step_def)
   from delete_fault_step_awaiting[OF step] root_request_delete
   show ?thesis by (auto simp: link_root_requested_def)
 next
   case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data
       delete_after publish_sip)
-  have step: "root_fault_step (system_root sys) (root_view (system_common sys))
-                (Some (Root_answered (Published publish_generation))) root_after shared_after"
+  have step: "root_fault_step
+                  (system_root sys)
+                  (root_view (system_common sys))
+                  (Some (Root_answered (Published publish_generation)))
+                  root_after
+                  shared_after"
     using root_publish_delete(2) by (simp add: root_fault_step_def)
   from root_fault_step_answered[OF step] root_publish_delete
   show ?thesis by (simp add: link_root_requested_def)
 next
   case (delete_report reported_generation reported_shards delete_after sip_after)
-  have step: "delete_fault_step (system_delete sys) (delete_view (system_common sys))
-                (Some (Delete_reported (Delete_done reported_generation reported_shards))) delete_after
-                (delete_view (system_common sys))"
+  have step: "delete_fault_step
+                  (system_delete sys)
+                  (delete_view (system_common sys))
+                  (Some (Delete_reported (Delete_done reported_generation reported_shards)))
+                  delete_after
+                  (delete_view (system_common sys))"
     using delete_report(2) by (simp add: delete_fault_step_def)
   from delete_fault_step_awaiting[OF step] assms(1) delete_report
   show ?thesis by (auto simp: link_root_requested_def)
 next
   case (finalize_list request finalize_after removal_after)
-  have step: "finalizer_fault_step (system_finalize sys) (finalize_view (system_common sys))
-                (Some (Cleanup_emitted request)) finalize_after (finalize_view (system_common sys))"
+  have step: "finalizer_fault_step
+                  (system_finalize sys)
+                  (finalize_view (system_common sys))
+                  (Some (Cleanup_emitted request))
+                  finalize_after
+                  (finalize_view (system_common sys))"
     using finalize_list(2) by (simp add: finalizer_fault_step_def)
   from finalizer_fault_step_awaiting[OF step] assms(1) finalize_list
   show ?thesis by (auto simp: link_root_requested_def)
 next
   case (delete_list request delete_after removal_after)
-  have step: "delete_fault_step (system_delete sys) (delete_view (system_common sys))
-                (Some (Removal_emitted request)) delete_after (delete_view (system_common sys))"
+  have step: "delete_fault_step
+                  (system_delete sys)
+                  (delete_view (system_common sys))
+                  (Some (Removal_emitted request))
+                  delete_after
+                  (delete_view (system_common sys))"
     using delete_list(2) by (simp add: delete_fault_step_def)
   from delete_fault_step_awaiting[OF step] assms(1) delete_list
   show ?thesis by (auto simp: link_root_requested_def)
@@ -689,7 +743,8 @@ next
       assume "system_delete sys' = Some position" "delete_position_expected position = Some expected"
       then have "system_delete sys = Some position" "\<not> delete_position_emitting position"
         using D delete_expected_not_emitting by auto
-      from slots_exclusive[OF assms(1,2) fpos _ this] show "expected = safe_generation (system_sip sys')" by simp
+      from slots_exclusive[OF assms(1,2) fpos _ this]
+      show "expected = safe_generation (system_sip sys')" by simp
     qed
   next
     assume "delete_awaits (system_delete sys)"
@@ -702,7 +757,8 @@ next
       assume "system_finalize sys' = Some position" "finalize_position_expected position = Some expected"
       then have "system_finalize sys = Some position" "\<not> finalize_position_emitting position"
         using F finalize_expected_not_emitting by auto
-      from slots_exclusive[OF assms(1,2) this dpos] show "expected = safe_generation (system_sip sys')" by simp
+      from slots_exclusive[OF assms(1,2) this dpos]
+      show "expected = safe_generation (system_sip sys')" by simp
     next
       fix position expected
       assume "system_delete sys' = Some position" "delete_position_expected position = Some expected"

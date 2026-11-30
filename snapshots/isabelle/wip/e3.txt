@@ -1,6 +1,0 @@
-case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
-have S: "safe_generation sip_after = safe_generation (system_sip sys)"
-  using sip_step_safe_cases[OF root_fail_answer_delete(5)] by simp
-from delete_fault_step_publish_failed[OF root_fail_answer_delete(4)]
-have none: "delete_after = None" by simp
-show ?thesis by (rule link_expected_safe_transfer[OF assms(3)]) (use root_fail_answer_delete S none in auto)

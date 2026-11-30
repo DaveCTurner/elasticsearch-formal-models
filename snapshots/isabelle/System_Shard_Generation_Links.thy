@@ -242,6 +242,7 @@ lemma system_step_copy_cases:
                                                  expected
                                                  existing
                                                  new_data)
+               \<and> \<not> root_failing_operation (root_operation (system_root sys))
                \<and> finalizer_step
                      (system_finalize sys)
                      (finalize_view (system_common sys))
@@ -259,6 +260,7 @@ lemma system_step_copy_cases:
                                                run
                                                rewrite_map
                                                new_data)
+               \<and> \<not> root_failing_operation (root_operation (system_root sys))
                \<and> empty_repo_gen < reported
                \<and> system_store (system_common sys) (Index_generation_blob reported)
                    = Some (Repository_data_blob new_data)
@@ -297,7 +299,8 @@ next
       finalize_after sip_after)
   have "root_store shared_after = system_store (system_common sys)"
     using root_answered_keeps_store[OF root_publish_finalize(2)] by (simp add: root_view_def)
-  with root_publish_finalize show ?thesis
+  with root_publish_finalize root_published_not_failing[OF root_publish_finalize(2)]
+  show ?thesis
     by (intro disjI2 disjI1 exI[of _ snapshot_id] exI[of _ new_generation] exI[of _ expected] exI[of _ existing]
         exI[of _ new_data] exI[of _ finalize_after] exI[of _ sip_after]) (auto simp: root_inject_def)
 next
@@ -322,7 +325,8 @@ next
     and above: "empty_repo_gen < publish_generation" by auto
   have "root_store shared_after = system_store (system_common sys)"
     using root_answered_keeps_store[OF root_publish_delete(2)] by (simp add: root_view_def)
-  with root_publish_delete blob above show ?thesis
+  with root_publish_delete blob above root_published_not_failing[OF root_publish_delete(2)]
+  show ?thesis
     by (intro disjI2 disjI2 disjI1 exI[of _ publish_generation] exI[of _ publish_run] exI[of _ publish_rewrite]
         exI[of _ publish_data] exI[of _ publish_sip]) (auto simp: root_inject_def delete_view_def)
 next
@@ -347,11 +351,11 @@ next
                                      outstanding)"
     by blast
   with finalize_write_failed show ?thesis
-    by (intro disjI2 disjI2 exI[of _ snapshot_id] exI[of _ sip_after]) auto
+    by (intro disjI2 disjI2 disjI2 disjI1 exI[of _ snapshot_id] exI[of _ sip_after]) auto
 next
   case (root_fail_answer_finalize root_after snapshot_j expected_j existing_j new_j finalize_after sip_after)
   from root_fail_answer_finalize show ?thesis
-    by (intro disjI2 disjI2 exI[of _ snapshot_j] exI[of _ sip_after]) auto
+    by (intro disjI2 disjI2 disjI2 disjI1 exI[of _ snapshot_j] exI[of _ sip_after]) auto
 next
   case (delete_write_failed key delete_after shared_after sip_after)
   from sip_step_copy_stays[OF delete_write_failed(3)] sip_step_safe_stays[OF delete_write_failed(3)] delete_write_failed(4)
@@ -365,7 +369,7 @@ next
   have "root_store shared_after = system_store (system_common sys)"
     using root_adopt_step_store[OF root_fault_step_adopt[OF root_resolve_adopt(2)]] by (simp add: root_view_def)
   with root_resolve_adopt show ?thesis
-    by (intro disjI2 exI[of _ candidate] exI[of _ sip_after]) (auto simp: root_inject_def)
+    by (intro disjI2 disjI2 disjI2 disjI2 exI[of _ candidate] exI[of _ sip_after]) (auto simp: root_inject_def)
 qed auto
 
 lemma system_step_handed_grows:
@@ -1130,6 +1134,7 @@ proof -
                                                  expected
                                                  existing
                                                  new_data)
+               \<and> \<not> root_failing_operation (root_operation (system_root sys))
                \<and> finalizer_step
                      (system_finalize sys)
                      (finalize_view (system_common sys))
@@ -1253,6 +1258,7 @@ proof -
                                                run
                                                rewrite_map
                                                new_data)
+               \<and> \<not> root_failing_operation (root_operation (system_root sys))
                \<and> empty_repo_gen < reported
                \<and> system_store (system_common sys) (Index_generation_blob reported)
                    = Some (Repository_data_blob new_data)

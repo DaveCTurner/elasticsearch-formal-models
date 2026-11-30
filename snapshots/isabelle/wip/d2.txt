@@ -1,2 +1,0 @@
-case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
-then show ?thesis by simp

@@ -526,6 +526,7 @@ proof (intro allI impI)
                                                         rewrite_map
                                                         new_data)"
           and gen: "shard_generations new_data index shard = Some (Shard_generation uuid)"
+          and "\<not> root_failing_operation (root_operation (system_root sys))"
         from wellformed position have "data_wellformed new_data"
           by (simp add: link_data_wellformed_def delete_data_wellformed_def)
         from data_wellformedD[OF this, of index shard] gen
@@ -881,6 +882,7 @@ proof (intro allI impI)
                                               run1
                                               rewrite_map1
                                               new_data1)"
+          and "\<not> root_failing_operation (root_operation (system_root sys))"
         with emit show ?thesis by simp
       qed
     next

@@ -495,6 +495,7 @@ proof (intro allI impI)
                                                 run'
                                                 rewrite_map'
                                                 new_data')"
+            and "\<not> root_failing_operation (root_operation (system_root sys))"
           with dbefore show ?thesis by simp
         qed
       next

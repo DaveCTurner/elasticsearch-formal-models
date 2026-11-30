@@ -1,3 +1,0 @@
-case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
-then have "delete_after = None" using delete_fault_step_publish_failed by blast
-with root_fail_answer_delete show ?thesis by simp
