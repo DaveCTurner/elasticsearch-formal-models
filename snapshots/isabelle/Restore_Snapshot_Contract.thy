@@ -8,7 +8,7 @@ text \<open>
   Restore (RS, @{text "doc/contracts/restore.md"}) is a component with its own state types and its
   own rules. It imports only data-level theories: the blob container, the repository data, the kinds
   of blob a restore reads and the boundary events. It models the reads of a restore in the order of
-  the Java (@{text "steps/M0-java-notes.md"} section 5): the master resolves the snapshot in the
+  the Java: the master resolves the snapshot in the
   repository data of the safe generation, reads the root @{text "snap-"} blob, the root
   @{text "meta-"} blob when the global state is restored, and the index metadata blobs of the
   requested indices; then each data node reads the shard-level @{text "snap-"} blob of each shard

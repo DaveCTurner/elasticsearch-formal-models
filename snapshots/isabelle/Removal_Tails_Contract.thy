@@ -11,7 +11,7 @@ text \<open>
   containers when it commits its own. Each emits the list as an event, and the tail runs from it:
   @{text "BlobStoreRepository.cleanupOldMetadata"} for a finalize and
   @{text "cleanupUnlinkedShardLevelBlobs"} with @{text "cleanupUnlinkedRootAndIndicesBlobs"} for a
-  delete (the Java is read in @{text "steps/M5-2-java-notes.md"}). A tail outlives the operation
+  delete. A tail outlives the operation
   that emitted it (SIP-G10), overlaps the operations that follow and the tails of earlier
   operations, and removes one blob at a time in any order.
 
@@ -36,7 +36,7 @@ text \<open>
   is one listing effect followed by the removal of what was found (the Java lists and deletes in
   pages, which only differs when something writes into the container, and the rely says nothing
   does). A container that is already gone lists nothing, so its drop does nothing. DC-G7 (no
-  retention window) is an argument about stale readers and zombies and belongs to phase F.
+  retention window) is an argument about stale readers and zombies and is not part of this contract.
 \<close>
 
 subsection \<open>The state\<close>

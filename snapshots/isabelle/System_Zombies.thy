@@ -13,7 +13,7 @@ text \<open>
   state: every cluster-state task it submits fails with @{text NotMasterException} or
   @{text FailedToCommitClusterStateException} and has no effect (CS-G2). A finalize that fails this
   way does not remove its entry: the next master ends that snapshot again
-  (@{text handleFinalizationFailure}). That restart is the takeover (M11).
+  (@{text handleFinalizationFailure}). That restart is the takeover of a snapshot of an older session, which the model does not describe.
 
   This theory models the master's tenure and the deposed master (the \<^emph>\<open>zombie\<close>) as a world: the system
   and the tenure of the master that started the operations in flight.
@@ -29,7 +29,7 @@ text \<open>
     and has no effect.
   \<^item> The new master takes office only when the cluster state holds no entry, no deletion and no
     cleanup (@{text takeover_free}, assumption A16). The takeover of a snapshot or deletion of an
-    older session is M11. Until then a deposed master's cluster state is stuck wherever it was, and
+    older session is not modelled: a deposed master's cluster state is stuck wherever it was, and
     the new master starts nothing, which restricts the executions and so loses no safety property.
 \<close>
 

@@ -172,8 +172,8 @@ next
     have "data_indices repository_data
           \<subseteq> unresolved_data_indices (system_store (system_common sys)) (system_metadata (system_common sys))"
     proof
-      fix x assume "x \<in> data_indices repository_data"
-      with lt facts(2,4) show "x \<in> unresolved_data_indices (system_store (system_common sys))
+      fix index_id assume "index_id \<in> data_indices repository_data"
+      with lt facts(2,4) show "index_id \<in> unresolved_data_indices (system_store (system_common sys))
                                                (system_metadata (system_common sys))"
         unfolding unresolved_data_indices_def safe_data_indices_def by auto
     qed

@@ -699,10 +699,10 @@ proof -
       from rebase_entries_held[OF this] obtain other where
         other: "other \<in> set (entries state)" "shards other = shards entry" by blast
       from assms(3) exec other(1)
-      have allq: "\<forall>a b status. shards other (a, b) = Some status \<longrightarrow> status = Shard_queued"
+      have allq: "\<forall>index shard status. shards other (index, shard) = Some status \<longrightarrow> status = Shard_queued"
         by (auto simp: executing_queued_def)
-      obtain a b where key: "key = (a, b)" by (cases key)
-      from st other(2) key have "shards other (a, b) = Some status" by simp
+      obtain index shard where key: "key = (index, shard)" by (cases key)
+      from st other(2) key have "shards other (index, shard) = Some status" by simp
       then show "status = Shard_queued" using allq by blast
     qed
   qed (use assms(3) in \<open>auto simp: executing_queued_def executing_deletion_def\<close>)
