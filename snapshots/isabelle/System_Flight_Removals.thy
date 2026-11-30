@@ -544,7 +544,8 @@ definition live_set_held :: "system \<Rightarrow> bool"
      \<and> link_held_pending_blobs sys
      \<and> link_held_pending_containers sys
      \<and> link_flight_removals sys
-     \<and> link_report_copy sys)"
+     \<and> link_report_copy sys
+     \<and> link_cleanup_unused sys)"
 
 lemma live_set_held_initial:
   assumes "system_initial sys"
@@ -554,6 +555,6 @@ lemma live_set_held_initial:
       link_rewrites_fresh_initial link_snapshot_statuses_exact_initial link_records_init_initial
       link_held_ok_initial link_held_unlisted_initial link_held_containers_initial
       link_held_cleanup_initial link_held_pending_blobs_initial link_held_pending_containers_initial
-      link_flight_removals_initial link_report_copy_initial)
+      link_flight_removals_initial link_report_copy_initial link_cleanup_unused_initial)
 
 end

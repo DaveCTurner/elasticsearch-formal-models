@@ -23,7 +23,10 @@ text \<open>
 
 definition new_blob_written :: "component set \<Rightarrow> system_shared \<Rightarrow> system_shared \<Rightarrow> blob_name \<Rightarrow> bool"
   where "new_blob_written participants shared shared' blob_name \<longleftrightarrow>
-    (Shard_component \<in> participants \<and> blob_shard blob_name \<noteq> None)
+    (Shard_component \<in> participants
+     \<and> blob_shard blob_name \<noteq> None
+     \<and> (\<forall>index shard uuid. blob_name = Shard_generation_blob index shard uuid
+                              \<longrightarrow> uuid \<notin> chosen_uuids shared))
     \<or> (Finalize_component \<in> participants \<and> is_metadata_blob blob_name)
     \<or> (Root_component \<in> participants
        \<and> (\<exists>root_generation. blob_name = Index_generation_blob root_generation))
@@ -162,13 +165,33 @@ proof -
       using kind by (auto simp: store store')
     from after have used_after: "shard_blobs_uuids_used shared_after"
       and over_after: "\<not> overwrote_blob shared_after" by (simp_all add: shard_guarantee_def)
-    have "\<And>blob_name uuid. system_store (system_common sys) blob_name = None \<Longrightarrow>
+    have uuids_new: "\<And>blob_name uuid. system_store (system_common sys) blob_name = None \<Longrightarrow>
         system_store (system_common sys') blob_name \<noteq> None \<Longrightarrow> blob_uuid blob_name = Some uuid
         \<Longrightarrow> uuid \<in> chosen_uuids (system_common sys')"
       using new used_after by (auto simp: shard_blobs_uuids_used_def store' chosen')
-    from uuids_used_after[OF used_before _ kept this] mono chosen chosen'
+    have fresh: "\<And>blob_name index shard uuid. system_store (system_common sys) blob_name = None \<Longrightarrow>
+        system_store (system_common sys') blob_name \<noteq> None \<Longrightarrow> blob_name = Shard_generation_blob
+                                                                             index
+                                                                             shard
+                                                                             uuid
+        \<Longrightarrow> uuid \<notin> chosen_uuids (system_common sys)"
+    proof -
+      fix blob_name index shard uuid
+      assume absent: "system_store (system_common sys) blob_name = None"
+        and present: "system_store (system_common sys') blob_name \<noteq> None"
+        and named: "blob_name = Shard_generation_blob index shard uuid"
+      from absent present named have "shard_store shared_after (Shard_generation_blob
+                                                                    index
+                                                                    shard
+                                                                    uuid)
+          \<noteq> shard_store (shard_view (system_common sys)) (Shard_generation_blob index shard uuid)"
+        by (simp add: store store')
+      from shard_step_generation_blob[OF step this] chosen
+      show "uuid \<notin> chosen_uuids (system_common sys)" by simp
+    qed
+    from uuids_used_after[OF used_before _ kept uuids_new] mono chosen chosen'
     show ?thesis
-      using kept new in_participants over_after over'
+      using kept new in_participants over_after over' fresh
       by (auto simp: new_blob_written_def)
   next
     assume "root_writes participants sys sys'"

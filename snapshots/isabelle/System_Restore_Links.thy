@@ -508,13 +508,13 @@ lemma system_step_finalize_move:
                               (system_finalize sys')
                               shared')
          \<or> (system_finalize sys' = None
-             \<and> (\<exists>snapshot_id shared'.
-                  finalizer_fault_step
-                      (system_finalize sys)
-                      (finalize_view (system_common sys))
-                      (Some (Finalize_failure_reported snapshot_id))
-                      None
-                      shared'))"
+            \<and> (\<exists>snapshot_id shared'.
+                 finalizer_fault_step
+                     (system_finalize sys)
+                     (finalize_view (system_common sys))
+                     (Some (Finalize_failure_reported snapshot_id))
+                     None
+                     shared'))"
   using assms
 proof (cases rule: system_step.cases)
   case (finalize_write_failed failed_id finalize_after shared_after sip_after)
@@ -526,7 +526,8 @@ proof (cases rule: system_step.cases)
                                              shared_after"
     and eq: "system_finalize sys' = finalize_after"
     by auto
-  from finalizer_fault_step_failure_ends[OF step] eq step show ?thesis by auto
+  from finalizer_fault_step_failure_ends[OF step] eq step
+  show ?thesis by auto
 qed (auto simp: finalizer_fault_step_failure_ends)
 
 definition link_delete_targets :: "system \<Rightarrow> bool"

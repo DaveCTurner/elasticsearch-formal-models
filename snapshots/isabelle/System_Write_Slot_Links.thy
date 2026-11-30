@@ -174,7 +174,12 @@ primrec finalize_position_snapshot :: "finalize_position \<Rightarrow> snapshot_
       snapshot_id"
 
 lemma finalizer_fault_step_failure_position:
-  assumes "finalizer_fault_step local shared (Some (Finalize_failure_reported failed_snapshot)) local' shared'"
+  assumes "finalizer_fault_step
+               local
+               shared
+               (Some (Finalize_failure_reported failed_snapshot))
+               local'
+               shared'"
   shows "\<exists>position. local = Some position \<and> finalize_position_snapshot position = failed_snapshot"
   using assms unfolding finalizer_fault_step_def finalizer_step_def finalize_read_existing_data_def
     finalize_write_metadata_blob_def finalize_start_def finalize_send_write_index_gen_def

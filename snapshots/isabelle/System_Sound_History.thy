@@ -135,8 +135,10 @@ lemma history_sound_finalize:
 proof -
   let ?store = "system_store (system_common sys)"
   from live have chain: "link_shard_chain sys" and success_blobs: "link_success_blobs sys"
-    and held_ok: "link_held_ok sys" and data: "link_finalize_data sys" and copy: "link_finalize_copy sys"
+    and held_ok: "link_held_ok sys" and data: "link_finalize_data sys" and old_data: "link_old_data sys"
+    and handed: "link_handed_copy sys" and clinks: "container_links sys"
     by (simp_all add: live_set_def live_set_held_def live_set_base_def)
+  from clinks have register: "link_register_safe sys" by (simp add: container_links_def)
   from link_finalize_data_await[OF data pos]
   obtain entry where member: "entry \<in> set (entries (system_sip sys))" and named: "snapshot entry = snapshot_id"
     and fresh: "snapshot_id \<notin> snapshots existing"
@@ -151,9 +153,8 @@ proof -
     by blast
   from member obtain before after where entries: "entries (system_sip sys) = before @ entry # after"
     by (auto simp: in_set_conv_decomp)
-  from copy pos have copy_key: "\<And>key. delete_done_shard_generations existing key
-                                    = repository_shard_generations (system_sip sys) key"
-    by (auto simp: link_finalize_copy_def)
+  from existing_at_safe[OF old_data register pos]
+  have at: "repository_data_at ?store (safe_generation (system_sip sys)) = Some existing" .
   from chain_results_ok[OF chain held_ok success_blobs member] named
   have results_ok: "finalize_results_ok ?store snapshot_id (entry_shard_results entry)" by simp
   have final_key: "\<And>key :: index_id \<times> shard_id. \<And>shard_gen.
@@ -283,11 +284,24 @@ proof -
           and new_blob: "?store (Shard_generation_blob index shard uuid_new) = Some (Shard_generation_content listing_new)"
           and extends: "generation_extends ?store (index, shard)
                            (repository_shard_generations (system_sip sys) (index, shard)) shard_gen"
+          and present: "generation_entries ?store (index, shard)
+                           (repository_shard_generations (system_sip sys) (index, shard)) \<noteq> None"
           by auto
-        from copy_key[of "(index, shard)"] gen
-        have old_gen: "repository_shard_generations (system_sip sys) (index, shard) = Shard_generation uuid"
-          by (simp add: delete_done_shard_generations_def)
-        from extends old_gen gen_blob new_blob new_gen
+        have dgen: "delete_done_shard_generations existing (index, shard) = Shard_generation uuid"
+          using gen by (simp add: delete_done_shard_generations_def)
+        have extends_old: "generation_extends ?store (index, shard) (Shard_generation uuid) shard_gen"
+        proof (cases "repository_shard_generations (system_sip sys) (index, shard) = Shard_generation uuid")
+          case True
+          with extends show ?thesis by simp
+        next
+          case False
+          from handed[unfolded link_handed_copy_def, rule_format, OF at, of "(index, shard)"] False dgen
+          have "generation_extends ?store (index, shard) (Shard_generation uuid)
+                  (repository_shard_generations (system_sip sys) (index, shard))" by simp
+          from generation_extends_trans[OF this extends present]
+          show ?thesis .
+        qed
+        from extends_old gen_blob new_blob new_gen
         have "listing \<subseteq>\<^sub>m listing_new"
           unfolding generation_extends_def generation_entries_def by simp
         with listed_old have "entry_includes listing_new (snapshot_name_of other) files"
@@ -336,6 +350,75 @@ proof -
   proof (elim disjE)
     assume same: "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
                   \<and> safe_generation (system_sip sys') = safe_generation (system_sip sys)"
+    from repository_never_corrupted[OF reachable] obtain data0 where
+      at0: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some data0"
+      and reach0: "reachable_blobs (system_store (system_common sys)) data0
+                     \<subseteq> present_blobs (system_store (system_common sys))"
+      by (auto simp: intact_def)
+    from register register' same have gen_eq: "generation (system_metadata (system_common sys'))
+                                                 = generation (system_metadata (system_common sys))"
+      by (simp add: link_register_safe_def)
+    from at0 register have "register_data sys = Some data0" by (simp add: register_data_def link_register_safe_def)
+    from register_data_kept[OF guarantee root_guarantee' step gen_eq this]
+    have at0': "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some data0"
+      using register' by (simp add: register_data_def link_register_safe_def)
+    from repository_never_corrupted[OF reachable'] at0'
+    have reach0': "reachable_blobs (system_store (system_common sys')) data0
+                     \<subseteq> present_blobs (system_store (system_common sys'))"
+      by (auto simp: intact_def)
+    from sound at0 have sound0: "history_sound (system_store (system_common sys)) data0"
+      and inj0: "inj_on snapshot_name_of (snapshots data0 \<union> entry_snapshots (system_sip sys))"
+      by (auto simp: link_history_sound_def)
+    have kept: "blobs_kept
+                    (referenced_blobs data0)
+                    (system_store (system_common sys))
+                    (system_store (system_common sys'))"
+      unfolding blobs_kept_def
+    proof (intro ballI impI)
+      fix blob_name
+      assume member: "blob_name \<in> referenced_blobs data0" and present: "system_store (system_common sys) blob_name \<noteq> None"
+      then obtain content where "system_store (system_common sys) blob_name = Some content" by blast
+      from blobs_immutable[OF reachable step this]
+      have "system_store (system_common sys') blob_name = Some content
+            \<or> system_store (system_common sys') blob_name = None" .
+      moreover from member referenced_blobs_reachable reach0' have "blob_name \<in> present_blobs (system_store (system_common sys'))"
+        by blast
+      ultimately show "system_store (system_common sys') blob_name = system_store (system_common sys) blob_name"
+        using \<open>system_store (system_common sys) blob_name = Some content\<close> by (auto simp: present_blobs_def)
+    qed
+    show ?thesis unfolding link_history_sound_def
+    proof (intro allI impI)
+      fix data
+      assume "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some data"
+      with at0' have data: "data = data0" by simp
+      from history_sound_stays[OF sound0 kept] names_step_system[OF inj0 at0 step] data same
+      show "history_sound (system_store (system_common sys')) data
+            \<and> inj_on snapshot_name_of (snapshots data \<union> entry_snapshots (system_sip sys'))" by simp
+    qed
+  next
+    assume "\<exists>snapshot_id sip_after.
+               sip_step
+                   (system_sip sys)
+                   (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+                   sip_after
+               \<and> (\<exists>results expected existing metas outstanding.
+                     system_finalize sys = Some (Write_snapshot_metadata
+                                                     snapshot_id
+                                                     results
+                                                     expected
+                                                     existing
+                                                     metas
+                                                     outstanding))
+               \<and> system_sip sys' = sip_after
+               \<and> system_handed sys' = system_handed sys \<union> failed_finalize_handed (system_sip sys) snapshot_id"
+    then obtain snapshot_id sip_after where
+      sip: "sip_step
+                (system_sip sys)
+                (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+                sip_after"
+      and sipeq: "system_sip sys' = sip_after" by blast
+    from sip_step_finalize_failed_copy[OF sip] sipeq
+    have same: "safe_generation (system_sip sys') = safe_generation (system_sip sys)" by auto
     from repository_never_corrupted[OF reachable] obtain data0 where
       at0: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some data0"
       and reach0: "reachable_blobs (system_store (system_common sys)) data0

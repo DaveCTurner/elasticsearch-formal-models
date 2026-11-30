@@ -258,12 +258,6 @@ qed
 
 subsection \<open>The chain survives a change of the store\<close>
 
-definition generation_stays ::
-  "repository_blob_store \<Rightarrow> repository_blob_store \<Rightarrow> index_id \<times> shard_id \<Rightarrow> shard_generation \<Rightarrow> bool"
-  where "generation_stays store store' key shard_gen =
-    (\<forall>listing. generation_entries store' key shard_gen = Some listing
-       \<longrightarrow> generation_entries store key shard_gen = Some listing)"
-
 definition snapshot_blob_stays ::
   "repository_blob_store \<Rightarrow> repository_blob_store \<Rightarrow> index_id \<times> shard_id \<Rightarrow> snapshot_entry \<Rightarrow> bool"
   where "snapshot_blob_stays store store' key entry =

@@ -329,7 +329,13 @@ next
   case (finalize_write_failed snapshot_id finalize_after shared_after sip_after)
   from finalizer_fault_step_failure_writing[OF finalize_write_failed(2)]
   obtain results expected existing metas outstanding where
-    "system_finalize sys = Some (Write_snapshot_metadata snapshot_id results expected existing metas outstanding)"
+    "system_finalize sys = Some (Write_snapshot_metadata
+                                     snapshot_id
+                                     results
+                                     expected
+                                     existing
+                                     metas
+                                     outstanding)"
     by blast
   with finalize_write_failed show ?thesis
     by (intro disjI2 disjI2 exI[of _ snapshot_id] exI[of _ sip_after]) auto
@@ -398,6 +404,12 @@ definition generation_extends ::
        \<longrightarrow> generation_entries store key later = Some listing_later
        \<longrightarrow> listing_earlier \<subseteq>\<^sub>m listing_later)"
 
+definition generation_stays ::
+  "repository_blob_store \<Rightarrow> repository_blob_store \<Rightarrow> index_id \<times> shard_id \<Rightarrow> shard_generation \<Rightarrow> bool"
+  where "generation_stays store store' key shard_gen =
+    (\<forall>listing. generation_entries store' key shard_gen = Some listing
+       \<longrightarrow> generation_entries store key shard_gen = Some listing)"
+
 text \<open>
   The existing data that a finalize read is the data at the safe generation, so the master's copy of
   the shard generations is its generation or a handed-over one.
@@ -407,8 +419,8 @@ definition finalize_copy_agrees :: "system \<Rightarrow> repository_data \<Right
   where "finalize_copy_agrees sys existing =
     (\<forall>index shard. repository_shard_generations (system_sip sys) (index, shard)
         = delete_done_shard_generations existing (index, shard)
-      \<or> ((index, shard), repository_shard_generations (system_sip sys) (index, shard))
-          \<in> system_handed sys)"
+                   \<or> ((index, shard), repository_shard_generations (system_sip sys) (index, shard))
+                       \<in> system_handed sys)"
 
 definition link_finalize_data :: "system \<Rightarrow> bool"
   where "link_finalize_data sys =
@@ -428,7 +440,7 @@ definition link_finalize_data :: "system \<Rightarrow> bool"
                                           existing
                                           new_data)
           \<longrightarrow> finalize_data_from_entry (system_sip sys) snapshot_id existing new_data
-              \<and> finalize_copy_agrees sys existing))"
+            \<and> finalize_copy_agrees sys existing))"
 
 definition link_shard_copy :: "system \<Rightarrow> bool"
   where "link_shard_copy sys =
@@ -437,8 +449,8 @@ definition link_shard_copy :: "system \<Rightarrow> bool"
          = Some repository_data
        \<and> (\<forall>index shard. repository_shard_generations (system_sip sys) (index, shard)
               = delete_done_shard_generations repository_data (index, shard)
-              \<or> ((index, shard), repository_shard_generations (system_sip sys) (index, shard))
-                  \<in> system_handed sys))"
+                        \<or> ((index, shard), repository_shard_generations (system_sip sys) (index, shard))
+                            \<in> system_handed sys))"
 
 lemma link_finalize_results_initial:
   assumes "system_initial sys"
@@ -879,8 +891,8 @@ proof -
                                               (safe_generation (system_sip sys)) = Some data0"
       and copy: "\<forall>index shard. repository_shard_generations (system_sip sys) (index, shard)
                     = delete_done_shard_generations data0 (index, shard)
-                  \<or> ((index, shard), repository_shard_generations (system_sip sys) (index, shard))
-                      \<in> system_handed sys"
+                               \<or> ((index, shard), repository_shard_generations (system_sip sys) (index, shard))
+                                   \<in> system_handed sys"
       by (auto simp: link_shard_copy_def)
     from at at0 safe have "data0 = existing" by simp
     with copy have agrees: "finalize_copy_agrees sys existing" by (simp add: finalize_copy_agrees_def)
@@ -973,8 +985,8 @@ lemma link_shard_copy_of:
   assumes "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some data"
     and "\<And>index shard. repository_shard_generations (system_sip sys) (index, shard)
             = delete_done_shard_generations data (index, shard)
-          \<or> ((index, shard), repository_shard_generations (system_sip sys) (index, shard))
-              \<in> system_handed sys"
+                       \<or> ((index, shard), repository_shard_generations (system_sip sys) (index, shard))
+                           \<in> system_handed sys"
   shows "link_shard_copy sys"
   using assms unfolding link_shard_copy_def by blast
 
@@ -988,8 +1000,8 @@ proof -
            = Some repository_data"
     and copy: "\<And>index shard. repository_shard_generations (system_sip sys) (index, shard)
                  = delete_done_shard_generations repository_data (index, shard)
-               \<or> ((index, shard), repository_shard_generations (system_sip sys) (index, shard))
-                   \<in> system_handed sys"
+                             \<or> ((index, shard), repository_shard_generations (system_sip sys) (index, shard))
+                                 \<in> system_handed sys"
     by (auto simp: link_shard_copy_def)
   from system_step_handed_grows[OF assms(6)] have grows: "system_handed sys \<subseteq> system_handed sys'" .
   have at_same: "safe_generation (system_sip sys') = safe_generation (system_sip sys)
@@ -1134,10 +1146,11 @@ proof -
               = repository_shard_generations (system_sip sys) (index, shard)" by metis
           from e3[of "(index, shard)"] notsucc have k2: "delete_done_shard_generations new_data (index, shard)
               = delete_done_shard_generations existing (index, shard)" by metis
-          from agrees[unfolded finalize_copy_agrees_def] have "repository_shard_generations (system_sip sys) (index, shard)
+          from agrees[unfolded finalize_copy_agrees_def]
+          have "repository_shard_generations (system_sip sys) (index, shard)
               = delete_done_shard_generations existing (index, shard)
-              \<or> ((index, shard), repository_shard_generations (system_sip sys) (index, shard))
-                  \<in> system_handed sys" by blast
+                \<or> ((index, shard), repository_shard_generations (system_sip sys) (index, shard))
+                    \<in> system_handed sys" by blast
           then show ?thesis
           proof
             assume "repository_shard_generations (system_sip sys) (index, shard)

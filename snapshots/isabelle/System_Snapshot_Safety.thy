@@ -94,6 +94,36 @@ proof -
     from register_data_kept[OF guarantee root_guarantee' step gen_eq this] register' same
     show ?thesis by (simp add: register_data_def link_register_safe_def)
   next
+    assume "\<exists>snapshot_id sip_after.
+               sip_step
+                   (system_sip sys)
+                   (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+                   sip_after
+               \<and> (\<exists>results expected existing metas outstanding.
+                     system_finalize sys = Some (Write_snapshot_metadata
+                                                     snapshot_id
+                                                     results
+                                                     expected
+                                                     existing
+                                                     metas
+                                                     outstanding))
+               \<and> system_sip sys' = sip_after
+               \<and> system_handed sys' = system_handed sys \<union> failed_finalize_handed (system_sip sys) snapshot_id"
+    then obtain snapshot_id sip_after where
+      sip: "sip_step
+                (system_sip sys)
+                (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+                sip_after"
+      and sipeq: "system_sip sys' = sip_after" by blast
+    from sip_step_finalize_failed_copy[OF sip] sipeq
+    have same: "safe_generation (system_sip sys') = safe_generation (system_sip sys)" by auto
+    from register register' same have gen_eq: "generation (system_metadata (system_common sys'))
+                                                 = generation (system_metadata (system_common sys))"
+      by (simp add: link_register_safe_def)
+    from at register have "register_data sys = Some data" by (simp add: register_data_def link_register_safe_def)
+    from register_data_kept[OF guarantee root_guarantee' step gen_eq this] register' same
+    show ?thesis by (simp add: register_data_def link_register_safe_def)
+  next
     assume "\<exists>snapshot_id reported expected existing new_data finalize_after sip_after.
                sip_step
                    (system_sip sys)

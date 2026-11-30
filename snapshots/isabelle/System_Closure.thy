@@ -1,5 +1,5 @@
 theory System_Closure
-  imports System_Obligations
+  imports System_Obligations System_Handed_Copy
 begin
 
 section \<open>The closure theorem\<close>
@@ -181,7 +181,10 @@ proof -
     and finalize_results: "link_finalize_results sys" and finalize_data: "link_finalize_data sys"
     and shard_copy: "link_shard_copy sys" and data_wellformed: "link_data_wellformed sys"
     and chosen_generations: "link_generations_chosen sys" and store_typed: "link_store_typed sys"
+    and shard_copy_handed: "link_handed_copy sys"
     by (simp_all add: live_set_def live_set_held_def live_set_base_def)
+  from live have shard_chain: "link_shard_chain sys" and held_ok: "link_held_ok sys"
+    by (simp_all add: live_set_def live_set_held_def)
   from links have created: "live_entries_created sys" and snapshot_status_links: "link_snapshot_statuses sys"
     by (simp_all add: snapshot_links_def)
   from links have store_link: "link_store sys" by (simp add: snapshot_links_def)
@@ -221,6 +224,8 @@ proof -
     link_data_wellformed_step[OF guarantee data_wellformed data step]
     link_generations_chosen_step[OF guarantee chosen_generations data step]
     link_store_typed_step[OF guarantee store_typed step]
+    link_handed_copy_step[OF guarantee roots shard_copy_handed shard_copy chosen_generations shard_chain
+      held_ok finalize_data old register step]
   show ?thesis by (simp add: live_set_base_def)
 qed
 
@@ -248,18 +253,21 @@ proof -
     and pending_containers: "link_held_pending_containers sys"
     and flight: "link_flight_removals sys" and report_copy: "link_report_copy sys"
     and shard_chain: "link_shard_chain sys" and success_blobs: "link_success_blobs sys"
+    and unused: "link_cleanup_unused sys"
     by (simp_all add: live_set_def live_set_held_def)
   from base have typed: "link_store_typed sys" and chosen: "link_generations_chosen sys"
     and finalize_data: "link_finalize_data sys" and shard_copy: "link_shard_copy sys"
     and wellformed: "link_data_wellformed sys" and dropping: "dropping_containers sys"
     and records: "link_records_active sys" and links: "snapshot_links sys"
-    and clinks: "container_links sys"
+    and clinks: "container_links sys" and roots: "live_root_blobs sys" and old_data: "link_old_data sys"
+    and handed: "link_handed_copy sys"
     by (simp_all add: live_set_base_def)
   from base' have chosen': "link_generations_chosen sys'"
     by (simp add: live_set_base_def)
   from links have finalize_slot: "link_finalize_slot sys" and delete_slot: "link_delete_slot sys"
     by (simp_all add: snapshot_links_def)
-  from clinks have expected: "link_expected_safe sys" by (simp add: container_links_def)
+  from clinks have expected: "link_expected_safe sys" and register: "link_register_safe sys"
+    by (simp_all add: container_links_def)
   have pending: "link_held_pending sys"
     using pending_blobs pending_containers by (simp add: link_held_pending_split)
   have finalize_copy': "link_finalize_copy sys'"
@@ -279,8 +287,10 @@ proof -
   have held_containers': "link_held_containers sys'"
     by (rule link_held_containers_step[OF guarantee held_containers pending dropping wellformed step])
   have cleanup': "link_held_cleanup sys'"
-    by (rule link_held_cleanup_step[OF guarantee cleanup finalize_copy delete_copy finalize_data chosen
-          fresh_rewrites step])
+    by (rule link_held_cleanup_step[OF guarantee cleanup unused old_data register handed finalize_copy delete_copy
+          finalize_data chosen fresh_rewrites step])
+  have unused': "link_cleanup_unused sys'"
+    by (rule link_cleanup_unused_step[OF guarantee roots unused fresh_rewrites old_data register shard_copy step])
   have report_copy': "link_report_copy sys'"
     by (rule link_report_copy_step[OF guarantee finalize_slot delete_slot report_copy step])
   have pending_blobs': "link_held_pending_blobs sys'"
@@ -297,7 +307,7 @@ proof -
   have success_blobs': "link_success_blobs sys'"
     by (rule link_success_blobs_step[OF guarantee init held_ok shard_chain fresh_snapshots success_blobs step])
   from base' finalize_copy' delete_copy' fresh_rewrites' exact' init' held_ok' unlisted' held_containers'
-    cleanup' pending_blobs' pending_containers' flight' report_copy' shard_chain' success_blobs'
+    cleanup' pending_blobs' pending_containers' flight' report_copy' shard_chain' success_blobs' unused'
   show ?thesis by (simp add: live_set_def live_set_held_def)
 qed
 

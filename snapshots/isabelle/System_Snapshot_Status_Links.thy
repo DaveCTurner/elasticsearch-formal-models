@@ -203,7 +203,7 @@ lemma system_step_finalize_position:
                       \<and> finalize_position_snapshot position' = finalize_position_snapshot position)
          \<or> (system_finalize sys' = None \<and> finalize_position_emitting position)
          \<or> (system_finalize sys' = None
-             \<and> finalize_position_snapshot position \<notin> entry_snapshots (system_sip sys'))"
+            \<and> finalize_position_snapshot position \<notin> entry_snapshots (system_sip sys'))"
 proof (cases "Finalize_component \<in> participants")
   case False
   with assms show ?thesis using system_step_frame_locals by auto
@@ -235,7 +235,10 @@ next
       "system_finalize sys = Some position1" "finalize_position_snapshot position1 = snapshot_id"
       using finalizer_fault_step_failure_position by fastforce
     with assms(2) have snap: "finalize_position_snapshot position = snapshot_id" by simp
-    have sip: "sip_step (system_sip sys) (Some (Receive_finalize_response (Finalize_failed snapshot_id))) sip_after"
+    have sip: "sip_step
+                   (system_sip sys)
+                   (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+                   sip_after"
       using finalize_write_failed by blast
     from sip_step_finalize_failed_removes[OF assms(3) sip] snap none finalize_write_failed
     show ?thesis by simp
@@ -413,7 +416,8 @@ proof -
       by (auto simp: link_finalize_slot_def)
     with step_entry_snapshots[OF assms(4,6,5)] show ?thesis by blast
   next
-    assume "system_finalize sys' = None \<and> finalize_position_snapshot position \<notin> entry_snapshots (system_sip sys')"
+    assume "system_finalize sys' = None
+            \<and> finalize_position_snapshot position \<notin> entry_snapshots (system_sip sys')"
     with assms(6) show ?thesis by blast
   qed
 qed
@@ -500,10 +504,10 @@ next
                                  outstanding)"
     and member: "written \<in> outstanding"
     and failed: "(Write_failed, repository_store') \<in> write_blob
-                                                           False
-                                                           written
-                                                           (metadata_blob_content written)
-                                                           (finalize_store shared)"
+                                                         False
+                                                         written
+                                                         (metadata_blob_content written)
+                                                         (finalize_store shared)"
     and shared': "shared' = shared\<lparr>
       finalize_store := repository_store',
       overwrote_blob := (overwrote_blob shared \<or> finalize_store shared written \<noteq> None)

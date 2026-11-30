@@ -101,6 +101,7 @@ session Snapshots = HOL +
     "System_Confinement"
     "System_Removal_Obligations"
     "System_Obligations"
+    "System_Handed_Copy"
     "System_Closure"
     "System_Listed_Footprints"
     "System_Listed_Steps"

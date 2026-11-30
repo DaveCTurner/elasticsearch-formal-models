@@ -1,5 +1,5 @@
 theory System_Chosen_Generations
-  imports System_Shard_Generation_Links Snapshots_In_Progress_Generations System_Store_Typed
+  imports System_Shard_Generation_Links Snapshots_In_Progress_Held System_Store_Typed
 begin
 
 section \<open>The generations of the data, the finalize and the delete have chosen uuids\<close>
@@ -589,6 +589,44 @@ uuid \<in> record_news (system_shard sys) \<or> uuid \<notin> chosen_uuids (syst
                                                                   \<or> uuid \<notin> chosen_uuids (system_common sys)" by blast
 qed
 
+text \<open>
+  No step creates or changes the blob of a used generation: a chosen UUID names a blob only through
+  a writer that chose it afresh, and a used generation was chosen before.
+\<close>
+
+lemma used_generation_stays:
+  assumes guarantee: "system_guarantee sys" and step: "system_step participants sys sys'"
+    and used: "shard_gen \<in> used_generations sys"
+  shows "generation_stays
+             (system_store (system_common sys))
+             (system_store (system_common sys'))
+             key
+             shard_gen"
+proof (cases shard_gen)
+  case New_shard_generation
+  then show ?thesis by (simp add: generation_stays_def generation_entries_def)
+next
+  case (Shard_generation uuid)
+  let ?name = "Shard_generation_blob (fst key) (snd key) uuid"
+  from used Shard_generation have chosen: "uuid \<in> chosen_uuids (system_common sys)"
+    by (auto simp: used_generations_def)
+  have "system_store (system_common sys') ?name \<noteq> None \<Longrightarrow> system_store (system_common sys) ?name \<noteq> None"
+  proof (rule ccontr)
+    assume present': "system_store (system_common sys') ?name \<noteq> None"
+      and "\<not> system_store (system_common sys) ?name \<noteq> None"
+    then have absent: "system_store (system_common sys) ?name = None" by simp
+    from system_step_store(2)[OF guarantee step] absent present'
+    have "new_blob_written participants (system_common sys) (system_common sys') ?name" by blast
+    with chosen show False by (auto simp: new_blob_written_def is_metadata_blob_def)
+  qed
+  moreover from system_step_store(1)[OF guarantee step, rule_format, of ?name]
+  have "system_store (system_common sys) ?name \<noteq> None
+        \<Longrightarrow> system_store (system_common sys') ?name = system_store (system_common sys) ?name
+          \<or> system_store (system_common sys') ?name = None" by auto
+  ultimately show ?thesis using Shard_generation
+    by (auto simp: generation_stays_def generation_entries_def split: option.splits blob_content.splits)
+qed
+
 lemma used_generations_grow:
   assumes "system_guarantee sys" and "news_distinct sys" and "system_step participants sys sys'"
   shows "used_generations sys \<subseteq> used_generations sys'"
@@ -929,6 +967,34 @@ qed
 
 subsection \<open>The live set\<close>
 
+text \<open>
+  When the master's copy of a shard's generation differs from the generation of the repository data at
+  the safe generation (after a failed finalize handed its generations over), the copy extends the
+  data's generation (the history only grows) and no entry names the data's generation, so the data's
+  generation is the one a later commit replaces and its blobs can be removed.
+\<close>
+
+definition link_handed_copy :: "system \<Rightarrow> bool"
+  where "link_handed_copy sys =
+    (\<forall>repository_data key.
+       repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+         = Some repository_data
+       \<longrightarrow> repository_shard_generations (system_sip sys) key
+             \<noteq> delete_done_shard_generations repository_data key
+       \<longrightarrow> generation_extends
+             (system_store (system_common sys))
+             key
+             (delete_done_shard_generations repository_data key)
+             (repository_shard_generations (system_sip sys) key)
+         \<and> \<not> shard_held (system_sip sys) key (delete_done_shard_generations repository_data key))"
+
+lemma link_handed_copy_initial:
+  assumes "system_initial sys"
+  shows "link_handed_copy sys"
+  using assms
+  by (simp add: link_handed_copy_def system_initial_def sip_initial_def initial_sip_state_def
+      repository_data_at_def empty_repository_data_def delete_done_shard_generations_def)
+
 definition live_set_base :: "system \<Rightarrow> bool"
   where "live_set_base sys =
     (live_used_uuids sys
@@ -954,7 +1020,8 @@ definition live_set_base :: "system \<Rightarrow> bool"
      \<and> link_shard_copy sys
      \<and> link_data_wellformed sys
      \<and> link_generations_chosen sys
-     \<and> link_store_typed sys)"
+     \<and> link_store_typed sys
+     \<and> link_handed_copy sys)"
 
 lemma live_set_base_initial:
   assumes "system_initial sys"
@@ -973,7 +1040,8 @@ proof -
         link_restore_rows_initial[OF assms] link_shard_blobs_initial[OF assms] link_snapshot_status_unique_initial[OF assms]
         link_finalize_results_initial[OF assms] link_finalize_data_initial[OF assms]
         link_shard_copy_initial[OF assms] link_data_wellformed_initial[OF assms]
-        link_generations_chosen_initial[OF assms] link_store_typed_initial[OF assms])
+        link_generations_chosen_initial[OF assms] link_store_typed_initial[OF assms]
+        link_handed_copy_initial[OF assms])
 qed
 
 end

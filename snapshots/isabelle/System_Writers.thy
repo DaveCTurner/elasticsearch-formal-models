@@ -336,17 +336,23 @@ next
   assume "write_generation_blob records shared records' shared'"
   then obtain index' shard' new_generation content repository_store' where
     written: "(Write_succeeded, repository_store') \<in>
-        write_blob False (Shard_generation_blob index' shard' new_generation) content (shard_store shared)"
+        write_blob
+            False
+            (Shard_generation_blob index' shard' new_generation)
+            content
+            (shard_store shared)"
     and fresh: "new_generation \<notin> chosen_uuids shared"
     and store': "shard_store shared' = repository_store'"
     unfolding write_generation_blob_def by auto
   show ?thesis
-  proof (cases "Shard_generation_blob index shard uuid = Shard_generation_blob index' shard' new_generation")
+  proof (cases "Shard_generation_blob index shard uuid
+                = Shard_generation_blob index' shard' new_generation")
     case True
     then show ?thesis using fresh by simp
   next
     case False
-    from write_blob_frame[OF written False] store' assms(2) show ?thesis by simp
+    from write_blob_frame[OF written False] store' assms(2)
+    show ?thesis by simp
   qed
 next
   assume "upload_data_blob records shared records' shared'"
@@ -355,15 +361,21 @@ next
         write_blob False (Data_blob index' shard' file_uuid) Data_content (shard_store shared)"
     and store': "shard_store shared' = repository_store'"
     unfolding upload_data_blob_def by auto
-  from write_blob_frame[OF written] store' assms(2) show ?thesis by simp
+  from write_blob_frame[OF written] store' assms(2)
+  show ?thesis by simp
 next
   assume "write_shard_level_snapshot_blob records shared records' shared'"
   then obtain index' shard' snapshot files repository_store' where
     written: "(Write_succeeded, repository_store') \<in>
-        write_blob False (Shard_snapshot_blob index' shard' snapshot) (Shard_snapshot_content files) (shard_store shared)"
+        write_blob
+            False
+            (Shard_snapshot_blob index' shard' snapshot)
+            (Shard_snapshot_content files)
+            (shard_store shared)"
     and store': "shard_store shared' = repository_store'"
     unfolding write_shard_level_snapshot_blob_def by auto
-  from write_blob_frame[OF written] store' assms(2) show ?thesis by simp
+  from write_blob_frame[OF written] store' assms(2)
+  show ?thesis by simp
 next
   fix snapshot index' shard' new
   assume "report_shard_result snapshot index' shard' new records shared records' shared'"

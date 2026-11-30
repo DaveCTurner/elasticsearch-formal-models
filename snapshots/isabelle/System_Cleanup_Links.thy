@@ -176,7 +176,13 @@ proof (intro allI impI)
                           sip_step
                               (system_sip sys)
                               (Some (Receive_finalize_response (Finalize_done snapshot_id published)))
-                              (system_sip sys')))"
+                              (system_sip sys'))
+                   \<or> (\<exists>snapshot_id.
+                          sip_step
+                              (system_sip sys)
+                              (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+                              (system_sip sys')
+                          \<and> failed_finalize_handed (system_sip sys) snapshot_id \<subseteq> system_handed sys'))"
         then have "system_delete sys = Some dposition'" using newd by simp
         from old[OF fold exf this exd upd] show False .
       next
@@ -339,7 +345,7 @@ proof (intro allI impI)
       from dsame newd have dold: "system_delete sys = Some dposition'" by simp
       have dne: "\<not> delete_position_emitting dposition'" using exd by (cases dposition') auto
       from system_step_finalize_copy[OF step] show False
-      proof (rule disjE)
+      proof (elim disjE)
         assume "system_finalize sys' = system_finalize sys
                 \<and> (repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
                    \<or> (\<exists>reported reported_shards.
@@ -386,6 +392,9 @@ proof (intro allI impI)
             "write_task (system_sip sys) = Write_deleting expected''" by (auto simp: link_delete_slot_def)
           ultimately show False by simp
         qed
+      next
+        assume "system_finalize sys' = None"
+        with newf show False by simp
       qed
     qed
   qed
@@ -413,9 +422,139 @@ proof -
   show ?thesis by blast
 qed
 
+lemma emit_member_existing:
+  assumes guarantee: "system_guarantee sys"
+    and old: "system_finalize sys = Some (Emit_cleanup_list
+                                              snapshot_id
+                                              expected
+                                              existing
+                                              new_data
+                                              published
+                                              cleanup_list)"
+    and member: "Shard_generation_blob index shard uuid \<in> cleanup_list"
+  shows "shard_generations existing index shard = Some (Shard_generation uuid)"
+proof -
+  from guarantee have fg: "finalizer_guarantee (system_finalize sys) (finalize_view (system_common sys))"
+    by (simp add: system_guarantee_def)
+  from fg old have "finalize_position_ok (finalize_view (system_common sys))
+       (Emit_cleanup_list snapshot_id expected existing new_data published cleanup_list)"
+    by (simp add: finalizer_guarantee_def)
+  then have ok: "cleanup_list = cleanup_old_metadata_blobs expected published existing new_data" by simp
+  from cleanup_list_shard_generation[of index shard uuid expected published existing new_data] member ok
+  show ?thesis by blast
+qed
+
+text \<open>
+  A delete that awaits its publication carries data that holds none of the shard generations that
+  the pending cleanup list of the finalize names: its rewritten generations are fresh, and its
+  unchanged ones are those of the data at the safe generation.
+\<close>
+
+lemma delete_data_not_cleanup_generation:
+  assumes guarantee: "system_guarantee sys" and fresh: "link_rewrites_fresh sys" and unused: "link_cleanup_unused sys"
+    and old_data: "link_old_data sys" and register: "link_register_safe sys"
+    and old: "system_finalize sys = Some (Emit_cleanup_list
+                                              snapshot_id
+                                              expected
+                                              existing
+                                              new_data
+                                              published
+                                              cleanup_list)"
+    and member: "Shard_generation_blob index shard uuid \<in> cleanup_list"
+    and dpos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                             run
+                                             rewrite_map
+                                             new_data')"
+  shows "shard_generations new_data' index shard \<noteq> Some (Shard_generation uuid)"
+proof
+  assume gen': "shard_generations new_data' index shard = Some (Shard_generation uuid)"
+  from emit_member_existing[OF guarantee old member]
+  have gen: "shard_generations existing index shard = Some (Shard_generation uuid)" .
+  from guarantee have dg: "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
+    by (simp add: system_guarantee_def)
+  from dg dpos have "delete_position_ok (delete_view (system_common sys))
+      (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data')"
+    unfolding delete_guarantee_def by blast
+  then have nd: "new_data'
+                 = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)"
+    by (simp only: delete_position_ok.simps)
+  from gen' nd have "shard_generations
+                         (remove_snapshots
+                              (run_targets run)
+                              (rewrite_updates rewrite_map)
+                              (run_old run))
+                         index
+                         shard
+                     =
+                      Some (Shard_generation uuid)" by simp
+  from remove_snapshots_generation[OF this] show False
+  proof
+    assume "rewrite_updates rewrite_map (index, shard) = Some (Updated_shard_generation uuid)"
+    then obtain retained blobs where
+      rm: "rewrite_map (index, shard) = Some (Shard_rewritten
+                                                  (Updated_shard_generation uuid)
+                                                  retained
+                                                  blobs)"
+      by (cases "rewrite_map (index, shard)") (auto simp: rewrite_updates_def split: shard_progress.splits)
+    have pr: "delete_position_rewrites (Delete_Snapshots_Contract.Await_publication
+                                            run
+                                            rewrite_map
+                                            new_data')
+              =
+               Some rewrite_map" by simp
+    have ex: "finalize_position_existing_all (Emit_cleanup_list
+                                                  snapshot_id
+                                                  expected
+                                                  existing
+                                                  new_data
+                                                  published
+                                                  cleanup_list)
+              =
+               Some existing" by simp
+    from fresh[unfolded link_rewrites_fresh_def] old ex dpos pr rm gen
+    show False by blast
+  next
+    assume "rewrite_updates rewrite_map (index, shard) = None
+            \<and> shard_generations (run_old run) index shard = Some (Shard_generation uuid)"
+    then have old_gen: "shard_generations (run_old run) index shard = Some (Shard_generation uuid)" by blast
+    from old_at_safe[OF old_data register dpos]
+    have at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+                = Some (run_old run)" .
+    from unused[unfolded link_cleanup_unused_def, rule_format, OF old member at] old_gen
+    show False by simp
+  qed
+qed
+
+lemma safe_data_same:
+  assumes guarantee: "system_guarantee sys" and roots: "live_root_blobs sys"
+    and step: "system_step participants sys sys'"
+    and at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+               = Some repository_data"
+    and same: "safe_generation (system_sip sys') = safe_generation (system_sip sys)"
+  shows "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys'))
+           = Some repository_data"
+proof (cases "safe_generation (system_sip sys) = empty_repo_gen")
+  case True
+  with at have "repository_data = empty_repository_data" by (simp add: repository_data_at_def)
+  with True same show ?thesis by (simp add: repository_data_at_def)
+next
+  case False
+  from at False have blob: "system_store (system_common sys) (Index_generation_blob (safe_generation (system_sip sys)))
+                              = Some (Repository_data_blob repository_data)"
+    by (auto simp: repository_data_at_def split: option.splits blob_content.splits)
+  from system_step_root_present[OF guarantee roots step] blob
+  have present: "system_store (system_common sys') (Index_generation_blob (safe_generation (system_sip sys))) \<noteq> None"
+    by simp
+  from system_step_store(1)[OF guarantee step] blob present
+  have "system_store (system_common sys') (Index_generation_blob (safe_generation (system_sip sys)))
+          = Some (Repository_data_blob repository_data)" by auto
+  with same False show ?thesis by (simp add: repository_data_at_def)
+qed
+
 lemma link_held_cleanup_step:
   assumes guarantee: "system_guarantee sys" and cleanup: "link_held_cleanup sys"
-    and fc: "link_finalize_copy sys" and dc: "link_delete_copy sys" and data: "link_finalize_data sys"
+    and unused: "link_cleanup_unused sys" and old_data: "link_old_data sys" and register: "link_register_safe sys"
+    and handed: "link_handed_copy sys" and fc: "link_finalize_copy sys" and dc: "link_delete_copy sys" and data: "link_finalize_data sys"
     and chosen: "link_generations_chosen sys" and fresh: "link_rewrites_fresh sys"
     and step: "system_step participants sys sys'"
   shows "link_held_cleanup sys'"
@@ -431,7 +570,7 @@ proof (intro allI impI)
                                                 cleanup_list)"
     and member: "Shard_generation_blob index shard uuid \<in> cleanup_list"
   from system_step_finalize_copy[OF step] show "\<not> held_generation sys' index shard uuid"
-  proof (rule disjE)
+  proof (elim disjE)
     assume first: "system_finalize sys' = system_finalize sys
                    \<and> (repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
                       \<or> (\<exists>reported reported_shards.
@@ -542,13 +681,11 @@ proof (intro allI impI)
                     =
                      Some (run_old run)"
             by simp
-          from dc[unfolded link_delete_copy_def] dpos pr
-          have "delete_done_shard_generations (run_old run) (index, shard)
-                  = repository_shard_generations (system_sip sys) (index, shard)" by blast
-          with old_gen have "repository_shard_generations (system_sip sys) (index, shard) = Shard_generation uuid"
-            by (simp add: delete_done_shard_generations_def)
-          then have "held_generation sys index shard uuid" by (simp add: held_generation_def shard_held_def)
-          with not_held show False by simp
+          from old_at_safe[OF old_data register dpos]
+          have at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+                      = Some (run_old run)" .
+          from unused[unfolded link_cleanup_unused_def, rule_format, OF old member at] old_gen
+          show False by simp
         qed
       qed
     qed
@@ -584,8 +721,11 @@ proof (intro allI impI)
                                                existing'
                                                new_data')"
       by blast
-    from link_held_cleanup_report[OF guarantee fc data chosen step before new member]
-    show ?thesis by simp
+    note r = link_held_cleanup_report[OF guarantee fc data chosen old_data register handed step before new member]
+    show ?thesis using r by simp
+  next
+    assume "system_finalize sys' = None"
+    with new show ?thesis by simp
   qed
 qed
 
@@ -691,6 +831,174 @@ proof -
   from used[unfolded delete_list_uuids_used_def] this assms(3)
   show ?thesis
     by (auto simp: delete_view_def)
+qed
+
+lemma link_cleanup_unused_step:
+  assumes guarantee: "system_guarantee sys" and roots: "live_root_blobs sys"
+    and unused: "link_cleanup_unused sys" and fresh: "link_rewrites_fresh sys"
+    and old_data: "link_old_data sys" and register: "link_register_safe sys" and copy: "link_shard_copy sys"
+    and step: "system_step participants sys sys'"
+  shows "link_cleanup_unused sys'"
+  unfolding link_cleanup_unused_def
+proof (intro allI impI)
+  fix snapshot_id expected existing new_data published cleanup_list index shard uuid repository_data
+  assume new: "system_finalize sys' = Some (Emit_cleanup_list
+                                                snapshot_id
+                                                expected
+                                                existing
+                                                new_data
+                                                published
+                                                cleanup_list)"
+    and member: "Shard_generation_blob index shard uuid \<in> cleanup_list"
+    and at': "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys'))
+                = Some repository_data"
+  from system_step_finalize_copy[OF step] show "shard_generations repository_data index shard \<noteq> Some (Shard_generation uuid)"
+  proof (elim disjE)
+    assume first: "system_finalize sys' = system_finalize sys
+                   \<and> (repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
+                      \<or> (\<exists>reported reported_shards.
+                             sip_step
+                                 (system_sip sys)
+                                 (Some (Receive_delete_published reported reported_shards))
+                                 (system_sip sys')))"
+    with new have old: "system_finalize sys = Some (Emit_cleanup_list
+                                                        snapshot_id
+                                                        expected
+                                                        existing
+                                                        new_data
+                                                        published
+                                                        cleanup_list)"
+      by simp
+    from system_step_copy_cases[OF step] show ?thesis
+    proof (elim disjE)
+      assume same: "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
+                    \<and> safe_generation (system_sip sys') = safe_generation (system_sip sys)"
+      from copy obtain data_before where atd: "repository_data_at (system_store (system_common sys))
+                                                  (safe_generation (system_sip sys)) = Some data_before"
+        by (auto simp: link_shard_copy_def)
+      from safe_data_same[OF guarantee roots step atd conjunct2[OF same]] at'
+      have "repository_data = data_before" by simp
+      with unused[unfolded link_cleanup_unused_def, rule_format, OF old member atd]
+      show ?thesis by simp
+    next
+      assume "\<exists>snapshot_id' reported expected' existing' new_data' finalize_after sip_after.
+                 sip_step
+                     (system_sip sys)
+                     (Some (Receive_finalize_response (Finalize_done snapshot_id' reported)))
+                     sip_after
+                 \<and> system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                                   snapshot_id'
+                                                   expected'
+                                                   existing'
+                                                   new_data')
+                 \<and> finalizer_step
+                       (system_finalize sys)
+                       (finalize_view (system_common sys))
+                       (Some (Root_published (Published reported)))
+                       finalize_after
+                       (finalize_view (system_common sys))
+                 \<and> system_store (system_common sys') = system_store (system_common sys)
+                 \<and> system_sip sys' = sip_after"
+      with old show ?thesis by auto
+    next
+      assume "\<exists>reported run rewrite_map new_data' sip_after.
+                 sip_step
+                     (system_sip sys)
+                     (Some (Receive_delete_published reported (delete_done_shard_generations new_data')))
+                     sip_after
+                 \<and> system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                                 run
+                                                 rewrite_map
+                                                 new_data')
+                 \<and> empty_repo_gen < reported
+                 \<and> system_store (system_common sys) (Index_generation_blob reported) = Some (Repository_data_blob new_data')
+                 \<and> system_store (system_common sys') = system_store (system_common sys)
+                 \<and> system_sip sys' = sip_after"
+      then obtain reported run rewrite_map new_data' sip_after where
+        sstep: "sip_step
+                    (system_sip sys)
+                    (Some (Receive_delete_published reported (delete_done_shard_generations new_data')))
+                    sip_after"
+        and dpos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                                 run
+                                                 rewrite_map
+                                                 new_data')"
+        and above: "empty_repo_gen < reported"
+        and blob: "system_store (system_common sys) (Index_generation_blob reported) = Some (Repository_data_blob new_data')"
+        and store: "system_store (system_common sys') = system_store (system_common sys)"
+        and sipeq: "system_sip sys' = sip_after" by blast
+      from sip_step_delete_published_copy[OF sstep] sipeq
+      have safe: "safe_generation (system_sip sys') = reported" by simp
+      from at' store safe blob above have "repository_data = new_data'" by (simp add: repository_data_at_def)
+      with delete_data_not_cleanup_generation[OF guarantee fresh unused old_data register old member dpos]
+      show ?thesis by simp
+    next
+      assume "\<exists>snapshot_id' sip_after.
+                 sip_step
+                     (system_sip sys)
+                     (Some (Receive_finalize_response (Finalize_failed snapshot_id')))
+                     sip_after
+                 \<and> (\<exists>results expected' existing' metas outstanding.
+                       system_finalize sys = Some (Write_snapshot_metadata
+                                                       snapshot_id'
+                                                       results
+                                                       expected'
+                                                       existing'
+                                                       metas
+                                                       outstanding))
+                 \<and> system_sip sys' = sip_after
+                 \<and> system_handed sys' = system_handed sys \<union> failed_finalize_handed (system_sip sys) snapshot_id'"
+      with old show ?thesis by auto
+    qed
+  next
+    assume "\<exists>event shared_after.
+               finalizer_step
+                   (system_finalize sys)
+                   (finalize_view (system_common sys))
+                   event
+                   (system_finalize sys')
+                   shared_after
+               \<and> ((\<forall>response. event \<noteq> Some (Root_published response))
+                    \<longrightarrow> repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys))"
+    then obtain event shared_after where
+      fstep: "finalizer_step
+                  (system_finalize sys)
+                  (finalize_view (system_common sys))
+                  event
+                  (system_finalize sys')
+                  shared_after" by blast
+    from finalizer_step_shape[OF fstep] new have
+      "\<exists>snapshot_id' expected' existing' new_data'.
+         system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                         snapshot_id'
+                                         expected'
+                                         existing'
+                                         new_data')"
+      by (elim disjE exE conjE) auto
+    then obtain snapshot_id' expected' existing' new_data' where
+      before: "system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                               snapshot_id'
+                                               expected'
+                                               existing'
+                                               new_data')"
+      by blast
+    from system_step_finalize_commit[OF step before new]
+    have ok: "cleanup_list = cleanup_old_metadata_blobs expected' published existing' new_data'"
+      and above: "empty_repo_gen < published"
+      and blob: "system_store (system_common sys') (Index_generation_blob published)
+                   = Some (Repository_data_blob new_data')"
+      and safe: "safe_generation (system_sip sys') = published"
+      and "new_data = new_data'" "existing = existing'" "expected = expected'"
+      by simp_all
+    from at' blob safe above have data: "repository_data = new_data'" by (simp add: repository_data_at_def)
+    from cleanup_list_shard_generation[of index shard uuid expected' published existing' new_data'] member ok
+    obtain updated where "shard_generations new_data' index shard = Some updated" "updated \<noteq> Shard_generation uuid"
+      by auto
+    with data show ?thesis by simp
+  next
+    assume "system_finalize sys' = None"
+    with new show ?thesis by simp
+  qed
 qed
 
 lemma link_held_cleanup_initial:

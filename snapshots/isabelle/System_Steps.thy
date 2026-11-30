@@ -247,8 +247,9 @@ text \<open>
 definition failed_finalize_handed ::
   "sip_state \<Rightarrow> snapshot_id \<Rightarrow> (shard_key \<times> shard_generation) set"
   where "failed_finalize_handed state snapshot_id =
-    {(key, generation) | key generation entry. entry \<in> set (entries state) \<and> snapshot entry = snapshot_id
-       \<and> shards entry key = Some (Shard_Snapshot_Status.Shard_success generation)}"
+    {(key, generation) | key generation entry. entry \<in> set (entries state)
+                         \<and> snapshot entry = snapshot_id
+                         \<and> shards entry key = Some (Shard_Snapshot_Status.Shard_success generation)}"
 
 subsection \<open>The step relation\<close>
 

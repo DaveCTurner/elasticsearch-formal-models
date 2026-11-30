@@ -313,7 +313,12 @@ next
 qed auto
 
 lemma finalizer_fault_step_new_index_blob:
-  assumes "finalizer_guarantee local shared" and "finalizer_fault_step local shared event local' shared'"
+  assumes "finalizer_guarantee local shared" and "finalizer_fault_step
+                                                      local
+                                                      shared
+                                                      event
+                                                      local'
+                                                      shared'"
     and "finalize_store shared' blob_name \<noteq> finalize_store shared blob_name"
     and "blob_index blob_name = Some index"
   shows "index \<in> finalize_indices local"
@@ -334,10 +339,10 @@ next
                                  outstanding)"
     and member: "written \<in> outstanding"
     and failed: "(Write_failed, repository_store') \<in> write_blob
-                                                           False
-                                                           written
-                                                           (metadata_blob_content written)
-                                                           (finalize_store shared)"
+                                                         False
+                                                         written
+                                                         (metadata_blob_content written)
+                                                         (finalize_store shared)"
     and shared': "shared' = shared\<lparr>
       finalize_store := repository_store',
       overwrote_blob := (overwrote_blob shared \<or> finalize_store shared written \<noteq> None)
