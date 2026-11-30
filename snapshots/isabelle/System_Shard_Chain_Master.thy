@@ -86,7 +86,11 @@ qed
 lemma chain_facts_abort:
   assumes entries: "entries state' = abort_entries targets (entries state)"
     and copy: "repository_shard_generations state' = repository_shard_generations state"
-    and chain: "\<forall>key. shard_chain_ok store key (repository_shard_generations state key) (entries state)"
+    and chain: "\<forall>key. shard_chain_ok
+                          store
+                          key
+                          (repository_shard_generations state key)
+                          (entries state)"
   shows "chain_facts store state state'"
 proof -
   have origin: "\<And>entry' key shard_gen. entry' \<in> set (entries state')
@@ -99,10 +103,11 @@ proof -
       and success: "shards entry' key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
     from member entries obtain old where old: "old \<in> set (entries state)"
       and variant: "entry' = old \<or> entry' = abort_entry old" by (auto dest: abort_entries_member)
-    from variant success abort_entry_shards[of old key] have "shards old key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+    from variant success abort_entry_shards[of old key]
+    have "shards old key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
       by auto
     with old variant show "\<exists>old \<in> set (entries state). snapshot old = snapshot entry'
-                                    \<and> shards old key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+                                                       \<and> shards old key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
       by auto
   qed
   show ?thesis unfolding chain_facts_def
@@ -117,7 +122,7 @@ proof -
     from origin[OF member success] obtain old where old: "old \<in> set (entries state)"
       and "snapshot old = snapshot entry'" and "shards old key = Some (Shard_Snapshot_Status.Shard_success shard_gen)" by blast
     then show "\<exists>old \<in> set (entries state). snapshot old = snapshot entry'
-                  \<and> (\<exists>old_gen. shards old key = Some (Shard_Snapshot_Status.Shard_success old_gen))"
+                                           \<and> (\<exists>old_gen. shards old key = Some (Shard_Snapshot_Status.Shard_success old_gen))"
       by blast
   next
     fix entry' key shard_gen
@@ -162,7 +167,7 @@ proof -
       snapshot            = snapshot_id,
       shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
       repository_state_id = safe_generation state,
-        aborted = False
+      aborted             = False
     \<rparr>"
     have no_success: "\<And>key shard_gen. shards ?new key \<noteq> Some (Shard_Snapshot_Status.Shard_success shard_gen)"
       by (auto simp: initial_shard_status_def split: if_splits)

@@ -408,7 +408,7 @@ proof -
         snapshot            = snapshot_id,
         shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
         repository_state_id = safe_generation state,
-        aborted = False
+        aborted             = False
       \<rparr>"
         using executing_before by (auto simp: has_init_def initial_shard_status_def)
       with create_snapshot no_active[OF executing_before]
@@ -449,7 +449,8 @@ proof -
       show "\<forall>entry \<in> set (entries state'). \<not> has_init entry"
       proof (cases "executing_deletion (deletions state)")
         case True
-        with delete_snapshots_new_entry abort_entries_has_init[OF no_active[OF True]] show ?thesis by simp
+        with delete_snapshots_new_entry abort_entries_has_init[OF no_active[OF True]]
+        show ?thesis by simp
       next
         case False
         with executing delete_snapshots_new_entry have
@@ -475,7 +476,8 @@ proof -
           assume "write_task state' = Write_finalizing snapshot_id generation"
           with delete_snapshots_new_entry have "write_task state = Write_finalizing snapshot_id generation" by simp
           from finalizing[OF this] obtain entry where "entry \<in> set (entries state)" "completed entry" by blast
-          with not_writing abort_entries_completed show False by (auto simp: writing_to_repository_def)
+          with not_writing abort_entries_completed
+          show False by (auto simp: writing_to_repository_def)
         qed
       qed
     qed

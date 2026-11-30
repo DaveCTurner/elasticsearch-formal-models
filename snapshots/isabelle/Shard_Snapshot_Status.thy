@@ -24,7 +24,11 @@ text \<open>
   @{text INIT} status held, the finalization records no generation for a failed shard and the
   in-flight generations count only successes. The model leaves it out. @{text Shard_missing} is
   @{text MISSING}: the index or the shard is gone. Both are terminal and have no result.
-  @{text ABORTED}, @{text WAITING} and @{text PAUSED_FOR_NODE_REMOVAL} are not modelled.
+  @{text ABORTED} is not a status of its own: an active shard of an aborted entry stays @{text Shard_init}
+  and the entry carries the flag @{text aborted} (the Java's entry state @{text ABORTED}), because
+  the master treats an aborted shard exactly as an @{text INIT} one (a success or a failure report
+  is applied the same way) and the data node's stopping is among the outcomes of its record.
+  @{text WAITING} and @{text PAUSED_FOR_NODE_REMOVAL} are not modelled.
 \<close>
 
 datatype shard_snapshot_status =

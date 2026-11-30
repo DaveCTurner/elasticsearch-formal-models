@@ -100,15 +100,19 @@ lemma write_slot_exclusion_abort:
 proof -
   from assms(1) have finalizing: "\<And>snapshot_id generation.
       write_task state = Write_finalizing snapshot_id generation \<Longrightarrow>
-      generation \<le> safe_generation state \<and> cleanup state = None
+      generation \<le> safe_generation state
+      \<and> cleanup state = None
       \<and> (\<exists>entry \<in> set (entries state). snapshot entry = snapshot_id \<and> completed entry)"
     and deleting: "\<And>generation. write_task state = Write_deleting generation \<Longrightarrow>
-      generation \<le> safe_generation state \<and> cleanup state = None \<and> executing_deletion (deletions state)"
+      generation \<le> safe_generation state
+      \<and> cleanup state = None
+      \<and> executing_deletion (deletions state)"
     by (auto simp: write_slot_exclusion_def)
   show ?thesis unfolding write_slot_exclusion_def
   proof (rule conjI)
     show "\<forall>snapshot_id generation. write_task state' = Write_finalizing snapshot_id generation \<longrightarrow>
-        generation \<le> safe_generation state' \<and> cleanup state' = None
+        generation \<le> safe_generation state'
+        \<and> cleanup state' = None
         \<and> (\<exists>entry \<in> set (entries state'). snapshot entry = snapshot_id \<and> completed entry)"
     proof (intro allI impI)
     fix snapshot_id generation
@@ -119,7 +123,8 @@ proof -
         "snapshot entry = snapshot_id" "completed entry" by blast
     then have "entry \<in> set (entries state')"
       using assms(5) abort_entries_completed[of entry "entries state" targets] by simp
-    show "generation \<le> safe_generation state' \<and> cleanup state' = None
+    show "generation \<le> safe_generation state'
+          \<and> cleanup state' = None
           \<and> (\<exists>entry \<in> set (entries state'). snapshot entry = snapshot_id \<and> completed entry)"
     proof (intro conjI)
       show "generation \<le> safe_generation state'" using \<open>generation \<le> safe_generation state\<close> assms(3) by simp
@@ -130,13 +135,17 @@ proof -
     qed
   next
     show "\<forall>generation. write_task state' = Write_deleting generation \<longrightarrow>
-        generation \<le> safe_generation state' \<and> cleanup state' = None \<and> executing_deletion (deletions state')"
+        generation \<le> safe_generation state'
+        \<and> cleanup state' = None
+        \<and> executing_deletion (deletions state')"
     proof (intro allI impI)
     fix generation
     assume slot: "write_task state' = Write_deleting generation"
     with assms(2) have "write_task state = Write_deleting generation" by simp
     from deleting[OF this] assms(3,4,6) show
-      "generation \<le> safe_generation state' \<and> cleanup state' = None \<and> executing_deletion (deletions state')"
+      "generation \<le> safe_generation state'
+       \<and> cleanup state' = None
+       \<and> executing_deletion (deletions state')"
       by simp
     qed
   qed

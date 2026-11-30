@@ -72,7 +72,8 @@ lemma success_files_abort [simp]:
   by (simp add: success_files_def)
 
 lemma shard_chain_ok_abort_entry:
-  "shard_chain_ok store key current (abort_entry entry # rest) = shard_chain_ok store key current (entry # rest)"
+  "shard_chain_ok store key current (abort_entry entry # rest)
+   = shard_chain_ok store key current (entry # rest)"
 proof (cases "shards entry key")
   case None
   then have "shards (abort_entry entry) key = None" by (simp add: abort_entry_def)
@@ -92,7 +93,8 @@ next
 qed
 
 lemma shard_chain_ok_abort:
-  "shard_chain_ok store key current (abort_entries targets entry_list) = shard_chain_ok store key current entry_list"
+  "shard_chain_ok store key current (abort_entries targets entry_list)
+   = shard_chain_ok store key current entry_list"
 proof (induction entry_list arbitrary: current)
   case Nil
   then show ?case by (simp add: abort_entries_def)

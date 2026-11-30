@@ -242,13 +242,16 @@ next
     by auto
 next
   case (delete_snapshots_add_to_waiting targets before deletion after)
-  from abort_entries_init[OF assms(2,3), of targets] delete_snapshots_add_to_waiting show ?thesis by auto
+  from abort_entries_init[OF assms(2,3), of targets] delete_snapshots_add_to_waiting
+  show ?thesis by auto
 next
   case (delete_snapshots_new_entry targets)
-  from abort_entries_init[OF assms(2,3), of targets] delete_snapshots_new_entry show ?thesis by auto
+  from abort_entries_init[OF assms(2,3), of targets] delete_snapshots_new_entry
+  show ?thesis by auto
 next
   case (delete_snapshots_aborted_only targets)
-  from abort_entries_init[OF assms(2,3), of targets] delete_snapshots_aborted_only show ?thesis by auto
+  from abort_entries_init[OF assms(2,3), of targets] delete_snapshots_aborted_only
+  show ?thesis by auto
 qed (use assms(2,3) in \<open>auto intro!: bexI[of _ entry]\<close>)
 
 

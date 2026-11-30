@@ -45,7 +45,8 @@ text \<open>
   list. @{text shards} has a status for each shard of the snapshot and none for any other key.
   @{text repository_state_id} is the root generation the entry expects. The state of the entry
   (@{text STARTED}, then @{text SUCCESS}) is derived: the entry is @{text completed} when every
-  shard is @{text Shard_success}.
+  shard is terminal. @{text aborted} is the entry state @{text ABORTED}: a delete request named the
+  snapshot while it was in progress (@{text abort_entry}).
 \<close>
 
 record snapshot_entry =
@@ -557,7 +558,9 @@ text \<open>
 
 definition abort_removes :: "snapshot_entry \<Rightarrow> bool"
   where "abort_removes entry \<longleftrightarrow>
-    \<not> completed entry \<and> \<not> aborted entry \<and> (\<forall>key status. shards entry key = Some status \<longrightarrow> status = Shard_queued)"
+    \<not> completed entry
+    \<and> \<not> aborted entry
+    \<and> (\<forall>key status. shards entry key = Some status \<longrightarrow> status = Shard_queued)"
 
 definition abort_entries :: "snapshot_id set \<Rightarrow> snapshot_entry list \<Rightarrow> snapshot_entry list"
   where "abort_entries targets entry_list =
@@ -572,11 +575,13 @@ text \<open>
 
 definition cleanup_targets :: "snapshot_id set \<Rightarrow> snapshot_entry list \<Rightarrow> snapshot_id set"
   where "cleanup_targets targets entry_list =
-    targets - {snapshot_id. \<exists>entry \<in> set entry_list. snapshot entry = snapshot_id \<and> abort_removes entry}"
+    targets - {snapshot_id. \<exists>entry \<in> set entry_list. snapshot entry = snapshot_id
+                                                     \<and> abort_removes entry}"
 
 lemma abort_entry_shards:
   assumes "shards (abort_entry entry) key = Some status"
-  shows "shards entry key = Some status \<or> (status = Shard_missing \<and> shards entry key = Some Shard_queued)"
+  shows "shards entry key = Some status
+         \<or> (status = Shard_missing \<and> shards entry key = Some Shard_queued)"
   using assms by (auto simp: abort_entry_def abort_status_def split: if_splits)
 
 lemma abort_entry_has_init: "has_init (abort_entry entry) \<Longrightarrow> has_init entry"
@@ -758,7 +763,8 @@ next
       chain key (if snapshot head \<in> targets then (if abort_removes head then [] else [abort_entry head]) else [head])
       @ chain key (abort_entries targets rest)"
     by (metis unfold chain_append)
-  from drops_queued_append[OF step Cons.IH] lhs rhs show ?case by simp
+  from drops_queued_append[OF step Cons.IH] lhs rhs
+  show ?case by simp
 qed
 
 text \<open>
@@ -859,10 +865,12 @@ inductive sip_step :: "sip_state \<Rightarrow> sip_event option \<Rightarrow> si
        sip_step
            state
            (Some (Delete_snapshots targets))
-           (state\<lparr>entries := abort_entries targets (entries state),
-                  deletions := before
-               @ deletion\<lparr>deletion_snapshots := deletion_snapshots deletion
-                                                   \<union> cleanup_targets targets (entries state)\<rparr> # after\<rparr>)"
+           (state\<lparr>
+             entries   := abort_entries targets (entries state),
+             deletions := before
+          @ deletion\<lparr>deletion_snapshots := deletion_snapshots deletion
+                                              \<union> cleanup_targets targets (entries state)\<rparr> # after
+           \<rparr>)"
   | delete_snapshots_new_entry:
       "\<lbrakk> sip_rely_input state (Delete_snapshots targets); delete_request_allowed state targets;
          \<not> delete_covered state targets;
@@ -871,15 +879,17 @@ inductive sip_step :: "sip_state \<Rightarrow> sip_event option \<Rightarrow> si
        sip_step
            state
            (Some (Delete_snapshots targets))
-           (state\<lparr>entries := abort_entries targets (entries state),
-                  deletions := deletions state @
-               [\<lparr>
-                 deletion_snapshots           = cleanup_targets targets (entries state),
-                 deletion_state               = (if (\<forall>entry \<in> set (abort_entries targets (entries state)). \<not> writing_to_repository entry)
-                                                    \<and> \<not> executing_deletion (deletions state)
-                                                 then Delete_started else Delete_waiting),
-                 deletion_repository_state_id = safe_generation state
-               \<rparr>]\<rparr>)"
+           (state\<lparr>
+             entries   := abort_entries targets (entries state),
+             deletions := deletions state @
+          [\<lparr>
+            deletion_snapshots           = cleanup_targets targets (entries state),
+            deletion_state               = (if (\<forall>entry \<in> set (abort_entries targets (entries state)). \<not> writing_to_repository entry)
+                                               \<and> \<not> executing_deletion (deletions state)
+                                            then Delete_started else Delete_waiting),
+            deletion_repository_state_id = safe_generation state
+          \<rparr>]
+           \<rparr>)"
   | delete_snapshots_aborted_only:
       "\<lbrakk> sip_rely_input state (Delete_snapshots targets); delete_request_allowed state targets;
          \<not> delete_covered state targets;
@@ -1027,6 +1037,17 @@ text \<open>
     state for).
   \<^item> @{text publish_delete_snapshots} and @{text finish_delete_snapshots}: the two tasks of a delete's end, see
     @{text publish_delete_state} and @{text finish_delete_state}.
+  \<^item> @{text delete_snapshots_add_to_waiting}, @{text delete_snapshots_new_entry} and
+    @{text delete_snapshots_aborted_only}: the delete request task of
+    @{text "SnapshotDeletionStartBatcher.Executor.execute"}. It aborts the target entries that are in
+    progress (@{const abort_entries}) in the same cluster-state update that adds the targets that
+    still need cleanup to a delete entry (@{const cleanup_targets}); when every target was removed
+    outright there is no delete entry to add. An aborted entry whose shards are all terminal is
+    @{const completed} and is finalized by the usual write-slot rules. The Java also removes a
+    snapshot whose finalization failed from the delete entries
+    (@{text "removeFailedSnapshotFromClusterState"}); the model leaves the ids in, so a delete that
+    names a snapshot that never reached the repository data is not startable (its guard needs the
+    targets in the data).
   \<^item> @{text finalize_snapshot_failed} and @{text finish_delete_failed}: the failure of the write that holds
     the slot, before its commit (@{text removeFailedSnapshotFromClusterState},
     @{text "SnapshotsService.java:2683-2740"}, and the removal after a failed delete). The failed

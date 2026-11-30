@@ -382,7 +382,8 @@ proof (cases rule: sip_step.cases)
     with delete_snapshots_new_entry have "abort_entries targets (entries state) \<noteq> []" by simp
     then obtain remaining where remaining: "remaining \<in> set (abort_entries targets (entries state))"
       by (cases "abort_entries targets (entries state)") auto
-    from not_writing_has_queued[of remaining] guard remaining obtain key
+    from not_writing_has_queued[of remaining] guard remaining
+    obtain key
       where "shards remaining key = Some Shard_queued" by auto
     with remaining obtain original where original: "original \<in> set (entries state)"
       and "shards original key = Some Shard_queued"
@@ -394,7 +395,8 @@ proof (cases rule: sip_step.cases)
       by (auto simp: chain_members)
     then have "has_init init_entry" and "init_entry \<in> set (entries state)"
       unfolding has_init_def by blast+
-    from abort_entries_keep_init[OF this(2) this(1), of targets] guard show False
+    from abort_entries_keep_init[OF this(2) this(1), of targets] guard
+    show False
       by (auto simp: writing_to_repository_def)
   qed
 next
@@ -534,7 +536,7 @@ proof -
   moreover have "generations_used used' state'"
   proof -
     from used have u: "(\<forall>key generation. Shard_success generation \<in> set (chain key (entries state)) \<longrightarrow> generation \<in> used)
-        \<and> (\<forall>key. repository_shard_generations state key \<in> used)"
+                       \<and> (\<forall>key. repository_shard_generations state key \<in> used)"
       unfolding generations_used_def .
     have first: "\<forall>key generation. Shard_success generation \<in> set (chain key (entries state')) \<longrightarrow> generation \<in> used'"
     proof (intro allI impI)
@@ -1315,13 +1317,13 @@ proof (cases rule: sip_step.cases)
     snapshot            = snapshot_id,
     shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
     repository_state_id = safe_generation state,
-        aborted = False
+    aborted             = False
   \<rparr>"] added
   have "generations_fresh used (state\<lparr>entries := entries state @ [\<lparr>
     snapshot            = snapshot_id,
     shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
     repository_state_id = safe_generation state,
-        aborted = False
+    aborted             = False
   \<rparr>]\<rparr>)" by simp
   then show ?thesis using create_snapshot sub by (auto intro: generations_fresh_same)
 next

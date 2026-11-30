@@ -94,7 +94,7 @@ lemma held_create:
     snapshot            = snapshot_id,
     shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
     repository_state_id = safe_generation state,
-        aborted = False
+    aborted             = False
   \<rparr>]\<rparr>"
     and "shard_held state' key some_generation"
   shows "shard_held state key some_generation"
@@ -103,7 +103,7 @@ proof -
     snapshot            = snapshot_id,
     shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
     repository_state_id = safe_generation state,
-        aborted = False
+    aborted             = False
   \<rparr>"
   from assms have "shard_held state key some_generation
                    \<or> shards ?new key = Some (Shard_Snapshot_Status.Shard_init some_generation)"
@@ -350,9 +350,9 @@ lemma held_abort:
   shows "shard_held state key some_generation"
 proof -
   from assms(1) have "repository_shard_generations state key = some_generation
-      \<or> (\<exists>entry \<in> set (entries state').
-           shards entry key = Some (Shard_Snapshot_Status.Shard_init some_generation)
-           \<or> shards entry key = Some (Shard_Snapshot_Status.Shard_success some_generation))"
+                      \<or> (\<exists>entry \<in> set (entries state').
+                           shards entry key = Some (Shard_Snapshot_Status.Shard_init some_generation)
+                           \<or> shards entry key = Some (Shard_Snapshot_Status.Shard_success some_generation))"
     using assms(3) by (simp add: shard_held_def)
   then show ?thesis
   proof (cases "repository_shard_generations state key = some_generation")
@@ -374,7 +374,8 @@ proof -
       assume "entry = original" with original status show ?thesis by blast
     next
       assume "entry = abort_entry original"
-      with original status abort_entry_shards[of original key] show ?thesis by auto
+      with original status abort_entry_shards[of original key]
+      show ?thesis by auto
     qed
     then show ?thesis by (auto simp: shard_held_def)
   qed
