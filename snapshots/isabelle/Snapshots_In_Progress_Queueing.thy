@@ -593,6 +593,85 @@ proof -
   qed
 qed
 
+text \<open>A started shard that fails: the shard is failed and the first queued status after it starts from the same generation.\<close>
+
+lemma sorted_after_failure:
+  assumes "sorted_wrt chain_before (before @ Shard_init previous # after)"
+  shows "sorted_wrt chain_before (before @ Shard_failed # start_first_queued generation after)"
+proof -
+  from chain_around_init[OF assms] have before_success: "\<forall>status \<in> set before. completed_link status"
+    and after_queued: "set after \<subseteq> {Shard_queued}" and sorted_before: "sorted_wrt chain_before before" by blast+
+  have before_ok: "\<forall>status \<in> set before. \<forall>next_status. chain_before status next_status"
+    using before_success by (auto simp: chain_before_def completed_link_def)
+  from queued_tail_cases[OF after_queued, of generation]
+  have "sorted_wrt chain_before (Shard_failed # start_first_queued generation after)"
+  proof
+    assume "after = [] \<and> start_first_queued generation after = []"
+    then show ?thesis by simp
+  next
+    assume "\<exists>rest. after = Shard_queued # rest
+                   \<and> set rest \<subseteq> {Shard_queued}
+                   \<and> start_first_queued generation after = Shard_init generation # rest"
+    then obtain rest where "set rest \<subseteq> {Shard_queued}" "start_first_queued generation after = Shard_init generation # rest"
+      by blast
+    then show ?thesis
+      by (auto simp: chain_before_def sorted_chain_before_all_queued)
+  qed
+  with sorted_before before_ok show ?thesis by (auto simp: sorted_wrt_append)
+qed
+
+lemma queued_or_init_after_failure:
+  assumes "sorted_wrt chain_before (before @ Shard_init previous # after)"
+    and "Shard_queued \<in> set (before @ Shard_failed # start_first_queued generation after)"
+  shows "\<exists>other. Shard_init other \<in> set (before @ Shard_failed # start_first_queued generation after)"
+proof -
+  from chain_around_init[OF assms(1)] have before_success: "\<forall>status \<in> set before. completed_link status"
+    and after_queued: "set after \<subseteq> {Shard_queued}" by blast+
+  from assms(2) before_success have "Shard_queued \<in> set (start_first_queued generation after)" by (force simp: completed_link_def)
+  with queued_tail_cases[OF after_queued, of generation]
+  show ?thesis by auto
+qed
+
+lemma init_after_failure:
+  assumes "sorted_wrt chain_before (before @ Shard_init previous # after)"
+    and "before @ Shard_failed # start_first_queued generation after = pre @ Shard_init other # post"
+    and "generation = latest_generation base before"
+  shows "other = latest_generation base pre"
+proof -
+  from chain_around_init[OF assms(1)] have before_success: "\<forall>status \<in> set before. completed_link status"
+    and after_queued: "set after \<subseteq> {Shard_queued}" by blast+
+  have no_init_prefix: "\<forall>generation_other. Shard_init generation_other \<notin> set (before @ [Shard_failed])"
+    using before_success by (force simp: completed_link_def)
+  from queued_tail_cases[OF after_queued, of generation]
+  show ?thesis
+  proof
+    assume "after = [] \<and> start_first_queued generation after = []"
+    with assms(2) have "before @ [Shard_failed] = pre @ Shard_init other # post" by simp
+    then have "Shard_init other \<in> set (before @ [Shard_failed])" by (auto dest: arg_cong[of _ _ set])
+    with no_init_prefix show ?thesis by blast
+  next
+    assume "\<exists>rest. after = Shard_queued # rest
+                   \<and> set rest \<subseteq> {Shard_queued}
+                   \<and> start_first_queued generation after = Shard_init generation # rest"
+    then obtain rest where rest: "set rest \<subseteq> {Shard_queued}"
+      and started: "start_first_queued generation after = Shard_init generation # rest" by blast
+    from assms(2) started have "(before @ [Shard_failed]) @ Shard_init generation # rest = pre @ Shard_init other # post"
+      by simp
+    from split_at_init[OF this no_init_prefix] obtain ys_before where
+      ys: "Shard_init generation # rest = ys_before @ Shard_init other # post"
+      and pre: "pre = (before @ [Shard_failed]) @ ys_before" by blast
+    show ?thesis
+    proof (cases ys_before)
+      case Nil
+      with ys pre assms(3) show ?thesis by (simp add: latest_generation_append)
+    next
+      case (Cons first remaining)
+      with ys have "Shard_init other \<in> set rest" by (auto simp: Cons_eq_append_conv)
+      with rest show ?thesis by auto
+    qed
+  qed
+qed
+
 lemma queueing_update_shard:
   assumes "queueing state" and "entries state = before @ entry # after"
     and "shards entry key = Some (Shard_init previous)"
@@ -672,5 +751,88 @@ proof -
     qed
   qed
 qed
+
+lemma queueing_update_failed:
+  assumes "queueing state" and "entries state = before @ entry # after"
+    and "shards entry key = Some (Shard_init previous)"
+  shows "queueing (state\<lparr>entries := before
+      @ entry\<lparr>shards := (shards entry)(key \<mapsto> Shard_failed)\<rparr>
+        # hand_over_shard key previous after\<rparr>)"
+proof -
+  let ?new_entries = "before @ entry\<lparr>shards := (shards entry)(key \<mapsto> Shard_failed)\<rparr>
+        # hand_over_shard key previous after"
+  have chain_other: "\<And>other. other \<noteq> key \<Longrightarrow> chain other ?new_entries = chain other (entries state)"
+  proof -
+    fix other assume other: "other \<noteq> key"
+    from chain_hand_over_other[OF other, of previous after] assms(2)
+    show "chain other ?new_entries = chain other (entries state)"
+      by (simp add: chain_append other split: option.splits)
+  qed
+  have chain_key_old: "chain key (entries state) = chain key before @ Shard_init previous # chain key after"
+    using assms(2,3) by (simp add: chain_append)
+  have chain_key_new: "chain key ?new_entries =
+      chain key before @ Shard_failed # start_first_queued previous (chain key after)"
+    by (simp add: chain_append chain_hand_over)
+  note queueing = queueing_sorted[OF assms(1)] and follow = queueing_follow[OF assms(1)]
+    and hand_over = queueing_hand_over[OF assms(1)]
+  show ?thesis
+    unfolding queueing_def shard_queueing_def queued_shards_follow_active_def generation_hand_over_def
+  proof (intro conjI allI impI)
+    fix other
+    show "sorted_wrt chain_before (chain other (entries (state\<lparr>entries := ?new_entries\<rparr>)))"
+    proof (cases "other = key")
+      case True
+      with chain_key_old queueing[of key] have "sorted_wrt chain_before (chain key before @ Shard_init previous # chain key after)"
+        by simp
+      from sorted_after_failure[OF this, of previous]
+      show ?thesis using True chain_key_new by simp
+    next
+      case False
+      with chain_other queueing[of other] show ?thesis by simp
+    qed
+  next
+    fix other
+    assume not_executing: "\<not> executing_deletion (deletions (state\<lparr>entries := ?new_entries\<rparr>))"
+      and queued: "Shard_queued \<in> set (chain other (entries (state\<lparr>entries := ?new_entries\<rparr>)))"
+    show "\<exists>generation. Shard_init generation \<in> set (chain other (entries (state\<lparr>entries := ?new_entries\<rparr>)))"
+    proof (cases "other = key")
+      case True
+      with chain_key_old queueing[of key] have sorted_old: "sorted_wrt chain_before (chain key before @ Shard_init previous # chain key after)"
+        by simp
+      from queued True chain_key_new have "Shard_queued \<in> set (chain key before @ Shard_failed # start_first_queued previous (chain key after))"
+        by simp
+      from queued_or_init_after_failure[OF sorted_old this]
+      show ?thesis using True chain_key_new by simp
+    next
+      case False
+      with queued chain_other have "Shard_queued \<in> set (chain other (entries state))" by simp
+      from follow[OF _ this] not_executing have "\<exists>generation. Shard_init generation \<in> set (chain other (entries state))"
+        by simp
+      then show ?thesis using False chain_other by simp
+    qed
+  next
+    fix other before_other generation_other after_other
+    assume "chain other (entries (state\<lparr>entries := ?new_entries\<rparr>)) = before_other @ Shard_init generation_other # after_other"
+    then have eq: "chain other ?new_entries = before_other @ Shard_init generation_other # after_other" by simp
+    show "generation_other = latest_generation (repository_shard_generations (state\<lparr>entries := ?new_entries\<rparr>) other) before_other"
+    proof (cases "other = key")
+      case True
+      with chain_key_old queueing[of key] have sorted_old: "sorted_wrt chain_before (chain key before @ Shard_init previous # chain key after)"
+        by simp
+      from eq True chain_key_new have "chain key before @ Shard_failed # start_first_queued previous (chain key after)
+          = before_other @ Shard_init generation_other # after_other" by simp
+      have previous: "previous = latest_generation (repository_shard_generations state key) (chain key before)"
+        by (rule hand_over[of key "chain key before" previous "chain key after"]) (use chain_key_old in simp)
+      from init_after_failure[OF sorted_old this previous] True show ?thesis
+        by simp
+    next
+      case False
+      with eq chain_other have "chain other (entries state) = before_other @ Shard_init generation_other # after_other"
+        by simp
+      from hand_over[OF this] show ?thesis by simp
+    qed
+  qed
+qed
+
 
 end
