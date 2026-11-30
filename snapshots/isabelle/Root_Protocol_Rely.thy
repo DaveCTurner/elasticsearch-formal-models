@@ -44,7 +44,17 @@ proof -
   from reachable_blobs_same[OF this] have same: "reachable_blobs (root_store shared') repository_data
                                                    = reachable_blobs (root_store shared) repository_data" .
   have "reachable_blobs (root_store shared') repository_data \<subseteq> present_blobs (root_store shared')"
-    using same present assms(3) by (auto simp: present_blobs_def)
+  proof
+    fix blob_name
+    assume "blob_name \<in> reachable_blobs (root_store shared') repository_data"
+    with same have member: "blob_name \<in> reachable_blobs (root_store shared) repository_data" by simp
+    with assms(1) have old: "blob_name \<in> present_blobs (root_store shared)"
+      by (auto simp: references_present_def)
+    from present member have stored: "root_store shared blob_name \<noteq> None" by blast
+    from assms(3) member stored have "root_store shared' blob_name \<noteq> None" by blast
+    from kept_content[OF assms(2) stored this] old
+    show "blob_name \<in> present_blobs (root_store shared')" by (simp add: present_blobs_def)
+  qed
   with same show ?thesis by (simp add: references_present_def)
 qed
 

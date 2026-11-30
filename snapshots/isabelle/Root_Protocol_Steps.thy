@@ -23,6 +23,7 @@ lemma reachable_blobs_root_write:
 
 lemma references_present_root_write:
   assumes "references_present repository_store repository_data"
+    and "content \<noteq> Partial_blob_content"
   shows "references_present
            (repository_store(Index_generation_blob root_generation \<mapsto> content)) repository_data"
   using assms
@@ -30,6 +31,7 @@ lemma references_present_root_write:
 
 lemma intact_root_write:
   assumes "intact repository_store root_generation" and "root_generation \<noteq> new"
+    and "content \<noteq> Partial_blob_content"
   shows "intact (repository_store(Index_generation_blob new \<mapsto> content)) root_generation"
 proof (cases "root_generation = empty_repo_gen")
   case True
@@ -44,7 +46,7 @@ next
     "repository_data_at (repository_store(Index_generation_blob new \<mapsto> content)) root_generation
       = Some repository_data"
     by (simp add: repository_data_at_def)
-  moreover from references_present_root_write[OF refs] have
+  moreover from references_present_root_write[OF refs assms(3)] have
     "references_present (repository_store(Index_generation_blob new \<mapsto> content)) repository_data" .
   ultimately show ?thesis by (auto simp: intact_def references_present_def)
 qed

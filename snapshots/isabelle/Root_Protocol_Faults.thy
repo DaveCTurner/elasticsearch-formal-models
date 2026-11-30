@@ -640,7 +640,7 @@ proof (intro allI impI)
     with present have "repository_store (Index_generation_blob root_generation) \<noteq> None" by simp
     with assms(1) lower upper have "intact repository_store root_generation"
       by (simp add: unresolved_intact_def)
-    from intact_root_write[OF this False] show ?thesis .
+    from intact_root_write[OF this False] show ?thesis by simp
   qed
 qed
 
@@ -1370,12 +1370,16 @@ proof -
     proof
       fix blob_name
       assume member: "blob_name \<in> reachable_blobs (root_store shared) repository_data"
-      with refs have "root_store shared blob_name \<noteq> None" by (auto simp: present_blobs_def)
-      moreover from member at above below
+      with refs have old: "blob_name \<in> present_blobs (root_store shared)" by blast
+      then have stored: "root_store shared blob_name \<noteq> None" by (simp add: present_blobs_def)
+      from member at above below
       have "blob_name \<in> unresolved_blobs (root_store shared) (root_metadata shared)"
         unfolding unresolved_blobs_def by (auto simp: safe_generation_blobs_def)
-      ultimately show "blob_name \<in> present_blobs (root_store shared')"
-        using unresolved_stay by (auto simp: rely_root_unresolved_stay_def present_blobs_def)
+      with stored unresolved_stay have stored': "root_store shared' blob_name \<noteq> None"
+        by (simp add: rely_root_unresolved_stay_def)
+      from kept_content[OF write_once stored stored']
+      have "root_store shared' blob_name = root_store shared blob_name" .
+      with old show "blob_name \<in> present_blobs (root_store shared')" by (simp add: present_blobs_def)
     qed
     with at' same show "intact (root_store shared') root_generation" by (auto simp: intact_def)
   qed
