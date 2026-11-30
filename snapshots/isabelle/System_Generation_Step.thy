@@ -168,6 +168,13 @@ proof -
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
       by (rule R_same) (use delete_write_failed(1) in simp)
     show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use delete_write_failed S in auto)
+  next
+    case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
+    have S: "safe_generation sip_after = safe_generation (system_sip sys)"
+      using sip_step_safe_cases[OF root_fail_answer_delete(5)] by simp
+    have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
+      using root_fail_answer_delete by simp
+    show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use root_fail_answer_delete S in auto)
   qed
 qed
 
@@ -420,6 +427,13 @@ next
   have S: "safe_generation sip_after = safe_generation (system_sip sys)"
     using sip_step_safe_cases[OF restore_marker(3)] by simp
   show ?thesis by (rule link_expected_safe_transfer[OF assms(3)]) (use restore_marker S in auto)
+next
+  case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
+  have S: "safe_generation sip_after = safe_generation (system_sip sys)"
+    using sip_step_safe_cases[OF root_fail_answer_delete(5)] by simp
+  from delete_fault_step_publish_failed[OF root_fail_answer_delete(4)]
+  have none: "delete_after = None" by simp
+  show ?thesis by (rule link_expected_safe_transfer[OF assms(3)]) (use root_fail_answer_delete S none in auto)
 next
   case (delete_write_failed key delete_after shared_after sip_after)
   have S: "safe_generation sip_after = safe_generation (system_sip sys)"

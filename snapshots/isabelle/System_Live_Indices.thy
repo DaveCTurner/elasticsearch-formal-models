@@ -186,6 +186,10 @@ next
   then have "delete_after = None" using dc_g3_failed_delete_ends by blast
   with delete_write_failed show ?thesis by simp
 next
+  case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
+  then have "delete_after = None" using delete_fault_step_publish_failed by blast
+  with root_fail_answer_delete show ?thesis by simp
+next
   case (delete_list request delete_after removal_after)
   then show ?thesis by auto
 qed auto
