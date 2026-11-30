@@ -2641,6 +2641,15 @@ proof -
   then show ?thesis by simp
 qed
 
+lemma root_protocol_step_not_failing:
+  assumes "root_protocol_step local shared event local' shared'"
+  shows "\<not> root_failing_operation (root_operation local)"
+  using assms
+  unfolding root_protocol_step_def root_set_pending_generation_def
+    root_ensure_safe_generation_exists_def root_mark_repo_corrupted_def root_write_index_blob_def
+    root_start_write_index_gen_def root_set_safe_generation_def
+  by (auto simp: root_failing_operation_def)
+
 lemma root_fault_step_failing_ends:
   assumes "root_fault_step local shared event local' shared'"
     and "root_failing_operation (root_operation local)"
@@ -2652,7 +2661,7 @@ proof (cases "root_late_landing local shared local' shared'")
   with assms(2,3) show ?thesis by simp
 next
   case False
-  have old: "root_protocol_step local shared event local' shared'
+  from assms(1) False have old: "root_protocol_step local shared event local' shared'
       \<or> (event = None
          \<and> (root_write_index_blob_failed local shared local' shared'
             \<or> root_start_resolution local shared local' shared'
@@ -2664,14 +2673,48 @@ next
       \<or> (\<exists>candidate repository_data.
            event = Some (Root_resolved candidate repository_data)
            \<and> root_resolve_adopt candidate repository_data local shared local' shared')"
-    using assms(1) False unfolding root_fault_step_def by blast
-  from old assms(2,3) show ?thesis
-  unfolding root_protocol_step_def root_set_pending_generation_def
-    root_ensure_safe_generation_exists_def root_mark_repo_corrupted_def root_write_index_blob_def
-    root_start_write_index_gen_def root_set_safe_generation_def root_write_index_blob_failed_def
-    root_start_resolution_def root_resolve_list_def root_resolve_read_def root_resolve_copy_def
-    root_answer_publish_failed_def root_resolve_adopt_def root_failing_operation_def
-  by (auto split: option.splits write_response.splits if_splits) (metis write_response.exhaust)+
+    unfolding root_fault_step_def by blast
+  from old show ?thesis
+  proof (elim disjE conjE exE)
+    assume "root_protocol_step local shared event local' shared'"
+    from root_protocol_step_not_failing[OF this] assms(2) show ?thesis by simp
+  next
+    assume "event = None" "root_write_index_blob_failed local shared local' shared'"
+    then obtain repository_data expected new where
+      "root_operation local = Some (Write_root_blob repository_data expected new)"
+      by (auto simp: root_write_index_blob_failed_def)
+    with assms(2) show ?thesis by (simp add: root_failing_operation_def)
+  next
+    assume "event = None" "root_start_resolution local shared local' shared'"
+    then have "root_operation local' = Some Resolve_list" by (auto simp: root_start_resolution_def)
+    with assms(3) show ?thesis by (simp add: root_failing_operation_def)
+  next
+    assume "event = None" "root_resolve_list local shared local' shared'"
+    then have "\<exists>latest. root_operation local' = Some (Resolve_read latest)"
+      by (auto simp: root_resolve_list_def)
+    with assms(3) show ?thesis by (auto simp: root_failing_operation_def)
+  next
+    assume "event = None" "root_resolve_read local shared local' shared'"
+    then have "\<exists>latest repository_data. root_operation local' = Some (Resolve_adopt latest latest repository_data)"
+      by (auto simp: root_resolve_read_def)
+    with assms(3) show ?thesis by (auto simp: root_failing_operation_def)
+  next
+    assume "event = None" "root_resolve_copy local shared local' shared'"
+    then have "root_failing_operation (root_operation local')"
+      by (auto simp: root_resolve_copy_def root_failing_operation_def split: write_response.splits)
+        (metis write_response.exhaust)
+    with assms(3) show ?thesis by simp
+  next
+    assume "event = Some (Root_answered Publish_failed)" "root_answer_publish_failed local shared local' shared'"
+    then show ?thesis by (auto simp: root_answer_publish_failed_def)
+  next
+    fix candidate repository_data
+    assume "event = Some (Root_resolved candidate repository_data)"
+      "root_resolve_adopt candidate repository_data local shared local' shared'"
+    then have "root_failing_operation (root_operation local')"
+      by (auto simp: root_resolve_adopt_def root_failing_operation_def split: if_splits)
+    with assms(3) show ?thesis by simp
+  qed
 qed
 
 end
