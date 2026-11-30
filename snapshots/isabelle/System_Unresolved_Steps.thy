@@ -1599,7 +1599,7 @@ next
   with root_fail_answer_delete(6) show ?thesis
     using op lt eq root_fail_answer_delete(3,5) by (intro disjI2 exI[of _ run] exI[of _ rewrite_map]
         exI[of _ sip_after]) simp
-qed auto
+qed (auto split: if_splits)
 
 lemma establish_old_data:
   assumes roots: "link_unresolved_roots sys"
@@ -1835,7 +1835,7 @@ next
   case (root_request_finalize request finalize_after root_after)
   from finalizer_step_shape[OF root_request_finalize(2)] new root_request_finalize
   show ?thesis by auto
-qed auto
+qed (auto split: if_splits)
 
 lemma link_unresolved_cleanup_step:
   assumes guarantee: "system_guarantee sys" and roots: "link_unresolved_roots sys"
@@ -2421,7 +2421,7 @@ next
   case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)
   from sip_step_root_resolved[OF root_resolve_adopt(3)] root_resolve_adopt(4)
   show ?thesis by simp
-qed auto
+qed (auto split: if_splits)
 
 lemma shard_held_chosen:
   assumes guarantee: "system_guarantee sys" and held_ok: "link_held_ok sys"
