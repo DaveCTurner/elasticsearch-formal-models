@@ -1012,6 +1012,30 @@ lemma link_handed_copy_initial:
   by (simp add: link_handed_copy_def system_initial_def sip_initial_def initial_sip_state_def
       repository_data_at_def empty_repository_data_def delete_done_shard_generations_def)
 
+text \<open>
+  The data of a failed write that the resolution may adopt has the same relation to the master's copy:
+  its generations are used, and where the copy differs from one of them, the copy extends it and no
+  entry names it.
+\<close>
+
+definition link_unresolved_copy :: "system \<Rightarrow> bool"
+  where "link_unresolved_copy sys =
+    (\<forall>repository_data. repository_data \<in> system_unresolved sys
+       \<longrightarrow> data_generations_used (used_generations sys) repository_data
+         \<and> (\<forall>key. repository_shard_generations (system_sip sys) key
+                  \<noteq> delete_done_shard_generations repository_data key
+              \<longrightarrow> generation_extends
+                    (system_store (system_common sys))
+                    key
+                    (delete_done_shard_generations repository_data key)
+                    (repository_shard_generations (system_sip sys) key)
+                \<and> \<not> shard_held (system_sip sys) key (delete_done_shard_generations repository_data key)))"
+
+lemma link_unresolved_copy_initial:
+  assumes "system_initial sys"
+  shows "link_unresolved_copy sys"
+  using assms by (simp add: link_unresolved_copy_def system_initial_def)
+
 definition live_set_base :: "system \<Rightarrow> bool"
   where "live_set_base sys =
     (live_used_uuids sys

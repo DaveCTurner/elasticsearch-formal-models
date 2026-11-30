@@ -183,6 +183,7 @@ lemma link_handed_copy_step:
     and chosen: "link_generations_chosen sys" and chain: "link_shard_chain sys" and held_ok: "link_held_ok sys"
     and data: "link_finalize_data sys" and old_data: "link_old_data sys" and register: "link_register_safe sys"
     and step: "system_step participants sys sys'"
+    and unresolved: "link_unresolved_roots sys" and unresolved_copy: "link_unresolved_copy sys"
   shows "link_handed_copy sys'"
   unfolding link_handed_copy_def
 proof (intro allI impI)
@@ -488,6 +489,74 @@ proof (intro allI impI)
       have "\<not> shard_held (system_sip sys') key (delete_done_shard_generations data' key)" by simp
       ultimately show ?thesis by blast
     qed
+  next
+    assume "\<exists>candidate repository_data root_after shared_after sip_after.
+               root_fault_step
+                   (system_root sys)
+                   (root_view (system_common sys))
+                   (Some (Root_resolved candidate repository_data))
+                   root_after
+                   shared_after
+               \<and> sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after
+               \<and> system_sip sys' = sip_after
+               \<and> system_root sys' = root_after
+               \<and> system_common sys' = root_inject shared_after (system_common sys)
+               \<and> system_store (system_common sys') = system_store (system_common sys)
+               \<and> system_handed sys' = system_handed sys \<union> adopted_handed (system_sip sys) repository_data"
+    then obtain candidate adopted root_after shared_after sip_after where
+      rstep: "root_fault_step
+                  (system_root sys)
+                  (root_view (system_common sys))
+                  (Some (Root_resolved candidate adopted))
+                  root_after
+                  shared_after"
+      and sip: "sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after"
+      and sipeq: "system_sip sys' = sip_after"
+      and common: "system_common sys' = root_inject shared_after (system_common sys)"
+      and store: "system_store (system_common sys') = system_store (system_common sys)"
+      by blast
+    from adoption_register[OF guarantee unresolved rstep common]
+    have reg: "register_data sys' = Some adopted" and adopt: "adoptable_data sys adopted"
+      and gen: "generation (system_metadata (system_common sys')) = candidate" by simp_all
+    from sip_step_root_resolved[OF sip] sipeq
+    have copy': "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)"
+      and safe': "safe_generation (system_sip sys') = candidate" by simp_all
+    from at' reg gen safe' have same: "data' = adopted" by (simp add: register_data_def)
+    from differs' copy' same have differs: "repository_shard_generations (system_sip sys) key
+                                              \<noteq> delete_done_shard_generations adopted key" by simp
+    have facts: "generation_extends (system_store (system_common sys)) key
+                    (delete_done_shard_generations adopted key) (repository_shard_generations (system_sip sys) key)
+                 \<and> \<not> shard_held (system_sip sys) key (delete_done_shard_generations adopted key)
+                 \<and> delete_done_shard_generations adopted key \<in> used_generations sys"
+    proof (rule disjE[OF adopt[unfolded adoptable_data_def]])
+      assume "register_data sys = Some adopted"
+      with register have atd: "repository_data_at (system_store (system_common sys))
+                                 (safe_generation (system_sip sys)) = Some adopted"
+        by (simp add: register_data_def link_register_safe_def)
+      with at have "data_before = adopted" by simp
+      with hand[of key] differs used_data_generation[OF chosen atd, of key] show ?thesis by simp
+    next
+      assume member: "adopted \<in> system_unresolved sys"
+      from unresolved_copy[unfolded link_unresolved_copy_def, rule_format, OF member]
+      have used: "data_generations_used (used_generations sys) adopted"
+        and rest: "\<forall>key. repository_shard_generations (system_sip sys) key
+                      \<noteq> delete_done_shard_generations adopted key
+                    \<longrightarrow> generation_extends (system_store (system_common sys)) key
+                          (delete_done_shard_generations adopted key) (repository_shard_generations (system_sip sys) key)
+                        \<and> \<not> shard_held (system_sip sys) key (delete_done_shard_generations adopted key)"
+        by simp_all
+      from used have "delete_done_shard_generations adopted key \<in> used_generations sys"
+        by (cases key) (auto simp: data_generations_used_def delete_done_shard_generations_def
+            used_generations_def split: option.splits)
+      with rest differs show ?thesis by blast
+    qed
+    from facts have e: "generation_extends (system_store (system_common sys)) key
+                    (delete_done_shard_generations adopted key) (repository_shard_generations (system_sip sys) key)"
+      and u: "\<not> shard_held (system_sip sys) key (delete_done_shard_generations adopted key)"
+      and used: "delete_done_shard_generations adopted key \<in> used_generations sys" by simp_all
+    from unheld_step[OF guarantee step u used] differs' same
+    have "\<not> shard_held (system_sip sys') key (delete_done_shard_generations data' key)" by simp
+    with e store copy' same show ?thesis by simp
   qed
 qed
 
