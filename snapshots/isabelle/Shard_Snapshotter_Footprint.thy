@@ -1,5 +1,5 @@
 theory Shard_Snapshotter_Footprint
-  imports Shard_Snapshotter_Rely Repository_Data_Footprints
+  imports Shard_Snapshotter_Rely Shard_Snapshotter_Writes Repository_Data_Footprints
 begin
 
 section \<open>The footprint of the shard snapshotter\<close>
@@ -607,6 +607,46 @@ proof -
     by (simp_all add: report_shard_result_def)
   show ?thesis
     by (rule shard_protects_replace_none[where key = "(index, shard)"]) (simp_all add: store update)
+qed
+
+text \<open>
+  The failure also removes the record, and the footprint shrinks by its blobs. The blob the failed
+  operation may have left (complete or partial) belongs to the failed shard's container, so it
+  changes no blob another record reads.
+\<close>
+
+lemma shard_protects_fail:
+  assumes "shard_guarantee records shared"
+    and "fail_shard_snapshot snapshot index shard records shared records' shared'"
+  shows "shard_protects records' shared' \<subseteq> shard_protects records shared"
+proof -
+  from fail_shard_snapshot_effect[OF assms(2)] have update: "records' = records((index, shard) := None)"
+    and store: "shard_store shared' = shard_store shared
+        \<or> (\<exists>blob_name content. shard_store shared' = (shard_store shared)(blob_name \<mapsto> content)
+                               \<and> blob_shard blob_name = Some (index, shard)
+                               \<and> (shard_store shared blob_name \<noteq> None \<longrightarrow> overwrote_blob shared'))"
+    by blast+
+  show ?thesis
+  proof (rule shard_protects_replace_none[where key = "(index, shard)"])
+    show "records' = records((index, shard) := None)" by (rule update)
+    fix other operation'
+    assume other: "other \<noteq> (index, shard)" "records other = Some operation'"
+    from store show "\<forall>blob_name \<in> record_read_blobs operation'.
+                       shard_store shared' blob_name = shard_store shared blob_name"
+    proof
+      assume "shard_store shared' = shard_store shared"
+      then show ?thesis by simp
+    next
+      assume "\<exists>blob_name content. shard_store shared' = (shard_store shared)(blob_name \<mapsto> content)
+                              \<and> blob_shard blob_name = Some (index, shard)
+                              \<and> (shard_store shared blob_name \<noteq> None \<longrightarrow> overwrote_blob shared')"
+      then obtain written content where frame: "shard_store shared' = (shard_store shared)(written \<mapsto> content)"
+        and shard: "blob_shard written = Some (index, shard)" by blast
+      from frame have same: "\<forall>blob_name. blob_name \<noteq> written
+          \<longrightarrow> shard_store shared' blob_name = shard_store shared blob_name" by simp
+      from other_records_read_blobs_same[OF assms(1) same shard other] show ?thesis .
+    qed
+  qed
 qed
 
 subsection \<open>The footprint under the environment\<close>

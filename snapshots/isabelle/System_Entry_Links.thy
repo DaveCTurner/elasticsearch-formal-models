@@ -65,6 +65,11 @@ next
     by (auto simp: entry_snapshots_map hand_over_shard_snapshots[of _ _ after]
         hand_over_shard_snapshots[of _ _ "[]"])
 next
+  case (update_shard_snapshot_failed snapshot_id index shard before entry after previous)
+  then show ?thesis
+    by (auto simp: entry_snapshots_map hand_over_shard_snapshots[of _ _ after]
+        hand_over_shard_snapshots[of _ _ "[]"])
+next
   case (finalize_snapshot_done snapshot_id generation before entry after)
   then show ?thesis
     by (auto simp: entry_snapshots_map finalize_snapshot_state_def Let_def rebase_entries_snapshots
