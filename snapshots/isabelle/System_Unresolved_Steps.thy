@@ -232,6 +232,22 @@ lemma root_fault_step_writing_stays:
     root_answer_publish_failed_def root_resolve_adopt_def root_late_landing_def root_writing_operation_def
   by (elim disjE exE conjE) (auto simp: root_guarantee_def split: option.splits if_splits write_response.splits)
 
+lemma land_blob_new:
+  assumes "land_blob fail_if_already_exists blob_name content repository_store other = Some stored"
+    and "repository_store other = None"
+  shows "other = blob_name \<and> stored = content"
+proof -
+  from land_blob_cases[of fail_if_already_exists blob_name content repository_store] show ?thesis
+  proof
+    assume "land_blob fail_if_already_exists blob_name content repository_store = repository_store"
+    with assms show ?thesis by simp
+  next
+    assume "land_blob fail_if_already_exists blob_name content repository_store
+            = repository_store(blob_name \<mapsto> content)"
+    with assms show ?thesis by (auto split: if_splits)
+  qed
+qed
+
 lemma root_fault_step_new_flight:
   assumes "root_fault_step local shared None local' shared'" and "root_guarantee local shared"
     and "(root_generation, data) \<in> root_inflight local'"
@@ -287,7 +303,7 @@ lemma root_fault_step_new_blob_writing:
     root_late_landing_def
   by (elim disjE exE conjE)
      (auto simp: root_guarantee_def split: option.splits if_splits write_response.splits
-        dest: blob_exists_store)
+        dest: blob_exists_store land_blob_new)
 
 
 lemma finalizer_fault_step_await_event:
