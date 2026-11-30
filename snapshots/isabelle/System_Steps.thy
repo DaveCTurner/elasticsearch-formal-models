@@ -445,7 +445,10 @@ text \<open>
 \<close>
 
 definition held_indices :: "sip_state \<Rightarrow> index_id set"
-  where "held_indices state = {index. \<exists>shard uuid. shard_held state (index, shard) (Shard_generation uuid)}"
+  where "held_indices state = {index. \<exists>shard uuid. shard_held
+                                                       state
+                                                       (index, shard)
+                                                       (Shard_generation uuid)}"
 
 definition repository_cleanup_removals ::
   "repository_blob_store \<Rightarrow> repository_data \<Rightarrow> generation \<Rightarrow> index_id set \<Rightarrow>
@@ -822,9 +825,13 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
        system_step {Restore_component, Sip_component} sys sys'"
   | repository_cleanup_list:
       "\<lbrakk> repository_cleanup_ready sys old;
-         repository_cleanup_removals (system_store (system_common sys)) old (safe_generation (system_sip sys))
+         repository_cleanup_removals
+             (system_store (system_common sys))
+             old
+             (safe_generation (system_sip sys))
              (held_indices (system_sip sys))
-           = (blobs, containers);
+       =
+        (blobs, containers);
          system_removal.removal_step
              (system_removal sys)
              (removal_shared_of sys)

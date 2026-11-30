@@ -330,23 +330,28 @@ proof -
     next
       case (repository_cleanup_list old blobs containers removal_after)
       from repository_cleanup_list have rstep: "system_removal.removal_step
-                        (system_removal sys)
-                        (removal_shared_of sys)
-                        (Some (Delete_list_received (Delete_cleanup_list blobs containers)))
-                        removal_after
-                        (removal_shared_of sys)"
+                                                    (system_removal sys)
+                                                    (removal_shared_of sys)
+                                                    (Some (Delete_list_received (Delete_cleanup_list blobs containers)))
+                                                    removal_after
+                                                    (removal_shared_of sys)"
         and ready: "repository_cleanup_ready sys old"
-        and list: "repository_cleanup_removals (system_store (system_common sys)) old
-                       (safe_generation (system_sip sys)) (held_indices (system_sip sys)) = (blobs, containers)"
+        and list: "repository_cleanup_removals
+                       (system_store (system_common sys))
+                       old
+                       (safe_generation (system_sip sys))
+                       (held_indices (system_sip sys))
+                   =
+                    (blobs, containers)"
         and new: "sys' = sys\<lparr>system_removal := removal_after\<rparr>"
         by blast+
       from rstep have create: "system_removal.removal_create_record
-                         blobs
-                         containers
-                         (system_removal sys)
-                         (removal_shared_of sys)
-                         removal_after
-                         (removal_shared_of sys)"
+                                   blobs
+                                   containers
+                                   (system_removal sys)
+                                   (removal_shared_of sys)
+                                   removal_after
+                                   (removal_shared_of sys)"
         by (cases rule: system_removal.removal_step_cases) auto
       show ?thesis
         unfolding live_fresh_snapshots_def
@@ -361,7 +366,8 @@ proof -
         proof
           assume eq: "removal_record_blobs record' = blobs"
           from member eq have "blob_name \<in> blobs" by simp
-          from cleanup_list_fresh[OF assms(1) store ready list this derived] new show ?thesis by simp
+          from cleanup_list_fresh[OF assms(1) store ready list this derived] new
+          show ?thesis by simp
         next
           assume "\<exists>record \<in> ran (removal_records (system_removal sys)). record' = record"
           with member derived old_ok show ?thesis by blast

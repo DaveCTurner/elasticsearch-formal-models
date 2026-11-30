@@ -382,22 +382,27 @@ proof -
     next
       case (repository_cleanup_list old blobs containers removal_after)
       from repository_cleanup_list have rstep: "system_removal.removal_step
-                        (system_removal sys)
-                        (removal_shared_of sys)
-                        (Some (Delete_list_received (Delete_cleanup_list blobs containers)))
-                        removal_after
-                        (removal_shared_of sys)"
-        and list: "repository_cleanup_removals (system_store (system_common sys)) old
-                       (safe_generation (system_sip sys)) (held_indices (system_sip sys)) = (blobs, containers)"
+                                                    (system_removal sys)
+                                                    (removal_shared_of sys)
+                                                    (Some (Delete_list_received (Delete_cleanup_list blobs containers)))
+                                                    removal_after
+                                                    (removal_shared_of sys)"
+        and list: "repository_cleanup_removals
+                       (system_store (system_common sys))
+                       old
+                       (safe_generation (system_sip sys))
+                       (held_indices (system_sip sys))
+                   =
+                    (blobs, containers)"
         and new: "sys' = sys\<lparr>system_removal := removal_after\<rparr>"
         by blast+
       from rstep have create: "system_removal.removal_create_record
-                         blobs
-                         containers
-                         (system_removal sys)
-                         (removal_shared_of sys)
-                         removal_after
-                         (removal_shared_of sys)"
+                                   blobs
+                                   containers
+                                   (system_removal sys)
+                                   (removal_shared_of sys)
+                                   removal_after
+                                   (removal_shared_of sys)"
         by (cases rule: system_removal.removal_step_cases) auto
       show ?thesis
       proof (rule lists_new)

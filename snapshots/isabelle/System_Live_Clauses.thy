@@ -415,8 +415,10 @@ lemma cleanup_list_blobs:
     and "\<And>root_generation. blob_name = Index_generation_blob root_generation \<Longrightarrow> root_generation < expected"
 proof -
   from assms have member:
-    "blob_name \<in> stale_root_blobs old expected
-                      {blob_name. root_container_blob blob_name \<and> repository_store blob_name \<noteq> None}"
+    "blob_name \<in> stale_root_blobs
+                     old
+                     expected
+                     {blob_name. root_container_blob blob_name \<and> repository_store blob_name \<noteq> None}"
     by (simp add: repository_cleanup_removals_def)
   then show "repository_store blob_name \<noteq> None"
     by (simp add: stale_root_blobs_def)

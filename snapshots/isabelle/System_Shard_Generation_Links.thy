@@ -294,6 +294,9 @@ proof -
     case (removal_alone removal_after shared_after)
     then show ?thesis using frame by auto
   next
+    case (repository_cleanup_list old blobs containers removal_after)
+    then show ?thesis using frame by auto
+  next
     case (restore_alone restore_after shared_after)
     then show ?thesis using frame by auto
   next

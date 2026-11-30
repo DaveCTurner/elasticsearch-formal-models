@@ -60,8 +60,12 @@ lemma removal_step_shape:
          \<or> (\<exists>old blobs containers rem_after.
               repository_cleanup_ready sys old
               \<and> repository_cleanup_removals
-                    (system_store (system_common sys)) old (safe_generation (system_sip sys)) (held_indices (system_sip sys))
-                  = (blobs, containers)
+                    (system_store (system_common sys))
+                    old
+                    (safe_generation (system_sip sys))
+                    (held_indices (system_sip sys))
+                =
+                 (blobs, containers)
               \<and> system_removal.removal_step
                     (system_removal sys)
                     (removal_shared_of sys)
@@ -443,8 +447,13 @@ next
 next
   fix old blobs containers rem_after
   assume ready: "repository_cleanup_ready sys old"
-    and list: "repository_cleanup_removals (system_store (system_common sys)) old
-                   (safe_generation (system_sip sys)) (held_indices (system_sip sys)) = (blobs, containers)"
+    and list: "repository_cleanup_removals
+                   (system_store (system_common sys))
+                   old
+                   (safe_generation (system_sip sys))
+                   (held_indices (system_sip sys))
+               =
+                (blobs, containers)"
     and rstep: "system_removal.removal_step
                     (system_removal sys)
                     (removal_shared_of sys)
@@ -469,7 +478,11 @@ next
     proof (rule Int_emptyI)
       fix blob_name
       assume member: "blob_name \<in> blobs"
-        and in_generation: "blob_name \<in> generation_blobs (system_store (system_common sys')) index shard uuid"
+        and in_generation: "blob_name \<in> generation_blobs
+                                            (system_store (system_common sys'))
+                                            index
+                                            shard
+                                            uuid"
       from list member have "root_container_blob blob_name"
         by (auto simp: repository_cleanup_removals_def stale_root_blobs_def)
       with in_generation common show False
@@ -690,9 +703,13 @@ proof (intro allI impI)
       qed
     next
       fix old blobs containers_list rem_after
-      assume list: "repository_cleanup_removals (system_store (system_common sys)) old
-                        (safe_generation (system_sip sys)) (held_indices (system_sip sys))
-                      = (blobs, containers_list)"
+      assume list: "repository_cleanup_removals
+                        (system_store (system_common sys))
+                        old
+                        (safe_generation (system_sip sys))
+                        (held_indices (system_sip sys))
+                    =
+                     (blobs, containers_list)"
         and rstep: "system_removal.removal_step
                         (system_removal sys)
                         (removal_shared_of sys)
@@ -717,7 +734,8 @@ proof (intro allI impI)
         show False by blast
       next
         assume "index \<in> containers_list"
-        from cleanup_list_containers(2)[OF list this] held show False
+        from cleanup_list_containers(2)[OF list this] held
+        show False
           by (auto simp: held_generation_def held_indices_def)
       qed
     qed

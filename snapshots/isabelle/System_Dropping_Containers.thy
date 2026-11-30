@@ -265,10 +265,14 @@ text \<open>
 definition cleanup_dropped :: "system \<Rightarrow> index_id set"
   where "cleanup_dropped sys =
     {index. \<exists>old blobs containers. repository_cleanup_ready sys old
-       \<and> repository_cleanup_removals
-             (system_store (system_common sys)) old (safe_generation (system_sip sys)) (held_indices (system_sip sys))
-           = (blobs, containers)
-       \<and> index \<in> containers}"
+                                   \<and> repository_cleanup_removals
+                                         (system_store (system_common sys))
+                                         old
+                                         (safe_generation (system_sip sys))
+                                         (held_indices (system_sip sys))
+                                     =
+                                      (blobs, containers)
+                                   \<and> index \<in> containers}"
 
 lemma cleanup_dropped_ok:
   assumes "system_guarantee sys" and "link_register_safe sys" and "link_records_active sys"
@@ -276,12 +280,17 @@ lemma cleanup_dropped_ok:
   shows "index \<notin> live_indices sys \<and> index \<in> system_minted_indices sys"
 proof -
   from assms(6) obtain old blobs containers where ready: "repository_cleanup_ready sys old"
-    and list: "repository_cleanup_removals (system_store (system_common sys)) old
-                   (safe_generation (system_sip sys)) (held_indices (system_sip sys)) = (blobs, containers)"
+    and list: "repository_cleanup_removals
+                   (system_store (system_common sys))
+                   old
+                   (safe_generation (system_sip sys))
+                   (held_indices (system_sip sys))
+               =
+                (blobs, containers)"
     and member: "index \<in> containers" by (auto simp: cleanup_dropped_def)
   from cleanup_list_containers[OF list member]
   have not_data: "index \<notin> data_indices old" and stored: "\<exists>blob_name. blob_index blob_name = Some index
-                                                      \<and> system_store (system_common sys) blob_name \<noteq> None"
+                                                                     \<and> system_store (system_common sys) blob_name \<noteq> None"
     by blast+
   from stored assms(5) have minted: "index \<in> system_minted_indices sys" by (auto simp: link_store_minted_def)
   from cleanup_ready_entries[OF assms(1) ready] have no_entries: "entries (system_sip sys) = []" .
@@ -367,15 +376,20 @@ next
   next
     case (repository_cleanup_list old blobs containers removal_after)
     from repository_cleanup_list have step: "system_removal.removal_step
-                                       (system_removal sys)
-                                       (removal_shared_of sys)
-                                       (Some (Delete_list_received (Delete_cleanup_list blobs containers)))
-                                       removal_after
-                                       (removal_shared_of sys)"
+                                                 (system_removal sys)
+                                                 (removal_shared_of sys)
+                                                 (Some (Delete_list_received (Delete_cleanup_list blobs containers)))
+                                                 removal_after
+                                                 (removal_shared_of sys)"
       and after: "system_removal sys' = removal_after"
       and ready: "repository_cleanup_ready sys old"
-      and list: "repository_cleanup_removals (system_store (system_common sys)) old
-                     (safe_generation (system_sip sys)) (held_indices (system_sip sys)) = (blobs, containers)"
+      and list: "repository_cleanup_removals
+                     (system_store (system_common sys))
+                     old
+                     (safe_generation (system_sip sys))
+                     (held_indices (system_sip sys))
+                 =
+                  (blobs, containers)"
       by auto
     from removal_step_left[OF step] after
     have "removal_left (system_removal sys') \<subseteq> removal_left (system_removal sys) \<union> containers" by simp
