@@ -69,7 +69,8 @@ qed
 lemma register_indices_step:
   assumes "system_guarantee sys" and "link_root_data sys" and "system_step participants sys sys'"
   shows "register_indices sys' \<subseteq> register_indices sys
-           \<union> finalize_indices (system_finalize sys) \<union> delete_indices (system_delete sys)"
+           \<union> finalize_indices (system_finalize sys) \<union> delete_indices (system_delete sys)
+           \<union> unresolved_data_indices (system_store (system_common sys)) (system_metadata (system_common sys))"
 proof (cases "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))")
   case same: True
   from assms(1) have intact: "intact (system_store (system_common sys))
@@ -151,6 +152,20 @@ next
     case (root_fault_alone root_after shared_after)
     from root_fault_alone_step_metadata[OF root_fault_alone(2)] root_fault_alone(3) changed
     show ?thesis by (auto simp: root_inject_def root_view_def)
+  next
+    case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)
+    from assms(1) have fault_g: "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
+      by (simp add: system_guarantee_def root_fault_guarantee_iff)
+    from root_resolve_adopt_data[OF fault_g root_fault_step_resolved[OF root_resolve_adopt(2)]]
+    have facts: "generation (root_metadata (root_view (system_common sys))) \<le> candidate"
+      "candidate \<le> pending_generation (root_metadata (root_view (system_common sys)))"
+      "generation (root_metadata shared_after) = candidate"
+      "repository_data_at (root_store (root_view (system_common sys))) candidate = Some repository_data"
+      "root_store shared_after = root_store (root_view (system_common sys))" by simp_all
+    from facts changed root_resolve_adopt(4)
+    show ?thesis
+      by (auto simp: root_inject_def root_view_def register_indices_def safe_data_indices_def
+          unresolved_data_indices_def)
   qed (auto simp: system_step_frame_metadata)
 qed
 
@@ -324,7 +339,9 @@ proof -
                         (root_view (system_common sys))
                         root_after
                         shared_after"
-      from root_adopt_step_store[OF step] store assms(3,4) show ?thesis by (simp add: root_view_def)
+      from root_adopt_step_store[OF step] store
+      have "system_store (system_common sys') = system_store (system_common sys)" by (simp add: root_view_def)
+      with assms(3,4) show ?thesis by simp
     qed
   next
     assume "system_store (system_common sys') = system_store (system_common sys)"

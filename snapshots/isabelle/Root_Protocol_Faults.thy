@@ -307,6 +307,13 @@ lemma root_fault_step_adopt:
   unfolding root_fault_step_def root_protocol_step_def root_adopt_step_def
   by auto
 
+lemma root_fault_step_resolved:
+  assumes "root_fault_step local shared (Some (Root_resolved candidate repository_data)) local' shared'"
+  shows "root_resolve_adopt candidate repository_data local shared local' shared'"
+  using assms
+  unfolding root_fault_step_def root_protocol_step_def
+  by auto
+
 lemma root_adopt_step_store:
   assumes "root_adopt_step local shared local' shared'"
   shows "root_store shared' = root_store shared"
@@ -338,6 +345,40 @@ proof -
   with assms(2) have "operation = Fail_publish \<or> operation = Resolve_copy latest repository_data"
     by (auto split: if_splits)
   then show ?thesis by auto
+qed
+
+text \<open>
+  What the adoption does: the candidate, between the safe and the pending generation, becomes the
+  safe generation, and its root blob holds the data that the step carries (RP-G7).
+\<close>
+
+lemma root_resolve_adopt_data:
+  assumes "root_fault_guarantee local shared"
+    and "root_resolve_adopt candidate repository_data local shared local' shared'"
+  shows "generation (root_metadata shared) \<le> candidate
+         \<and> candidate \<le> pending_generation (root_metadata shared)
+         \<and> generation (root_metadata shared') = candidate
+         \<and> pending_generation (root_metadata shared') = pending_generation (root_metadata shared)
+         \<and> repository_data_at (root_store shared) candidate = Some repository_data
+         \<and> root_store shared' = root_store shared"
+proof -
+  from assms(2)[unfolded root_resolve_adopt_def] obtain latest metadata' where
+    op: "root_operation local = Some (Resolve_adopt latest candidate repository_data)"
+    and eq: "(True, metadata') = resolve_generation_task candidate (root_metadata shared)"
+    and sh: "shared' = shared\<lparr>root_metadata := metadata'\<rparr>" by blast
+  from assms(1) op have ok: "root_resolution_ok (root_store shared) (root_metadata shared)
+                               (Resolve_adopt latest candidate repository_data)"
+    by (simp add: root_fault_guarantee_def)
+  from ok have bounds: "latest \<le> candidate" "generation (root_metadata shared) \<le> candidate"
+    "candidate \<le> pending_generation (root_metadata shared)"
+    and span: "\<forall>root_generation. latest \<le> root_generation \<longrightarrow> generation (root_metadata shared) \<le> root_generation
+                \<longrightarrow> root_generation \<le> candidate
+                \<longrightarrow> repository_data_at (root_store shared) root_generation = Some repository_data"
+    by simp_all
+  from span bounds have data: "repository_data_at (root_store shared) candidate = Some repository_data" by blast
+  from eq have "metadata' = (root_metadata shared)\<lparr>generation := candidate\<rparr>"
+    unfolding resolve_generation_task_def by (auto split: if_splits)
+  with sh bounds(2,3) data show ?thesis by simp
 qed
 
 subsection \<open>Rules that change only the position\<close>
