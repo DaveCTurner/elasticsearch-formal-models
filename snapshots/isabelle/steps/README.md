@@ -58,8 +58,8 @@ names and invariants earlier ones chose.
 | M7.4 | [M7-4.md](M7-4.md) | Fault step: zombie masters and sessions | done (tenure, CS-G2, A16, D104; late landing of a reported-failed root write, A17, D105; second instances of Root, Finalize, Delete move to M7.5 and M11) |
 | M7.4 | [M7-4.md](M7-4.md) | Fault step: the register with master sessions and a zombie master whose blob writes land late, fault pass | todo |
 | M7.5 | [M7-5.md](M7-5.md) | Fault step: a cluster-state task that fails ambiguously and ends the session; a retried create gets a fresh snapshot id (JAVA-8), fault pass | done (no new rule: an ambiguous task is the step plus `master_deposed`, a retried create is a second create, A3 is the JAVA-8 fix; D106; hash in git log) |
-| M7-R | M7-R.md | Review and refactor M7 | todo |
-| M7-C | M7-C.md | Contract review of M7 | todo |
+| M7-R | M7-R.md | Review and refactor M7 | done 65b0f0a |
+| M7-C | M7-C.md | Contract review of M7 | done d747b62 |
 
 Status values: todo, running, done (with commit hash), blocked (see `<id>-notes.md`).
 
