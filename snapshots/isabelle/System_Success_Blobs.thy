@@ -339,13 +339,34 @@ text \<open>
   blobs of the successes of the entries.
 \<close>
 
+text \<open>
+  The clauses about the data that the adoption of a root blob may make the safe data: the root blobs
+  above the safe generation and the data of a failed write (@{const system_unresolved}), and what such
+  data has in common with the data at the safe generation: the restore rows, the cleanup lists and the
+  master's copy of the shard generations.
+\<close>
+
+definition link_unresolved :: "system \<Rightarrow> bool"
+  where "link_unresolved sys =
+    (link_unresolved_roots sys \<and> link_unresolved_rows sys \<and> link_unresolved_cleanup sys
+     \<and> link_unresolved_copy sys \<and> link_unresolved_shape sys)"
+
+lemma link_unresolved_initial:
+  assumes "system_initial sys"
+  shows "link_unresolved sys"
+  using assms
+  by (simp add: link_unresolved_def link_unresolved_roots_initial link_unresolved_rows_initial
+      link_unresolved_cleanup_initial link_unresolved_copy_initial link_unresolved_shape_initial)
+
 definition live_set :: "system \<Rightarrow> bool"
-  where "live_set sys = (live_set_held sys \<and> link_shard_chain sys \<and> link_success_blobs sys)"
+  where "live_set sys = (live_set_held sys \<and> link_shard_chain sys \<and> link_success_blobs sys
+                         \<and> link_unresolved sys)"
 
 lemma live_set_initial:
   assumes "system_initial sys"
   shows "live_set sys"
   using assms
-  by (simp add: live_set_def live_set_held_initial link_shard_chain_initial link_success_blobs_initial)
+  by (simp add: live_set_def live_set_held_initial link_shard_chain_initial link_success_blobs_initial
+      link_unresolved_initial)
 
 end

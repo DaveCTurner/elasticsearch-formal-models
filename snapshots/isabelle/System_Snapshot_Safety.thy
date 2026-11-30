@@ -71,6 +71,12 @@ lemma safe_data_step:
                \<and> data = run_old run
                \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) data
                \<and> repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys'))
+                   = Some new_data)
+         \<or> (\<exists>new_data. new_data \<in> system_unresolved sys
+               \<and> ((\<exists>snapshot_id results metas. new_data = add_snapshot snapshot_id results metas data)
+                  \<or> (\<exists>run rewrite_map. data = run_old run
+                         \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) data))
+               \<and> repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys'))
                    = Some new_data)"
 proof -
   from system_guarantee_and_live_set[OF reachable]
@@ -217,6 +223,52 @@ proof -
     from store sipeq safe above blob have "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys'))
                                      = Some new_data" by (simp add: repository_data_at_def)
     with pos built old_data show ?thesis by blast
+  next
+    assume "\<exists>candidate repository_data root_after shared_after sip_after.
+               root_fault_step
+                   (system_root sys)
+                   (root_view (system_common sys))
+                   (Some (Root_resolved candidate repository_data))
+                   root_after
+                   shared_after
+               \<and> sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after
+               \<and> system_sip sys' = sip_after
+               \<and> system_root sys' = root_after
+               \<and> system_common sys' = root_inject shared_after (system_common sys)
+               \<and> system_store (system_common sys') = system_store (system_common sys)
+               \<and> system_handed sys' = system_handed sys \<union> adopted_handed (system_sip sys) repository_data"
+    then obtain candidate adopted root_after shared_after sip_after where
+      rstep: "root_fault_step
+                  (system_root sys)
+                  (root_view (system_common sys))
+                  (Some (Root_resolved candidate adopted))
+                  root_after
+                  shared_after"
+      and sip: "sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after"
+      and sipeq: "system_sip sys' = sip_after"
+      and common: "system_common sys' = root_inject shared_after (system_common sys)"
+      by blast
+    from live have unresolved: "link_unresolved sys" by (simp add: live_set_def)
+    then have roots: "link_unresolved_roots sys" and shape: "link_unresolved_shape sys"
+      by (simp_all add: link_unresolved_def)
+    from adoption_register[OF guarantee roots rstep common]
+    have reg: "register_data sys' = Some adopted" and adopt: "adoptable_data sys adopted"
+      and gen: "generation (system_metadata (system_common sys')) = candidate" by simp_all
+    from sip_step_root_resolved[OF sip] sipeq have safe': "safe_generation (system_sip sys') = candidate" by simp
+    from reg gen safe' have at': "repository_data_at (system_store (system_common sys'))
+                                    (safe_generation (system_sip sys')) = Some adopted"
+      by (simp add: register_data_def)
+    from at register have reg_old: "register_data sys = Some data"
+      by (simp add: register_data_def link_register_safe_def)
+    from adopt[unfolded adoptable_data_def] show ?thesis
+    proof
+      assume "register_data sys = Some adopted"
+      with reg_old at' show ?thesis by simp
+    next
+      assume member: "adopted \<in> system_unresolved sys"
+      from shape[unfolded link_unresolved_shape_def, rule_format, OF member reg_old]
+      show ?thesis using member at' by blast
+    qed
   qed
 qed
 

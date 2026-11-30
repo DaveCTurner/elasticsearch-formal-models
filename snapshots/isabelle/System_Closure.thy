@@ -1,5 +1,5 @@
 theory System_Closure
-  imports System_Obligations System_Handed_Copy
+  imports System_Obligations System_Handed_Copy System_Unresolved_Steps
 begin
 
 section \<open>The closure theorem\<close>
@@ -207,7 +207,11 @@ proof -
     and shard_copy_handed: "link_handed_copy sys"
     by (simp_all add: live_set_def live_set_held_def live_set_base_def)
   from live have shard_chain: "link_shard_chain sys" and held_ok: "link_held_ok sys"
+    and unresolved: "link_unresolved sys"
     by (simp_all add: live_set_def live_set_held_def)
+  from unresolved have unresolved_roots: "link_unresolved_roots sys" and unresolved_rows: "link_unresolved_rows sys"
+    and unresolved_cleanup: "link_unresolved_cleanup sys" and unresolved_copy: "link_unresolved_copy sys"
+    by (simp_all add: link_unresolved_def)
   from links have created: "live_entries_created sys" and snapshot_status_links: "link_snapshot_statuses sys"
     by (simp_all add: snapshot_links_def)
   from links have store_link: "link_store sys" by (simp add: snapshot_links_def)
@@ -239,16 +243,16 @@ proof -
     link_restores_step[OF restores step]
     link_delete_targets_step[OF delete_slot targets step]
     link_old_data_step[OF guarantee guarantee' finalize_slot delete_slot register expected old step]
-    link_restore_rows_step[OF guarantee guarantee' restores targets old rows register step]
+    link_restore_rows_step[OF guarantee guarantee' restores targets old rows register unresolved_roots unresolved_rows step]
     link_shard_blobs_step[OF guarantee store_link shard_blobs step]
     link_snapshot_status_unique_step[OF guarantee created snapshot_status_links unique step]
     link_finalize_step[OF guarantee finalize_slot expected finalize_results finalize_data shard_copy step]
-    link_shard_copy_step[OF guarantee roots shard_copy finalize_data expected step]
+    link_shard_copy_step[OF guarantee roots shard_copy finalize_data expected step unresolved_roots]
     link_data_wellformed_step[OF guarantee data_wellformed data step]
     link_generations_chosen_step[OF guarantee chosen_generations data step]
     link_store_typed_step[OF guarantee store_typed step]
     link_handed_copy_step[OF guarantee roots shard_copy_handed shard_copy chosen_generations shard_chain
-      held_ok finalize_data old register step]
+      held_ok finalize_data old register step unresolved_roots unresolved_copy]
   show ?thesis by (simp add: live_set_base_def)
 qed
 
@@ -265,6 +269,8 @@ lemma live_set_step:
 proof -
   from finalize_closure[OF reachable guarantee step]
   have guarantee': "finalizer_guarantee (system_finalize sys') (finalize_view (system_common sys'))" .
+  from root_closure[OF reachable guarantee step]
+  have guarantee_root': "root_guarantee (system_root sys') (root_view (system_common sys'))" .
   from live_set_base_step[OF reachable guarantee live step]
   have base': "live_set_base sys'" .
   from live have base: "live_set_base sys" and finalize_copy: "link_finalize_copy sys"
@@ -276,8 +282,11 @@ proof -
     and pending_containers: "link_held_pending_containers sys"
     and flight: "link_flight_removals sys" and report_copy: "link_report_copy sys"
     and shard_chain: "link_shard_chain sys" and success_blobs: "link_success_blobs sys"
-    and unused: "link_cleanup_unused sys"
+    and unused: "link_cleanup_unused sys" and unresolved: "link_unresolved sys"
     by (simp_all add: live_set_def live_set_held_def)
+  from unresolved have unresolved_roots: "link_unresolved_roots sys"
+    and unresolved_cleanup: "link_unresolved_cleanup sys"
+    by (simp_all add: link_unresolved_def)
   from base have typed: "link_store_typed sys" and chosen: "link_generations_chosen sys"
     and finalize_data: "link_finalize_data sys" and shard_copy: "link_shard_copy sys"
     and wellformed: "link_data_wellformed sys" and dropping: "dropping_containers sys"
@@ -313,7 +322,8 @@ proof -
     by (rule link_held_cleanup_step[OF guarantee cleanup unused old_data register handed finalize_copy delete_copy
           finalize_data chosen fresh_rewrites step])
   have unused': "link_cleanup_unused sys'"
-    by (rule link_cleanup_unused_step[OF guarantee roots unused fresh_rewrites old_data register shard_copy step])
+    by (rule link_cleanup_unused_step[OF guarantee roots unused fresh_rewrites old_data register shard_copy step
+          unresolved_roots unresolved_cleanup])
   have report_copy': "link_report_copy sys'"
     by (rule link_report_copy_step[OF guarantee finalize_slot delete_slot report_copy step])
   have pending_blobs': "link_held_pending_blobs sys'"
@@ -329,8 +339,11 @@ proof -
   from base have fresh_snapshots: "live_fresh_snapshots sys" by (simp add: live_set_base_def)
   have success_blobs': "link_success_blobs sys'"
     by (rule link_success_blobs_step[OF guarantee init held_ok shard_chain fresh_snapshots success_blobs step])
+  have unresolved': "link_unresolved sys'"
+    by (rule link_unresolved_step[OF reachable guarantee live base' guarantee_root' guarantee' step])
   from base' finalize_copy' delete_copy' fresh_rewrites' exact' init' held_ok' unlisted' held_containers'
     cleanup' pending_blobs' pending_containers' flight' report_copy' shard_chain' success_blobs' unused'
+    unresolved'
   show ?thesis by (simp add: live_set_def live_set_held_def)
 qed
 
