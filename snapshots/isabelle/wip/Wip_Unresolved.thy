@@ -668,4 +668,49 @@ proof -
   qed
 qed
 
+
+lemma root_fault_step_failing_metadata:
+  assumes "root_fault_step local shared event local' shared'"
+    and "root_failing_operation (root_operation local)"
+    and "\<forall>candidate repository_data. event \<noteq> Some (Root_resolved candidate repository_data)"
+  shows "generation (root_metadata shared') = generation (root_metadata shared)
+         \<and> pending_generation (root_metadata shared') = pending_generation (root_metadata shared)"
+  using assms
+  unfolding root_fault_step_def root_protocol_step_def root_set_pending_generation_def
+    root_ensure_safe_generation_exists_def root_mark_repo_corrupted_def root_write_index_blob_def
+    root_start_write_index_gen_def root_set_safe_generation_def root_write_index_blob_failed_def
+    root_start_resolution_def root_resolve_list_def root_resolve_read_def root_resolve_copy_def
+    root_answer_publish_failed_def root_resolve_adopt_def root_failing_operation_def
+  by (elim disjE exE conjE) (auto split: option.splits)
+
+lemma root_request_not_failing:
+  assumes "root_protocol_step local shared (Some (Root_requested request)) local' shared'"
+  shows "\<not> root_failing_operation (root_operation local')"
+  using assms
+  by (auto simp: root_protocol_step_def root_start_write_index_gen_def root_failing_operation_def)
+
+lemma root_answered_not_failing:
+  assumes "root_fault_step local shared (Some (Root_answered result)) local' shared'"
+  shows "\<not> root_failing_operation (root_operation local')"
+  using root_fault_step_answered[OF assms] by (simp add: root_failing_operation_def)
+
+lemma awaits_none [simp]: "\<not> finalize_awaits None" "\<not> delete_awaits None"
+  by (simp_all add: finalize_awaits_def delete_awaits_def)
+
+lemma finalizer_step_fault: "finalizer_step l s e l' s' \<Longrightarrow> finalizer_fault_step l s e l' s'"
+  by (simp add: finalizer_fault_step_def)
+
+lemma delete_step_fault: "delete_step l s e l' s' \<Longrightarrow> delete_fault_step l s e l' s'"
+  by (simp add: delete_fault_step_def)
+
+lemma system_step_awaiting_origin:
+  assumes "system_step participants sys sys'" and "Root_component \<notin> participants"
+  shows "(finalize_awaits (system_finalize sys') \<longrightarrow> finalize_awaits (system_finalize sys))
+         \<and> (delete_awaits (system_delete sys') \<longrightarrow> delete_awaits (system_delete sys))"
+  using assms
+  by (cases rule: system_step.cases)
+     (auto dest: finalizer_step_fault delete_step_fault finalizer_fault_step_awaiting delete_fault_step_awaiting
+        finalizer_fault_step_await_event delete_fault_step_await_event
+        simp: delete_write_shard_generation_failed_def)
+
 end
