@@ -163,7 +163,10 @@ subsection \<open>No lost updates\<close>
 
 text \<open>
   A root generation blob that a step writes holds data that contains every snapshot that is finalized
-  when it is written, unless a delete of it has started; and a finalized snapshot stays finalized in
+  when it is written, unless a delete of it has started; the one exception is the late landing of a
+  root write that was reported failed (assumption A17 and the contract of the root protocol): it
+  creates a root blob at a generation that the safe generation has already reached, a stale root
+  that is never the greatest and that no resolution adopts. A finalized snapshot stays finalized in
   every step until a delete of it starts (@{thm finalized_stays}).
 \<close>
 
@@ -172,7 +175,9 @@ theorem no_lost_updates:
     and "finalized sys snapshot_id" and "\<not> delete_started sys snapshot_id"
     and "system_store (system_common sys) (Index_generation_blob root_generation) = None"
     and "system_store (system_common sys') (Index_generation_blob root_generation) = Some (Repository_data_blob written)"
-  shows "snapshot_id \<in> snapshots written"
+  shows "snapshot_id \<in> snapshots written
+         \<or> ((root_generation, written) \<in> root_inflight (system_root sys)
+            \<and> root_generation \<le> generation (system_metadata (system_common sys)))"
   using System_Snapshot_Safety.no_lost_updates[OF assms] .
 
 subsection \<open>The safe generation is monotonic\<close>

@@ -231,7 +231,9 @@ theorem zombie_no_lost_updates:
     and "system_store (system_common (world_system world)) (Index_generation_blob root_generation) = None"
     and "system_store (system_common (world_system world')) (Index_generation_blob root_generation)
            = Some (Repository_data_blob written)"
-  shows "snapshot_id \<in> snapshots written"
+  shows "snapshot_id \<in> snapshots written
+         \<or> ((root_generation, written) \<in> root_inflight (system_root (world_system world))
+            \<and> root_generation \<le> generation (system_metadata (system_common (world_system world))))"
 proof -
   from zombie_step_system[OF assms(2)] assms(3) obtain participants where
     "system_step participants (world_system world) (world_system world')"

@@ -385,78 +385,44 @@ theorem no_lost_updates:
     and "finalized sys snapshot_id" and "\<not> delete_started sys snapshot_id"
     and "system_store (system_common sys) (Index_generation_blob root_generation) = None"
     and "system_store (system_common sys') (Index_generation_blob root_generation) = Some (Repository_data_blob written)"
-  shows "snapshot_id \<in> snapshots written"
+  shows "snapshot_id \<in> snapshots written
+         \<or> ((root_generation, written) \<in> root_inflight (system_root sys)
+            \<and> root_generation \<le> generation (system_metadata (system_common sys)))"
 proof -
   from assms(3) obtain data where at: "repository_data_at (system_store (system_common sys))
                                           (safe_generation (system_sip sys)) = Some data"
     and member: "snapshot_id \<in> snapshots data" by (auto simp: finalized_def)
   from system_guarantee_and_live_set[OF reachable]
   have guarantee: "system_guarantee sys" and live: "live_set sys" by blast+
-  from live have root_data0: "link_root_data sys" and register0: "link_register_safe sys"
+  from live have root_data: "link_root_data sys" and old: "link_old_data sys" and register: "link_register_safe sys"
     by (simp_all add: live_set_def live_set_held_def live_set_base_def container_links_def)
-  have dichotomy: "(\<exists>operation. root_operation (system_root sys) = Some operation
-                                \<and> root_write_data operation = Some written)
-                   \<or> snapshot_id \<in> snapshots written"
-    using system_step_root_blob_written[OF guarantee step assms(5,6)]
-  proof (elim disjE)
-    assume "\<exists>operation data. root_operation (system_root sys) = Some operation
-                             \<and> root_write_data operation = Some data
-                             \<and> Repository_data_blob written = Repository_data_blob data"
-    then show ?thesis by auto
-  next
-    assume "\<exists>data'. Repository_data_blob written = Repository_data_blob data'
-                    \<and> repository_data_at (system_store (system_common sys))
-                         (generation (system_metadata (system_common sys))) = Some data'"
-    then obtain data' where same: "written = data'"
-      and at': "repository_data_at (system_store (system_common sys))
-                  (generation (system_metadata (system_common sys))) = Some data'" by auto
-    from register0 have "generation (system_metadata (system_common sys)) = safe_generation (system_sip sys)"
-      by (simp add: link_register_safe_def)
-    with at' at have "data' = data" by simp
-    with same member show ?thesis by simp
-  qed
-  show ?thesis
-  proof (cases "\<exists>operation. root_operation (system_root sys) = Some operation
-                            \<and> root_write_data operation = Some written")
-    case False
-    with dichotomy show ?thesis by blast
-  next
-    case True
-    then obtain operation where
-      operation: "root_operation (system_root sys) = Some operation" and written': "root_write_data operation = Some written"
-      by blast
-    from live have root_data: "link_root_data sys" and old: "link_old_data sys" and register: "link_register_safe sys"
-      by (simp_all add: live_set_def live_set_held_def live_set_base_def container_links_def)
-    from operation written' have settled: "\<not> root_failing_operation (root_operation (system_root sys))"
-      by (cases operation) (auto simp: root_failing_operation_def root_failing_write_def)
-    from root_data operation written' consider
-      (finalize) snapshot_id' expected existing where "system_finalize sys = Some (Finalizer_Contract.Await_publication
-                                                                                       snapshot_id'
-                                                                                       expected
-                                                                                       existing
-                                                                                       written)"
-      | (delete) run rewrite_map where "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
-                                                                      run
-                                                                      rewrite_map
-                                                                      written)"
-      unfolding link_root_data_def by blast
+  from live have unresolved: "link_unresolved sys" by (simp add: live_set_def live_set_held_def)
+  then have roots: "link_unresolved_roots sys" by (simp add: link_unresolved_def)
+  have register_data_eq: "register_data sys = Some data"
+    using at register by (simp add: register_data_def link_register_safe_def)
+  have awaiting_ok: "old_data_awaiting sys \<Longrightarrow> awaiting_data sys written \<Longrightarrow> snapshot_id \<in> snapshots written"
+  proof -
+    assume oda: "old_data_awaiting sys" and "awaiting_data sys written"
+    then consider
+      (finalize) snapshot_id' expected existing where
+        "system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id' expected existing written)"
+      | (delete) run rewrite_map where
+        "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map written)"
+      unfolding awaiting_data_def by blast
     then show ?thesis
     proof cases
       case finalize
-      from link_old_data_awaiting[OF old settled, unfolded old_data_awaiting_def] finalize
-      have "register_data sys = Some existing" by auto
-      with at register have existing: "existing = data" by (simp add: register_data_def link_register_safe_def)
+      from oda finalize have "register_data sys = Some existing" by (auto simp: old_data_awaiting_def)
+      with register_data_eq have existing: "existing = data" by simp
       from guarantee have "finalizer_guarantee (system_finalize sys) (finalize_view (system_common sys))"
         by (simp add: system_guarantee_def)
       from finalizer_guarantee_position[OF this finalize]
-      have "keeps_snapshots existing written"
-        by simp
+      have "keeps_snapshots existing written" by simp
       with member existing show ?thesis by (auto simp: keeps_snapshots_def)
     next
       case delete
-      from link_old_data_awaiting[OF old settled, unfolded old_data_awaiting_def] delete
-      have "register_data sys = Some (run_old run)" by auto
-      with at register have old_data: "run_old run = data" by (simp add: register_data_def link_register_safe_def)
+      from oda delete have "register_data sys = Some (run_old run)" by (auto simp: old_data_awaiting_def)
+      with register_data_eq have old_data: "run_old run = data" by simp
       from guarantee have "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
         by (simp add: system_guarantee_def)
       from delete_guarantee_position[OF this delete]
@@ -465,6 +431,82 @@ proof -
         by (auto simp only: delete_position_ok.simps delete_view_def delete_shared.simps)
       from delete_await_not_started[OF live delete assms(4)] member built old_data
       show ?thesis by auto
+    qed
+  qed
+  from system_step_root_blob_written[OF guarantee step assms(5,6)]
+  show ?thesis
+  proof (elim disjE)
+    assume "\<exists>operation data'. root_operation (system_root sys) = Some operation
+                             \<and> root_write_data operation = Some data'
+                             \<and> Repository_data_blob written = Repository_data_blob data'"
+    then obtain operation where operation: "root_operation (system_root sys) = Some operation"
+      and written': "root_write_data operation = Some written" by auto
+    from operation written' have settled: "\<not> root_failing_operation (root_operation (system_root sys))"
+      by (cases operation) (auto simp: root_failing_operation_def root_failing_write_def)
+    from root_data[unfolded link_root_data_def, rule_format, OF operation written']
+    have "awaiting_data sys written" by (auto simp: awaiting_data_def)
+    from awaiting_ok[OF link_old_data_awaiting[OF old settled] this] show ?thesis by simp
+  next
+    assume "\<exists>data'. Repository_data_blob written = Repository_data_blob data'
+                    \<and> repository_data_at (system_store (system_common sys))
+                         (generation (system_metadata (system_common sys))) = Some data'"
+    then obtain data' where same: "written = data'"
+      and at': "repository_data_at (system_store (system_common sys))
+                  (generation (system_metadata (system_common sys))) = Some data'" by auto
+    from register have "generation (system_metadata (system_common sys)) = safe_generation (system_sip sys)"
+      by (simp add: link_register_safe_def)
+    with at' at have "data' = data" by simp
+    with same member show ?thesis by simp
+  next
+    assume "\<exists>data'. Repository_data_blob written = Repository_data_blob data'
+                    \<and> (root_generation, data') \<in> root_inflight (system_root sys)"
+    then have flight: "(root_generation, written) \<in> root_inflight (system_root sys)" by auto
+    show ?thesis
+    proof (cases "root_generation \<le> generation (system_metadata (system_common sys))")
+      case True
+      with flight show ?thesis by simp
+    next
+      case False
+      then have gt: "generation (system_metadata (system_common sys)) < root_generation" by simp
+      from roots[unfolded link_unresolved_roots_def] flight gt
+      have "adoptable_data sys written
+            \<or> (root_writing_operation (root_operation (system_root sys)) \<and> awaiting_data sys written)"
+        by blast
+      then show ?thesis
+      proof
+        assume "adoptable_data sys written"
+        then have "register_data sys = Some written \<or> written \<in> system_unresolved sys"
+          by (simp add: adoptable_data_def)
+        then show ?thesis
+        proof
+          assume "register_data sys = Some written"
+          with register_data_eq member show ?thesis by simp
+        next
+          assume "written \<in> system_unresolved sys"
+          with assms(4) show ?thesis by (auto simp: delete_started_def)
+        qed
+      next
+        assume aw: "root_writing_operation (root_operation (system_root sys)) \<and> awaiting_data sys written"
+        have oda: "old_data_awaiting sys"
+        proof (cases "root_failing_operation (root_operation (system_root sys))")
+          case True
+          from roots[unfolded link_unresolved_roots_def] have r4: "root_failing_operation (root_operation (system_root sys))
+                \<longrightarrow> generation (system_metadata (system_common sys))
+                      < pending_generation (system_metadata (system_common sys))
+                \<longrightarrow> old_data_awaiting sys" by blast
+          from guarantee have "inflight_roots_below (system_root sys) (root_view (system_common sys))"
+            by (simp add: system_guarantee_def root_fault_clauses_def root_inflight_ok_def)
+          with flight have "root_generation \<le> pending_generation (system_metadata (system_common sys))"
+            unfolding inflight_roots_below_def root_view_def by auto
+          with gt have "generation (system_metadata (system_common sys))
+                        < pending_generation (system_metadata (system_common sys))" by simp
+          with r4 True show ?thesis by blast
+        next
+          case False
+          from link_old_data_awaiting[OF old False] show ?thesis .
+        qed
+        from awaiting_ok[OF oda] aw show ?thesis by simp
+      qed
     qed
   qed
 qed
