@@ -37,6 +37,18 @@ definition root_quiet_operation :: "root_write option \<Rightarrow> bool"
     (case operation of None \<Rightarrow> True | Some write \<Rightarrow> root_quiet_write write)"
 
 text \<open>
+  The positions the root may be at while a failed write is unresolved: a quiet one, the copy of the
+  resolution (the failed write may still land, so the data stays unresolved while the resolution
+  copies the safe data forward), or the answer that the copy failed.
+\<close>
+
+definition root_resolving_operation :: "root_write option \<Rightarrow> bool"
+  where "root_resolving_operation operation =
+    (root_quiet_operation operation
+     \<or> (\<exists>latest repository_data. operation = Some (Resolve_copy latest repository_data))
+     \<or> operation = Some Fail_publish)"
+
+text \<open>
   The positions at which the root blob of the write in flight may be in the store: after the claim,
   until the answer.
 \<close>
@@ -89,10 +101,11 @@ definition link_unresolved_roots :: "system \<Rightarrow> bool"
      \<and> (system_unresolved sys \<noteq> {}
         \<longrightarrow> generation (system_metadata (system_common sys))
               < pending_generation (system_metadata (system_common sys))
-          \<and> root_quiet_operation (root_operation (system_root sys)))
+          \<and> root_resolving_operation (root_operation (system_root sys)))
      \<and> (\<forall>root_generation repository_data.
           generation (system_metadata (system_common sys)) < root_generation
           \<longrightarrow> repository_data_at (system_store (system_common sys)) root_generation = Some repository_data
+              \<or> (root_generation, repository_data) \<in> root_inflight (system_root sys)
           \<longrightarrow> adoptable_data sys repository_data
             \<or> (root_writing_operation (root_operation (system_root sys))
                \<and> awaiting_data sys repository_data))
