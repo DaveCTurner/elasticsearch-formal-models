@@ -84,7 +84,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Generation_Safety | 234 | 6 |
 | System_Generation_Step | 784 | 16 |
 | System_Handed_Copy | 646 | 8 |
-| System_Headline | 232 | 13 |
+| System_Headline | 235 | 13 |
 | System_Held_Containers | 961 | 40 |
 | System_Held_Generations | 629 | 18 |
 | System_Index_Growth | 240 | 5 |
@@ -101,7 +101,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Record_Links | 221 | 7 |
 | System_Register_Indices | 694 | 11 |
 | System_Register_Restore_Data | 774 | 12 |
-| System_Remote_Reader | 627 | 37 |
+| System_Remote_Reader | 617 | 36 |
 | System_Removal_Obligations | 75 | 2 |
 | System_Restore_Links | 785 | 37 |
 | System_Restore_Rows | 544 | 9 |
