@@ -131,6 +131,7 @@ session Snapshots = HOL +
     "System_Restore_Safety"
     "System_Generation_Safety"
     "System_Headline"
+    "System_Failed_Shards"
     "System_Zombies"
     "Remote_Reader_Contract"
     "System_Remote_Reader"
