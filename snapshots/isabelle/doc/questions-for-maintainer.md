@@ -30,3 +30,7 @@ See JAVA-13 in `JAVA_ISSUES.md` for the trace. The model assumes a restore only 
 
 See JAVA-14. The create-time name check is not repeated at finalize and `RepositoryData.addSnapshot` dedups by UUID only. Is it intended that a second create of a name whose first snapshot's root blob landed (ambiguous) can finalize, leaving two snapshots named alike? The model assumes (A14) that a create refuses the name of a snapshot in an unresolved root. Status: open.
 
+## Q6. On the file-system blob container, is an overwrite with `failIfAlreadyExists = false` atomic? (raised in M7.3; JAVA-5 note)
+
+The M7.3 reading of `FsBlobContainer.writeBlob` found that an overwrite with `failIfAlreadyExists = false` deletes the existing blob and rewrites it, so on the file system it is not atomic (a crash between the delete and the rewrite leaves no blob, or a partial one). The model keeps A9 (overwrites are atomic) because the root generation blobs use `writeAtomic` (temp file and hard link) and the other overwrites are of derived-name blobs by a retried or stale writer. If A9 is false on the file system, a retried finalize of the same snapshot uuid or a stale writer can leave a partial `meta-<uuid>` or `snap-<uuid>` blob that is referenced. Is that a real exposure (and does JAVA-8's fresh uuid close it), or is the overwrite atomic enough in practice? Status: open. Model assumption: A9.
+
