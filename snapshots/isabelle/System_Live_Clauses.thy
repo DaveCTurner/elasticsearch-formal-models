@@ -380,6 +380,10 @@ proof -
         have "reported_generation = published" by simp
         with sip_step_delete_done[OF guarantee sstep[unfolded this]] new
         show ?thesis by simp
+      next
+        case (delete_write_failed key delete_after shared_after sip_after)
+        then have "delete_after = None" using dc_g3_failed_delete_ends by blast
+        with delete_write_failed emit show ?thesis by simp
       qed (auto dest: delete_step_emit)
     qed
   qed
