@@ -79,6 +79,9 @@ proof -
   next
     case (update_shard_snapshot_status snapshot_id index shard generation before entry after previous)
     with distinct show ?thesis by (simp add: distinct_snapshots_def map_snapshot_hand_over)
+    next
+    case (update_shard_snapshot_failed snapshot_id index shard before entry after previous)
+    with distinct show ?thesis by (simp add: distinct_snapshots_def map_snapshot_hand_over)
   next
     case (delete_snapshots_add_to_waiting targets before deletion after)
     with distinct show ?thesis by (simp add: distinct_snapshots_def)
@@ -169,6 +172,13 @@ proof -
       using update_shard_snapshot_status by simp_all
     from queueing_update_shard[OF assms(1) eq started, of generation]
     show ?thesis using update_shard_snapshot_status by simp
+    next
+    case (update_shard_snapshot_failed snapshot_id index shard before entry after previous)
+    have eq: "entries state = before @ entry # after"
+      and started: "shards entry (index, shard) = Some (Shard_init previous)"
+      using update_shard_snapshot_failed by simp_all
+    from queueing_update_shard[OF assms(1) eq started, of generation]
+    show ?thesis using update_shard_snapshot_failed by simp
   next
     case (delete_snapshots_add_to_waiting targets before deletion after)
     then show ?thesis
@@ -408,6 +418,17 @@ proof -
     next
       case False
       with update_shard_snapshot_status show ?thesis by (simp add: executing_queued_def)
+    qed
+    next
+    case (update_shard_snapshot_failed snapshot_id index shard before entry after previous)
+    show ?thesis
+    proof (cases "executing_deletion (deletions state)")
+      case True
+      from executing[OF True] update_shard_snapshot_failed
+      show ?thesis by auto
+    next
+      case False
+      with update_shard_snapshot_failed show ?thesis by (simp add: executing_queued_def)
     qed
   next
     case (delete_snapshots_add_to_waiting targets before deletion after)

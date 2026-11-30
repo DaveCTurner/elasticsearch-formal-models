@@ -314,6 +314,10 @@ next
   case (update_shard_snapshot_status snapshot_id index shard generation before entry after previous)
   from held_update[of state before entry after state' "(index, shard)" generation key some_generation] assms(2)
     update_shard_snapshot_status show ?thesis by auto
+  next
+  case (update_shard_snapshot_failed snapshot_id index shard before entry after previous)
+  from held_update[of state before entry after state' "(index, shard)" generation key some_generation] assms(2)
+    update_shard_snapshot_failed show ?thesis by auto
 next
   case (finalize_snapshot_done snapshot_id generation before entry after)
   from held_finalize[of state before entry after state' "safe_generation state" generation key some_generation] assms(2)

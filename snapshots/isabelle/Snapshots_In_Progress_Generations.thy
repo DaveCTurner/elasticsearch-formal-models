@@ -1001,6 +1001,15 @@ next
     and init: "shards entry (index, shard) = Some (Shard_init previous)" by blast+
   from generations_fresh_update[OF queueing fresh split init new(1) sub new(2)]
   show ?thesis using rule by simp
+  next
+  case (update_shard_snapshot_failed snapshot_id index shard before entry after previous)
+  note rule = update_shard_snapshot_failed
+  from reported[of snapshot_id index shard generation] rule
+  have new: "generation \<notin> used" "generation \<in> used'" by simp_all
+  from rule have split: "entries state = before @ entry # after"
+    and init: "shards entry (index, shard) = Some (Shard_init previous)" by blast+
+  from generations_fresh_update[OF queueing fresh split init new(1) sub new(2)]
+  show ?thesis using rule by simp
 next
   case (finalize_snapshot_done snapshot_id generation before entry after)
   note rule = finalize_snapshot_done

@@ -347,9 +347,6 @@ proof -
   next
     case (update_shard_snapshot_failed snapshot_id index shard before entry after previous)
     then show ?thesis using shape by simp
-  next
-    case (mark_shard_missing before entry after key)
-    then show ?thesis using shape by simp
   qed
 qed
 
@@ -644,21 +641,6 @@ proof -
     with update_shard_snapshot_failed no_active not_finalizing
     show ?thesis
       by (auto simp: delete_excludes_work_def no_active_shard_while_executing_def)
-  next
-    case (mark_shard_missing before entry after key)
-    show ?thesis
-      unfolding delete_excludes_work_def no_active_shard_while_executing_def
-    proof (intro conjI impI)
-      assume "executing_deletion (deletions state')"
-      with mark_shard_missing have executing_before: "executing_deletion (deletions state)" by simp
-      with no_active have no_init: "\<forall>entry \<in> set (entries state). \<not> has_init entry" by simp
-      with mark_shard_missing show "\<forall>entry \<in> set (entries state'). \<not> has_init entry"
-        by (auto simp: has_init_def)
-    next
-      assume "executing_deletion (deletions state')"
-      with mark_shard_missing not_finalizing show "\<forall>snapshot_id generation. write_task state' \<noteq> Write_finalizing snapshot_id generation"
-        by simp
-    qed
   qed
 qed
 

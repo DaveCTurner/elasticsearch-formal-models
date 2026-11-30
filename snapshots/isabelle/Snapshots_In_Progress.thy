@@ -85,6 +85,15 @@ definition completed :: "snapshot_entry \<Rightarrow> bool"
   where "completed entry \<longleftrightarrow>
     (\<forall>key status. shards entry key = Some status \<longrightarrow> terminal_status status)"
 
+lemma completed_terminal: "completed entry \<Longrightarrow> shards entry key = Some status \<Longrightarrow> terminal_status status"
+  unfolding completed_def by blast
+
+lemma completed_not_init: "completed entry \<Longrightarrow> shards entry key \<noteq> Some (Shard_init generation)"
+  using completed_terminal by (fastforce simp: terminal_status_def)
+
+lemma completed_not_queued: "completed entry \<Longrightarrow> shards entry key \<noteq> Some Shard_queued"
+  using completed_terminal by (fastforce simp: terminal_status_def)
+
 text \<open>The entry has a shard that is active, which in the happy path means @{text Shard_init}.\<close>
 
 definition has_init :: "snapshot_entry \<Rightarrow> bool"
@@ -593,12 +602,6 @@ inductive sip_step :: "sip_state \<Rightarrow> sip_event option \<Rightarrow> si
            (state\<lparr>entries := before
                @ entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_failed)\<rparr>
                  # hand_over_shard (index, shard) previous after\<rparr>)"
-  | mark_shard_missing:
-      "\<lbrakk> entries state = before @ entry # after; shards entry key = Some Shard_queued \<rbrakk> \<Longrightarrow>
-       sip_step
-           state
-           None
-           (state\<lparr>entries := before @ entry\<lparr>shards := (shards entry)(key \<mapsto> Shard_missing)\<rparr> # after\<rparr>)"
   | delete_snapshots_add_to_waiting:
       "\<lbrakk> sip_rely_input state (Delete_snapshots targets); delete_request_allowed state targets;
          \<not> delete_covered state targets;
@@ -739,8 +742,6 @@ text \<open>
   \<^item> @{text update_shard_snapshot_failed}: the same task for a failure report: the shard becomes
     failed, and the first later entry that has the shard queued
     is started from that generation (@{text tryStartNextTaskAfterSnapshotUpdated}).
-  \<^item> @{text mark_shard_missing}: a shard queued behind another snapshot whose index is gone is
-    marked missing (@{text processExternalChanges}, @{text "SnapshotsServiceUtils.java:396-440"}).
   \<^item> @{text delete_snapshots_add_to_waiting}, @{text delete_snapshots_new_entry} and
     @{text delete_snapshots_covered}: the delete task of
     @{text "SnapshotDeletionStartBatcher.Executor.execute"}. A request that an executing delete

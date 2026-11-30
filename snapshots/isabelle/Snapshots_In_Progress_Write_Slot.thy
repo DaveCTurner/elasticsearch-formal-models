@@ -14,7 +14,7 @@ subsection \<open>Preservation of the other clauses\<close>
 lemma init_not_completed: "shards entry key = Some (Shard_init generation) \<Longrightarrow> \<not> completed entry"
 proof
   assume started: "shards entry key = Some (Shard_init generation)" and finished: "completed entry"
-  from finished[unfolded completed_def] started show False by blast
+  from completed_not_init[OF finished] started show False by blast
 qed
 
 lemma hand_over_shard_ids:
@@ -153,6 +153,55 @@ proof -
         assume "write_task state' = Write_deleting deleting_generation"
         with update_shard_snapshot_status have "write_task state = Write_deleting deleting_generation" by simp
         from deleting[OF this] update_shard_snapshot_status
+        show
+          "deleting_generation \<le> safe_generation state'
+           \<and> cleanup state' = None
+           \<and> executing_deletion (deletions state')" by simp
+      qed
+    qed
+    next
+    case (update_shard_snapshot_failed snapshot_id index shard before entry after previous)
+    have entry_not_completed: "\<not> completed entry"
+      using update_shard_snapshot_failed init_not_completed by blast
+    show ?thesis unfolding write_slot_exclusion_def
+    proof (rule conjI)
+      show "\<forall>finalizing_snapshot finalizing_generation.
+          write_task state' = Write_finalizing finalizing_snapshot finalizing_generation \<longrightarrow>
+          finalizing_generation \<le> safe_generation state'
+          \<and> cleanup state' = None
+          \<and> (\<exists>entry \<in> set (entries state'). snapshot entry = finalizing_snapshot \<and> completed entry)"
+      proof (intro allI impI)
+        fix finalizing_snapshot finalizing_generation
+        assume slot: "write_task state' = Write_finalizing finalizing_snapshot finalizing_generation"
+        with update_shard_snapshot_failed have "write_task state = Write_finalizing finalizing_snapshot finalizing_generation"
+          by simp
+        from finalizing[OF this] obtain witness where witness: "witness \<in> set (entries state)"
+          "snapshot witness = finalizing_snapshot" "completed witness" and rest:
+          "finalizing_generation \<le> safe_generation state" "cleanup state = None" by blast
+        from witness(1) update_shard_snapshot_failed
+        have
+          "witness \<in> set before \<or> witness = entry \<or> witness \<in> set after" by auto
+        with witness(3) entry_not_completed have
+          "witness \<in> set (before @ hand_over_shard (index, shard) previous after)"
+          using hand_over_keeps_completed[rule_format, of witness after "(index, shard)" previous] by auto
+        then have "witness \<in> set (entries state')" using update_shard_snapshot_failed by simp
+        with witness rest update_shard_snapshot_failed
+        show
+          "finalizing_generation \<le> safe_generation state'
+           \<and> cleanup state' = None
+           \<and> (\<exists>entry \<in> set (entries state'). snapshot entry = finalizing_snapshot \<and> completed entry)"
+          by auto
+      qed
+    next
+      show "\<forall>deleting_generation. write_task state' = Write_deleting deleting_generation \<longrightarrow>
+          deleting_generation \<le> safe_generation state'
+          \<and> cleanup state' = None
+          \<and> executing_deletion (deletions state')"
+      proof (intro allI impI)
+        fix deleting_generation
+        assume "write_task state' = Write_deleting deleting_generation"
+        with update_shard_snapshot_failed have "write_task state = Write_deleting deleting_generation" by simp
+        from deleting[OF this] update_shard_snapshot_failed
         show
           "deleting_generation \<le> safe_generation state'
            \<and> cleanup state' = None
@@ -318,6 +367,39 @@ proof -
     next
       fix deletion assume "deletion \<in> set (deletions state')"
       with update_shard_snapshot_status deletions_ok
+      show "deletion_repository_state_id deletion = safe_generation state'"
+        by simp
+    qed
+    next
+    case (update_shard_snapshot_failed snapshot_id index shard before entry after previous)
+    show ?thesis unfolding operations_expect_safe_generation_def
+    proof (intro conjI ballI)
+      fix updated assume "updated \<in> set (entries state')"
+      with update_shard_snapshot_failed have "updated \<in> set before
+                                              \<or> updated = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_failed)\<rparr>
+                                              \<or> updated \<in> set (hand_over_shard
+                                                                   (index, shard)
+                                                                   previous
+                                                                   after)" by auto
+      then show "repository_state_id updated = safe_generation state'"
+      proof (elim disjE)
+        assume "updated \<in> set before"
+        with update_shard_snapshot_failed entries_ok
+        show ?thesis by auto
+      next
+        assume "updated = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_failed)\<rparr>"
+        with update_shard_snapshot_failed entries_ok
+        show ?thesis by auto
+      next
+        assume "updated \<in> set (hand_over_shard (index, shard) previous after)"
+        with hand_over_shard_ids obtain original where "original \<in> set after"
+          "repository_state_id updated = repository_state_id original" by blast
+        with update_shard_snapshot_failed entries_ok
+        show ?thesis by auto
+      qed
+    next
+      fix deletion assume "deletion \<in> set (deletions state')"
+      with update_shard_snapshot_failed deletions_ok
       show "deletion_repository_state_id deletion = safe_generation state'"
         by simp
     qed
@@ -562,6 +644,9 @@ proof -
   next
     case (update_shard_snapshot_status snapshot_id index shard generation before entry after previous)
     with none_if_entry show ?thesis by (simp add: cleanup_excludes_operations_def)
+    next
+    case (update_shard_snapshot_failed snapshot_id index shard before entry after previous)
+    with none_if_entry show ?thesis by (simp add: cleanup_excludes_operations_def)
   next
     case (delete_snapshots_add_to_waiting targets before deletion after)
     then show ?thesis by (simp add: cleanup_excludes_operations_def delete_request_allowed_def)
@@ -638,6 +723,9 @@ proof -
     then show ?thesis using not_deleted by (auto simp: restores_not_deleted_def)
   next
     case (update_shard_snapshot_status snapshot_id index shard generation before entry after previous)
+    then show ?thesis using not_deleted by (auto simp: restores_not_deleted_def)
+    next
+    case (update_shard_snapshot_failed snapshot_id index shard before entry after previous)
     then show ?thesis using not_deleted by (auto simp: restores_not_deleted_def)
   next
     case (delete_snapshots_add_to_waiting targets before deletion after)
@@ -874,12 +962,28 @@ lemma sip_step_finalizing_keeps_entry:
   using assms(1)
 proof (cases rule: sip_step.cases)
   case (update_shard_snapshot_status snapshot_id index shard generation before entry0 after previous)
-  from update_shard_snapshot_status have "entry \<noteq> entry0"
-    using assms(5) by (auto simp: completed_def)
+  from update_shard_snapshot_status have init0: "shards entry0 (index, shard) = Some (Shard_init previous)" by simp
+  have "entry \<noteq> entry0"
+  proof
+    assume same: "entry = entry0"
+    with init0 completed_not_init[OF assms(5), of "(index, shard)" previous] show False by simp
+  qed
   with update_shard_snapshot_status assms(4) have "entry \<in> set before \<or> entry \<in> set after" by auto
   then have "entry \<in> set (before @ hand_over_shard (index, shard) generation after)"
     using hand_over_keeps_completed[rule_format, of entry after "(index, shard)" generation] assms(5) by auto
   with update_shard_snapshot_status show ?thesis by (auto intro: bexI[of _ entry])
+  next
+  case (update_shard_snapshot_failed snapshot_id index shard before entry0 after previous)
+  from update_shard_snapshot_failed have init0: "shards entry0 (index, shard) = Some (Shard_init previous)" by simp
+  have "entry \<noteq> entry0"
+  proof
+    assume same: "entry = entry0"
+    with init0 completed_not_init[OF assms(5), of "(index, shard)" previous] show False by simp
+  qed
+  with update_shard_snapshot_failed assms(4) have "entry \<in> set before \<or> entry \<in> set after" by auto
+  then have "entry \<in> set (before @ hand_over_shard (index, shard) previous after)"
+    using hand_over_keeps_completed[rule_format, of entry after "(index, shard)" previous] assms(5) by auto
+  with update_shard_snapshot_failed show ?thesis by (auto intro: bexI[of _ entry])
 next
   case (finalize_snapshot_done snapshot_id generation before entry0 after)
   then show ?thesis by blast
