@@ -279,3 +279,11 @@ Every status below is relative to the model with every failure rule (`Write_fail
 | --- | --- | --- | --- |
 | CS-G2 | proved for the deposed master | `System_Zombies`: `deposed_step_cluster_state_frozen` | A16 (guard) until M11 |
 | headline theorems with zombies | proved | `System_Zombies`: `zombie_reachable_projects` and the `zombie_*` restatements | the cut adds no behaviour; the late landing of a reported-failed write is not modelled |
+
+## M7.4 (second sub-deliverable)
+
+| Row | Status | Where | Note |
+| --- | --- | --- | --- |
+| RP-G4 late landing | proved | `Root_Protocol_Faults.root_late_landing`, `root_late_landing_guarantee` | A17: only the root blob lands late |
+| RP-R5 / RP-G6 for the landing | proved | `rely_root_inflight_stay`, `root_protects` with `inflight_blobs` | interleaving (a) closed by the protection of the in-flight data's references |
+| no_lost_updates | restated | `System_Headline` | exception: stale root at a generation not above safe |

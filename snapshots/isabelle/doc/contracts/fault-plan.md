@@ -85,3 +85,7 @@ Settled: BC-G1, BC-G3 and BC-G4 for the partial new blob, BC-G6 (new), `link_sto
 ## What M7.4 settled and what moves on (M7.4, first sub-deliverable)
 
 Done (D104): the deposed master as a tenure with the cluster state frozen (CS-G2), A16, every headline theorem for worlds with zombies. Not done, in this order: (1) the late landing of a write that its issuer reported failed (an in-flight set, a late-landing system rule, `Blob_Container` outcome), (2) second instances of Root, Finalize and Delete so the new master runs beside a zombie's operation, with the guards of (a) to (d) re-proved, (3) takeover (M11, replaces A16).
+
+## What M7.4 settled (second sub-deliverable) and what moves on
+
+Settled (D105): the late landing of a root write reported failed (`root_late_landing`, A17), the zombie without takeover (A16 stays). Every headline statement holds; `no_lost_updates` is restated with the stale-root exception. Moves to M7.5 and M11: second instances of Root, Finalize and Delete so the new master runs beside a zombie's operation (they need takeover for the entries), takeover itself (M11), the late landing of data, metadata and shard-generation blobs stays out of the model (A17: fresh names, leak only).

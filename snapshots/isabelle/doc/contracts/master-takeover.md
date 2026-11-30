@@ -114,3 +114,5 @@ which makes the create's read of current safe data hold after a master change. S
 ## M7.4: what the zombie model leaves for the takeover
 
 A16 is the guard that M11 replaces: the new master takes office only when no entry, deletion or cleanup of an older session exists. Interleavings (a) to (d) of the M7.4 brief: (a) a zombie root create against the resolution, (c) the retry of a finalize with the same snapshot uuid (overwrite of `snap-`, `meta-`: A9, JAVA-8, Q6) and (d) a claim that landed before the deposition all need the new master to act on the older entry, so they are takeover obligations (MT-G*); under the cut they cannot occur. (b) is proved (`zombie_removal_removes_only_unprotected`).
+
+M7.4 (D105): a takeover must also decide what happens to the in-flight writes of the old session (`root_inflight`); until M11 A16 keeps the new master out while any entry, deletion or cleanup exists, and the late landing is a step of the root component of the same session.

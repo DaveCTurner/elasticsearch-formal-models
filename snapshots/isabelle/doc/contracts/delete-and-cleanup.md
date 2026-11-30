@@ -194,3 +194,5 @@ The shard generation write may fail (`delete_write_shard_generation_failed`) and
 ## M7.4: a removal tail that outlives its master
 
 The tail is the one operation that survives the removal of its deletion entry, so it is the one a deposed master still runs after the new master has started operations. DC-G2 holds because every step is checked against the protected set of the state it runs in (`zombie_removal_removes_only_unprotected`), and the list was fixed from data differences (L3, K2, K3).
+
+M7.4 (D105): the removal tails skip `inflight_blobs` (the references of a root write reported failed that may still land); DC-G2 holds for them through `root_protects`.

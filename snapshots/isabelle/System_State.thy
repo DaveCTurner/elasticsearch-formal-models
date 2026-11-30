@@ -105,7 +105,9 @@ text \<open>
 
   @{text system_unresolved} is a ghost of the proofs too: the data that the write of a failed publish
   may have left as a root blob above the safe generation (the new data of the finalize or of the delete
-  whose write failed), until the next resolution adopts a root blob or abandons the candidates. The
+  whose write failed), or may still leave there (a write reported failed may land later), until the
+  next resolution adopts a root blob above the safe generation. The adoption of the safe generation
+  itself keeps the set: the failed write may still land. The
   resolution adopts a root blob whose data is the data at the safe generation (a copy of it) or a
   member of this set; the clauses about the members say what such an adoption keeps true.
 \<close>
