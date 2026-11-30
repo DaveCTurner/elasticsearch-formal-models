@@ -491,13 +491,19 @@ lemma delete_step_to_await:
 
 lemma system_step_delete_move:
   assumes "system_step participants sys sys'" and "system_delete sys' \<noteq> system_delete sys"
+    and "system_delete sys' \<noteq> None"
   shows "\<exists>event shared'. delete_step
                              (system_delete sys)
                              (delete_view (system_common sys))
                              event
                              (system_delete sys')
                              shared'"
-  using assms by (cases rule: system_step.cases) auto
+  using assms
+proof (cases rule: system_step.cases)
+  case (delete_write_failed key delete_after shared_after sip_after)
+  from dc_g3_failed_delete_ends[OF delete_write_failed(2)] have "delete_after = None" by simp
+  with delete_write_failed assms(3) show ?thesis by simp
+qed auto
 
 lemma system_step_finalize_move:
   assumes "system_step participants sys sys'" and "system_finalize sys' \<noteq> system_finalize sys"
@@ -742,6 +748,9 @@ proof -
       and eq: "sys' = sys\<lparr>system_delete := delete_after, system_removal := removal_after\<rparr>"
       by blast+
     from delete_step_listed_none[OF dstep] eq show ?thesis by (simp add: link_delete_targets_def)
+  next
+    case (delete_write_failed key delete_after shared_after sip_after)
+    from dc_g3_failed_delete_ends[OF delete_write_failed(2)] show ?thesis by simp
   qed (use assms(2) in \<open>auto simp: link_delete_targets_def\<close>)
 qed
 

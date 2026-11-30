@@ -880,7 +880,8 @@ proof (intro allI impI)
       qed
     next
       case False
-      from system_step_delete_move[OF step] False obtain event shared' where
+      have present: "system_delete sys' \<noteq> None" using after by simp
+      from system_step_delete_move[OF step] False present obtain event shared' where
         dstep: "delete_step
                     (system_delete sys)
                     (delete_view (system_common sys))
