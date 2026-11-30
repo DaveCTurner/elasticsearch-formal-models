@@ -2,7 +2,7 @@
 
 Open questions that the modelling work raised and that only someone who knows the Java's intent can settle. Each says what the model currently assumes, so the work can go on. Answer by editing the entry (status, answer, date) or in the decision log. Newest last.
 
-## Summary for the maintainer (after M7)
+## Summary for the maintainer (after M8)
 
 Open questions (the entries below give the trace and the detail):
 
@@ -14,6 +14,7 @@ Open questions (the entries below give the trace and the detail):
 | Q4 | Can a restore start while a failed delete's root lies above the safe generation (JAVA-13)? | No: `restore_starts_safe` requires `pending = generation` (A13) | M18 (restores that never fail) |
 | Q5 | Can two snapshots of one name reach the repository data after an ambiguous finalize (JAVA-14)? | No: `create_name_ok` refuses names of unresolved data (A14) | kept as a guard until you answer |
 | Q6 | Is an overwrite with `failIfAlreadyExists = false` atomic on the file-system container (JAVA-5)? | Yes (A9); the model treats every store type as the weakest case only for creates | M12 (store-weakening sweep) |
+| Q7 | Can an old root generation number be re-created with different content after its blob was removed (JAVA-15)? | No for the remote reader: its read finds the data its listing showed, or fails (A18); the writing cluster's theorems do not need it | M12 (store weakening: a client that completes a request after reporting failure), or your answer |
 
 Candidate Java issues (status in `JAVA_ISSUES.md`; the proofs assume the fixed behaviour where a fix is named):
 
@@ -31,8 +32,9 @@ Candidate Java issues (status in `JAVA_ISSUES.md`; the proofs assume the fixed b
 | JAVA-12 | create data not checked against the repository metadata | `create_indices_ok` | M17 |
 | JAVA-13 | a restore starts on data an ambiguous delete superseded (Q4) | guard (A13) | M18 |
 | JAVA-14 | the snapshot name is checked at start, not at finalize (Q5) | guard (A14) | your answer |
+| JAVA-15 | an old root generation can be re-created with other content after its blob was removed, so a remote reader can read data its listing did not show (Q7) | guard (A18) on the reader's read | M12, or your answer |
 
-JAVA-3 and JAVA-11 are recorded as not an issue (their proofs are an obligation: JAVA-3 at M8, JAVA-11 at M11).
+JAVA-3 and JAVA-11 are recorded as not an issue (JAVA-3's obligation is discharged by `lives_on_step` at M8; JAVA-11 at M11).
 
 ## Q1. After an indeterminate root write failure, does the next waiting write always fail once under the JAVA-6 fix? (raised in M7.1, D80)
 
