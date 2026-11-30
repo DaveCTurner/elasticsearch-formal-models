@@ -343,6 +343,43 @@ proof -
   qed
 qed
 
+lemma held_abort:
+  assumes "shard_held state' key some_generation"
+    and "entries state' = abort_entries targets (entries state)"
+    and "repository_shard_generations state' = repository_shard_generations state"
+  shows "shard_held state key some_generation"
+proof -
+  from assms(1) have "repository_shard_generations state key = some_generation
+      \<or> (\<exists>entry \<in> set (entries state').
+           shards entry key = Some (Shard_Snapshot_Status.Shard_init some_generation)
+           \<or> shards entry key = Some (Shard_Snapshot_Status.Shard_success some_generation))"
+    using assms(3) by (simp add: shard_held_def)
+  then show ?thesis
+  proof (cases "repository_shard_generations state key = some_generation")
+    case True
+    then show ?thesis by (simp add: shard_held_def)
+  next
+    case False
+    with \<open>_ \<or> _\<close> obtain entry where member: "entry \<in> set (entries state')"
+      and status: "shards entry key = Some (Shard_Snapshot_Status.Shard_init some_generation)
+                   \<or> shards entry key = Some (Shard_Snapshot_Status.Shard_success some_generation)"
+      by blast
+    from member assms(2) obtain original where original: "original \<in> set (entries state)"
+      and variant: "entry = original \<or> entry = abort_entry original" by (auto dest: abort_entries_member)
+    have "\<exists>kept \<in> set (entries state).
+        shards kept key = Some (Shard_Snapshot_Status.Shard_init some_generation)
+        \<or> shards kept key = Some (Shard_Snapshot_Status.Shard_success some_generation)"
+    using variant
+    proof (elim disjE)
+      assume "entry = original" with original status show ?thesis by blast
+    next
+      assume "entry = abort_entry original"
+      with original status abort_entry_shards[of original key] show ?thesis by auto
+    qed
+    then show ?thesis by (auto simp: shard_held_def)
+  qed
+qed
+
 lemma held_delete:
   assumes "entries state'
            = start_queued_shards (inflight_generation news (entries state)) {} (entries state)"
@@ -473,6 +510,21 @@ next
                         \<or> shards other key = Some (Shard_Snapshot_Status.Shard_success some_generation)" by simp
     with \<open>other \<in> set (entries state)\<close> show ?thesis unfolding shard_held_def by blast
   qed
+  then show ?thesis by simp
+next
+  case (delete_snapshots_add_to_waiting targets before deletion after)
+  have "shard_held state key some_generation"
+    by (rule held_abort[OF assms(2)]) (use delete_snapshots_add_to_waiting in \<open>simp_all\<close>)
+  then show ?thesis by simp
+next
+  case (delete_snapshots_new_entry targets)
+  have "shard_held state key some_generation"
+    by (rule held_abort[OF assms(2)]) (use delete_snapshots_new_entry in \<open>simp_all\<close>)
+  then show ?thesis by simp
+next
+  case (delete_snapshots_aborted_only targets)
+  have "shard_held state key some_generation"
+    by (rule held_abort[OF assms(2)]) (use delete_snapshots_aborted_only in \<open>simp_all\<close>)
   then show ?thesis by simp
 qed (use assms(2) in \<open>auto simp: shard_held_def\<close>)
 

@@ -392,8 +392,10 @@ proof (cases rule: sip_step.cases)
       where "Shard_init generation \<in> set (chain key (entries state))" by blast
     then obtain init_entry where "init_entry \<in> set (entries state)" "shards init_entry key = Some (Shard_init generation)"
       by (auto simp: chain_members)
-    from abort_entries_keep_init[OF this(1)] this(2) guard show False
-      by (auto simp: has_init_def writing_to_repository_def)
+    then have "has_init init_entry" and "init_entry \<in> set (entries state)"
+      unfolding has_init_def by blast+
+    from abort_entries_keep_init[OF this(2) this(1), of targets] guard show False
+      by (auto simp: writing_to_repository_def)
   qed
 next
   case (delete_snapshots_aborted_only targets)
@@ -513,6 +515,46 @@ lemma generations_fresh_same:
     and "repository_shard_generations state' = repository_shard_generations state" and "used \<subseteq> used'"
   shows "generations_fresh used' state'"
   using assms unfolding generations_fresh_def success_chain_ordered_def generations_used_def by auto
+
+lemma generations_fresh_abort:
+  assumes "generations_fresh used state" and "entries state' = abort_entries targets (entries state)"
+    and "repository_shard_generations state' = repository_shard_generations state" and "used \<subseteq> used'"
+  shows "generations_fresh used' state'"
+proof -
+  from assms(1) have ordered: "success_chain_ordered state" and used: "generations_used used state"
+    by (simp_all add: generations_fresh_def)
+  have "success_chain_ordered state'"
+    unfolding success_chain_ordered_def
+  proof
+    fix key
+    from drops_queued_sorted[OF abort_entries_chain[of key "entries state" targets]
+        ordered[unfolded success_chain_ordered_def, rule_format, of key]] assms(2,3)
+    show "sorted_wrt (success_pair (repository_shard_generations state' key)) (chain key (entries state'))" by simp
+  qed
+  moreover have "generations_used used' state'"
+  proof -
+    from used have u: "(\<forall>key generation. Shard_success generation \<in> set (chain key (entries state)) \<longrightarrow> generation \<in> used)
+        \<and> (\<forall>key. repository_shard_generations state key \<in> used)"
+      unfolding generations_used_def .
+    have first: "\<forall>key generation. Shard_success generation \<in> set (chain key (entries state')) \<longrightarrow> generation \<in> used'"
+    proof (intro allI impI)
+      fix key generation
+      assume "Shard_success generation \<in> set (chain key (entries state'))"
+      with drops_queued_subset[OF abort_entries_chain[of key "entries state" targets]] assms(2)
+      have "Shard_success generation \<in> set (chain key (entries state))" by auto
+      with conjunct1[OF u] have "generation \<in> used" by blast
+      with assms(4) show "generation \<in> used'" by (rule subsetD)
+    qed
+    have second: "\<forall>key. repository_shard_generations state' key \<in> used'"
+    proof
+      fix key
+      from conjunct2[OF u] assms(3,4) show "repository_shard_generations state' key \<in> used'"
+        by (metis subsetD)
+    qed
+    from first second show ?thesis unfolding generations_used_def by blast
+  qed
+  ultimately show ?thesis by (simp add: generations_fresh_def)
+qed
 
 lemma generations_fresh_rebase:
   assumes "generations_fresh used state"
@@ -1347,6 +1389,15 @@ next
 next
   case (resolve_safe_generation generation)
   with fresh sub show ?thesis by (intro generations_fresh_rebase[OF fresh _ _ sub]) simp_all
+next
+  case (delete_snapshots_add_to_waiting targets before deletion after)
+  show ?thesis by (rule generations_fresh_abort[OF fresh]) (use delete_snapshots_add_to_waiting sub in \<open>simp_all\<close>)
+next
+  case (delete_snapshots_new_entry targets)
+  show ?thesis by (rule generations_fresh_abort[OF fresh]) (use delete_snapshots_new_entry sub in \<open>simp_all\<close>)
+next
+  case (delete_snapshots_aborted_only targets)
+  show ?thesis by (rule generations_fresh_abort[OF fresh]) (use delete_snapshots_aborted_only sub in \<open>simp_all\<close>)
 qed (use fresh sub in \<open>auto intro: generations_fresh_same\<close>)
 
 end

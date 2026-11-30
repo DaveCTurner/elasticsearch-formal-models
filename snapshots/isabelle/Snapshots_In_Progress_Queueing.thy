@@ -948,7 +948,7 @@ lemma drops_queued_subset: "drops_queued xs ys \<Longrightarrow> set ys \<subset
 lemma drops_queued_kept: "drops_queued xs ys \<Longrightarrow> x \<in> set xs \<Longrightarrow> x \<noteq> Shard_queued \<Longrightarrow> x \<in> set ys"
   by (induction rule: drops_queued.induct) auto
 
-lemma drops_queued_sorted: "drops_queued xs ys \<Longrightarrow> sorted_wrt chain_before xs \<Longrightarrow> sorted_wrt chain_before ys"
+lemma drops_queued_sorted: "drops_queued xs ys \<Longrightarrow> sorted_wrt relation xs \<Longrightarrow> sorted_wrt relation ys"
 proof (induction rule: drops_queued.induct)
   case (drops_keep xs ys x)
   then show ?case using drops_queued_subset[OF drops_keep.hyps(1)] by (auto simp: sorted_wrt.simps)
