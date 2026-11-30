@@ -44,6 +44,7 @@ definition root_protects :: "root_local \<Rightarrow> root_shared \<Rightarrow> 
     root_kept_roots (generation (root_metadata shared))
     \<union> safe_generation_blobs (root_store shared) (generation (root_metadata shared))
     \<union> unresolved_blobs (root_store shared) (root_metadata shared)
+    \<union> inflight_blobs local (root_store shared) (root_metadata shared)
     \<union> root_write_references (root_store shared) (root_operation local)"
 
 lemma root_write_ok_references:
@@ -70,7 +71,7 @@ text \<open>
 
 lemma root_protects_claim:
   assumes "root_set_pending_generation local shared local' shared'"
-    and "root_guarantee local shared"
+    and "root_guarantee local shared" and "inflight_roots_below local shared"
   shows "root_protects local' shared' = root_protects local shared"
 proof -
   from assms(1) obtain repository_data expected new where
@@ -108,8 +109,19 @@ proof -
     qed
     with store register pending pending' show ?thesis by (auto simp: unresolved_blobs_def)
   qed
+  have inflight: "inflight_blobs local' (root_store shared') (root_metadata shared')
+                  = inflight_blobs local (root_store shared) (root_metadata shared)"
+  proof -
+    from assms(1) have "root_inflight local' = root_inflight local"
+      by (auto simp: root_set_pending_generation_def)
+    then have "inflight_blobs local' = inflight_blobs local" by (rule inflight_blobs_cong)
+    moreover have "inflight_blobs local (root_store shared) (root_metadata shared')
+          = inflight_blobs local (root_store shared) (root_metadata shared)"
+      by (rule inflight_blobs_pending) (use register pending' assms(3) in \<open>auto simp: inflight_roots_below_def\<close>)
+    ultimately show ?thesis using store by simp
+  qed
   show ?thesis
-    unfolding root_protects_def using op local' store register before after
+    unfolding root_protects_def using op local' store register before after inflight
     by (simp add: root_write_references_def)
 qed
 
@@ -128,9 +140,11 @@ proof -
                 \<or> root_operation local' = Some (Mark_root_corrupted expected)"
     and store: "root_store shared' = root_store shared"
     and register: "root_metadata shared' = root_metadata shared"
+    and inflight: "root_inflight local' = root_inflight local"
     by (auto simp: root_ensure_safe_generation_exists_def blob_exists_def split: if_splits)
   from moved show ?thesis
-    by (auto simp: root_protects_def root_write_references_def store register op)
+    by (auto simp: root_protects_def root_write_references_def store register op
+        inflight_blobs_cong[OF inflight])
 qed
 
 text \<open>The corruption detector is unreachable: the guarantee has no state at that position.\<close>
@@ -235,6 +249,7 @@ proof -
                                                                        new)
                                          | _ \<Rightarrow> None)"
     and register: "root_metadata shared' = root_metadata shared"
+    and fl: "root_inflight local' = root_inflight local"
     by (auto simp: root_write_index_blob_def)
   from root_guarantee_operation[OF assms(2) op]
   have expected: "expected = generation (root_metadata shared)" and below: "expected < new"
@@ -277,8 +292,12 @@ proof -
   have written: "reachable_blobs (root_store shared) repository_data
                    \<subseteq> root_write_references (root_store shared) (root_operation local)"
     using op by (simp add: root_write_references_def)
+  have inflight: "inflight_blobs local' (root_store shared') (root_metadata shared')
+                  = inflight_blobs local (root_store shared) (root_metadata shared)"
+    by (rule inflight_blobs_cong_store[OF fl reachable_blobs_same_outside_shards[OF outside]])
+      (simp_all add: register)
   show ?thesis
-    using safe register unresolved written refs
+    using safe register unresolved written refs inflight
     by (auto simp: root_protects_def)
 qed
 
@@ -290,7 +309,7 @@ text \<open>
 
 lemma root_protects_commit:
   assumes "root_set_safe_generation new local shared local' shared'"
-    and "root_guarantee local shared"
+    and "root_guarantee local shared" and "inflight_roots_below local shared"
   shows "root_protects local' shared' \<subseteq> root_protects local shared"
 proof -
   from assms(1) obtain repository_data expected metadata' where
@@ -299,6 +318,7 @@ proof -
     and local': "root_operation local' = None"
     and store: "root_store shared' = root_store shared"
     and register: "root_metadata shared' = metadata'"
+    and fl: "root_inflight local' = root_inflight local"
     by (auto simp: root_set_safe_generation_def)
   note ok = root_guarantee_operation[OF assms(2) op, unfolded root_write_ok.simps]
   from ok have expected: "expected = generation (root_metadata shared)"
@@ -313,6 +333,16 @@ proof -
     by (simp add: set_safe_generation_task_def split: if_splits)
   have data: "repository_data_at (root_store shared) new = Some repository_data"
     using root not_empty by (simp add: repository_data_at_def)
+  from task expected pending have pending': "pending_generation metadata' = new"
+    by (simp add: set_safe_generation_task_def split: if_splits)
+  have no_inflight: "inflight_blobs local' (root_store shared') (root_metadata shared') = {}"
+  proof -
+    have "\<And>root_generation repository_data. (root_generation, repository_data) \<in> root_inflight local
+            \<Longrightarrow> root_generation \<le> new"
+      using assms(3) pending by (auto simp: inflight_roots_below_def)
+    then show ?thesis
+      using fl register metadata' pending' by (auto simp: inflight_blobs_def)
+  qed
   show ?thesis
   proof
     fix blob_name
@@ -320,7 +350,7 @@ proof -
     then consider
         (roots) "blob_name \<in> root_kept_roots new"
       | (safe) "blob_name \<in> safe_generation_blobs (root_store shared) new"
-      using local' store register metadata' task expected pending
+      using local' store register metadata' task expected pending no_inflight
       by (auto simp: root_protects_def root_write_references_def unresolved_blobs_def
           set_safe_generation_task_def split: if_splits)
     then show "blob_name \<in> root_protects local shared"
@@ -430,9 +460,48 @@ proof -
     by (rule SUP_cong[OF refl]) (use same in auto)
 qed
 
+lemma inflight_blobs_stable_after_rely:
+  assumes "root_rely local shared shared'" and "inflight_references_present local shared"
+  shows "inflight_blobs local (root_store shared') (root_metadata shared')
+         = inflight_blobs local (root_store shared) (root_metadata shared)"
+proof -
+  from assms(1) have register: "root_metadata shared' = root_metadata shared"
+    and write_once: "rely_root_blobs_write_once shared shared'"
+    and stays: "rely_root_inflight_stay local shared shared'"
+    by (simp_all add: root_rely_def rely_root_register_unchanged_def)
+  from write_once have once: "blobs_write_once (root_store shared) (root_store shared')"
+    by (simp add: rely_root_blobs_write_once_def blobs_write_once_def)
+  have same: "\<And>root_generation repository_data.
+      (root_generation, repository_data) \<in> root_inflight local
+      \<Longrightarrow> generation (root_metadata shared) < root_generation
+      \<Longrightarrow> root_generation \<le> pending_generation (root_metadata shared)
+      \<Longrightarrow> reachable_blobs (root_store shared') repository_data
+          = reachable_blobs (root_store shared) repository_data"
+  proof -
+    fix root_generation repository_data
+    assume member: "(root_generation, repository_data) \<in> root_inflight local"
+      and above: "generation (root_metadata shared) < root_generation"
+      and below: "root_generation \<le> pending_generation (root_metadata shared)"
+    from assms(2) member above have present: "references_present (root_store shared) repository_data"
+      by (auto simp: inflight_references_present_def)
+    show "reachable_blobs (root_store shared') repository_data
+          = reachable_blobs (root_store shared) repository_data"
+    proof (rule reachable_blobs_stable[OF once present])
+      show "\<forall>blob_name \<in> reachable_blobs (root_store shared) repository_data.
+              root_store shared blob_name \<noteq> None \<longrightarrow> root_store shared' blob_name \<noteq> None"
+        using stays member above below
+        by (auto simp: rely_root_inflight_stay_def inflight_blobs_def)
+    qed
+  qed
+  show ?thesis
+    unfolding register inflight_blobs_def
+    by (rule SUP_cong[OF refl]) (use same in auto)
+qed
+
 lemma root_protects_stable_after_rely:
   assumes "root_rely local shared shared'" and "root_guarantee local shared"
     and "unresolved_intact (root_store shared) (root_metadata shared)"
+    and "inflight_references_present local shared"
   shows "root_protects local shared' = root_protects local shared"
 proof -
   from assms(1) have register: "rely_root_register_unchanged shared shared'"
@@ -504,7 +573,8 @@ proof -
   qed
   show ?thesis
     unfolding root_protects_def same_generation safe_same write_same
-      unresolved_blobs_stable_after_rely[OF assms(1,3)] ..
+      unresolved_blobs_stable_after_rely[OF assms(1,3)]
+      inflight_blobs_stable_after_rely[OF assms(1,4)] ..
 qed
 
 subsection \<open>Removing blobs never grows the footprint\<close>
@@ -519,6 +589,7 @@ proof
       (roots) "blob_name \<in> root_kept_roots (generation (root_metadata shared))"
     | (safe) "blob_name \<in> safe_generation_blobs repository_store' (generation (root_metadata shared))"
     | (unresolved) "blob_name \<in> unresolved_blobs repository_store' (root_metadata shared)"
+    | (late) "blob_name \<in> inflight_blobs local repository_store' (root_metadata shared)"
     | (in_flight) "blob_name \<in> root_write_references repository_store' (root_operation local)"
     by (auto simp: root_protects_def)
   then show "blob_name \<in> root_protects local shared"
@@ -548,6 +619,17 @@ proof
     with range have "blob_name \<in> unresolved_blobs (root_store shared) (root_metadata shared)"
       unfolding unresolved_blobs_def by blast
     then show ?thesis by (simp add: root_protects_def)
+  next
+    case late
+    then obtain root_generation repository_data where
+      member: "(root_generation, repository_data) \<in> root_inflight local"
+      and range: "generation (root_metadata shared) < root_generation
+                  \<and> root_generation \<le> pending_generation (root_metadata shared)"
+      and reach: "blob_name \<in> reachable_blobs repository_store' repository_data"
+      by (auto simp: inflight_blobs_def)
+    from reach reachable_blobs_removed[OF assms]
+    have "blob_name \<in> reachable_blobs (root_store shared) repository_data" by blast
+    with member range show ?thesis by (auto simp: root_protects_def inflight_blobs_def)
   next
     case in_flight
     then obtain operation repository_data where
@@ -581,19 +663,21 @@ lemma root_rely_stays_iff_protects:
   "(rely_root_roots_stay shared shared'
     \<and> rely_root_safe_data_stays shared shared'
     \<and> rely_root_references_stay local shared shared'
-    \<and> rely_root_unresolved_stay shared shared')
+    \<and> rely_root_unresolved_stay shared shared'
+    \<and> rely_root_inflight_stay local shared shared')
    = (\<forall>blob_name \<in> root_protects local shared.
         root_store shared blob_name \<noteq> None \<longrightarrow> root_store shared' blob_name \<noteq> None)"
 proof
   assume "rely_root_roots_stay shared shared'
           \<and> rely_root_safe_data_stays shared shared'
           \<and> rely_root_references_stay local shared shared'
-          \<and> rely_root_unresolved_stay shared shared'"
+          \<and> rely_root_unresolved_stay shared shared'
+          \<and> rely_root_inflight_stay local shared shared'"
   then show "\<forall>blob_name \<in> root_protects local shared.
                root_store shared blob_name \<noteq> None \<longrightarrow> root_store shared' blob_name \<noteq> None"
     by (auto simp: root_protects_def root_kept_roots_def rely_root_roots_stay_def
         rely_root_safe_data_stays_def rely_root_references_stay_def root_write_references_def
-        rely_root_unresolved_stay_def split: option.splits)
+        rely_root_unresolved_stay_def rely_root_inflight_stay_def split: option.splits)
 next
   assume stays: "\<forall>blob_name \<in> root_protects local shared.
                    root_store shared blob_name \<noteq> None \<longrightarrow> root_store shared' blob_name \<noteq> None"
@@ -605,10 +689,13 @@ next
     using stays by (auto simp: root_protects_def rely_root_references_stay_def root_write_references_def)
   moreover have "rely_root_unresolved_stay shared shared'"
     using stays by (auto simp: root_protects_def rely_root_unresolved_stay_def)
+  moreover have "rely_root_inflight_stay local shared shared'"
+    using stays by (auto simp: root_protects_def rely_root_inflight_stay_def)
   ultimately show "rely_root_roots_stay shared shared'
                    \<and> rely_root_safe_data_stays shared shared'
                    \<and> rely_root_references_stay local shared shared'
-                   \<and> rely_root_unresolved_stay shared shared'" by blast
+                   \<and> rely_root_unresolved_stay shared shared'
+                   \<and> rely_root_inflight_stay local shared shared'" by blast
 qed
 
 end

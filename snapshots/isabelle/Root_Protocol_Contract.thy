@@ -433,6 +433,96 @@ definition rely_root_unresolved_stay :: "root_shared \<Rightarrow> root_shared \
     (\<forall>blob_name \<in> unresolved_blobs (root_store shared) (root_metadata shared).
        root_store shared blob_name \<noteq> None \<longrightarrow> root_store shared' blob_name \<noteq> None)"
 
+text \<open>
+  The blobs the data of a root write in flight reaches, while that write could still land as an
+  unresolved root (its generation is above the safe generation and not above the pending one): a late
+  landing makes it a root blob the resolution can make the safe generation, so what it references must
+  stay present until it lands or the safe generation passes it.
+\<close>
+
+definition inflight_blobs ::
+  "root_local \<Rightarrow> repository_blob_store \<Rightarrow> repository_metadata \<Rightarrow> blob_name set"
+  where "inflight_blobs local repository_store metadata =
+    (\<Union>(root_generation, repository_data) \<in> {(root_generation, repository_data).
+         (root_generation, repository_data) \<in> root_inflight local
+         \<and> generation metadata < root_generation
+         \<and> root_generation \<le> pending_generation metadata}.
+       reachable_blobs repository_store repository_data)"
+
+lemma inflight_blobs_cong:
+  "root_inflight local' = root_inflight local \<Longrightarrow> inflight_blobs local' = inflight_blobs local"
+  by (simp add: inflight_blobs_def fun_eq_iff)
+
+lemma inflight_blobs_cong_store:
+  assumes "root_inflight local' = root_inflight local"
+    and "\<And>repository_data. reachable_blobs repository_store' repository_data
+           = reachable_blobs repository_store repository_data"
+    and "generation metadata' = generation metadata"
+    and "pending_generation metadata' = pending_generation metadata"
+  shows "inflight_blobs local' repository_store' metadata'
+         = inflight_blobs local repository_store metadata"
+  using assms by (simp add: inflight_blobs_def)
+
+lemma inflight_blobs_operation [simp]:
+  "inflight_blobs (local\<lparr>root_operation := operation\<rparr>) = inflight_blobs local"
+  by (simp add: inflight_blobs_def fun_eq_iff)
+
+lemma inflight_blobs_written_data [simp]:
+  "inflight_blobs (local\<lparr>root_written_data := written\<rparr>) = inflight_blobs local"
+  by (simp add: inflight_blobs_def fun_eq_iff)
+
+lemma inflight_blobs_claimed [simp]:
+  "inflight_blobs (local\<lparr>root_claimed_generations := claimed\<rparr>) = inflight_blobs local"
+  by (simp add: inflight_blobs_def fun_eq_iff)
+
+lemma inflight_blobs_twice [simp]:
+  "inflight_blobs (local\<lparr>root_index_blob_written_twice := twice\<rparr>) = inflight_blobs local"
+  by (simp add: inflight_blobs_def fun_eq_iff)
+
+text \<open>No write in flight is for a generation above the pending generation.\<close>
+
+definition inflight_roots_below :: "root_local \<Rightarrow> root_shared \<Rightarrow> bool"
+  where "inflight_roots_below local shared =
+    (\<forall>root_generation repository_data.
+       (root_generation, repository_data) \<in> root_inflight local
+       \<longrightarrow> root_generation \<le> pending_generation (root_metadata shared))"
+
+text \<open>
+  The data of a write in flight that could land as an unresolved root has its references present.
+\<close>
+
+definition inflight_references_present :: "root_local \<Rightarrow> root_shared \<Rightarrow> bool"
+  where "inflight_references_present local shared =
+    (\<forall>root_generation repository_data.
+       (root_generation, repository_data) \<in> root_inflight local
+       \<longrightarrow> generation (root_metadata shared) < root_generation
+       \<longrightarrow> references_present (root_store shared) repository_data)"
+
+lemma inflight_blobs_pending:
+  assumes "generation metadata' = generation metadata"
+    and "pending_generation metadata \<le> pending_generation metadata'"
+    and "\<And>root_generation repository_data. (root_generation, repository_data) \<in> root_inflight local
+           \<Longrightarrow> root_generation \<le> pending_generation metadata"
+  shows "inflight_blobs local repository_store metadata' = inflight_blobs local repository_store metadata"
+proof -
+  have "{(root_generation, repository_data).
+         (root_generation, repository_data) \<in> root_inflight local
+         \<and> generation metadata' < root_generation
+         \<and> root_generation \<le> pending_generation metadata'}
+        = {(root_generation, repository_data).
+         (root_generation, repository_data) \<in> root_inflight local
+         \<and> generation metadata < root_generation
+         \<and> root_generation \<le> pending_generation metadata}"
+    using assms by auto (meson order_trans)+
+  then show ?thesis by (simp add: inflight_blobs_def)
+qed
+
+definition rely_root_inflight_stay ::
+  "root_local \<Rightarrow> root_shared \<Rightarrow> root_shared \<Rightarrow> bool"
+  where "rely_root_inflight_stay local shared shared' =
+    (\<forall>blob_name \<in> inflight_blobs local (root_store shared) (root_metadata shared).
+       root_store shared blob_name \<noteq> None \<longrightarrow> root_store shared' blob_name \<noteq> None)"
+
 definition root_rely :: "root_local \<Rightarrow> root_shared \<Rightarrow> root_shared \<Rightarrow> bool"
   where "root_rely local shared shared' =
     (rely_root_register_unchanged shared shared'
@@ -441,7 +531,8 @@ definition root_rely :: "root_local \<Rightarrow> root_shared \<Rightarrow> root
      \<and> rely_root_roots_stay shared shared'
      \<and> rely_root_safe_data_stays shared shared'
      \<and> rely_root_references_stay local shared shared'
-     \<and> rely_root_unresolved_stay shared shared')"
+     \<and> rely_root_unresolved_stay shared shared'
+     \<and> rely_root_inflight_stay local shared shared')"
 
 interpretation root_protocol:
   labelled_rely_guarantee root_initial root_protocol_step root_rely .

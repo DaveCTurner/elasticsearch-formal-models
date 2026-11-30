@@ -127,7 +127,8 @@ definition root_write_index_blob_failed ::
          root_operation    := Some Fail_publish,
          root_written_data := (if repository_store' (Index_generation_blob new) \<noteq> None
                                then (root_written_data local)(new \<mapsto> repository_data)
-                               else root_written_data local)
+                               else root_written_data local),
+         root_inflight     := insert (new, repository_data) (root_inflight local)
        \<rparr>
        \<and> shared' = shared\<lparr>root_store := repository_store'\<rparr>)"
 
@@ -240,9 +241,38 @@ definition root_resolve_copy ::
                                     \<noteq> None
                                then (root_written_data local)(generation (root_metadata shared) + 1
                                                                 \<mapsto> repository_data)
-                               else root_written_data local)
+                               else root_written_data local),
+         root_inflight     := (if response = Write_failed
+                               then insert (generation (root_metadata shared) + 1, repository_data)
+                                      (root_inflight local)
+                               else root_inflight local)
        \<rparr>
        \<and> shared' = shared\<lparr>root_store := repository_store'\<rparr>)"
+
+text \<open>
+  The late landing of a write that was reported failed: the store executes a request of the set in
+  flight when it chooses, on the store as it is then. A create-if-absent request finds its blob
+  present or absent as of the landing (@{const land_blob}). The ghost records the data when the
+  blob is created.
+\<close>
+
+definition root_late_landing ::
+  "root_local \<Rightarrow> root_shared \<Rightarrow> root_local \<Rightarrow> root_shared \<Rightarrow> bool"
+  where "root_late_landing local shared local' shared' =
+    (\<exists>root_generation repository_data.
+       (root_generation, repository_data) \<in> root_inflight local
+       \<and> local' = local\<lparr>
+         root_written_data := (if root_store shared (Index_generation_blob root_generation) = None
+                               then (root_written_data local)(root_generation \<mapsto> repository_data)
+                               else root_written_data local)
+       \<rparr>
+       \<and> shared' = shared\<lparr>
+         root_store := land_blob
+                           True
+                           (Index_generation_blob root_generation)
+                           (Repository_data_blob repository_data)
+                           (root_store shared)
+       \<rparr>)"
 
 definition root_fault_step ::
   "root_local \<Rightarrow> root_shared \<Rightarrow> root_event option \<Rightarrow> root_local \<Rightarrow> root_shared \<Rightarrow> bool"
@@ -253,7 +283,8 @@ definition root_fault_step ::
            \<or> root_start_resolution local shared local' shared'
            \<or> root_resolve_list local shared local' shared'
            \<or> root_resolve_read local shared local' shared'
-           \<or> root_resolve_copy local shared local' shared'))
+           \<or> root_resolve_copy local shared local' shared'
+           \<or> root_late_landing local shared local' shared'))
      \<or> (event = Some (Root_answered Publish_failed)
         \<and> root_answer_publish_failed local shared local' shared')
      \<or> (\<exists>candidate repository_data.
@@ -272,7 +303,8 @@ definition root_fault_alone_step ::
      \<or> root_start_resolution local shared local' shared'
      \<or> root_resolve_list local shared local' shared'
      \<or> root_resolve_read local shared local' shared'
-     \<or> root_resolve_copy local shared local' shared')"
+     \<or> root_resolve_copy local shared local' shared'
+     \<or> root_late_landing local shared local' shared')"
 
 text \<open>
   The adoption of the resolved generation, as a step of the root alone. It is a joint event of the
@@ -732,7 +764,8 @@ proof -
       root_operation    := Some Fail_publish,
       root_written_data := (if repository_store' (Index_generation_blob new) \<noteq> None
                             then (root_written_data local)(new \<mapsto> repository_data)
-                            else root_written_data local)
+                            else root_written_data local),
+      root_inflight     := insert (new, repository_data) (root_inflight local)
     \<rparr>"
     and shared': "shared' = shared\<lparr>root_store := repository_store'\<rparr>"
     by (auto simp: root_write_index_blob_failed_def)
@@ -787,7 +820,11 @@ proof -
                                  \<noteq> None
                             then (root_written_data local)(generation (root_metadata shared) + 1
                                                              \<mapsto> repository_data)
-                            else root_written_data local)
+                            else root_written_data local),
+      root_inflight     := (if response = Write_failed
+                            then insert (generation (root_metadata shared) + 1, repository_data)
+                                   (root_inflight local)
+                            else root_inflight local)
     \<rparr>"
     and shared': "shared' = shared\<lparr>root_store := repository_store'\<rparr>"
     by (auto simp: root_resolve_copy_def)
