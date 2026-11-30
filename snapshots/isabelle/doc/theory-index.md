@@ -4,7 +4,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 
 | Theory | Lines | Entities |
 | --- | ---: | ---: |
-| Blob_Container | 341 | 44 |
+| Blob_Container | 378 | 48 |
 | Boundary_Events | 166 | 35 |
 | Cluster_State | 159 | 25 |
 | Contract_Events | 190 | 11 |
@@ -23,10 +23,10 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | Finalizer_Steps | 424 | 13 |
 | Identifiers | 71 | 9 |
 | Rely_Guarantee | 150 | 13 |
-| Removal_Tails_Contract | 376 | 59 |
-| Removal_Tails_Guarantees | 439 | 27 |
+| Removal_Tails_Contract | 419 | 60 |
+| Removal_Tails_Guarantees | 571 | 29 |
 | Removal_Tails_Rely | 96 | 3 |
-| Removal_Tails_Steps | 319 | 9 |
+| Removal_Tails_Steps | 448 | 11 |
 | Repository_Data | 742 | 86 |
 | Repository_Data_Cleanup | 329 | 25 |
 | Repository_Data_Footprints | 261 | 21 |
@@ -71,7 +71,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Delete_Listed | 745 | 21 |
 | System_Delete_Safety | 315 | 11 |
 | System_Discharge | 546 | 37 |
-| System_Dropping_Containers | 1302 | 38 |
+| System_Dropping_Containers | 1307 | 38 |
 | System_Entry_Links | 341 | 21 |
 | System_Flight_Removals | 566 | 19 |
 | System_Frame | 308 | 24 |
@@ -80,17 +80,17 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Generation_Step | 784 | 16 |
 | System_Handed_Copy | 646 | 8 |
 | System_Headline | 149 | 11 |
-| System_Held_Containers | 939 | 39 |
-| System_Held_Generations | 637 | 18 |
+| System_Held_Containers | 961 | 40 |
+| System_Held_Generations | 629 | 18 |
 | System_Index_Growth | 240 | 5 |
 | System_Listed_Blobs | 501 | 4 |
 | System_Listed_Footprints | 782 | 15 |
 | System_Listed_Steps | 1041 | 16 |
 | System_Live_Clauses | 402 | 17 |
 | System_Live_Indices | 351 | 9 |
-| System_Live_Roots | 370 | 6 |
-| System_Live_Set | 317 | 5 |
-| System_Live_Uuids | 342 | 6 |
+| System_Live_Roots | 387 | 6 |
+| System_Live_Set | 335 | 5 |
+| System_Live_Uuids | 360 | 6 |
 | System_Obligations | 203 | 4 |
 | System_Record_Links | 221 | 7 |
 | System_Register_Indices | 503 | 9 |
@@ -102,7 +102,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Root_Data_Link | 394 | 10 |
 | System_Scheduling_Safety | 382 | 26 |
 | System_Settled_Links | 877 | 29 |
-| System_Shard_Generation_Links | 1415 | 34 |
+| System_Shard_Generation_Links | 1429 | 34 |
 | System_Shard_History | 1634 | 38 |
 | System_Snapshot_Safety | 503 | 8 |
 | System_Snapshot_Status_Links | 681 | 13 |
@@ -117,7 +117,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Unconditional | 120 | 7 |
 | System_Unresolved_Roots | 220 | 12 |
 | System_Unresolved_Steps | 2786 | 55 |
-| System_Views | 454 | 113 |
+| System_Views | 454 | 118 |
 | System_Write_Slot_Links | 815 | 30 |
-| System_Writers | 785 | 25 |
+| System_Writers | 766 | 25 |
 | Transition_System | 37 | 3 |

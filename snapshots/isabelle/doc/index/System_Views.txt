@@ -46,6 +46,7 @@ lemma system_removal.container_blobs_mono L410-L451
 lemma system_removal.dc_g1_removal_names_listed L410-L451
 lemma system_removal.dc_g2_protected_blob_stays L410-L451
 lemma system_removal.dc_g2_removal_keeps_protected L410-L451
+lemma system_removal.dc_g3_abandon_leaves_orphans L410-L451
 lemma system_removal.dc_g3_created_by_receive L410-L451
 lemma system_removal.dc_g3_record_received L410-L451
 lemma system_removal.dc_g6_removal_frame(1) L410-L451
@@ -82,6 +83,9 @@ lemma system_removal.removal.system.reachable.intros(2) L410-L451
 lemma system_removal.removal.system.reachable.reachable_initial L410-L451
 lemma system_removal.removal.system.reachable.reachable_step L410-L451
 lemma system_removal.removal.system.reachable.simps L410-L451
+lemma system_removal.removal_abandon_def L410-L451
+lemma system_removal.removal_abandon_effect L410-L451
+lemma system_removal.removal_abandon_guarantee L410-L451
 lemma system_removal.removal_create_record_def L410-L451
 lemma system_removal.removal_create_record_guarantee L410-L451
 lemma system_removal.removal_finish_record_def L410-L451
@@ -106,6 +110,7 @@ lemma system_removal.removal_remove_blob_guarantee L410-L451
 lemma system_removal.removal_step_cases L410-L451
 lemma system_removal.removal_step_def L410-L451
 lemma system_removal.removal_step_guarantee L410-L451
+lemma system_removal.removal_step_shared_cases L410-L451
 lemma system_removal.removal_tails_axioms L410-L451
 lemma system_removal.removal_unprotected_after_rely L410-L451
 lemma system_removal.removal_unprotected_def L410-L451
