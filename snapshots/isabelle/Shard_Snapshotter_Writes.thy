@@ -272,6 +272,255 @@ proof -
 qed
 
 text \<open>
+  The write of the target's shard-level blob of a clone. Its name is the derived name of a snapshot
+  that no other record writes (the status is still assigned and the blob is absent, SH-G2), and the
+  files it lists are files of the history, whose stored data blobs are present.
+\<close>
+
+lemma write_clone_snapshot_blob_guarantee:
+  assumes "shard_guarantee records shared" and "write_clone_snapshot_blob
+                                                    records
+                                                    shared
+                                                    records'
+                                                    shared'"
+  shows "shard_guarantee records' shared'"
+proof -
+  from assms(2) obtain snapshot index shard history files repository_store' where
+    current: "records (index, shard) = Some (Clone_write_snapshot snapshot index shard history files)"
+    and written: "(Write_succeeded, repository_store') \<in>
+        write_blob
+            False
+            (Shard_snapshot_blob index shard snapshot)
+            (Shard_snapshot_content files)
+            (shard_store shared)"
+    and records': "records' = records
+        ((index, shard) \<mapsto> Clone_write_generation snapshot index shard history files)"
+    and shared': "shared' = shared\<lparr>
+      shard_store    := repository_store',
+      overwrote_blob := (overwrote_blob shared
+                         \<or> shard_store shared (Shard_snapshot_blob index shard snapshot) \<noteq> None)
+    \<rparr>"
+    unfolding write_clone_snapshot_blob_def by blast
+  from write_blob_overwrite[OF written] have store':
+    "repository_store' = (shard_store shared)
+        (Shard_snapshot_blob index shard snapshot \<mapsto> Shard_snapshot_content files)" by simp
+  define moved where "moved = Clone_write_generation snapshot index shard history files"
+  from shard_guarantee_sound[OF assms(1) current] have old:
+    "shard_record_sound
+         (index, shard)
+         (Clone_write_snapshot snapshot index shard history files)
+         shared" .
+  then have assigned: "shard_assigned shared snapshot index shard"
+    and present: "stored_data_blobs index shard (listed_files history) \<subseteq> present_blobs (shard_store shared)"
+    and agree: "files \<subseteq> listed_files history \<and> history (snapshot_name_of snapshot) = None"
+    and own: "shard_record_matches_key (index, shard)
+                (Clone_write_snapshot snapshot index shard history files)"
+    by (simp_all add: shard_record_sound_def)
+  from assms(1) have owned: "pending_snapshot_blobs_owned records shared"
+    and no_overwrite: "\<not> overwrote_blob shared"
+    by (simp_all add: shard_guarantee_def)
+  have absent_snapshot: "shard_store shared (Shard_snapshot_blob index shard snapshot) = None"
+  proof (rule ccontr)
+    assume present: "shard_store shared (Shard_snapshot_blob index shard snapshot) \<noteq> None"
+    from assigned obtain previous where
+      status: "Init_shard_snapshot_status snapshot index shard previous \<in> shard_snapshot_statuses shared"
+      by (auto simp: shard_assigned_def)
+    from owned[unfolded pending_snapshot_blobs_owned_def, rule_format, OF status present] current
+    show False by auto
+  qed
+  have shared'_eq: "shared' = shared\<lparr>shard_store := (shard_store shared) (Shard_snapshot_blob
+                                                                              index
+                                                                              shard
+                                                                              snapshot \<mapsto> Shard_snapshot_content files)\<rparr>"
+    using shared' store' absent_snapshot no_overwrite by simp
+  have store_state': "shard_store shared'
+      = (shard_store shared)(Shard_snapshot_blob index shard snapshot \<mapsto> Shard_snapshot_content files)"
+    using shared'_eq by simp
+  have assigned': "shard_assigned shared' snapshot index shard"
+    using assigned shared'_eq by (simp add: shard_assigned_def)
+  have snapshot_ok: "shard_snapshot_blob_ok (shard_store shared') index shard snapshot"
+  proof -
+    have "stored_data_blobs index shard files \<subseteq> stored_data_blobs index shard (listed_files history)"
+      using agree by (auto simp: stored_data_blobs_def)
+    with present show ?thesis
+      using store_state' by (auto simp: shard_snapshot_blob_ok_def present_blobs_def)
+  qed
+  have position: "shard_position_ok shared' moved"
+    unfolding moved_def shard_position_ok.simps
+    using assigned' snapshot_ok present store_state'
+    by (auto simp: present_blobs_def)
+  have entries_agree': "record_entries_agree (shard_store shared') moved"
+    unfolding moved_def using store_state' agree by auto
+  have sound: "shard_record_sound (index, shard) moved shared'"
+    using own position entries_agree' shared'_eq
+    by (auto simp: shard_record_sound_def moved_def shard_record_matches_key_def)
+  have records'_eq: "records' = records((index, shard) \<mapsto> moved)"
+    using records' by (simp add: moved_def)
+  show ?thesis
+  proof (rule guarantee_after_record_step[OF assms(1) records'_eq])
+    show "store_extends (shard_store shared) (shard_store shared')"
+      using store_state' absent_snapshot by (simp add: store_extends_write)
+    show "chosen_uuids shared \<subseteq> chosen_uuids shared'" using shared'_eq by simp
+    show "shard_snapshot_statuses shared' = shard_snapshot_statuses shared" using shared'_eq by simp
+    show "\<not> overwrote_blob shared'" using shared'_eq no_overwrite by simp
+    show "\<And>blob_name. shard_store shared blob_name = None
+            \<Longrightarrow> shard_store shared' blob_name \<noteq> None
+            \<Longrightarrow> blob_shard blob_name = Some (index, shard)"
+      using store_state' by (auto split: if_splits)
+    show "\<And>blob_name uuid. shard_store shared blob_name = None
+            \<Longrightarrow> shard_store shared' blob_name \<noteq> None
+            \<Longrightarrow> blob_uuid blob_name = Some uuid
+            \<Longrightarrow> uuid \<in> chosen_uuids shared'"
+      using store_state' by (auto split: if_splits)
+    show "shard_record_sound (index, shard) moved shared'" by (rule sound)
+    show "\<And>old. records (index, shard) = Some old
+            \<Longrightarrow> shard_position_target moved = shard_position_target old
+              \<and> (shard_position_written old \<longrightarrow> shard_position_written moved)"
+      using current by (simp add: moved_def)
+    show "\<And>other_snapshot other_index other_shard.
+            shard_store shared (Shard_snapshot_blob other_index other_shard other_snapshot) = None
+            \<Longrightarrow> shard_store shared'
+                  (Shard_snapshot_blob other_index other_shard other_snapshot) \<noteq> None
+            \<Longrightarrow> shard_position_target moved = (other_snapshot, other_index, other_shard)
+              \<and> shard_position_written moved
+              \<and> (index, shard) = (other_index, other_shard)"
+      using store_state' by (auto simp: moved_def split: if_splits)
+  qed
+qed
+
+text \<open>
+  The write of the new generation blob of a clone: its name has a fresh UUID, and it lists the files of
+  the history, whose stored data blobs are present. The shard-level blob written before it stays
+  complete.
+\<close>
+
+lemma write_clone_generation_blob_guarantee:
+  assumes "shard_guarantee records shared" and "write_clone_generation_blob
+                                                    records
+                                                    shared
+                                                    records'
+                                                    shared'"
+  shows "shard_guarantee records' shared'"
+proof -
+  from assms(2) obtain snapshot index shard history files new_generation repository_store' where
+    current: "records (index, shard) = Some (Clone_write_generation snapshot index shard history files)"
+    and fresh_generation: "new_generation \<notin> chosen_uuids shared"
+    and written: "(Write_succeeded, repository_store') \<in>
+        write_blob
+            False
+            (Shard_generation_blob index shard new_generation)
+            (Shard_generation_content (with_added_snapshot history (snapshot_name_of snapshot) files))
+            (shard_store shared)"
+    and records': "records' = records
+        ((index, shard) \<mapsto> Report_result snapshot index shard new_generation history)"
+    and shared': "shared' = shared\<lparr>
+      shard_store    := repository_store',
+      chosen_uuids   := insert new_generation (chosen_uuids shared),
+      overwrote_blob := (overwrote_blob shared
+                         \<or> shard_store shared (Shard_generation_blob index shard new_generation) \<noteq> None)
+    \<rparr>"
+    unfolding write_clone_generation_blob_def by blast
+  define entries where "entries = with_added_snapshot history (snapshot_name_of snapshot) files"
+  define moved where "moved = Report_result snapshot index shard new_generation history"
+  from write_blob_overwrite[OF written] have store':
+    "repository_store' = (shard_store shared)
+        (Shard_generation_blob index shard new_generation \<mapsto> Shard_generation_content entries)"
+    by (simp add: entries_def)
+  from assms(1) have uuids: "shard_blobs_uuids_used shared"
+    and no_overwrite: "\<not> overwrote_blob shared"
+    by (simp_all add: shard_guarantee_def)
+  have absent_generation: "shard_store shared (Shard_generation_blob index shard new_generation) = None"
+  proof (rule ccontr)
+    assume "shard_store shared (Shard_generation_blob index shard new_generation) \<noteq> None"
+    with uuids fresh_generation show False
+      by (auto simp: shard_blobs_uuids_used_def)
+  qed
+  from shard_guarantee_sound[OF assms(1) current] have old:
+    "shard_record_sound
+         (index, shard)
+         (Clone_write_generation snapshot index shard history files)
+         shared" .
+  then have assigned: "shard_assigned shared snapshot index shard"
+    and present: "stored_data_blobs index shard (listed_files history) \<subseteq> present_blobs (shard_store shared)"
+    and snapshot_ok: "shard_snapshot_blob_ok (shard_store shared) index shard snapshot"
+    and agree: "shard_store shared (Shard_snapshot_blob index shard snapshot) = Some (Shard_snapshot_content files)
+                \<and> files \<subseteq> listed_files history \<and> history (snapshot_name_of snapshot) = None"
+    and own: "shard_record_matches_key (index, shard)
+                (Clone_write_generation snapshot index shard history files)"
+    by (simp_all add: shard_record_sound_def)
+  have shared'_eq: "shared' = shared\<lparr>
+    shard_store  := (shard_store shared) (Shard_generation_blob index shard new_generation \<mapsto> Shard_generation_content entries),
+    chosen_uuids := insert new_generation (chosen_uuids shared)
+  \<rparr>"
+    using shared' store' absent_generation no_overwrite by simp
+  have store_state': "shard_store shared' = (shard_store shared)
+      (Shard_generation_blob index shard new_generation \<mapsto> Shard_generation_content entries)"
+    using shared'_eq by simp
+  have assigned': "shard_assigned shared' snapshot index shard"
+    using assigned shared'_eq by (simp add: shard_assigned_def)
+  have listed: "listed_files entries \<subseteq> listed_files history \<union> files"
+    unfolding entries_def by (rule listed_files_with_added_snapshot_subset)
+  have generation_ok: "shard_generation_blob_ok (shard_store shared') index shard new_generation"
+  proof -
+    have "stored_data_blobs index shard (listed_files entries)
+          \<subseteq> stored_data_blobs index shard (listed_files history)"
+      using listed agree by (auto simp: stored_data_blobs_def)
+    with present show ?thesis
+      using store_state' by (auto simp: shard_generation_blob_ok_def present_blobs_def)
+  qed
+  have snapshot_ok': "shard_snapshot_blob_ok (shard_store shared') index shard snapshot"
+    using shard_snapshot_blob_ok_extends[OF _ snapshot_ok] store_state' absent_generation
+    by (simp add: store_extends_write)
+  have position: "shard_position_ok shared' moved"
+    unfolding moved_def shard_position_ok.simps
+    using assigned' generation_ok snapshot_ok' by simp
+  have entries_name: "entries (snapshot_name_of snapshot) = Some files"
+    by (simp add: entries_def with_added_snapshot_def)
+  have entries_agree': "record_entries_agree (shard_store shared') moved"
+    unfolding moved_def
+    using store_state' agree entries_name entries_def
+    by auto
+  have chosen: "shard_position_uuids moved \<subseteq> chosen_uuids shared'"
+    unfolding moved_def using shared'_eq by simp
+  have own': "shard_record_matches_key (index, shard) moved"
+    by (rule shard_record_matches_key_target) (simp add: moved_def)
+  have sound: "shard_record_sound (index, shard) moved shared'"
+    using own' position entries_agree' chosen by (simp add: shard_record_sound_def)
+  have records'_eq: "records' = records((index, shard) \<mapsto> moved)"
+    using records' by (simp add: moved_def)
+  show ?thesis
+  proof (rule guarantee_after_record_step[OF assms(1) records'_eq])
+    show "store_extends (shard_store shared) (shard_store shared')"
+      using store_state' absent_generation by (simp add: store_extends_write)
+    show "chosen_uuids shared \<subseteq> chosen_uuids shared'" using shared'_eq by auto
+    show "shard_snapshot_statuses shared' = shard_snapshot_statuses shared" using shared'_eq by simp
+    show "\<not> overwrote_blob shared'" using shared'_eq no_overwrite by simp
+    show "\<And>blob_name. shard_store shared blob_name = None
+            \<Longrightarrow> shard_store shared' blob_name \<noteq> None
+            \<Longrightarrow> blob_shard blob_name = Some (index, shard)"
+      using store_state' by (auto split: if_splits)
+    show "\<And>blob_name uuid. shard_store shared blob_name = None
+            \<Longrightarrow> shard_store shared' blob_name \<noteq> None
+            \<Longrightarrow> blob_uuid blob_name = Some uuid
+            \<Longrightarrow> uuid \<in> chosen_uuids shared'"
+      using store_state' shared'_eq by (auto split: if_splits)
+    show "shard_record_sound (index, shard) moved shared'" by (rule sound)
+    show "\<And>old. records (index, shard) = Some old
+            \<Longrightarrow> shard_position_target moved = shard_position_target old
+              \<and> (shard_position_written old \<longrightarrow> shard_position_written moved)"
+      using current by (simp add: moved_def)
+    show "\<And>other_snapshot other_index other_shard.
+            shard_store shared (Shard_snapshot_blob other_index other_shard other_snapshot) = None
+            \<Longrightarrow> shard_store shared'
+                  (Shard_snapshot_blob other_index other_shard other_snapshot) \<noteq> None
+            \<Longrightarrow> shard_position_target moved = (other_snapshot, other_index, other_shard)
+              \<and> shard_position_written moved
+              \<and> (index, shard) = (other_index, other_shard)"
+      using store_state' by (auto simp: moved_def split: if_splits)
+  qed
+qed
+
+text \<open>
   The report (@{text notifySuccessfulSnapshotShard}): the record is removed and the shard's status
   is answered. Every other record keeps its shard assigned, because a record's key is its own
   shard, and no other status is touched.
@@ -617,9 +866,13 @@ lemma failed_write_extends:
   using assms by (auto simp: store_extends_def)
 
 
-lemma fail_shard_snapshot_guarantee:
+lemma fail_shard_base_guarantee:
   assumes guarantee: "shard_guarantee records shared"
-    and "fail_shard_snapshot snapshot index shard records shared records' shared'"
+    and "fail_read_history snapshot index shard records shared records' shared'
+         \<or> fail_write_generation snapshot index shard records shared records' shared'
+         \<or> fail_upload_data snapshot index shard records shared records' shared'
+         \<or> fail_write_shard_level_snapshot_blob snapshot index shard records shared records' shared'
+         \<or> abandon_shard_snapshot snapshot index shard records shared records' shared'"
   shows "shard_guarantee records' shared'"
 proof -
   from guarantee have uuids: "shard_blobs_uuids_used shared"
@@ -712,7 +965,7 @@ proof -
           \<longrightarrow> shard_position_target operation = (snapshot, index, shard)"
       "records' = records((index, shard) := None)"
       "shared' = answer_shard_status snapshot index shard shared"
-    unfolding fail_shard_snapshot_def fail_read_history_def fail_write_generation_def
+    unfolding fail_read_history_def fail_write_generation_def
       fail_upload_data_def fail_write_shard_level_snapshot_blob_def abandon_shard_snapshot_def by blast
   then show ?thesis
   proof cases
@@ -888,6 +1141,152 @@ proof -
   qed
 qed
 
+lemma fail_clone_shard_guarantee:
+  assumes guarantee: "shard_guarantee records shared"
+    and "fail_write_clone_snapshot_blob snapshot index shard records shared records' shared'
+         \<or> fail_write_clone_generation_blob snapshot index shard records shared records' shared'"
+  shows "shard_guarantee records' shared'"
+proof -
+  from guarantee have uuids: "shard_blobs_uuids_used shared"
+    and no_overwrite: "\<not> overwrote_blob shared"
+    and owned: "pending_snapshot_blobs_owned records shared"
+    by (simp_all add: shard_guarantee_def)
+  from assms(2) show ?thesis
+  proof
+    assume "fail_write_clone_snapshot_blob snapshot index shard records shared records' shared'"
+    then obtain history files repository_store' where
+      current: "records (index, shard) = Some (Clone_write_snapshot snapshot index shard history files)"
+      and failed: "(Write_failed, repository_store') \<in> write_blob
+                                               False
+                                               (Shard_snapshot_blob index shard snapshot)
+                                               (Shard_snapshot_content files)
+                                               (shard_store shared)"
+      and records': "records' = records((index, shard) := None)"
+      and shared': "shared' = answer_shard_status
+                       snapshot
+                       index
+                       shard
+                       (shared\<lparr>
+                         shard_store    := repository_store',
+                         overwrote_blob := (overwrote_blob shared
+                                            \<or> shard_store shared (Shard_snapshot_blob
+                                                                      index
+                                                                      shard
+                                                                      snapshot) \<noteq> None)
+                       \<rparr>)"
+      unfolding fail_write_clone_snapshot_blob_def by blast
+    let ?name = "Shard_snapshot_blob index shard snapshot"
+    from shard_guarantee_sound[OF guarantee current]
+    obtain previous where status: "Init_shard_snapshot_status snapshot index shard previous \<in> shard_snapshot_statuses shared"
+      by (auto simp: shard_record_sound_def shard_assigned_def)
+    have absent: "shard_store shared ?name = None"
+    proof (rule ccontr)
+      assume present: "shard_store shared ?name \<noteq> None"
+      from owned[unfolded pending_snapshot_blobs_owned_def, rule_format, OF status present] current
+      show False by auto
+    qed
+    from failed_write_cases[OF failed absent]
+    have cases: "repository_store' = shard_store shared
+                 \<or> (\<exists>new_content. repository_store' = (shard_store shared)(?name \<mapsto> new_content))" .
+    from failed_write_extends[OF cases absent] have extends: "store_extends (shard_store shared) repository_store'" .
+    have store_eq: "shard_store shared' = repository_store'" using shared' by (simp add: answer_shard_status_def)
+    have chosen_eq: "chosen_uuids shared' = chosen_uuids shared" using shared' by (simp add: answer_shard_status_def)
+    show ?thesis
+    proof (rule guarantee_after_failure[OF guarantee current _ records'])
+      show "shard_position_target (Clone_write_snapshot snapshot index shard history files)
+            = (snapshot, index, shard)" by simp
+      show "shard_snapshot_statuses shared' = {status \<in> shard_snapshot_statuses
+                                                            shared.
+                                                            snapshot_status_target
+                                                            status \<noteq> (snapshot, index, shard)}"
+        using shared' by (simp add: answer_shard_status_def)
+      show "store_extends (shard_store shared) (shard_store shared')" using extends store_eq by simp
+      show "chosen_uuids shared \<subseteq> chosen_uuids shared'" using chosen_eq by simp
+      show "\<not> overwrote_blob shared'" using shared' no_overwrite absent by (simp add: answer_shard_status_def)
+      fix blob_name
+      assume "shard_store shared blob_name = None" "shard_store shared' blob_name \<noteq> None"
+      with cases store_eq have "blob_name = ?name" by (auto split: if_splits)
+      then show "blob_shard blob_name = Some (index, shard)
+                 \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared')
+                 \<and> (\<forall>other_snapshot other_index other_shard.
+                      blob_name = Shard_snapshot_blob other_index other_shard other_snapshot
+                      \<longrightarrow> (other_snapshot, other_index, other_shard) = (snapshot, index, shard))"
+        by simp
+    qed
+  next
+    assume "fail_write_clone_generation_blob snapshot index shard records shared records' shared'"
+    then obtain history files new_generation repository_store' where
+      current: "records (index, shard) = Some (Clone_write_generation snapshot index shard history files)"
+      and fresh: "new_generation \<notin> chosen_uuids shared"
+      and failed: "(Write_failed, repository_store') \<in> write_blob
+                                               False
+                                               (Shard_generation_blob index shard new_generation)
+                                               (Shard_generation_content (with_added_snapshot
+                                                                              history
+                                                                              (snapshot_name_of snapshot)
+                                                                              files))
+                                               (shard_store shared)"
+      and records': "records' = records((index, shard) := None)"
+      and shared': "shared' = answer_shard_status
+                     snapshot
+                     index
+                     shard
+                     (shared\<lparr>
+                       shard_store    := repository_store',
+                       chosen_uuids   := insert new_generation (chosen_uuids shared),
+                       overwrote_blob := (overwrote_blob shared
+                                          \<or> shard_store shared (Shard_generation_blob
+                                                                    index
+                                                                    shard
+                                                                    new_generation) \<noteq> None)
+                     \<rparr>)"
+      unfolding fail_write_clone_generation_blob_def by blast
+    let ?name = "Shard_generation_blob index shard new_generation"
+    have absent: "shard_store shared ?name = None"
+    proof (rule ccontr)
+      assume "shard_store shared ?name \<noteq> None"
+      from uuids[unfolded shard_blobs_uuids_used_def, rule_format, OF this] fresh
+      show False by simp
+    qed
+    from failed_write_cases[OF failed absent]
+    have cases: "repository_store' = shard_store shared
+                 \<or> (\<exists>new_content. repository_store' = (shard_store shared)(?name \<mapsto> new_content))" .
+    from failed_write_extends[OF cases absent] have extends: "store_extends (shard_store shared) repository_store'" .
+    have store_eq: "shard_store shared' = repository_store'" using shared' by (simp add: answer_shard_status_def)
+    have chosen_eq: "chosen_uuids shared' = insert new_generation (chosen_uuids shared)"
+      using shared' by (simp add: answer_shard_status_def)
+    show ?thesis
+    proof (rule guarantee_after_failure[OF guarantee current _ records'])
+      show "shard_position_target (Clone_write_generation snapshot index shard history files)
+            = (snapshot, index, shard)" by simp
+      show "shard_snapshot_statuses shared' = {status \<in> shard_snapshot_statuses
+                                                            shared.
+                                                            snapshot_status_target
+                                                            status \<noteq> (snapshot, index, shard)}"
+        using shared' by (simp add: answer_shard_status_def)
+      show "store_extends (shard_store shared) (shard_store shared')" using extends store_eq by simp
+      show "chosen_uuids shared \<subseteq> chosen_uuids shared'" using chosen_eq by blast
+      show "\<not> overwrote_blob shared'" using shared' no_overwrite absent by (simp add: answer_shard_status_def)
+      fix blob_name
+      assume "shard_store shared blob_name = None" "shard_store shared' blob_name \<noteq> None"
+      with cases store_eq have "blob_name = ?name" by (auto split: if_splits)
+      then show "blob_shard blob_name = Some (index, shard)
+                 \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared')
+                 \<and> (\<forall>other_snapshot other_index other_shard.
+                      blob_name = Shard_snapshot_blob other_index other_shard other_snapshot
+                      \<longrightarrow> (other_snapshot, other_index, other_shard) = (snapshot, index, shard))"
+        using chosen_eq by simp
+    qed
+  qed
+qed
+
+lemma fail_shard_snapshot_guarantee:
+  assumes "shard_guarantee records shared"
+    and "fail_shard_snapshot snapshot index shard records shared records' shared'"
+  shows "shard_guarantee records' shared'"
+  using assms fail_shard_base_guarantee[OF assms(1)] fail_clone_shard_guarantee[OF assms(1)]
+  unfolding fail_shard_snapshot_def by blast
+
 
 text \<open>
   What every failure of a shard snapshot does, whatever the operation that failed: it ends the
@@ -1000,6 +1399,61 @@ next
  next
   assume "abandon_shard_snapshot snapshot index shard records shared records' shared'"
   then show ?thesis unfolding abandon_shard_snapshot_def answer_shard_status_def by auto
+next
+  assume "fail_write_clone_snapshot_blob snapshot index shard records shared records' shared'"
+  then obtain history files repository_store' where
+    "records (index, shard) = Some (Clone_write_snapshot snapshot index shard history files)"
+    and written: "(Write_failed, repository_store') \<in> write_blob
+                                                          False
+                                                          (Shard_snapshot_blob index shard snapshot)
+                                                          (Shard_snapshot_content files)
+                                                          (shard_store shared)"
+    and "records' = records((index, shard) := None)"
+    and "shared' = answer_shard_status
+                       snapshot
+                       index
+                       shard
+                       (shared\<lparr>
+                         shard_store    := repository_store',
+                         overwrote_blob := (overwrote_blob shared
+                                            \<or> shard_store shared (Shard_snapshot_blob
+                                                                      index
+                                                                      shard
+                                                                      snapshot) \<noteq> None)
+                       \<rparr>)"
+    unfolding fail_write_clone_snapshot_blob_def by blast
+  with failed_write_frame[OF written] show ?thesis unfolding answer_shard_status_def by auto
+next
+  assume "fail_write_clone_generation_blob snapshot index shard records shared records' shared'"
+  then obtain history files new_generation repository_store' where
+    "records (index, shard) = Some (Clone_write_generation snapshot index shard history files)"
+    and written: "(Write_failed, repository_store') \<in> write_blob
+                                                          False
+                                                          (Shard_generation_blob
+                                                               index
+                                                               shard
+                                                               new_generation)
+                                                          (Shard_generation_content (with_added_snapshot
+                                                                                         history
+                                                                                         (snapshot_name_of snapshot)
+                                                                                         files))
+                                                          (shard_store shared)"
+    and "records' = records((index, shard) := None)"
+    and "shared' = answer_shard_status
+                       snapshot
+                       index
+                       shard
+                       (shared\<lparr>
+                         shard_store    := repository_store',
+                         chosen_uuids   := insert new_generation (chosen_uuids shared),
+                         overwrote_blob := (overwrote_blob shared
+                                            \<or> shard_store shared (Shard_generation_blob
+                                                                      index
+                                                                      shard
+                                                                      new_generation) \<noteq> None)
+                       \<rparr>)"
+    unfolding fail_write_clone_generation_blob_def by blast
+  with failed_write_frame[OF written] show ?thesis unfolding answer_shard_status_def by auto
 qed
 
 
