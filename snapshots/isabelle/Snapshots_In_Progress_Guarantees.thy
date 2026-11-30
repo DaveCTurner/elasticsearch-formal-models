@@ -460,15 +460,28 @@ proof -
     then show ?thesis by (simp add: executing_queued_def)
   next
     case (delete_snapshots_add_to_waiting targets before deletion after)
-    then have "executing_deletion (deletions state') \<Longrightarrow> executing_deletion (deletions state)"
+    then have before: "executing_deletion (deletions state') \<Longrightarrow> executing_deletion (deletions state)"
       by (auto simp: executing_deletion_def)
-    then show ?thesis
-      using delete_snapshots_add_to_waiting executing abort_entries_queued
-      unfolding executing_queued_def by simp
+    show ?thesis
+      unfolding executing_queued_def
+    proof (intro impI)
+      assume "executing_deletion (deletions state')"
+      from abort_entries_queued[OF executing[OF before[OF this]]] delete_snapshots_add_to_waiting
+      show "\<forall>entry \<in> set (entries state'). \<forall>key status. shards entry key = Some status \<longrightarrow> status = Shard_queued"
+        by simp
+    qed
   next
     case (delete_snapshots_aborted_only targets)
-    then show ?thesis
-      using executing abort_entries_queued unfolding executing_queued_def by simp
+    then have same: "deletions state' = deletions state" by simp
+    show ?thesis
+      unfolding executing_queued_def
+    proof (intro impI)
+      assume "executing_deletion (deletions state')"
+      with same have "executing_deletion (deletions state)" by simp
+      from abort_entries_queued[OF executing[OF this]] delete_snapshots_aborted_only
+      show "\<forall>entry \<in> set (entries state'). \<forall>key status. shards entry key = Some status \<longrightarrow> status = Shard_queued"
+        by simp
+    qed
   next
     case (delete_snapshots_new_entry targets)
     show ?thesis
