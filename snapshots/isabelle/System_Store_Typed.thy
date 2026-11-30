@@ -134,7 +134,8 @@ proof -
     from root_step_typed[OF this assms(2)] show ?thesis .
   next
     assume "root_fault_alone_step local shared local' shared'"
-    from root_fault_alone_step_typed[OF this assms(2)] show ?thesis .
+    from root_fault_alone_step_typed[OF this assms(2)]
+    show ?thesis .
   next
     assume "root_adopt_step local shared local' shared'"
     from root_adopt_step_store[OF this] assms(2) show ?thesis by simp

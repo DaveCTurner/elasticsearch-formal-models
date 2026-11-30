@@ -194,7 +194,11 @@ next
 next
   case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)
   from root_fault_step_adopt[OF root_resolve_adopt(2)] root_resolve_adopt(4)
-  have step: "root_adopt_step (system_root sys) (root_view (system_common sys)) (system_root sys') shared_after"
+  have step: "root_adopt_step
+                  (system_root sys)
+                  (root_view (system_common sys))
+                  (system_root sys')
+                  shared_after"
     by simp
   have "root_writes participants sys sys'"
     unfolding root_writes_def

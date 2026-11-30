@@ -283,7 +283,13 @@ text \<open>
 definition root_adopt_step ::
   "root_local \<Rightarrow> root_shared \<Rightarrow> root_local \<Rightarrow> root_shared \<Rightarrow> bool"
   where "root_adopt_step local shared local' shared' =
-    (\<exists>candidate repository_data. root_resolve_adopt candidate repository_data local shared local' shared')"
+    (\<exists>candidate repository_data. root_resolve_adopt
+                                     candidate
+                                     repository_data
+                                     local
+                                     shared
+                                     local'
+                                     shared')"
 
 lemma root_adopt_step_unfold:
   assumes "root_adopt_step local shared local' shared'"
@@ -301,14 +307,24 @@ proof -
 qed
 
 lemma root_fault_step_adopt:
-  assumes "root_fault_step local shared (Some (Root_resolved candidate repository_data)) local' shared'"
+  assumes "root_fault_step
+               local
+               shared
+               (Some (Root_resolved candidate repository_data))
+               local'
+               shared'"
   shows "root_adopt_step local shared local' shared'"
   using assms
   unfolding root_fault_step_def root_protocol_step_def root_adopt_step_def
   by auto
 
 lemma root_fault_step_resolved:
-  assumes "root_fault_step local shared (Some (Root_resolved candidate repository_data)) local' shared'"
+  assumes "root_fault_step
+               local
+               shared
+               (Some (Root_resolved candidate repository_data))
+               local'
+               shared'"
   shows "root_resolve_adopt candidate repository_data local shared local' shared'"
   using assms
   unfolding root_fault_step_def root_protocol_step_def
@@ -366,8 +382,10 @@ proof -
     op: "root_operation local = Some (Resolve_adopt latest candidate repository_data)"
     and eq: "(True, metadata') = resolve_generation_task candidate (root_metadata shared)"
     and sh: "shared' = shared\<lparr>root_metadata := metadata'\<rparr>" by blast
-  from assms(1) op have ok: "root_resolution_ok (root_store shared) (root_metadata shared)
-                               (Resolve_adopt latest candidate repository_data)"
+  from assms(1) op have ok: "root_resolution_ok
+                                 (root_store shared)
+                                 (root_metadata shared)
+                                 (Resolve_adopt latest candidate repository_data)"
     by (simp add: root_fault_guarantee_def)
   from ok have bounds: "latest \<le> candidate" "generation (root_metadata shared) \<le> candidate"
     "candidate \<le> pending_generation (root_metadata shared)"
