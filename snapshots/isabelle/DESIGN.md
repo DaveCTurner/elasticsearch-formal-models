@@ -878,7 +878,7 @@ Each fault step in phase F ends with a short pass:
 - **M3.4** The SIP machine alone, with no blobs: snapshot entries and shard statuses (`INIT`, `SUCCESS`, `QUEUED` first),
   deletion entries, in-use markers, and the events of the contract. Prove SIP-G1 (one active shard snapshot per shard),
   SIP-G2 (generation hand-over), SIP-G3 (a delete excludes work), SIP-G4, SIP-G5, SIP-G7 and SIP-G10. SIP-G6 and
-  SIP-G8 need failures and wait for phase F.
+  SIP-G8 needed failures and waited for phase F; the failed and missing statuses and the abort were built in M9 (SIP-G8 for FAILED and MISSING proved, SIP-G6 stated; see `doc/contracts/status.md`), and SIP-G4 and the clone side of SIP-G7 in M10.
 - **M3-R, M3-C.**
 
 ### Decisions after the M3 contract review
