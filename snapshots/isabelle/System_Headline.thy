@@ -20,6 +20,9 @@ text \<open>
     theorems say nothing about executions with them. One cluster writes the repository (A4), and
     cluster-state updates are linearizable compare-and-set (A2), so one task is one step and the
     write slot has one holder.
+  \<^item> A9 and JAVA-4: a write that creates a blob on a store that is not atomic may fail and leave a partial
+    blob, and the overwrite of an existing blob is atomic. The root generation blob is written atomically.
+    A blob is referenced only after its writer was told success (@{text written_before_referenced}).
   \<^item> A1: nobody outside Elasticsearch changes a blob, and a successful write stays durable. A5, A6, A7
     keep the model keyed by snapshot and index ids, make a shard upload faithful or failed, and keep
     repositories disjoint.
@@ -57,6 +60,57 @@ theorem repository_never_corrupted:
   assumes "system_reachable sys"
   shows "intact (system_store (system_common sys)) (safe_generation (system_sip sys))"
   using System_Create_Safety.repository_never_corrupted[OF assms] .
+
+subsection \<open>A blob is referenced only after its writer was told success\<close>
+
+text \<open>
+  A write that is not atomic can fail and leave a partial blob under its final name (JAVA-4). The
+  model counts only complete blobs as present (@{const present_blobs}), and every reference graph
+  the theorems speak of is present, so no partial blob is referenced: every blob the data at the
+  safe generation reaches holds complete content. A step never turns a complete blob into a partial
+  one, since no step changes the content of a stored blob (it may only remove it): a partial blob
+  appears only under a name that held no blob, whose writer was told failure.
+\<close>
+
+theorem written_before_referenced:
+  assumes "system_reachable sys"
+  shows "\<exists>repository_data.
+           repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+             = Some repository_data
+           \<and> (\<forall>blob_name \<in> reachable_blobs (system_store (system_common sys)) repository_data.
+                \<exists>content. system_store (system_common sys) blob_name = Some content
+                          \<and> content \<noteq> Partial_blob_content)"
+proof -
+  from repository_never_corrupted[OF assms] obtain repository_data where
+    at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+           = Some repository_data"
+    and reach: "reachable_blobs (system_store (system_common sys)) repository_data
+                  \<subseteq> present_blobs (system_store (system_common sys))"
+    by (auto simp: intact_def)
+  show ?thesis
+  proof (rule exI[of _ repository_data], intro conjI ballI)
+    show "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+            = Some repository_data" by (rule at)
+  next
+    fix blob_name
+    assume "blob_name \<in> reachable_blobs (system_store (system_common sys)) repository_data"
+    with reach have "blob_name \<in> present_blobs (system_store (system_common sys))" by blast
+    then show "\<exists>content. system_store (system_common sys) blob_name = Some content
+                         \<and> content \<noteq> Partial_blob_content"
+      by (auto simp: present_blobs_def)
+  qed
+qed
+
+theorem complete_blobs_stay:
+  assumes "system_reachable sys" and "system_step participants sys sys'"
+    and "blob_name \<in> present_blobs (system_store (system_common sys))"
+  shows "blob_name \<in> present_blobs (system_store (system_common sys'))
+         \<or> system_store (system_common sys') blob_name = None"
+proof -
+  from system_guarantee_and_live_set[OF assms(1)] have "system_guarantee sys" by blast
+  from System_Step_Writes.system_step_store(1)[OF this assms(2), rule_format, of blob_name] assms(3)
+  show ?thesis by (auto simp: present_blobs_def)
+qed
 
 subsection \<open>A finalized snapshot is restorable\<close>
 

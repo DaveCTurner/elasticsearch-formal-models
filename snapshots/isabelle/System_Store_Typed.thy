@@ -6,8 +6,11 @@ section \<open>Every blob of the store has the kind of content its name says\<cl
 
 text \<open>
   A blob named as a root generation holds repository data, a shard generation blob holds shard
-  generation entries, and so on (@{text content_fits}). Every write of every component writes content
-  that fits its name, so the store stays typed (@{text link_store_typed}).
+  generation entries, and so on (@{text content_fits}), or is a partial blob that a failed write
+  left (@{text content_fits} holds of it for every name, and it is not a present blob). Every write
+  of every component writes content that fits its name, so the store stays typed
+  (@{text link_store_typed}). Only the complete blobs are read: the theorems that read a content
+  take it from a present blob.
 \<close>
 
 definition store_typed :: "repository_blob_store \<Rightarrow> bool"
@@ -15,7 +18,10 @@ definition store_typed :: "repository_blob_store \<Rightarrow> bool"
     (\<forall>blob_name content. repository_store blob_name = Some content
        \<longrightarrow> content_fits blob_name content)"
 
-text \<open>A write that fails or that reports failure after taking effect also leaves the store typed.\<close>
+text \<open>
+  A write that fails, that reports failure after taking effect or that leaves a partial blob also
+  leaves the store typed.
+\<close>
 
 lemma store_typed_write:
   assumes "store_typed repository_store" and "content_fits blob_name content"
