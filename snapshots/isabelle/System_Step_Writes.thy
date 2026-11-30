@@ -286,7 +286,7 @@ proof -
   next
     assume "delete_writes participants sys sys'"
     then obtain event shared_after where in_participants: "Delete_component \<in> participants"
-      and step: "delete_step
+      and step: "delete_fault_step
                      (system_delete sys)
                      (delete_view (system_common sys))
                      event
@@ -301,10 +301,10 @@ proof -
     have store: "system_store (system_common sys) = delete_store (delete_view (system_common sys))"
       and chosen: "chosen_uuids (system_common sys) = chosen_uuids (delete_view (system_common sys))"
       by (simp_all add: delete_view_def)
-    note after = delete_step_guarantee[OF delete_g step]
-    note extends = delete_step_store(1)[OF delete_g step]
-    note mono = delete_step_chosen[OF step]
-    note fresh = delete_step_fresh[OF step]
+    note after = delete_fault_step_guarantee[OF delete_g step]
+    note extends = delete_fault_step_store(1)[OF delete_g step]
+    note mono = delete_fault_step_chosen[OF delete_g step]
+    note fresh = delete_fault_step_fresh[OF delete_g step]
     have kept: "\<And>blob_name. system_store (system_common sys) blob_name \<noteq> None \<Longrightarrow>
         system_store (system_common sys') blob_name = system_store (system_common sys) blob_name"
       using extends by (auto simp: store_extends_def store')

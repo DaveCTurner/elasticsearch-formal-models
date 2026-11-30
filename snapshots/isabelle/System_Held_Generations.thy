@@ -93,7 +93,7 @@ proof -
   next
     assume "delete_writes participants sys sys'"
     then obtain event shared_after where
-      step': "delete_step
+      step': "delete_fault_step
                   (system_delete sys)
                   (delete_view (system_common sys))
                   event
@@ -101,7 +101,7 @@ proof -
                   shared_after"
       and "system_common sys' = delete_inject shared_after (system_common sys)"
       by (auto simp: delete_writes_def)
-    with delete_step_store(1)[OF delete_g step'] show ?thesis
+    with delete_fault_step_store(1)[OF delete_g step'] show ?thesis
       by (auto simp: delete_inject_def delete_view_def)
   next
     assume "removal_writes participants sys sys'"

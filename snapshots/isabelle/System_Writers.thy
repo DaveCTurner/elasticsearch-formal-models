@@ -53,7 +53,7 @@ definition delete_writes :: "component set \<Rightarrow> system \<Rightarrow> sy
   where "delete_writes participants sys sys' \<longleftrightarrow>
     Delete_component \<in> participants
     \<and> (\<exists>event shared_after.
-         delete_step
+         delete_fault_step
              (system_delete sys)
              (delete_view (system_common sys))
              event
@@ -531,6 +531,132 @@ next
   assume "delete_emit_removal_list blobs containers local shared local' shared'"
   then show ?thesis by (auto simp: delete_emit_removal_list_def)
 qed
+
+text \<open>
+  The failed write of a shard generation blob leaves the store alone or adds the blob under the
+  UUID it has just chosen.
+\<close>
+
+lemma delete_write_failed_fresh:
+  assumes "delete_guarantee local shared"
+    and "delete_write_shard_generation_failed key local shared local' shared'"
+  shows "delete_store shared' = delete_store shared
+         \<or> (\<exists>index shard uuid content.
+               delete_store shared (Shard_generation_blob index shard uuid) = None
+               \<and> uuid \<notin> chosen_uuids shared
+               \<and> uuid \<in> chosen_uuids shared'
+               \<and> delete_store shared'
+                   = (delete_store shared)(Shard_generation_blob index shard uuid \<mapsto> content)
+               \<and> content_fits (Shard_generation_blob index shard uuid) content)"
+    and "chosen_uuids shared \<subseteq> chosen_uuids shared'"
+proof -
+  from assms(2) obtain run rewrite_map names entries new_uuid repository_store' where
+    fresh: "new_uuid \<notin> chosen_uuids shared"
+    and written: "(Write_failed, repository_store') \<in>
+        write_blob
+            False
+            (Shard_generation_blob (fst key) (snd key) new_uuid)
+            (Shard_generation_content
+               (retain_entries (surviving_names (run_old run) (run_targets run) (fst key)) entries))
+            (delete_store shared)"
+    and shared': "shared' = shared\<lparr>
+      delete_store   := repository_store',
+      chosen_uuids   := insert new_uuid (chosen_uuids shared),
+      overwrote_blob := (overwrote_blob shared
+                         \<or> delete_store shared (Shard_generation_blob (fst key) (snd key) new_uuid) \<noteq> None)
+    \<rparr>"
+    by (auto simp: delete_write_shard_generation_failed_def)
+  from assms(1) have used: "delete_uuid_blobs_used shared" by (simp add: delete_guarantee_def)
+  have absent: "delete_store shared (Shard_generation_blob (fst key) (snd key) new_uuid) = None"
+  proof (rule ccontr)
+    assume present: "delete_store shared (Shard_generation_blob (fst key) (snd key) new_uuid) \<noteq> None"
+    have "blob_uuid (Shard_generation_blob (fst key) (snd key) new_uuid) = Some new_uuid" by simp
+    with present used have "new_uuid \<in> chosen_uuids shared"
+      unfolding delete_uuid_blobs_used_def by blast
+    with fresh show False by blast
+  qed
+  from write_blob_store_cases[OF written] absent shared' fresh
+  show "delete_store shared' = delete_store shared
+         \<or> (\<exists>index shard uuid content.
+               delete_store shared (Shard_generation_blob index shard uuid) = None
+               \<and> uuid \<notin> chosen_uuids shared
+               \<and> uuid \<in> chosen_uuids shared'
+               \<and> delete_store shared'
+                   = (delete_store shared)(Shard_generation_blob index shard uuid \<mapsto> content)
+               \<and> content_fits (Shard_generation_blob index shard uuid) content)"
+    by (auto simp: write_blob_effect_def content_fits_def)
+  show "chosen_uuids shared \<subseteq> chosen_uuids shared'" using shared' by auto
+qed
+
+lemma delete_fault_step_chosen:
+  assumes "delete_guarantee local shared" and "delete_fault_step local shared event local' shared'"
+  shows "chosen_uuids shared \<subseteq> chosen_uuids shared'"
+  using assms(2) unfolding delete_fault_step_def
+proof (elim disjE conjE exE)
+  assume "delete_step local shared event local' shared'"
+  then show ?thesis by (rule delete_step_chosen)
+next
+  fix key
+  assume "delete_write_shard_generation_failed key local shared local' shared'"
+  then show ?thesis using delete_write_failed_fresh(2)[OF assms(1)] by blast
+next
+  assume "delete_receive_publish_failed local shared local' shared'"
+  then show ?thesis by (auto simp: delete_receive_publish_failed_def)
+qed
+
+lemma delete_fault_step_fresh:
+  assumes "delete_guarantee local shared" and "delete_fault_step local shared event local' shared'"
+  shows "delete_store shared' = delete_store shared
+         \<or> (\<exists>index shard uuid content.
+               delete_store shared (Shard_generation_blob index shard uuid) = None
+               \<and> uuid \<notin> chosen_uuids shared
+               \<and> uuid \<in> chosen_uuids shared'
+               \<and> delete_store shared'
+                   = (delete_store shared)(Shard_generation_blob index shard uuid \<mapsto> content)
+               \<and> content_fits (Shard_generation_blob index shard uuid) content)"
+  using assms(2) unfolding delete_fault_step_def
+proof (elim disjE conjE exE)
+  assume step: "delete_step local shared event local' shared'"
+  from delete_step_fresh[OF step] show ?thesis
+  proof
+    assume "delete_store shared' = delete_store shared"
+    then show ?thesis by simp
+  next
+    assume "\<exists>index shard uuid content.
+      uuid \<notin> chosen_uuids shared \<and> uuid \<in> chosen_uuids shared'
+      \<and> delete_store shared' = (delete_store shared)(Shard_generation_blob index shard uuid \<mapsto> content)
+      \<and> content_fits (Shard_generation_blob index shard uuid) content"
+    then obtain index shard uuid content where
+      c: "uuid \<notin> chosen_uuids shared" "uuid \<in> chosen_uuids shared'"
+      "delete_store shared' = (delete_store shared)(Shard_generation_blob index shard uuid \<mapsto> content)"
+      "content_fits (Shard_generation_blob index shard uuid) content" by blast
+    from assms(1) have used: "delete_uuid_blobs_used shared" by (simp add: delete_guarantee_def)
+    have "delete_store shared (Shard_generation_blob index shard uuid) = None"
+    proof (rule ccontr)
+      assume "delete_store shared (Shard_generation_blob index shard uuid) \<noteq> None"
+      moreover have "blob_uuid (Shard_generation_blob index shard uuid) = Some uuid" by simp
+      ultimately have "uuid \<in> chosen_uuids shared" using used
+        unfolding delete_uuid_blobs_used_def by blast
+      with c(1) show False by blast
+    qed
+    with c show ?thesis by blast
+  qed
+next
+  fix key
+  assume "delete_write_shard_generation_failed key local shared local' shared'"
+  then show ?thesis using delete_write_failed_fresh(1)[OF assms(1)] by blast
+next
+  assume "delete_receive_publish_failed local shared local' shared'"
+  then show ?thesis by (auto simp: delete_receive_publish_failed_def)
+qed
+
+lemma delete_fault_step_store:
+  assumes "delete_guarantee local shared" and "delete_fault_step local shared event local' shared'"
+  shows "store_extends (delete_store shared) (delete_store shared')"
+    and "\<And>blob_name. delete_store shared' blob_name \<noteq> delete_store shared blob_name
+            \<Longrightarrow> \<exists>index shard uuid. blob_name = Shard_generation_blob index shard uuid"
+  using delete_fault_step_fresh[OF assms]
+  by (auto intro: store_extends_refl store_extends_write split: if_splits)
 
 text \<open>
   The removal tails remove at most one blob in a step, a blob of a record that is not protected.

@@ -209,6 +209,11 @@ next
   case (delete_report reported_generation reported_shards delete_after sip_after)
   with assms(3) show ?thesis by (auto intro: delete_step_guarantee)
 next
+  case (delete_write_failed key delete_after shared_after sip_after)
+  then have "delete_guarantee delete_after shared_after"
+    using delete_write_shard_generation_failed_guarantee[OF assms(3)] by blast
+  with delete_write_failed show ?thesis by (simp add: delete_view_inject)
+next
   case (delete_list request delete_after removal_after)
   with assms(3) show ?thesis by (auto intro: delete_step_guarantee)
 qed auto
