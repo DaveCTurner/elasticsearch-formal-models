@@ -486,6 +486,15 @@ next
   from root_step_store[OF step] assms(3,4,5) eq
   show ?thesis
     by (cases blob_name) (auto simp: root_inject_def root_view_def split: if_splits)
+next
+  case (delete_write_failed key delete_after shared_after sip_after)
+  have step: "delete_fault_step (system_delete sys) (delete_view (system_common sys))
+      (Some (Delete_reported Delete_failed)) delete_after shared_after"
+    unfolding delete_fault_step_def using delete_write_failed(2) by blast
+  from delete_write_failed(4) assms(4,5)
+  have "delete_store shared_after blob_name \<noteq> delete_store (delete_view (system_common sys)) blob_name"
+    by (auto simp: delete_inject_def delete_view_def)
+  with step show ?thesis by blast
 qed (use assms(4,5) in auto)
 
 lemma system_step_new_blob_live:
@@ -809,7 +818,7 @@ proof -
       by (auto simp: link_runs_minted_def link_store_minted_def delete_view_def; blast)
   next
     assume "system_delete sys' = None"
-    then show ?thesis using assms(2) by (simp add: link_runs_minted_def)
+    then show ?thesis using assms(2) by (simp add: link_runs_minted_def delete_run_containers_def)
   qed
 qed
 
