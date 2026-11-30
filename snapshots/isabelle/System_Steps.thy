@@ -231,7 +231,10 @@ text \<open>
   The data that a restore resolves its snapshot in is the repository data of the master's safe
   generation, the data current when the restore is started (RS-R5, the generation of
   @{text restore_start} fixed by the composition). A restore that is new in a step (a record that
-  is not in the restores before) holds the data at the safe generation.
+  is not in the restores before) holds the data at the safe generation, and starts when no write is
+  unresolved (the pending generation is the safe one): assumption A13 (JAVA-13). After an ambiguous
+  failure of a write the pending generation stays above the safe one until the next write resolves
+  it, and a restore that started then could read data that the resolution replaces.
 \<close>
 
 definition restore_starts_safe :: "system \<Rightarrow> restore_local \<Rightarrow> bool"
@@ -239,7 +242,9 @@ definition restore_starts_safe :: "system \<Rightarrow> restore_local \<Rightarr
     (\<forall>key run. restore_runs restore_after key = Some run
        \<longrightarrow> restore_runs (system_restore sys) key \<noteq> Some run
        \<longrightarrow> repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
-             = Some (restore_run_data run))"
+             = Some (restore_run_data run)
+           \<and> pending_generation (system_metadata (system_common sys))
+               = generation (system_metadata (system_common sys)))"
 
 text \<open>
   The blobs that a failed finalize may leave behind: the metadata blobs of the snapshot that it was
@@ -264,6 +269,19 @@ definition failed_finalize_handed ::
     {(key, generation) | key generation entry. entry \<in> set (entries state)
                          \<and> snapshot entry = snapshot_id
                          \<and> shards entry key = Some (Shard_Snapshot_Status.Shard_success generation)}"
+
+text \<open>
+  The shard generations that the adoption of a root blob hands over: where the master's copy differs
+  from the generation of the adopted data (the data of a failed delete names the rewritten
+  generations while the copy still holds the old ones), the copy is a handed-over generation of the
+  new safe data, as after a failed finalize.
+\<close>
+
+definition adopted_handed ::
+  "sip_state \<Rightarrow> repository_data \<Rightarrow> (shard_key \<times> shard_generation) set"
+  where "adopted_handed state repository_data =
+    {(key, repository_shard_generations state key) | key.
+       repository_shard_generations state key \<noteq> delete_done_shard_generations repository_data key}"
 
 text \<open>
   The blobs that a failed delete may leave behind: the shard generation blobs it wrote before the
@@ -462,7 +480,10 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
                                       (system_finalize sys)
                                       (finalize_store (finalize_view (system_common sys))),
            system_handed     := system_handed sys \<union> failed_finalize_handed (system_sip sys) snapshot_id,
-           system_unresolved := insert new_data (system_unresolved sys)
+           system_unresolved := (if generation (system_metadata (system_common sys))
+                                 < pending_generation (system_metadata (system_common sys))
+                              then insert new_data (system_unresolved sys)
+                              else system_unresolved sys)
          \<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Root_component, Finalize_component, Sip_component} sys sys'"
   | delete_write_failed:
@@ -504,7 +525,10 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
            system_delete     := delete_after,
            system_sip        := sip_after,
            system_orphans    := system_orphans sys \<union> failed_delete_publish_orphans (system_delete sys),
-           system_unresolved := insert new_data (system_unresolved sys)
+           system_unresolved := (if generation (system_metadata (system_common sys))
+                                 < pending_generation (system_metadata (system_common sys))
+                              then insert new_data (system_unresolved sys)
+                              else system_unresolved sys)
          \<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Root_component, Delete_component, Sip_component} sys sys'"
   | root_resolve_adopt:
@@ -517,6 +541,7 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
          sys' = sys\<lparr>
            system_root       := root_after,
            system_sip        := sip_after,
+           system_handed     := system_handed sys \<union> adopted_handed (system_sip sys) repository_data,
            system_unresolved := {},
            system_common     := root_inject shared_after (system_common sys)
          \<rparr> \<rbrakk> \<Longrightarrow>
