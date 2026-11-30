@@ -397,6 +397,12 @@ next
   have S: "safe_generation sip_after = safe_generation (system_sip sys)"
     using sip_step_safe_cases[OF restore_marker(3)] by simp
   show ?thesis by (rule link_expected_safe_transfer[OF assms(3)]) (use restore_marker S in auto)
+next
+  case (delete_write_failed key delete_after shared_after sip_after)
+  have S: "safe_generation sip_after = safe_generation (system_sip sys)"
+    using sip_step_safe_cases[OF delete_write_failed(3)] by simp
+  from dc_g3_failed_delete_ends[OF delete_write_failed(2)] have none: "delete_after = None" by simp
+  show ?thesis by (rule link_expected_safe_transfer[OF assms(3)]) (use delete_write_failed S none in auto)
 qed
 
 text \<open>

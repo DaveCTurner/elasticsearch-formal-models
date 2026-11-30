@@ -166,7 +166,8 @@ lemma system_step_deleter:
                   (delete_view (system_common sys))
                   event
                   (system_delete sys')
-                  shared')"
+                  shared')
+         \<or> system_delete sys' = None"
   using assms
 proof (cases rule: system_step.cases)
   case (delete_alone delete_after shared_after)
@@ -183,6 +184,10 @@ next
 next
   case (delete_report reported_generation reported_shards delete_after sip_after)
   then show ?thesis by auto
+next
+  case (delete_write_failed key delete_after shared_after sip_after)
+  then have "delete_after = None" using dc_g3_failed_delete_ends by blast
+  with delete_write_failed show ?thesis by simp
 next
   case (delete_list request delete_after removal_after)
   then show ?thesis by auto
@@ -266,7 +271,7 @@ proof -
   next
     assume "index \<in> delete_indices (system_delete sys')"
     from system_step_deleter[OF assms(8)] show ?thesis
-    proof
+    proof (elim disjE)
       assume "system_delete sys' = system_delete sys"
       with \<open>index \<in> delete_indices (system_delete sys')\<close>
       show ?thesis by (simp add: live_indices_def)
@@ -285,6 +290,10 @@ proof -
                                            shared'" by blast
       from delete_step_live[OF assms(2,3,4,5) this] \<open>index \<in> delete_indices (system_delete sys')\<close>
       show ?thesis by auto
+    next
+    assume "system_delete sys' = None"
+    with \<open>index \<in> delete_indices (system_delete sys')\<close>
+    show ?thesis by (simp add: delete_indices_def)
     qed
   next
     assume "index \<in> restore_indices (system_restore sys')"

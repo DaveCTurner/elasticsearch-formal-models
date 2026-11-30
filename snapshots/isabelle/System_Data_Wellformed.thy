@@ -481,7 +481,7 @@ proof -
   qed
   moreover have "delete_data_wellformed (system_delete sys')"
     using system_step_deleter[OF step]
-  proof
+  proof (elim disjE)
     assume "system_delete sys' = system_delete sys"
     with delete_wellformed show ?thesis by simp
   next
@@ -499,6 +499,9 @@ proof -
                                          shared'" by blast
     from delete_step_data_wellformed[OF this delete_wellformed]
     show ?thesis .
+  next
+  assume "system_delete sys' = None"
+  then show ?thesis by (simp add: delete_data_wellformed_def)
   qed
   ultimately show ?thesis by (simp add: link_data_wellformed_def)
 qed

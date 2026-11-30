@@ -739,7 +739,7 @@ lemma link_runs_minted_step:
 proof -
   note mono = system_step_minted_mono[OF assms(3)]
   from system_step_deleter[OF assms(3)] show ?thesis
-  proof
+  proof (elim disjE)
     assume "system_delete sys' = system_delete sys"
     with assms(2) mono show ?thesis by (auto simp: link_runs_minted_def)
   next
@@ -758,6 +758,9 @@ proof -
     from delete_step_run_containers[OF this] assms(1,2) mono
     show ?thesis
       by (auto simp: link_runs_minted_def link_store_minted_def delete_view_def; blast)
+  next
+  assume "system_delete sys' = None"
+  then show ?thesis by (simp add: link_runs_minted_def)
   qed
 qed
 
