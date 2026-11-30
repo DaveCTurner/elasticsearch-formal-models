@@ -13,6 +13,8 @@ primrec record_generation :: "shard_snapshot \<Rightarrow> (index_id \<times> sh
   | "record_generation (Write_generation snapshot_id index shard history) = None"
   | "record_generation (Upload_data snapshot_id index shard new files outstanding history) = Some (index, shard, new)"
   | "record_generation (Report_result snapshot_id index shard new history) = Some (index, shard, new)"
+  | "record_generation (Clone_write_snapshot snapshot_id index shard history files) = None"
+  | "record_generation (Clone_write_generation snapshot_id index shard history files) = None"
 
 definition link_flight_removals :: "system \<Rightarrow> bool"
   where "link_flight_removals sys =
@@ -76,12 +78,15 @@ lemma record_generation_start [simp]:
 
 lemma shard_step_flight:
   assumes step: "shard_snapshotter_step records shared event records' shared'"
+    and guarantee: "shard_guarantee records shared"
     and present: "records' key = Some operation'"
     and generation: "record_generation operation' = Some (index, shard, new)"
   shows "(\<exists>operation. records key = Some operation
                       \<and> record_generation operation = Some (index, shard, new))
-         \<or> (\<exists>snapshot_id history reused new_files.
-               records key = Some (Write_generation snapshot_id index shard history)
+         \<or> (\<exists>snapshot_id history reused new_files operation.
+               records key = Some operation
+               \<and> shard_position_target operation = (snapshot_id, index, shard)
+               \<and> record_history operation = Some history
                \<and> reused \<subseteq> listed_files history
                \<and> new \<notin> chosen_uuids shared
                \<and> data_file_uuid ` new_files \<inter> chosen_uuids shared = {}
@@ -91,13 +96,25 @@ lemma shard_step_flight:
                                   history
                                   (snapshot_name_of snapshot_id)
                                   (reused \<union> new_files))))"
-  using assms
+proof -
+  have clone_ok: "\<And>other snapshot_id index shard history files.
+      records other = Some (Clone_write_generation snapshot_id index shard history files)
+      \<Longrightarrow> files \<subseteq> listed_files history"
+  proof -
+    fix other snapshot_id index shard history files
+    assume rec: "records other = Some (Clone_write_generation snapshot_id index shard history files)"
+    from shard_guarantee_sound[OF guarantee rec] show "files \<subseteq> listed_files history"
+      by (simp add: shard_record_sound_def)
+  qed
+  show ?thesis
+  using step present generation
   unfolding shard_snapshotter_step_def start_shard_snapshot_def read_shard_generation_blob_def
     write_generation_blob_def upload_data_blob_def write_shard_level_snapshot_blob_def
     report_shard_result_def write_blob_Write_succeeded write_blob_atomic_def write_blob_effect_def
     fail_shard_snapshot_def fail_read_history_def fail_write_generation_def fail_upload_data_def
     fail_write_shard_level_snapshot_blob_def start_shard_clone_def write_clone_snapshot_blob_def write_clone_generation_blob_def fail_write_clone_snapshot_blob_def fail_write_clone_generation_blob_def abandon_shard_snapshot_def answer_shard_status_def
-  by (elim disjE exE conjE) (auto split: if_splits option.splits)
+  by (elim disjE exE conjE) (auto dest: clone_ok split: if_splits option.splits)
+qed
 
 definition link_held_pending_blobs :: "system \<Rightarrow> bool"
   where "link_held_pending_blobs sys =
@@ -226,7 +243,9 @@ proof (intro allI impI)
                                                                          removals)"
       by simp
     from present' after have pa: "shard_after key = Some operation'" by simp
-    from shard_step_flight[OF sstep pa generation']
+    from guarantee have sguarantee: "shard_guarantee (system_shard sys) (shard_view (system_common sys))"
+      by (simp add: system_guarantee_def)
+    from shard_step_flight[OF sstep sguarantee pa generation']
     show ?thesis
     proof
       assume "\<exists>operation. system_shard sys key = Some operation
@@ -235,8 +254,10 @@ proof (intro allI impI)
         "record_generation operation = Some (index, shard, new)" by blast
       from carry[OF this dbefore] show ?thesis .
     next
-      assume "\<exists>snapshot_id history reused new_files.
-          system_shard sys key = Some (Write_generation snapshot_id index shard history)
+      assume "\<exists>snapshot_id history reused new_files operation.
+          system_shard sys key = Some operation
+          \<and> shard_position_target operation = (snapshot_id, index, shard)
+          \<and> record_history operation = Some history
           \<and> reused \<subseteq> listed_files history
           \<and> new \<notin> chosen_uuids (shard_view (system_common sys))
           \<and> data_file_uuid ` new_files \<inter> chosen_uuids (shard_view (system_common sys)) = {}
@@ -246,8 +267,10 @@ proof (intro allI impI)
                              history
                              (snapshot_name_of snapshot_id)
                              (reused \<union> new_files)))"
-      then obtain snapshot_id history reused new_files where
-        has_record: "system_shard sys key = Some (Write_generation snapshot_id index shard history)"
+      then obtain snapshot_id history reused new_files operation where
+        has_record: "system_shard sys key = Some operation"
+        and target: "shard_position_target operation = (snapshot_id, index, shard)"
+        and history_of: "record_history operation = Some history"
         and reused: "reused \<subseteq> listed_files history"
         and new_fresh: "new \<notin> chosen_uuids (system_common sys)"
         and files_fresh: "data_file_uuid ` new_files \<inter> chosen_uuids (system_common sys) = {}"
@@ -262,22 +285,24 @@ proof (intro allI impI)
         by (simp add: system_guarantee_def)
       then have "shard_record_sound
                      key
-                     (Write_generation snapshot_id index shard history)
+                     operation
                      (shard_view (system_common sys))"
         using has_record by (cases key) (simp add: shard_guarantee_def)
       then have "key = (index, shard)"
-        using shard_record_matches_key_key[of key "Write_generation snapshot_id index shard history" snapshot_id index shard]
+        using shard_record_matches_key_key[of key operation snapshot_id index shard] target
         by (simp add: shard_record_sound_def)
       then have key: "key = (index, shard)" .
       from init[unfolded link_records_init_def, rule_format, OF has_record]
       obtain generation_before entry where
         entry_member: "entry \<in> set (entries (system_sip sys))"
         and init_status: "shards entry key = Some (Shard_Snapshot_Status.Shard_init generation_before)"
-        and previous: "record_previous_ok
+        and previous_ok: "record_previous_ok
                            (system_store (system_common sys))
                            key
-                           (Write_generation snapshot_id index shard history)
+                           operation
                            generation_before" by blast
+      from previous_ok history_of have previous: "history_follows (system_store (system_common sys)) key history generation_before"
+        by (simp add: record_previous_ok_history)
       from delete_emit_position_ok[OF guarantee dbefore]
       have dok: "delete_position_ok (delete_view (system_common sys))
            (Emit_removal_list run rewrite_map new_data published removals)" .

@@ -402,6 +402,8 @@ primrec record_history :: "shard_snapshot \<Rightarrow> shard_snapshot_files opt
   | "record_history (Write_generation snapshot_id index shard history) = Some history"
   | "record_history (Upload_data snapshot_id index shard new files outstanding history) = Some history"
   | "record_history (Report_result snapshot_id index shard new history) = Some history"
+  | "record_history (Clone_write_snapshot snapshot_id index shard history files) = Some history"
+  | "record_history (Clone_write_generation snapshot_id index shard history files) = Some history"
 
 primrec record_previous_ok ::
   "repository_blob_store \<Rightarrow> index_id \<times> shard_id \<Rightarrow> shard_snapshot \<Rightarrow> shard_generation \<Rightarrow> bool"
@@ -433,6 +435,26 @@ primrec record_previous_ok ::
          generation_before
      =
        history_follows store key history generation_before"
+  | "record_previous_ok
+         store
+         key
+         (Clone_write_snapshot snapshot_id index shard history files)
+         generation_before
+     =
+       history_follows store key history generation_before"
+  | "record_previous_ok
+         store
+         key
+         (Clone_write_generation snapshot_id index shard history files)
+         generation_before
+     =
+       history_follows store key history generation_before"
+
+lemma record_previous_ok_history:
+  assumes "record_history operation = Some history"
+  shows "record_previous_ok store key operation generation_before
+         \<longleftrightarrow> history_follows store key history generation_before"
+  using assms by (cases operation) auto
 
 definition link_records_init :: "system \<Rightarrow> bool"
   where "link_records_init sys =
@@ -531,7 +553,16 @@ lemma shard_step_records_init:
                                                          snapshot_id
                                                          (fst key)
                                                          (snd key)
-                                                         previous))"
+                                                         previous))
+         \<or> (records key = None
+            \<and> (\<exists>snapshot_id previous history files. Init_shard_snapshot_status
+                                          snapshot_id
+                                          (fst key)
+                                          (snd key)
+                                          (Shard_generation previous) \<in> shard_snapshot_statuses shared
+                                      \<and> operation' = Clone_write_snapshot snapshot_id (fst key) (snd key) history files
+                                      \<and> shard_store shared (Shard_generation_blob (fst key) (snd key) previous)
+                                          = Some (Shard_generation_content history)))"
   using assms
   unfolding shard_snapshotter_step_def start_shard_snapshot_def read_shard_generation_blob_def
     write_generation_blob_def upload_data_blob_def write_shard_level_snapshot_blob_def
@@ -726,6 +757,13 @@ proof (intro allI impI)
           "system_shard sys key = None"
           "Init_shard_snapshot_status snapshot_id (fst key) (snd key) previous \<in> shard_snapshot_statuses (shard_view (system_common sys))"
           "operation' = shard_start_position snapshot_id (fst key) (snd key) previous"
+      | (clone_start) snapshot_id previous history files where
+          "system_shard sys key = None"
+          "Init_shard_snapshot_status snapshot_id (fst key) (snd key) (Shard_generation previous)
+             \<in> shard_snapshot_statuses (shard_view (system_common sys))"
+          "operation' = Clone_write_snapshot snapshot_id (fst key) (snd key) history files"
+          "shard_store (shard_view (system_common sys)) (Shard_generation_blob (fst key) (snd key) previous)
+           = Some (Shard_generation_content history)"
       using shapes by blast
     then show ?thesis
     proof cases
@@ -830,6 +868,28 @@ proof (intro allI impI)
       have b: "snapshot entry = fst (shard_position_target operation')"
         using op named by (cases previous) auto
       have c: "snapshot entry' = fst (shard_position_target operation')" using entry'(2) b by simp
+      show ?thesis using entry'(1,3) c a by blast
+    next
+      case clone_start
+      then have status: "Init_shard_snapshot_status snapshot_id (fst key) (snd key) (Shard_generation previous)
+                           \<in> system_snapshot_statuses (system_common sys)"
+        and op: "operation' = Clone_write_snapshot snapshot_id (fst key) (snd key) history files"
+        and content: "system_store (system_common sys) (Shard_generation_blob (fst key) (snd key) previous)
+                      = Some (Shard_generation_content history)"
+        by (simp_all add: shard_view_def)
+      from statuses[unfolded link_snapshot_statuses_exact_def, rule_format, OF status]
+      obtain entry where
+        member: "entry \<in> set (entries (system_sip sys))" and named: "snapshot entry = snapshot_id"
+        and init: "shards entry (fst key, snd key) = Some (Shard_Snapshot_Status.Shard_init (Shard_generation previous))" by blast
+      from init have init': "shards entry key = Some (Shard_Snapshot_Status.Shard_init (Shard_generation previous))" by simp
+      from survive[OF member init'] obtain entry' where
+        entry': "entry' \<in> set (entries (system_sip sys'))" "snapshot entry' = snapshot entry"
+        "shards entry' key = Some (Shard_Snapshot_Status.Shard_init (Shard_generation previous))" by blast
+      have ok0: "record_previous_ok (system_store (system_common sys)) key operation' (Shard_generation previous)"
+        using op content by (auto simp: history_follows_def)
+      note a = stays[OF member init' ok0]
+      have c: "snapshot entry' = fst (shard_position_target operation')"
+        using op named entry'(2) by simp
       show ?thesis using entry'(1,3) c a by blast
     qed
   qed

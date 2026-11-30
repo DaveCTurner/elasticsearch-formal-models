@@ -186,6 +186,21 @@ proof -
                                (system_shard sys)
                                (shard_view (system_common sys))
                                (system_shard sys')
+                               shared'
+                         \<or> start_shard_clone
+                               (system_shard sys)
+                               (shard_view (system_common sys))
+                               (system_shard sys')
+                               shared'
+                         \<or> write_clone_snapshot_blob
+                               (system_shard sys)
+                               (shard_view (system_common sys))
+                               (system_shard sys')
+                               shared'
+                         \<or> write_clone_generation_blob
+                               (system_shard sys)
+                               (shard_view (system_common sys))
+                               (system_shard sys')
                                shared'"
     by (simp add: shard_snapshotter_step_def)
   from cases show ?thesis
@@ -370,6 +385,123 @@ proof -
         then have "snapshot_id \<in> entry_snapshots (system_sip sys)" by (auto simp: entry_snapshots_def)
         with name show ?thesis by (auto simp: newly_ok_def)
       qed
+    qed
+  next
+    assume start_clone: "start_shard_clone
+                             (system_shard sys)
+                             (shard_view (system_common sys))
+                             (system_shard sys')
+                             shared'"
+    then obtain snapshot source index shard previous history files where
+      none: "system_shard sys (index, shard) = None"
+      and update: "system_shard sys' = (system_shard sys)((index, shard) \<mapsto> Clone_write_snapshot
+                                                                                 snapshot
+                                                                                 index
+                                                                                 shard
+                                                                                 history
+                                                                                 files)"
+      unfolding start_shard_clone_def by blast
+    from start_clone have same: "shared' = shard_view (system_common sys)" by (rule start_shard_clone_shared)
+    from m have "blob_name \<in> shard_protects (system_shard sys) shared'
+         \<union> record_relied_blobs (shard_store shared') (Clone_write_snapshot snapshot index shard history files)"
+      using shard_protects_insert[where records = "system_shard sys" and key = "(index, shard)"
+          and operation = "Clone_write_snapshot snapshot index shard history files" and shared = shared', OF none]
+        update
+      by simp
+    with same have "blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))
+                    \<or> blob_name \<in> stored_data_blobs index shard (listed_files history)"
+      by simp
+    then show ?thesis
+    proof
+      assume "blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))"
+      then show ?thesis by blast
+    next
+      assume relied: "blob_name \<in> stored_data_blobs index shard (listed_files history)"
+      from live' have init: "link_records_init sys'" by (simp add: live_set_def live_set_held_def)
+      have "system_shard sys' (index, shard) = Some (Clone_write_snapshot snapshot index shard history files)"
+        using update by simp
+      from init[unfolded link_records_init_def, rule_format, OF this]
+      obtain generation_before entry where entry: "entry \<in> set (entries (system_sip sys'))"
+        and shards: "shards entry (index, shard) = Some (Shard_Snapshot_Status.Shard_init generation_before)"
+        and ok: "record_previous_ok
+                     (system_store (system_common sys'))
+                     (index, shard)
+                     (Clone_write_snapshot snapshot index shard history files)
+                     generation_before"
+        by blast
+      from ok have follows: "history_follows (system_store (system_common sys')) (index, shard) history generation_before"
+        by simp
+      then show ?thesis
+      proof (simp add: history_follows_def, elim disjE conjE exE)
+        assume "history = Map.empty"
+        with relied show ?thesis by (simp add: listed_files_def stored_data_blobs_def)
+      next
+        fix previous'
+        assume gen: "generation_before = Shard_generation previous'"
+          and content: "system_store (system_common sys') (Shard_generation_blob index shard previous')
+                        = Some (Shard_generation_content history)"
+        with entry shards have "held_generation sys' index shard previous'"
+          by (auto simp: held_generation_def shard_held_def)
+        moreover from relied content have "blob_name \<in> generation_blobs
+                                                                  (system_store (system_common sys'))
+                                                                  index
+                                                                  shard
+                                                                  previous'"
+          by (auto simp: generation_blobs_def blob_children_def stored_data_blobs_def)
+        ultimately show ?thesis by (auto simp: newly_ok_def)
+      qed
+    qed
+  next
+    assume wcs: "write_clone_snapshot_blob
+                     (system_shard sys)
+                     (shard_view (system_common sys))
+                     (system_shard sys')
+                     shared'"
+    note F = shard_protects_write_clone_snapshot_blob[OF wcs shard_g]
+    obtain snapshot_id index shard history files where sub: "shard_protects (system_shard sys') shared'
+          \<subseteq> shard_protects (system_shard sys) (shard_view (system_common sys))
+            \<union> {Shard_snapshot_blob index shard snapshot_id}"
+      and has_record: "system_shard sys (index, shard) = Some (Clone_write_snapshot snapshot_id index shard history files)"
+      using F by metis
+    have "blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))
+            \<union> {Shard_snapshot_blob index shard snapshot_id}"
+      by (rule subsetD[OF sub m])
+    then show ?thesis
+    proof
+      assume "blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))"
+      then show ?thesis by (rule disjI1)
+    next
+      assume name: "blob_name \<in> {Shard_snapshot_blob index shard snapshot_id}"
+      from live have init: "link_records_init sys" by (simp add: live_set_def live_set_held_def)
+      from init[unfolded link_records_init_def, rule_format, OF has_record]
+      obtain generation_before entry where "entry \<in> set (entries (system_sip sys))"
+        and "snapshot entry = fst (shard_position_target (Clone_write_snapshot snapshot_id index shard history files))"
+        by blast
+      then have "snapshot_id \<in> entry_snapshots (system_sip sys)" by (auto simp: entry_snapshots_def)
+      with name show ?thesis by (auto simp: newly_ok_def)
+    qed
+  next
+    assume wcg: "write_clone_generation_blob
+                     (system_shard sys)
+                     (shard_view (system_common sys))
+                     (system_shard sys')
+                     shared'"
+    note F = shard_protects_write_clone_generation_blob[OF wcg shard_g]
+    obtain snapshot_id index shard history files new_generation where sub: "shard_protects (system_shard sys') shared'
+          \<subseteq> shard_protects (system_shard sys) (shard_view (system_common sys))
+            \<union> {Shard_generation_blob index shard new_generation}"
+      and fresh: "new_generation \<notin> chosen_uuids (shard_view (system_common sys))"
+      using F by metis
+    have "blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))
+            \<union> {Shard_generation_blob index shard new_generation}"
+      by (rule subsetD[OF sub m])
+    then show ?thesis
+    proof
+      assume "blob_name \<in> shard_protects (system_shard sys) (shard_view (system_common sys))"
+      then show ?thesis by (rule disjI1)
+    next
+      assume "blob_name \<in> {Shard_generation_blob index shard new_generation}"
+      with fresh chosen show ?thesis by (auto simp: newly_ok_def)
     qed
   qed
 qed

@@ -607,6 +607,138 @@ proof -
   ultimately show ?thesis using has_record by blast
 qed
 
+text \<open>
+  The write of the target's shard-level blob of a clone takes on the blob itself. The data blobs it
+  lists are files of the history, which the record relies on already.
+\<close>
+
+lemma shard_protects_write_clone_snapshot_blob:
+  assumes "write_clone_snapshot_blob records shared records' shared'"
+    and "shard_guarantee records shared"
+  shows "\<exists>snapshot index shard history files.
+           shard_protects records' shared'
+             \<subseteq> shard_protects records shared
+               \<union> {Shard_snapshot_blob index shard snapshot}
+           \<and> records (index, shard) = Some (Clone_write_snapshot snapshot index shard history files)"
+proof -
+  from assms(1) obtain snapshot index shard history files response where
+    has_record: "records (index, shard) = Some (Clone_write_snapshot snapshot index shard history files)"
+    and wrote: "(Write_succeeded, shard_store shared') \<in>
+                  write_blob
+                      False
+                      (Shard_snapshot_blob index shard snapshot)
+                      (Shard_snapshot_content files)
+                      (shard_store shared)"
+    and update: "records' = records((index, shard) \<mapsto> Clone_write_generation snapshot index shard history files)"
+    by (auto simp: write_clone_snapshot_blob_def)
+  from wrote have store: "shard_store shared' = (shard_store shared)
+                            (Shard_snapshot_blob index shard snapshot \<mapsto> Shard_snapshot_content files)"
+    by (simp add: write_blob_overwrite)
+  have frame: "\<forall>blob_name. blob_name \<noteq> Shard_snapshot_blob index shard snapshot
+                 \<longrightarrow> shard_store shared' blob_name = shard_store shared blob_name"
+    by (simp add: store)
+  from shard_guarantee_sound[OF assms(2) has_record]
+  have files: "files \<subseteq> listed_files history"
+    by (auto simp: shard_record_sound_def)
+  have "shard_protects records' shared' \<subseteq> shard_protects records shared
+          \<union> record_relied_blobs (shard_store shared')
+              (Clone_write_generation snapshot index shard history files)"
+    by (rule shard_protects_replace_some[where key = "(index, shard)", OF other_records_read_blobs_same[OF assms(2) frame] update])
+      simp_all
+  moreover have "record_relied_blobs (shard_store shared')
+                    (Clone_write_generation snapshot index shard history files)
+                  \<subseteq> shard_protects records shared \<union> {Shard_snapshot_blob index shard snapshot}"
+  proof -
+    have old: "record_relied_blobs (shard_store shared) (Clone_write_snapshot snapshot index shard history files)
+                \<subseteq> shard_protects records shared"
+      by (rule shard_protects_record[of records "(index, shard)" _ shared, OF has_record])
+    show ?thesis
+    proof
+      fix blob_name
+      assume "blob_name \<in> record_relied_blobs (shard_store shared')
+                (Clone_write_generation snapshot index shard history files)"
+      then have "blob_name = Shard_snapshot_blob index shard snapshot
+                 \<or> blob_name \<in> stored_data_blobs index shard (listed_files history)
+                 \<or> blob_name \<in> stored_data_blobs index shard files"
+        by (auto simp: store blob_children_def)
+      with old files show "blob_name \<in> shard_protects records shared
+                              \<union> {Shard_snapshot_blob index shard snapshot}"
+        by (auto simp: stored_data_blobs_def)
+    qed
+  qed
+  ultimately show ?thesis using has_record by blast
+qed
+
+text \<open>
+  The write of the new generation blob of a clone takes on the blob itself, with a fresh name. The
+  data blobs it lists are those of the history, which the record relies on already.
+\<close>
+
+lemma shard_protects_write_clone_generation_blob:
+  assumes "write_clone_generation_blob records shared records' shared'"
+    and "shard_guarantee records shared"
+  shows "\<exists>snapshot index shard history files new_generation.
+           shard_protects records' shared'
+             \<subseteq> shard_protects records shared
+               \<union> {Shard_generation_blob index shard new_generation}
+           \<and> new_generation \<notin> chosen_uuids shared
+           \<and> records (index, shard) = Some (Clone_write_generation snapshot index shard history files)"
+proof -
+  from assms(1) obtain snapshot index shard history files new_generation where
+    has_record: "records (index, shard) = Some (Clone_write_generation snapshot index shard history files)"
+    and fresh: "new_generation \<notin> chosen_uuids shared"
+    and wrote: "(Write_succeeded, shard_store shared') \<in>
+                  write_blob
+                      False
+                      (Shard_generation_blob index shard new_generation)
+                      (Shard_generation_content (with_added_snapshot history (snapshot_name_of snapshot) files))
+                      (shard_store shared)"
+    and update: "records' = records((index, shard) \<mapsto> Report_result snapshot index shard new_generation history)"
+    by (auto simp: write_clone_generation_blob_def)
+  define entries where "entries = with_added_snapshot history (snapshot_name_of snapshot) files"
+  from wrote have store: "shard_store shared' = (shard_store shared)
+                            (Shard_generation_blob index shard new_generation \<mapsto> Shard_generation_content entries)"
+    by (simp add: write_blob_overwrite entries_def)
+  have frame: "\<forall>blob_name. blob_name \<noteq> Shard_generation_blob index shard new_generation
+                 \<longrightarrow> shard_store shared' blob_name = shard_store shared blob_name"
+    by (simp add: store)
+  from shard_guarantee_sound[OF assms(2) has_record]
+  have files: "files \<subseteq> listed_files history"
+    and snapshot_present: "shard_store shared (Shard_snapshot_blob index shard snapshot) = Some (Shard_snapshot_content files)"
+    by (auto simp: shard_record_sound_def)
+  have listed: "listed_files entries \<subseteq> listed_files history \<union> files"
+    unfolding entries_def by (rule listed_files_with_added_snapshot_subset)
+  have "shard_protects records' shared' \<subseteq> shard_protects records shared
+          \<union> record_relied_blobs (shard_store shared')
+              (Report_result snapshot index shard new_generation history)"
+    by (rule shard_protects_replace_some[where key = "(index, shard)", OF other_records_read_blobs_same[OF assms(2) frame] update])
+      simp_all
+  moreover have "record_relied_blobs (shard_store shared')
+                    (Report_result snapshot index shard new_generation history)
+                  \<subseteq> shard_protects records shared \<union> {Shard_generation_blob index shard new_generation}"
+  proof -
+    have old: "record_relied_blobs (shard_store shared) (Clone_write_generation snapshot index shard history files)
+                \<subseteq> shard_protects records shared"
+      by (rule shard_protects_record[of records "(index, shard)" _ shared, OF has_record])
+    have snap_ne: "Shard_snapshot_blob index shard snapshot \<noteq> Shard_generation_blob index shard new_generation" by simp
+    show ?thesis
+    proof
+      fix blob_name
+      assume "blob_name \<in> record_relied_blobs (shard_store shared')
+                (Report_result snapshot index shard new_generation history)"
+      then have "blob_name = Shard_generation_blob index shard new_generation
+                 \<or> blob_name = Shard_snapshot_blob index shard snapshot
+                 \<or> blob_name \<in> stored_data_blobs index shard (listed_files entries)
+                 \<or> blob_name \<in> stored_data_blobs index shard files"
+        using snap_ne snapshot_present by (auto simp: store blob_children_def)
+      with old files listed snapshot_present show "blob_name \<in> shard_protects records shared
+                                      \<union> {Shard_generation_blob index shard new_generation}"
+        by (auto simp: blob_children_def stored_data_blobs_def)
+    qed
+  qed
+  ultimately show ?thesis using has_record fresh by blast
+qed
+
 text \<open>The report removes the record, and the footprint shrinks by its blobs.\<close>
 
 lemma shard_protects_report:
