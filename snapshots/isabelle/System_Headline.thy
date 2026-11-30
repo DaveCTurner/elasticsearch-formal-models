@@ -57,8 +57,11 @@ text \<open>
     would otherwise let a later delete drop an index under the running restore); JAVA-14 and A14 (a
     create refuses the name of a snapshot in an unresolved root, because the name is checked when a
     create starts and not when it finalizes); A15 (the root generation blob is written atomically);
-    A17 (a late write of a data, metadata or shard generation blob has a fresh name, so it only leaks).
-    The remaining open questions are Q1 to Q6 of that file, each with the model's standing answer.
+    A17 (a late write of a data, metadata or shard generation blob has a fresh name, so it only leaks);
+    JAVA-15 and A18 (the remote reader's read of a root blob finds the data its listing showed, or
+    fails: a root removed by a cleanup could otherwise be re-created by the late landing of a failed
+    write, with data naming a snapshot that was never committed).
+    The remaining open questions are Q1 to Q7 of that file, each with the model's standing answer.
   \<^item> The remaining modelling guards, which restrict the executions: the delete's targets are among the
     snapshots of the data it reads (@{text "targets \<subseteq> snapshots old"}), @{const restore_starts_safe}
     (JAVA-9), @{const create_indices_ok} (JAVA-12) and @{text create_name_ok}. The guards on the start of

@@ -3,7 +3,7 @@
 This directory will hold an Isabelle/HOL model of the Elasticsearch snapshot
 state machine, with machine-checked proofs of its key safety properties. This
 file is the plan: goals, definitions, headline theorems, assumptions and
-milestones. Milestones M1 to M7 are built: the components (shard snapshotter, root protocol, finalizer, delete and
+milestones. Milestones M1 to M8 are built: the components (shard snapshotter, root protocol, finalizer, delete and
 removal tails, restore, snapshots in progress), their composition into one system, the use-case and headline
 theorems over it (`System_Headline`), and the first faults (failed and ambiguous writes, partial bulk deletes,
 partial blobs, late root writes, the zombie master and ambiguous cluster-state tasks); M8.1 (the remote reader) is built; the milestones M9 onwards are not. `steps/README.md` has the status
@@ -271,7 +271,7 @@ changes. See JAVA_ISSUES.md.
 - `created_snapshot_restorable` needs no `delete_started` premise: the data at the safe generation is intact whatever a delete has done. `delete_is_all_or_nothing` is stated for the safe generation (D77).
 - `no_lost_updates` is about a root generation blob written in a step (it contains every snapshot finalized then and not under delete, except the stale root that a late landing creates at a generation not above the safe one, A17); `finalized_stays` gives the rest.
 - `generation_monotonic` has no `reset_step`: no rule lowers the safe generation, and `generations_ordered` shows `mark_repo_corrupted` never fires.
-- `repository_never_corrupted` and `scheduling_exclusion` are as sketched. `failed_shard_not_claimed` is M9; `remote_observed_snapshot_restorable` is built (M8.1) in `System_Remote_Reader`, which imports `System_Headline`.
+- `repository_never_corrupted` and `scheduling_exclusion` are as sketched. `failed_shard_not_claimed` is M9; `remote_observed_snapshot_restorable` is built in `System_Remote_Reader`, which imports `System_Headline`.
 
 | Sketch | System-layer theorem |
 | --- | --- |

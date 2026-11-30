@@ -154,6 +154,16 @@ Rules of `system_step` and of the fault theories (`Root_Protocol_Fault_*`, `Fina
 | ambiguous cluster-state task | `SnapshotsService.handleFinalizationFailure` (2651), `UpdateNodeIdsForRemovalTask.onFailure` (1397) | the task's step followed by `master_deposed` | no rule of its own | |
 | the retried create | `SnapshotsService.createSnapshot` with the request's uuid (JAVA-8, assumed fixed) | a second `Create_snapshot` step | a fresh snapshot id (A3) | |
 
+## The remote reader (`Remote_Reader_Contract`, `System_Remote_Reader`)
+
+The reader is a world beside `system` (not a participant of `system_step`): its steps change no shared state.
+
+| Rule | Java | Atomicity | Abstraction | Name |
+| --- | --- | --- | --- | --- |
+| `reader_step` listing (the first disjunct) | `BlobStoreRepository.latestIndexBlobId` (3442), reached from `getRepositoryData` (2557) on a read-only repository | one listing of the repository root; the highest `index-<generation>` | a listing is any pair of the history of highest roots (a stale listing is allowed); `index.latest` is excluded (A10) | none |
+| `reader_step` read (the second disjunct) | `BlobStoreRepository.getRepositoryData(long)` (2952), reading `index-<generation>` | one atomic read (A9); enabled only when the blob holds the listed data (A18, JAVA-15, open) | an absent root is a clean failure (no step) | none |
+| `reader_step` restore (the third disjunct) | `BlobStoreRepository.restoreShard` (3890), the reads of the snapshot's blobs | one outcome per snapshot: every blob found or not | the restore is the blob part of `restorable` (`restorable_data`) | none |
+
 ## Naming deviations
 
 | Model | Java | Reason |
