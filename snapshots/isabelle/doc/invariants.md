@@ -269,3 +269,5 @@ A non-atomic write that creates a blob can fail and leave a partial blob (`Parti
 - `link_unresolved_roots` (and `unresolved_blobs_adoptable`): a root above the safe generation OR an in-flight write above it has adoptable data or awaiting data at a writing position; unresolved data implies a resolving root operation (quiet, copy, `Fail_publish`). `system_unresolved` is kept by the adoption of the safe generation.
 - Extended with the in-flight data: `link_data_wellformed`, `link_generations_chosen`, `link_unresolved_sound`, `live_indices` (`inflight_data_indices`), `root_protects` (`inflight_blobs`), `root_rely` (`rely_root_inflight_stay`).
 - Headline: `no_lost_updates` has the late-landing exception (stale root at a generation not above the safe one); the others are unchanged.
+
+- M7.5 (D106): no new clause. The ambiguous task is a step plus `master_deposed`, and the retried create is a second create; `create_name_ok` (A14), `system_created` (A3) and the SIP name check are the guards, and `live_entries_created`, `live_fresh_snapshots`, `link_finalize_created` hold unchanged.

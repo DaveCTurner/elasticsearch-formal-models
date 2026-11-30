@@ -108,7 +108,7 @@ identifier yet (added when the data node is a separate actor).
   holds for it. Discharged by: SH-G1.
 - **SIP-R2 (finalize and delete report honestly).** `finalize_done` means FN-G1; `delete_done` means the new
   root is committed. Discharged by: FN-G1, DC-G1.
-- **SIP-R3 (register).** Tasks are atomic and a superseded master's tasks fail. Discharged by: CS-G1, CS-G2.
+- **SIP-R3 (register).** Tasks are atomic and a superseded master's tasks fail. Discharged by: CS-G1, CS-G2. M7.5: an applied task reported failed is the task's step followed by `master_deposed` (CS-G3, D106); a client's retried create is a second `Create_snapshot` with a fresh id (`system_created`) and the name guards (the entries, `create_name_ok`).
 
 ## Assumptions and Java issues this contract depends on (M5-C)
 

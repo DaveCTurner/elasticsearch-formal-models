@@ -89,3 +89,5 @@ Done (D104): the deposed master as a tenure with the cluster state frozen (CS-G2
 ## What M7.4 settled (second sub-deliverable) and what moves on
 
 Settled (D105): the late landing of a root write reported failed (`root_late_landing`, A17), the zombie without takeover (A16 stays). Every headline statement holds; `no_lost_updates` is restated with the stale-root exception. Moves to M7.5 and M11: second instances of Root, Finalize and Delete so the new master runs beside a zombie's operation (they need takeover for the entries), takeover itself (M11), the late landing of data, metadata and shard-generation blobs stays out of the model (A17: fresh names, leak only).
+
+Settled (M7.5, D106): ambiguous cluster-state tasks (the task's step plus `master_deposed`; the component's failure path only drops post-commit work, so the success path is an over-approximation) and the retried create (a second create with a fresh id; A3 is the JAVA-8 fix, not built unfixed). No theorem changes. M7 is complete; M8 onward. M11 must resolve the old session's entry and make the shard report idempotent (master-takeover.md).

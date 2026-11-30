@@ -48,7 +48,7 @@ blob, partial delete) have no model yet: every operation has one outcome.
 | --- | --- | --- | --- |
 | CS-G1 | stated | `Cluster_State`: `set_pending_generation_task`, `set_safe_generation_task`, `create_snapshot_task`, `report_shard_success_task`, `complete_snapshot_task`; each model rule applies one task as one step | Atomicity is how the rules are written. Nothing proves linearizability, and nothing needs to: there is one master. |
 | CS-G2 | not modelled | none | No master session, no zombie master. The preconditions of the tasks exist (`set_safe_generation_task` checks `generation` and `pending`) and never fail on a reachable state (`operation_generations`). M7 (zombies). |
-| CS-G3 | not modelled | none | Tasks are never ambiguous. M7. |
+| CS-G3 | modelled | none | An applied task reported failed is the task's step followed by `master_deposed` (D106); no new rule. |
 | CS-G4 | not modelled | none | The data node reads the state directly (`start_snapshot_shard`, `report_shard_generation`). Stale views come with the zombie data node (M7 with the zombie data node, M9). |
 | CS-G5 | not modelled | none | Deferred on purpose (JAVA-7). |
 
