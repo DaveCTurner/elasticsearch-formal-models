@@ -13,9 +13,11 @@ definition create_name_ok L216-L222
 definition restore_starts_safe L236-L241
 definition failed_finalize_orphans L249-L253
 definition failed_finalize_handed L260-L265
-definition failed_delete_orphans L273-L286
-inductive system_step L290-L552
-definition system.reachable L556-L559
-definition system_any_step L556-L559
-abbreviation system_reachable L561-L562
-definition others_step L571-L575
+definition failed_publish_orphans L279-L283
+definition failed_delete_orphans L285-L298
+definition failed_delete_publish_orphans L305-L309
+inductive system_step L313-L626
+definition system.reachable L630-L633
+definition system_any_step L630-L633
+abbreviation system_reachable L635-L636
+definition others_step L645-L649

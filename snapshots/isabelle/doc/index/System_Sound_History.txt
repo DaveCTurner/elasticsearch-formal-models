@@ -6,6 +6,6 @@ lemma system_step_sip_names L42-L46
 lemma names_step L48-L114
 lemma history_sound_finalize L126-L314
 lemma names_step_system L319-L332
-lemma link_history_sound_step L334-L600
-theorem history_sound_at_safe_generation L602-L618
-theorem delete_start_guards_implied L635-L651
+lemma link_history_sound_step L334-L594
+theorem history_sound_at_safe_generation L596-L612
+theorem delete_start_guards_implied L629-L645

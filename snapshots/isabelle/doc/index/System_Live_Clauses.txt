@@ -15,4 +15,4 @@ lemma sip_step_delete_done L197-L201
 lemma system_step_safe_generation L203-L216
 definition live_publications L226-L239
 lemma live_publications_initial L241-L248
-lemma live_publications_step L250-L391
+lemma live_publications_step L250-L399

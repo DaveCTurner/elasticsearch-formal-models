@@ -4,4 +4,4 @@ lemma unheld_step L26-L91
 lemma chain_entry_extends L98-L156
 lemma used_data_generation L158-L169
 lemma used_copy_generation L171-L178
-lemma link_handed_copy_step L180-L494
+lemma link_handed_copy_step L180-L488

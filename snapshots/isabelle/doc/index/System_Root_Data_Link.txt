@@ -8,4 +8,4 @@ lemma link_root_data_initial L66-L69
 lemma finalizer_await_leaves_rule L71-L75
 lemma delete_await_leaves_rule L77-L81
 lemma delete_write_sent_await L83-L94
-lemma link_root_data_step L96-L326
+lemma link_root_data_step L96-L370

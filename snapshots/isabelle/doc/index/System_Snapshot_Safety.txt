@@ -2,8 +2,8 @@
 definition finalized L15-L18
 definition delete_started L20-L23
 theorem created_snapshot_restorable L31-L48
-lemma safe_data_step L52-L221
-lemma delete_await_not_started L223-L238
-theorem finalized_stays L245-L291
-theorem no_lost_updates L300-L383
-theorem finalize_start_blobs_absent L396-L413
+lemma safe_data_step L52-L215
+lemma delete_await_not_started L217-L232
+theorem finalized_stays L239-L285
+theorem no_lost_updates L294-L377
+theorem finalize_start_blobs_absent L390-L407
