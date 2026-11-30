@@ -676,7 +676,9 @@ definition link_generations_chosen :: "system \<Rightarrow> bool"
      \<and> (\<forall>root_generation data. repository_data_at (system_store (system_common sys)) root_generation = Some data
           \<longrightarrow> data_generations_used (used_generations sys) data)
      \<and> finalize_generations_used (used_generations sys) (system_finalize sys)
-     \<and> delete_generations_used (used_generations sys) (system_delete sys))"
+     \<and> delete_generations_used (used_generations sys) (system_delete sys)
+     \<and> (\<forall>root_generation data. (root_generation, data) \<in> root_inflight (system_root sys)
+          \<longrightarrow> data_generations_used (used_generations sys) data))"
 
 lemma link_generations_chosen_initial:
   assumes "system_initial sys"
@@ -684,9 +686,9 @@ lemma link_generations_chosen_initial:
 proof -
   from assms have sip: "system_sip sys = initial_sip_state" and records: "system_shard sys = Map.empty"
     and store: "system_store (system_common sys) = Map.empty"
-    and "system_finalize sys = None" "system_delete sys = None"
+    and "system_finalize sys = None" "system_delete sys = None" "root_inflight (system_root sys) = {}"
     by (simp_all add: system_initial_def sip_initial_def shard_initial_def shard_view_def finalizer_initial_def
-        delete_initial_def)
+        delete_initial_def root_initial_def)
   then show ?thesis
     by (simp add: link_generations_chosen_def generations_fresh_def success_chain_ordered_def generations_used_def
         news_distinct_def news_of_def initial_sip_state_def used_generations_def finalize_generations_used_def
@@ -704,6 +706,8 @@ proof -
                     = Some data \<longrightarrow> data_generations_used (used_generations sys) data"
     and finalize: "finalize_generations_used (used_generations sys) (system_finalize sys)"
     and delete: "delete_generations_used (used_generations sys) (system_delete sys)"
+    and flight: "\<forall>root_generation data. (root_generation, data) \<in> root_inflight (system_root sys)
+                   \<longrightarrow> data_generations_used (used_generations sys) data"
     by (simp_all add: link_generations_chosen_def)
   note grow = used_generations_grow[OF guarantee distinct step]
   note news = system_step_news[OF guarantee distinct step]
@@ -977,7 +981,24 @@ proof -
           qed
         qed
         from system_step_root_blob_written[OF guarantee step None blob']
-        show ?thesis by (elim disjE) (use first stored' in auto)
+        show ?thesis
+        proof (elim disjE)
+          assume "\<exists>operation data'. root_operation (system_root sys) = Some operation
+                                    \<and> root_write_data operation = Some data'
+                                    \<and> Repository_data_blob data = Repository_data_blob data'"
+          then show ?thesis by (rule first)
+        next
+          assume "\<exists>data'. Repository_data_blob data = Repository_data_blob data'
+                        \<and> repository_data_at (system_store (system_common sys))
+                            (generation (system_metadata (system_common sys))) = Some data'"
+          then show ?thesis using stored' by auto
+        next
+          assume "\<exists>data'. Repository_data_blob data = Repository_data_blob data'
+                        \<and> (root_generation, data') \<in> root_inflight (system_root sys)"
+          then obtain data' where "data = data'" "(root_generation, data') \<in> root_inflight (system_root sys)"
+            by auto
+          with flight data_generations_used_mono[OF _ grow] show ?thesis by blast
+        qed
       next
         case (Some old)
         from system_step_store(1)[OF guarantee step, rule_format, of "Index_generation_blob root_generation"] Some blob'
@@ -989,7 +1010,49 @@ proof -
       qed
     qed
   qed
-  from sip' news(1) store' finalize' delete' show ?thesis by (simp add: link_generations_chosen_def)
+  have flight': "\<forall>root_generation data. (root_generation, data) \<in> root_inflight (system_root sys')
+                   \<longrightarrow> data_generations_used (used_generations sys') data"
+  proof (intro allI impI)
+    fix root_generation data
+    assume "(root_generation, data) \<in> root_inflight (system_root sys')"
+    from system_step_inflight[OF guarantee step this] show "data_generations_used (used_generations sys') data"
+    proof (elim disjE)
+      assume "(root_generation, data) \<in> root_inflight (system_root sys)"
+      with flight data_generations_used_mono[OF _ grow] show ?thesis by blast
+    next
+      assume "\<exists>operation. root_operation (system_root sys) = Some operation
+                           \<and> root_write_data operation = Some data"
+      then obtain operation where operation: "root_operation (system_root sys) = Some operation"
+        and written: "root_write_data operation = Some data" by blast
+      from root_data[unfolded link_root_data_def, rule_format, OF operation written]
+      show ?thesis
+      proof
+        assume "\<exists>snapshot_id expected existing.
+                  system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                                  snapshot_id
+                                                  expected
+                                                  existing
+                                                  data)"
+        with finalize have "data_generations_used (used_generations sys) data"
+          by (auto simp: finalize_generations_used_def)
+        from data_generations_used_mono[OF this grow] show ?thesis .
+      next
+        assume "\<exists>run rewrite_map.
+                  system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                                run
+                                                rewrite_map
+                                                data)"
+        with delete have "data_generations_used (used_generations sys) data"
+          by (auto simp: delete_generations_used_def)
+        from data_generations_used_mono[OF this grow] show ?thesis .
+      qed
+    next
+      assume "repository_data_at (system_store (system_common sys))
+                (generation (system_metadata (system_common sys))) = Some data"
+      with stored' show ?thesis by blast
+    qed
+  qed
+  from sip' news(1) store' finalize' delete' flight' show ?thesis by (simp add: link_generations_chosen_def)
 qed
 
 subsection \<open>The live set\<close>
