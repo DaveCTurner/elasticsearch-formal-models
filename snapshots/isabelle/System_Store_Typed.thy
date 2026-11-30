@@ -265,6 +265,7 @@ lemma link_store_typed_step:
   shows "link_store_typed sys'"
 proof -
   from guarantee have finalize_g: "finalizer_guarantee (system_finalize sys) (finalize_view (system_common sys))"
+    and delete_g: "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
     and removal_g: "system_removal.removal_guarantee (system_removal sys) (removal_shared_of sys)"
     by (simp_all add: system_guarantee_def)
   from typed have store: "store_typed (system_store (system_common sys))"

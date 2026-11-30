@@ -141,7 +141,8 @@ next
   case (delete_write_failed key delete_after shared_after sip_after)
   then have "delete_writes participants sys sys'"
     by (auto simp: delete_writes_def delete_fault_step_def
-        intro!: exI[of _ "Some (Delete_reported Delete_failed)"] exI[of _ shared_after] exI[of _ key])
+        intro!: exI[of _ "Some (Delete_reported Delete_failed)"] exI[of _ shared_after]
+        exI[of _ "fst key"] exI[of _ "snd key"])
   then show ?thesis by simp
 next
   case (removal_alone removal_after shared_after)
