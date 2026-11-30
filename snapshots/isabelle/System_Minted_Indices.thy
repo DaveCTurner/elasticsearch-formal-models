@@ -167,14 +167,22 @@ next
 next
   assume "write_clone_generation_blob records shared records' shared'"
   then obtain index shard new_generation snapshot history files response repository_store' where
-    current: "records (index, shard) = Some (Clone_write_generation snapshot index shard history files)"
+    current: "records (index, shard) = Some (Clone_write_generation
+                                                 snapshot
+                                                 index
+                                                 shard
+                                                 history
+                                                 files)"
     and written: "(Write_succeeded, repository_store') \<in> write_blob
                                                              False
                                                              (Shard_generation_blob
                                                                   index
                                                                   shard
                                                                   new_generation)
-                                                             (Shard_generation_content (with_added_snapshot history (snapshot_name_of snapshot) files))
+                                                             (Shard_generation_content (with_added_snapshot
+                                                                                            history
+                                                                                            (snapshot_name_of snapshot)
+                                                                                            files))
                                                              (shard_store shared)"
     and "shard_store shared' = repository_store'"
     unfolding write_clone_generation_blob_def by auto

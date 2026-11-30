@@ -764,7 +764,11 @@ qed (use assms(2,3) in \<open>auto intro!: bexI[of _ entry]\<close>)
 lemma system_snapshot_statuses_new:
   assumes "system_step participants sys sys'"
     and "status \<in> system_snapshot_statuses (system_common sys')" and "status \<notin> system_snapshot_statuses (system_common sys)"
-    and "\<forall>snapshot_id source_id index shard. status \<noteq> Clone_shard_status snapshot_id source_id index shard"
+    and "\<forall>snapshot_id source_id index shard. status \<noteq> Clone_shard_status
+                                                          snapshot_id
+                                                          source_id
+                                                          index
+                                                          shard"
   shows "\<exists>entry index shard previous. entry \<in> set (entries (system_sip sys))
                                       \<and> shards entry (index, shard) = Some (Shard_Snapshot_Status.Shard_init previous)
                                       \<and> status = Init_shard_snapshot_status

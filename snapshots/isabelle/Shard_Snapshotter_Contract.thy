@@ -388,7 +388,12 @@ definition write_clone_snapshot_blob ::
                (Shard_snapshot_blob index shard snapshot)
                (Shard_snapshot_content files)
                (shard_store shared)
-       \<and> records' = records((index, shard) \<mapsto> Clone_write_generation snapshot index shard history files)
+       \<and> records' = records((index, shard) \<mapsto> Clone_write_generation
+                                                 snapshot
+                                                 index
+                                                 shard
+                                                 history
+                                                 files)
        \<and> shared' = shared\<lparr>
          shard_store    := repository_store',
          overwrote_blob := (overwrote_blob shared
@@ -411,9 +416,17 @@ definition write_clone_generation_blob ::
            write_blob
                False
                (Shard_generation_blob index shard new_generation)
-               (Shard_generation_content (with_added_snapshot history (snapshot_name_of snapshot) files))
+               (Shard_generation_content (with_added_snapshot
+                                              history
+                                              (snapshot_name_of snapshot)
+                                              files))
                (shard_store shared)
-       \<and> records' = records((index, shard) \<mapsto> Report_result snapshot index shard new_generation history)
+       \<and> records' = records((index, shard) \<mapsto> Report_result
+                                                 snapshot
+                                                 index
+                                                 shard
+                                                 new_generation
+                                                 history)
        \<and> shared' = shared\<lparr>
          shard_store    := repository_store',
          chosen_uuids   := insert new_generation (chosen_uuids shared),
@@ -603,7 +616,10 @@ definition fail_write_clone_generation_blob ::
            write_blob
                False
                (Shard_generation_blob index shard new_generation)
-               (Shard_generation_content (with_added_snapshot history (snapshot_name_of snapshot) files))
+               (Shard_generation_content (with_added_snapshot
+                                              history
+                                              (snapshot_name_of snapshot)
+                                              files))
                (shard_store shared)
        \<and> records' = records((index, shard) := None)
        \<and> shared' = answer_shard_status

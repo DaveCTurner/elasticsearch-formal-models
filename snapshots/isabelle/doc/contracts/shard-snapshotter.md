@@ -56,6 +56,18 @@ in any order; write the shard-level `snap-<snapshot uuid>.dat`; report. On failu
 `snap-` write, delete the data blobs this shard snapshot uploaded, ignoring failure of that delete, and leave
 the new `index-` blob as an orphan.
 
+## The shard clone (M10.1, D124)
+
+`cloneShardSnapshot` is part of this component: the master runs it for a shard of a clone entry (the entry's `clone_source`; the
+status `INIT` is published with `Clone_shard_status target source index shard`). Positions `Clone_write_snapshot` (history and
+the source's `snap-` blob read, nothing written) and `Clone_write_generation` (target's `snap-` written, new generation blob
+not yet), then `Report_result`. Rules `start_shard_clone`, `write_clone_snapshot_blob`, `write_clone_generation_blob`, with
+failures that leave an orphan `snap-<target>` or an unreferenced `index-<new generation>` (nothing names them: SH-G3 and the
+orphans of D81). No data blob is written or read, and the written generation lists the source's files for the target, so the
+shared-blob safety of DC-G6 is the history's (`record_relied_blobs` for the positions). The clone is exclusive with a shard
+snapshot of the same shard through the one record slot. SH-G1 to SH-G5 and SH-R1 to SH-R3 hold for the clone positions
+(`Shard_Snapshotter_*` and the System_* footprint lemmas).
+
 ## Guarantees
 
 - **SH-G1 (success), M7.3.** 'Present' in SH-G1 means complete: a data blob, a shard-level `snap-` blob or a uuid-named generation blob whose write failed may stay partial under its name (JAVA-4); it is not present, the shard does not report success for it, and no generation lists it.

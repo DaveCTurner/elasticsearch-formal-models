@@ -265,7 +265,8 @@ next
     and read_source: "(Blob_content (Shard_snapshot_content files), store_after_source) \<in>
         read_blob (Shard_snapshot_blob index shard source) store_after_history"
     unfolding start_shard_clone_def by blast
-  with read_blob_store[OF read] read_blob_store[OF read_source] show ?thesis
+  with read_blob_store[OF read] read_blob_store[OF read_source]
+  show ?thesis
     by (intro exI[of _ "(index, shard)"]) auto
 next
   assume "write_clone_snapshot_blob records shared records' shared'"

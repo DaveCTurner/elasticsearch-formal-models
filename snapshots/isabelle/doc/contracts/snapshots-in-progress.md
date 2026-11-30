@@ -101,7 +101,10 @@ identifier yet (added when the data node is a separate actor).
   searchable snapshot is not deleted (`SDSB.checkConcurrentClonesAndRestores`), and a restore of a snapshot that a delete entry
   (`WAITING` or `STARTED`) covers is refused (`RestoreService.ensureSnapshotNotDeleted`). Both checks are master-service tasks
   on the same cluster state, so at most one of the two succeeds. A snapshot that is only in progress is not checked by the
-  delete. The model has the restore side only: restores and delete entries stay disjoint.
+  delete. The model has both sides: restores and delete entries stay disjoint, and a clone is an entry with
+  `clone_source` (M10.1, D125): `create_snapshot` refuses a source that a delete entry holds and `delete_request_allowed`
+  refuses a target that is the source of an entry (`sip_g7_clone_of_deleted_refused`, `sip_g7_delete_of_clone_source_refused`). The Java checks only completed
+  targets; a target in progress is aborted, and a clone entry that is a target is aborted like any other.
 - **SIP-G8 (terminal states).** `FAILED`, `ABORTED` and `MISSING` shard statuses are final. A node leaving
   fails its shard snapshots (`FAILED`, "node left the cluster during snapshot"). A pause for node removal
   followed by an abort resolves to `FAILED`.

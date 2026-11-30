@@ -373,3 +373,13 @@ M9 built the failed and missing shard statuses (`Shard_failed`, `Shard_missing`,
 Not modelled and not scheduled: a started shard that becomes MISSING and a missing shard at creation (the model treats both as failed shards); `knownFailures` (a queued shard fails with the copied failure; the model hands it over); the Java's race of a node that saw INIT before the abort (over-approximated).
 
 **Cut points.** No change made. Observations for the user: (1) `report_shard_generation` as the shared SIP and SH event now has two outcomes and a third source (the departure), and the master's side of the departure is `update_shard_snapshot_failed` with no SH-side step of its own, which is the only reason `abandon_shard_snapshot` has no `system_step` rule; (2) the 'one failed shard per step' atomicity is a fidelity difference at the SIP and cluster-state boundary (the Java fails all of a node's shards in one task, CS-G1); (3) the abort belongs to SIP (SIP-G3's text) but is implemented in the delete-request rules, so SIP-G8's abort part is stated by SIP and proved only through the DC use-case theorems.
+
+## M10.1: clone a snapshot (rows touched)
+
+Built: the clone entry (`clone_source`), the shard clone (`Clone_write_snapshot`, `Clone_write_generation`, `start_shard_clone`, `write_clone_snapshot_blob`, `write_clone_generation_blob`, `Clone_shard_status`; D124, D125). 134 theories, no new `system_step` rule, no new assumption and no new Java issue. 38 theories changed (the positions and the create's source); `system_guarantee_holds_unconditional` and the headline statements are unchanged.
+- **SIP-G7:** proved for both sides (restore, clone): a snapshot that is the source of an entry is not deleted; `create_snapshot` refuses a source in a delete entry. Status word unchanged (proved), the text of the row now lists the clone.
+- **SH-G1 to SH-G5, SH-R1 to SH-R3:** hold for the clone positions (component lemmas and `shard_position_ok`); SH-G3 for the failures of the clone writes (orphans).
+- **DC-G6 (shared blobs):** the target lists the source's data blobs; the delete's safety is by the generation history, unchanged.
+- **FN rows:** unchanged (a clone entry is finalized by the same rule).
+- Not modelled: the metadata reads of the source, the two cluster-state tasks of the request (merged), the idempotent retry branch (unreachable with UUID generations).
+- Counts: no status word moved. M10 clone is done; the cleanup operation (SIP-G4, DC-G1, DC-G2 for it) stays open as M10.2.

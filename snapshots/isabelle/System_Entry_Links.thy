@@ -257,8 +257,8 @@ lemma sip_step_entries_grow:
   assumes "sip_step state event state'" and "entry' \<in> set (entries state')"
   shows "(\<exists>entry \<in> set (entries state). entry_grows entry entry')
          \<or> (\<exists>snapshot_id source keys. event = Some (Create_snapshot snapshot_id source keys)
-                               \<and> snapshot entry' = snapshot_id
-                               \<and> (\<forall>key. shards entry' key \<noteq> None \<longrightarrow> key \<in> keys))"
+                                      \<and> snapshot entry' = snapshot_id
+                                      \<and> (\<forall>key. shards entry' key \<noteq> None \<longrightarrow> key \<in> keys))"
   using assms(1)
 proof (cases rule: sip_step.cases)
   case (create_snapshot snapshot_id source keys)

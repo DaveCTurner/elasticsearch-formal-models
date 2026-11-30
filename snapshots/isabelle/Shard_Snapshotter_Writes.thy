@@ -403,7 +403,12 @@ lemma write_clone_generation_blob_guarantee:
   shows "shard_guarantee records' shared'"
 proof -
   from assms(2) obtain snapshot index shard history files new_generation repository_store' where
-    current: "records (index, shard) = Some (Clone_write_generation snapshot index shard history files)"
+    current: "records (index, shard) = Some (Clone_write_generation
+                                                 snapshot
+                                                 index
+                                                 shard
+                                                 history
+                                                 files)"
     and fresh_generation: "new_generation \<notin> chosen_uuids shared"
     and written: "(Write_succeeded, repository_store') \<in>
         write_blob
@@ -444,7 +449,8 @@ proof -
     and present: "stored_data_blobs index shard (listed_files history) \<subseteq> present_blobs (shard_store shared)"
     and snapshot_ok: "shard_snapshot_blob_ok (shard_store shared) index shard snapshot"
     and agree: "shard_store shared (Shard_snapshot_blob index shard snapshot) = Some (Shard_snapshot_content files)
-                \<and> files \<subseteq> listed_files history \<and> history (snapshot_name_of snapshot) = None"
+                \<and> files \<subseteq> listed_files history
+                \<and> history (snapshot_name_of snapshot) = None"
     and own: "shard_record_matches_key (index, shard)
                 (Clone_write_generation snapshot index shard history files)"
     by (simp_all add: shard_record_sound_def)
@@ -1155,25 +1161,30 @@ proof -
   proof
     assume "fail_write_clone_snapshot_blob snapshot index shard records shared records' shared'"
     then obtain history files repository_store' where
-      current: "records (index, shard) = Some (Clone_write_snapshot snapshot index shard history files)"
+      current: "records (index, shard) = Some (Clone_write_snapshot
+                                                   snapshot
+                                                   index
+                                                   shard
+                                                   history
+                                                   files)"
       and failed: "(Write_failed, repository_store') \<in> write_blob
-                                               False
-                                               (Shard_snapshot_blob index shard snapshot)
-                                               (Shard_snapshot_content files)
-                                               (shard_store shared)"
+                                                           False
+                                                           (Shard_snapshot_blob index shard snapshot)
+                                                           (Shard_snapshot_content files)
+                                                           (shard_store shared)"
       and records': "records' = records((index, shard) := None)"
       and shared': "shared' = answer_shard_status
-                       snapshot
-                       index
-                       shard
-                       (shared\<lparr>
-                         shard_store    := repository_store',
-                         overwrote_blob := (overwrote_blob shared
-                                            \<or> shard_store shared (Shard_snapshot_blob
-                                                                      index
-                                                                      shard
-                                                                      snapshot) \<noteq> None)
-                       \<rparr>)"
+                                  snapshot
+                                  index
+                                  shard
+                                  (shared\<lparr>
+                                    shard_store    := repository_store',
+                                    overwrote_blob := (overwrote_blob shared
+                                                       \<or> shard_store shared (Shard_snapshot_blob
+                                                                                 index
+                                                                                 shard
+                                                                                 snapshot) \<noteq> None)
+                                  \<rparr>)"
       unfolding fail_write_clone_snapshot_blob_def by blast
     let ?name = "Shard_snapshot_blob index shard snapshot"
     from shard_guarantee_sound[OF guarantee current]
@@ -1216,30 +1227,38 @@ proof -
   next
     assume "fail_write_clone_generation_blob snapshot index shard records shared records' shared'"
     then obtain history files new_generation repository_store' where
-      current: "records (index, shard) = Some (Clone_write_generation snapshot index shard history files)"
+      current: "records (index, shard) = Some (Clone_write_generation
+                                                   snapshot
+                                                   index
+                                                   shard
+                                                   history
+                                                   files)"
       and fresh: "new_generation \<notin> chosen_uuids shared"
       and failed: "(Write_failed, repository_store') \<in> write_blob
-                                               False
-                                               (Shard_generation_blob index shard new_generation)
-                                               (Shard_generation_content (with_added_snapshot
-                                                                              history
-                                                                              (snapshot_name_of snapshot)
-                                                                              files))
-                                               (shard_store shared)"
+                                                           False
+                                                           (Shard_generation_blob
+                                                                index
+                                                                shard
+                                                                new_generation)
+                                                           (Shard_generation_content (with_added_snapshot
+                                                                                          history
+                                                                                          (snapshot_name_of snapshot)
+                                                                                          files))
+                                                           (shard_store shared)"
       and records': "records' = records((index, shard) := None)"
       and shared': "shared' = answer_shard_status
-                     snapshot
-                     index
-                     shard
-                     (shared\<lparr>
-                       shard_store    := repository_store',
-                       chosen_uuids   := insert new_generation (chosen_uuids shared),
-                       overwrote_blob := (overwrote_blob shared
-                                          \<or> shard_store shared (Shard_generation_blob
-                                                                    index
-                                                                    shard
-                                                                    new_generation) \<noteq> None)
-                     \<rparr>)"
+                                  snapshot
+                                  index
+                                  shard
+                                  (shared\<lparr>
+                                    shard_store    := repository_store',
+                                    chosen_uuids   := insert new_generation (chosen_uuids shared),
+                                    overwrote_blob := (overwrote_blob shared
+                                                       \<or> shard_store shared (Shard_generation_blob
+                                                                                 index
+                                                                                 shard
+                                                                                 new_generation) \<noteq> None)
+                                  \<rparr>)"
       unfolding fail_write_clone_generation_blob_def by blast
     let ?name = "Shard_generation_blob index shard new_generation"
     have absent: "shard_store shared ?name = None"

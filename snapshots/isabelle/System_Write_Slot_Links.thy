@@ -218,7 +218,12 @@ next
   next
     assume "fail_write_clone_snapshot_blob snapshot index shard records shared records' shared'"
     then obtain history files repository_store' where
-      current: "records (index, shard) = Some (Clone_write_snapshot snapshot index shard history files)"
+      current: "records (index, shard) = Some (Clone_write_snapshot
+                                                   snapshot
+                                                   index
+                                                   shard
+                                                   history
+                                                   files)"
       and written: "(Write_failed, repository_store') \<in> write_blob
                                                             False
                                                             (Shard_snapshot_blob

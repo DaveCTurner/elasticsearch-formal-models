@@ -19,7 +19,9 @@ text \<open>
     blob store: an ambiguous write that took effect but was reported failed, a write that leaves a
     partial blob, a bulk delete that removes only some blobs, a root write that lands late, a failed
     finalize, a failed delete and the resolution of an indeterminate root generation (JAVA-6). The failure of
-    a shard or a node and the abort of an in-progress snapshot by a delete are steps; the pause of a
+    a shard or a node and the abort of an in-progress snapshot by a delete are steps; a clone of a
+    snapshot is the create of a snapshot with a source (its shards are run by the shard snapshotter's
+    clone positions, and the source is not deleted while an entry names it); the pause of a
     shard for node removal and its resume on a second node are the node's abandoning of the shard
     followed by the publication of its status. The takeover of an older session's snapshots
     and deletions is not modelled: the theorems say nothing about executions with them. The zombie master (a deposed master whose operations

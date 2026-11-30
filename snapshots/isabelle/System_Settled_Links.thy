@@ -114,7 +114,7 @@ lemma sip_step_entries_settled:
   assumes "sip_step state event state'" and "entry' \<in> set (entries state')"
   shows "(\<exists>entry \<in> set (entries state). entry_settled entry entry')
          \<or> (\<exists>snapshot_id source keys. event = Some (Create_snapshot snapshot_id source keys)
-                               \<and> snapshot entry' = snapshot_id)"
+                                      \<and> snapshot entry' = snapshot_id)"
   using assms(1)
 proof (cases rule: sip_step.cases)
   case (create_snapshot snapshot_id source keys)
@@ -374,7 +374,7 @@ lemma sip_step_entries_started:
   assumes "sip_step state event state'" and "entry' \<in> set (entries state')"
   shows "(\<exists>entry \<in> set (entries state). entry_started entry entry')
          \<or> (\<exists>snapshot_id source keys. event = Some (Create_snapshot snapshot_id source keys)
-                               \<and> snapshot entry' = snapshot_id)"
+                                      \<and> snapshot entry' = snapshot_id)"
   using assms(1)
 proof (cases rule: sip_step.cases)
   case (create_snapshot snapshot_id source keys)
@@ -602,13 +602,17 @@ proof -
           with named init show ?thesis by (auto simp: entry_started_def intro!: bexI[of _ old])
         next
           assume "\<exists>snapshot_id' source keys. event = Some (Create_snapshot snapshot_id' source keys)
-                                      \<and> snapshot entry' = snapshot_id'"
+                                             \<and> snapshot entry' = snapshot_id'"
           with named fresh created show ?thesis by (auto simp: event_snapshots_def)
         qed
       qed
     qed
     have not_clone: "\<forall>snapshot_id' source_id index' shard'.
-        Init_shard_snapshot_status snapshot_id index shard previous \<noteq> Clone_shard_status snapshot_id' source_id index' shard'"
+        Init_shard_snapshot_status snapshot_id index shard previous \<noteq> Clone_shard_status
+                                                                          snapshot_id'
+                                                                          source_id
+                                                                          index'
+                                                                          shard'"
       by simp
     from system_snapshot_statuses_step[OF assms(5) status not_clone]
     show "generation = previous"
@@ -1048,8 +1052,11 @@ proof -
             then obtain entry where "entry \<in> set (entries (system_sip sys))" "entry_settled entry entry'" by blast
             with named settled show ?thesis by (auto simp: entry_settled_def)
           next
-            assume "\<exists>snapshot_id' source keys. event = Some (Create_snapshot snapshot_id' source keys)
-                                        \<and> snapshot entry' = snapshot_id'"
+            assume "\<exists>snapshot_id' source keys. event = Some (Create_snapshot
+                                                                 snapshot_id'
+                                                                 source
+                                                                 keys)
+                                               \<and> snapshot entry' = snapshot_id'"
             with named fresh created show ?thesis by (auto simp: event_snapshots_def)
           qed
         qed
@@ -1077,7 +1084,12 @@ proof (rule ccontr)
     entry: "entry \<in> set (entries (system_sip sys))"
     "shards entry (index', shard') = Some (Shard_Snapshot_Status.Shard_init previous')"
     and common: "system_common sys' = (system_common sys)\<lparr>system_snapshot_statuses :=
-         publish_statuses entry index' shard' previous' (system_snapshot_statuses (system_common sys))\<rparr>"
+         publish_statuses
+             entry
+             index'
+             shard'
+             previous'
+             (system_snapshot_statuses (system_common sys))\<rparr>"
     by (auto simp: snapshot_status_published_def)
   from assms(4,5) common
   have target: "Init_shard_snapshot_status snapshot_id index shard previous

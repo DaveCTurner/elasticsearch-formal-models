@@ -131,7 +131,14 @@ next
       by (insert hyp[unfolded fail_write_clone_snapshot_blob_def]; elim exE conjE; simp add: answer_shard_status_def;
           rule store_typed_write[OF assms(2) content_fits_generation(2)]; assumption)
   next
-    assume hyp: "fail_write_clone_generation_blob snapshot index shard records shared records' shared'"
+    assume hyp: "fail_write_clone_generation_blob
+                     snapshot
+                     index
+                     shard
+                     records
+                     shared
+                     records'
+                     shared'"
     show ?thesis
       by (insert hyp[unfolded fail_write_clone_generation_blob_def]; elim exE conjE; simp add: answer_shard_status_def;
           rule store_typed_write[OF assms(2) content_fits_generation(1)]; assumption)

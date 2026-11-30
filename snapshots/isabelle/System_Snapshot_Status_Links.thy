@@ -34,7 +34,11 @@ qed
 lemma system_snapshot_statuses_step:
   assumes "system_step participants sys sys'"
     and "status \<in> system_snapshot_statuses (system_common sys')"
-    and "\<forall>snapshot_id source_id index shard. status \<noteq> Clone_shard_status snapshot_id source_id index shard"
+    and "\<forall>snapshot_id source_id index shard. status \<noteq> Clone_shard_status
+                                                          snapshot_id
+                                                          source_id
+                                                          index
+                                                          shard"
   shows "status \<in> system_snapshot_statuses (system_common sys)
          \<or> (\<exists>entry index shard previous.
               entry \<in> set (entries (system_sip sys))
@@ -97,7 +101,11 @@ proof -
     fix snapshot_id index shard previous
     assume status: "Init_shard_snapshot_status snapshot_id index shard previous \<in> system_snapshot_statuses (system_common sys')"
     have not_clone: "\<forall>snapshot_id' source_id index' shard'.
-        Init_shard_snapshot_status snapshot_id index shard previous \<noteq> Clone_shard_status snapshot_id' source_id index' shard'"
+        Init_shard_snapshot_status snapshot_id index shard previous \<noteq> Clone_shard_status
+                                                                          snapshot_id'
+                                                                          source_id
+                                                                          index'
+                                                                          shard'"
       by simp
     have facts: "snapshot_id \<in> system_created sys
                  \<and> (\<forall>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
@@ -184,8 +192,8 @@ proof -
           with started named show ?thesis by (auto simp: entry_grows_def)
         next
           assume "\<exists>new_snapshot source keys. event = Some (Create_snapshot new_snapshot source keys)
-                                      \<and> snapshot entry' = new_snapshot
-                                      \<and> (\<forall>key. shards entry' key \<noteq> None \<longrightarrow> key \<in> keys)"
+                                             \<and> snapshot entry' = new_snapshot
+                                             \<and> (\<forall>key. shards entry' key \<noteq> None \<longrightarrow> key \<in> keys)"
           with fresh named created show ?thesis by (auto simp: event_snapshots_def)
         qed
       qed
@@ -353,8 +361,8 @@ proof -
         with carry show ?thesis by blast
       next
         assume "\<exists>new_snapshot source keys. event = Some (Create_snapshot new_snapshot source keys)
-                                    \<and> snapshot entry' = new_snapshot
-                                    \<and> (\<forall>key. shards entry' key \<noteq> None \<longrightarrow> key \<in> keys)"
+                                           \<and> snapshot entry' = new_snapshot
+                                           \<and> (\<forall>key. shards entry' key \<noteq> None \<longrightarrow> key \<in> keys)"
         with fresh named assms(1) show ?thesis by (auto simp: event_snapshots_def)
       qed
     qed

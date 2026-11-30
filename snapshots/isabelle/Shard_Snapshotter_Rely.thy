@@ -313,7 +313,8 @@ proof -
                                    \<subseteq> present_blobs (shard_store shared)"
       and snapshot_ok: "shard_snapshot_blob_ok (shard_store shared) index shard snapshot"
       and pend: "shard_assigned shared snapshot index shard" by simp_all
-    from assigned[OF _ pend] Clone_write_generation have "shard_assigned shared' snapshot index shard" by simp
+    from assigned[OF _ pend] Clone_write_generation
+    have "shard_assigned shared' snapshot index shard" by simp
     moreover have "stored_data_blobs index shard (listed_files history) \<subseteq> present_blobs (shard_store shared')"
       by (rule history_present_after_rely[OF conf present]) (use stays Clone_write_generation in auto)
     moreover have "shard_snapshot_blob_ok (shard_store shared') index shard snapshot"
@@ -371,7 +372,8 @@ proof -
       and rest: "files \<subseteq> listed_files history \<and> history (snapshot_name_of snapshot) = None" by simp_all
     from stays Clone_write_generation written
     have "shard_store shared' (Shard_snapshot_blob index shard snapshot) \<noteq> None" by simp
-    from rely_kept[OF assms(3) _ _ this] written rest Clone_write_generation show ?thesis by auto
+    from rely_kept[OF assms(3) _ _ this] written rest Clone_write_generation
+    show ?thesis by auto
   qed simp_all
 qed
 

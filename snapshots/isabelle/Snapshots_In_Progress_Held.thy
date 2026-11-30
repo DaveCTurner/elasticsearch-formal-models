@@ -95,7 +95,7 @@ lemma held_create:
     shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
     repository_state_id = safe_generation state,
     aborted             = False,
-    clone_source             = source
+    clone_source        = source
   \<rparr>]\<rparr>"
     and "shard_held state' key some_generation"
   shows "shard_held state key some_generation"
@@ -105,7 +105,7 @@ proof -
     shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
     repository_state_id = safe_generation state,
     aborted             = False,
-    clone_source             = source
+    clone_source        = source
   \<rparr>"
   from assms have "shard_held state key some_generation
                    \<or> shards ?new key = Some (Shard_Snapshot_Status.Shard_init some_generation)"

@@ -76,6 +76,74 @@ lemma record_generation_start [simp]:
   "record_generation (shard_start_position snapshot_id index shard previous) = None"
   by (cases previous) simp_all
 
+lemma clone_generation_flight:
+  assumes step: "write_clone_generation_blob records shared records' shared'"
+    and guarantee: "shard_guarantee records shared"
+    and present: "records' key = Some operation'"
+    and generation: "record_generation operation' = Some (index, shard, new)"
+  shows "(\<exists>operation. records key = Some operation
+                      \<and> record_generation operation = Some (index, shard, new))
+         \<or> (\<exists>snapshot_id history files.
+               records key = Some (Clone_write_generation snapshot_id index shard history files)
+               \<and> files \<subseteq> listed_files history
+               \<and> new \<notin> chosen_uuids shared
+               \<and> shard_store shared' (Shard_generation_blob index shard new)
+                   = Some (Shard_generation_content
+                             (with_added_snapshot history (snapshot_name_of snapshot_id) files)))"
+proof -
+  from step obtain snapshot_id index_written shard_written history files new_written store_after where
+    h1: "records (index_written, shard_written)
+           = Some (Clone_write_generation snapshot_id index_written shard_written history files)"
+    and h2: "new_written \<notin> chosen_uuids shared"
+    and h3: "(Write_succeeded, store_after) \<in>
+         write_blob False (Shard_generation_blob index_written shard_written new_written)
+           (Shard_generation_content (with_added_snapshot history (snapshot_name_of snapshot_id) files))
+           (shard_store shared)"
+    and h4: "records' = records((index_written, shard_written)
+                \<mapsto> Report_result snapshot_id index_written shard_written new_written history)"
+    and h5: "shared' = shared\<lparr>shard_store := store_after,
+                chosen_uuids := insert new_written (chosen_uuids shared),
+                overwrote_blob := (overwrote_blob shared
+                  \<or> shard_store shared (Shard_generation_blob index_written shard_written new_written) \<noteq> None)\<rparr>"
+    unfolding write_clone_generation_blob_def by blast
+  from h5 have h5': "shard_store shared' = store_after" by simp
+  from h3 have h3': "store_after = (shard_store shared)
+      (Shard_generation_blob index_written shard_written new_written \<mapsto>
+        Shard_generation_content (with_added_snapshot history (snapshot_name_of snapshot_id) files))"
+    by (auto simp: write_blob_Write_succeeded write_blob_atomic_def write_blob_effect_def)
+  show ?thesis
+  proof (cases "key = (index_written, shard_written)")
+    case True
+    with present h4 have op: "operation' = Report_result snapshot_id index_written shard_written new_written history"
+      by simp
+    with generation have eqs: "index = index_written" "shard = shard_written" "new = new_written" by simp_all
+    from shard_guarantee_sound[OF guarantee h1] have listed: "files \<subseteq> listed_files history"
+      by (simp add: shard_record_sound_def)
+    show ?thesis
+      apply (rule disjI2)
+      apply (rule exI[of _ snapshot_id])
+      apply (rule exI[of _ history])
+      apply (rule exI[of _ files])
+      using True h1 h2 h3' h5' listed eqs by simp
+  next
+    case False
+    with present h4 have "records key = Some operation'" by simp
+    with generation show ?thesis by blast
+  qed
+qed
+
+lemma start_shard_clone_flight:
+  assumes "start_shard_clone records shared records' shared'"
+    and "records' key = Some operation'" and "record_generation operation' = Some produced"
+  shows "\<exists>operation. records key = Some operation \<and> record_generation operation = Some produced"
+  using assms unfolding start_shard_clone_def by (auto split: if_splits)
+
+lemma write_clone_snapshot_blob_flight:
+  assumes "write_clone_snapshot_blob records shared records' shared'"
+    and "records' key = Some operation'" and "record_generation operation' = Some produced"
+  shows "\<exists>operation. records key = Some operation \<and> record_generation operation = Some produced"
+  using assms unfolding write_clone_snapshot_blob_def by (auto split: if_splits)
+
 lemma shard_step_flight_raw:
   assumes step: "shard_snapshotter_step records shared event records' shared'"
     and guarantee: "shard_guarantee records shared"
@@ -103,24 +171,34 @@ lemma shard_step_flight_raw:
                \<and> shard_store shared' (Shard_generation_blob index shard new)
                    = Some (Shard_generation_content
                              (with_added_snapshot history (snapshot_name_of snapshot_id) files)))"
-proof -
-  have clone_ok: "\<And>other snapshot_id index shard history files.
-      records other = Some (Clone_write_generation snapshot_id index shard history files)
-      \<Longrightarrow> files \<subseteq> listed_files history"
-  proof -
-    fix other snapshot_id index shard history files
-    assume rec: "records other = Some (Clone_write_generation snapshot_id index shard history files)"
-    from shard_guarantee_sound[OF guarantee rec] show "files \<subseteq> listed_files history"
-      by (simp add: shard_record_sound_def)
-  qed
+proof (cases "write_clone_generation_blob records shared records' shared'")
+  case True
+  from clone_generation_flight[OF True guarantee present generation]
+  show ?thesis by (rule disjE) (erule disjI1, erule disjI2[OF disjI2])
+next
+  case False note not_clone = this
   show ?thesis
-  using step present generation
+  proof (cases "start_shard_clone records shared records' shared'")
+    case True
+    from start_shard_clone_flight[OF True present generation] show ?thesis by blast
+  next
+    case False note not_start = this
+    show ?thesis
+    proof (cases "write_clone_snapshot_blob records shared records' shared'")
+      case True
+      from write_clone_snapshot_blob_flight[OF True present generation] show ?thesis by blast
+    next
+      case False note not_snapshot = this
+      show ?thesis
+  using step present generation not_clone not_start not_snapshot
   unfolding shard_snapshotter_step_def start_shard_snapshot_def read_shard_generation_blob_def
     write_generation_blob_def upload_data_blob_def write_shard_level_snapshot_blob_def
     report_shard_result_def write_blob_Write_succeeded write_blob_atomic_def write_blob_effect_def
     fail_shard_snapshot_def fail_read_history_def fail_write_generation_def fail_upload_data_def
-    fail_write_shard_level_snapshot_blob_def start_shard_clone_def write_clone_snapshot_blob_def write_clone_generation_blob_def fail_write_clone_snapshot_blob_def fail_write_clone_generation_blob_def abandon_shard_snapshot_def answer_shard_status_def
-  by (elim disjE exE conjE) (auto simp: clone_ok split: if_splits option.splits)
+    fail_write_shard_level_snapshot_blob_def fail_write_clone_snapshot_blob_def fail_write_clone_generation_blob_def abandon_shard_snapshot_def answer_shard_status_def
+  by (elim disjE exE conjE) (auto split: if_splits option.splits)
+    qed
+  qed
 qed
 
 lemma shard_step_flight:
@@ -164,7 +242,10 @@ proof -
       h1: "records key = Some (Clone_write_generation snapshot_id index shard history files)"
       and h2: "files \<subseteq> listed_files history" and h3: "new \<notin> chosen_uuids shared"
       and h4: "shard_store shared' (Shard_generation_blob index shard new)
-        = Some (Shard_generation_content (with_added_snapshot history (snapshot_name_of snapshot_id) files))"
+        = Some (Shard_generation_content (with_added_snapshot
+                                              history
+                                              (snapshot_name_of snapshot_id)
+                                              files))"
       by blast
     show ?thesis
       apply (rule disjI2)
@@ -352,10 +433,7 @@ proof (intro allI impI)
         by (auto simp: shard_view_def)
       from guarantee have "shard_guarantee (system_shard sys) (shard_view (system_common sys))"
         by (simp add: system_guarantee_def)
-      then have "shard_record_sound
-                     key
-                     operation
-                     (shard_view (system_common sys))"
+      then have "shard_record_sound key operation (shard_view (system_common sys))"
         using has_record by (cases key) (simp add: shard_guarantee_def)
       then have "key = (index, shard)"
         using shard_record_matches_key_key[of key operation snapshot_id index shard] target
@@ -366,11 +444,15 @@ proof (intro allI impI)
         entry_member: "entry \<in> set (entries (system_sip sys))"
         and init_status: "shards entry key = Some (Shard_Snapshot_Status.Shard_init generation_before)"
         and previous_ok: "record_previous_ok
-                           (system_store (system_common sys))
-                           key
-                           operation
-                           generation_before" by blast
-      from previous_ok history_of have previous: "history_follows (system_store (system_common sys)) key history generation_before"
+                              (system_store (system_common sys))
+                              key
+                              operation
+                              generation_before" by blast
+      from previous_ok history_of have previous: "history_follows
+                                                      (system_store (system_common sys))
+                                                      key
+                                                      history
+                                                      generation_before"
         by (simp add: record_previous_ok_history)
       from delete_emit_position_ok[OF guarantee dbefore]
       have dok: "delete_position_ok (delete_view (system_common sys))

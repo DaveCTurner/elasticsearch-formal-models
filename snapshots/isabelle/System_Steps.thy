@@ -393,24 +393,38 @@ definition publish_statuses ::
        | Some source_id \<Rightarrow> insert (Clone_shard_status (snapshot entry) source_id index shard) statuses)"
 
 lemma publish_statuses_init [simp]:
-  "Init_shard_snapshot_status snapshot_id index' shard' previous' \<in> publish_statuses entry index shard previous statuses
+  "Init_shard_snapshot_status snapshot_id index' shard' previous' \<in> publish_statuses
+                                                                        entry
+                                                                        index
+                                                                        shard
+                                                                        previous
+                                                                        statuses
    \<longleftrightarrow> Init_shard_snapshot_status snapshot_id index' shard' previous'
-         = Init_shard_snapshot_status (snapshot entry) index shard previous
-       \<or> Init_shard_snapshot_status snapshot_id index' shard' previous' \<in> statuses"
+     = Init_shard_snapshot_status (snapshot entry) index shard previous
+     \<or> Init_shard_snapshot_status snapshot_id index' shard' previous' \<in> statuses"
   by (cases "clone_source entry") (auto simp: publish_statuses_def)
 
 lemma init_status_not_clone:
   "\<forall>snapshot_id' source_id index' shard'.
-     Init_shard_snapshot_status snapshot_id index shard previous \<noteq> Clone_shard_status snapshot_id' source_id index' shard'"
+     Init_shard_snapshot_status snapshot_id index shard previous \<noteq> Clone_shard_status
+                                                                       snapshot_id'
+                                                                       source_id
+                                                                       index'
+                                                                       shard'"
   by simp
 
 lemma publish_statuses_subset: "statuses \<subseteq> publish_statuses entry index shard previous statuses"
   by (cases "clone_source entry") (auto simp: publish_statuses_def)
 
 lemma publish_statuses_other:
-  assumes "\<forall>snapshot_id source_id index' shard'. status \<noteq> Clone_shard_status snapshot_id source_id index' shard'"
+  assumes "\<forall>snapshot_id source_id index' shard'. status \<noteq> Clone_shard_status
+                                                              snapshot_id
+                                                              source_id
+                                                              index'
+                                                              shard'"
   shows "status \<in> publish_statuses entry index shard previous statuses
-         \<longleftrightarrow> status = Init_shard_snapshot_status (snapshot entry) index shard previous \<or> status \<in> statuses"
+         \<longleftrightarrow> status = Init_shard_snapshot_status (snapshot entry) index shard previous
+           \<or> status \<in> statuses"
   using assms by (cases "clone_source entry") (auto simp: publish_statuses_def)
 
 inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> system \<Rightarrow> bool"
@@ -433,11 +447,11 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
          shards snapshot_status_entry (snapshot_status_index, snapshot_status_shard) = Some (Shard_Snapshot_Status.Shard_init snapshot_status_previous);
          sys' = sys\<lparr>system_common := (system_common sys)\<lparr>system_snapshot_statuses :=
                    publish_statuses
-                     snapshot_status_entry
-                     snapshot_status_index
-                     snapshot_status_shard
-                     snapshot_status_previous
-                     (system_snapshot_statuses (system_common sys))\<rparr>\<rparr> \<rbrakk> \<Longrightarrow>
+                       snapshot_status_entry
+                       snapshot_status_index
+                       snapshot_status_shard
+                       snapshot_status_previous
+                       (system_snapshot_statuses (system_common sys))\<rparr>\<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Sip_component} sys sys'"
   | shard_alone:
       "\<lbrakk> shard_snapshotter_step (system_shard sys) (shard_view (system_common sys)) None shard_after shared_after;

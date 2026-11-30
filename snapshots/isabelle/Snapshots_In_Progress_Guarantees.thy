@@ -169,7 +169,7 @@ proof -
           shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
           repository_state_id = safe_generation state,
           aborted             = False,
-          clone_source             = source
+          clone_source        = source
         \<rparr>]\<rparr>)"
       by (rule queueing_append_entry[OF assms(1)]) (auto split: if_splits)
     with create_snapshot show ?thesis by simp
@@ -897,6 +897,29 @@ lemma sip_g7_restore_start_refused:
   assumes "deletion \<in> set (deletions state)" and "snapshot_id \<in> deletion_snapshots deletion"
   shows "\<not> sip_step state (Some (Receive_restore_marker (Restore_in_use snapshot_id))) state'"
   using assms by (auto elim: sip_step.cases)
+
+text \<open>
+  SIP-G7 for a clone: a snapshot that a delete entry covers is not cloned, and a snapshot that is the
+  source of an entry (a clone in progress) is not a target of a delete request. Both are guards of
+  the rules that no step bypasses. A request that an executing delete already covers is a no-op
+  (@{const delete_covered}) and is excluded.
+\<close>
+
+lemma sip_g7_clone_of_deleted_refused:
+  assumes "deletion \<in> set (deletions state)" and "source_id \<in> deletion_snapshots deletion"
+  shows "\<not> sip_step state (Some (Create_snapshot snapshot_id (Some source_id) keys)) state'"
+  using assms by (auto elim: sip_step.cases)
+
+lemma sip_g7_delete_of_clone_source_refused:
+  assumes "entry \<in> set (entries state)" and "clone_source entry = Some source_id"
+    and "source_id \<in> targets" and "\<not> delete_covered state targets"
+  shows "\<not> sip_step state (Some (Delete_snapshots targets)) state'"
+proof
+  assume "sip_step state (Some (Delete_snapshots targets)) state'"
+  then show False
+  proof (cases rule: sip_step.cases)
+  qed (use assms in \<open>auto simp: delete_request_allowed_def\<close>)
+qed
 
 text \<open>
   SIP-G10: the commit of a finalization removes the snapshot's entry at once. Nothing waits for the

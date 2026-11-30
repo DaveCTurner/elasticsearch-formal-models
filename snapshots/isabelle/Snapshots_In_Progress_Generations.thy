@@ -1318,14 +1318,14 @@ proof (cases rule: sip_step.cases)
     shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
     repository_state_id = safe_generation state,
     aborted             = False,
-    clone_source             = source
+    clone_source        = source
   \<rparr>"] added
   have "generations_fresh used (state\<lparr>entries := entries state @ [\<lparr>
     snapshot            = snapshot_id,
     shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
     repository_state_id = safe_generation state,
     aborted             = False,
-    clone_source             = source
+    clone_source        = source
   \<rparr>]\<rparr>)" by simp
   then show ?thesis using create_snapshot sub by (auto intro: generations_fresh_same)
 next

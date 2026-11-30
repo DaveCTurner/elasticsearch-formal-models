@@ -298,3 +298,14 @@ M9.2. `mark_shard_missing` (a queued shard of an entry becomes `Shard_missing`, 
 ## 19. The abort (M9.3, D119 to D120)
 
 The delete-request rules abort the target entries (`abort_entries`) and drop queued shards from the chains (`drops_queued`). Restated by a lemma about `abort_entries` instead of a rule case: `queueing` (`queueing_drop_queued`), `generations_fresh` (`generations_fresh_abort`), `shard_held` (`held_abort`), `write_slot_exclusion` (`write_slot_exclusion_abort`), `executing_queued` (`abort_entries_queued`), `delete_excludes_work`, `distinct_snapshots`, `shard_chain_ok` (`shard_chain_ok_abort`), `chain_facts` (`chain_facts_abort`), `entry_grows`, `entry_settled`, `entry_started`, `has_active` and the published statuses (`abort_entries_init`). No clause changed its statement.
+
+
+## 20. The clone (M10.1, D124 to D125)
+
+A clone entry is an entry with `clone_source = Some source`; its keys are shards of the source (`create_source_ok`, a guard of the create), and the source is in the safe data. Nothing else about the entry differs: its shards run the same statuses, chain and finalize. What the clone changes:
+- `sip_g7_clone_of_deleted_refused`, `sip_g7_delete_of_clone_source_refused`: a snapshot named by `clone_source` of an entry is not a delete target (`delete_request_allowed`), and a delete entry that holds the source blocks the create (`create_snapshot` guard).
+- the shard record has two more positions; every function on `shard_snapshot` (target, written, uuids, blobs, relied blobs, read blobs, `shard_position_ok`, entries agree, history, previous, generation) has the two equations. `primrec` over `shard_snapshot` accepts a missing equation silently, so each was checked by name.
+- `Clone_write_generation` holds `files` listed by the history (`shard_record_sound`: `files \<subseteq> listed_files history`), so the generation blob it writes is sound, and `shard_step_flight` (the in-flight generation blob of the held-generation links) has the clone's blob as a case with no new files.
+- the `INIT` status of a clone shard has the `Clone_shard_status` companion, so `start_shard_clone` and `start_shard_snapshot` are exclusive (the status carries the source or does not).
+Unchanged: the statements of the system theorems, the live set, the links. Their proofs gained cases for the two positions.
+

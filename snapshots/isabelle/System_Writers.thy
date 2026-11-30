@@ -101,7 +101,12 @@ definition snapshot_status_published :: "system \<Rightarrow> system \<Rightarro
        entry \<in> set (entries (system_sip sys))
        \<and> shards entry (index, shard) = Some (Shard_Snapshot_Status.Shard_init previous)
        \<and> system_common sys' = (system_common sys)\<lparr>system_snapshot_statuses :=
-             publish_statuses entry index shard previous (system_snapshot_statuses (system_common sys))\<rparr>)"
+             publish_statuses
+                 entry
+                 index
+                 shard
+                 previous
+                 (system_snapshot_statuses (system_common sys))\<rparr>)"
 
 lemma system_step_writer:
   assumes "system_step participants sys sys'"

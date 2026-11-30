@@ -404,7 +404,7 @@ proof -
         shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
         repository_state_id = safe_generation state,
         aborted             = False,
-        clone_source             = source
+        clone_source        = source
       \<rparr>"
         using executing_before by (auto simp: has_init_def initial_shard_status_def)
       with create_snapshot no_active[OF executing_before]

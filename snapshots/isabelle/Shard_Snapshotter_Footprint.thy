@@ -622,14 +622,24 @@ lemma shard_protects_write_clone_snapshot_blob:
            \<and> records (index, shard) = Some (Clone_write_snapshot snapshot index shard history files)"
 proof -
   from assms(1) obtain snapshot index shard history files response where
-    has_record: "records (index, shard) = Some (Clone_write_snapshot snapshot index shard history files)"
+    has_record: "records (index, shard) = Some (Clone_write_snapshot
+                                                    snapshot
+                                                    index
+                                                    shard
+                                                    history
+                                                    files)"
     and wrote: "(Write_succeeded, shard_store shared') \<in>
                   write_blob
                       False
                       (Shard_snapshot_blob index shard snapshot)
                       (Shard_snapshot_content files)
                       (shard_store shared)"
-    and update: "records' = records((index, shard) \<mapsto> Clone_write_generation snapshot index shard history files)"
+    and update: "records' = records((index, shard) \<mapsto> Clone_write_generation
+                                                         snapshot
+                                                         index
+                                                         shard
+                                                         history
+                                                         files)"
     by (auto simp: write_clone_snapshot_blob_def)
   from wrote have store: "shard_store shared' = (shard_store shared)
                             (Shard_snapshot_blob index shard snapshot \<mapsto> Shard_snapshot_content files)"
@@ -649,7 +659,12 @@ proof -
                     (Clone_write_generation snapshot index shard history files)
                   \<subseteq> shard_protects records shared \<union> {Shard_snapshot_blob index shard snapshot}"
   proof -
-    have old: "record_relied_blobs (shard_store shared) (Clone_write_snapshot snapshot index shard history files)
+    have old: "record_relied_blobs (shard_store shared) (Clone_write_snapshot
+                                                             snapshot
+                                                             index
+                                                             shard
+                                                             history
+                                                             files)
                 \<subseteq> shard_protects records shared"
       by (rule shard_protects_record[of records "(index, shard)" _ shared, OF has_record])
     show ?thesis
@@ -682,18 +697,36 @@ lemma shard_protects_write_clone_generation_blob:
              \<subseteq> shard_protects records shared
                \<union> {Shard_generation_blob index shard new_generation}
            \<and> new_generation \<notin> chosen_uuids shared
-           \<and> records (index, shard) = Some (Clone_write_generation snapshot index shard history files)"
+           \<and> records (index, shard) = Some (Clone_write_generation
+                                                snapshot
+                                                index
+                                                shard
+                                                history
+                                                files)"
 proof -
   from assms(1) obtain snapshot index shard history files new_generation where
-    has_record: "records (index, shard) = Some (Clone_write_generation snapshot index shard history files)"
+    has_record: "records (index, shard) = Some (Clone_write_generation
+                                                    snapshot
+                                                    index
+                                                    shard
+                                                    history
+                                                    files)"
     and fresh: "new_generation \<notin> chosen_uuids shared"
     and wrote: "(Write_succeeded, shard_store shared') \<in>
                   write_blob
                       False
                       (Shard_generation_blob index shard new_generation)
-                      (Shard_generation_content (with_added_snapshot history (snapshot_name_of snapshot) files))
+                      (Shard_generation_content (with_added_snapshot
+                                                     history
+                                                     (snapshot_name_of snapshot)
+                                                     files))
                       (shard_store shared)"
-    and update: "records' = records((index, shard) \<mapsto> Report_result snapshot index shard new_generation history)"
+    and update: "records' = records((index, shard) \<mapsto> Report_result
+                                                         snapshot
+                                                         index
+                                                         shard
+                                                         new_generation
+                                                         history)"
     by (auto simp: write_clone_generation_blob_def)
   define entries where "entries = with_added_snapshot history (snapshot_name_of snapshot) files"
   from wrote have store: "shard_store shared' = (shard_store shared)
@@ -715,12 +748,23 @@ proof -
       simp_all
   moreover have "record_relied_blobs (shard_store shared')
                     (Report_result snapshot index shard new_generation history)
-                  \<subseteq> shard_protects records shared \<union> {Shard_generation_blob index shard new_generation}"
+                  \<subseteq> shard_protects records shared \<union> {Shard_generation_blob
+                                                         index
+                                                         shard
+                                                         new_generation}"
   proof -
-    have old: "record_relied_blobs (shard_store shared) (Clone_write_generation snapshot index shard history files)
+    have old: "record_relied_blobs (shard_store shared) (Clone_write_generation
+                                                             snapshot
+                                                             index
+                                                             shard
+                                                             history
+                                                             files)
                 \<subseteq> shard_protects records shared"
       by (rule shard_protects_record[of records "(index, shard)" _ shared, OF has_record])
-    have snap_ne: "Shard_snapshot_blob index shard snapshot \<noteq> Shard_generation_blob index shard new_generation" by simp
+    have snap_ne: "Shard_snapshot_blob index shard snapshot \<noteq> Shard_generation_blob
+                                                                  index
+                                                                  shard
+                                                                  new_generation" by simp
     show ?thesis
     proof
       fix blob_name

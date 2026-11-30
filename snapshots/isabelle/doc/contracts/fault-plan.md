@@ -29,6 +29,8 @@ Invariants: `link_store_typed` (partial blobs, JAVA-4), `link_data_wellformed`, 
 
 ## M10: clone and the repository cleanup operation
 
+M10.1 (clone) is built (D124, D125): SIP-G7 for clones, the shard clone in the shard snapshotter, the fault pass is the existing outcomes of `shard_snapshotter_step` for the clone positions (ambiguous or partial write, failed clone shard as a partial snapshot, abandon, zombie master through `System_Zombies`, delete of the source or the target as `delete_request_allowed`). The cleanup operation (SIP-G4, DC-G1 and DC-G2 for the cleanup) is M10.2.
+
 SIP-G4 (the cleanup operation), SIP-G7 (clones as in-use), DC-G1 and DC-G2 (the protected set gains the clone sources; the finalize context's obsolete generations are no longer empty), DC-R1, DC-R3. Invariants: `link_held_cleanup` (K3a) and the cleanup list (`FN-G5`), `live_delete_listed`.
 
 ## M11: new-master takeover and generation recovery

@@ -149,7 +149,9 @@ outlives the finalize and overlaps the next snapshot, with one blob deleted per 
 - The Java's `buildUniqueIdentifier` is not modelled: the free choice (reuse or fresh) over-approximates it. Whether the reuse is only of a blob some
   snapshot of the existing data maps for that index is the property the delete relies on (DC-G6).
 - The finalize context's obsolete shard generations (from clones and replaced statuses) are empty in the model, so the
-  cleanup list is the only list the model has (M10, clone).
+  cleanup list is the only list the model has (M10, cleanup). A clone is finalized by the same rule as a snapshot (M10.1,
+  D125): the Java reads the source's metadata blobs, which the model does not read, because the finalizer's choice of the
+  metadata blob is already free.
 - The cleanup list is computed at the commit step from the data FN read at the start (the Java's local `existingRepositoryData`, which is
   the same immutable value; the Java computes it after `onResponse`, in local computation). Sound only while FN-R4 holds, so a concurrent finalize or a stale master needs this
   revisited (M7).

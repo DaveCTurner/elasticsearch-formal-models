@@ -87,7 +87,7 @@ Every clause or link is a `system => bool` definition `C`, with `C_initial` (for
 | Component | Prefix | Position | Step | Guarantee | Footprint |
 | --- | --- | --- | --- | --- | --- |
 | SIP (master's entries) | `Snapshots_In_Progress*` | `snapshot_entry`, `deletion_entry`, `sip_state` | `sip_step` | `sip_guarantee` | none (blob free) |
-| SH shard snapshotter | `Shard_Snapshotter_*` | `shard_snapshot` | `shard_snapshotter_step` | `shard_guarantee`, `shard_position_ok` | `shard_footprint_state` (System_Views) |
+| SH shard snapshotter (also the shard clone, D124) | `Shard_Snapshotter_*` | `shard_snapshot` (six positions: four of a snapshot, `Clone_write_snapshot`, `Clone_write_generation`) | `shard_snapshotter_step` | `shard_guarantee`, `shard_position_ok` | `shard_footprint_state` (System_Views) |
 | RP root protocol | `Root_Protocol_*` | `root_write` | `root_protocol_step` | `root_guarantee` | `root_footprint_state` |
 | FN finalizer | `Finalizer_*` | `finalize_position` | `finalizer_step` | `finalizer_guarantee`, `finalize_position_ok` | `finalize_position_footprint` |
 | delete | `Delete_Snapshots_*` | `delete_position`, `delete_run`, `shard_progress` | `delete_step` | `delete_guarantee`, `delete_position_ok` | `delete_position_footprint` |
