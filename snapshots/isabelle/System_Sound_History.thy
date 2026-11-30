@@ -16,6 +16,14 @@ text \<open>
   shows that the generation of the result lists every snapshot that the older generation lists.
   This is the link the delete's start guard needs (DC-R7, D12): it is proved over the reachable
   states after the live set, because its step needs the guarantees of the state after the step.
+
+  The adoption of a root blob (after an ambiguous write) makes the data of that blob the data at the
+  safe generation. The data of a failed write that is the data of a root blob above the safe
+  generation is therefore sound in the same sense (@{text link_unresolved_sound}): its history is
+  sound because it is the data a finalize or a delete built, whose blobs the root's footprint keeps,
+  and its names are distinct from the names of the entries because the system refuses a create
+  with the name of such data (assumption A14, @{const create_name_ok}). The two clauses
+  are proved together over the reachable states.
 \<close>
 
 definition link_history_sound :: "system \<Rightarrow> bool"
@@ -45,10 +53,11 @@ lemma system_step_sip_names:
          \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys') \<and> create_name_ok sys event)"
   using assms by (cases rule: system_step.cases) (auto simp: create_name_ok_def)
 
-lemma names_step:
+lemma names_step_data:
   assumes inj: "inj_on snapshot_name_of (snapshots data \<union> entry_snapshots (system_sip sys))"
-    and at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some data"
-    and step: "sip_step (system_sip sys) event sip_after" and name_ok: "create_name_ok sys event"
+    and fresh_data: "\<forall>snapshot_id keys. event = Some (Create_snapshot snapshot_id keys)
+                       \<longrightarrow> snapshot_name_of snapshot_id \<notin> snapshot_name_of ` snapshots data"
+    and step: "sip_step (system_sip sys) event sip_after"
   shows "inj_on snapshot_name_of (snapshots data \<union> entry_snapshots sip_after)"
 proof (cases event)
   case None
@@ -62,9 +71,9 @@ next
     with Some step have names: "\<forall>entry \<in> set (entries (system_sip sys)).
                                  snapshot_name_of (snapshot entry) \<noteq> snapshot_name_of snapshot_id"
       by (simp add: sip_step_create_name)
-    from Some Create_snapshot name_ok at have fresh: "snapshot_name_of snapshot_id
+    from Some Create_snapshot fresh_data have fresh: "snapshot_name_of snapshot_id
                                                        \<notin> snapshot_name_of ` snapshots data"
-      by (auto simp: create_name_ok_def)
+      by blast
     from names have "snapshot_name_of snapshot_id \<notin> snapshot_name_of ` entry_snapshots (system_sip sys)"
       by (auto simp: entry_snapshots_def)
     with fresh have "snapshot_name_of snapshot_id
@@ -126,14 +135,14 @@ text \<open>
   the new data is sound if the history of the data read is.
 \<close>
 
-lemma history_sound_finalize:
+lemma history_sound_finalize_at:
   assumes live: "live_set sys"
     and pos: "system_finalize sys = Some (Finalizer_Contract.Await_publication
                                               snapshot_id
                                               expected
                                               existing
                                               new_data)"
-    and settled: "\<not> root_failing_operation (root_operation (system_root sys))"
+    and at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some existing"
     and sound: "history_sound (system_store (system_common sys)) existing"
   shows "history_sound (system_store (system_common sys)) new_data"
 proof -
@@ -157,8 +166,6 @@ proof -
     by blast
   from member obtain before after where entries: "entries (system_sip sys) = before @ entry # after"
     by (auto simp: in_set_conv_decomp)
-  from existing_at_safe[OF old_data register settled pos]
-  have at: "repository_data_at ?store (safe_generation (system_sip sys)) = Some existing" .
   from chain_results_ok[OF chain held_ok success_blobs member] named
   have results_ok: "finalize_results_ok ?store snapshot_id (entry_shard_results entry)" by simp
   have final_key: "\<And>key :: index_id \<times> shard_id. \<And>shard_gen.
@@ -301,7 +308,8 @@ proof -
           case False
           from handed[unfolded link_handed_copy_def, rule_format, OF at, of "(index, shard)"] False dgen
           have "generation_extends ?store (index, shard) (Shard_generation uuid)
-                  (repository_shard_generations (system_sip sys) (index, shard))" by simp
+                  (repository_shard_generations (system_sip sys) (index, shard))"
+            by (simp add: unheld_generation_def)
           from generation_extends_trans[OF this extends present]
           show ?thesis .
         qed
@@ -318,7 +326,56 @@ proof -
 qed
 
 
+
+lemma history_sound_finalize:
+  assumes live: "live_set sys"
+    and pos: "system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                              snapshot_id
+                                              expected
+                                              existing
+                                              new_data)"
+    and settled: "\<not> root_failing_operation (root_operation (system_root sys))"
+    and sound: "history_sound (system_store (system_common sys)) existing"
+  shows "history_sound (system_store (system_common sys)) new_data"
+proof -
+  from live have old_data: "link_old_data sys" and clinks: "container_links sys"
+    by (simp_all add: live_set_def live_set_held_def live_set_base_def)
+  from clinks have register: "link_register_safe sys" by (simp add: container_links_def)
+  from existing_at_safe[OF old_data register settled pos]
+  have at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some existing" .
+  from history_sound_finalize_at[OF live pos at sound] show ?thesis .
+qed
+
 subsection \<open>The step\<close>
+
+lemma names_step:
+  assumes inj: "inj_on snapshot_name_of (snapshots data \<union> entry_snapshots (system_sip sys))"
+    and at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some data"
+    and step: "sip_step (system_sip sys) event sip_after" and name_ok: "create_name_ok sys event"
+  shows "inj_on snapshot_name_of (snapshots data \<union> entry_snapshots sip_after)"
+  using names_step_data[OF inj _ step] name_ok at by (auto simp: create_name_ok_def)
+
+lemma names_step_member:
+  assumes inj: "inj_on snapshot_name_of (snapshots data \<union> entry_snapshots (system_sip sys))"
+    and member: "data \<in> system_unresolved sys"
+    and step: "sip_step (system_sip sys) event sip_after" and name_ok: "create_name_ok sys event"
+  shows "inj_on snapshot_name_of (snapshots data \<union> entry_snapshots sip_after)"
+  using names_step_data[OF inj _ step] name_ok member by (auto simp: create_name_ok_def)
+
+lemma names_step_member_system:
+  assumes inj: "inj_on snapshot_name_of (snapshots data \<union> entry_snapshots (system_sip sys))"
+    and member: "data \<in> system_unresolved sys"
+    and step: "system_step participants sys sys'"
+  shows "inj_on snapshot_name_of (snapshots data \<union> entry_snapshots (system_sip sys'))"
+  using system_step_sip_names[OF step]
+proof
+  assume "system_sip sys' = system_sip sys"
+  with inj show ?thesis by simp
+next
+  assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys') \<and> create_name_ok sys event"
+  then obtain event where "sip_step (system_sip sys) event (system_sip sys')" "create_name_ok sys event" by blast
+  from names_step_member[OF inj member this] show ?thesis .
+qed
 
 lemma names_step_system:
   assumes inj: "inj_on snapshot_name_of (snapshots data \<union> entry_snapshots (system_sip sys))"
@@ -335,9 +392,239 @@ next
   from names_step[OF inj at this] show ?thesis .
 qed
 
+lemma root_fault_step_quiet_no_blob:
+  assumes "root_fault_step local shared event local' shared'"
+    and "root_quiet_operation (root_operation local)"
+    and "root_store shared (Index_generation_blob root_generation) = None"
+    and "root_store shared' (Index_generation_blob root_generation) \<noteq> None"
+  shows False
+  using assms
+  unfolding root_fault_step_def root_protocol_step_def root_set_pending_generation_def
+    root_ensure_safe_generation_exists_def root_mark_repo_corrupted_def root_write_index_blob_def
+    root_start_write_index_gen_def root_set_safe_generation_def root_write_index_blob_failed_def
+    root_start_resolution_def root_resolve_list_def root_resolve_read_def root_resolve_copy_def
+    root_answer_publish_failed_def root_resolve_adopt_def root_quiet_operation_def
+  by (elim disjE exE conjE)
+     (auto simp: read_blob_def list_blobs_by_prefix_def split: option.splits if_splits write_response.splits dest: blob_exists_store)
+
+lemma system_quiet_no_new_blob:
+  assumes guarantee: "system_guarantee sys" and step: "system_step participants sys sys'"
+    and quiet: "root_quiet_operation (root_operation (system_root sys))"
+    and none: "system_store (system_common sys) (Index_generation_blob root_generation) = None"
+    and some: "system_store (system_common sys') (Index_generation_blob root_generation) \<noteq> None"
+  shows False
+proof -
+  from system_step_store(2)[OF guarantee step, rule_format, OF none some]
+  have in_root: "Root_component \<in> participants" by (auto simp: new_blob_written_def)
+  from system_step_root_blob_cases[OF step in_root] show False
+  proof
+    assume "\<exists>event root_after shared_after.
+              (root_protocol_step (system_root sys) (root_view (system_common sys)) event root_after shared_after
+               \<or> root_fault_alone_step (system_root sys) (root_view (system_common sys)) root_after shared_after
+               \<or> root_adopt_step (system_root sys) (root_view (system_common sys)) root_after shared_after)
+              \<and> system_store (system_common sys') = root_store shared_after"
+    then obtain event root_after shared_after where
+      alt: "root_protocol_step (system_root sys) (root_view (system_common sys)) event root_after shared_after
+            \<or> root_fault_alone_step (system_root sys) (root_view (system_common sys)) root_after shared_after
+            \<or> root_adopt_step (system_root sys) (root_view (system_common sys)) root_after shared_after"
+      and store': "system_store (system_common sys') = root_store shared_after" by blast
+    from none have none': "root_store (root_view (system_common sys)) (Index_generation_blob root_generation) = None"
+      by (simp add: root_view_def)
+    from some store' have some': "root_store shared_after (Index_generation_blob root_generation) \<noteq> None" by simp
+    from alt show False
+    proof (elim disjE)
+      assume "root_protocol_step (system_root sys) (root_view (system_common sys)) event root_after shared_after"
+      then have "root_fault_step (system_root sys) (root_view (system_common sys)) event root_after shared_after"
+        by (rule root_protocol_fault_step)
+      from root_fault_step_quiet_no_blob[OF this quiet none' some'] show False .
+    next
+      assume "root_fault_alone_step (system_root sys) (root_view (system_common sys)) root_after shared_after"
+      then have "root_fault_step (system_root sys) (root_view (system_common sys)) None root_after shared_after"
+        by (simp add: root_fault_step_def root_fault_alone_step_def)
+      from root_fault_step_quiet_no_blob[OF this quiet none' some'] show False .
+    next
+      assume "root_adopt_step (system_root sys) (root_view (system_common sys)) root_after shared_after"
+      from root_adopt_step_store[OF this] none' some' show False by simp
+    qed
+  next
+    assume "system_store (system_common sys') = system_store (system_common sys)"
+    with none some show False by simp
+  qed
+qed
+
+definition link_unresolved_sound :: "system \<Rightarrow> bool"
+  where "link_unresolved_sound sys =
+    (\<forall>repository_data \<in> system_unresolved sys.
+       (\<exists>root_generation. generation (system_metadata (system_common sys)) < root_generation
+          \<and> repository_data_at (system_store (system_common sys)) root_generation = Some repository_data)
+       \<longrightarrow> history_sound (system_store (system_common sys)) repository_data
+         \<and> inj_on snapshot_name_of (snapshots repository_data \<union> entry_snapshots (system_sip sys)))"
+
+lemma link_unresolved_sound_initial:
+  assumes "system_initial sys"
+  shows "link_unresolved_sound sys"
+  using assms by (simp add: link_unresolved_sound_def system_initial_def)
+
+lemma link_unresolved_sound_step:
+  assumes reachable: "system_reachable sys" and reachable': "system_reachable sys'"
+    and sound: "link_history_sound sys" and usound: "link_unresolved_sound sys"
+    and step: "system_step participants sys sys'"
+  shows "link_unresolved_sound sys'"
+  unfolding link_unresolved_sound_def
+proof (intro ballI impI)
+  fix member_data
+  assume member': "member_data \<in> system_unresolved sys'"
+    and blob': "\<exists>root_generation. generation (system_metadata (system_common sys')) < root_generation
+          \<and> repository_data_at (system_store (system_common sys')) root_generation = Some member_data"
+  from system_guarantee_and_live_set[OF reachable]
+  have guarantee: "system_guarantee sys" and live: "live_set sys" by blast+
+  from system_guarantee_and_live_set[OF reachable']
+  have guarantee': "system_guarantee sys'" by blast
+  show "history_sound (system_store (system_common sys')) member_data
+        \<and> inj_on snapshot_name_of (snapshots member_data \<union> entry_snapshots (system_sip sys'))"
+  proof (cases "system_unresolved sys = {}")
+    case False
+    from live have unresolved: "link_unresolved sys" by (simp add: live_set_def live_set_held_def)
+    then have roots: "link_unresolved_roots sys" by (simp add: link_unresolved_def)
+    from member' have after: "system_unresolved sys' \<noteq> {}" by auto
+    from frozen_step[OF guarantee roots False after step]
+    have same: "system_unresolved sys' = system_unresolved sys"
+      and gen_same: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
+      by simp_all
+    from member' same have member: "member_data \<in> system_unresolved sys" by simp
+    from roots False have quiet: "root_quiet_operation (root_operation (system_root sys))"
+      by (simp add: link_unresolved_roots_def)
+    from guarantee' have rfg': "root_fault_guarantee (system_root sys') (root_view (system_common sys'))"
+      by (simp add: system_guarantee_def root_fault_guarantee_iff)
+    from rfg' have rg': "root_guarantee (system_root sys') (root_view (system_common sys'))"
+      and intact': "unresolved_intact (root_store (root_view (system_common sys'))) (root_metadata (root_view (system_common sys')))"
+      by (simp_all add: root_fault_guarantee_def)
+    from rg' have ordered: "empty_repo_gen \<le> generation (system_metadata (system_common sys'))"
+      and not_above: "\<forall>root_generation. system_store (system_common sys') (Index_generation_blob root_generation) \<noteq> None
+                         \<longrightarrow> root_generation \<le> pending_generation (system_metadata (system_common sys'))"
+      by (auto simp: root_guarantee_def generations_ordered_def roots_not_above_pending_def root_view_def)
+    from blob' obtain root_generation where gt: "generation (system_metadata (system_common sys')) < root_generation"
+      and at': "repository_data_at (system_store (system_common sys')) root_generation = Some member_data" by blast
+    from ordered gt have not_empty: "root_generation \<noteq> empty_repo_gen" by simp
+    from at' not_empty have blob_after: "system_store (system_common sys') (Index_generation_blob root_generation)
+                                           = Some (Repository_data_blob member_data)"
+      by (auto simp: repository_data_at_def split: option.splits blob_content.splits)
+    have blob_before: "system_store (system_common sys) (Index_generation_blob root_generation)
+                         = Some (Repository_data_blob member_data)"
+    proof (cases "system_store (system_common sys) (Index_generation_blob root_generation)")
+      case None
+      from system_quiet_no_new_blob[OF guarantee step quiet None] blob_after show ?thesis by simp
+    next
+      case (Some content)
+      from blobs_immutable[OF reachable step Some] blob_after
+      have "content = Repository_data_blob member_data" by auto
+      with Some show ?thesis by simp
+    qed
+    then have at: "repository_data_at (system_store (system_common sys)) root_generation = Some member_data"
+      using not_empty by (simp add: repository_data_at_def)
+    from usound[unfolded link_unresolved_sound_def, rule_format, OF member] gt gen_same at
+    have sound0: "history_sound (system_store (system_common sys)) member_data"
+      and inj0: "inj_on snapshot_name_of (snapshots member_data \<union> entry_snapshots (system_sip sys))" by auto
+    from not_above blob_after have le: "root_generation \<le> pending_generation (system_metadata (system_common sys'))" by blast
+    from intact'[unfolded unresolved_intact_def, rule_format] gt le blob_after
+    have "intact (system_store (system_common sys')) root_generation" by (simp add: root_view_def)
+    with at' have reach': "reachable_blobs (system_store (system_common sys')) member_data
+                           \<subseteq> present_blobs (system_store (system_common sys'))"
+      by (auto simp: intact_def)
+    have kept: "blobs_kept (referenced_blobs member_data) (system_store (system_common sys))
+                  (system_store (system_common sys'))"
+      unfolding blobs_kept_def
+    proof (intro ballI impI)
+      fix blob_name
+      assume member_blob: "blob_name \<in> referenced_blobs member_data"
+        and present: "system_store (system_common sys) blob_name \<noteq> None"
+      then obtain content where "system_store (system_common sys) blob_name = Some content" by blast
+      from blobs_immutable[OF reachable step this]
+      have "system_store (system_common sys') blob_name = Some content
+            \<or> system_store (system_common sys') blob_name = None" .
+      moreover from subsetD[OF reach' subsetD[OF referenced_blobs_reachable member_blob]]
+      have "system_store (system_common sys') blob_name \<noteq> None" by (simp add: present_blobs_def)
+      ultimately show "system_store (system_common sys') blob_name = system_store (system_common sys) blob_name"
+        using \<open>system_store (system_common sys) blob_name = Some content\<close> by auto
+    qed
+    from history_sound_stays[OF sound0 kept] names_step_member_system[OF inj0 member step]
+    show ?thesis by simp
+  next
+    case True
+    from live have unresolved: "link_unresolved sys" and chain_ok: "link_held_ok sys"
+      by (simp_all add: live_set_def live_set_held_def)
+    then have roots: "link_unresolved_roots sys" by (simp add: link_unresolved_def)
+    from live have clinks: "container_links sys" by (simp add: live_set_def live_set_held_def live_set_base_def)
+    then have register: "link_register_safe sys" by (simp add: container_links_def)
+    from new_member_cases[OF True member' step] show ?thesis
+    proof (elim disjE exE conjE)
+      fix snapshot_id expected existing sip_after
+      assume pos: "system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing member_data)"
+        and op: "root_operation (system_root sys) = Some Fail_publish"
+        and lt: "generation (system_metadata (system_common sys))
+                 < pending_generation (system_metadata (system_common sys))"
+        and sip: "sip_step (system_sip sys) (Some (Receive_finalize_response (Finalize_failed snapshot_id))) sip_after"
+        and sipeq: "system_sip sys' = sip_after" and common: "system_common sys' = system_common sys"
+      from establish_old_data[OF roots op lt, unfolded old_data_awaiting_def] pos
+      have "register_data sys = Some existing" by blast
+      then have at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+                       = Some existing"
+        using register by (simp add: register_data_def link_register_safe_def)
+      from sound at have sound0: "history_sound (system_store (system_common sys)) existing"
+        and inj0: "inj_on snapshot_name_of (snapshots existing \<union> entry_snapshots (system_sip sys))"
+        by (auto simp: link_history_sound_def)
+      from history_sound_finalize_at[OF live pos at sound0]
+      have hs: "history_sound (system_store (system_common sys)) member_data" .
+      from live have data: "link_finalize_data sys" by (simp add: live_set_def live_set_held_def live_set_base_def)
+      from link_finalize_data_await[OF data pos]
+      obtain entry where entry: "entry \<in> set (entries (system_sip sys))" "snapshot entry = snapshot_id"
+        and built: "\<exists>metas. member_data = add_snapshot snapshot_id (entry_shard_results entry) metas existing"
+        by (auto simp: finalize_data_from_entry_def)
+      from built obtain metas where md: "member_data = add_snapshot snapshot_id (entry_shard_results entry) metas existing"
+        by blast
+      from entry have "snapshot_id \<in> entry_snapshots (system_sip sys)" by (auto simp: entry_snapshots_def)
+      from sip_step_entry_snapshots[OF sip] have entries_sub: "entry_snapshots sip_after \<subseteq> entry_snapshots (system_sip sys)"
+        by simp
+      have subset: "snapshots member_data \<union> entry_snapshots sip_after
+                    \<subseteq> snapshots existing \<union> entry_snapshots (system_sip sys)"
+        using md entries_sub \<open>snapshot_id \<in> entry_snapshots (system_sip sys)\<close> by (auto simp: add_snapshot_def)
+      from inj_on_subset[OF inj0 subset] hs common sipeq show ?thesis by simp
+    next
+      fix run rewrite_map sip_after
+      assume pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map member_data)"
+        and op: "root_operation (system_root sys) = Some Fail_publish"
+        and lt: "generation (system_metadata (system_common sys))
+                 < pending_generation (system_metadata (system_common sys))"
+        and sip: "sip_step (system_sip sys) (Some Receive_delete_failed) sip_after"
+        and sipeq: "system_sip sys' = sip_after" and common: "system_common sys' = system_common sys"
+      from establish_old_data[OF roots op lt, unfolded old_data_awaiting_def] pos
+      have "register_data sys = Some (run_old run)" by blast
+      then have at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+                       = Some (run_old run)"
+        using register by (simp add: register_data_def link_register_safe_def)
+      from sound at have inj0: "inj_on snapshot_name_of (snapshots (run_old run) \<union> entry_snapshots (system_sip sys))"
+        by (auto simp: link_history_sound_def)
+      from guarantee have dguarantee: "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
+        by (simp add: system_guarantee_def)
+      from delete_guarantee_position[OF dguarantee pos]
+      have position: "member_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)
+                      \<and> history_sound (system_store (system_common sys)) member_data"
+        by (auto simp only: delete_position_ok.simps delete_view_def delete_shared.simps)
+      from sip_step_entry_snapshots[OF sip] have entries_sub: "entry_snapshots sip_after \<subseteq> entry_snapshots (system_sip sys)"
+        by simp
+      have subset: "snapshots member_data \<union> entry_snapshots sip_after
+                    \<subseteq> snapshots (run_old run) \<union> entry_snapshots (system_sip sys)"
+        using position entries_sub by auto
+      from position have hs: "history_sound (system_store (system_common sys)) member_data" by blast
+      from inj_on_subset[OF inj0 subset] hs show ?thesis by (simp add: common sipeq)
+    qed
+  qed
+qed
+
 lemma link_history_sound_step:
   assumes reachable: "system_reachable sys" and reachable': "system_reachable sys'"
-    and sound: "link_history_sound sys" and step: "system_step participants sys sys'"
+    and sound: "link_history_sound sys" and usound: "link_unresolved_sound sys"
+    and step: "system_step participants sys sys'"
   shows "link_history_sound sys'"
 proof -
   from system_guarantee_and_live_set[OF reachable]
@@ -600,26 +887,98 @@ proof -
       show "history_sound (system_store (system_common sys')) data
             \<and> inj_on snapshot_name_of (snapshots data \<union> entry_snapshots (system_sip sys'))" by simp
     qed
+  next
+    assume "\<exists>candidate repository_data root_after shared_after sip_after.
+               root_fault_step
+                   (system_root sys)
+                   (root_view (system_common sys))
+                   (Some (Root_resolved candidate repository_data))
+                   root_after
+                   shared_after
+               \<and> sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after
+               \<and> system_sip sys' = sip_after
+               \<and> system_root sys' = root_after
+               \<and> system_common sys' = root_inject shared_after (system_common sys)
+               \<and> system_store (system_common sys') = system_store (system_common sys)
+               \<and> system_handed sys' = system_handed sys \<union> adopted_handed (system_sip sys) repository_data"
+    then obtain candidate adopted root_after shared_after sip_after where
+      fstep: "root_fault_step (system_root sys) (root_view (system_common sys))
+                (Some (Root_resolved candidate adopted)) root_after shared_after"
+      and sip: "sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after"
+      and sipeq: "system_sip sys' = sip_after"
+      and store: "system_store (system_common sys') = system_store (system_common sys)"
+      by blast
+    from live have unresolved: "link_unresolved sys" by (simp add: live_set_def live_set_held_def)
+    then have roots: "link_unresolved_roots sys" by (simp add: link_unresolved_def)
+    from root_adopt_candidate[OF guarantee roots fstep]
+    have at_candidate: "repository_data_at (system_store (system_common sys)) candidate = Some adopted"
+      and above: "generation (system_metadata (system_common sys)) \<le> candidate"
+      and adoptable: "adoptable_data sys adopted" by blast+
+    from sip_step_root_resolved[OF sip] have safe: "safe_generation sip_after = candidate" by simp
+    from sip_step_entry_snapshots[OF sip] have entries_sub: "entry_snapshots sip_after \<subseteq> entry_snapshots (system_sip sys)"
+      by simp
+    have claim: "history_sound (system_store (system_common sys)) adopted
+                 \<and> inj_on snapshot_name_of (snapshots adopted \<union> entry_snapshots (system_sip sys))"
+    proof (cases "register_data sys = Some adopted")
+      case True
+      then have at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+                       = Some adopted"
+        using register by (simp add: register_data_def link_register_safe_def)
+      from sound at show ?thesis by (auto simp: link_history_sound_def)
+    next
+      case False
+      with adoptable have member: "adopted \<in> system_unresolved sys" by (simp add: adoptable_data_def)
+      have "generation (system_metadata (system_common sys)) < candidate"
+      proof (rule ccontr)
+        assume "\<not> generation (system_metadata (system_common sys)) < candidate"
+        with above have "candidate = generation (system_metadata (system_common sys))" by simp
+        with at_candidate have "register_data sys = Some adopted" by (simp add: register_data_def)
+        with False show False by simp
+      qed
+      from usound[unfolded link_unresolved_sound_def, rule_format, OF member] at_candidate this
+      show ?thesis by blast
+    qed
+    show ?thesis unfolding link_history_sound_def
+    proof (intro allI impI)
+      fix data
+      assume "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some data"
+      with store sipeq safe at_candidate have data: "data = adopted" by simp
+      have subset: "snapshots adopted \<union> entry_snapshots sip_after
+                    \<subseteq> snapshots adopted \<union> entry_snapshots (system_sip sys)" using entries_sub by auto
+      from claim have hs: "history_sound (system_store (system_common sys)) adopted"
+        and inj: "inj_on snapshot_name_of (snapshots adopted \<union> entry_snapshots (system_sip sys))" by blast+
+      from inj_on_subset[OF inj subset] hs data store sipeq
+      show "history_sound (system_store (system_common sys')) data
+            \<and> inj_on snapshot_name_of (snapshots data \<union> entry_snapshots (system_sip sys'))" by simp
+    qed
   qed
+qed
+
+theorem history_sound_invariants:
+  assumes "system_reachable sys"
+  shows "link_history_sound sys \<and> link_unresolved_sound sys"
+  using assms
+proof (induction rule: system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case by (simp add: link_history_sound_initial link_unresolved_sound_initial)
+next
+  case (reachable_step state state')
+  then obtain participants where step: "system_step participants state state'"
+    by (auto simp: system_any_step_def)
+  from reachable_step have reachable: "system_reachable state" and sound: "link_history_sound state"
+    and usound: "link_unresolved_sound state" by auto
+  have reachable': "system_reachable state'"
+    using reachable_step system.reachable.reachable_step by blast
+  from link_history_sound_step[OF reachable reachable' sound usound step]
+  have sound': "link_history_sound state'" .
+  from link_unresolved_sound_step[OF reachable reachable' sound usound step]
+  show ?case using sound' by blast
 qed
 
 theorem history_sound_at_safe_generation:
   assumes "system_reachable sys"
   shows "link_history_sound sys"
-  using assms
-proof (induction rule: system.reachable.induct)
-  case (reachable_initial state)
-  then show ?case by (rule link_history_sound_initial)
-next
-  case (reachable_step state state')
-  then obtain participants where step: "system_step participants state state'"
-    by (auto simp: system_any_step_def)
-  from reachable_step have reachable: "system_reachable state" and sound: "link_history_sound state" by auto
-  have reachable': "system_reachable state'"
-    using reachable_step system.reachable.reachable_step by blast
-  from link_history_sound_step[OF reachable reachable' sound step]
-  show ?case .
-qed
+  using history_sound_invariants[OF assms] by blast
 
 
 section \<open>The start guards of a delete that the system implies\<close>
