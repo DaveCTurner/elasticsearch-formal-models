@@ -177,7 +177,7 @@ proof -
     have eq: "entries state = before @ entry # after"
       and started: "shards entry (index, shard) = Some (Shard_init previous)"
       using update_shard_snapshot_failed by simp_all
-    from queueing_update_shard[OF assms(1) eq started, of generation]
+    from queueing_update_failed[OF assms(1) eq started]
     show ?thesis using update_shard_snapshot_failed by simp
   next
     case (delete_snapshots_add_to_waiting targets before deletion after)
@@ -270,12 +270,12 @@ proof (rule ccontr)
   with assms(2) have "\<not> completed entry" and no_init: "\<not> has_init entry"
     by (auto simp: writing_to_repository_def)
   then obtain key status where known: "shards entry key = Some status"
-    and not_success: "\<forall>generation. status \<noteq> Shard_success generation"
+    and not_success: "\<not> terminal_status status"
     by (auto simp: completed_def)
   from no_init have no_init_key: "\<And>key generation. shards entry key \<noteq> Some (Shard_init generation)"
     unfolding has_init_def by blast
   from known not_success no_init_key[of key] have "status = Shard_queued"
-    by (cases status) auto
+    by (cases status) (auto simp: terminal_status_def)
   with known member have "Shard_queued \<in> set (chain key entry_list)"
     by (auto simp: chain_members)
   from assms(1)[OF this] obtain generation where "Shard_init generation \<in> set (chain key entry_list)"
@@ -514,7 +514,7 @@ proof -
           proof
             assume "init_entry = entry"
             with init_shard have "shards entry key = Some (Shard_init generation)" by simp
-            with finished_completed show False unfolding completed_def by blast
+            with completed_not_init[OF finished_completed, of key generation] show False by simp
           qed
           with \<open>init_entry \<in> set (entries state)\<close> finalize_snapshot_done
           have "init_entry \<in> set before \<union> set after" by auto
@@ -592,7 +592,7 @@ proof -
           proof
             assume "init_entry = entry"
             with init_shard have "shards entry key = Some (Shard_init init_generation)" by simp
-            with finished_completed show False unfolding completed_def by blast
+            with completed_not_init[OF finished_completed, of key init_generation] show False by simp
           qed
           with \<open>init_entry \<in> set (entries state)\<close> finalize_snapshot_failed
           have "init_entry \<in> set before \<union> set after" by auto
