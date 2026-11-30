@@ -216,10 +216,10 @@ proof -
       proof (intro allI impI)
         fix key generation
         assume "request_results key = Some generation"
-        with results have "shards entry key = Some (Shard_Snapshot_Status.Shard_success generation)"
+        with results have success: "shards entry key = Some (Shard_Snapshot_Status.Shard_success generation)"
           by (cases "shards entry key") (auto simp: entry_shard_results_def split: Shard_Snapshot_Status.shard_snapshot_status.splits)
         with entry have "Shard_Snapshot_Status.Shard_success generation \<in> set (chain key (entries (system_sip sys)))"
-          unfolding chain_members by blast
+          unfolding chain_members by (intro bexI[of _ entry] exI[of _ "Shard_Snapshot_Status.Shard_success generation"]) simp_all
         with successes grow show "generation \<in> used_generations sys'" by blast
       qed
     qed

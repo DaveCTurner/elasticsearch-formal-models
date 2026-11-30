@@ -48,9 +48,8 @@ lemma shard_step_targets:
 
 lemma shard_step_report:
   assumes "shard_snapshotter_step records shared (Some result) records' shared'"
-  shows "\<exists>snapshot_id index shard generation.
-           result
-           = Shard_snapshot_result snapshot_id index shard (Shard_snapshot_success generation)
+  shows "\<exists>snapshot_id index shard outcome.
+           result = Shard_snapshot_result snapshot_id index shard outcome
            \<and> records' (index, shard) = None
            \<and> (\<forall>key. key \<noteq> (index, shard) \<longrightarrow> records' key = records key)"
   using assms
@@ -196,9 +195,8 @@ proof (intro allI impI)
                                        (Some result)
                                        shard_after
                                        shared_after" by simp
-      from shard_step_report[OF step'] obtain snapshot_id index shard generation where
-        result: "result
-                 = Shard_snapshot_result snapshot_id index shard (Shard_snapshot_success generation)"
+      from shard_step_report[OF step'] obtain snapshot_id index shard outcome where
+        result: "result = Shard_snapshot_result snapshot_id index shard outcome"
         and cleared: "shard_after (index, shard) = None"
         and others: "\<forall>other. other \<noteq> (index, shard) \<longrightarrow> shard_after other = system_shard sys other"
         by blast

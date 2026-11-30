@@ -570,20 +570,12 @@ proof -
                                                        \<and> shards entry' key = Some (Shard_Snapshot_Status.Shard_init generation_before)"
     then show ?thesis .
   next
-    assume "\<exists>generation. Some (Receive_shard_result result) = Some (Receive_shard_result
-         (Shard_snapshot_result
-              (snapshot entry)
-              (fst key)
-              (snd key)
-              (Shard_snapshot_success generation)))"
-    then have result: "\<exists>generation. result = Shard_snapshot_result
-                                                 (snapshot entry)
-                                                 (fst key)
-                                                 (snd key)
-                                                 (Shard_snapshot_success generation)" by simp
+    assume "\<exists>outcome. Some (Receive_shard_result result) = Some (Receive_shard_result
+         (Shard_snapshot_result (snapshot entry) (fst key) (snd key) outcome))"
+    then have result: "\<exists>outcome. result = Shard_snapshot_result (snapshot entry) (fst key) (snd key) outcome" by simp
     from shard_step_report[OF assms(4)[unfolded]] result
-    obtain snapshot_id index shard generation where
-      "result = Shard_snapshot_result snapshot_id index shard (Shard_snapshot_success generation)"
+    obtain snapshot_id index shard outcome where
+      "result = Shard_snapshot_result snapshot_id index shard outcome"
       and cleared: "shard_after (index, shard) = None" by blast
     with result assms(5) show ?thesis by (cases key) auto
   qed
