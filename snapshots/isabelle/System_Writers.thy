@@ -583,7 +583,11 @@ proof -
       unfolding delete_uuid_blobs_used_def by blast
     with fresh show False by blast
   qed
-  from write_blob_store_cases[OF written] absent shared' fresh
+  have effect: "repository_store' = delete_store shared
+      \<or> repository_store' = (delete_store shared)(Shard_generation_blob (fst key) (snd key) new_uuid
+          \<mapsto> Shard_generation_content
+                (retain_entries (surviving_names (run_old run) (run_targets run) (fst key)) entries))"
+    using write_blob_store_cases[OF written] by (auto simp: write_blob_effect_def)
   show "delete_store shared' = delete_store shared
          \<or> (\<exists>index shard uuid content.
                delete_store shared (Shard_generation_blob index shard uuid) = None
@@ -592,7 +596,19 @@ proof -
                \<and> delete_store shared'
                    = (delete_store shared)(Shard_generation_blob index shard uuid \<mapsto> content)
                \<and> content_fits (Shard_generation_blob index shard uuid) content)"
-    by (auto simp: write_blob_effect_def content_fits_def)
+  proof (rule disjE[OF effect])
+    assume "repository_store' = delete_store shared"
+    then show ?thesis using shared' by simp
+  next
+    assume store: "repository_store' = (delete_store shared)(Shard_generation_blob (fst key) (snd key) new_uuid
+          \<mapsto> Shard_generation_content
+                (retain_entries (surviving_names (run_old run) (run_targets run) (fst key)) entries))"
+    show ?thesis
+      by (rule disjI2, rule exI[of _ "fst key"], rule exI[of _ "snd key"], rule exI[of _ new_uuid],
+          rule exI[of _ "Shard_generation_content
+                (retain_entries (surviving_names (run_old run) (run_targets run) (fst key)) entries)"])
+         (use absent fresh store shared' in \<open>simp add: content_fits_def\<close>)
+  qed
   show "chosen_uuids shared \<subseteq> chosen_uuids shared'" using shared' by auto
 qed
 
