@@ -25,14 +25,15 @@ proof -
     and restore: "restore_runs (system_restore sys) = Map.empty"
     and store: "system_store (system_common sys) = Map.empty"
     and minted: "system_minted_indices sys = {}"
+    and flight: "root_inflight (system_root sys) = {}"
     by (simp_all add: system_initial_def shard_initial_def sip_initial_def initial_sip_state_def
         finalizer_initial_def delete_initial_def restore_initial_def finalize_view_def delete_view_def
-        shard_view_def)
+        shard_view_def root_initial_def)
   have "live_indices sys = {}"
-    using shard sip finalize delete restore store minted
+    using shard sip finalize delete restore store minted flight
     by (auto simp: live_indices_def entry_indices_def shard_record_indices_def finalize_indices_def
         delete_indices_def restore_indices_def register_indices_def safe_data_indices_def
-        unresolved_data_indices_def
+        unresolved_data_indices_def inflight_data_indices_def
         repository_data_at_def data_indices_def index_snapshots_def empty_repository_data_def
         snapshot_shards_def split: if_splits)
   then show ?thesis by (simp add: live_minted_def)
@@ -1163,6 +1164,8 @@ proof -
   have pending: "pending_generation (root_metadata shared_after) = gen" .
   have unresolved': "unresolved_data_indices (system_store (system_common sys')) (system_metadata (system_common sys')) = {}"
     using eq generation pending by (auto simp: unresolved_data_indices_def root_inject_def)
+  have inflight': "inflight_data_indices (system_root sys') (system_metadata (system_common sys')) = {}"
+    using eq generation pending by (auto simp: inflight_data_indices_def root_inject_def)
   have idle: "finalize_indices (system_finalize sys) = {}"
     by (rule finalize_indices_idle[OF assms(2,3) pos]) simp
   from assms(6)[unfolded link_restore_data_def, rule_format, OF root_published_not_failing[OF rstep]] pos
@@ -1186,7 +1189,7 @@ proof -
     show "index \<notin> live_indices sys'"
       using sip' shard' finalize' restore' after pos' register' idle not_data not_entry not_record
         not_restore
-      by (auto simp: live_indices_def delete_indices_def unresolved')
+      by (auto simp: live_indices_def delete_indices_def unresolved' inflight')
   qed
 qed
 

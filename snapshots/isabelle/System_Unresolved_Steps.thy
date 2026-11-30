@@ -1089,7 +1089,8 @@ proof -
                  system_root       := root_after,
                  system_sip        := sip_after,
                  system_handed     := system_handed sys \<union> adopted_handed (system_sip sys) repository_data,
-                 system_unresolved := {},
+                 system_unresolved := (if candidate = generation (system_metadata (system_common sys))
+                                 then system_unresolved sys else {}),
                  system_common     := root_inject shared_after (system_common sys)
                \<rparr>"
     with after show ?thesis by auto

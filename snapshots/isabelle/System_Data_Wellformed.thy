@@ -257,15 +257,17 @@ definition link_data_wellformed :: "system \<Rightarrow> bool"
     ((\<forall>root_generation data. repository_data_at (system_store (system_common sys)) root_generation = Some data
         \<longrightarrow> data_wellformed data)
      \<and> finalize_data_wellformed (system_finalize sys)
-     \<and> delete_data_wellformed (system_delete sys))"
+     \<and> delete_data_wellformed (system_delete sys)
+     \<and> (\<forall>root_generation data. (root_generation, data) \<in> root_inflight (system_root sys)
+          \<longrightarrow> data_wellformed data))"
 
 lemma link_data_wellformed_initial:
   assumes "system_initial sys"
   shows "link_data_wellformed sys"
 proof -
   from assms have "system_finalize sys = None" "system_delete sys = None"
-    and "system_store (system_common sys) = Map.empty"
-    by (simp_all add: system_initial_def finalizer_initial_def delete_initial_def)
+    and "system_store (system_common sys) = Map.empty" and "root_inflight (system_root sys) = {}"
+    by (simp_all add: system_initial_def finalizer_initial_def delete_initial_def root_initial_def)
   then show ?thesis
     by (simp add: link_data_wellformed_def finalize_data_wellformed_def delete_data_wellformed_def repository_data_at_def
         data_wellformed_empty)
@@ -280,7 +282,35 @@ proof -
         repository_data_at (system_store (system_common sys)) root_generation = Some data
         \<longrightarrow> data_wellformed data"
     and finalize_wellformed: "finalize_data_wellformed (system_finalize sys)"
-    and delete_wellformed: "delete_data_wellformed (system_delete sys)" by (simp_all add: link_data_wellformed_def)
+    and delete_wellformed: "delete_data_wellformed (system_delete sys)"
+    and flight_wellformed: "\<forall>root_generation data. (root_generation, data) \<in> root_inflight (system_root sys)
+                              \<longrightarrow> data_wellformed data"
+    by (simp_all add: link_data_wellformed_def)
+  have written_wellformed: "\<And>operation data'. root_operation (system_root sys) = Some operation
+                              \<Longrightarrow> root_write_data operation = Some data' \<Longrightarrow> data_wellformed data'"
+  proof -
+    fix operation data'
+    assume operation: "root_operation (system_root sys) = Some operation"
+      and written: "root_write_data operation = Some data'"
+    from assms(3)[unfolded link_root_data_def, rule_format, OF operation written]
+    show "data_wellformed data'"
+    proof
+      assume "\<exists>snapshot_id expected existing.
+                system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                                snapshot_id
+                                                expected
+                                                existing
+                                                data')"
+      then show ?thesis using finalize_wellformed by (auto simp: finalize_data_wellformed_def)
+    next
+      assume "\<exists>run rewrite_map.
+                system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                              run
+                                              rewrite_map
+                                              data')"
+      then show ?thesis using delete_wellformed by (auto simp: delete_data_wellformed_def)
+    qed
+  qed
   have "\<forall>root_generation data. repository_data_at (system_store (system_common sys')) root_generation = Some data
           \<longrightarrow> data_wellformed data"
   proof (intro allI impI)
@@ -327,7 +357,24 @@ proof -
           qed
         qed
         from system_step_root_blob_written[OF assms(1) step None blob']
-        show ?thesis by (elim disjE) (use first store_wellformed in auto)
+        show ?thesis
+        proof (elim disjE)
+          assume "\<exists>operation data'. root_operation (system_root sys) = Some operation
+                                    \<and> root_write_data operation = Some data'
+                                    \<and> Repository_data_blob data = Repository_data_blob data'"
+          then show ?thesis by (rule first)
+        next
+          assume "\<exists>data'. Repository_data_blob data = Repository_data_blob data'
+                        \<and> repository_data_at (system_store (system_common sys))
+                            (generation (system_metadata (system_common sys))) = Some data'"
+          then show ?thesis using store_wellformed by auto
+        next
+          assume "\<exists>data'. Repository_data_blob data = Repository_data_blob data'
+                        \<and> (root_generation, data') \<in> root_inflight (system_root sys)"
+          then obtain data' where "data = data'" "(root_generation, data') \<in> root_inflight (system_root sys)"
+            by auto
+          with flight_wellformed show ?thesis by blast
+        qed
       next
         case (Some old)
         from system_step_store(1)[OF assms(1) step, rule_format, of "Index_generation_blob root_generation"] Some blob'
@@ -337,6 +384,25 @@ proof -
           by (simp add: repository_data_at_def)
         with store_wellformed show ?thesis by blast
       qed
+    qed
+  qed
+  moreover have "\<forall>root_generation data. (root_generation, data) \<in> root_inflight (system_root sys')
+                   \<longrightarrow> data_wellformed data"
+  proof (intro allI impI)
+    fix root_generation data
+    assume "(root_generation, data) \<in> root_inflight (system_root sys')"
+    from system_step_inflight[OF assms(1) step this] show "data_wellformed data"
+    proof (elim disjE)
+      assume "(root_generation, data) \<in> root_inflight (system_root sys)"
+      with flight_wellformed show ?thesis by blast
+    next
+      assume "\<exists>operation. root_operation (system_root sys) = Some operation
+                           \<and> root_write_data operation = Some data"
+      then show ?thesis using written_wellformed by blast
+    next
+      assume "repository_data_at (system_store (system_common sys))
+                (generation (system_metadata (system_common sys))) = Some data"
+      with store_wellformed show ?thesis by blast
     qed
   qed
   moreover have "finalize_data_wellformed (system_finalize sys')"
