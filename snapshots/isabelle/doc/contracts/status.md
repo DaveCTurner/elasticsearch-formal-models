@@ -385,3 +385,30 @@ Built: the clone entry (`clone_source`), the shard clone (`Clone_write_snapshot`
 - Counts: no status word moved. M10 clone is done; the cleanup operation (SIP-G4, DC-G1, DC-G2 for it) stays open as M10.2.
 
 M10.2 (the repository cleanup operation, D126): SIP-G4 stays proved in the machine and now has a user: `repository_cleanup_list` fixes the cleanup's list only while the entry is open. DC-G1 for the cleanup list: `repository_cleanup_list_unreferenced` (proved). DC-G2: the tails' clause `removal_unprotected` holds for the cleanup's records in every reachable state (`system_guarantee_holds_unconditional`); that the Java's list is never protected is proved for the dropped containers (`repository_cleanup_containers_unprotected`) and, for the stale root blobs, only through the receive guard (see D126, the restore's `snap-S` footprint). DC-R1, DC-R3: the entry excludes snapshots, clones and deletes (`scheduling_exclusion`); restores run during a cleanup and their blobs are protected. No status word moved.
+
+## M10-C: clone and the repository cleanup as evidence, and the open rows after M10
+
+M10 built the clone (SIP-G7 sources, `Clone_write_snapshot`, `Clone_write_generation`, D124, D125) and the repository cleanup operation (`repository_cleanup_list`, D126), after the survey D123 (no cheap `system_step` rules: a new rule that moves Sip breaks about 26 to 31 of 37 theories). No headline or use-case statement changed; `system_guarantee_holds_unconditional` is unchanged. Three headline theorems were added: `repository_cleanup_list_unreferenced`, `repository_cleanup_containers_unprotected`, `repository_cleanup_keeps_restorable_blobs`. No new assumption, no new Java issue.
+
+**Rows, as the evidence shows.**
+- **Proved, evidence extended:** SIP-G4 (the operation now has work), SIP-G7 (clone side: `sip_g7_clone_of_deleted_refused`, `sip_g7_delete_of_clone_source_refused`), DC-G1 (`repository_cleanup_list_unreferenced`), DC-G2 (`removal_unprotected` for cleanup records; `repository_cleanup_containers_unprotected`), SH-G1 to SH-G4 for the clone positions.
+- **Discharged, evidence extended:** DC-R1 (`scheduling_exclusion` covers the cleanup entry), DC-R3, SH-R1 to SH-R3.
+- **FN rows unchanged (confirmed).** The finalizer has no clone case: a clone entry is finalized by the same `finalize_add_snapshot`; the source's metadata reads are not modelled. FN-G4, FN-G5, FN-R1 to FN-R5 keep their status.
+- **`link_held_cleanup` (K3a) unchanged.** It speaks of the finalize's emitted list (`Emit_cleanup_list`); the repository cleanup is a separate list in a removal record. The cleanup rule gave cases to K2 (`link_held_unlisted_step`) and K2c (`link_held_containers_step`), not to K3a. The cleanup's list also avoids held generations through the "containers of held indices are kept" abstraction (D126).
+- **Weakened:** none. **Contradicted:** none.
+
+**Open rows added.**
+
+| Id | Status | What | Milestone |
+| --- | --- | --- | --- |
+| OPEN-1 | open (stated, not proved) | `link_restore_snapshot_in_data` (proposed, M10-R): every running restore of snapshot S has S in `repository_data_at store (safe_generation sip)` or in the data the restore holds (`restore_run_data`). Needed so that DC-G2 for the cleanup's stale root blobs follows from a theorem instead of from the guard of `removal_create_record`. Proof sketch: preserved by `restore_starts_safe`, by finalize (data only grows) and by delete (SIP-G7 `restores_not_deleted`). | M11 (the takeover changes the safe data's relation to entries, so state it there) |
+| OPEN-2 | open (text) | A19 (departed node's late writes) vs the cleanup: the late blob under a fresh name inside a named container is never collected (the Java's cleanup does not list shard-level blobs); under an unnamed container it is collectable. Space only. | M9.4 or later |
+| OPEN-3 | not modelled | Source's metadata reads for a clone; idempotent retry of `cloneShardSnapshot`; searchable-snapshot protection (SIP-G7 text); cleanup's temp blobs and the identity rewrite of the root. | no milestone |
+
+**Contract text that was wrong or missing (fixed in the contract documents).** `delete-and-cleanup.md` 'Existing model' still said the repository cleanup is not built; `finalizer.md` said FN-G3 and FN-G4 are not modelled (both proved since M4 and M7); `status.md` rows SIP-G4 and SIP-G7 said the cleanup is M10 and clones are not modelled. DC-G1 and DC-G2 in `delete-and-cleanup.md` describe only finalize and delete tails: the cleanup's guarantee (`repository_cleanup_list` in 'The repository cleanup operation') is a separate paragraph. DC-G2's text 'never becomes protected a blob that a tail still has to remove' covers the cleanup through `removal_create_record` only at list-fixing time: it is the clause that OPEN-1 would turn into a theorem.
+
+**Counts after M10** (proved / stated / discharged / assumed / not modelled / partly): as after M9 (no status word moved): BC 5/0/0/2/0; CS 3/1/0/0/2; SIP 7/5/0/0/0 + 1 partly; SH 5/1/4/1/0; FN 5/0/5/0/0; RP 8/0/6/1/0; DC 6/1/7/0/0; RS 5/0/5/0/0; RR 5/0/4/1/0; MT 0/0/0/1/9.
+
+**Open rows after M10, by milestone.** As after M9, with SIP-G4, SIP-G7 (clones), DC-G1, DC-G2, DC-R1, DC-R3 closed and OPEN-1 added to M11. M11: MT-G1 to MT-G6, MT-R1 to MT-R4, FN-G4 (needed by MT-G1), FN-R3, RP-G7, RP-R6, SIP-R1 to SIP-R3, CS-G3, DC-R4, SH-R3 across sessions, A16, JAVA-11, OPEN-1.
+
+**Cut points.** No change made. Observations for the user: (1) the repository cleanup is a step of the removal tails (D123: no new component); SIP-G4 (exclusion) and DC (the work) are on the two sides of the cut and the boundary event `Cleanup_done` is a master step, which is why the entry may end before the tails finish (D126); (2) `link_restore_rows` covers restores with indices only, so a restore whose snapshot has no indices has no protection clause: part of OPEN-1; (3) a clone is two cluster-state tasks in the Java and one in the model (the merged request), a fidelity difference at the CS-G1 boundary with no safety consequence found.
