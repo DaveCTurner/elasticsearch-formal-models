@@ -73,6 +73,13 @@ next
   with assms(1,3) show ?thesis
     using shard_generation_blob_ok_extends[OF assms(2)] shard_snapshot_blob_ok_extends[OF assms(2)]
     by auto
+next
+  case (Clone_write_snapshot snapshot index shard history files)
+  with assms(1,3) show ?thesis using store_extends_present[OF assms(2)] by auto
+next
+  case (Clone_write_generation snapshot index shard history files)
+  with assms(1,3) show ?thesis
+    using store_extends_present[OF assms(2)] shard_snapshot_blob_ok_extends[OF assms(2)] by auto
 qed
 
 text \<open>
