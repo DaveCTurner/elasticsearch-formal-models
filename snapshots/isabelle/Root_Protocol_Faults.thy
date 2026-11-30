@@ -1744,4 +1744,66 @@ proof -
   qed
 qed
 
+subsection \<open>A root write in flight has a requester\<close>
+
+text \<open>
+  A step of the root protocol starts an operation only by the request of a caller, and an answer
+  (the publication or its failure) ends it. The adoption of a resolved generation and the other
+  steps of the fault rules need an operation to be in flight.
+\<close>
+
+lemma root_resolve_adopt_busy:
+  assumes "root_resolve_adopt candidate repository_data local shared local' shared'"
+  shows "root_operation local \<noteq> None"
+proof -
+  from assms obtain latest where "root_operation local = Some (Resolve_adopt latest candidate repository_data)"
+    unfolding root_resolve_adopt_def by blast
+  then show ?thesis by simp
+qed
+
+lemma root_fault_step_busy:
+  assumes "root_fault_step local shared event local' shared'" and "root_operation local = None"
+  shows "(\<exists>request. event = Some (Root_requested request)) \<or> root_operation local' = None"
+proof -
+  from assms(2) have no_adopt: "\<And>candidate repository_data.
+      \<not> root_resolve_adopt candidate repository_data local shared local' shared'"
+    using root_resolve_adopt_busy by blast
+  show ?thesis
+  using assms no_adopt
+  unfolding root_fault_step_def root_protocol_step_def root_set_pending_generation_def
+    root_ensure_safe_generation_exists_def root_mark_repo_corrupted_def root_write_index_blob_def
+    root_start_write_index_gen_def root_set_safe_generation_def root_write_index_blob_failed_def
+    root_start_resolution_def root_resolve_list_def root_resolve_read_def root_resolve_copy_def
+    root_answer_publish_failed_def
+  by simp (elim disjE exE conjE; simp)
+qed
+
+lemma root_fault_step_answered:
+  assumes "root_fault_step local shared (Some (Root_answered result)) local' shared'"
+  shows "root_operation local' = None"
+  using assms
+  unfolding root_fault_step_def root_protocol_step_def root_set_safe_generation_def
+    root_answer_publish_failed_def
+  by auto
+
+lemma root_fault_alone_step_busy:
+  assumes "root_fault_alone_step local shared local' shared'" and "root_operation local' \<noteq> None"
+  shows "root_operation local \<noteq> None"
+  using assms
+  unfolding root_fault_alone_step_def root_write_index_blob_failed_def root_start_resolution_def
+    root_resolve_list_def root_resolve_read_def root_resolve_copy_def
+  by auto
+
+lemma root_adopt_step_busy:
+  assumes "root_adopt_step local shared local' shared'"
+  shows "root_operation local \<noteq> None"
+proof -
+  from assms obtain candidate repository_data where
+    "root_resolve_adopt candidate repository_data local shared local' shared'"
+    unfolding root_adopt_step_def by blast
+  then obtain latest where "root_operation local = Some (Resolve_adopt latest candidate repository_data)"
+    unfolding root_resolve_adopt_def by blast
+  then show ?thesis by simp
+qed
+
 end

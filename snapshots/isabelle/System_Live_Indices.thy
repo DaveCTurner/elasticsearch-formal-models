@@ -316,14 +316,15 @@ definition container_links :: "system \<Rightarrow> bool"
     (link_snapshot_statuses_init sys
      \<and> link_root_data sys
      \<and> link_register_safe sys
-     \<and> link_expected_safe sys)"
+     \<and> link_expected_safe sys
+     \<and> link_root_requested sys)"
 
 lemma container_links_initial:
   assumes "system_initial sys"
   shows "container_links sys"
   using assms
   by (simp add: container_links_def link_snapshot_statuses_init_initial link_root_data_initial
-      link_register_safe_initial link_expected_safe_initial)
+      link_register_safe_initial link_expected_safe_initial link_root_requested_initial)
 
 lemma container_links_step:
   assumes "system_guarantee sys" and "snapshot_links sys" and "container_links sys"
@@ -335,13 +336,14 @@ proof -
     by (simp_all add: snapshot_links_def)
   from assms(3) have statuses: "link_snapshot_statuses_init sys" and data: "link_root_data sys"
     and register: "link_register_safe sys"
-    and expected: "link_expected_safe sys"
+    and expected: "link_expected_safe sys" and requested: "link_root_requested sys"
     by (simp_all add: container_links_def)
   show ?thesis
     unfolding container_links_def
     using link_snapshot_statuses_init_step[OF statuses assms(4)] link_root_data_step[OF data assms(4)]
       link_register_safe_step[OF assms(1) register assms(4)]
-      link_expected_safe_step[OF finalize_slot delete_slot expected assms(4)]
+      link_expected_safe_step[OF finalize_slot delete_slot expected assms(4) requested]
+      link_root_requested_step[OF requested assms(4)]
     by blast
 qed
 
