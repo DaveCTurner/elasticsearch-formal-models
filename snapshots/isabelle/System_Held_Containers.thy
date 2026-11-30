@@ -693,7 +693,7 @@ proof (cases rule: system_step.cases)
       delete_after publish_sip)
   from delete_step_report[OF root_publish_delete(4)] root_publish_delete(6) assms(2)
   show ?thesis using root_publish_delete by auto
-qed (auto dest: delete_step_report)
+qed (auto dest: delete_step_report delete_write_failed_not_some)
 
 lemma link_report_copy_step:
   assumes "system_guarantee sys" and "link_finalize_slot sys" and "link_delete_slot sys"

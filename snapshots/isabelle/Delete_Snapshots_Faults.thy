@@ -153,4 +153,10 @@ proof -
   then show ?thesis using write_blob_frame by metis
 qed
 
+text \<open>The failed delete has no position afterwards.\<close>
+
+lemma delete_write_failed_not_some:
+  "delete_write_shard_generation_failed key local shared (Some position) shared' \<Longrightarrow> False"
+  by (auto simp: delete_write_shard_generation_failed_def)
+
 end
