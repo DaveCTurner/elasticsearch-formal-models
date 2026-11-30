@@ -76,6 +76,7 @@ the new `index-` blob as an orphan.
 - **SH-G3 (failure).** If it fails, the only blobs it leaves are unreferenced: new data blobs it did not
   delete, a new `index-g'` blob, perhaps `snap-S`. None is in the data of any generation, so none can make
   the repository corrupt. The failure reports the generation the master gave (`g`), not `g'`.
+  Modelled (`fail_shard_snapshot`: a failed read of the history, write of `index-g'`, upload, or write of `snap-S`; the record ends with `Shard_snapshot_failure`, no generation recorded, a failed write may leave a complete or a partial blob). The master's `update_shard_snapshot_failed` sets the shard failed and hands the shard on with the generation the INIT held (the Java's FAILED status carries that generation, nothing reads it: D110).
 - **SH-G4 (independence).** Instances for different shards touch disjoint containers. Instances that touch
   the same container (two snapshots of one shard, or a zombie and its replacement) write disjoint fresh
   names, except possibly `snap-S` for the *same* snapshot, which A9 covers.
