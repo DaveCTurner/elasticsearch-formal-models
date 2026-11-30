@@ -689,7 +689,8 @@ lemma shard_step_none_snapshot_statuses:
   shows "shard_snapshot_statuses shared' = shard_snapshot_statuses shared"
   using assms
   by (auto simp: shard_snapshotter_step_def start_shard_snapshot_def read_shard_generation_blob_def
-      write_generation_blob_def upload_data_blob_def write_shard_level_snapshot_blob_def)
+      write_generation_blob_def upload_data_blob_def write_shard_level_snapshot_blob_def
+      start_shard_clone_def write_clone_snapshot_blob_def write_clone_generation_blob_def)
 
 lemma sip_step_receive_settled:
   assumes "sip_step

@@ -145,6 +145,42 @@ next
   from write_blob_overwrite[OF written] \<open>shard_store shared' = repository_store'\<close> assms(2,3) current
   show ?thesis by (auto split: if_splits)
 next
+  assume "start_shard_clone records shared records' shared'"
+  then have "shared' = shared" by (rule start_shard_clone_shared)
+  with assms(2) show ?thesis by simp
+next
+  assume "write_clone_snapshot_blob records shared records' shared'"
+  then obtain snapshot index shard files response repository_store' history where
+    current: "records (index, shard) = Some (Clone_write_snapshot snapshot index shard history files)"
+    and written: "(Write_succeeded, repository_store') \<in> write_blob
+                                                             False
+                                                             (Shard_snapshot_blob
+                                                                  index
+                                                                  shard
+                                                                  snapshot)
+                                                             (Shard_snapshot_content files)
+                                                             (shard_store shared)"
+    and "shard_store shared' = repository_store'"
+    unfolding write_clone_snapshot_blob_def by auto
+  from write_blob_overwrite[OF written] \<open>shard_store shared' = repository_store'\<close> assms(2,3) current
+  show ?thesis by (auto split: if_splits)
+next
+  assume "write_clone_generation_blob records shared records' shared'"
+  then obtain index shard new_generation snapshot history files response repository_store' where
+    current: "records (index, shard) = Some (Clone_write_generation snapshot index shard history files)"
+    and written: "(Write_succeeded, repository_store') \<in> write_blob
+                                                             False
+                                                             (Shard_generation_blob
+                                                                  index
+                                                                  shard
+                                                                  new_generation)
+                                                             (Shard_generation_content (with_added_snapshot history (snapshot_name_of snapshot) files))
+                                                             (shard_store shared)"
+    and "shard_store shared' = repository_store'"
+    unfolding write_clone_generation_blob_def by auto
+  from write_blob_overwrite[OF written] \<open>shard_store shared' = repository_store'\<close> assms(2,3) current
+  show ?thesis by (auto split: if_splits)
+next
   fix snapshot index shard new
   assume "report_shard_result snapshot index shard new records shared records' shared'"
   with assms(2) show ?thesis unfolding report_shard_result_def by auto

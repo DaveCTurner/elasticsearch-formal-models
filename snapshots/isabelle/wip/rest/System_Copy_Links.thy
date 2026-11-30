@@ -40,7 +40,7 @@ proof (cases rule: system_step.cases)
   from sip_local_event_cases[OF sip_alone(3)] have nf: "\<forall>snapshot_id reported.
               event \<noteq> Some (Receive_finalize_response (Finalize_done snapshot_id reported))"
     and nd: "\<forall>reported shards. event \<noteq> Some (Receive_delete_published reported shards)" by simp_all
-  from sip_step_copy_stays[OF sip_alone(2) nf nd conjunct1[OF sip_local_event_no_failure[OF sip_alone(3)]]] sip_alone(7)
+  from sip_step_copy_stays[OF sip_alone(2) nf nd conjunct1[OF sip_local_event_no_failure[OF sip_alone(3)]]] sip_alone(8)
   show ?thesis by simp
 next
   case (shard_result result shard_after shared_after sip_after)
@@ -814,7 +814,7 @@ proof (cases rule: system_step.cases)
   from sip_local_event_cases[OF sip_alone(3)] have nf: "\<forall>snapshot_id reported.
               event \<noteq> Some (Receive_finalize_response (Finalize_done snapshot_id reported))"
     and nd: "\<forall>reported shards. event \<noteq> Some (Receive_delete_published reported shards)" by simp_all
-  from sip_step_copy_stays[OF sip_alone(2) nf nd conjunct1[OF sip_local_event_no_failure[OF sip_alone(3)]]] sip_alone(7)
+  from sip_step_copy_stays[OF sip_alone(2) nf nd conjunct1[OF sip_local_event_no_failure[OF sip_alone(3)]]] sip_alone(8)
   show ?thesis by simp
 next
   case (shard_result result shard_after shared_after sip_after)
