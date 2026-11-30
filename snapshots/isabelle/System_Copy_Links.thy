@@ -86,6 +86,10 @@ next
   case (finalize_write_failed failed_id finalize_after shared_after sip_after)
   from finalizer_fault_step_failure_ends[OF finalize_write_failed(2)] finalize_write_failed(4)
   show ?thesis by simp
+next
+  case (delete_write_failed key delete_after shared_after sip_after)
+  from sip_step_copy_stays[OF delete_write_failed(3)] delete_write_failed(4)
+  show ?thesis by auto
 qed (auto)
 
 

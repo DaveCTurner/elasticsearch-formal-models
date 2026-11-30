@@ -339,6 +339,10 @@ next
     by blast
   with finalize_write_failed show ?thesis
     by (intro disjI2 disjI2 exI[of _ snapshot_id] exI[of _ sip_after]) auto
+next
+  case (delete_write_failed key delete_after shared_after sip_after)
+  from sip_step_copy_stays[OF delete_write_failed(3)] sip_step_safe_stays[OF delete_write_failed(3)] delete_write_failed(4)
+  show ?thesis by simp
 qed auto
 
 lemma system_step_handed_grows:
