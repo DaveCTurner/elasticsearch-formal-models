@@ -94,6 +94,10 @@ next
   case (delete_write_failed key delete_after shared_after sip_after)
   from sip_step_copy_stays[OF delete_write_failed(3)] delete_write_failed(4)
   show ?thesis by auto
+next
+  case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
+  from sip_step_copy_stays[OF root_fail_answer_delete(5)] root_fail_answer_delete(6)
+  show ?thesis by auto
 qed (auto)
 
 

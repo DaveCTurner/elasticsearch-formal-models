@@ -507,6 +507,10 @@ next
   then have "delete_after = None" using dc_g3_failed_delete_ends by blast
   with delete_write_failed show ?thesis by simp
 next
+  case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
+  then have "delete_after = None" using delete_fault_step_publish_failed by blast
+  with root_fail_answer_delete show ?thesis by simp
+next
   case (delete_request request sip_after delete_after)
   then have eq1: "system_delete sys' = delete_after" and eq2: "system_shard sys' = system_shard sys" by simp_all
   show ?thesis by (rule delete_generations_shape[OF delete_request(3) eq1 eq2])

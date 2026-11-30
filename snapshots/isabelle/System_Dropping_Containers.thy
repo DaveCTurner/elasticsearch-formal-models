@@ -1009,6 +1009,10 @@ next
   case (delete_write_failed key delete_after shared_after sip_after)
   from dc_g3_failed_delete_ends[OF delete_write_failed(2)] delete_write_failed(4)
   show ?thesis by (auto simp: delete_dropped_def)
+next
+  case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
+  from delete_fault_step_publish_failed[OF root_fail_answer_delete(4)] root_fail_answer_delete(6)
+  show ?thesis by (auto simp: delete_dropped_def)
 qed auto
 
 subsection \<open>The commit of a delete fixes the containers to drop\<close>

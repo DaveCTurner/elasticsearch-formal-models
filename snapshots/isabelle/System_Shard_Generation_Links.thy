@@ -341,6 +341,10 @@ next
   case (delete_write_failed key delete_after shared_after sip_after)
   from sip_step_copy_stays[OF delete_write_failed(3)] sip_step_safe_stays[OF delete_write_failed(3)] delete_write_failed(4)
   show ?thesis by simp
+next
+  case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
+  from sip_step_copy_stays[OF root_fail_answer_delete(5)] sip_step_safe_stays[OF root_fail_answer_delete(5)] root_fail_answer_delete(6)
+  show ?thesis by simp
 qed auto
 
 lemma system_step_handed_grows:
@@ -992,6 +996,11 @@ proof -
     from delete_write_failed have "system_sip sys' = sip_after" "system_finalize sys' = system_finalize sys"
       by auto
     with grows keep[OF delete_write_failed(3)] show ?thesis by blast
+    next
+      case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
+      from root_fail_answer_delete have "system_sip sys' = sip_after" "system_finalize sys' = system_finalize sys"
+        by auto
+      with grows keep[OF root_fail_answer_delete(5)] show ?thesis by blast
   qed
 qed
 
