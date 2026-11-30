@@ -21,3 +21,8 @@ Status: open. Model assumption: superset allowed.
 Scenario found by the model: a delete fails ambiguously at publish and its root lands above the safe generation; snapshots queued behind it start from the old shard generations; the JAVA-6 resolution adopts the delete's root; their finalizes fail once (Q1); `removeFailedSnapshotFromClusterState` hands the failed snapshot's shard generations to the entries behind. A later snapshot's shard-level history can then name the deleted snapshot, which the adopted data no longer names. The model's `link_handed_copy` would fail because the delete's rewritten generation is not an extension of the old one.
 Safety is not affected by this (`delete_is_all_or_nothing` and `no_lost_updates` should still hold, by Q1); it looks like a leak (a shard-level history entry for a snapshot that no longer exists, harmless until a later delete of the shard). Is that an accepted leak, or does the Java prevent or clean it? Standing assumption: it is an accepted leak, like Q2's superset.
 Status: open. Model assumption: accepted leak (history entries drawn from snapshots that were created, not only those in the data).
+
+## Q4. Can a restore start while an ambiguously failed delete's root is above the safe generation, and what protects its blobs after the next write adopts that root? (raised in M7.1; JAVA-13 candidate)
+
+See JAVA-13 in `JAVA_ISSUES.md` for the trace. The model assumes a restore only starts when no root blob lies above the safe generation (A13). Is the real behaviour that a restore reads the safe data while a later `index-N+1` exists? Does the restore's in-use marker protect blobs of snapshots that were deleted by an ambiguous delete? Status: open. Model assumption: A13.
+
