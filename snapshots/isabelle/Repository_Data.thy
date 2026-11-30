@@ -139,6 +139,25 @@ datatype blob_content =
   | Shard_generation_content shard_snapshot_files
   | Shard_snapshot_content "data_file set"
   | Data_content
+  | Partial_blob_content
+
+instantiation blob_content :: partial_blob
+begin
+
+definition partial_content_blob_content: "partial_content = Partial_blob_content"
+
+instance ..
+
+end
+
+lemma partial_content_simp [simp]: "partial_content = Partial_blob_content"
+  by (simp add: partial_content_blob_content)
+
+text \<open>
+  @{const Partial_blob_content} is what a write that failed part-way left under its final name
+  (@{text write_blob}, JAVA-4): no kind of blob name fits it (@{text content_fits}), so a reader
+  cannot use it, and it is not a complete blob: it is not counted among the present blobs.
+\<close>
 
 type_synonym repository_blob_store = "(blob_name, blob_content) blob_store"
 
@@ -201,10 +220,16 @@ definition content_fits :: "blob_name \<Rightarrow> blob_content \<Rightarrow> b
 
 subsection \<open>The reference graph\<close>
 
-text \<open>The names of the blobs a store holds.\<close>
+text \<open>
+  The names of the complete blobs a store holds: a blob that a failed write left partial is under
+  its name but is not present. A blob is referenced only after its writer was told success, so
+  the references of the model are to present blobs.
+\<close>
 
-definition present_blobs :: "('name, 'content) blob_store \<Rightarrow> 'name set"
-  where "present_blobs repository_store = {blob_name. repository_store blob_name \<noteq> None}"
+definition present_blobs :: "('name, 'content::partial_blob) blob_store \<Rightarrow> 'name set"
+  where "present_blobs repository_store =
+    {blob_name. repository_store blob_name \<noteq> None
+                \<and> repository_store blob_name \<noteq> Some partial_content}"
 
 text \<open>The stored data blobs of a set of data files, which are the non-virtual ones.\<close>
 
@@ -518,7 +543,7 @@ lemma shard_generation_blob_ok_reachable:
   assumes "reachable_blobs repository_store repository_data \<subseteq> present_blobs repository_store"
     and "shard_generations repository_data index shard = Some (Shard_generation uuid)"
     and "\<forall>blob_name content. repository_store blob_name = Some content
-           \<longrightarrow> content_fits blob_name content"
+           \<longrightarrow> content \<noteq> Partial_blob_content \<longrightarrow> content_fits blob_name content"
   shows "shard_generation_blob_ok repository_store index shard uuid"
 proof -
   have root: "Shard_generation_blob index shard uuid \<in> referenced_blobs repository_data"
@@ -527,6 +552,7 @@ proof -
     using assms(1) by (auto simp: reachable_blobs_def blob_closure_def)
   then obtain content where
     content: "repository_store (Shard_generation_blob index shard uuid) = Some content"
+    and complete: "content \<noteq> Partial_blob_content"
     by (auto simp: present_blobs_def)
   with assms(3) have "content_fits (Shard_generation_blob index shard uuid) content" by blast
   then obtain entries where entries: "content = Shard_generation_content entries"
@@ -615,7 +641,7 @@ lemma intact_restorable:
     and "repository_data_at repository_store generation = Some repository_data"
     and "snapshot \<in> snapshots repository_data"
     and "\<forall>blob_name content. repository_store blob_name = Some content
-           \<longrightarrow> content_fits blob_name content"
+           \<longrightarrow> content \<noteq> Partial_blob_content \<longrightarrow> content_fits blob_name content"
   shows "restorable repository_store generation snapshot"
 proof -
   from assms(1,2) have reachable:
@@ -636,6 +662,7 @@ proof -
       "Shard_snapshot_blob index shard snapshot \<in> present_blobs repository_store" by blast
     then obtain content where
       content: "repository_store (Shard_snapshot_blob index shard snapshot) = Some content"
+      and complete: "content \<noteq> Partial_blob_content"
       by (auto simp: present_blobs_def)
     with assms(4) have "content_fits (Shard_snapshot_blob index shard snapshot) content" by blast
     then obtain files where files: "content = Shard_snapshot_content files"

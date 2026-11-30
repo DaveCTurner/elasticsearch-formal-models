@@ -211,7 +211,7 @@ proof -
   from assms(2) obtain repository_data expected new response repository_store' where
     operation: "root_operation local = Some (Write_root_blob repository_data expected new)"
     and blob_write: "(response, repository_store') \<in>
-        write_blob
+        write_blob_atomic
             True
             (Index_generation_blob new)
             (Repository_data_blob repository_data)
@@ -246,7 +246,7 @@ proof -
     by (simp_all add: root_guarantee_def)
   from ok(4) have absent: "root_store shared (Index_generation_blob new) = None"
     by (auto simp: roots_below_def)
-  from write_blob_create_if_absent_absent[OF blob_write absent not_failed]
+  from write_blob_atomic_create_if_absent_absent[OF blob_write absent not_failed]
   have
     response: "response = Write_succeeded"
     and store': "repository_store' = (root_store shared)(Index_generation_blob new \<mapsto> Repository_data_blob repository_data)"

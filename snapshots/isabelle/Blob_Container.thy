@@ -13,7 +13,8 @@ text \<open>
   store after the operation. A write has the outcomes of a store that can fail: it succeeds, it
   fails without effect, or it takes effect and reports failure (an ambiguous write: the caller
   learns only that it failed, not whether the blob changed). The other operations have one outcome.
-  A partial blob and a partial delete are not modelled. Each interface lemma is stated for an
+  A write that is not atomic (@{text write_blob}) has a fourth outcome: it fails and leaves a
+  partial blob under its final name. Each interface lemma is stated for an
   arbitrary element of the set. The lemmas that hold under every outcome (for instance that only
   the named blob can change) say so, and those that hold only for a reported success carry the
   response as a premise.
@@ -46,11 +47,12 @@ datatype delete_response = Delete_succeeded | Delete_failed
 subsection \<open>Operations\<close>
 
 text \<open>
-  @{text write_blob} (@{text BlobContainer.writeBlob}, @{text writeMetadataBlob}). With
+  @{text write_blob_atomic} (@{text BlobContainer.writeMetadataBlob} with @{text atomic} true, and
+  @{text writeBlobAtomic}: the file-system container writes a temporary blob and moves it, the
+  cloud containers make an object appear only when its upload completes). With
   @{text fail_if_already_exists} the write leaves an existing blob untouched and reports
   @{const Already_exists}. Without it, the write replaces any existing blob. The atomic variant
-  @{text write_blob_atomic} is not modelled separately, since it differs only under partial writes,
-  which the model does not have. A write may also fail, either leaving the store unchanged or
+  A write may also fail, either leaving the store unchanged or
   after taking effect (the same effect as a success). A create-if-absent write of an existing
   blob changes nothing under every outcome.
 \<close>
@@ -67,14 +69,41 @@ definition write_blob_response ::
     (if fail_if_already_exists \<and> repository_store blob_name \<noteq> None then Already_exists
      else Write_succeeded)"
 
-definition write_blob ::
+definition write_blob_atomic ::
   "bool \<Rightarrow> 'name \<Rightarrow> 'content \<Rightarrow> ('name, 'content) blob_store
     \<Rightarrow> (write_response \<times> ('name, 'content) blob_store) set"
-  where "write_blob fail_if_already_exists blob_name content repository_store =
+  where "write_blob_atomic fail_if_already_exists blob_name content repository_store =
     {(write_blob_response fail_if_already_exists blob_name repository_store,
       write_blob_effect fail_if_already_exists blob_name content repository_store),
      (Write_failed, repository_store),
      (Write_failed, write_blob_effect fail_if_already_exists blob_name content repository_store)}"
+
+text \<open>
+  The content of a partial blob: what a write that failed part-way left under its final name. It
+  is not the intended content and no reader can use it. The class gives the blob contents one such
+  value.
+\<close>
+
+class partial_blob =
+  fixes partial_content :: 'a
+
+text \<open>
+  @{text write_blob} (@{text BlobContainer.writeBlob} and @{text writeMetadataBlob} with
+  @{text atomic} false, JAVA-4). The file-system container writes such a blob directly under its
+  final name, so a write that fails part-way leaves a partial blob there: the same outcomes as
+  @{const write_blob_atomic} and, for a name that holds no blob, a failure that left
+  @{const partial_content}. The model has no partial effect on an existing blob: a write that
+  replaces an existing blob is atomic (assumption A9). The cloud containers have no such outcome
+  and are covered, since the outcome is only an additional possibility.
+\<close>
+
+definition write_blob ::
+  "bool \<Rightarrow> 'name \<Rightarrow> 'content::partial_blob \<Rightarrow> ('name, 'content) blob_store
+    \<Rightarrow> (write_response \<times> ('name, 'content) blob_store) set"
+  where "write_blob fail_if_already_exists blob_name content repository_store =
+    write_blob_atomic fail_if_already_exists blob_name content repository_store
+    \<union> (if repository_store blob_name = None
+        then {(Write_failed, repository_store(blob_name \<mapsto> partial_content))} else {})"
 
 text \<open>@{text read_blob} (@{text BlobContainer.readBlob}). It does not change the store.\<close>
 
@@ -124,12 +153,136 @@ definition delete_blobs_ignoring_if_not_exists ::
     {(Delete_succeeded, delete_blobs_effect blob_names repository_store)}
     \<union> {(Delete_failed, delete_blobs_effect removed repository_store) | removed. removed \<subseteq> blob_names}"
 
-subsection \<open>Interface lemmas\<close>
+subsection \<open>Interface lemmas of an atomic write\<close>
 
 text \<open>
   The three outcomes of a write: the store after it is the store before, or the store with the
   blob written. The first is a failure without effect, the second a success or an ambiguous
   failure (BC-G1: the blob named is the only one that can change).
+\<close>
+
+lemma write_blob_atomic_store_cases:
+  assumes "(response, repository_store') \<in> write_blob_atomic
+                                               fail_if_already_exists
+                                               blob_name
+                                               content
+                                               repository_store"
+  shows "repository_store' = repository_store
+         \<or> repository_store'
+           = write_blob_effect fail_if_already_exists blob_name content repository_store"
+  using assms by (auto simp: write_blob_atomic_def)
+
+text \<open>A write changes the store only at the blob it names, whatever it reports.\<close>
+
+lemma write_blob_atomic_frame:
+  assumes "(response, repository_store') \<in> write_blob_atomic
+                                               fail_if_already_exists
+                                               blob_name
+                                               content
+                                               repository_store"
+    and "other \<noteq> blob_name"
+  shows "repository_store' other = repository_store other"
+  using write_blob_atomic_store_cases[OF assms(1)] assms(2) by (auto simp: write_blob_effect_def)
+
+text \<open>Hence the content and the existence of every other blob are unchanged.\<close>
+
+lemma write_blob_atomic_frame_exists:
+  assumes "(response, repository_store') \<in> write_blob_atomic
+                                               fail_if_already_exists
+                                               blob_name
+                                               content
+                                               repository_store"
+    and "other \<noteq> blob_name"
+  shows "(repository_store' other \<noteq> None) = (repository_store other \<noteq> None)"
+  using write_blob_atomic_frame[OF assms] by simp
+
+text \<open>
+  A create-if-absent write of an existing blob leaves the store unchanged, whatever it reports
+  (BC-G3). It reports @{const Already_exists}, or failure when the store fails first. It is not a
+  silent success.
+\<close>
+
+lemma write_blob_atomic_create_if_absent_exists:
+  assumes "(response, repository_store') \<in> write_blob_atomic True blob_name content repository_store"
+    and "repository_store blob_name = Some existing"
+  shows "(response = Already_exists \<or> response = Write_failed)
+         \<and> repository_store' = repository_store"
+  using assms by (auto simp: write_blob_atomic_def write_blob_effect_def write_blob_response_def)
+
+text \<open>A create-if-absent write that reports success of a missing blob writes it.\<close>
+
+lemma write_blob_atomic_create_if_absent_missing:
+  assumes "(Write_succeeded, repository_store') \<in> write_blob_atomic True blob_name content repository_store"
+    and "repository_store blob_name = None"
+  shows "repository_store' = repository_store(blob_name \<mapsto> content)"
+  using assms by (auto simp: write_blob_atomic_def write_blob_effect_def write_blob_response_def)
+
+text \<open>
+  A create-if-absent write of a missing blob, that does not report failure, reports success and
+  writes the blob.
+\<close>
+
+lemma write_blob_atomic_create_if_absent_absent:
+  assumes "(response, repository_store') \<in> write_blob_atomic True blob_name content repository_store"
+    and "repository_store blob_name = None"
+    and "response \<noteq> Write_failed"
+  shows "response = Write_succeeded \<and> repository_store' = repository_store(blob_name \<mapsto> content)"
+  using assms by (auto simp: write_blob_atomic_def write_blob_effect_def write_blob_response_def)
+
+text \<open>A create-if-absent write never changes an existing blob's content.\<close>
+
+lemma write_blob_atomic_create_if_absent_keeps_content:
+  assumes "(response, repository_store') \<in> write_blob_atomic True blob_name content repository_store"
+    and "repository_store blob_name = Some existing"
+  shows "repository_store' blob_name = Some existing"
+  using write_blob_atomic_create_if_absent_exists[OF assms] assms(2) by simp
+
+text \<open>A write without the flag, reported as a success, replaces the blob.\<close>
+
+lemma write_blob_atomic_overwrite:
+  assumes "(Write_succeeded, repository_store') \<in> write_blob_atomic
+                                                      False
+                                                      blob_name
+                                                      content
+                                                      repository_store"
+  shows "repository_store' = repository_store(blob_name \<mapsto> content)"
+  using assms by (auto simp: write_blob_atomic_def write_blob_effect_def write_blob_response_def)
+
+text \<open>A write that reports success leaves the blob holding the written content.\<close>
+
+lemma write_blob_atomic_succeeded:
+  assumes "(response, repository_store') \<in> write_blob_atomic
+                                               fail_if_already_exists
+                                               blob_name
+                                               content
+                                               repository_store"
+    and "response = Write_succeeded"
+  shows "repository_store' blob_name = Some content"
+  using assms
+  by (auto simp: write_blob_atomic_def write_blob_effect_def write_blob_response_def split: if_splits)
+
+text \<open>
+  A write that reports failure, or a create-if-absent write that reports that the blob exists,
+  either changes nothing or writes the blob: it never writes anything else, and it never removes
+  a blob.
+\<close>
+
+lemma write_blob_atomic_failed:
+  assumes "(Write_failed, repository_store') \<in> write_blob_atomic
+                                                   fail_if_already_exists
+                                                   blob_name
+                                                   content
+                                                   repository_store"
+  shows "repository_store' = repository_store
+         \<or> repository_store'
+           = write_blob_effect fail_if_already_exists blob_name content repository_store"
+  using write_blob_atomic_store_cases[OF assms] .
+
+subsection \<open>Interface lemmas of a write that is not atomic\<close>
+
+text \<open>
+  The outcomes of a write that is not atomic: the store is unchanged, the blob is written, or the
+  blob did not exist and is left partial (BC-G1: the blob named is the only one that can change).
 \<close>
 
 lemma write_blob_store_cases:
@@ -140,8 +293,22 @@ lemma write_blob_store_cases:
                                                repository_store"
   shows "repository_store' = repository_store
          \<or> repository_store'
-           = write_blob_effect fail_if_already_exists blob_name content repository_store"
-  using assms by (auto simp: write_blob_def)
+           = write_blob_effect fail_if_already_exists blob_name content repository_store
+         \<or> (repository_store blob_name = None
+            \<and> repository_store' = repository_store(blob_name \<mapsto> partial_content))"
+proof -
+  from assms have "(response, repository_store')
+      \<in> write_blob_atomic fail_if_already_exists blob_name content repository_store
+      \<or> (repository_store blob_name = None
+         \<and> repository_store' = repository_store(blob_name \<mapsto> partial_content))"
+    by (auto simp: write_blob_def split: if_splits)
+  then show ?thesis
+  proof (elim disjE)
+    assume "(response, repository_store')
+      \<in> write_blob_atomic fail_if_already_exists blob_name content repository_store"
+    from write_blob_atomic_store_cases[OF this] show ?thesis by blast
+  qed blast
+qed
 
 text \<open>A write changes the store only at the blob it names, whatever it reports.\<close>
 
@@ -155,8 +322,6 @@ lemma write_blob_frame:
   shows "repository_store' other = repository_store other"
   using write_blob_store_cases[OF assms(1)] assms(2) by (auto simp: write_blob_effect_def)
 
-text \<open>Hence the content and the existence of every other blob are unchanged.\<close>
-
 lemma write_blob_frame_exists:
   assumes "(response, repository_store') \<in> write_blob
                                                fail_if_already_exists
@@ -169,8 +334,7 @@ lemma write_blob_frame_exists:
 
 text \<open>
   A create-if-absent write of an existing blob leaves the store unchanged, whatever it reports
-  (BC-G3). It reports @{const Already_exists}, or failure when the store fails first. It is not a
-  silent success.
+  (BC-G3): also when the existing blob is a partial one.
 \<close>
 
 lemma write_blob_create_if_absent_exists:
@@ -178,7 +342,13 @@ lemma write_blob_create_if_absent_exists:
     and "repository_store blob_name = Some existing"
   shows "(response = Already_exists \<or> response = Write_failed)
          \<and> repository_store' = repository_store"
-  using assms by (auto simp: write_blob_def write_blob_effect_def write_blob_response_def)
+  using assms by (auto simp: write_blob_def write_blob_atomic_def write_blob_effect_def write_blob_response_def split: if_splits)
+
+lemma write_blob_create_if_absent_keeps_content:
+  assumes "(response, repository_store') \<in> write_blob True blob_name content repository_store"
+    and "repository_store blob_name = Some existing"
+  shows "repository_store' blob_name = Some existing"
+  using write_blob_create_if_absent_exists[OF assms] assms(2) by simp
 
 text \<open>A create-if-absent write that reports success of a missing blob writes it.\<close>
 
@@ -186,7 +356,8 @@ lemma write_blob_create_if_absent_missing:
   assumes "(Write_succeeded, repository_store') \<in> write_blob True blob_name content repository_store"
     and "repository_store blob_name = None"
   shows "repository_store' = repository_store(blob_name \<mapsto> content)"
-  using assms by (auto simp: write_blob_def write_blob_effect_def write_blob_response_def)
+  using assms
+  by (auto simp: write_blob_def write_blob_atomic_def write_blob_effect_def write_blob_response_def split: if_splits)
 
 text \<open>
   A create-if-absent write of a missing blob, that does not report failure, reports success and
@@ -198,26 +369,16 @@ lemma write_blob_create_if_absent_absent:
     and "repository_store blob_name = None"
     and "response \<noteq> Write_failed"
   shows "response = Write_succeeded \<and> repository_store' = repository_store(blob_name \<mapsto> content)"
-  using assms by (auto simp: write_blob_def write_blob_effect_def write_blob_response_def)
-
-text \<open>A create-if-absent write never changes an existing blob's content.\<close>
-
-lemma write_blob_create_if_absent_keeps_content:
-  assumes "(response, repository_store') \<in> write_blob True blob_name content repository_store"
-    and "repository_store blob_name = Some existing"
-  shows "repository_store' blob_name = Some existing"
-  using write_blob_create_if_absent_exists[OF assms] assms(2) by simp
+  using assms
+  by (auto simp: write_blob_def write_blob_atomic_def write_blob_effect_def write_blob_response_def split: if_splits)
 
 text \<open>A write without the flag, reported as a success, replaces the blob.\<close>
 
 lemma write_blob_overwrite:
-  assumes "(Write_succeeded, repository_store') \<in> write_blob
-                                                      False
-                                                      blob_name
-                                                      content
-                                                      repository_store"
+  assumes "(Write_succeeded, repository_store') \<in> write_blob False blob_name content repository_store"
   shows "repository_store' = repository_store(blob_name \<mapsto> content)"
-  using assms by (auto simp: write_blob_def write_blob_effect_def write_blob_response_def)
+  using assms
+  by (auto simp: write_blob_def write_blob_atomic_def write_blob_effect_def write_blob_response_def split: if_splits)
 
 text \<open>A write that reports success leaves the blob holding the written content.\<close>
 
@@ -230,12 +391,12 @@ lemma write_blob_succeeded:
     and "response = Write_succeeded"
   shows "repository_store' blob_name = Some content"
   using assms
-  by (auto simp: write_blob_def write_blob_effect_def write_blob_response_def split: if_splits)
+  by (auto simp: write_blob_def write_blob_atomic_def write_blob_effect_def write_blob_response_def
+      split: if_splits)
 
 text \<open>
-  A write that reports failure, or a create-if-absent write that reports that the blob exists,
-  either changes nothing or writes the blob: it never writes anything else, and it never removes
-  a blob.
+  A write that reports failure changes nothing, writes the blob, or leaves a partial blob where
+  none existed: it never writes anything else, and it never removes a blob.
 \<close>
 
 lemma write_blob_failed:
@@ -246,8 +407,25 @@ lemma write_blob_failed:
                                                    repository_store"
   shows "repository_store' = repository_store
          \<or> repository_store'
-           = write_blob_effect fail_if_already_exists blob_name content repository_store"
+           = write_blob_effect fail_if_already_exists blob_name content repository_store
+         \<or> (repository_store blob_name = None
+            \<and> repository_store' = repository_store(blob_name \<mapsto> partial_content))"
   using write_blob_store_cases[OF assms] .
+
+text \<open>A read directly after a write that reported success returns the written content.\<close>
+
+lemma read_blob_after_write_blob:
+  assumes "(write_result, repository_store') \<in> write_blob
+                                                   fail_if_already_exists
+                                                   blob_name
+                                                   content
+                                                   repository_store"
+    and "write_result = Write_succeeded"
+    and "(read_result, repository_store'') \<in> read_blob blob_name repository_store'"
+  shows "read_result = Blob_content content"
+  using assms write_blob_succeeded[OF assms(1,2)] by (simp add: read_blob_def)
+
+subsection \<open>Interface lemmas of reads and deletes\<close>
 
 text \<open>Reading and probing do not change the store.\<close>
 
@@ -265,8 +443,8 @@ lemma list_blobs_by_prefix_store:
 
 text \<open>A read directly after a write that reported success returns the written content.\<close>
 
-lemma read_blob_after_write_blob:
-  assumes "(write_result, repository_store') \<in> write_blob
+lemma read_blob_after_write_blob_atomic:
+  assumes "(write_result, repository_store') \<in> write_blob_atomic
                                                    fail_if_already_exists
                                                    blob_name
                                                    content
@@ -274,7 +452,7 @@ lemma read_blob_after_write_blob:
     and "write_result = Write_succeeded"
     and "(read_result, repository_store'') \<in> read_blob blob_name repository_store'"
   shows "read_result = Blob_content content"
-  using assms write_blob_succeeded[OF assms(1,2)] by (simp add: read_blob_def)
+  using assms write_blob_atomic_succeeded[OF assms(1,2)] by (simp add: read_blob_def)
 
 lemma read_blob_response:
   assumes "(response, repository_store') \<in> read_blob blob_name repository_store"

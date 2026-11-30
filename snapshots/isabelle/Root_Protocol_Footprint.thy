@@ -223,7 +223,7 @@ proof -
   from assms(1) obtain repository_data expected new response where
     op: "root_operation local = Some (Write_root_blob repository_data expected new)"
     and wrote: "(response, root_store shared') \<in>
-                  write_blob
+                  write_blob_atomic
                       True
                       (Index_generation_blob new)
                       (Repository_data_blob repository_data)
@@ -241,7 +241,7 @@ proof -
     by simp_all
   have frame: "\<forall>blob_name. blob_name \<noteq> Index_generation_blob new
                 \<longrightarrow> root_store shared' blob_name = root_store shared blob_name"
-    using wrote by (auto simp: write_blob_def write_blob_effect_def)
+    using wrote by (auto simp: write_blob_atomic_def write_blob_effect_def)
   have outside: "\<forall>blob_name. blob_shard blob_name \<noteq> None
                   \<longrightarrow> root_store shared' blob_name = root_store shared blob_name"
   proof (intro allI impI)
@@ -267,7 +267,7 @@ proof -
     by (cases response) (auto simp: root_write_references_def)
   have landed: "root_store shared' (Index_generation_blob new) = root_store shared (Index_generation_blob new)
                 \<or> root_store shared' (Index_generation_blob new) = Some (Repository_data_blob repository_data)"
-    using wrote by (auto simp: write_blob_def write_blob_effect_def split: if_splits)
+    using wrote by (auto simp: write_blob_atomic_def write_blob_effect_def split: if_splits)
   from expected below assms(2) have not_empty: "new \<noteq> empty_repo_gen"
     by (simp add: root_guarantee_def generations_ordered_def)
   have unresolved: "unresolved_blobs (root_store shared') (root_metadata shared)

@@ -206,7 +206,7 @@ definition root_write_index_blob ::
     (\<exists>repository_data expected new response repository_store'.
        root_operation local = Some (Write_root_blob repository_data expected new)
        \<and> (response, repository_store') \<in>
-           write_blob
+           write_blob_atomic
                True
                (Index_generation_blob new)
                (Repository_data_blob repository_data)

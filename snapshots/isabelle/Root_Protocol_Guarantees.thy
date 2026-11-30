@@ -155,7 +155,7 @@ proof -
     by (auto simp: roots_below_def)
   from assms(3) assms(2) obtain response repository_store' where
     blob_write: "(response, repository_store') \<in>
-        write_blob
+        write_blob_atomic
             True
             (Index_generation_blob new)
             (Repository_data_blob repository_data)
@@ -176,7 +176,7 @@ proof -
     and shared': "shared' = shared\<lparr>root_store := repository_store'\<rparr>"
     and not_failed: "response \<noteq> Write_failed"
     by (auto simp: root_write_index_blob_def)
-  from write_blob_create_if_absent_absent[OF blob_write absent not_failed]
+  from write_blob_atomic_create_if_absent_absent[OF blob_write absent not_failed]
   have
     "response = Write_succeeded"
     "repository_store' = (root_store shared)(Index_generation_blob new
