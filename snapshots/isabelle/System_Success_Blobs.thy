@@ -106,14 +106,52 @@ proof -
                             (system_sip sys)
                             (Some (Receive_shard_result result))
                             (system_sip sys')" by blast
-      from sstep event have "shard_snapshotter_step
+      from sstep event have sstep_some: "shard_snapshotter_step
                                  (system_shard sys)
                                  (shard_view (system_common sys))
                                  (Some result)
                                  shard_after
                                  shared_after"
         by simp
-      from shard_result_report[OF this] obtain snapshot_id index shard new history where
+      show ?thesis
+      proof (cases "\<exists>snapshot_id index shard. result = Shard_snapshot_result snapshot_id index shard Shard_snapshot_failure")
+      case True
+      then obtain failed_snapshot failed_index failed_shard where
+        failure: "result = Shard_snapshot_result failed_snapshot failed_index failed_shard Shard_snapshot_failure" by blast
+      from sstep_sip failure have sstep_failed: "sip_step (system_sip sys)
+          (Some (Receive_shard_result (Shard_snapshot_result failed_snapshot failed_index failed_shard Shard_snapshot_failure)))
+          (system_sip sys')" by simp
+      from sstep_failed show ?thesis
+      proof (cases rule: sip_step.cases)
+        case (update_shard_snapshot_failed before entry after previous)
+        have new_entries: "entries (system_sip sys') = before @ entry\<lparr>shards := (shards entry)((failed_index, failed_shard) \<mapsto> Shard_failed)\<rparr>
+                       # hand_over_shard (failed_index, failed_shard) previous after"
+          using update_shard_snapshot_failed by simp
+        have entries_eq: "entries (system_sip sys) = before @ entry # after"
+          using update_shard_snapshot_failed by simp
+        from member' new_entries consider (before_entry) "entry' \<in> set before"
+          | (the_entry) "entry' = entry\<lparr>shards := (shards entry)((failed_index, failed_shard) \<mapsto> Shard_failed)\<rparr>"
+          | (after_entry) "entry' \<in> set (hand_over_shard (failed_index, failed_shard) previous after)" by auto
+        then show ?thesis
+        proof cases
+          case before_entry
+          with entries_eq success show ?thesis by (intro bexI[of _ entry']) auto
+        next
+          case after_entry
+          from hand_over_shard_origin[OF after_entry success]
+          obtain old where
+            "old \<in> set after" "snapshot old = snapshot entry'" "shards old key = Some (Shard_Snapshot_Status.Shard_success shard_gen)" by blast
+          with entries_eq show ?thesis by (intro bexI[of _ old]) auto
+        next
+          case the_entry
+          with success entries_eq show ?thesis by (intro bexI[of _ entry]) (auto split: if_splits)
+        qed
+      qed
+      next
+      case False
+      then have nonfailure: "\<forall>snapshot_id index shard. result \<noteq> Shard_snapshot_result snapshot_id index shard Shard_snapshot_failure"
+        by blast
+      from shard_result_report[OF sstep_some nonfailure] obtain snapshot_id index shard new history where
         result: "result = Shard_snapshot_result
                               snapshot_id
                               index
@@ -167,6 +205,7 @@ proof -
             with the_entry success entries_eq show ?thesis by (intro bexI[of _ entry]) auto
           qed
         qed
+      qed
       qed
     qed
   qed
