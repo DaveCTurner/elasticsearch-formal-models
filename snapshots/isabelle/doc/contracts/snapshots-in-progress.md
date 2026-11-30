@@ -1,6 +1,6 @@
 # Snapshots in progress (SIP)
 
-Status: partly modelled: the blob-free machine `Snapshots_In_Progress*.thy` proves SIP-G1 to G5, G7 and G10 on its own and is a component of the system since M5.5; G6 and G8 are
+Status: partly modelled: the blob-free machine `Snapshots_In_Progress*.thy` proves SIP-G1 to G5, G7 and G10 on its own and is a component of the system since M5.5; G4 now has the repository cleanup operation behind it and G7 covers clones (M10); G6 and G8 are
 stated or partly modelled after M9 (the failed and missing statuses, the node's departure and the abort are built; the contract's ABORTED and PAUSED statuses have no constructor, D120, D122), and the machine's link to the monolith is gone (M5-C; M6.6). The scheduling layer: **no blobs appear in this document.**
 Per-row status: [status.md](status.md).
 

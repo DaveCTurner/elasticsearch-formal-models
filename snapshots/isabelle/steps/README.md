@@ -73,6 +73,7 @@ names and invariants earlier ones chose.
 | M9-C | M9-C.md | Contract review of M9 | done e9cf367 |
 | M10.1 | [M10-1.md](M10-1.md) | Clone a snapshot (SIP-G7 clones, the shard clone in the shard snapshotter; D124, D125) | done (2311f4d) |
 | M10-R | (orchestrator prompt) | Review and refactor M10 | done f5490cf |
+| M10-C | (orchestrator prompt) | Contract review of M10 | done HASH |
 
 Status values: todo, running, done (with commit hash), blocked (see `<id>-notes.md`).
 
