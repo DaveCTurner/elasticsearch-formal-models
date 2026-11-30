@@ -135,4 +135,36 @@ proof -
   qed
 qed
 
+
+lemma root_fault_step_writing_stays:
+  assumes "root_fault_step local shared event local' shared'"
+    and "root_writing_operation (root_operation local)"
+    and "root_guarantee local shared" and "root_guarantee local' shared'"
+    and "\<forall>result. event \<noteq> Some (Root_answered result)"
+    and "\<forall>candidate repository_data. event \<noteq> Some (Root_resolved candidate repository_data)"
+  shows "root_writing_operation (root_operation local')"
+  using assms
+  unfolding root_fault_step_def root_protocol_step_def root_set_pending_generation_def
+    root_ensure_safe_generation_exists_def root_mark_repo_corrupted_def root_write_index_blob_def
+    root_start_write_index_gen_def root_set_safe_generation_def root_write_index_blob_failed_def
+    root_start_resolution_def root_resolve_list_def root_resolve_read_def root_resolve_copy_def
+    root_answer_publish_failed_def root_resolve_adopt_def root_writing_operation_def
+  by (elim disjE exE conjE) (auto simp: root_guarantee_def split: option.splits if_splits write_response.splits)
+
+lemma root_fault_step_new_blob_writing:
+  assumes "root_fault_step local shared event local' shared'"
+    and "root_store shared (Index_generation_blob root_generation) = None"
+    and "root_store shared' (Index_generation_blob root_generation) \<noteq> None"
+    and "root_operation local = Some operation" and "root_write_data operation = Some data"
+    and "root_guarantee local' shared'"
+  shows "root_writing_operation (root_operation local')"
+  using assms
+  unfolding root_fault_step_def root_protocol_step_def root_set_pending_generation_def
+    root_ensure_safe_generation_exists_def root_mark_repo_corrupted_def root_write_index_blob_def
+    root_start_write_index_gen_def root_set_safe_generation_def root_write_index_blob_failed_def
+    root_start_resolution_def root_resolve_list_def root_resolve_read_def root_resolve_copy_def
+    root_answer_publish_failed_def root_resolve_adopt_def root_writing_operation_def
+  by (elim disjE exE conjE)
+     (auto simp: root_guarantee_def split: option.splits if_splits write_response.splits dest: blob_exists_store)
+
 end
