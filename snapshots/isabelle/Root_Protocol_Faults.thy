@@ -1325,6 +1325,16 @@ proof -
   show ?thesis by (simp add: root_fault_guarantee_def)
 qed
 
+text \<open>The positions the rules that touch the root protocol alone move to hold no data.\<close>
+
+lemma root_fault_alone_step_no_data:
+  assumes "root_fault_alone_step local shared local' shared'"
+    and "root_operation local' = Some operation"
+  shows "root_write_data operation = None"
+  using assms unfolding root_fault_alone_step_def
+  by (auto simp: root_write_index_blob_failed_def root_start_resolution_def root_resolve_list_def
+      root_resolve_read_def root_resolve_copy_def split: write_response.splits)
+
 subsection \<open>What the rules that touch the root protocol alone do to the store\<close>
 
 lemma write_blob_create_shape:
@@ -1350,8 +1360,12 @@ lemma root_fault_alone_step_store:
   using assms unfolding root_fault_alone_step_def
 proof (elim disjE)
   assume "root_write_index_blob_failed local shared local' shared'"
-  then show ?thesis
-    using write_blob_create_shape by (fastforce simp: root_write_index_blob_failed_def)
+  then obtain new repository_data repository_store' where
+    written: "(Write_failed, repository_store') \<in>
+        write_blob True (Index_generation_blob new) (Repository_data_blob repository_data) (root_store shared)"
+    and shared': "shared' = shared\<lparr>root_store := repository_store'\<rparr>"
+    by (auto simp: root_write_index_blob_failed_def)
+  from write_blob_create_shape[OF written] shared' show ?thesis by auto
 next
   assume "root_start_resolution local shared local' shared'"
   then show ?thesis by (auto simp: root_start_resolution_def)
@@ -1364,8 +1378,13 @@ next
     by (auto simp: root_resolve_read_def read_blob_def split: if_splits)
 next
   assume "root_resolve_copy local shared local' shared'"
-  then show ?thesis
-    using write_blob_create_shape by (fastforce simp: root_resolve_copy_def)
+  then obtain response repository_data repository_store' where
+    written: "(response, repository_store') \<in>
+        write_blob True (Index_generation_blob (generation (root_metadata shared) + 1))
+          (Repository_data_blob repository_data) (root_store shared)"
+    and shared': "shared' = shared\<lparr>root_store := repository_store'\<rparr>"
+    by (auto simp: root_resolve_copy_def)
+  from write_blob_create_shape[OF written] shared' show ?thesis by auto
 qed
 
 lemma root_fault_alone_step_metadata:
@@ -1388,9 +1407,14 @@ lemma root_fault_alone_step_blob_data:
   using assms(2) unfolding root_fault_alone_step_def
 proof (elim disjE)
   assume "root_write_index_blob_failed local shared local' shared'"
-  with assms(3,4) show ?thesis
-    using write_blob_create_shape
-    by (fastforce simp: root_write_index_blob_failed_def)
+  then obtain new repository_data expected repository_store' where
+    operation: "root_operation local = Some (Write_root_blob repository_data expected new)"
+    and written: "(Write_failed, repository_store') \<in>
+        write_blob True (Index_generation_blob new) (Repository_data_blob repository_data) (root_store shared)"
+    and shared': "shared' = shared\<lparr>root_store := repository_store'\<rparr>"
+    by (auto simp: root_write_index_blob_failed_def)
+  from write_blob_create_shape[OF written] shared' assms(3,4) operation show ?thesis
+    by (auto split: if_splits)
 next
   assume "root_start_resolution local shared local' shared'"
   with assms(3,4) show ?thesis by (auto simp: root_start_resolution_def)

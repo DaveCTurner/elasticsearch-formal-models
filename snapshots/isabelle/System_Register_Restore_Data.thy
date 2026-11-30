@@ -92,6 +92,10 @@ next
     from root_step_generation_change[OF root_g rstep this]
     show ?thesis by simp
   next
+    case (root_fault_alone root_after shared_after)
+    from root_fault_alone_step_metadata[OF root_fault_alone(2)] root_fault_alone(3) changed
+    show ?thesis by (auto simp: root_inject_def root_view_def)
+  next
     case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data finalize_after sip_after)
     from root_publish_finalize have rstep: "root_protocol_step
                                                 (system_root sys)

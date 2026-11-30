@@ -147,6 +147,10 @@ next
       using root_publish_delete(6)
       by (auto simp: link_root_data_def register_indices_def safe_data_indices_def
           repository_data_at_def root_inject_def finalize_indices_def delete_indices_def)
+  next
+    case (root_fault_alone root_after shared_after)
+    from root_fault_alone_step_metadata[OF root_fault_alone(2)] root_fault_alone(3) changed
+    show ?thesis by (auto simp: root_inject_def root_view_def)
   qed (auto simp: system_step_frame_metadata)
 qed
 
@@ -210,24 +214,37 @@ qed
 lemma system_step_root_blob_cases:
   assumes "system_step participants sys sys'" and "Root_component \<in> participants"
   shows "(\<exists>event root_after shared_after.
-            root_protocol_step
-                (system_root sys)
-                (root_view (system_common sys))
-                event
-                root_after
-                shared_after
+            (root_protocol_step
+                 (system_root sys)
+                 (root_view (system_common sys))
+                 event
+                 root_after
+                 shared_after
+             \<or> root_fault_alone_step
+                   (system_root sys)
+                   (root_view (system_common sys))
+                   root_after
+                   shared_after)
             \<and> system_store (system_common sys') = root_store shared_after)
          \<or> system_store (system_common sys') = system_store (system_common sys)"
   using assms
   by (cases rule: system_step.cases) (auto simp: root_inject_def)
 
+text \<open>
+  A root blob that appears holds the data of the write in flight, or (the copy of the resolution)
+  data that the safe generation holds.
+\<close>
+
 lemma system_step_root_blob_written:
   assumes "system_guarantee sys" and "system_step participants sys sys'"
     and "system_store (system_common sys) (Index_generation_blob root_generation) = None"
     and "system_store (system_common sys') (Index_generation_blob root_generation) = Some content"
-  shows "\<exists>operation data. root_operation (system_root sys) = Some operation
+  shows "(\<exists>operation data. root_operation (system_root sys) = Some operation
                           \<and> root_write_data operation = Some data
-                          \<and> content = Repository_data_blob data"
+                          \<and> content = Repository_data_blob data)
+         \<or> (\<exists>data. content = Repository_data_blob data
+                    \<and> repository_data_at (system_store (system_common sys))
+                         (generation (system_metadata (system_common sys))) = Some data)"
 proof -
   have "system_store (system_common sys') (Index_generation_blob root_generation) \<noteq> None"
     using assms(4) by simp
@@ -237,12 +254,17 @@ proof -
   show ?thesis
   proof
     assume "\<exists>event root_after shared_after.
-              root_protocol_step
-                  (system_root sys)
-                  (root_view (system_common sys))
-                  event
-                  root_after
-                  shared_after
+              (root_protocol_step
+                   (system_root sys)
+                   (root_view (system_common sys))
+                   event
+                   root_after
+                   shared_after
+               \<or> root_fault_alone_step
+                     (system_root sys)
+                     (root_view (system_common sys))
+                     root_after
+                     shared_after)
               \<and> system_store (system_common sys') = root_store shared_after"
     then obtain event root_after shared_after where
       step: "root_protocol_step
@@ -250,10 +272,34 @@ proof -
                  (root_view (system_common sys))
                  event
                  root_after
-                 shared_after"
+                 shared_after
+             \<or> root_fault_alone_step
+                   (system_root sys)
+                   (root_view (system_common sys))
+                   root_after
+                   shared_after"
       and store: "system_store (system_common sys') = root_store shared_after" by blast
-    from root_step_blob_data[OF step _ assms(4)[unfolded store]] assms(3)
-    show ?thesis by simp
+    from step show ?thesis
+    proof
+      assume step: "root_protocol_step
+                 (system_root sys)
+                 (root_view (system_common sys))
+                 event
+                 root_after
+                 shared_after"
+      from root_step_blob_data[OF step _ assms(4)[unfolded store]] assms(3)
+      show ?thesis by simp
+    next
+      assume step: "root_fault_alone_step
+                   (system_root sys)
+                   (root_view (system_common sys))
+                   root_after
+                   shared_after"
+      from assms(1) have "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
+        by (simp add: system_guarantee_def root_fault_guarantee_iff)
+      from root_fault_alone_step_blob_data[OF this step _ assms(4)[unfolded store]] assms(3)
+      show ?thesis by (simp add: root_view_def)
+    qed
   next
     assume "system_store (system_common sys') = system_store (system_common sys)"
     with assms(3,4) show ?thesis by simp
@@ -302,6 +348,10 @@ next
     case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data delete_after publish_sip)
     from root_step_generation_mono[OF root_g root_publish_delete(2)] root_publish_delete(6)
     show ?thesis by (auto simp: root_inject_def root_view_def)
+  next
+    case (root_fault_alone root_after shared_after)
+    from root_fault_alone_step_metadata[OF root_fault_alone(2)] root_fault_alone(3)
+    show ?thesis by (auto simp: root_inject_def root_view_def)
   qed auto
 qed
 
@@ -315,6 +365,7 @@ lemma unresolved_data_indices_step:
   assumes "system_guarantee sys" and "link_root_data sys" and "system_step participants sys sys'"
   shows "unresolved_data_indices (system_store (system_common sys')) (system_metadata (system_common sys'))
            \<subseteq> unresolved_data_indices (system_store (system_common sys)) (system_metadata (system_common sys))
+             \<union> register_indices sys
              \<union> finalize_indices (system_finalize sys) \<union> delete_indices (system_delete sys)"
 proof
   fix index
@@ -335,15 +386,31 @@ proof
                                   = Some (Repository_data_blob data)"
     by (auto simp: repository_data_at_def split: option.splits blob_content.splits)
   show "index \<in> unresolved_data_indices (system_store (system_common sys)) (system_metadata (system_common sys))
+            \<union> register_indices sys
             \<union> finalize_indices (system_finalize sys) \<union> delete_indices (system_delete sys)"
   proof (cases "system_store (system_common sys) (Index_generation_blob root_generation)")
     case None
     from system_step_root_blob_written[OF assms(1,3) None blob']
-    obtain operation data' where operation: "root_operation (system_root sys) = Some operation"
-      and written: "root_write_data operation = Some data'" and same: "data = data'" by auto
-    from assms(2)[unfolded link_root_data_def, rule_format, OF operation written] member same
     show ?thesis
-      by (auto simp: finalize_indices_def delete_indices_def)
+      using system_step_root_blob_written[OF assms(1,3) None blob']
+    proof
+      assume "\<exists>operation data'. root_operation (system_root sys) = Some operation
+                                   \<and> root_write_data operation = Some data'
+                                   \<and> Repository_data_blob data = Repository_data_blob data'"
+      then obtain operation data' where operation: "root_operation (system_root sys) = Some operation"
+        and written: "root_write_data operation = Some data'" and same: "data = data'" by auto
+      from assms(2)[unfolded link_root_data_def, rule_format, OF operation written] member same
+      show ?thesis
+        by (auto simp: finalize_indices_def delete_indices_def)
+    next
+      assume "\<exists>data'. Repository_data_blob data = Repository_data_blob data'
+                        \<and> repository_data_at (system_store (system_common sys))
+                            (generation (system_metadata (system_common sys))) = Some data'"
+      then have at: "repository_data_at (system_store (system_common sys))
+                            (generation (system_metadata (system_common sys))) = Some data" by simp
+      with member show ?thesis
+        by (auto simp: register_indices_def safe_data_indices_def)
+    qed
   next
     case (Some old)
     from system_step_store(1)[OF assms(1,3), rule_format, of "Index_generation_blob root_generation"] Some blob'

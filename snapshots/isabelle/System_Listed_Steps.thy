@@ -35,12 +35,17 @@ lemma system_step_shard_cases:
 
 lemma system_step_root_cases:
   assumes "system_step participants sys sys'" and "Root_component \<in> participants"
-  shows "(\<exists>shared'. root_protocol_step
-                        (system_root sys)
-                        (root_view (system_common sys))
-                        None
-                        (system_root sys')
-                        shared'
+  shows "(\<exists>shared'. (root_protocol_step
+                         (system_root sys)
+                         (root_view (system_common sys))
+                         None
+                         (system_root sys')
+                         shared'
+                        \<or> root_fault_alone_step
+                              (system_root sys)
+                              (root_view (system_common sys))
+                              (system_root sys')
+                              shared')
                     \<and> system_common sys' = root_inject shared' (system_common sys))
          \<or> (\<exists>request. root_protocol_step
                           (system_root sys)

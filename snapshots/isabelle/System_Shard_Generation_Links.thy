@@ -750,6 +750,9 @@ proof -
     case (root_alone root_after shared_after)
     then show ?thesis using frame by auto
   next
+    case (root_fault_alone root_after shared_after)
+    then show ?thesis using frame by auto
+  next
     case (finalize_alone finalize_after shared_after)
     from finalize_alone(2) have step: "finalizer_step
                                            (system_finalize sys)

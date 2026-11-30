@@ -46,6 +46,12 @@ proof -
       using root_alone(3) by (simp add: root_inject_def root_view_def)
     show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use root_alone in auto)
   next
+    case (root_fault_alone root_after shared_after)
+    have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
+      using root_fault_alone_step_metadata[OF root_fault_alone(2)] root_fault_alone(3)
+      by (simp add: root_inject_def root_view_def)
+    show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use root_fault_alone in auto)
+  next
     case (finalize_alone finalize_after shared_after)
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
       by (rule R_same) (use finalize_alone(1) in simp)
@@ -238,6 +244,9 @@ next
 next
   case (root_alone root_after shared_after)
   show ?thesis by (rule link_expected_safe_transfer[OF assms(3)]) (use root_alone in auto)
+next
+  case (root_fault_alone root_after shared_after)
+  show ?thesis by (rule link_expected_safe_transfer[OF assms(3)]) (use root_fault_alone in auto)
 next
   case (finalize_alone finalize_after shared_after)
   note FX = finalizer_step_expected_safe[OF finalize_alone(2), of "safe_generation (system_sip sys)", simplified]

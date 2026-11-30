@@ -119,6 +119,27 @@ next
   case (restore_marker marker restore_after sip_after)
   with assms(1) show ?thesis by (simp add: link_root_data_def)
 next
+  case (root_fault_alone root_after shared_after)
+  show ?thesis
+    unfolding link_root_data_def
+  proof (intro allI impI)
+    fix op data
+    assume "root_operation (system_root sys') = Some op" and "root_write_data op = Some data"
+    with root_fault_alone_step_no_data[OF root_fault_alone(2)] root_fault_alone(3)
+    show "(\<exists>snapshot_id expected existing.
+              system_finalize sys' = Some (Finalizer_Contract.Await_publication
+                                               snapshot_id
+                                               expected
+                                               existing
+                                               data))
+          \<or> (\<exists>run rewrite_map.
+                system_delete sys' = Some (Delete_Snapshots_Contract.Await_publication
+                                               run
+                                               rewrite_map
+                                               data))"
+      by simp
+  qed
+next
   case (root_alone root_after shared_after)
   show ?thesis
     unfolding link_root_data_def
