@@ -49,37 +49,6 @@ record zombie_world =
   world_tenure :: master_tenure
 
 text \<open>
-  The positions of the shard snapshotter that belong to the master: the clone of a shard is run by
-  the master itself (@{text runReadyShardClone}), unlike the shard snapshot, which a data node runs.
-\<close>
-
-definition master_clone_position :: "shard_snapshot \<Rightarrow> bool"
-  where "master_clone_position position \<longleftrightarrow>
-    (case position of
-       Clone_write_snapshot _ _ _ _ _ \<Rightarrow> True
-     | Clone_write_generation _ _ _ _ _ \<Rightarrow> True
-     | _ \<Rightarrow> False)"
-
-text \<open>
-  The guard of A16: nothing that a master of an older session is running is in flight. The write
-  slot is not held by a finalization or a delete (@{const write_task}), the finalize, the delete and
-  the root protocol are at rest, and no shard record is a clone of the master, or a report of a
-  shard of a cloning entry (the clone reports from the master's own record). The entries, the
-  deletions and the cleanup entry of the cluster state are not constrained.
-\<close>
-
-definition takeover_at_rest :: "system \<Rightarrow> bool"
-  where "takeover_at_rest sys \<longleftrightarrow>
-    write_task (system_sip sys) \<in> {Write_idle, Write_choosing}
-    \<and> system_finalize sys = None
-    \<and> system_delete sys = None
-    \<and> root_operation (system_root sys) = None
-    \<and> (\<forall>key position. system_shard sys key = Some position
-         \<longrightarrow> \<not> master_clone_position position
-           \<and> (\<forall>entry \<in> set (entries (system_sip sys)).
-                 snapshot entry = fst (shard_position_target position) \<longrightarrow> clone_source entry = None))"
-
-text \<open>
   CS-G2: a step that submits no cluster-state task that applies leaves the cluster state as it was.
   The cluster state of the model is the entries, the deletions and the write slot of
   @{const system_sip}, the repository metadata register and the published shard snapshot statuses.
@@ -99,8 +68,8 @@ inductive zombie_step :: "zombie_world \<Rightarrow> zombie_world \<Rightarrow> 
        zombie_step world world'"
   | master_takes_office:
       "\<lbrakk> world_tenure world = Master_deposed;
-         takeover_at_rest (world_system world);
-         world' = world\<lparr>world_tenure := Master_in_office\<rparr> \<rbrakk> \<Longrightarrow>
+         system_takeover (world_system world) sys';
+         world' = world\<lparr>world_system := sys', world_tenure := Master_in_office\<rparr> \<rbrakk> \<Longrightarrow>
        zombie_step world world'"
   | master_step:
       "\<lbrakk> world_tenure world = Master_in_office;
@@ -126,7 +95,7 @@ lemma zombie_step_system:
   shows "world_system world' = world_system world
          \<or> system_any_step (world_system world) (world_system world')"
   using assms unfolding system_any_step_def
-  by (cases rule: zombie_step.cases) auto
+  by (cases rule: zombie_step.cases) (auto intro: system_step.master_takeover)
 
 text \<open>
   The projection of a reachable world is a reachable system state: the zombie adds no behaviour that

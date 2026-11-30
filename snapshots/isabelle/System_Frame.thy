@@ -106,7 +106,7 @@ lemma system_step_frame_locals:
          \<and> (Delete_component \<notin> participants \<longrightarrow> system_delete sys' = system_delete sys)
          \<and> (Removal_component \<notin> participants \<longrightarrow> system_removal sys' = system_removal sys)
          \<and> (Restore_component \<notin> participants \<longrightarrow> system_restore sys' = system_restore sys)"
-  using assms by (cases rule: system_step.cases) auto
+  using assms by (cases rule: system_step.cases) (auto simp: system_takeover_def)
 
 text \<open>
   The shared part is changed only by the participants that write it. The register is written by the
@@ -132,13 +132,72 @@ lemma sip_step_guarantee:
     executing_queued_preserved
   by (auto simp: sip_guarantee_def)
 
+subsection \<open>The takeover keeps the guarantees\<close>
+
+text \<open>
+  The new master's empty slot is the guarantee of the master's state: nothing the guarantee says
+  is about a slot that is free.
+\<close>
+
+lemma sip_guarantee_write_idle:
+  assumes "sip_guarantee state ()"
+  shows "sip_guarantee (state\<lparr>write_task := Write_idle\<rparr>) ()"
+  using assms
+  by (simp add: sip_guarantee_def queueing_def shard_queueing_def queued_shards_follow_active_def
+      generation_hand_over_def distinct_snapshots_def executing_queued_def exclusion_def
+      deletion_queue_shape_def delete_excludes_work_def write_slot_exclusion_def
+      operations_expect_safe_generation_def cleanup_excludes_operations_def restores_not_deleted_def
+      no_active_shard_while_executing_def)
+
+lemma takeover_inflight_ok:
+  assumes "root_fault_guarantee local shared"
+    and "(root_generation, repository_data) \<in> takeover_inflight local"
+  shows "root_generation \<le> pending_generation (root_metadata shared)
+         \<and> empty_repo_gen < root_generation
+         \<and> references_present (root_store shared) repository_data"
+proof -
+  from assms(1) have guarantee: "root_guarantee local shared"
+    by (simp add: root_fault_guarantee_def)
+  then have ordered: "generations_ordered (root_metadata shared)"
+    by (simp add: root_guarantee_def)
+  from assms(2) obtain operation expected where
+    operation: "root_operation local = Some operation"
+    and shape: "operation = Write_root_blob repository_data expected root_generation
+                \<or> operation = Commit_root repository_data expected root_generation"
+    by (auto simp: takeover_inflight_def split: option.splits root_write.splits)
+  from root_guarantee_operation[OF guarantee operation] shape ordered
+  show ?thesis by (auto simp: generations_ordered_def)
+qed
+
+lemma takeover_root_fault_guarantee:
+  assumes "root_fault_guarantee local shared"
+  shows "root_fault_guarantee
+           (local\<lparr>root_operation := None,
+                  root_inflight := root_inflight local \<union> takeover_inflight local\<rparr>)
+           shared"
+proof -
+  have members: "\<And>root_generation repository_data.
+      (root_generation, repository_data) \<in> takeover_inflight local
+      \<Longrightarrow> root_generation \<le> pending_generation (root_metadata shared)
+          \<and> empty_repo_gen < root_generation
+          \<and> references_present (root_store shared) repository_data"
+    using takeover_inflight_ok[OF assms] by blast
+  from assms show ?thesis
+    unfolding root_fault_guarantee_def root_guarantee_def roots_not_above_pending_def
+      roots_are_written_data_def written_roots_present_def root_inflight_ok_def
+      inflight_roots_below_def inflight_references_present_def
+    using members by auto
+qed
+
 subsection \<open>A component that moves keeps its guarantee\<close>
 
 lemma sip_moved:
   assumes "system_step participants sys sys'" and "Sip_component \<in> participants"
     and "sip_guarantee (system_sip sys) ()"
   shows "sip_guarantee (system_sip sys') ()"
-  using assms by (cases rule: system_step.cases) (auto intro: sip_step_guarantee)
+  using assms
+  by (cases rule: system_step.cases)
+     (auto intro: sip_step_guarantee sip_guarantee_write_idle simp: system_takeover_def)
 
 lemma shard_moved:
   assumes "system_step participants sys sys'" and "Shard_component \<in> participants"
@@ -153,7 +212,7 @@ lemma root_fault_moved:
   using assms
   by (cases rule: system_step.cases)
      (auto intro: root_fault_step_guarantee_protocol root_fault_alone_step_guarantee
-         root_fault_step_guarantee)
+         root_fault_step_guarantee takeover_root_fault_guarantee simp: system_takeover_def)
 
 lemma root_moved:
   assumes "system_step participants sys sys'" and "Root_component \<in> participants"
@@ -194,6 +253,9 @@ next
 next
   case (finalize_list request finalize_after removal_after)
   with assms(3) show ?thesis by (auto intro: finalizer_step_guarantee)
+next
+  case master_takeover
+  with assms(3) show ?thesis by (auto simp: system_takeover_def finalizer_guarantee_def)
 qed auto
 
 lemma delete_moved:
@@ -231,6 +293,9 @@ next
 next
   case (delete_list request delete_after removal_after)
   with assms(3) show ?thesis by (auto intro: delete_step_guarantee)
+next
+  case master_takeover
+  with assms(3) show ?thesis by (auto simp: system_takeover_def delete_guarantee_def)
 qed auto
 
 lemma restore_moved:
@@ -365,7 +430,8 @@ lemma system_step_root_cases:
                 (Some (Root_answered Publish_failed))
                 (system_root sys')
                 (root_view (system_common sys))
-            \<and> system_common sys' = system_common sys)"
+            \<and> system_common sys' = system_common sys)
+         \<or> system_takeover sys sys'"
   using assms
 proof (cases rule: system_step.cases)
   case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)

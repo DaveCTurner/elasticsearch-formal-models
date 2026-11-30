@@ -924,6 +924,9 @@ next
   from delete_fault_step_publish_failed[OF root_fail_answer_delete(4)]
   have "delete_after = None" by simp
   with after root_fail_answer_delete(6) show ?thesis by simp
+next
+  case master_takeover
+  with after show ?thesis by (auto simp: system_takeover_def)
 qed (use before after in \<open>simp_all, (auto dest: delete_step_emit)+\<close>)
 
 

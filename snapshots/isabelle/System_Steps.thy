@@ -376,6 +376,63 @@ definition failed_delete_publish_orphans :: "delete_local \<Rightarrow> blob_nam
                                                                                     files
                                                                                     names)}"
 
+text \<open>
+  The root write that a change of master leaves in flight. The old master's write goes on (its blob
+  write may land late) but the new master has no record of it: a write at the position of the blob
+  write or of the commit is a write in flight of the generation it was going to write, and its data
+  may become the root blob above the safe generation. Every other position leaves nothing behind.
+\<close>
+
+definition takeover_inflight :: "root_local \<Rightarrow> (generation \<times> repository_data) set"
+  where "takeover_inflight local = (case root_operation local of
+      Some (Write_root_blob repository_data expected new) \<Rightarrow> {(new, repository_data)}
+    | Some (Commit_root repository_data expected new) \<Rightarrow> {(new, repository_data)}
+    | _ \<Rightarrow> {})"
+
+text \<open>
+  The blobs that the finalize and the delete of the old master may have left behind, which the new
+  master does not know: the same as the blobs that a failed finalize and a failed delete leave.
+\<close>
+
+definition takeover_orphans ::
+  "finalize_local \<Rightarrow> delete_local \<Rightarrow> repository_blob_store \<Rightarrow> blob_name set"
+  where "takeover_orphans finalize_position delete_position repository_store =
+    failed_finalize_orphans finalize_position
+    \<union> failed_publish_orphans finalize_position repository_store
+    \<union> failed_delete_orphans delete_position repository_store repository_store
+    \<union> failed_delete_publish_orphans delete_position"
+
+text \<open>
+  A change of master while the old master's operations are in flight
+  (@{text SnapshotsService.applyClusterState}, @{text runNextRepositoryDataWriteTask}). The new master
+  has no local state beyond the cluster state and the repository: the slot of the write tasks is
+  free, the finalize, the delete and the root write in flight are not its own (the data nodes' shard snapshots and the clones of the old master are not dropped:
+  they go on, and report to the master of the day), and the entries, the deletions, the cleanup and the register stay as they are. The
+  entries are run again from the cluster state by the ordinary rules.
+\<close>
+
+definition system_takeover :: "system \<Rightarrow> system \<Rightarrow> bool"
+  where "system_takeover sys sys' \<longleftrightarrow>
+    sys' = sys\<lparr>
+             system_sip        := (system_sip sys)\<lparr>write_task := Write_idle\<rparr>,
+             system_root       := (system_root sys)\<lparr>
+                                    root_operation := None,
+                                    root_inflight := root_inflight (system_root sys)
+                                                     \<union> takeover_inflight (system_root sys)\<rparr>,
+             system_finalize   := None,
+             system_delete     := None,
+             system_orphans    := system_orphans sys
+                                  \<union> takeover_orphans
+                                        (system_finalize sys)
+                                        (system_delete sys)
+                                        (system_store (system_common sys)),
+             system_unresolved := (if generation (system_metadata (system_common sys))
+                                   < pending_generation (system_metadata (system_common sys))
+                                then system_unresolved sys
+                                     \<union> snd ` takeover_inflight (system_root sys)
+                                else system_unresolved sys)
+           \<rparr>"
+
 subsection \<open>The step relation\<close>
 
 text \<open>
@@ -826,6 +883,9 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
              removal_after (removal_shared_of sys);
          sys' = sys\<lparr>system_removal := removal_after\<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Removal_component} sys sys'"
+  | master_takeover:
+      "system_takeover sys sys' \<Longrightarrow>
+       system_step {Sip_component, Root_component, Finalize_component, Delete_component} sys sys'"
 
 subsection \<open>Reachable states and the steps of the others\<close>
 

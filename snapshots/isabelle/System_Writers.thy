@@ -236,6 +236,9 @@ next
 next
   case (restore_marker marker restore_after sip_after)
   then show ?thesis by simp
+next
+  case master_takeover
+  then show ?thesis by (simp add: system_takeover_def)
 qed
 
 subsection \<open>What each writer does to the store and the ghosts\<close>
