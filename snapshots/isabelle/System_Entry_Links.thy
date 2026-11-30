@@ -122,14 +122,16 @@ lemma system_step_sip_created:
   assumes "system_step participants sys sys'"
   shows "(system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys)
          \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
-                    \<and> system_created sys' = system_created sys \<union> event_snapshots event)"
-  using assms by (cases rule: system_step.cases) (auto simp: event_snapshots_def)
+                    \<and> system_created sys' = system_created sys \<union> event_snapshots event)
+         \<or> (system_takeover sys sys' \<and> system_created sys' = system_created sys)"
+  using assms
+  by (cases rule: system_step.cases) (auto simp: event_snapshots_def system_takeover_def)
 
 lemma live_entries_created_step:
   assumes "live_entries_created sys" and "system_step participants sys sys'"
   shows "live_entries_created sys'"
   using system_step_sip_created[OF assms(2)]
-proof
+proof (elim disjE)
   assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
   with assms(1) show ?thesis by (simp add: live_entries_created_def)
 next
@@ -140,6 +142,10 @@ next
   from sip_step_entry_snapshots[OF step] assms(1) created
   show ?thesis
     by (auto simp: live_entries_created_def event_snapshots_def split: option.splits sip_event.splits)
+next
+  assume "system_takeover sys sys' \<and> system_created sys' = system_created sys"
+  with assms(1) show ?thesis
+    by (auto simp: live_entries_created_def entry_snapshots_def system_takeover_def)
 qed
 
 subsection \<open>A shard that has started stays started\<close>

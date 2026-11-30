@@ -433,6 +433,29 @@ definition system_takeover :: "system \<Rightarrow> system \<Rightarrow> bool"
                                 else system_unresolved sys)
            \<rparr>"
 
+declare system_takeover_def [simp]
+
+text \<open>
+  Two states of the master that differ at most in the slot of the write tasks: the entries, the
+  deletions, the cleanup, the restores, the safe generation and the copy of the shard generations
+  are the same.
+\<close>
+
+definition same_except_slot :: "sip_state \<Rightarrow> sip_state \<Rightarrow> bool"
+  where "same_except_slot state state' \<longleftrightarrow>
+    entries state' = entries state \<and> deletions state' = deletions state
+    \<and> cleanup state' = cleanup state \<and> restores state' = restores state
+    \<and> safe_generation state' = safe_generation state
+    \<and> repository_shard_generations state' = repository_shard_generations state"
+
+lemma same_except_slot_refl [simp]: "same_except_slot state state"
+  by (simp add: same_except_slot_def)
+
+lemma system_takeover_same_sip:
+  assumes "system_takeover sys sys'"
+  shows "same_except_slot (system_sip sys) (system_sip sys')"
+  using assms by (simp add: system_takeover_def same_except_slot_def)
+
 subsection \<open>The step relation\<close>
 
 text \<open>

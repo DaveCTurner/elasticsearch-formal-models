@@ -658,9 +658,12 @@ lemma system_step_sip_events:
                          \<longrightarrow> Delete_component \<in> participants)
                     \<and> (\<forall>snapshot_id. event = Some (Receive_finalize_response (Finalize_failed snapshot_id))
                          \<longrightarrow> Finalize_component \<in> participants)
-                    \<and> (event = Some Receive_delete_failed \<longrightarrow> Delete_component \<in> participants))"
+                    \<and> (event = Some Receive_delete_failed \<longrightarrow> Delete_component \<in> participants))
+         \<or> (system_takeover sys sys' \<and> system_created sys' = system_created sys
+             \<and> Finalize_component \<in> participants \<and> Delete_component \<in> participants)"
   using assms
-  by (cases rule: system_step.cases) (auto simp: event_snapshots_def sip_local_event_def)
+  by (cases rule: system_step.cases)
+     (auto simp: event_snapshots_def sip_local_event_def system_takeover_def)
 
 lemma finalizer_step_emitting:
   assumes "finalizer_step local shared event local' shared'" and "local' = Some position'"
@@ -697,7 +700,7 @@ proof (cases "Finalize_component \<in> participants")
        then finalize_position_snapshot position \<notin> entry_snapshots (system_sip sys')
        else \<exists>expected. write_task (system_sip sys')
                       = Write_finalizing (finalize_position_snapshot position) expected"
-    proof
+    proof (elim disjE)
       assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
       with slot show ?thesis by simp
     next
@@ -744,6 +747,10 @@ proof (cases "Finalize_component \<in> participants")
         from sip_step_finalizing_stays[OF step wt] no_finalize no_failed not_emitting wt
         show ?thesis by auto
       qed
+    next
+      assume "system_takeover sys sys' \<and> system_created sys' = system_created sys
+              \<and> Finalize_component \<in> participants \<and> Delete_component \<in> participants"
+      with False show ?thesis by simp
     qed
   qed
 next
@@ -888,7 +895,7 @@ proof (cases "Delete_component \<in> participants")
     from assms(1) old not_emitting obtain expected where wt: "write_task (system_sip sys) = Write_deleting expected"
       by (auto simp: link_delete_slot_def)
     from system_step_sip_events[OF assms(2)] show "\<exists>expected. write_task (system_sip sys') = Write_deleting expected"
-    proof
+    proof (elim disjE)
       assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
       with wt show ?thesis by simp
     next
@@ -918,6 +925,10 @@ proof (cases "Delete_component \<in> participants")
         using False by blast
       from sip_step_deleting_stays[OF step wt] no_done no_failed wt
       show ?thesis by auto
+    next
+      assume "system_takeover sys sys' \<and> system_created sys' = system_created sys
+              \<and> Finalize_component \<in> participants \<and> Delete_component \<in> participants"
+      with False show ?thesis by simp
     qed
   qed
 next
