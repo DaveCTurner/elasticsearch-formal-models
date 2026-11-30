@@ -43,7 +43,7 @@ theorem snapshot_leaves_only_by_delete:
   assumes "system_reachable sys" and "system_reachable sys'" and "system_step participants sys sys'"
     and "finalized sys snapshot_id" and "\<not> finalized sys' snapshot_id"
   shows "delete_started sys snapshot_id
-         \<and> (\<exists>run rewrite_map new_data data.
+         \<and> ((\<exists>run rewrite_map new_data data.
               system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
                                             run
                                             rewrite_map
@@ -52,7 +52,14 @@ theorem snapshot_leaves_only_by_delete:
               \<and> repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some data
               \<and> data = run_old run
               \<and> repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys'))
-                  = Some (remove_snapshots (run_targets run) (rewrite_updates rewrite_map) data))"
+                  = Some (remove_snapshots (run_targets run) (rewrite_updates rewrite_map) data))
+            \<or> (\<exists>(run :: delete_run) rewrite_map new_data data. new_data \<in> system_unresolved sys
+              \<and> snapshot_id \<notin> snapshots new_data
+              \<and> repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some data
+              \<and> data = run_old run
+              \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) data
+              \<and> repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys'))
+                  = Some new_data))"
 proof -
   from assms(4) obtain data where at: "repository_data_at (system_store (system_common sys))
                                           (safe_generation (system_sip sys)) = Some data"
@@ -101,6 +108,34 @@ proof -
       by (auto simp: link_delete_targets_def)
     with target have "delete_started sys snapshot_id" by (auto simp: delete_started_def)
     with pos target at old built at' show ?thesis by blast
+  next
+    assume "\<exists>new_data. new_data \<in> system_unresolved sys
+               \<and> ((\<exists>snapshot_id results metas. snapshot_id \<notin> snapshots data
+                      \<and> new_data = add_snapshot snapshot_id results metas data)
+                  \<or> (\<exists>(run :: delete_run) rewrite_map. data = run_old run
+                         \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) data))
+               \<and> repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some new_data"
+    then obtain new_data where member_new: "new_data \<in> system_unresolved sys"
+      and shape: "(\<exists>other results metas. other \<notin> snapshots data
+                      \<and> new_data = add_snapshot other results metas data)
+                  \<or> (\<exists>(run :: delete_run) rewrite_map. data = run_old run
+                         \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) data)"
+      and at': "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some new_data"
+      by blast
+    from member assms(5) at' have gone: "snapshot_id \<notin> snapshots new_data" by (auto simp: finalized_def)
+    from gone member_new have started: "delete_started sys snapshot_id" by (auto simp: delete_started_def)
+    from shape show ?thesis
+    proof
+      assume "\<exists>other results metas. other \<notin> snapshots data
+                      \<and> new_data = add_snapshot other results metas data"
+      with gone member show ?thesis by (auto simp: add_snapshot_def)
+    next
+      assume "\<exists>(run :: delete_run) rewrite_map. data = run_old run
+                         \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) data"
+      then obtain run rewrite_map where old: "data = run_old (run :: delete_run)"
+        and built: "new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) data" by blast
+      from started member_new gone at at' old built show ?thesis by blast
+    qed
   qed
 qed
 
@@ -119,14 +154,29 @@ theorem delete_leaves_others:
                                          rewrite_map
                                          new_data)
            \<Longrightarrow> snapshot_id \<notin> run_targets run"
+    and "\<And>repository_data. repository_data \<in> system_unresolved sys \<Longrightarrow> snapshot_id \<in> snapshots repository_data"
   shows "finalized sys' snapshot_id"
     and "restorable
              (system_store (system_common sys'))
              (safe_generation (system_sip sys'))
              snapshot_id"
 proof -
-  from snapshot_leaves_only_by_delete[OF assms(1,2,3,4)] assms(5)
-  have "finalized sys' snapshot_id" by blast
+  have "finalized sys' snapshot_id"
+  proof (rule ccontr)
+    assume "\<not> finalized sys' snapshot_id"
+    from snapshot_leaves_only_by_delete[OF assms(1,2,3,4) this]
+    show False
+    proof (elim conjE disjE exE)
+      fix run rewrite_map new_data data
+      assume "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data)"
+        "snapshot_id \<in> run_targets run"
+      with assms(5) show False by blast
+    next
+      fix run :: delete_run and rewrite_map new_data data
+      assume "new_data \<in> system_unresolved sys" "snapshot_id \<notin> snapshots new_data"
+      with assms(6) show False by blast
+    qed
+  qed
   then show "finalized sys' snapshot_id" .
   from created_snapshot_restorable[OF assms(2) \<open>finalized sys' snapshot_id\<close>]
   show "restorable

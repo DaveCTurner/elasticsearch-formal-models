@@ -97,10 +97,11 @@ text \<open>
 
 definition link_unresolved_rows :: "system \<Rightarrow> bool"
   where "link_unresolved_rows sys =
-    (\<forall>repository_data key run index. repository_data \<in> system_unresolved sys
+    (\<forall>repository_data key run. repository_data \<in> system_unresolved sys
        \<longrightarrow> restore_runs (system_restore sys) key = Some run
-       \<longrightarrow> index \<in> restore_run_indices run
-       \<longrightarrow> restore_run_snapshot run \<in> index_snapshots repository_data index)"
+       \<longrightarrow> restore_run_snapshot run \<in> snapshots repository_data
+         \<and> (\<forall>index \<in> restore_run_indices run.
+               restore_run_snapshot run \<in> index_snapshots repository_data index))"
 
 lemma link_unresolved_rows_initial:
   assumes "system_initial sys"
@@ -384,7 +385,7 @@ proof (intro allI impI)
       with row_old[OF run0 member] reg show ?thesis by auto
     next
       assume "repository_data \<in> system_unresolved sys"
-      from unresolved_rows[unfolded link_unresolved_rows_def, rule_format, OF this run0 member] reg
+      from unresolved_rows[unfolded link_unresolved_rows_def, rule_format, OF this run0] member reg
       show ?thesis by auto
     qed
   qed

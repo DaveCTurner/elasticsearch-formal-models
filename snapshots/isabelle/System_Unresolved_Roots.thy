@@ -166,7 +166,8 @@ definition link_unresolved_shape :: "system \<Rightarrow> bool"
   where "link_unresolved_shape sys =
     (\<forall>repository_data old. repository_data \<in> system_unresolved sys
        \<longrightarrow> register_data sys = Some old
-       \<longrightarrow> (\<exists>snapshot_id results metas. repository_data = add_snapshot snapshot_id results metas old)
+       \<longrightarrow> (\<exists>snapshot_id results metas. snapshot_id \<notin> snapshots old
+                \<and> repository_data = add_snapshot snapshot_id results metas old)
          \<or> (\<exists>(run :: delete_run) rewrite_map. old = run_old run
                 \<and> repository_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) old))"
 

@@ -8,8 +8,10 @@ text \<open>
   A snapshot is @{text finalized} while it is in the data at the safe generation, the data a reader
   or a restore uses; the master's safe generation moves only when the finalize or the delete that
   holds the write slot reports its commit. A delete of the snapshot has started while a deletion
-  entry of the master in the state @{const Delete_started} names it. Both are defined from the
-  state of the system, with no history ghost.
+  entry of the master in the state @{const Delete_started} names it, or the data of a delete whose publish
+  failed (@{const system_unresolved}) lacks it: the next resolution of the root generation may adopt that
+  data, and the snapshot then goes although the delete was answered with a failure (Q3, the delete is
+  applied after its failure). Both are defined from the state of the system, with no history ghost.
 \<close>
 
 definition finalized :: "system \<Rightarrow> snapshot_id \<Rightarrow> bool"
@@ -19,8 +21,9 @@ definition finalized :: "system \<Rightarrow> snapshot_id \<Rightarrow> bool"
 
 definition delete_started :: "system \<Rightarrow> snapshot_id \<Rightarrow> bool"
   where "delete_started sys snapshot_id =
-    (\<exists>deletion \<in> set (deletions (system_sip sys)).
-       deletion_state deletion = Delete_started \<and> snapshot_id \<in> deletion_snapshots deletion)"
+    ((\<exists>deletion \<in> set (deletions (system_sip sys)).
+        deletion_state deletion = Delete_started \<and> snapshot_id \<in> deletion_snapshots deletion)
+     \<or> (\<exists>repository_data \<in> system_unresolved sys. snapshot_id \<notin> snapshots repository_data))"
 
 text \<open>
   Every blob a restore of a finalized snapshot reads is present (the statement is about the blobs, not about the success of the
@@ -73,8 +76,9 @@ lemma safe_data_step:
                \<and> repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys'))
                    = Some new_data)
          \<or> (\<exists>new_data. new_data \<in> system_unresolved sys
-               \<and> ((\<exists>snapshot_id results metas. new_data = add_snapshot snapshot_id results metas data)
-                  \<or> (\<exists>run rewrite_map. data = run_old run
+               \<and> ((\<exists>snapshot_id results metas. snapshot_id \<notin> snapshots data
+                      \<and> new_data = add_snapshot snapshot_id results metas data)
+                  \<or> (\<exists>(run :: delete_run) rewrite_map. data = run_old run
                          \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) data))
                \<and> repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys'))
                    = Some new_data)"
@@ -340,6 +344,18 @@ proof -
     from delete_await_not_started[OF live pos assms(5)] member built at'
     show ?thesis
       by (auto simp: finalized_def)
+  next
+    assume "\<exists>new_data. new_data \<in> system_unresolved sys
+               \<and> ((\<exists>snapshot_id results metas. snapshot_id \<notin> snapshots data
+                      \<and> new_data = add_snapshot snapshot_id results metas data)
+                  \<or> (\<exists>(run :: delete_run) rewrite_map. data = run_old run
+                         \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) data))
+               \<and> repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some new_data"
+    then obtain new_data where member_new: "new_data \<in> system_unresolved sys"
+      and at': "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some new_data"
+      by blast
+    from assms(5) member_new have "snapshot_id \<in> snapshots new_data" by (auto simp: delete_started_def)
+    with at' show ?thesis by (auto simp: finalized_def)
   qed
 qed
 

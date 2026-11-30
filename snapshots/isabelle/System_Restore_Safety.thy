@@ -127,7 +127,10 @@ proof -
       by (auto simp: link_delete_targets_def)
     with not_covered show "restore_run_snapshot run \<notin> delete_position_targets position" by blast
   qed
-  from not_covered show "\<not> delete_started sys (restore_run_snapshot run)"
+  from live have "link_unresolved sys" by (simp add: live_set_def)
+  then have unresolved_rows: "link_unresolved_rows sys" by (simp add: link_unresolved_def)
+  from not_covered unresolved_rows[unfolded link_unresolved_rows_def] assms(2)
+  show "\<not> delete_started sys (restore_run_snapshot run)"
     by (auto simp: delete_started_def)
 qed
 
