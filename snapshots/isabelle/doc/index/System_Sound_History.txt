@@ -4,8 +4,8 @@ lemma link_history_sound_initial L28-L33
 lemma sip_step_create_name L37-L40
 lemma system_step_sip_names L42-L46
 lemma names_step L48-L114
-lemma history_sound_finalize L126-L300
-lemma names_step_system L305-L318
-lemma link_history_sound_step L320-L517
-theorem history_sound_at_safe_generation L519-L535
-theorem delete_start_guards_implied L552-L568
+lemma history_sound_finalize L126-L314
+lemma names_step_system L319-L332
+lemma link_history_sound_step L334-L600
+theorem history_sound_at_safe_generation L602-L618
+theorem delete_start_guards_implied L635-L651

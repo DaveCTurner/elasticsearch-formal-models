@@ -8,8 +8,9 @@ lemma content_fits_generation(4) L27-L32
 lemma shard_step_typed L34-L62
 lemma root_step_typed L65-L94
 lemma finalizer_step_typed L97-L145
-lemma delete_step_typed L147-L165
-lemma removal_step_typed L167-L181
-definition link_store_typed L189-L190
-lemma link_store_typed_initial L192-L199
-lemma link_store_typed_step L201-L300
+lemma finalizer_fault_step_typed L147-L185
+lemma delete_step_typed L187-L205
+lemma removal_step_typed L207-L221
+definition link_store_typed L229-L230
+lemma link_store_typed_initial L232-L239
+lemma link_store_typed_step L241-L340

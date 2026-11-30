@@ -19,4 +19,4 @@ lemma system_step_root_blob_cases L305-L317
 lemma system_step_root_blob_written L319-L356
 definition link_data_wellformed L365-L370
 lemma link_data_wellformed_initial L372-L382
-lemma link_data_wellformed_step L384-L494
+lemma link_data_wellformed_step L384-L504
