@@ -254,6 +254,29 @@ lemma footprint_stays:
            \<longrightarrow> system_store (system_common sys') blob_name \<noteq> None"
   using system_footprint_blob_stays[OF assms(1,2)] assms(3) by blast
 
+text \<open>
+  A complete blob of a protected footprint stays complete: no step changes the content of a stored
+  blob, and a protected blob is not removed.
+\<close>
+
+lemma footprint_present_stays:
+  assumes "system_guarantee sys" and "system_step participants sys sys'"
+    and "footprint \<subseteq> system_protected (removal_shared_of sys)"
+  shows "\<forall>blob_name \<in> footprint. blob_name \<in> present_blobs (system_store (system_common sys))
+           \<longrightarrow> blob_name \<in> present_blobs (system_store (system_common sys'))"
+proof (intro ballI impI)
+  fix blob_name
+  assume member: "blob_name \<in> footprint" and present: "blob_name \<in> present_blobs (system_store (system_common sys))"
+  then have stored: "system_store (system_common sys) blob_name \<noteq> None"
+    by (simp add: present_blobs_def)
+  from assms(3) member have protected: "blob_name \<in> system_protected (removal_shared_of sys)" by blast
+  from system_step_store(1)[OF assms(1,2), rule_format, OF stored] protected
+  have "system_store (system_common sys') blob_name = system_store (system_common sys) blob_name"
+    by blast
+  with present show "blob_name \<in> present_blobs (system_store (system_common sys'))"
+    by (simp add: present_blobs_def)
+qed
+
 lemma obligation_shard_history_stays:
   assumes "others_step Shard_component sys sys'"
   shows "rely_shard_history_stays
@@ -424,9 +447,9 @@ proof (elim others_stepE)
   have "restore_protects (system_restore sys) (restore_view (system_common sys))
           \<subseteq> system_protected (removal_shared_of sys)"
     by (auto simp: system_protected_views)
-  from footprint_stays[OF guarantee step this] present
+  from footprint_present_stays[OF guarantee step this] present
   show ?thesis
-    by (auto simp: rely_restore_protected_present_def restore_protects_present_def present_blobs_def)
+    by (auto simp: rely_restore_protected_present_def restore_protects_present_def)
 qed
 
 lemma obligation_restore_shard_snapshots_unchanged:
@@ -520,9 +543,10 @@ proof -
   proof
     fix blob_name
     assume member: "blob_name \<in> stored_data_blobs index shard (listed_files entries)"
-    with present have "?store blob_name \<noteq> None" by (auto simp: present_blobs_def)
-    from kept[of blob_name] member this show "blob_name \<in> present_blobs ?store'"
-      by (auto simp: present_blobs_def)
+    with present have old: "blob_name \<in> present_blobs ?store" by blast
+    then have "?store blob_name \<noteq> None" by (simp add: present_blobs_def)
+    from kept[of blob_name] member this old show "blob_name \<in> present_blobs ?store'"
+      by (simp add: present_blobs_def)
   qed
   ultimately show ?thesis by (auto simp: shard_generation_blob_ok_def)
 qed

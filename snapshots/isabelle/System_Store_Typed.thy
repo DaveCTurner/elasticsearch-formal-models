@@ -21,8 +21,27 @@ lemma store_typed_write:
   assumes "store_typed repository_store" and "content_fits blob_name content"
     and "(response, repository_store') \<in> write_blob fail blob_name content repository_store"
   shows "store_typed repository_store'"
-  using assms
-  by (auto simp: store_typed_def write_blob_def write_blob_effect_def split: if_splits)
+proof -
+  from write_blob_store_cases[OF assms(3)] show ?thesis
+  proof (elim disjE)
+    assume "repository_store' = repository_store"
+    with assms(1) show ?thesis by simp
+  next
+    assume "repository_store' = write_blob_effect fail blob_name content repository_store"
+    with assms(1,2) show ?thesis by (auto simp: store_typed_def write_blob_effect_def split: if_splits)
+  next
+    assume "repository_store blob_name = None
+            \<and> repository_store' = repository_store(blob_name \<mapsto> partial_content)"
+    with assms(1) show ?thesis by (auto simp: store_typed_def content_fits_def)
+  qed
+qed
+
+lemma store_typed_write_atomic:
+  assumes "store_typed repository_store" and "content_fits blob_name content"
+    and "(response, repository_store') \<in> write_blob_atomic fail blob_name content repository_store"
+  shows "store_typed repository_store'"
+  using assms write_blob_atomic_store_cases[OF assms(3)]
+  by (auto simp: store_typed_def write_blob_effect_def split: if_splits)
 
 lemma content_fits_generation [simp]:
   "content_fits (Shard_generation_blob index shard uuid) (Shard_generation_content history)"
@@ -81,7 +100,7 @@ next
   assume hyp: "root_write_index_blob local shared local' shared'"
   show ?thesis
     by (insert hyp[unfolded root_write_index_blob_def]; elim exE conjE; simp;
-        rule store_typed_write[OF assms(2) content_fits_generation(4)]; assumption)
+        rule store_typed_write_atomic[OF assms(2) content_fits_generation(4)]; assumption)
 next
   fix repository_data expected
   assume "root_start_write_index_gen repository_data expected local shared local' shared'"
@@ -102,7 +121,7 @@ proof (elim disjE)
   assume hyp: "root_write_index_blob_failed local shared local' shared'"
   show ?thesis
     by (insert hyp[unfolded root_write_index_blob_failed_def]; elim exE conjE; simp;
-        rule store_typed_write[OF assms(2) content_fits_generation(4)]; assumption)
+        rule store_typed_write_atomic[OF assms(2) content_fits_generation(4)]; assumption)
 next
   assume "root_start_resolution local shared local' shared'"
   then show ?thesis using assms(2) by (auto simp: root_start_resolution_def)
@@ -117,7 +136,7 @@ next
   assume hyp: "root_resolve_copy local shared local' shared'"
   show ?thesis
     by (insert hyp[unfolded root_resolve_copy_def]; elim exE conjE; simp;
-        rule store_typed_write[OF assms(2) content_fits_generation(4)]; assumption)
+        rule store_typed_write_atomic[OF assms(2) content_fits_generation(4)]; assumption)
 qed
 
 lemma root_step_typed_all:

@@ -237,6 +237,16 @@ definition present_blobs :: "('name, 'content::partial_blob) blob_store \<Righta
     {blob_name. repository_store blob_name \<noteq> None
                 \<and> repository_store blob_name \<noteq> Some partial_content}"
 
+text \<open>
+  The names of every blob a store holds, complete or partial: what a listing of a container finds.
+\<close>
+
+definition stored_blobs :: "('name, 'content) blob_store \<Rightarrow> 'name set"
+  where "stored_blobs repository_store = {blob_name. repository_store blob_name \<noteq> None}"
+
+lemma present_blobs_stored: "present_blobs repository_store \<subseteq> stored_blobs repository_store"
+  by (auto simp: present_blobs_def stored_blobs_def)
+
 text \<open>The stored data blobs of a set of data files, which are the non-virtual ones.\<close>
 
 definition stored_data_blobs :: "index_id \<Rightarrow> shard_id \<Rightarrow> data_file set \<Rightarrow> blob_name set"

@@ -39,7 +39,7 @@ lemma removal_internal_blobs:
   assumes "system_removal.removal_step local shared None local' shared'"
     and "record' \<in> ran (removal_records local')"
   shows "\<exists>record \<in> ran (removal_records local).
-           removal_record_blobs record' \<subseteq> removal_record_blobs record \<union> present_blobs (removal_store shared)"
+           removal_record_blobs record' \<subseteq> removal_record_blobs record \<union> stored_blobs (removal_store shared)"
   using assms(1)
 proof (cases rule: system_removal.removal_step_cases)
   case (remove key removed)
@@ -65,14 +65,14 @@ next
                            removal_containers_left := removal_containers_left entry - {container}
                          \<rparr>)\<rparr>"
     by (auto simp: system_removal.removal_list_container_def)
-  from listed have "found \<subseteq> present_blobs (removal_store shared)"
-    by (auto simp: list_blobs_by_prefix_def present_blobs_def)
+  from listed have "found \<subseteq> stored_blobs (removal_store shared)"
+    by (auto simp: list_blobs_by_prefix_def stored_blobs_def)
   from assms(2) local' have "record' \<in> ran ((removal_records local)
       (key \<mapsto> entry\<lparr>
         removal_blobs_left      := removal_blobs_left entry \<union> found,
         removal_containers_left := removal_containers_left entry - {container}
       \<rparr>))" by simp
-  from removal_update_blobs[OF has_entry _ this, of "present_blobs (removal_store shared)"] show ?thesis
+  from removal_update_blobs[OF has_entry _ this, of "stored_blobs (removal_store shared)"] show ?thesis
     using \<open>found \<subseteq> _\<close> by (auto simp: removal_record_blobs_def)
 next
   case (abandon key blobs containers)
@@ -165,9 +165,9 @@ proof -
       blob_name \<in> removal_record_blobs record \<Longrightarrow> blob_uuid blob_name = Some uuid \<Longrightarrow>
       uuid \<in> chosen_uuids (system_common sys')"
     using assms(2) grows by (auto simp: live_used_uuids_def)
-  have store_ok: "\<And>blob_name uuid. blob_name \<in> present_blobs (removal_store (removal_shared_of sys)) \<Longrightarrow>
+  have store_ok: "\<And>blob_name uuid. blob_name \<in> stored_blobs (removal_store (removal_shared_of sys)) \<Longrightarrow>
       blob_uuid blob_name = Some uuid \<Longrightarrow> uuid \<in> chosen_uuids (system_common sys')"
-    using present_used grows by (auto simp: present_blobs_def removal_shared_of_def)
+    using present_used grows by (auto simp: stored_blobs_def removal_shared_of_def)
   show ?thesis
   proof (cases "Removal_component \<in> participants")
     case False
@@ -202,7 +202,7 @@ proof -
         obtain old_record where
           "old_record \<in> ran (removal_records (system_removal sys))"
           and "blob_name \<in> removal_record_blobs old_record
-                 \<union> present_blobs (removal_store (removal_shared_of sys))"
+                 \<union> stored_blobs (removal_store (removal_shared_of sys))"
           by blast
         with old_ok store_ok named show "uuid \<in> chosen_uuids (system_common sys')" by blast
       qed
