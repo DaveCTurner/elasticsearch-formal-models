@@ -345,3 +345,31 @@ M8.1 built `Remote_Reader_Contract` and `System_Remote_Reader` (a world beside `
 **Counts after M8** (proved / stated / discharged / assumed / not modelled): RR 5/0/4/1/0 (RR-G1 to RR-G4, RR-R4 proved; RR-R1, RR-R2, RR-R3, RR-R6 discharged; RR-R5 assumed). RP-G8 and DC-G7 are proved. Other contracts as after M7.
 
 **Cut points.** No change proposed. Observation: the reader's step has no `system_step` participant, so the reader belongs to no component of `system`; its theorem needs a history of the states (ghosts derived from the states), which is why the world sits beside the system.
+
+
+## M9-C: shard failure, node departure and abort as evidence, and the open rows after M9
+
+M9 built the failed and missing shard statuses (`Shard_failed`, `Shard_missing`, `terminal_status`, `chain_status`; D110 to D113), the data node's failure event with the node's departure (`fail_shard_snapshot`, `abandon_shard_snapshot`; D116), `mark_shard_missing` (D115), the abort inside the delete-request rules (`abort_entries`, entry flag `aborted`; D119, D120) and the pause and resume as abandon plus republication (D122). No headline or use-case statement changed; the one new theorem is `System_Failed_Shards.failed_shard_not_claimed`. The new assumption is **A19** (the departed node's late writes are fresh-named orphans, not a step, D117).
+
+**Rows, as the evidence shows.**
+- **Proved or confirmed:** SH-G3 (component, plus `failed_shard_not_claimed`; text corrected: no generation is reported); SIP-G8 for FAILED and MISSING (`shard_settled`, `sip_step_entries_started`); SIP-G1, SIP-G2, SIP-G3, SH-R2 hold with the new statuses and the abort; FN-R1 (c) and DC-R7 hold unchanged.
+- **Stated, not proved:** SIP-G6 (settled by absence: `sip_rely_input` requires `Shard_init`, so a late report is a violated premise and the model cannot show it dropped; with A19 for the writes), SH-G5, SIP-R1 and SIP-R2 (guard-shaped; the failure outcome is now covered by SIP-R1).
+- **Weakened:** SIP-G8 as written ('ABORTED is final', PAUSED resolves to FAILED): the model has no `Shard_aborted` or `Shard_paused` constructor, so the contract's status list and the model's differ (D120, D122). Not a defect of the model, a text mismatch recorded here and in `snapshots-in-progress.md`.
+- **Open:** CS-G4 as a view (A19 for the writes), BC-G3 for JAVA-4 (candidate unchanged), the removal of a failed snapshot from the delete entries (not modelled, D119; a liveness gap).
+- **Contradicted:** none. The fault plan's prediction that FN-R1 (c) and DC-R7 would need replacement clauses was wrong: neither did (the finalize result exists only for a success).
+
+**Counts after M9** (proved / stated / discharged / assumed / not modelled / partly): BC 5/0/0/2/0; CS 3/1/0/0/2; SIP 7/5/0/0/0 + 1 partly; SH 5/1/4/1/0; FN 5/0/5/0/0; RP 8/0/6/1/0; DC 6/1/7/0/0; RS 5/0/5/0/0; RR 5/0/4/1/0; MT 0/0/0/1/9. No status word moved; evidence and notes did.
+
+**Open rows after M9, by the milestone that settles them.**
+
+| Milestone | Rows and assumptions | Why |
+| --- | --- | --- |
+| M9.4 (todo) or later | A19 (the `zombie_write` step), CS-G4 view, SIP-G6 as a proved drop | a mechanical zombie data node: every `system_step.cases` proof (about 88 in 37 theories) gains a case; statements unchanged |
+| M10 clone and cleanup | SIP-G4, SIP-G7 (clones), DC-G1, DC-G2 (clone sources), DC-R1, DC-R3; the orphans of failed shard snapshots and failed writes (SH-G3) have a collector for the first time | the cleanup operation |
+| M11 takeover | MT-G1 to MT-G5, MT-R1 to MT-R3, MT-R4 (A8); FN-R3, DC-R4, SH-R3 across sessions; A16; JAVA-11; Q1; node identity on a status and a rejoining node with an old record (D114) | a new master resolving an older session's entries |
+| M12 | BC-G2, SH-R4, FN-R5, RS-R4, RR-R5 (A9); A15, A17, A18; JAVA-4, JAVA-5; the file-system overwrite | store weakening |
+| M13, M14, M16, M17, M18, none | as after M8 | |
+
+Not modelled and not scheduled: a started shard that becomes MISSING and a missing shard at creation (the model treats both as failed shards); `knownFailures` (a queued shard fails with the copied failure; the model hands it over); the Java's race of a node that saw INIT before the abort (over-approximated).
+
+**Cut points.** No change made. Observations for the user: (1) `report_shard_generation` as the shared SIP and SH event now has two outcomes and a third source (the departure), and the master's side of the departure is `update_shard_snapshot_failed` with no SH-side step of its own, which is the only reason `abandon_shard_snapshot` has no `system_step` rule; (2) the 'one failed shard per step' atomicity is a fidelity difference at the SIP and cluster-state boundary (the Java fails all of a node's shards in one task, CS-G1); (3) the abort belongs to SIP (SIP-G3's text) but is implemented in the delete-request rules, so SIP-G8's abort part is stated by SIP and proved only through the DC use-case theorems.
