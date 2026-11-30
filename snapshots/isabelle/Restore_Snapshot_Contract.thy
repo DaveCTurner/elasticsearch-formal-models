@@ -477,7 +477,7 @@ text \<open>
 definition rely_restore_protected_present ::
   "restore_local \<Rightarrow> restore_shared \<Rightarrow> restore_shared \<Rightarrow> bool"
   where "rely_restore_protected_present local shared shared' =
-    (\<forall>blob_name \<in> restore_protects local shared. restore_store shared' blob_name \<noteq> None)"
+    (\<forall>blob_name \<in> restore_protects local shared. blob_name \<in> present_blobs (restore_store shared'))"
 
 text \<open>
   The shard-level @{text "snap-"} blobs a restore has still to read keep their content: it names the

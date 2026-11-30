@@ -493,6 +493,7 @@ lemma rs_g5_unprotected_blob_replaceable:
 lemma rs_g5_metadata_blob_replaceable:
   assumes "restore_protects_present local shared"
     and "\<forall>index shard snapshot. blob_name \<noteq> Shard_snapshot_blob index shard snapshot"
+    and "content \<noteq> Partial_blob_content"
     and "restore_store shared' = (restore_store shared)(blob_name \<mapsto> content)"
   shows "restore_rely local shared shared'"
   using assms

@@ -166,7 +166,7 @@ proof -
     by (simp add: restore_rely_def)
   show ?thesis
     unfolding restore_protects_present_def restore_protects_stable_after_rely[OF assms(2)]
-    using present by (auto simp: rely_restore_protected_present_def present_blobs_def)
+    using present by (auto simp: rely_restore_protected_present_def)
 qed
 
 text \<open>The environment obligation: a step that satisfies the rely keeps the guarantee.\<close>
