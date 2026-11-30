@@ -137,7 +137,7 @@ list, `delete_old_metadata_blob`), `Blob_Store_Repository_Write_Index_Gen.thy` (
 `reachable_blobs`), `Repository_Data_Cleanup.thy` (`cleanup_old_metadata_blobs`), the clauses `operation_integrity`,
 `finalize_extends_repository`, `written_data_keeps_finalized`, `cleanup_blobs_removable` and
 `cleanup_blobs_superseded`, and the theorems `created_snapshot_restorable` and `no_lost_updates`. FN-G1, FN-G2 and
-FN-G5 are proved. FN-G3 and FN-G4 are not modelled. The cleanup tail is a separate record `cleanup_in_flight` that
+FN-G5 are proved, and FN-G3 (M7) and FN-G4 (M4) are proved in the component (status.md). The cleanup tail is a separate record `cleanup_in_flight` that
 outlives the finalize and overlaps the next snapshot, with one blob deleted per step.
 
 ## Open questions
@@ -149,7 +149,7 @@ outlives the finalize and overlaps the next snapshot, with one blob deleted per 
 - The Java's `buildUniqueIdentifier` is not modelled: the free choice (reuse or fresh) over-approximates it. Whether the reuse is only of a blob some
   snapshot of the existing data maps for that index is the property the delete relies on (DC-G6).
 - The finalize context's obsolete shard generations (from clones and replaced statuses) are empty in the model, so the
-  cleanup list is the only list the model has (M10, cleanup). A clone is finalized by the same rule as a snapshot (M10.1,
+  cleanup list is the only list the model has (M10, cleanup). A clone is finalized by the same rule as a snapshot, with no new finalizer case (confirmed at M10-C; M10.1,
   D125): the Java reads the source's metadata blobs, which the model does not read, because the finalizer's choice of the
   metadata blob is already free.
 - The cleanup list is computed at the commit step from the data FN read at the start (the Java's local `existingRepositoryData`, which is
