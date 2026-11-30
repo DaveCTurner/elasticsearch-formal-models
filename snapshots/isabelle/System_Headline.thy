@@ -15,9 +15,10 @@ text \<open>
 
   \<^item> The model's steps (@{const system_step}): the master, the shard snapshotters, the finalizer, the
     delete, the removal tails, the restores, the root protocol and the cluster-state update that
-    commits a finalize or a delete are the only actors. The failure rules (shard and node
-    failure, ambiguous writes, zombie masters, takeover) are not modelled: the
-    theorems say nothing about executions with them. One cluster writes the repository (A4), and
+    commits a finalize or a delete are the only actors. The failure rules of the shard and the node, and the takeover of an older session's
+    snapshots and deletions, are not modelled: the theorems say nothing about executions with them.
+    The zombie master (a deposed master whose operations still write, and whose cluster-state tasks
+    fail) is in @{text System_Zombies}, where every theorem is restated. One cluster writes the repository (A4), and
     cluster-state updates are linearizable compare-and-set (A2), so one task is one step and the
     write slot has one holder.
   \<^item> A9 and JAVA-4: a write that creates a blob on a store that is not atomic may fail and leave a partial
