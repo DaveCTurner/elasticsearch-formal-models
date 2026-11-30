@@ -95,14 +95,14 @@ lemma shard_step_flight_raw:
                              (with_added_snapshot
                                   history
                                   (snapshot_name_of snapshot_id)
-                                  (reused \<union> new_files)))
+                                  (reused \<union> new_files))))
          \<or> (\<exists>snapshot_id history files.
                records key = Some (Clone_write_generation snapshot_id index shard history files)
                \<and> files \<subseteq> listed_files history
                \<and> new \<notin> chosen_uuids shared
                \<and> shard_store shared' (Shard_generation_blob index shard new)
                    = Some (Shard_generation_content
-                             (with_added_snapshot history (snapshot_name_of snapshot_id) files))))"
+                             (with_added_snapshot history (snapshot_name_of snapshot_id) files)))"
 proof -
   have clone_ok: "\<And>other snapshot_id index shard history files.
       records other = Some (Clone_write_generation snapshot_id index shard history files)
@@ -120,7 +120,7 @@ proof -
     report_shard_result_def write_blob_Write_succeeded write_blob_atomic_def write_blob_effect_def
     fail_shard_snapshot_def fail_read_history_def fail_write_generation_def fail_upload_data_def
     fail_write_shard_level_snapshot_blob_def start_shard_clone_def write_clone_snapshot_blob_def write_clone_generation_blob_def fail_write_clone_snapshot_blob_def fail_write_clone_generation_blob_def abandon_shard_snapshot_def answer_shard_status_def
-  by (elim disjE exE conjE) (auto dest: clone_ok split: if_splits option.splits)
+  by (elim disjE exE conjE) (auto simp: clone_ok split: if_splits option.splits)
 qed
 
 lemma shard_step_flight:
@@ -144,35 +144,23 @@ lemma shard_step_flight:
                                   (snapshot_name_of snapshot_id)
                                   (reused \<union> new_files))))"
 proof -
-  from shard_step_flight_raw[OF assms] show ?thesis
-  proof (elim disjE)
-    assume "\<exists>operation. records key = Some operation
-                        \<and> record_generation operation = Some (index, shard, new)"
-    then show ?thesis by blast
-  next
-    assume "\<exists>snapshot_id history reused new_files operation.
-               records key = Some operation
-               \<and> shard_position_target operation = (snapshot_id, index, shard)
-               \<and> record_history operation = Some history
-               \<and> reused \<subseteq> listed_files history
-               \<and> new \<notin> chosen_uuids shared
-               \<and> data_file_uuid ` new_files \<inter> chosen_uuids shared = {}
-               \<and> shard_store shared' (Shard_generation_blob index shard new)
-                   = Some (Shard_generation_content
-                             (with_added_snapshot
-                                  history
-                                  (snapshot_name_of snapshot_id)
-                                  (reused \<union> new_files)))"
-    then show ?thesis by blast
-  next
-    assume "\<exists>snapshot_id history files.
+  have clone_case: "\<exists>snapshot_id history files.
+                   records key = Some (Clone_write_generation snapshot_id index shard history files)
+                   \<and> files \<subseteq> listed_files history
+                   \<and> new \<notin> chosen_uuids shared
+                   \<and> shard_store shared' (Shard_generation_blob index shard new)
+                       = Some (Shard_generation_content
+                                 (with_added_snapshot history (snapshot_name_of snapshot_id) files))
+      \<Longrightarrow> ?thesis"
+  proof -
+    assume premise: "\<exists>snapshot_id history files.
                records key = Some (Clone_write_generation snapshot_id index shard history files)
                \<and> files \<subseteq> listed_files history
                \<and> new \<notin> chosen_uuids shared
                \<and> shard_store shared' (Shard_generation_blob index shard new)
                    = Some (Shard_generation_content
                              (with_added_snapshot history (snapshot_name_of snapshot_id) files))"
-    then obtain snapshot_id history files where
+    from premise obtain snapshot_id history files where
       h1: "records key = Some (Clone_write_generation snapshot_id index shard history files)"
       and h2: "files \<subseteq> listed_files history" and h3: "new \<notin> chosen_uuids shared"
       and h4: "shard_store shared' (Shard_generation_blob index shard new)
@@ -187,6 +175,14 @@ proof -
       apply (rule exI[of _ "Clone_write_generation snapshot_id index shard history files"])
       using h1 h2 h3 h4 by auto
   qed
+  note raw = shard_step_flight_raw[OF assms]
+  show ?thesis
+    apply (rule disjE[OF raw])
+     apply (erule disjI1)
+    apply (erule disjE)
+     apply (erule disjI2)
+    apply (erule clone_case)
+    done
 qed
 
 definition link_held_pending_blobs :: "system \<Rightarrow> bool"
