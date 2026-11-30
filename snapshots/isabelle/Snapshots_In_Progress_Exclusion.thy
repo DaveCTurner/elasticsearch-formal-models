@@ -347,6 +347,9 @@ proof -
   next
     case (update_shard_snapshot_failed snapshot_id index shard before entry after previous)
     then show ?thesis using shape by simp
+    next
+    case (mark_shard_missing before entry after index shard)
+    then show ?thesis using shape by simp
   qed
 qed
 
@@ -640,6 +643,13 @@ proof -
     have "has_init entry" using update_shard_snapshot_failed by (auto simp: has_init_def)
     with update_shard_snapshot_failed no_active not_finalizing
     show ?thesis
+      by (auto simp: delete_excludes_work_def no_active_shard_while_executing_def)
+    next
+    case (mark_shard_missing before entry after index shard)
+    have "\<forall>entry' \<in> set (entries state'). has_init entry' \<longrightarrow> has_init entry'"
+      by simp
+    show ?thesis
+      using mark_shard_missing no_active not_finalizing has_init_missing
       by (auto simp: delete_excludes_work_def no_active_shard_while_executing_def)
   qed
 qed

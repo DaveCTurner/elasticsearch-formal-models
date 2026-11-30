@@ -83,6 +83,9 @@ proof -
     case (update_shard_snapshot_failed snapshot_id index shard before entry after previous)
     with distinct show ?thesis by (simp add: distinct_snapshots_def map_snapshot_hand_over)
   next
+    case (mark_shard_missing before entry after index shard)
+    with distinct show ?thesis by (simp add: distinct_snapshots_def map_snapshot_hand_over)
+  next
     case (delete_snapshots_add_to_waiting targets before deletion after)
     with distinct show ?thesis by (simp add: distinct_snapshots_def)
   next
@@ -179,6 +182,13 @@ proof -
       using update_shard_snapshot_failed by simp_all
     from queueing_update_failed[OF assms(1) eq started]
     show ?thesis using update_shard_snapshot_failed by simp
+  next
+    case (mark_shard_missing before entry after index shard)
+    have eq: "entries state = before @ entry # after"
+      and queued: "shards entry (index, shard) = Some Shard_queued"
+      using mark_shard_missing by simp_all
+    from queueing_update_missing[OF assms(1) eq queued]
+    show ?thesis using mark_shard_missing by simp
   next
     case (delete_snapshots_add_to_waiting targets before deletion after)
     then show ?thesis
@@ -430,6 +440,9 @@ proof -
       case False
       with update_shard_snapshot_failed show ?thesis by (simp add: executing_queued_def)
     qed
+  next
+    case (mark_shard_missing before entry after index shard)
+    then show ?thesis by (simp add: executing_queued_def)
   next
     case (delete_snapshots_add_to_waiting targets before deletion after)
     then show ?thesis

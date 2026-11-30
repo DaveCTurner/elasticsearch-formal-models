@@ -695,6 +695,64 @@ proof -
   qed
 qed
 
+lemma generations_fresh_missing:
+  assumes fresh: "generations_fresh used state"
+    and split: "entries state = before @ entry # after"
+    and queued: "shards entry key = Some Shard_queued"
+  shows "generations_fresh used
+    (state\<lparr>entries := before @ entry\<lparr>shards := (shards entry)(key \<mapsto> Shard_missing)\<rparr> # after\<rparr>)"
+proof -
+  have chain_key_old: "chain key (entries state) = chain key before @ Shard_queued # chain key after"
+    using split queued by (simp add: chain_append)
+  from generations_fresh_sorted[OF fresh, of key] chain_key_old
+  have order_old: "sorted_wrt (success_pair (repository_shard_generations state key))
+                     (chain key before @ Shard_queued # chain key after)" by simp
+  have order_new: "sorted_wrt (success_pair (repository_shard_generations state key))
+                     (chain key before @ chain key after)"
+    using order_old by (auto simp: sorted_wrt_append)
+  show ?thesis
+    unfolding generations_fresh_def success_chain_ordered_def generations_used_def
+  proof (intro conjI allI impI)
+    fix other
+    show "sorted_wrt (success_pair (repository_shard_generations (state\<lparr>entries := before @
+              entry\<lparr>shards := (shards entry)(key \<mapsto> Shard_missing)\<rparr> # after\<rparr>) other))
+            (chain other (entries (state\<lparr>entries := before @
+              entry\<lparr>shards := (shards entry)(key \<mapsto> Shard_missing)\<rparr> # after\<rparr>)))"
+    proof (cases "other = key")
+      case True
+      then show ?thesis using order_new chain_missing[OF queued] by simp
+    next
+      case False
+      with generations_fresh_sorted[OF fresh, of other] chain_missing[OF queued] split
+      show ?thesis by simp
+    qed
+  next
+    fix other other_generation
+    assume member: "Shard_success other_generation \<in> set (chain other (entries (state\<lparr>entries := before @
+              entry\<lparr>shards := (shards entry)(key \<mapsto> Shard_missing)\<rparr> # after\<rparr>)))"
+    show "other_generation \<in> used"
+    proof (cases "other = key")
+      case True
+      with member chain_missing[OF queued] have "Shard_success other_generation \<in> set (chain key before @ chain key after)"
+        by simp
+      then have "Shard_success other_generation \<in> set (chain key (entries state))" using chain_key_old by auto
+      with fresh show ?thesis
+        unfolding generations_fresh_def generations_used_def by blast
+    next
+      case False
+      with member chain_missing[OF queued, of other before after] split
+      have "Shard_success other_generation \<in> set (chain other (entries state))" by simp
+      with fresh show ?thesis
+        unfolding generations_fresh_def generations_used_def by blast
+    qed
+  next
+    fix other
+    from fresh show "repository_shard_generations (state\<lparr>entries := before @
+              entry\<lparr>shards := (shards entry)(key \<mapsto> Shard_missing)\<rparr> # after\<rparr>) other \<in> used"
+      unfolding generations_fresh_def generations_used_def by (simp, blast)
+  qed
+qed
+
 lemma generations_fresh_failed:
   assumes queueing: "queueing state" and fresh: "generations_fresh used state"
     and split: "entries state = before @ entry # after"
@@ -1230,6 +1288,14 @@ next
   from rule have split: "entries state = before @ entry # after"
     and init: "shards entry (index, shard) = Some (Shard_init previous)" by blast+
   from generations_fresh_failed[OF queueing fresh split init]
+  have "generations_fresh used state'" using rule by simp
+  then show ?thesis using sub by (auto intro: generations_fresh_same)
+next
+  case (mark_shard_missing before entry after index shard)
+  note rule = mark_shard_missing
+  from rule have split: "entries state = before @ entry # after"
+    and queued: "shards entry (index, shard) = Some Shard_queued" by blast+
+  from generations_fresh_missing[OF fresh split queued]
   have "generations_fresh used state'" using rule by simp
   then show ?thesis using sub by (auto intro: generations_fresh_same)
 next

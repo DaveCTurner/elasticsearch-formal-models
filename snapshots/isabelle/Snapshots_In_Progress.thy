@@ -99,6 +99,11 @@ text \<open>The entry has a shard that is active, which in the happy path means 
 definition has_init :: "snapshot_entry \<Rightarrow> bool"
   where "has_init entry \<longleftrightarrow> (\<exists>key generation. shards entry key = Some (Shard_init generation))"
 
+lemma has_init_missing:
+  "has_init (entry\<lparr>shards := (shards entry)(key \<mapsto> Shard_missing)\<rparr>)
+   \<Longrightarrow> shards entry key = Some Shard_queued \<Longrightarrow> has_init entry"
+  by (auto simp: has_init_def split: if_splits)
+
 text \<open>
   @{text "SnapshotsServiceUtils.isWritingToRepository"}: the entry is finalizing on the master
   (completed) or has an active shard.
@@ -606,6 +611,14 @@ inductive sip_step :: "sip_state \<Rightarrow> sip_event option \<Rightarrow> si
            (state\<lparr>entries := before
                @ entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_failed)\<rparr>
                  # hand_over_shard (index, shard) previous after\<rparr>)"
+  | mark_shard_missing:
+      "\<lbrakk> entries state = before @ entry # after; shards entry (index, shard) = Some Shard_queued;
+         \<not> executing_deletion (deletions state) \<rbrakk> \<Longrightarrow>
+       sip_step
+           state
+           None
+           (state\<lparr>entries := before
+               @ entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_missing)\<rparr> # after\<rparr>)"
   | delete_snapshots_add_to_waiting:
       "\<lbrakk> sip_rely_input state (Delete_snapshots targets); delete_request_allowed state targets;
          \<not> delete_covered state targets;
@@ -746,6 +759,12 @@ text \<open>
   \<^item> @{text update_shard_snapshot_failed}: the same task for a failure report: the shard becomes
     failed, and the first later entry that has the shard queued
     is started from that generation (@{text tryStartNextTaskAfterSnapshotUpdated}).
+  \<^item> @{text mark_shard_missing}: the shard of an entry that is still queued becomes missing because its index
+    is gone (the model does it only while no delete executes: the marking is delayed, not lost) (@{text processWaitingShardsAndRemovedNodes}: the index routing of a queued shard is absent after a
+    delete). It was never active, so no later entry is handed anything: a later entry's queued shard waited on
+    the active shard, not on this one. A shard that is missing at creation (@{text initShardSnapshotStatus}, the
+    primary is unassigned) and a started shard whose node left are failed shards, see
+    @{text update_shard_snapshot_failed} and the node's departure in @{text Shard_Snapshotter_Contract}.
   \<^item> @{text delete_snapshots_add_to_waiting}, @{text delete_snapshots_new_entry} and
     @{text delete_snapshots_covered}: the delete task of
     @{text "SnapshotDeletionStartBatcher.Executor.execute"}. A request that an executing delete

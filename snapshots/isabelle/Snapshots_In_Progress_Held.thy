@@ -178,6 +178,44 @@ proof -
   qed
 qed
 
+lemma held_missing:
+  assumes split: "entries state = before @ entry # after"
+    and queued: "shards entry position = Some Shard_Snapshot_Status.Shard_queued"
+    and "entries state' = before @ entry\<lparr>shards := (shards entry)(position \<mapsto> Shard_Snapshot_Status.Shard_missing)\<rparr> # after"
+    and "repository_shard_generations state' = repository_shard_generations state"
+    and "shard_held state' key some_generation"
+  shows "shard_held state key some_generation"
+proof -
+  from assms(5) consider (repository) "repository_shard_generations state key = some_generation"
+    | (held_entry) other where "other \<in> set (entries state')"
+        "shards other key = Some (Shard_Snapshot_Status.Shard_init some_generation)
+         \<or> shards other key = Some (Shard_Snapshot_Status.Shard_success some_generation)"
+    using assms(4) by (auto simp: shard_held_def)
+  then show ?thesis
+  proof cases
+    case repository
+    then show ?thesis by (simp add: shard_held_def)
+  next
+    case (held_entry other)
+    from held_entry(1) assms(3) consider "other \<in> set before" | "other \<in> set after"
+      | "other = entry\<lparr>shards := (shards entry)(position \<mapsto> Shard_Snapshot_Status.Shard_missing)\<rparr>" by auto
+    then show ?thesis
+    proof cases
+      case 1
+      with held_entry(2) split show ?thesis by (auto simp: shard_held_def)
+    next
+      case 2
+      with held_entry(2) split show ?thesis by (auto simp: shard_held_def)
+    next
+      case 3
+      with held_entry(2) have "shards entry key = Some (Shard_Snapshot_Status.Shard_init some_generation)
+         \<or> shards entry key = Some (Shard_Snapshot_Status.Shard_success some_generation)"
+        by (auto split: if_splits)
+      with split show ?thesis by (auto simp: shard_held_def)
+    qed
+  qed
+qed
+
 lemma held_failed:
   assumes split: "entries state = before @ entry # after"
     and init: "shards entry position = Some (Shard_Snapshot_Status.Shard_init previous)"
@@ -376,6 +414,10 @@ next
   case (update_shard_snapshot_failed snapshot_id index shard before entry after previous)
   from held_failed[of state before entry after "(index, shard)" previous state' key some_generation] assms(2)
     update_shard_snapshot_failed show ?thesis by auto
+next
+  case (mark_shard_missing before entry after index shard)
+  from held_missing[of state before entry after "(index, shard)" state' key some_generation] assms(2)
+    mark_shard_missing show ?thesis by auto
 next
   case (finalize_snapshot_done snapshot_id generation before entry after)
   from held_finalize[of state before entry after state' "safe_generation state" generation key some_generation] assms(2)

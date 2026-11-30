@@ -837,4 +837,103 @@ proof -
 qed
 
 
+lemma chain_missing:
+  assumes queued: "shards entry key = Some Shard_queued"
+  shows "chain other (before @ entry\<lparr>shards := (shards entry)(key \<mapsto> Shard_missing)\<rparr> # after)
+         = (if other = key then chain key before @ chain key after
+            else chain other (before @ entry # after))"
+  using queued by (cases "other = key") (simp_all add: chain_append)
+
+lemma queueing_update_missing:
+  assumes "queueing state" and split: "entries state = before @ entry # after"
+    and queued: "shards entry key = Some Shard_queued"
+  shows "queueing (state\<lparr>entries := before
+      @ entry\<lparr>shards := (shards entry)(key \<mapsto> Shard_missing)\<rparr> # after\<rparr>)"
+proof -
+  let ?new_entries = "before @ entry\<lparr>shards := (shards entry)(key \<mapsto> Shard_missing)\<rparr> # after"
+  have chain_other: "\<And>other. other \<noteq> key \<Longrightarrow> chain other ?new_entries = chain other (entries state)"
+    using chain_missing[OF queued] split by simp
+  have chain_key_old: "chain key (entries state) = chain key before @ Shard_queued # chain key after"
+    using split queued by (simp add: chain_append)
+  have chain_key_new: "chain key ?new_entries = chain key before @ chain key after"
+    using chain_missing[OF queued] by simp
+  note queueing = queueing_sorted[OF assms(1)] and follow = queueing_follow[OF assms(1)]
+    and hand_over = queueing_hand_over[OF assms(1)]
+  from queueing[of key] chain_key_old
+  have sorted_old: "sorted_wrt chain_before (chain key before @ Shard_queued # chain key after)" by simp
+  then have after_queued: "set (chain key after) \<subseteq> {Shard_queued}"
+    by (auto simp: sorted_wrt_append chain_before_def)
+  show ?thesis
+    unfolding queueing_def shard_queueing_def queued_shards_follow_active_def generation_hand_over_def
+  proof (intro conjI allI impI)
+    fix other
+    show "sorted_wrt chain_before (chain other (entries (state\<lparr>entries := ?new_entries\<rparr>)))"
+    proof (cases "other = key")
+      case True
+      with sorted_old chain_key_new show ?thesis by (auto simp: sorted_wrt_append)
+    next
+      case False
+      with chain_other queueing[of other] show ?thesis by simp
+    qed
+  next
+    fix other
+    assume not_executing: "\<not> executing_deletion (deletions (state\<lparr>entries := ?new_entries\<rparr>))"
+      and member: "Shard_queued \<in> set (chain other (entries (state\<lparr>entries := ?new_entries\<rparr>)))"
+    show "\<exists>generation. Shard_init generation \<in> set (chain other (entries (state\<lparr>entries := ?new_entries\<rparr>)))"
+    proof (cases "other = key")
+      case True
+      from follow[of key] not_executing chain_key_old
+      obtain generation where "Shard_init generation \<in> set (chain key before @ Shard_queued # chain key after)"
+        by simp (meson list.set_intros(1))
+      then have "Shard_init generation \<in> set (chain key before @ chain key after)" by auto
+      then show ?thesis using True chain_key_new by auto
+    next
+      case False
+      with member chain_other have "Shard_queued \<in> set (chain other (entries state))" by simp
+      from follow[OF _ this] not_executing have "\<exists>generation. Shard_init generation \<in> set (chain other (entries state))"
+        by simp
+      then show ?thesis using False chain_other by simp
+    qed
+  next
+    fix other before_other generation_other after_other
+    assume "chain other (entries (state\<lparr>entries := ?new_entries\<rparr>)) = before_other @ Shard_init generation_other # after_other"
+    then have eq: "chain other ?new_entries = before_other @ Shard_init generation_other # after_other" by simp
+    show "generation_other = latest_generation (repository_shard_generations (state\<lparr>entries := ?new_entries\<rparr>) other) before_other"
+    proof (cases "other = key")
+      case True
+      with eq chain_key_new have eq2: "before_other @ Shard_init generation_other # after_other
+          = chain key before @ chain key after" by simp
+      from eq2[symmetric] have "chain key before @ chain key after = before_other @ Shard_init generation_other # after_other" .
+      from this[unfolded append_eq_append_conv2] show ?thesis
+      proof (elim exE disjE conjE)
+        fix us
+        assume before_eq: "chain key before = before_other @ us"
+          and rest_eq: "us @ chain key after = Shard_init generation_other # after_other"
+        show ?thesis
+        proof (cases us)
+          case Nil
+          with rest_eq after_queued show ?thesis by auto
+        next
+          case (Cons head tail)
+          with rest_eq have "head = Shard_init generation_other" and "after_other = tail @ chain key after" by simp_all
+          with before_eq Cons chain_key_old
+          have "chain key (entries state) = before_other @ Shard_init generation_other # (tail @ Shard_queued # chain key after)"
+            by simp
+          from hand_over[OF this] True show ?thesis by simp
+        qed
+      next
+        fix us
+        assume "chain key before @ us = before_other" and "chain key after = us @ Shard_init generation_other # after_other"
+        with after_queued show ?thesis by auto
+      qed
+    next
+      case False
+      with eq chain_other have "chain other (entries state) = before_other @ Shard_init generation_other # after_other"
+        by simp
+      from hand_over[OF this] show ?thesis by simp
+    qed
+  qed
+qed
+
+
 end

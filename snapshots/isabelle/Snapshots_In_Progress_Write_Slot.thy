@@ -209,6 +209,52 @@ proof -
       qed
     qed
   next
+    case (mark_shard_missing before entry after index shard)
+    have entry_not_completed: "\<not> completed entry"
+      using mark_shard_missing completed_not_queued by blast
+    show ?thesis unfolding write_slot_exclusion_def
+    proof (rule conjI)
+      show "\<forall>finalizing_snapshot finalizing_generation.
+          write_task state' = Write_finalizing finalizing_snapshot finalizing_generation \<longrightarrow>
+          finalizing_generation \<le> safe_generation state'
+          \<and> cleanup state' = None
+          \<and> (\<exists>entry \<in> set (entries state'). snapshot entry = finalizing_snapshot \<and> completed entry)"
+      proof (intro allI impI)
+        fix finalizing_snapshot finalizing_generation
+        assume slot: "write_task state' = Write_finalizing finalizing_snapshot finalizing_generation"
+        with mark_shard_missing have "write_task state = Write_finalizing finalizing_snapshot finalizing_generation"
+          by simp
+        from finalizing[OF this] obtain witness where witness: "witness \<in> set (entries state)"
+          "snapshot witness = finalizing_snapshot" "completed witness" and rest:
+          "finalizing_generation \<le> safe_generation state" "cleanup state = None" by blast
+        from witness(1) mark_shard_missing
+        have "witness \<in> set before \<or> witness = entry \<or> witness \<in> set after" by auto
+        with witness(3) entry_not_completed have "witness \<in> set (before @ after)" by auto
+        then have "witness \<in> set (entries state')" using mark_shard_missing by auto
+        with witness rest mark_shard_missing
+        show
+          "finalizing_generation \<le> safe_generation state'
+           \<and> cleanup state' = None
+           \<and> (\<exists>entry \<in> set (entries state'). snapshot entry = finalizing_snapshot \<and> completed entry)"
+          by auto
+      qed
+    next
+      show "\<forall>deleting_generation. write_task state' = Write_deleting deleting_generation \<longrightarrow>
+          deleting_generation \<le> safe_generation state'
+          \<and> cleanup state' = None
+          \<and> executing_deletion (deletions state')"
+      proof (intro allI impI)
+        fix deleting_generation
+        assume "write_task state' = Write_deleting deleting_generation"
+        with mark_shard_missing have "write_task state = Write_deleting deleting_generation" by simp
+        from deleting[OF this] mark_shard_missing
+        show
+          "deleting_generation \<le> safe_generation state'
+           \<and> cleanup state' = None
+           \<and> executing_deletion (deletions state')" by simp
+      qed
+    qed
+    next
     case (delete_snapshots_add_to_waiting targets before deletion after)
     then show ?thesis
       using finalizing deleting
@@ -404,6 +450,10 @@ proof -
         by simp
     qed
   next
+    case (mark_shard_missing before entry after index shard)
+    show ?thesis unfolding operations_expect_safe_generation_def
+      using mark_shard_missing entries_ok deletions_ok by auto
+    next
     case (delete_snapshots_add_to_waiting targets before deletion after)
     then show ?thesis using entries_ok deletions_ok by (auto simp: operations_expect_safe_generation_def)
   next
@@ -648,6 +698,9 @@ proof -
     case (update_shard_snapshot_failed snapshot_id index shard before entry after previous)
     with none_if_entry show ?thesis by (simp add: cleanup_excludes_operations_def)
   next
+    case (mark_shard_missing before entry after index shard)
+    with none_if_entry show ?thesis by (simp add: cleanup_excludes_operations_def)
+  next
     case (delete_snapshots_add_to_waiting targets before deletion after)
     then show ?thesis by (simp add: cleanup_excludes_operations_def delete_request_allowed_def)
   next
@@ -726,6 +779,9 @@ proof -
     then show ?thesis using not_deleted by (auto simp: restores_not_deleted_def)
     next
     case (update_shard_snapshot_failed snapshot_id index shard before entry after previous)
+    then show ?thesis using not_deleted by (auto simp: restores_not_deleted_def)
+  next
+    case (mark_shard_missing before entry after index shard)
     then show ?thesis using not_deleted by (auto simp: restores_not_deleted_def)
   next
     case (delete_snapshots_add_to_waiting targets before deletion after)
@@ -984,6 +1040,17 @@ proof (cases rule: sip_step.cases)
   then have "entry \<in> set (before @ hand_over_shard (index, shard) previous after)"
     using hand_over_keeps_completed[rule_format, of entry after "(index, shard)" previous] assms(5) by auto
   with update_shard_snapshot_failed show ?thesis by (auto intro: bexI[of _ entry])
+next
+  case (mark_shard_missing before entry0 after index shard)
+  from mark_shard_missing have queued0: "shards entry0 (index, shard) = Some Shard_queued" by simp
+  have "entry \<noteq> entry0"
+  proof
+    assume same: "entry = entry0"
+    with queued0 completed_not_queued[OF assms(5), of "(index, shard)"] show False by simp
+  qed
+  with mark_shard_missing assms(4) have "entry \<in> set before \<or> entry \<in> set after" by auto
+  then have "entry \<in> set (before @ after)" by auto
+  with mark_shard_missing show ?thesis by (auto intro: bexI[of _ entry])
 next
   case (finalize_snapshot_done snapshot_id generation before entry0 after)
   then show ?thesis by blast
