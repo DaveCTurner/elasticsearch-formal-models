@@ -136,6 +136,24 @@ the shared ghosts (`Repository_Ghosts.thy`), the position `Await_publication`, a
 | `cleanup_old_metadata_blobs` (`Repository_Data_Cleanup.thy`) | `BlobStoreRepository.cleanupOldMetadata` (2224-2288) | The record holds the blobs of the list fixed at `set_safe_generation` not yet deleted; any number of records may be pending. The removal tails (`Removal_Tails_*`) and the system's protected set (`System_Delete_Safety.removal_removes_only_unprotected`) say no listed blob is protected. |
 | `Repository_Data.thy`: `repository_data`, `reachable_blobs`, `intact`, `restorable` | `RepositoryData`, the reference graph of README.md section 3 | `repository_data` omits `uuid`, `clusterUUID`, snapshot details and `genId` (the blob name carries it). `index_meta_data_generations` maps a snapshot and an index straight to the blob UUID, without the identifier. |
 
+## The fault rules (failed and ambiguous writes, adoption, late landing, the zombie world)
+
+Rules of `system_step` and of the fault theories (`Root_Protocol_Fault_*`, `Finalizer_Faults`, `Delete_Snapshots_Faults`, `System_Zombies`). The Java has no code for most of them: they model what the store or the cluster does to the Java's calls. Line numbers are those of the pinned commit where the theory comments give them; otherwise the method name only.
+
+| Rule | Java | Atomicity | Abstraction | Name |
+| --- | --- | --- | --- | --- |
+| `finalize_write_failed` (and `finalizer_fault_step`) | `BlobStoreRepository.finalizeSnapshot` (1996-2102), a failing write of a snapshot blob, shard generation blob or the root; `SnapshotsService.handleFinalizationFailure` (2651) | one store call; the position ends, the entry stays | the orphans are left in place (the Java removes nothing); the shard generations are handed over (`system_handed`) | |
+| `delete_write_failed` (and `delete_fault_step`) | `BlobStoreRepository.deleteSnapshots` (shard generation blob writes) | one store call | the failed delete leaves its blobs as orphans | |
+| `root_fault_alone`: `root_write_index_blob_failed`, `root_answer_publish_failed` | `BlobStoreRepository.writeIndexGen` (the `writeAtomic` of `index-N` and its listener) | one store call, the answer a later step | the blob may or may not have landed (ambiguous): the ghosts `root_written_data`, `root_inflight` | |
+| `root_fail_answer_finalize`, `root_fail_answer_delete` | the listener of `writeIndexGen` failing the finalizer's or the delete's callback | joint: root, operation, SIP | `system_unresolved` records an ambiguous root above the safe generation | |
+| `root_resolve_adopt` with `root_start_resolution`, `root_resolve_list`, `root_resolve_read`, `root_resolve_copy` | the JAVA-6 resolution before a write (upstream issue 165731, assumed fixed): list the root blobs, take the greatest in `[safe, pending]`, read it, make it safe, copy forward | one step per phase; the adoption is a cluster-state task | the next waiting write fails once (Q1) | **open** (Q1) |
+| `root_late_landing` | a delayed request of `writeAtomic` that the store executes after reporting failure | one store execution | any request of the in-flight set, on the store as then | |
+| `removal_abandon` | `BlobStoreRepository.deleteFromContainer` / bulk `deleteBlobsIgnoringIfNotExists` failing | one store call removing any subset | the tail's work is lost, the blobs leak | |
+| partial blob in `write_blob` | `FsBlobContainer.writeBlob` (JAVA-4): a failed create leaves a partial blob under the final name | one store call | every store type is treated as the weakest case | **open** (Q6) |
+| `master_deposed`, `master_takes_office`, `master_step`, `zombie_write` | `SnapshotsService.applyClusterState` (fails the listeners of finalizations and deletions with `NotMasterException`); `handleFinalizationFailure` | the tenure is a ghost; a deposed master's cluster-state tasks have no effect | the new master takes office only when no entry, deletion or cleanup exists (A16) | |
+| ambiguous cluster-state task | `SnapshotsService.handleFinalizationFailure` (2651), `UpdateNodeIdsForRemovalTask.onFailure` (1397) | the task's step followed by `master_deposed` | no rule of its own | |
+| the retried create | `SnapshotsService.createSnapshot` with the request's uuid (JAVA-8, assumed fixed) | a second `Create_snapshot` step | a fresh snapshot id (A3) | |
+
 ## Naming deviations
 
 | Model | Java | Reason |

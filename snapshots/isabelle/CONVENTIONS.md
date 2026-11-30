@@ -70,10 +70,10 @@ snapshots/isabelle/
   Root_Protocol_Contract.thy   the root protocol (writeIndexGen, the master's reader) as a primary component: its state (the
                           write in flight and the history ghosts, the blob store and the repository metadata register), its
                           rules, the named rely conjuncts, the guarantee clauses and the labelled rely-guarantee instance
-  Root_Protocol_Faults.thy   the root protocol under an ambiguous write and the resolution of the root generation (RP-G4, RP-G7), a layered guarantee
+  Root_Protocol_Fault_Rules.thy, Root_Protocol_Fault_Resolution.thy, Root_Protocol_Fault_Guarantees.thy, Root_Protocol_Faults.thy   the root protocol under an ambiguous write and the resolution of the root generation (RP-G4, RP-G7), a layered guarantee: the failure and resolution rules, the copy of the resolution, the late landing and the guarantee, the footprint and the writes in flight
   Finalizer_Faults.thy   the finalizer under a failed write (FN-G3), a layered guarantee
   Delete_Snapshots_Faults.thy   the delete under a failed write (DC-G3), a layered guarantee
-  (the failure rules of these three components, the adoption of a resolved root generation and the member clauses `link_unresolved_*` are in the system theories: `System_Steps`, `System_Unresolved_Roots`, `System_Unresolved_Steps`, `System_Sound_History`)
+  (the failure rules of these three components, the adoption of a resolved root generation and the member clauses `link_unresolved_*` are in the system theories: `System_Steps`, `System_Unresolved_Roots`, `System_Unresolved_Frame`, `System_Unresolved_Answers`, `System_Unresolved_Shape`, `System_Unresolved_Copy`, `System_Unresolved_Steps`, `System_Sound_History`)
   Root_Protocol_Rely.thy  a step that satisfies the rely keeps the guarantee (the environment obligation)
   Root_Protocol_Steps.thy   one preservation lemma per rule (the local-step obligation)
   Root_Protocol_Guarantees.thy   the three obligations, the guarantee in every reachable state, RP-G1 to RP-G6, RP-G8,
@@ -139,25 +139,26 @@ snapshots/isabelle/
                           remove is dead, the lemmas that carry each clause through the steps, and `live_set` with its induction
   System_Container_Links.thy, System_Index_Growth.thy, System_Root_Data_Link.thy, System_Register_Indices.thy
                           the links from the components' index ids to the entries and the data, and the growth of `live_indices` (in progress)
-  System_Shard_History.thy  the chain of shard generations along the master's entries (`shard_chain_ok`, SH-G6 at the system layer, `link_shard_chain`) and its step lemma; `chain_covered`
+  System_Shard_Chain.thy, System_Shard_Chain_Master.thy, System_Shard_History.thy  the chain of shard generations along the master's entries (`shard_chain_ok`, SH-G6 at the system layer, `link_shard_chain`) and its step lemma; `chain_covered`
   System_Success_Blobs.thy  the presence of the shard-level blob of an entry's success (`link_success_blobs`), `chain_results_ok`, and `live_set` (`live_set_held`, the chain and these blobs)
   System_Record_Links.thy, System_Restore_Links.thy, System_Register_Restore_Data.thy, System_Restore_Rows.thy
                           the restores and the master: the shard records of running shard snapshots, the in-use markers, the data a restore reads
   System_Data_Wellformed.thy, System_Confinement.thy, System_Store_Typed.thy, System_Settled_Links.thy, System_Live_Indices.thy
                           wellformed repository data, a protected blob lies in a live index's container, typed blobs, a settled shard never starts
                           again, the indices a finalize or delete names are live
-  System_Chosen_Generations.thy, System_Held_Generations.thy, System_Held_Containers.thy, System_Copy_Links.thy, System_Cleanup_Links.thy,
-  System_Snapshot_Status_Records.thy, System_Flight_Removals.thy, System_Dropping_Containers.thy
+  System_Chosen_Generations_Flight.thy, System_Chosen_Generations.thy, System_Held_Generations.thy, System_Held_Containers.thy, System_Copy_Links.thy, System_Cleanup_Links.thy,
+  System_Snapshot_Status_Records.thy, System_Flight_Removals.thy, System_Minted_Indices.thy, System_Dropping_Containers.thy
                           the held-generation links K1 to K3 and the containers a removal still has to drop (`live_set_base`, `live_set`)
-  System_Generation_Links.thy, System_Generation_Step.thy, System_Shard_Generation_Links.thy
+  System_Generation_Links.thy, System_Generation_Step.thy, System_Shard_Copy.thy, System_Shard_Generation_Links.thy, System_Handed_Copy.thy
                           the register's generation is the master's safe generation under every step, and the master's copy of the shard generations
   System_Listed_Footprints.thy, System_Listed_Steps.thy, System_Listed_Blobs.thy, System_Removal_Obligations.thy
                           the blobs a removal has listed are not protected by a step of the others (the last rely obligations)
+  System_Zombies.thy      the zombie world: master tenure, the deposed master, `zombie_step`, and the headline theorems for every execution of it
   System_Unconditional.thy  the closure theorem and the system guarantee without any locale hypothesis
   System_Obligations.thy  the obligations of the components' rely conditions, all proved (no locale hypothesis remains), and the marker conjuncts derived from the publication fact
   System_Closure.thy      the closure theorem: every step preserves every component's guarantee given the live set, and guarantee and live set hold together in every reachable state
   System_Create_Safety.thy  the use-case theorems of the create use case at the system layer, each from `system_guarantee_and_live_set`
-  System_Sound_History.thy  `link_history_sound` (sound shard history and distinct names at the safe generation), over the reachable states; `delete_start_guards_implied`
+  System_Sound_History_Names.thy, System_Sound_History.thy  `link_history_sound` (sound shard history and distinct names at the safe generation), over the reachable states; `delete_start_guards_implied`
   System_Snapshot_Safety.thy  `finalized`, `delete_started`, `created_snapshot_restorable`, `finalized_stays`, `no_lost_updates`, `finalize_start_blobs_absent`
   System_Delete_Safety.thy  the delete use case: `delete_is_all_or_nothing`, `snapshot_leaves_only_by_delete`, `delete_leaves_others`, `delete_publishes_removed_data`, the protected set covers the safe data, `removal_keeps_safe_data_blobs`
   System_Concurrent_Safety.thy  concurrent snapshots: `at_most_one_active_shard_snapshot`, `generation_hand_over`, `shard_generations_fresh`, `finalizes_serialised`, `concurrent_snapshots_safe`

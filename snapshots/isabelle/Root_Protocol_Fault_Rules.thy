@@ -144,7 +144,7 @@ lemma root_fault_guarantee_iff:
 subsection \<open>The rules\<close>
 
 text \<open>
-  The write of the root blob, when the store fails (RP-G4). The blob may or may not have been
+  The write of the root blob, when the store fails (RP-G4; @{text "BlobStoreRepository.writeIndexGen"}, the @{text writeAtomic} of the new @{text "index-<generation>"} blob). The blob may or may not have been
   written: the ghost records the data when it landed. The write moves to the position that
   answers @{const Publish_failed}.
 \<close>
@@ -169,7 +169,7 @@ definition root_write_index_blob_failed ::
        \<rparr>
        \<and> shared' = shared\<lparr>root_store := repository_store'\<rparr>)"
 
-text \<open>The answer @{const Publish_failed} to the caller, and the end of the write.\<close>
+text \<open>The answer @{const Publish_failed} to the caller, and the end of the write (the failure of the listener of @{text "BlobStoreRepository.writeIndexGen"}).\<close>
 
 definition root_answer_publish_failed ::
   "root_local \<Rightarrow> root_shared \<Rightarrow> root_local \<Rightarrow> root_shared \<Rightarrow> bool"
@@ -179,7 +179,7 @@ definition root_answer_publish_failed ::
      \<and> shared' = shared)"
 
 text \<open>
-  The start of the resolution (RP-G7): the write finds the pending generation above the safe one
+  The start of the resolution (RP-G7; the resolution that precedes a write in @{text "BlobStoreRepository.writeIndexGen"}, upstream issue 165731): the write finds the pending generation above the safe one
   and does not claim. The data of the request is dropped: the write fails after the resolution.
 \<close>
 
@@ -218,7 +218,7 @@ definition root_resolve_list ::
        \<and> local' = local\<lparr>root_operation := Some (Resolve_read latest)\<rparr>
        \<and> shared' = shared\<lparr>root_store := repository_store'\<rparr>)"
 
-text \<open>The read of the root blob of the greatest generation (the empty generation has none).\<close>
+text \<open>The read of the root blob of the greatest generation found (@{text "BlobStoreRepository.getRepositoryData"} on that generation; the empty generation has none).\<close>
 
 definition root_resolve_read ::
   "root_local \<Rightarrow> root_shared \<Rightarrow> root_local \<Rightarrow> root_shared \<Rightarrow> bool"
@@ -233,7 +233,7 @@ definition root_resolve_read ::
        \<and> shared' = shared\<lparr>root_store := repository_store'\<rparr>)"
 
 text \<open>
-  The cluster-state task that makes the candidate the safe generation, the label @{const Root_resolved}.
+  The cluster-state task that makes the candidate the safe generation (@{text "BlobStoreRepository.writeIndexGen"}'s task that sets the safe generation), the label @{const Root_resolved}.
   When the candidate is the pending generation the resolution is over and the write that waited fails.
 \<close>
 
@@ -249,7 +249,7 @@ definition root_resolve_adopt ::
        \<and> shared' = shared\<lparr>root_metadata := metadata'\<rparr>)"
 
 text \<open>
-  The copy of the safe data to the next generation, a create-if-absent write. It succeeds, it
+  The copy of the safe data to the next generation (the first step of @{text "BlobStoreRepository.writeIndexGen"} after the resolution), a create-if-absent write. It succeeds, it
   fails (the resolution is abandoned, the blob may have landed), or the blob is already there (the
   resolution restarts).
 \<close>
@@ -287,7 +287,7 @@ definition root_resolve_copy ::
        \<and> shared' = shared\<lparr>root_store := repository_store'\<rparr>)"
 
 text \<open>
-  The late landing of a write that was reported failed: the store executes a request of the set in
+  The late landing of a write that was reported failed (a request of @{text "BlobStoreRepository.writeIndexGen"}'s @{text writeAtomic} that the blob store executes after it reported the failure): the store executes a request of the set in
   flight when it chooses, on the store as it is then. A create-if-absent request finds its blob
   present or absent as of the landing (@{const land_blob}). The ghost records the data when the
   blob is created.

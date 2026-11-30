@@ -3,9 +3,10 @@
 This directory will hold an Isabelle/HOL model of the Elasticsearch snapshot
 state machine, with machine-checked proofs of its key safety properties. This
 file is the plan: goals, definitions, headline theorems, assumptions and
-milestones. Milestones M1 to M6 are built: the components (shard snapshotter, root protocol, finalizer, delete and
-removal tails, restore, snapshots in progress), their composition into one system, and the use-case and headline
-theorems over it (`System_Headline`); the failure milestones M7 onwards are not. `steps/README.md` has the status
+milestones. Milestones M1 to M7 are built: the components (shard snapshotter, root protocol, finalizer, delete and
+removal tails, restore, snapshots in progress), their composition into one system, the use-case and headline
+theorems over it (`System_Headline`), and the first faults (failed and ambiguous writes, partial bulk deletes,
+partial blobs, late root writes, the zombie master and ambiguous cluster-state tasks); the milestones M8 onwards are not. `steps/README.md` has the status
 and `TRACEABILITY.md` maps each rule to the Java.
 
 The detail is in three companion documents:
