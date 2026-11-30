@@ -427,10 +427,19 @@ proof -
       by (auto simp: delete_excludes_work_def no_active_shard_while_executing_def)
   next
     case (delete_snapshots_add_to_waiting targets before deletion after)
-    then show ?thesis
-      using no_active not_finalizing
-      by (auto simp: executing_deletion_def delete_excludes_work_def no_active_shard_while_executing_def
-          dest: abort_entries_member abort_entry_has_init)
+    then have executing_before: "executing_deletion (deletions state') \<Longrightarrow> executing_deletion (deletions state)"
+      by (auto simp: executing_deletion_def)
+    show ?thesis
+      unfolding delete_excludes_work_def no_active_shard_while_executing_def
+    proof (intro conjI impI)
+      assume "executing_deletion (deletions state')"
+      from abort_entries_has_init[OF no_active[OF executing_before[OF this]]] delete_snapshots_add_to_waiting
+      show "\<forall>entry \<in> set (entries state'). \<not> has_init entry" by simp
+    next
+      assume "executing_deletion (deletions state')"
+      from not_finalizing[OF executing_before[OF this]] delete_snapshots_add_to_waiting
+      show "\<forall>snapshot_id generation. write_task state' \<noteq> Write_finalizing snapshot_id generation" by simp
+    qed
   next
     case (delete_snapshots_new_entry targets)
     show ?thesis

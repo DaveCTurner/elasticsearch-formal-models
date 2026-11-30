@@ -87,10 +87,13 @@ proof -
     with distinct show ?thesis by (simp add: distinct_snapshots_def map_snapshot_hand_over)
   next
     case (delete_snapshots_add_to_waiting targets before deletion after)
-    with distinct show ?thesis by (simp add: distinct_snapshots_def)
+    with distinct show ?thesis by (simp add: distinct_snapshots_def abort_entries_distinct)
   next
     case (delete_snapshots_new_entry targets)
-    with distinct show ?thesis by (simp add: distinct_snapshots_def)
+    with distinct show ?thesis by (simp add: distinct_snapshots_def abort_entries_distinct)
+  next
+    case (delete_snapshots_aborted_only targets)
+    with distinct show ?thesis by (simp add: distinct_snapshots_def abort_entries_distinct)
   next
     case (delete_snapshots_covered targets)
     with distinct show ?thesis by (simp add: distinct_snapshots_def)
@@ -193,12 +196,15 @@ proof -
   next
     case (delete_snapshots_add_to_waiting targets before deletion after)
     then show ?thesis
-      using queueing_same_entries[OF assms(1), of state'] executing_replaced_waiting
-      by (auto simp: executing_deletion_def)
+      by (intro queueing_drop_queued[OF assms(1)]) (auto simp: abort_entries_chain executing_deletion_def)
   next
     case (delete_snapshots_new_entry targets)
     then show ?thesis
-      using queueing_same_entries[OF assms(1), of state'] by (auto simp: executing_deletion_def)
+      by (intro queueing_drop_queued[OF assms(1)]) (auto simp: abort_entries_chain executing_deletion_def)
+  next
+    case (delete_snapshots_aborted_only targets)
+    then show ?thesis
+      by (intro queueing_drop_queued[OF assms(1)]) (auto simp: abort_entries_chain)
   next
     case (delete_snapshots_covered targets)
     then show ?thesis using assms(1) by simp
@@ -269,6 +275,14 @@ text \<open>
   A list of entries in which no entry is writing to the repository, and in which a queued shard has
   an active one in the list, is empty.
 \<close>
+
+lemma follow_after_abort:
+  assumes "\<And>key. Shard_queued \<in> set (chain key entry_list)
+             \<Longrightarrow> \<exists>generation. Shard_init generation \<in> set (chain key entry_list)"
+  shows "Shard_queued \<in> set (chain key (abort_entries targets entry_list))
+           \<Longrightarrow> \<exists>generation. Shard_init generation \<in> set (chain key (abort_entries targets entry_list))"
+  using abort_entries_chain[of key entry_list targets] assms[of key] drops_queued_subset drops_queued_kept
+  by blast
 
 lemma no_writing_no_entries:
   assumes "\<And>key. Shard_queued \<in> set (chain key entry_list)
@@ -446,27 +460,33 @@ proof -
     then show ?thesis by (simp add: executing_queued_def)
   next
     case (delete_snapshots_add_to_waiting targets before deletion after)
+    then have "executing_deletion (deletions state') \<Longrightarrow> executing_deletion (deletions state)"
+      by (auto simp: executing_deletion_def)
     then show ?thesis
-      using assms(3)
-      by (auto simp: executing_queued_def executing_deletion_def)
+      using delete_snapshots_add_to_waiting executing abort_entries_queued
+      unfolding executing_queued_def by simp
+  next
+    case (delete_snapshots_aborted_only targets)
+    then show ?thesis
+      using executing abort_entries_queued unfolding executing_queued_def by simp
   next
     case (delete_snapshots_new_entry targets)
     show ?thesis
     proof (cases "executing_deletion (deletions state)")
       case True
       then show ?thesis
-        using delete_snapshots_new_entry executing[OF True]
-        by (auto simp: executing_queued_def executing_deletion_def split: if_splits)
+        using delete_snapshots_new_entry executing[OF True] abort_entries_queued
+        unfolding executing_queued_def by simp
     next
       case False
       show ?thesis
-      proof (cases "\<forall>entry \<in> set (entries state). \<not> writing_to_repository entry")
+      proof (cases "\<forall>entry \<in> set (abort_entries targets (entries state)). \<not> writing_to_repository entry")
         case True
-        from no_writing_no_entries[OF follow[OF False] True]
+        from no_writing_no_entries[OF follow_after_abort[OF follow[OF False]] True]
         show ?thesis
           using delete_snapshots_new_entry by (simp add: executing_queued_def)
       next
-        case False' : False
+        case not_all: False
         then show ?thesis
           using delete_snapshots_new_entry \<open>\<not> executing_deletion (deletions state)\<close>
           by (auto simp: executing_queued_def executing_deletion_def split: if_splits)
