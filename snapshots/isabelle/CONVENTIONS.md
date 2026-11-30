@@ -168,6 +168,7 @@ snapshots/isabelle/
   Remote_Reader_Contract.thy  the remote read-only reader: its local state, its steps over a read-only store, the highest root of a listing
   System_Remote_Reader.thy    the reader beside the system: the world with the history of listings and of deletes, `remote_observed_snapshot_restorable`
   System_Headline.thy     the headline theorems of README.md section 4 at the system layer, with the assumptions stated in prose at its top
+  System_Failed_Shards.thy    a failed shard is not claimed by a finalized snapshot: `failed_shard_not_claimed`
   Map_Utilities.thy       map restriction, update and domain lemmas (only if shared by several theories)
 
   Blob_Container.thy      BlobContainer: blobs, operations and their outcomes

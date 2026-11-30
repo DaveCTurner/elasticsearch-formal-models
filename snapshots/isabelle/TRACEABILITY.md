@@ -64,7 +64,7 @@ failure outcomes are not modelled (DESIGN.md section 3.1). The theory of each ru
 | `write_generation_blob` | BSR 3687-3716 (diff 3591-3659, history entry 3683) | one blob write in the shard's own container; the diff is local and merges into it | Any file of the history may be reused (the Java's name, size and checksum comparison is not modelled). No guard against an entry of the same name in the history, where the Java aborts: unreachable because the snapshot id is fresh (**open**, as `write_shard_generation_blob`). | `write_shard_generation_blob` | none |
 | `upload_data_blob` | BSR 4399-4468 (`snapshotFile`, write at 4445) | one blob write per file; uploads run concurrently | Multi-part files and the verification read (4465) are not modelled. | `write_data_blob` | none |
 | `write_shard_level_snapshot_blob` | BSR 3799 | one blob write, on the thread of the last upload | Lists all the files of the snapshot. | `write_shard_snapshot_blob` | renamed (the monolith's name is also defined there) |
-| `report_shard_result` | `snapshots/SnapshotShardsService.java:836-848` (`notifySuccessfulSnapshotShard`) | the request runs as one master-service task; the event is shared with SIP | Failure reports are not modelled. The data node's side removes the record and answers the status. The report writes no blob. | `report_shard_generation` | event `Shard_snapshot_result` |
+| `report_shard_result` | `snapshots/SnapshotShardsService.java:836-848` (`notifySuccessfulSnapshotShard`) | the request runs as one master-service task; the event is shared with SIP | The failure report is `fail_shard_snapshot` (section on shard failure). The data node's side removes the record and answers the status. The report writes no blob. | `report_shard_generation` | event `Shard_snapshot_result` |
 
 Only in the component: the overwrite and used-UUID ghosts (proof aids for A3 and "no overwrite"), the `INIT` shard snapshot status set as shared state, the
 rely `shard_rely` (`rely_shard_history_stays`, `_confined`, `_snapshot_statuses`, `_fresh`) and `shard_guarantee_after_rely`.
@@ -164,6 +164,16 @@ The reader is a world beside `system` (not a participant of `system_step`): its 
 | `reader_step` read (the second disjunct) | `BlobStoreRepository.getRepositoryData(long)` (2952), reading `index-<generation>` | one atomic read (A9); enabled only when the blob holds the listed data (A18, JAVA-15, open) | an absent root is a clean failure (no step) | none |
 | `reader_step` restore (the third disjunct) | `BlobStoreRepository.restoreShard` (3890), the reads of the snapshot's blobs | one outcome per snapshot: every blob found or not | the restore is the blob part of `restorable` (`restorable_data`) | none |
 
+## Shard failure, node departure and abort (`Snapshots_In_Progress`, `Shard_Snapshotter_Contract`)
+
+| Rule | Java | Atomicity | Abstraction | Components |
+| --- | --- | --- | --- | --- |
+| `update_shard_snapshot_failed` | SS `applyShardSnapshotUpdate` (the FAILED report), `tryStartNextTaskAfterSnapshotUpdated`; `endSnapshot` for the failed shards | one master-service task | A failed shard has no generation (JAVA-1); there is no `partial` flag, an entry whose shards are all terminal is completed. Reports are not compared with a node id (D114). | event of `fail_shard_snapshot` |
+| `mark_shard_missing` | SS `processExternalChanges` (queued shard of a deleted index), `initShardSnapshotStatus` (primary unassigned) | one master-service task | Enabled only while no delete executes. | event none |
+| `fail_shard_snapshot` | `SnapshotShardsService.notifyUnsuccessfulSnapshotShard` and the failing path of `snapshot` | the record ends, no blob effect | Five sub-rules; the data node keeps no partial result. | `Shard_snapshotter_contract` |
+| `abandon_shard_snapshot` | node left (`processWaitingShardsAndRemovedNodes`); `pauseShardSnapshots` (pause, resume is the republication of the status) | the record ends at once | A queued shard that waited on it is handed over, where the Java copies the failure (D116). Late writes of the departed node are assumption A19. | `fail_shard_snapshot` |
+| `delete_snapshots_add_to_waiting`, `delete_snapshots_new_entry`, `delete_snapshots_aborted_only` (abort) | SDSB `Executor.execute`, `abortRunningSnapshots`; `Entry.abort` | one master-service task | Flag `aborted` on the entry, queued shards missing; the race of a node that saw INIT before the abort is an over-approximation (D119, D120). | `abort_entries` |
+
 ## Naming deviations
 
 | Model | Java | Reason |
@@ -184,4 +194,4 @@ The reader is a world beside `system` (not a participant of `system_step`): its 
 ## Excluded
 
 - `maybeWriteIndexLatest` (BSR 3301-3322): the best-effort overwrite of `index.latest` after the write of `index-<generation>`. A stuck master can overwrite `index.latest` with an older number, so it is not a sound way for a reader to find the root (assumption A10). Remote readers find the root by listing. The model has no rule, blob name or blob content for it.
-- SIP machine: SIP-G6 (late or duplicate results) and SIP-G8 (failed, aborted or missing shards, node loss) need failures; abort of a running snapshot by a delete (`abortRunningSnapshots`, SDSB 661); `META_DATA` does not exist at the pinned commit; node events and the shard statuses `WAITING`, `FAILED`, `ABORTED`, `MISSING` and `PAUSED_FOR_NODE_REMOVAL`; clones; the concurrency limit; a master failover that removes a cleanup entry; the cleanup tail after a commit.
+- SIP machine: SIP-G6 (late or duplicate results) and SIP-G8 is covered by the section on shard failure; `META_DATA` does not exist at the pinned commit; the shard statuses `WAITING`, `ABORTED` and `PAUSED_FOR_NODE_REMOVAL` have no constructor (an aborted shard is an entry flag, a paused one is an abandoned one); the removal of an aborted snapshot from the delete entries (`removeFailedSnapshotFromClusterState`); clones; the concurrency limit; a master failover that removes a cleanup entry; the cleanup tail after a commit.
