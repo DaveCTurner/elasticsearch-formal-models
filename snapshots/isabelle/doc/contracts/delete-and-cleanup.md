@@ -1,6 +1,6 @@
 # Delete and cleanup (DC)
 
-Status: modelled for the happy path (M6: `System_Delete_Safety`, `System_Sound_History` are evidence for DC-G1, DC-G2, DC-G4 to DC-G6 and discharge DC-R7): the snapshot delete (M5.1), the removal tails (M5.2) and the finalize cleanup are primary components, composed with the others in the system (`System_*`), where every rely row of this contract is discharged (status.md). Not modelled: failure outcomes, the repository cleanup operation (M10), DC-G7 against an outside reader (M8). Subsystem layer. Per-row status: [status.md](status.md).
+Status: modelled for the happy path (M6: `System_Delete_Safety`, `System_Sound_History` are evidence for DC-G1, DC-G2, DC-G4 to DC-G6 and discharge DC-R7): the snapshot delete (M5.1), the removal tails (M5.2) and the finalize cleanup are primary components, composed with the others in the system (`System_*`), where every rely row of this contract is discharged (status.md). Failure outcomes: the failed finalize and delete writes (M7.1) and the partial bulk delete of the tails (M7.2, `removal_abandon`). Not modelled: the repository cleanup operation (M10), DC-G7 against an outside reader (M8). Subsystem layer. Per-row status: [status.md](status.md).
 
 ## Java
 
@@ -32,7 +32,7 @@ report and runs from a list fixed earlier.
   step with RP's commit; the delete entry is removed after the response by a later task) and before the removals run (the Java calls
   `l.onResponse(newRepositoryData)` before `cleanupUnlinkedRootAndIndicesBlobs` and
   `cleanupUnlinkedShardLevelBlobs`).
-- Removal tasks, one blob per step in any order, that only log failure.
+- Removal tasks, one blob per step in any order, that only log failure. A bulk delete that fails part way has removed any subset of the blobs it was given (`Blob_Container`: `Delete_failed`); the task logs it and stops (`BlobStoreRepository.cleanupUnlinkedShardLevelBlobs`, `cleanupUnlinkedRootAndIndicesBlobs` catch the exception and do not retry), so the rest of its list is leaked (D81, D102): the record forgets the abandoned blobs and containers (`removal_abandon`).
 
 **Alphabet** (`Boundary_Events.thy`). In: `delete_request` (`Delete_start snapshots expected_generation`). Out:
 `delete_response` (`Delete_done generation shard_generations` | `Delete_failed`; `Delete_done` carries the new safe generation and the shard generations of the new data, as the Java's response carries the new repository data). `Delete_failed` is in the type and is not taken in the happy
@@ -68,6 +68,7 @@ the old data referenced and the new data does not.
 - **DC-G3 (completion before removal).** The report of completion happens before the removals, and the
   removals are not undone by anything later. Later operations may start while removals are pending, and are
   safe because of DC-G2.
+- **DC-G3, DC-G4 for a failed removal (M7.2).** A failed or partial removal removes only blobs of its own list, never a protected one (DC-G2), and removes them only by taking them out of the store; what it did not remove stays and is never removed by this tail again (an orphan). A record ends when its work is done or abandoned.
 - **DC-G4 (publish before removal).** No removal of a blob that the old data referenced starts before the new
   root, without the deleted snapshots, is committed. If the publish fails (possibly ambiguously), nothing is
   removed; removal waits for the next successful root write, which may be another master's.
