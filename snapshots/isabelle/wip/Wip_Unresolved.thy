@@ -328,4 +328,49 @@ proof (intro allI impI)
   qed
 qed
 
+
+lemma root_fault_step_generation_same:
+  assumes "root_fault_step local shared event local' shared'" and "root_guarantee local shared"
+    and "\<forall>new. event \<noteq> Some (Root_answered (Published new))"
+    and "\<forall>candidate repository_data. event \<noteq> Some (Root_resolved candidate repository_data)"
+  shows "generation (root_metadata shared') = generation (root_metadata shared)"
+  using assms
+  unfolding root_fault_step_def root_protocol_step_def root_set_pending_generation_def
+    root_ensure_safe_generation_exists_def root_mark_repo_corrupted_def root_write_index_blob_def
+    root_start_write_index_gen_def root_set_safe_generation_def root_write_index_blob_failed_def
+    root_start_resolution_def root_resolve_list_def root_resolve_read_def root_resolve_copy_def
+    root_answer_publish_failed_def root_resolve_adopt_def
+  by (elim disjE exE conjE)
+     (auto simp: set_pending_generation_task_def mark_repo_corrupted_task_def root_guarantee_def
+        split: if_splits write_response.splits)
+
+lemma root_request_operation_none:
+  assumes "root_protocol_step local shared (Some (Root_requested request)) local' shared'"
+  shows "root_operation local = None"
+  using assms
+  by (auto simp: root_protocol_step_def root_start_write_index_gen_def)
+
+lemma root_published_pending:
+  assumes "root_protocol_step local shared (Some (Root_answered (Published new))) local' shared'"
+    and "root_guarantee local shared"
+  shows "generation (root_metadata shared') = pending_generation (root_metadata shared')"
+proof -
+  from root_published_commit[OF assms(1)] obtain repository_data expected where
+    op: "root_operation local = Some (Commit_root repository_data expected new)" by blast
+  from root_guarantee_operation[OF assms(2) op] have "new = pending_generation (root_metadata shared)" by simp
+  with assms(1) show ?thesis
+    by (auto simp: root_protocol_step_def root_set_safe_generation_def set_safe_generation_task_def
+        split: if_splits)
+qed
+
+lemma awaiting_exclusive:
+  assumes "link_finalize_slot sys" and "link_delete_slot sys"
+    and "awaiting_data sys repository_data"
+  shows "(system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)
+          \<longrightarrow> repository_data = new_data)
+         \<and> (system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data)
+            \<longrightarrow> repository_data = new_data)"
+  using assms
+  by (auto simp: awaiting_data_def link_finalize_slot_def link_delete_slot_def)
+
 end
