@@ -247,15 +247,6 @@ lemma shard_step_chosen:
     report_shard_result_def
   by auto
 
-lemma finalizer_step_chosen:
-  assumes "finalizer_step local shared event local' shared'"
-  shows "chosen_uuids shared \<subseteq> chosen_uuids shared'"
-  using assms
-  unfolding finalizer_step_def finalize_read_existing_data_def finalize_write_metadata_blob_def
-    finalize_start_def finalize_send_write_index_gen_def finalize_receive_published_def
-    finalize_emit_cleanup_list_def
-  by auto
-
 lemma delete_step_chosen:
   assumes "delete_step local shared event local' shared'"
   shows "chosen_uuids shared \<subseteq> chosen_uuids shared'"

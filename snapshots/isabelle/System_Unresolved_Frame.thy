@@ -642,11 +642,6 @@ lemma awaiting_exclusive:
   by (auto simp: awaiting_data_def link_finalize_slot_def link_delete_slot_def)
 
 
-lemma awaiting_data_same:
-  assumes "system_finalize sys' = system_finalize sys" and "system_delete sys' = system_delete sys"
-  shows "awaiting_data sys' repository_data = awaiting_data sys repository_data"
-  using assms by (simp add: awaiting_data_def)
-
 lemma r3_alone:
   assumes guarantee: "system_guarantee sys" and blobs: "unresolved_blobs_adoptable sys"
     and root_data: "link_root_data sys"
