@@ -34,6 +34,7 @@ qed
 lemma system_snapshot_statuses_step:
   assumes "system_step participants sys sys'"
     and "status \<in> system_snapshot_statuses (system_common sys')"
+    and "\<forall>snapshot_id source_id index shard. status \<noteq> Clone_shard_status snapshot_id source_id index shard"
   shows "status \<in> system_snapshot_statuses (system_common sys)
          \<or> (\<exists>entry index shard previous.
               entry \<in> set (entries (system_sip sys))
@@ -41,9 +42,9 @@ lemma system_snapshot_statuses_step:
               \<and> status = Init_shard_snapshot_status (snapshot entry) index shard previous)"
 proof (cases "Shard_component \<in> participants")
   case False
-  from system_step_snapshot_statuses[OF assms(1) False] assms(2)
+  from system_step_snapshot_statuses[OF assms(1) False] assms(2,3)
   show ?thesis
-    by (auto simp: snapshot_status_published_def)
+    by (auto simp: snapshot_status_published_def publish_statuses_def split: option.splits)
 next
   case True
   from assms(1) True show ?thesis
@@ -95,10 +96,13 @@ proof -
   proof (intro allI impI)
     fix snapshot_id index shard previous
     assume status: "Init_shard_snapshot_status snapshot_id index shard previous \<in> system_snapshot_statuses (system_common sys')"
+    have not_clone: "\<forall>snapshot_id' source_id index' shard'.
+        Init_shard_snapshot_status snapshot_id index shard previous \<noteq> Clone_shard_status snapshot_id' source_id index' shard'"
+      by simp
     have facts: "snapshot_id \<in> system_created sys
                  \<and> (\<forall>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
                       \<longrightarrow> nonqueued entry (index, shard))"
-      using system_snapshot_statuses_step[OF assms(4) status]
+      using system_snapshot_statuses_step[OF assms(4) status not_clone]
     proof
       assume "Init_shard_snapshot_status snapshot_id index shard previous \<in> system_snapshot_statuses (system_common sys)"
       with assms(3) show ?thesis by (auto simp: link_snapshot_statuses_def)

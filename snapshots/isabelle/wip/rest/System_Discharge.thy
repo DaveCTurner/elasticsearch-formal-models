@@ -514,7 +514,7 @@ lemma snapshot_status_published_adds:
   assumes "snapshot_status_published sys sys'"
   shows "system_snapshot_statuses (system_common sys) \<subseteq> system_snapshot_statuses (system_common sys')"
     and "system_store (system_common sys') = system_store (system_common sys)"
-  using assms by (auto simp: snapshot_status_published_def)
+  using assms by (auto simp: snapshot_status_published_def publish_statuses_def split: option.splits)
 
 text \<open>
   A status names a shard generation blob that the data node will read, with the data blobs below

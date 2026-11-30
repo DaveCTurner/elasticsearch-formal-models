@@ -607,7 +607,10 @@ proof -
         qed
       qed
     qed
-    from system_snapshot_statuses_step[OF assms(5) status]
+    have not_clone: "\<forall>snapshot_id' source_id index' shard'.
+        Init_shard_snapshot_status snapshot_id index shard previous \<noteq> Clone_shard_status snapshot_id' source_id index' shard'"
+      by simp
+    from system_snapshot_statuses_step[OF assms(5) status not_clone]
     show "generation = previous"
     proof
       assume old_snapshot_status: "Init_shard_snapshot_status snapshot_id index shard previous \<in> system_snapshot_statuses (system_common sys)"
@@ -1073,7 +1076,7 @@ proof (rule ccontr)
     entry: "entry \<in> set (entries (system_sip sys))"
     "shards entry (index', shard') = Some (Shard_Snapshot_Status.Shard_init previous')"
     and common: "system_common sys' = (system_common sys)\<lparr>system_snapshot_statuses :=
-         insert (Init_shard_snapshot_status (snapshot entry) index' shard' previous') (system_snapshot_statuses (system_common sys))\<rparr>"
+         publish_statuses entry index' shard' previous' (system_snapshot_statuses (system_common sys))\<rparr>"
     by (auto simp: snapshot_status_published_def)
   from assms(4,5) common
   have target: "Init_shard_snapshot_status snapshot_id index shard previous

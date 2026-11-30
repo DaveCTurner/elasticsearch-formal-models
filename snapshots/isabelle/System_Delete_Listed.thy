@@ -764,6 +764,7 @@ qed (use assms(2,3) in \<open>auto intro!: bexI[of _ entry]\<close>)
 lemma system_snapshot_statuses_new:
   assumes "system_step participants sys sys'"
     and "status \<in> system_snapshot_statuses (system_common sys')" and "status \<notin> system_snapshot_statuses (system_common sys)"
+    and "\<forall>snapshot_id source_id index shard. status \<noteq> Clone_shard_status snapshot_id source_id index shard"
   shows "\<exists>entry index shard previous. entry \<in> set (entries (system_sip sys))
                                       \<and> shards entry (index, shard) = Some (Shard_Snapshot_Status.Shard_init previous)
                                       \<and> status = Init_shard_snapshot_status
@@ -775,7 +776,7 @@ lemma system_snapshot_statuses_new:
   using assms(1)
 proof (cases rule: system_step.cases)
   case (publish_snapshot_statuses snapshot_status_entry snapshot_status_index snapshot_status_shard snapshot_status_previous)
-  with assms(2,3) show ?thesis by auto
+  with assms(2,3,4) show ?thesis by (auto simp: publish_statuses_def split: option.splits)
 next
   case (shard_alone shard_after shared_after)
   from shard_alone have step: "shard_snapshotter_step
@@ -817,6 +818,8 @@ lemma shard_result_removes_snapshot_statuses:
                shared'"
   shows "\<And>previous. Init_shard_snapshot_status snapshot_id index shard previous \<notin> shard_snapshot_statuses shared'"
   using assms
-  by (auto simp: shard_snapshotter_step_def report_shard_result_def fail_shard_snapshot_def fail_read_history_def fail_write_generation_def fail_upload_data_def fail_write_shard_level_snapshot_blob_def abandon_shard_snapshot_def answer_shard_status_def)
+  by (auto simp: shard_snapshotter_step_def report_shard_result_def fail_shard_snapshot_def fail_read_history_def fail_write_generation_def fail_upload_data_def fail_write_shard_level_snapshot_blob_def abandon_shard_snapshot_def answer_shard_status_def
+      start_shard_clone_def write_clone_snapshot_blob_def write_clone_generation_blob_def
+      fail_write_clone_snapshot_blob_def fail_write_clone_generation_blob_def)
 
 end

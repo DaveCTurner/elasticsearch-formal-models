@@ -64,7 +64,7 @@ proof (intro allI impI)
   from assms(4) obtain entry index' shard' previous where entry: "entry \<in> set (entries (system_sip sys))"
     and holds: "shards entry (index', shard') = Some (Shard_Snapshot_Status.Shard_init previous)"
     and common: "system_common sys' = (system_common sys)\<lparr>system_snapshot_statuses :=
-        insert (Init_shard_snapshot_status (snapshot entry) index' shard' previous) (system_snapshot_statuses (system_common sys))\<rparr>"
+        publish_statuses entry index' shard' previous (system_snapshot_statuses (system_common sys))\<rparr>"
     by (auto simp: snapshot_status_published_def)
   have "held_generation sys index shard uuid"
   proof (cases "Init_shard_snapshot_status
