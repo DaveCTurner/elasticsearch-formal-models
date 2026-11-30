@@ -14,7 +14,7 @@ text \<open>
   these assumptions, which @{text "doc/invariants.md"} section 9 maps to the invariants that use them.
 
   \<^item> The model's steps (@{const system_step}): the master, the shard snapshotters, the finalizer, the
-    delete, the removal tails, the restores, the root protocol and the cluster-state update that
+    delete, the removal tails (which also receive the list of a repository cleanup, @{text repository_cleanup_list}), the restores, the root protocol and the cluster-state update that
     commits a finalize or a delete are the only actors. The steps include the failure outcomes of the
     blob store: an ambiguous write that took effect but was reported failed, a write that leaves a
     partial blob, a bulk delete that removes only some blobs, a root write that lands late, a failed
@@ -235,5 +235,53 @@ theorem scheduling_exclusion:
   shows "at_most_one_active_shard_snapshot sys" and "no_delete_overlap sys"
     and "cleanup_exclusive sys" and "at_most_one_root_writer sys"
   using System_Scheduling_Safety.scheduling_exclusion[OF assms] by blast+
+
+subsection \<open>The repository cleanup\<close>
+
+text \<open>
+  The repository cleanup (@{text TransportCleanupRepositoryAction}, @{text BlobStoreRepository.cleanup}) lists the root and the index containers, reads the data at the safe generation, and hands to the removal tails the root blobs of snapshots that data does not record, the
+  root generations below it, and the index containers it does not name (@{const repository_cleanup_removals}). The entry of the
+  cleanup excludes every snapshot, clone and delete (@{thm scheduling_exclusion}). Its list is DC-G1: no blob of it is reachable from
+  the data it read, and, for the containers, no blob of a dropped container is protected (DC-G2: the protected set only holds
+  blobs of live indices, and no index of the list is live). Whatever the tails then remove, they remove only unprotected blobs
+  (@{thm removal_removes_only_unprotected}), so a cleanup never removes a blob of a restorable snapshot.
+\<close>
+
+theorem repository_cleanup_list_unreferenced:
+  assumes "system_reachable sys" and "repository_cleanup_ready sys old"
+    and "repository_cleanup_removals (system_store (system_common sys)) old (safe_generation (system_sip sys))
+           (held_indices (system_sip sys)) = (blobs, containers)"
+  shows "blobs \<inter> reachable_blobs (system_store (system_common sys)) old = {}"
+  using assms(3) stale_root_blobs_unreferenced
+  by (auto simp: repository_cleanup_removals_def)
+
+theorem repository_cleanup_containers_unprotected:
+  assumes "system_reachable sys" and "repository_cleanup_ready sys old"
+    and "repository_cleanup_removals (system_store (system_common sys)) old (safe_generation (system_sip sys))
+           (held_indices (system_sip sys)) = (blobs, containers)"
+    and "index \<in> containers" and "blob_index blob_name = Some index"
+  shows "blob_name \<notin> system_protected (removal_shared_of sys)"
+proof
+  assume protected: "blob_name \<in> system_protected (removal_shared_of sys)"
+  from system_guarantee_and_live_set[OF assms(1)] have guarantee: "system_guarantee sys" and live: "live_set sys"
+    by blast+
+  from live have base: "live_set_base sys" by (simp add: live_set_def live_set_held_def)
+  from guarantee have shard_g: "shard_guarantee (system_shard sys) (shard_view (system_common sys))"
+    and restore_g: "restore_guarantee (system_restore sys) (restore_view (system_common sys))"
+    by (simp_all add: system_guarantee_def)
+  from protected_blob_index_live[OF shard_g restore_g base protected assms(5)] have live_index: "index \<in> live_indices sys" .
+  from base have register: "link_register_safe sys" and records: "link_records_active sys"
+    and rows: "link_restore_rows sys" and minted: "link_store_minted sys"
+    by (simp_all add: live_set_base_def container_links_def)
+  have "index \<in> cleanup_dropped sys" using assms(2,3,4) by (auto simp: cleanup_dropped_def)
+  from cleanup_dropped_ok[OF guarantee register records rows minted this] live_index show False by blast
+qed
+
+theorem repository_cleanup_keeps_restorable_blobs:
+  assumes "system_reachable sys" and "system_step participants sys sys'"
+    and "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some data"
+    and "blob_name \<in> reachable_blobs (system_store (system_common sys)) data"
+  shows "system_store (system_common sys') blob_name = system_store (system_common sys) blob_name"
+  using removal_keeps_safe_data_blobs[OF assms] .
 
 end

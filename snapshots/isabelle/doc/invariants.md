@@ -309,3 +309,8 @@ A clone entry is an entry with `clone_source = Some source`; its keys are shards
 - the `INIT` status of a clone shard has the `Clone_shard_status` companion, so `start_shard_clone` and `start_shard_snapshot` are exclusive (the status carries the source or does not).
 Unchanged: the statements of the system theorems, the live set, the links. Their proofs gained cases for the two positions.
 
+
+
+## 21. The repository cleanup (M10.2, D126)
+
+One rule, `repository_cleanup_list` (participant Removal), no store write and no SIP move. `repository_cleanup_ready sys old` is its guard (entry open for the safe generation, finalize and delete at rest, no root write, `pending = generation`, the data at the safe generation is `old`); the list is `repository_cleanup_removals store old safe held` (stale root blobs of `Repository_Data_Remove.stale_root_blobs` over the present root blobs, the listed containers the data does not name and the master does not hold). Clauses that needed a case: `live_used_uuids`, `live_fresh_snapshots`, `live_root_blobs` (helpers `cleanup_list_blobs`, `cleanup_list_fresh`, `cleanup_ready_entries` in `System_Live_Clauses`), `link_held_unlisted` and `link_held_containers` (`removal_step_shape` has a fourth disjunct), `dropping_containers` (`cleanup_dropped`, `cleanup_dropped_ok`, `system_step_removal_left` gained `cleanup_dropped sys`; `dropping_containers_step` takes `link_store_minted` and `link_restore_rows`). 15 other theories gained a case that does not touch the clause (a removal-only step). The theorems at the headline are `repository_cleanup_list_unreferenced`, `repository_cleanup_containers_unprotected`, `repository_cleanup_keeps_restorable_blobs`.

@@ -1,6 +1,6 @@
 # Delete and cleanup (DC)
 
-Status: modelled for the happy path (M6: `System_Delete_Safety`, `System_Sound_History` are evidence for DC-G1, DC-G2, DC-G4 to DC-G6 and discharge DC-R7): the snapshot delete (M5.1), the removal tails (M5.2) and the finalize cleanup are primary components, composed with the others in the system (`System_*`), where every rely row of this contract is discharged (status.md). Failure outcomes: the failed finalize and delete writes (M7.1) and the partial bulk delete of the tails (M7.2, `removal_abandon`). Not modelled: the repository cleanup operation (M10), DC-G7 against an outside reader (M8). Subsystem layer. Per-row status: [status.md](status.md).
+Status: modelled for the happy path (M6: `System_Delete_Safety`, `System_Sound_History` are evidence for DC-G1, DC-G2, DC-G4 to DC-G6 and discharge DC-R7): the snapshot delete (M5.1), the removal tails (M5.2) and the finalize cleanup are primary components, composed with the others in the system (`System_*`), where every rely row of this contract is discharged (status.md). Failure outcomes: the failed finalize and delete writes (M7.1) and the partial bulk delete of the tails (M7.2, `removal_abandon`). The repository cleanup operation is modelled as a list-fixing step of the removal tails (M10.2, D126: `repository_cleanup_list`, with the abstractions listed there). DC-G7 against an outside reader is M8. Subsystem layer. Per-row status: [status.md](status.md).
 
 ## Java
 
@@ -37,7 +37,7 @@ report and runs from a list fixed earlier.
 **Alphabet** (`Boundary_Events.thy`). In: `delete_request` (`Delete_start snapshots expected_generation`). Out:
 `delete_response` (`Delete_done generation shard_generations` | `Delete_failed`; `Delete_done` carries the new safe generation and the shard generations of the new data, as the Java's response carries the new repository data). `Delete_failed` is in the type and is not taken in the happy
 path; after the root write it is possibly ambiguous, as for a failed finalize. Towards RP it uses `root_write_request`
-and `root_write_result` (see RP). The cleanup list that the finalizer emits is the in event `cleanup_request` (`Cleanup_list blobs`). The repository cleanup start has no boundary type yet.
+and `root_write_result` (see RP). The cleanup list that the finalizer emits is the in event `cleanup_request` (`Cleanup_list blobs`). The repository cleanup start has no boundary type: the SIP events `Cleanup_repository` and `Cleanup_done` are local to the master, and the cleanup's list reaches the tails through `repository_cleanup_list` as a `Delete_list_received`.
 
 ## Internal steps of a delete
 
@@ -196,3 +196,7 @@ The shard generation write may fail (`delete_write_shard_generation_failed`) and
 The tail is the one operation that survives the removal of its deletion entry, so it is the one a deposed master still runs after the new master has started operations. DC-G2 holds because every step is checked against the protected set of the state it runs in (`zombie_removal_removes_only_unprotected`), and the list was fixed from data differences (L3, K2, K3).
 
 M7.4 (D105): the removal tails skip `inflight_blobs` (the references of a root write reported failed that may still land); DC-G2 holds for them through `root_protects`.
+
+## The repository cleanup operation (M10.2)
+
+Java: `TransportCleanupRepositoryAction.cleanupRepo` and `BlobStoreRepository.cleanup` (`steps/M10-2-java-notes.md`). The entry (SIP-G4) excludes snapshots, clones, deletes and other cleanups. The operation lists the root and the index containers, reads the data at the safe generation, writes the same data under the next generation (JAVA-6 resolves a pending generation first and the write then fails, so nothing is deleted), and then removes the stale root blobs and drops the containers the data does not name. **Model** (`System_Steps.repository_cleanup_list`): the list is fixed when the entry is open, the finalize and the delete are at rest, no root write is in flight and `pending = generation`; the tails remove it (a partial bulk delete is `removal_abandon`). **DC-G1:** the list is unreferenced by the data it read (`repository_cleanup_list_unreferenced`). **DC-G2:** no tail removes a protected blob (`removal_unprotected`); the containers of the list hold no protected blob (`repository_cleanup_containers_unprotected`). Abstractions: the identity rewrite of the root, containers of held indices kept, the entry may end before the tails finish, no temp blobs (D126).
