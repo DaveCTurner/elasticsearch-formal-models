@@ -143,8 +143,8 @@ subsection \<open>The rules\<close>
 
 text \<open>
   Each rule is one step with the atomicity of one effect on a shared object: a blob-store call is
-  one step, local computation merges into the neighbouring effect, and the failure of any blob
-  effect is not modelled. The rules relate the records and the shared state before and after.
+  one step, local computation merges into the neighbouring effect, and the failure of a blob
+  effect ends the shard snapshot (@{text fail_shard_snapshot}). The rules relate the records and the shared state before and after.
 \<close>
 
 text \<open>
@@ -189,8 +189,7 @@ text \<open>
   reuse the Java makes: whether the Java's comparison by name, size and checksum is sound is not
   modelled. The blob is the history with one entry added, for the snapshot's name
   (@{text "BlobStoreRepository.java:3683"}). The Java aborts when the history already holds the
-  name (a duplicate snapshot name), and so does the rule: it has no step then (a shard snapshot that
-  aborts is a failure, which is not modelled). The new position keeps the history, a ghost (SH-G6).
+  name (a duplicate snapshot name), and so does the rule: it has no step then. The new position keeps the history, a ghost (SH-G6).
   Only stored new files are uploaded, so only they are outstanding.
 \<close>
 
@@ -304,8 +303,7 @@ text \<open>
   (@{text "SnapshotShardsService.java:836-848"}): the data node reports the new generation to the
   master and its operation ends. It is the event @{const Shard_snapshot_result}, shared with the
   snapshots-in-progress machine. The data node's own side removes the record and answers the
-  status (the shard is no longer assigned to it). The report writes no blob. The failure report is
-  not modelled.
+  status (the shard is no longer assigned to it). The report writes no blob.
 \<close>
 
 definition report_shard_result ::
@@ -318,6 +316,110 @@ definition report_shard_result ::
                                                                  shared.
                                                                  snapshot_status_target
                                                                  status \<noteq> (snapshot, index, shard)}\<rparr>)"
+
+text \<open>
+  The data node's side of a report ends the shard snapshot: the record is removed and the status
+  the master assigned is answered, so the shard is no longer assigned to this data node.
+\<close>
+
+definition answer_shard_status :: "snapshot_id \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow> shard_shared \<Rightarrow> shard_shared"
+  where "answer_shard_status snapshot index shard shared =
+    shared\<lparr>shard_snapshot_statuses := {status \<in> shard_snapshot_statuses shared.
+                                           snapshot_status_target status \<noteq> (snapshot, index, shard)}\<rparr>"
+
+text \<open>
+  SH-G3, the failure of a shard snapshot (@{text SnapshotShardsService.snapshot}, the listener's
+  @{text onFailure}, and @{text notifyUnsuccessfulSnapshotShard}, @{text "SnapshotShardsService.java:592-615"}).
+  Any blob effect of @{text snapshotShard} may fail: the read of the previous generation blob, the
+  write of the new generation blob, the upload of a data blob, the write of the shard-level
+  @{text "snap-"} blob. The shard snapshot then ends with the failure report. It records no
+  generation: the blobs it wrote stay in the store as orphans, and a write that failed may have left
+  its blob, complete or partial (JAVA-4), or none. The uploads run concurrently, so the other
+  uploads of the failed shard snapshot are abandoned with the record (their blobs, if any, are
+  orphans too). A failed write that chooses a UUID uses it up.
+\<close>
+
+definition fail_read_history ::
+  "snapshot_id \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow>
+    shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_records \<Rightarrow> shard_shared \<Rightarrow> bool"
+  where "fail_read_history snapshot index shard records shared records' shared' =
+    ((\<exists>previous. records (index, shard) = Some (Read_history snapshot index shard previous))
+     \<and> records' = records((index, shard) := None)
+     \<and> shared' = answer_shard_status snapshot index shard shared)"
+
+definition fail_write_generation ::
+  "snapshot_id \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow>
+    shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_records \<Rightarrow> shard_shared \<Rightarrow> bool"
+  where "fail_write_generation snapshot index shard records shared records' shared' =
+    (\<exists>history new_generation reused new_files repository_store'.
+       records (index, shard) = Some (Write_generation snapshot index shard history)
+       \<and> history (snapshot_name_of snapshot) = None
+       \<and> reused \<subseteq> listed_files history
+       \<and> new_generation \<notin> chosen_uuids shared
+       \<and> data_file_uuid ` new_files \<inter> chosen_uuids shared = {}
+       \<and> new_generation \<notin> data_file_uuid ` new_files
+       \<and> (Write_failed, repository_store') \<in>
+           write_blob
+               False
+               (Shard_generation_blob index shard new_generation)
+               (Shard_generation_content
+                  (with_added_snapshot history (snapshot_name_of snapshot) (reused \<union> new_files)))
+               (shard_store shared)
+       \<and> records' = records((index, shard) := None)
+       \<and> shared' = answer_shard_status snapshot index shard
+                    (shared\<lparr>
+                       shard_store    := repository_store',
+                       chosen_uuids   := chosen_uuids shared
+                                              \<union> insert new_generation (data_file_uuid ` new_files),
+                       overwrote_blob := (overwrote_blob shared
+                                          \<or> shard_store shared (Shard_generation_blob index shard new_generation) \<noteq> None)
+                     \<rparr>))"
+
+definition fail_upload_data ::
+  "snapshot_id \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow>
+    shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_records \<Rightarrow> shard_shared \<Rightarrow> bool"
+  where "fail_upload_data snapshot index shard records shared records' shared' =
+    (\<exists>new_generation files outstanding history uuid repository_store'.
+       records (index, shard) = Some (Upload_data snapshot index shard new_generation files outstanding history)
+       \<and> uuid \<in> outstanding
+       \<and> (Write_failed, repository_store') \<in>
+           write_blob False (Data_blob index shard uuid) Data_content (shard_store shared)
+       \<and> records' = records((index, shard) := None)
+       \<and> shared' = answer_shard_status snapshot index shard
+                    (shared\<lparr>
+                       shard_store    := repository_store',
+                       overwrote_blob := (overwrote_blob shared
+                                          \<or> shard_store shared (Data_blob index shard uuid) \<noteq> None)
+                     \<rparr>))"
+
+definition fail_write_shard_level_snapshot_blob ::
+  "snapshot_id \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow>
+    shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_records \<Rightarrow> shard_shared \<Rightarrow> bool"
+  where "fail_write_shard_level_snapshot_blob snapshot index shard records shared records' shared' =
+    (\<exists>new_generation files history repository_store'.
+       records (index, shard) = Some (Upload_data snapshot index shard new_generation files {} history)
+       \<and> (Write_failed, repository_store') \<in>
+           write_blob
+               False
+               (Shard_snapshot_blob index shard snapshot)
+               (Shard_snapshot_content files)
+               (shard_store shared)
+       \<and> records' = records((index, shard) := None)
+       \<and> shared' = answer_shard_status snapshot index shard
+                    (shared\<lparr>
+                       shard_store    := repository_store',
+                       overwrote_blob := (overwrote_blob shared
+                                          \<or> shard_store shared (Shard_snapshot_blob index shard snapshot) \<noteq> None)
+                     \<rparr>))"
+
+definition fail_shard_snapshot ::
+  "snapshot_id \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow>
+    shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_records \<Rightarrow> shard_shared \<Rightarrow> bool"
+  where "fail_shard_snapshot snapshot index shard records shared records' shared' =
+    (fail_read_history snapshot index shard records shared records' shared'
+     \<or> fail_write_generation snapshot index shard records shared records' shared'
+     \<or> fail_upload_data snapshot index shard records shared records' shared'
+     \<or> fail_write_shard_level_snapshot_blob snapshot index shard records shared records' shared')"
 
 subsection \<open>The labelled step and the initial states\<close>
 
@@ -337,7 +439,10 @@ definition shard_snapshotter_step ::
                             index
                             shard
                             (Shard_snapshot_success (Shard_generation new)))
-          \<and> report_shard_result snapshot index shard new records shared records' shared'))"
+          \<and> report_shard_result snapshot index shard new records shared records' shared')
+     \<or> (\<exists>snapshot index shard.
+          event = Some (Shard_snapshot_result snapshot index shard Shard_snapshot_failure)
+          \<and> fail_shard_snapshot snapshot index shard records shared records' shared'))"
 
 definition shard_initial :: "shard_records \<Rightarrow> shard_shared \<Rightarrow> bool"
   where "shard_initial records shared =

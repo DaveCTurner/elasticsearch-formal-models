@@ -269,6 +269,7 @@ definition rewrite_status :: "snapshot_entry \<Rightarrow> shard_key \<Rightarro
   where "rewrite_status finished key status =
     (case (shards finished key, status) of
       (Some (Shard_success new_generation), Shard_success _) \<Rightarrow> Shard_success new_generation
+    | (Some (Shard_success new_generation), Shard_failed _) \<Rightarrow> Shard_failed new_generation
     | _ \<Rightarrow> status)"
 
 lemma shards_rewrite_generations:
