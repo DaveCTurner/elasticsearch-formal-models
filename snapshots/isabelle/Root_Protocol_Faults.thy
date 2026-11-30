@@ -300,6 +300,13 @@ proof -
   from step[unfolded root_resolve_adopt_def] show ?thesis by blast
 qed
 
+lemma root_fault_step_adopt:
+  assumes "root_fault_step local shared (Some (Root_resolved candidate repository_data)) local' shared'"
+  shows "root_adopt_step local shared local' shared'"
+  using assms
+  unfolding root_fault_step_def root_protocol_step_def root_adopt_step_def
+  by auto
+
 lemma root_adopt_step_store:
   assumes "root_adopt_step local shared local' shared'"
   shows "root_store shared' = root_store shared"

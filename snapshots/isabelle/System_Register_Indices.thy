@@ -233,7 +233,11 @@ lemma system_step_root_blob_cases:
             \<and> system_store (system_common sys') = root_store shared_after)
          \<or> system_store (system_common sys') = system_store (system_common sys)"
   using assms
-  by (cases rule: system_step.cases) (auto simp: root_inject_def)
+proof (cases rule: system_step.cases)
+  case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)
+  from root_adopt_step_store[OF root_fault_step_adopt[OF root_resolve_adopt(2)]] root_resolve_adopt(4)
+  show ?thesis by (auto simp: root_inject_def root_view_def)
+qed (auto simp: root_inject_def)
 
 text \<open>
   A root blob that appears holds the data of the write in flight, or (the copy of the resolution)
@@ -314,6 +318,13 @@ proof -
         by (simp add: system_guarantee_def root_fault_guarantee_iff)
       from root_fault_alone_step_blob_data[OF this step _ assms(4)[unfolded store]] assms(3)
       show ?thesis by (simp add: root_view_def)
+    next
+      assume step: "root_adopt_step
+                        (system_root sys)
+                        (root_view (system_common sys))
+                        root_after
+                        shared_after"
+      from root_adopt_step_store[OF step] store assms(3,4) show ?thesis by (simp add: root_view_def)
     qed
   next
     assume "system_store (system_common sys') = system_store (system_common sys)"
@@ -366,6 +377,10 @@ next
   next
     case (root_fault_alone root_after shared_after)
     from root_fault_alone_step_metadata[OF root_fault_alone(2)] root_fault_alone(3)
+    show ?thesis by (auto simp: root_inject_def root_view_def)
+  next
+    case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)
+    from root_adopt_step_metadata[OF root_fault_step_adopt[OF root_resolve_adopt(2)]] root_resolve_adopt(4)
     show ?thesis by (auto simp: root_inject_def root_view_def)
   qed auto
 qed

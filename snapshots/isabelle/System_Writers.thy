@@ -192,6 +192,16 @@ next
     by (auto simp: root_writes_def intro!: exI[of _ "Some (Root_answered (Published new_generation))"] exI[of _ shared_after])
   then show ?thesis by simp
 next
+  case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)
+  have step: "root_adopt_step (system_root sys) (root_view (system_common sys)) root_after shared_after"
+    by (rule root_fault_step_adopt[OF root_resolve_adopt(2)])
+  have "root_writes participants sys sys'"
+    unfolding root_writes_def
+    by (rule conjI, use root_resolve_adopt(1) in simp,
+        rule exI[of _ "Some (Root_resolved candidate repository_data)"], rule exI[of _ shared_after],
+        rule conjI, rule disjI2, rule disjI2, rule step, use root_resolve_adopt(4) in simp)
+  then show ?thesis by simp
+next
   case (delete_request request sip_after delete_after)
   then show ?thesis by simp
 next
