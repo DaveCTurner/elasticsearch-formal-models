@@ -287,3 +287,36 @@ Every status below is relative to the model with every failure rule (`Write_fail
 | RP-G4 late landing | proved | `Root_Protocol_Faults.root_late_landing`, `root_late_landing_guarantee` | A17: only the root blob lands late |
 | RP-R5 / RP-G6 for the landing | proved | `rely_root_inflight_stay`, `root_protects` with `inflight_blobs` | interleaving (a) closed by the protection of the in-flight data's references |
 | no_lost_updates | restated | `System_Headline` | exception: stale root at a generation not above safe |
+
+## M7-C: the M7 deliverables as evidence, and the open rows after M7
+
+This section supersedes the 'Rows not proved or discharged' table of M6-C. The evidence columns above carry the names; this table says which deliverable is evidence for which rows.
+
+| Deliverable (theory) | Theorems and links | Rows |
+| --- | --- | --- |
+| Failed and ambiguous writes, partial blob, partial delete (`Blob_Container`, `System_Step_Writes`, `Removal_Tails_Contract`) | `write_blob_failed`, `write_blob_atomic_failed`, `write_blob_store_cases`, `delete_blobs_cases`, `system_step_store`, `removal_abandon_added`; headline `complete_blobs_stay`, `written_before_referenced` | BC-G1, BC-G3, BC-G4, BC-G6, DC-G3 (failed removal), SH-R4 (released in part) |
+| Failed finalize and failed delete (`Finalizer_Faults`, `Delete_Snapshots_Faults`, rules `finalize_write_failed`, `delete_write_failed`) | `fn_g3_failed_finalize_ends`, `dc_g3_failed_delete_ends`, `finalizer_fault_step_guarantee`, `delete_fault_step_guarantee`, `link_handed_copy`, `link_cleanup_unused` | FN-G3, DC-G3, DC-G4, FN-G2 |
+| Root faults and adoption (`Root_Protocol_Fault_*`, `Root_Protocol_Faults`; `System_Unresolved_*`) | `root_fault_step_guarantee`, `rp_g4_failed_write_leaves_orphan`, `rp_g7_latest_is_greatest`, `rp_g7_resolution`, `root_resolve_adopt_guarantee`, `r3_adopt`, `link_unresolved`, `link_unresolved_sound` | RP-G4, RP-G7, RP-R1, RP-R7, RR-R2, SIP-G5 (restated with `expected <= safe_generation`), FN-R2, DC-R2 |
+| Late landing (`root_late_landing`) | `root_late_landing_guarantee`, `root_inflight_ok`, `root_inflight_ok_preserved`, `rely_root_inflight_stay`, `obligation_root_inflight_stay`, `root_protects_late_landing`, `inflight_data_indices_step` | RP-G4, RP-R5, RP-G6, DC-R6 |
+| The zombie world (`System_Zombies`) | `zombie_reachable_projects`, `deposed_step_cluster_state_frozen`, `zombie_removal_removes_only_unprotected`, `zombie_blobs_immutable` and the `zombie_*` headline restatements | CS-G2, CS-G3, SIP-R3, RP-R1, DC-G2, FN-R3 and DC-R4 (one session) |
+| Ambiguous tasks and the retried create (no new rule) | `master_deposed` after the task's step; `create_name_ok`, `system_created` (A3), SIP name check | CS-G3, SIP-G9, A3 (JAVA-8) |
+
+**Open rows, by the milestone that settles them.** (G = guarantee, R = rely.) 'Stated' means a definition says it and no lemma proves it; 'assumed' rests on an assumption of README section 5.
+
+| Milestone | Row | Why it is open |
+| --- | --- | --- |
+| M8 remote reader | RR-G1 to RR-G4, RR-R3, RR-R4, RR-R6 (not modelled); RR-R5 (assumed, A9); RP-G8 (stated); DC-G7 (stated, JAVA-3); A10 | no reader actor, no `observe`; the root is found by listing (A10); older generations an outside reader can read |
+| M9 shard and node failure | SIP-G6, SIP-G8 (not modelled); SIP-G9 (stated: `create_name_ok` stays); SH-G3 (not modelled, deferred on purpose); SH-G5 (stated); CS-G4 (not modelled); SIP-R1, SIP-R2 (stated: premises of the rules, discharged by the other side's step); the clause replacing the D65 argument of FN-R1 (c) (A12); `link_store_typed` and `link_records_*` under node loss | shard statuses `FAILED`, `MISSING`, `ABORTED`; late or duplicate shard results; the abort of a snapshot by a delete |
+| M10 clone and cleanup | SIP-G4, SIP-G7 (the clone as a use of a snapshot), DC-G1, DC-G2 (the protected set gains the clone sources) | the clone and the repository cleanup operation are not modelled |
+| M11 takeover | MT-G1 to MT-G5, MT-R1 to MT-R3 (not modelled), MT-R4 (assumed, A8); FN-R3, DC-R4, SH-R3 across sessions; A16 (guard `takeover_free`); JAVA-11 for DC-G4 | the new master's resolution of an old session's entry, idempotent shard reports, a second instance of the master-side components, `root_inflight` at a takeover |
+| M12 | BC-G2, SH-R4, FN-R5, RS-R4, RR-R5 (assumed, A9); A15 (the root generation blob is written atomically); A17 (only the root blob lands late) | atomic overwrites and reads; the file-system overwrite (Q6); late landing of other blobs |
+| M16 | CS-G5, MT-G6 | loss of the in-progress queues (JAVA-7) |
+| M17 | `create_indices_ok` (guard; A11, JAVA-10, JAVA-12); RP-G1 (the cached `pending`) | the repository object's local view |
+| M18 | `restore_starts_safe` (guard; JAVA-9, A13, JAVA-13): RS-R5, RR-R2 and SIP-G7 hold only for restores started on resolved data | a restore that never fails for a missing object |
+| none (kept) | CS-G1 (stated: atomicity is how the rules are written); RP-R6 (assumed, A8, used by `root_resolve_list`); BC-R1 (A1); A14 `create_name_ok` (faithful Java check plus the model's own refusal of unresolved names, JAVA-14, Q5) | |
+
+**Rows that hold only because of a guard** (they restrict the executions the theorems cover): A13 `restore_starts_safe` also requires `pending = generation` (RS-R5, RR-R2); A14 `create_name_ok` refuses names in `system_unresolved` (SIP-G9, `link_history_sound`); A15 atomic root blobs (BC-G6, RP-G7); A16 `takeover_free` (CS-G2, MT rows); A17 only the root blob lands late (RP-G4); the M5 and M6 guards `create_indices_ok`, the delete's `targets`, `create_name_ok` (D72) and `event_snapshots` disjoint from `system_created` (A3). The guards proved implied (D74, D75) exclude no execution.
+
+**Counts after M7** (proved / stated / discharged / assumed / not modelled): BC 5/0/0/2/0, CS 2/1/0/0/2, SIP 7/4/0/0/2 (SIP-R3 now stated with the session part discharged), SH 4/1/4/1/1, FN 5/0/5/0/0, RP 7/1/6/1/0, DC 5/2/7/0/0 (DC-G3 proved for the failure part), RS 5/0/5/0/0, RR 0/0/2/1/7, MT 0/0/0/1/9. Changed since M6-C: BC-G5, CS-G2, CS-G3, RP-G4, RP-G7, RP-R7, FN-G3 moved to proved or discharged; BC-G6 added.
+
+**Cut points.** No change proposed. Two observations for the user: (1) the adoption of a resolved root generation is a Root and SIP joint step whose re-basing is SIP's side of RP-G4; the contract text keeps it in SIP-G5, which is consistent, but the member clauses `link_unresolved_*` belong to no contract (they are the system's own links about an unresolved write); (2) the zombie tenure (CS-G2) is outside `system` by design, so `master_tenure` belongs to no component; if M11 needs a session per component, that is where the cut would move.
