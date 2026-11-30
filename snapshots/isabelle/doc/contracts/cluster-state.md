@@ -93,3 +93,7 @@ views (M7, M9) are not modelled: the data node reads the state directly. The mod
 - Whether `RepositoryMetadata` and the in-progress collections are updated in the same task in every
   case (the final step of the root protocol also applies the finalize state filter and re-bases the
   expected generation of other operations, see RP-G4).
+
+## M7.4: CS-G2 and CS-G3 for a deposed master
+
+CS-G2 (a task submitted by a superseded master fails and has no effect) is `System_Zombies.cluster_state_frozen`: a step taken while the master is deposed changes no entry, no deletion, no write slot, no register generation and no published status (`deposed_step_cluster_state_frozen`). CS-G3 (an ambiguous task implies a master change) and the new master's own tasks beside an older session's entry are M11: A16 lets a new master take office only on an empty cluster state (`takeover_free`). Java: `applyClusterState` fails only the local listeners; `handleFinalizationFailure` leaves the entry for the next master.

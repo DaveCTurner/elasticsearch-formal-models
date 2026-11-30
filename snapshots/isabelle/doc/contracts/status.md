@@ -272,3 +272,10 @@ System-level rows: the section 'System' above (`link_register_safe`, joint commi
 ## M7.1 (final): rows touched
 
 Every status below is relative to the model with every failure rule (`Write_failed` with and without effect, the failed finalize and delete, the `Publish_failed` answers, the resolution of the root generation and its adoption) in `system_step`; the build is green. BC-G1 and BC-G3 hold for every outcome (`write_blob_store_cases`). RP-G7 is proved at the system layer: the resolution runs (`root_fault_alone`, `root_resolve_adopt`) and `rp_g7_resolution` says the data at the new safe generation is the data read; RR-R2 is discharged by it, under the Java change JAVA-6 (assumed). FN-G3 and DC-G3: the failed finalize and the failed delete end the position (`fn_g3_failed_finalize_ends`, `dc_g3_failed_delete_ends`, rules `finalize_write_failed`, `delete_write_failed`, `root_fail_answer_finalize`, `root_fail_answer_delete`). SIP: the rules `finalize_snapshot_failed`, `finish_delete_failed` and `resolve_safe_generation`; `sip_g5_one_root_writer`, `at_most_one_root_writer`, `finalizes_serialised` and `sip_guarantee_write_task` are restated with `expected <= safe_generation` (D94). RS: `restore_starts_safe` also requires `pending = generation` (A13, JAVA-13 candidate). The create guard `create_name_ok` also refuses the names of unresolved data (A14, JAVA-14 candidate). Orphans are leaked, accepted (D81, Q1, Q3). The headline theorems are unchanged in statement. `delete_started` also holds when a member of `system_unresolved` lacks the snapshot (Q3).
+
+## M7.4 (first sub-deliverable)
+
+| Row | Status | Where | Note |
+| --- | --- | --- | --- |
+| CS-G2 | proved for the deposed master | `System_Zombies`: `deposed_step_cluster_state_frozen` | A16 (guard) until M11 |
+| headline theorems with zombies | proved | `System_Zombies`: `zombie_reachable_projects` and the `zombie_*` restatements | the cut adds no behaviour; the late landing of a reported-failed write is not modelled |

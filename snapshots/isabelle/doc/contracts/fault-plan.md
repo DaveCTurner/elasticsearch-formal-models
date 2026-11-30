@@ -82,3 +82,6 @@ Done in M7.2 (D102): the partial bulk delete of the removal tails (`Blob_Contain
 
 Settled: BC-G1, BC-G3 and BC-G4 for the partial new blob, BC-G6 (new), `link_store_typed` restated (a partial blob fits every name and is not present), the reference clauses speak of complete blobs, `written_before_referenced`. The root generation blob is atomic in the Java (A15), so the JAVA-6 resolution never meets a partial root. Not settled and moved on: the file-system overwrite is delete-then-write (a note on JAVA-5, A9 kept; relevant to M7.4 and M7.5 only through a retried finalize or a zombie master), the partial blob of a failed SHARD snapshot (M9: SH-G3, the held generations K1 to K3c), orphans stay leaked (M10 collects them).
 
+## What M7.4 settled and what moves on (M7.4, first sub-deliverable)
+
+Done (D104): the deposed master as a tenure with the cluster state frozen (CS-G2), A16, every headline theorem for worlds with zombies. Not done, in this order: (1) the late landing of a write that its issuer reported failed (an in-flight set, a late-landing system rule, `Blob_Container` outcome), (2) second instances of Root, Finalize and Delete so the new master runs beside a zombie's operation, with the guards of (a) to (d) re-proved, (3) takeover (M11, replaces A16).

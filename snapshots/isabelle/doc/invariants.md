@@ -255,3 +255,9 @@ A non-atomic write that creates a blob can fail and leave a partial blob (`Parti
 - Assumption that broke: the old reading 'a stored blob is complete'. Not an assumption now: referenced blobs are complete by the ordering (a blob is referenced after its writer was told success, and no step changes a stored blob).
 - The root generation blob is written atomically (A15): the resolution (RP-G7) lists, reads and copies only complete roots. With a non-atomic root write the Java would read a truncated `index-N`, fail to parse it (`getRepositoryData` throws `RepositoryException`, not marking the repository corrupted) and stay unable to write: not modelled.
 
+## 14. Zombie masters (M7.4, first sub-deliverable)
+
+- No clause is restated: the tenure is outside `system`, and every theorem about reachable system states holds for the worlds of `System_Zombies` (`zombie_reachable_projects`).
+- The clauses that said 'only the current master writes the store' (`system_step_writer`, the writers, `rely_root_roots_unwritten`, RP-R5, `rely_shard_confined`) are about steps of components, and a zombie's step is the same step of the same component without the cluster-state task: they hold unchanged.
+- The rely of a removal tail that outlives its entry (DC-G2) already holds against the protected set of the state each step runs in (`removal_removes_only_unprotected`, `link_flight_removals`, K2, K3): `zombie_removal_removes_only_unprotected`.
+- Expected to change at M11 (takeover) and in the continuation (late landing of a reported-failed write, second instances of the master-side components): `link_finalize_slot`, `link_delete_slot`, `link_root_data` (a zombie's operation and a new one hold the write slot at the same time), `link_unresolved_*` (a candidate that lands after the adoption), `live_root_blobs` (L4), `written_roots_present`, RP-R5.

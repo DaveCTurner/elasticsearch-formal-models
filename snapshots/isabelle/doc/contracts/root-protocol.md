@@ -170,3 +170,7 @@ A2 (cluster-state updates are linearizable, one master: RP-R1, by construction u
 ## Faults (M7.1)
 
 Positions `Fail_publish` (a failed or ambiguous `writeIndexGen`), `Resolve_list`, `Resolve_read`, `Resolve_adopt`, `Resolve_copy`; events `Publish_failed` and `Root_resolved`; the claim requires `pending = generation`. RP-G4: a failed write may leave an orphan root blob. RP-G7 (JAVA-6, assumed as a Java change): before a write when `pending > generation` the master lists the root generations (`list_blobs_by_prefix`, A8), reads the latest and adopts it or copies the safe data above it; `rp_g7_resolution`. `root_guarantee` gains `unresolved_intact` and `written_roots_present` (`root_fault_guarantee`). In the system the failure and resolution steps are `root_fault_alone`, the `Publish_failed` joints and `root_resolve_adopt`, and `root_protects` includes `unresolved_blobs`.
+
+## M7.4: a zombie's root write
+
+RP-R5 ('nobody else writes a root blob') holds for the zombie because its root step is the root component's own step: it creates the `index-<generation>` it claimed before the deposition and cannot claim, publish or resolve (the register is frozen). The new master claims above the pending generation only after the cluster state is empty (A16), and then resolves (RP-G7) as in M7.1. A write that its issuer reported failed but that lands after the resolution is not modelled; it is the continuation of M7.4 (an in-flight set and a late-landing rule).

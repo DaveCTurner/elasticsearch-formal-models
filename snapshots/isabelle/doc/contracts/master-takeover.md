@@ -110,3 +110,7 @@ In `bestEffortConsistency` mode (unclean start after a master change, read-only,
 listing, with no comparison against the metadata. This is the same problem as JAVA-6: a satisfactory committed baseline `RepositoryData` must be established before anything is done. The model
 already assumes JAVA-6's fix from M7 (resolve the root generation before writes); the takeover milestone must also state that every operation starts from that committed baseline (`safe == pending`),
 which makes the create's read of current safe data hold after a master change. See JAVA-12 (case b is subsumed) and `steps/M5-6-create-data-version.md`.
+
+## M7.4: what the zombie model leaves for the takeover
+
+A16 is the guard that M11 replaces: the new master takes office only when no entry, deletion or cleanup of an older session exists. Interleavings (a) to (d) of the M7.4 brief: (a) a zombie root create against the resolution, (c) the retry of a finalize with the same snapshot uuid (overwrite of `snap-`, `meta-`: A9, JAVA-8, Q6) and (d) a claim that landed before the deposition all need the new master to act on the older entry, so they are takeover obligations (MT-G*); under the cut they cannot occur. (b) is proved (`zombie_removal_removes_only_unprotected`).
