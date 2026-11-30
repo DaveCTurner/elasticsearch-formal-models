@@ -18,7 +18,7 @@ The identity rewrite of the root is not a step (`pending = generation` stands fo
 None that is an issue. Checked against the Java (notes): a zombie finalize against the cleanup's root write (the register CAS decides; the cleanup deletes only after its own write succeeded); a stale `index-N'` newer than the safe generation (kept: only `K < gen` is stale); a root listed but unreferenced (the late root landing of A17 and an unresolved root are covered by the resolution and the ordering write-then-delete). `JAVA_ISSUES.md` untouched.
 
 ## Not proved (stated, not hidden)
-That the Java's list never names a protected STAGE root blob: the guard of `removal_create_record` refuses a list that does, so DC-G2 holds in the model, but the model has no clause that a running restore's snapshot is in the data at the safe generation (its master footprint protects `snap-S`/`meta-S`; `link_restore_rows` covers only restores with indices). It follows from SIP-G7 and `restore_starts_safe`; stating it is a small M11 or later link.
+That the Java's list never names a protected stale root blob: the guard of `removal_create_record` refuses a list that does, so DC-G2 holds in the model, but the model has no clause that a running restore's snapshot is in the data at the safe generation (its master footprint protects `snap-S`/`meta-S`; `link_restore_rows` covers only restores with indices). It follows from SIP-G7 and `restore_starts_safe`; stating it is a small M11 or later link.
 
 ## Method
 Staged (M9-2): rule added unguarded, temporary ROOT split `Snapshots_Base`, `wip/rest.sh`, `wip/errlist.sh`, `wip/dupcl.py` (duplicate a trivial case for the new rule), WIP branch `m10-2-wip`, ff-merged. `wip/rest/` is scratch.
