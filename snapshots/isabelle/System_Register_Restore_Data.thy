@@ -58,6 +58,20 @@ lemma system_step_register_cases:
                    system_delete := delete_after,
                    system_sip    := sip_after,
                    system_common := root_inject shared_after (system_common sys)
+                 \<rparr>))
+         \<or> (generation (system_metadata (system_common sys')) \<noteq> generation (system_metadata (system_common sys))
+            \<and> (\<exists>candidate repository_data root_after shared_after sip_after.
+                 root_fault_step
+                     (system_root sys)
+                     (root_view (system_common sys))
+                     (Some (Root_resolved candidate repository_data))
+                     root_after
+                     shared_after
+                 \<and> sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after
+                 \<and> sys' = sys\<lparr>
+                   system_root   := root_after,
+                   system_sip    := sip_after,
+                   system_common := root_inject shared_after (system_common sys)
                  \<rparr>))"
 proof (cases "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))")
   case True
@@ -120,6 +134,9 @@ next
   next
     case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data delete_after publish_sip)
     show ?thesis using changed root_publish_delete by blast
+  next
+    case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)
+    show ?thesis using changed root_resolve_adopt by blast
   qed (use changed root_moves in auto)
 qed
 
@@ -232,6 +249,14 @@ lemma link_old_data_initial:
   shows "link_old_data sys"
   using assms
   by (simp add: link_old_data_def old_data_awaiting_def system_initial_def finalizer_initial_def delete_initial_def)
+
+lemma adoption_leaves_failing:
+  assumes "root_fault_step local shared (Some (Root_resolved candidate repository_data)) local' shared'"
+  shows "root_failing_operation (root_operation local')"
+proof -
+  from root_adopt_step_unfold[OF root_fault_step_adopt[OF assms]]
+  show ?thesis by (auto simp: root_failing_operation_def split: if_splits)
+qed
 
 text \<open>
   A failing root operation ends only with the answer of the failure, which ends the position of the
@@ -492,6 +517,34 @@ next
         by auto
       have False by (rule slots_exclusive[OF assms(3,4) fin _ dpos]) simp_all
       then show ?thesis ..
+    next
+      assume "generation (system_metadata (system_common sys')) \<noteq> generation (system_metadata (system_common sys))"
+        and "\<exists>candidate repository_data root_after shared_after sip_after.
+               root_fault_step
+                   (system_root sys)
+                   (root_view (system_common sys))
+                   (Some (Root_resolved candidate repository_data))
+                   root_after
+                   shared_after
+               \<and> sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after
+               \<and> sys' = sys\<lparr>
+                 system_root   := root_after,
+                 system_sip    := sip_after,
+                 system_common := root_inject shared_after (system_common sys)
+               \<rparr>"
+      then obtain candidate repository_data root_after shared_after sip_after where
+        rstep: "root_fault_step
+                    (system_root sys)
+                    (root_view (system_common sys))
+                    (Some (Root_resolved candidate repository_data))
+                    root_after
+                    shared_after"
+        and eq: "sys' = sys\<lparr>
+          system_root   := root_after,
+          system_sip    := sip_after,
+          system_common := root_inject shared_after (system_common sys)
+        \<rparr>" by blast
+      from adoption_leaves_failing[OF rstep] eq ended show ?thesis by simp
     qed
   next
     fix run rewrite_map new_data
@@ -627,6 +680,34 @@ next
                                                   rewrite_map
                                                   new_data)" by simp
       from delete_step_shape[OF dstep] this show ?thesis by auto
+    next
+      assume "generation (system_metadata (system_common sys')) \<noteq> generation (system_metadata (system_common sys))"
+        and "\<exists>candidate repository_data root_after shared_after sip_after.
+               root_fault_step
+                   (system_root sys)
+                   (root_view (system_common sys))
+                   (Some (Root_resolved candidate repository_data))
+                   root_after
+                   shared_after
+               \<and> sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after
+               \<and> sys' = sys\<lparr>
+                 system_root   := root_after,
+                 system_sip    := sip_after,
+                 system_common := root_inject shared_after (system_common sys)
+               \<rparr>"
+      then obtain candidate repository_data root_after shared_after sip_after where
+        rstep: "root_fault_step
+                    (system_root sys)
+                    (root_view (system_common sys))
+                    (Some (Root_resolved candidate repository_data))
+                    root_after
+                    shared_after"
+        and eq: "sys' = sys\<lparr>
+          system_root   := root_after,
+          system_sip    := sip_after,
+          system_common := root_inject shared_after (system_common sys)
+        \<rparr>" by blast
+      from adoption_leaves_failing[OF rstep] eq ended show ?thesis by simp
     qed
   qed
     then show ?thesis by (simp add: link_old_data_def)
