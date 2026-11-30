@@ -90,7 +90,9 @@ proof -
   from assms(2) have g2: "unresolved_intact (root_store (root_view (system_common sys)))
                             (root_metadata (root_view (system_common sys)))"
     by (simp add: system_guarantee_def root_fault_clauses_def)
-  from root_protects_stable_after_rely[OF root_environment[OF \<open>others_step Root_component sys sys'\<close>] g1 g2]
+  from assms(2) have g3: "inflight_references_present (system_root sys) (root_view (system_common sys))"
+    by (simp add: system_guarantee_def root_fault_clauses_def root_inflight_ok_def)
+  from root_protects_stable_after_rely[OF root_environment[OF \<open>others_step Root_component sys sys'\<close>] g1 g2 g3]
     system_step_frame_locals[OF assms(3)] assms(4)
   show ?thesis by simp
 qed
@@ -375,7 +377,7 @@ qed
 subsection \<open>The root protocol\<close>
 
 lemma root_step_new:
-  assumes guarantee: "root_guarantee local shared"
+  assumes guarantee: "root_guarantee local shared" and below: "inflight_roots_below local shared"
     and step: "root_protocol_step local shared event local' shared'"
   shows "root_protects local' shared'
          \<subseteq> root_protects local shared
@@ -402,7 +404,7 @@ proof -
     from alone(2) show ?thesis
     proof (elim disjE)
       assume "root_set_pending_generation local shared local' shared'"
-      from root_protects_claim[OF this guarantee] show ?thesis by (simp add: alone(1))
+      from root_protects_claim[OF this guarantee below] show ?thesis by (simp add: alone(1))
     next
       assume "root_ensure_safe_generation_exists local shared local' shared'"
       from root_protects_ensure_exists[OF this] show ?thesis by (simp add: alone(1))
@@ -420,7 +422,7 @@ proof -
     from root_protects_start[OF start(2)] show ?thesis by (simp add: start(1))
   next
     case (answer new)
-    from root_protects_commit[OF answer(2) guarantee]
+    from root_protects_commit[OF answer(2) guarantee below]
     show ?thesis by (simp add: answer(1))
   qed
 qed

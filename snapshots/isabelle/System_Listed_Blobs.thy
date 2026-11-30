@@ -22,6 +22,8 @@ proof (cases "Delete_component \<in> participants")
   then show ?thesis by (simp add: system_protected_views)
 next
   case True
+  from guarantee have below: "inflight_roots_below (system_root sys) (root_view (system_common sys))"
+    by (simp add: system_guarantee_def root_fault_clauses_def root_inflight_ok_def)
   from guarantee have root_g: "root_guarantee (system_root sys) (root_view (system_common sys))"
     and delete_g: "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
     by (simp_all add: system_guarantee_def)
@@ -220,7 +222,7 @@ next
       have "generation (root_metadata shared') = new" .
       with name have m2: "blob_name \<in> root_protects (system_root sys') shared'"
         by (simp add: root_protects_def root_kept_roots_def)
-      from subsetD[OF root_step_new[OF root_g rstep] m2]
+      from subsetD[OF root_step_new[OF root_g below rstep] m2]
       have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))" by simp
       then show ?thesis by (simp add: system_protected_views)
     qed

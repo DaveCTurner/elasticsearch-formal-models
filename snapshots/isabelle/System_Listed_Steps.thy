@@ -66,6 +66,7 @@ proof
     with sh meta bounds show "blob_name \<in> root_kept_roots (generation (root_metadata shared))
         \<union> safe_generation_blobs (root_store shared) (generation (root_metadata shared))
         \<union> unresolved_blobs (root_store shared) (root_metadata shared)
+        \<union> inflight_blobs local (root_store shared) (root_metadata shared)
         \<union> root_write_references (root_store shared) (root_operation local)"
       by (auto simp: root_kept_roots_def)
   next
@@ -73,6 +74,7 @@ proof
     show "blob_name \<in> root_kept_roots (generation (root_metadata shared))
         \<union> safe_generation_blobs (root_store shared) (generation (root_metadata shared))
         \<union> unresolved_blobs (root_store shared) (root_metadata shared)
+        \<union> inflight_blobs local (root_store shared) (root_metadata shared)
         \<union> root_write_references (root_store shared) (root_operation local)"
     proof (cases "candidate = generation (root_metadata shared)")
       case True
@@ -93,14 +95,34 @@ proof
     show "blob_name \<in> root_kept_roots (generation (root_metadata shared))
         \<union> safe_generation_blobs (root_store shared) (generation (root_metadata shared))
         \<union> unresolved_blobs (root_store shared) (root_metadata shared)
+        \<union> inflight_blobs local (root_store shared) (root_metadata shared)
         \<union> root_write_references (root_store shared) (root_operation local)"
       unfolding unresolved_blobs_def by blast
+  next
+    assume "blob_name \<in> inflight_blobs local' (root_store shared') (root_metadata shared')"
+    then obtain root_generation data where
+      range: "generation (root_metadata shared') < root_generation
+              \<and> root_generation \<le> pending_generation (root_metadata shared')"
+      and flight: "(root_generation, data) \<in> root_inflight local'"
+      and reach: "blob_name \<in> reachable_blobs (root_store shared') data"
+      by (auto simp: inflight_blobs_def)
+    from root_adopt_step_inflight[OF assms] flight have flight0: "(root_generation, data) \<in> root_inflight local"
+      by simp
+    from range sh meta bounds have "generation (root_metadata shared) < root_generation
+        \<and> root_generation \<le> pending_generation (root_metadata shared)" by auto
+    with flight0 reach store show "blob_name \<in> root_kept_roots (generation (root_metadata shared))
+        \<union> safe_generation_blobs (root_store shared) (generation (root_metadata shared))
+        \<union> unresolved_blobs (root_store shared) (root_metadata shared)
+        \<union> inflight_blobs local (root_store shared) (root_metadata shared)
+        \<union> root_write_references (root_store shared) (root_operation local)"
+      by (auto simp: inflight_blobs_def)
   next
     assume "blob_name \<in> root_write_references (root_store shared') (root_operation local')"
     with refs have False by simp
     then show "blob_name \<in> root_kept_roots (generation (root_metadata shared))
         \<union> safe_generation_blobs (root_store shared) (generation (root_metadata shared))
         \<union> unresolved_blobs (root_store shared) (root_metadata shared)
+        \<union> inflight_blobs local (root_store shared) (root_metadata shared)
         \<union> root_write_references (root_store shared) (root_operation local)"
       by simp
   qed
@@ -377,6 +399,8 @@ proof (cases "Root_component \<in> participants")
   then show ?thesis by (simp add: system_protected_views)
 next
   case True
+  from guarantee have below: "inflight_roots_below (system_root sys) (root_view (system_common sys))"
+    by (simp add: system_guarantee_def root_fault_clauses_def root_inflight_ok_def)
   from guarantee have root_g: "root_guarantee (system_root sys) (root_view (system_common sys))"
     and finalize_g: "finalizer_guarantee (system_finalize sys) (finalize_view (system_common sys))"
     and delete_g: "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
@@ -393,7 +417,7 @@ next
       and common: "system_common sys' = root_inject shared' (system_common sys)"
     have view': "root_view (system_common sys') = shared'" by (simp add: common root_view_inject)
     have "blob_name \<in> root_protects (system_root sys') shared'" using member by (simp add: view')
-    from subsetD[OF root_step_new[OF root_g \<open>root_protocol_step _ _ None _ _\<close>] this]
+    from subsetD[OF root_step_new[OF root_g below \<open>root_protocol_step _ _ None _ _\<close>] this]
     have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))" by simp
     then show ?thesis by (simp add: system_protected_views)
   next
@@ -447,7 +471,7 @@ next
                         (delete_view (system_common sys)))"
     have m: "blob_name \<in> root_protects (system_root sys') (root_view (system_common sys))"
       using member by (simp add: common)
-    from subsetD[OF root_step_new[OF root_g rstep] m]
+    from subsetD[OF root_step_new[OF root_g below rstep] m]
     have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))
           \<or> blob_name \<in> (case request of Write_index_gen request_generation request_data \<Rightarrow> reachable_blobs (system_store (system_common sys)) request_generation)"
       by (cases request) (auto simp: root_view_def)
@@ -507,7 +531,7 @@ next
       and common: "system_common sys' = root_inject shared' (system_common sys)"
     have view': "root_view (system_common sys') = shared'" by (simp add: common root_view_inject)
     have "blob_name \<in> root_protects (system_root sys') shared'" using member by (simp add: view')
-    from subsetD[OF root_step_new[OF root_g rstep] this]
+    from subsetD[OF root_step_new[OF root_g below rstep] this]
     have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))" by simp
     then show ?thesis by (simp add: system_protected_views)
   next
@@ -637,6 +661,8 @@ proof (cases "Finalize_component \<in> participants")
   then show ?thesis by (simp add: system_protected_views)
 next
   case True
+  from guarantee have below: "inflight_roots_below (system_root sys) (root_view (system_common sys))"
+    by (simp add: system_guarantee_def root_fault_clauses_def root_inflight_ok_def)
   from guarantee have root_g: "root_guarantee (system_root sys) (root_view (system_common sys))"
     and finalize_g: "finalizer_guarantee (system_finalize sys) (finalize_view (system_common sys))"
     by (simp_all add: system_guarantee_def)
