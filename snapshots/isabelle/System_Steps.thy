@@ -212,6 +212,11 @@ text \<open>
   current when the task runs); the entries are checked by the rule @{text create_snapshot} itself
   (@{text ensureSnapshotNameNotRunning}). The Java throws @{text SnapshotNameAlreadyInUseException},
   a failure that the model does not run on, as for the other guards of a create.
+
+  Assumption A14 (JAVA-14, Q5): the name of a create is also not the name of a snapshot in
+  @{const system_unresolved}, the data of a root blob that an ambiguous failure may have left above
+  the safe generation. The resolution adopts such a blob; without this guard a second create of
+  the name could finalize before the adoption and leave two snapshots with one name in the data.
 \<close>
 
 definition create_name_ok :: "system \<Rightarrow> sip_event option \<Rightarrow> bool"
@@ -220,7 +225,10 @@ definition create_name_ok :: "system \<Rightarrow> sip_event option \<Rightarrow
        \<longrightarrow> (\<forall>repository_data.
               repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
                 = Some repository_data
-              \<longrightarrow> snapshot_name_of snapshot_id \<notin> snapshot_name_of ` snapshots repository_data))"
+              \<longrightarrow> snapshot_name_of snapshot_id \<notin> snapshot_name_of ` snapshots repository_data)
+       \<and> (\<forall>snapshot_id keys. event = Some (Create_snapshot snapshot_id keys)
+            \<longrightarrow> (\<forall>repository_data \<in> system_unresolved sys.
+                  snapshot_name_of snapshot_id \<notin> snapshot_name_of ` snapshots repository_data)))"
 
 text \<open>
   The result that the master records when it accepts a shard's report: the generation the shard
