@@ -287,6 +287,32 @@ next
   then show ?thesis by (auto simp: removal_finish_record_def)
 qed
 
+text \<open>
+  DC-G3 and DC-G4 for a failed removal: an abandoned bulk delete changes the store only at the blobs it
+  was given, only by removing them, and never at a protected blob; every other blob stays as it was,
+  with its content, and the record no longer names the abandoned blobs, so the blobs that stayed are
+  orphans that no tail will remove.
+\<close>
+
+lemma dc_g3_abandon_leaves_orphans:
+  assumes "removal.reachable_state local shared"
+    and "removal_abandon key blobs containers local shared local' shared'"
+  shows "removal_store shared' blob_name = removal_store shared blob_name
+         \<or> (removal_store shared' blob_name = None \<and> blob_name \<in> blobs
+            \<and> blob_name \<notin> protected_blobs shared)"
+proof -
+  from removal_abandon_effect[OF assms(2)] obtain entry removed
+    where has_entry: "removal_records local key = Some entry"
+    and blobs: "blobs \<subseteq> removal_blobs_left entry"
+    and removed: "removed \<subseteq> blobs"
+    and shared': "shared' = shared\<lparr>removal_store := delete_blobs_effect removed (removal_store shared)\<rparr>"
+    by blast
+  have "removal_blobs_left entry \<inter> protected_blobs shared = {}"
+    using removal_guarantee_holds[OF assms(1)] has_entry
+    by (auto simp: removal_guarantee_def removal_unprotected_def)
+  with blobs removed shared' show ?thesis by (auto simp: delete_blobs_effect_def)
+qed
+
 text \<open>Hence a protected blob that is present is still present after any step.\<close>
 
 lemma dc_g2_protected_blob_stays:
