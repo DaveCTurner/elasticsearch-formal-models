@@ -330,6 +330,10 @@ proof -
         case (finalize_write_failed failed_id finalize_after shared_after sip_after)
         then have "finalize_after = None" using finalizer_fault_step_failure_ends by blast
         with finalize_write_failed emit show ?thesis by simp
+        next
+          case (root_fail_answer_finalize root_after snapshot_id expected existing new_data finalize_after sip_after)
+          then have "finalize_after = None" using finalizer_fault_step_publish_failed by blast
+          with root_fail_answer_finalize emit show ?thesis by simp
       qed (auto dest: finalizer_step_emit)
     qed
   qed

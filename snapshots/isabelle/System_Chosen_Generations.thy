@@ -862,14 +862,7 @@ proof -
       stored'
     show ?thesis by (simp add: finalize_view_def)
   next
-    assume "system_finalize sys' = None
-            \<and> (\<exists>snapshot_id shared'.
-                 finalizer_fault_step
-                     (system_finalize sys)
-                     (finalize_view (system_common sys))
-                     (Some (Finalize_failure_reported snapshot_id))
-                     None
-                     shared')"
+    assume "system_finalize sys' = None"
     then show ?thesis by (simp add: finalize_generations_used_def)
   qed
   have delete': "delete_generations_used (used_generations sys') (system_delete sys')"

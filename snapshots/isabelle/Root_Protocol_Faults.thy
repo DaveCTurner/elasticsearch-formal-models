@@ -1028,6 +1028,16 @@ lemma root_fault_alone_step_guarantee:
   shows "root_fault_guarantee local' shared'"
   using assms root_fault_step_guarantee unfolding root_fault_step_def root_fault_alone_step_def by blast
 
+text \<open>The answer @{const Publish_failed} ends the write: the operation goes, nothing else moves.\<close>
+
+lemma root_fault_step_answer_failed:
+  assumes "root_fault_step local shared (Some (Root_answered Publish_failed)) local' shared'"
+  shows "local' = local\<lparr>root_operation := None\<rparr> \<and> shared' = shared
+         \<and> root_operation local = Some Fail_publish"
+  using assms
+  unfolding root_fault_step_def root_protocol_step_def root_answer_publish_failed_def
+  by auto
+
 lemma root_fault_step_guarantee_protocol:
   assumes "root_fault_guarantee local shared" and "root_protocol_step
                                                        local

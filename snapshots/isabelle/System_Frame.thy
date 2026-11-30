@@ -152,7 +152,8 @@ lemma root_fault_moved:
   shows "root_fault_guarantee (system_root sys') (root_view (system_common sys'))"
   using assms
   by (cases rule: system_step.cases)
-     (auto intro: root_fault_step_guarantee_protocol root_fault_alone_step_guarantee)
+     (auto intro: root_fault_step_guarantee_protocol root_fault_alone_step_guarantee
+         root_fault_step_guarantee)
 
 lemma root_moved:
   assumes "system_step participants sys sys'" and "Root_component \<in> participants"
@@ -181,6 +182,10 @@ next
     using root_answered_keeps_store by (auto simp: root_view_def)
   with root_publish_finalize assms(3) show ?thesis
     by (auto simp: finalize_view_root_inject intro: finalizer_step_guarantee)
+next
+  case (root_fail_answer_finalize root_after snapshot_id expected existing new_data finalize_after sip_after)
+  with assms(3) show ?thesis
+    using finalizer_fault_step_guarantee[OF assms(3)] by auto
 next
   case (finalize_write_failed snapshot_id finalize_after shared_after sip_after)
   then have "finalizer_guarantee finalize_after shared_after"

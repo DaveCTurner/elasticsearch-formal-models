@@ -1,0 +1,6 @@
+case (root_fail_answer_finalize root_after snapshot_id expected existing new_data finalize_after sip_after)
+have S: "safe_generation sip_after = safe_generation (system_sip sys)"
+  using sip_step_safe_cases[OF root_fail_answer_finalize(5)] by simp
+have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
+  using root_fail_answer_finalize by simp
+show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use root_fail_answer_finalize S in auto)

@@ -121,14 +121,7 @@ lemma system_step_finalizer:
                                                          request_results))
                    \<longrightarrow> (\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
                                                                \<and> request_results = entry_shard_results entry)))
-         \<or> (system_finalize sys' = None
-            \<and> (\<exists>snapshot_id shared'.
-                 finalizer_fault_step
-                     (system_finalize sys)
-                     (finalize_view (system_common sys))
-                     (Some (Finalize_failure_reported snapshot_id))
-                     None
-                     shared'))"
+         \<or> (system_finalize sys' = None)"
   using assms
 proof (cases rule: system_step.cases)
   case (finalize_request request sip_after finalize_after)
@@ -143,6 +136,10 @@ next
   case (finalize_write_failed failed_id finalize_after shared_after sip_after)
   then have none: "finalize_after = None" using finalizer_fault_step_failure_ends by blast
   with finalize_write_failed show ?thesis by auto
+next
+  case (root_fail_answer_finalize root_after snapshot_id expected existing new_data finalize_after sip_after)
+  then have "finalize_after = None" using finalizer_fault_step_publish_failed by blast
+  with root_fail_answer_finalize show ?thesis by auto
 next
   case (finalize_alone finalize_after shared_after)
   then show ?thesis by auto
@@ -260,13 +257,7 @@ proof -
       from finalizer_step_live[OF assms(2,3,4,5) this] \<open>index \<in> finalize_indices (system_finalize sys')\<close>
       show ?thesis by auto
     next
-      assume "system_finalize sys' = None
-              \<and> (\<exists>snapshot_id shared'. finalizer_fault_step
-                                           (system_finalize sys)
-                                           (finalize_view (system_common sys))
-                                           (Some (Finalize_failure_reported snapshot_id))
-                                           None
-                                           shared')"
+      assume "system_finalize sys' = None"
       with \<open>index \<in> finalize_indices (system_finalize sys')\<close>
       show ?thesis by (simp add: finalize_indices_def)
     qed

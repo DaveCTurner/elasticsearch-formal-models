@@ -1,0 +1,21 @@
+case (root_fail_answer_finalize root_after snapshot_id expected existing new_data finalize_after sip_after)
+have root_none: "root_operation root_after = None"
+  using root_fault_step_answer_failed[OF root_fail_answer_finalize(2)] by simp
+show ?thesis
+  unfolding link_root_data_def
+proof (intro allI impI)
+  fix op data
+  assume "root_operation (system_root sys') = Some op"
+  with root_fail_answer_finalize root_none show "(\<exists>snapshot_id expected existing.
+          system_finalize sys' = Some (Finalizer_Contract.Await_publication
+                                           snapshot_id
+                                           expected
+                                           existing
+                                           data))
+      \<or> (\<exists>run rewrite_map.
+            system_delete sys' = Some (Delete_Snapshots_Contract.Await_publication
+                                           run
+                                           rewrite_map
+                                           data))"
+    by simp
+qed

@@ -242,6 +242,19 @@ lemma finalizer_fault_step_failure_ends:
     finalize_write_metadata_blob_failed_def finalize_receive_publish_failed_def
   by auto
 
+text \<open>The answer @{const Publish_failed} ends the finalize and changes nothing shared.\<close>
+
+lemma finalizer_fault_step_publish_failed:
+  assumes "finalizer_fault_step local shared (Some (Root_published Publish_failed)) local' shared'"
+  shows "local' = None \<and> shared' = shared
+         \<and> (\<exists>snapshot expected existing new_data.
+               local = Some (Await_publication snapshot expected existing new_data))"
+  using assms unfolding finalizer_fault_step_def finalizer_step_def finalize_read_existing_data_def
+    finalize_write_metadata_blob_def finalize_start_def finalize_send_write_index_gen_def
+    finalize_receive_published_def finalize_emit_cleanup_list_def
+    finalize_write_metadata_blob_failed_def finalize_receive_publish_failed_def
+  by auto
+
 lemma finalizer_fault_step_failure_writing:
   assumes "finalizer_fault_step
                local

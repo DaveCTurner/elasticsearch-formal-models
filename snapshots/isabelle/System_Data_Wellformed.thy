@@ -368,14 +368,7 @@ proof -
     from finalizer_step_data_wellformed[OF this finalize_wellformed] store_wellformed
     show ?thesis by simp
   next
-    assume "system_finalize sys' = None
-            \<and> (\<exists>snapshot_id shared'.
-                 finalizer_fault_step
-                     (system_finalize sys)
-                     (finalize_view (system_common sys))
-                     (Some (Finalize_failure_reported snapshot_id))
-                     None
-                     shared')"
+    assume "system_finalize sys' = None"
     then show ?thesis by (simp add: finalize_data_wellformed_def)
   qed
   moreover have "delete_data_wellformed (system_delete sys')"

@@ -270,6 +270,18 @@ text \<open>
   added to the store). Nothing references them, so the system records them as orphans.
 \<close>
 
+text \<open>
+  The blobs that a finalize whose root write failed leaves behind: the blobs its new data reaches
+  that the data it read did not reach (the snapshot's metadata blobs and data blobs). No root names
+  them; they are leaked (D81).
+\<close>
+
+definition failed_publish_orphans :: "finalize_local \<Rightarrow> repository_blob_store \<Rightarrow> blob_name set"
+  where "failed_publish_orphans local repository_store = (case local of
+    Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data) \<Rightarrow>
+      reachable_blobs repository_store new_data - reachable_blobs repository_store existing
+    | _ \<Rightarrow> {})"
+
 definition failed_delete_orphans ::
   "delete_local \<Rightarrow> repository_blob_store \<Rightarrow> repository_blob_store \<Rightarrow> blob_name set"
   where "failed_delete_orphans local before after =
@@ -402,6 +414,34 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
            system_common   := finalize_inject shared_after (system_common sys)
          \<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Finalize_component, Sip_component} sys sys'"
+  | root_fail_answer_finalize:
+      "\<lbrakk> root_fault_step
+             (system_root sys)
+             (root_view (system_common sys))
+             (Some (Root_answered Publish_failed))
+             root_after (root_view (system_common sys));
+         system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                         snapshot_id
+                                         expected
+                                         existing
+                                         new_data);
+         finalizer_fault_step
+             (system_finalize sys)
+             (finalize_view (system_common sys))
+             (Some (Root_published Publish_failed))
+             finalize_after (finalize_view (system_common sys));
+         sip_step (system_sip sys) (Some (Receive_finalize_response (Finalize_failed snapshot_id))) sip_after;
+         sys' = sys\<lparr>
+           system_root     := root_after,
+           system_finalize := finalize_after,
+           system_sip      := sip_after,
+           system_orphans  := system_orphans sys
+                              \<union> failed_publish_orphans
+                                    (system_finalize sys)
+                                    (finalize_store (finalize_view (system_common sys))),
+           system_handed   := system_handed sys \<union> failed_finalize_handed (system_sip sys) snapshot_id
+         \<rparr> \<rbrakk> \<Longrightarrow>
+       system_step {Root_component, Finalize_component, Sip_component} sys sys'"
   | delete_write_failed:
       "\<lbrakk> delete_write_shard_generation_failed
              key

@@ -137,6 +137,9 @@ next
     by (auto simp: finalize_writes_def finalizer_fault_step_def intro!: exI[of _ None] exI[of _ shared_after])
   then show ?thesis by simp
 next
+  case (root_fail_answer_finalize root_after snapshot_id expected existing new_data finalize_after sip_after)
+  then show ?thesis by simp
+next
   case (finalize_write_failed snapshot_id finalize_after shared_after sip_after)
   then have "finalize_writes participants sys sys'"
     by (auto simp: finalize_writes_def

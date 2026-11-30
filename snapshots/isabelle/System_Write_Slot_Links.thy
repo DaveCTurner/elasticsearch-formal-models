@@ -323,6 +323,10 @@ proof -
         case (finalize_write_failed snapshot_id finalize_after shared_after sip_after)
         then have "finalize_after = None" using finalizer_fault_step_failure_ends by blast
         with finalize_write_failed new show ?thesis by simp
+        next
+          case (root_fail_answer_finalize root_after snapshot_id expected existing new_data finalize_after sip_after)
+          then have "finalize_after = None" using finalizer_fault_step_publish_failed by blast
+          with root_fail_answer_finalize new show ?thesis by simp
       next
         case (finalize_request request sip_after finalize_after)
         from finalize_request have sstep: "sip_step
@@ -655,6 +659,10 @@ next
       case (finalize_write_failed snapshot_id finalize_after shared_after sip_after)
       then have "finalize_after = None" using finalizer_fault_step_failure_ends by blast
       with finalize_write_failed new show ?thesis by simp
+      next
+        case (root_fail_answer_finalize root_after snapshot_id expected existing new_data finalize_after sip_after)
+        then have "finalize_after = None" using finalizer_fault_step_publish_failed by blast
+        with root_fail_answer_finalize new show ?thesis by simp
     qed auto
   qed
 qed
