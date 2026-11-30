@@ -633,7 +633,8 @@ proof -
     then have subset: "snapshots data \<union> entry_snapshots (system_sip sys)
                        \<subseteq> snapshots (run_old run) \<union> entry_snapshots (system_sip sys)"
       by auto
-    from inj_on_subset[OF inj0 subset] position show ?thesis by simp
+    from position have hs: "history_sound (system_store (system_common sys)) data" by blast
+    from inj_on_subset[OF inj0 subset] hs show ?thesis by blast
   qed
 qed
 
@@ -733,7 +734,9 @@ proof (intro ballI impI)
       with sound0 inj0 show ?thesis by blast
     next
       assume flight': "(root_generation, member_data) \<in> root_inflight (system_root sys')"
-      from refs'[unfolded inflight_references_present_def, rule_format, OF flight' gt[unfolded root_view_def, simplified]]
+      from gt have gt_r: "generation (root_metadata (root_view (system_common sys'))) < root_generation"
+        by (simp add: root_view_def)
+      from refs'[unfolded inflight_references_present_def, rule_format, OF flight' gt_r]
       have reach': "reachable_blobs (system_store (system_common sys')) member_data
                     \<subseteq> present_blobs (system_store (system_common sys'))"
         by (simp add: references_present_def root_view_def)
