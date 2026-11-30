@@ -968,6 +968,83 @@ proof -
   qed
 qed
 
+lemma register_data_exists:
+  assumes "system_guarantee sys"
+  shows "\<exists>data. register_data sys = Some data"
+proof -
+  from assms have "intact (root_store (root_view (system_common sys))) (generation (root_metadata (root_view (system_common sys))))"
+    by (simp add: system_guarantee_def root_guarantee_def root_safe_generation_intact_def)
+  then show ?thesis by (auto simp: intact_def register_data_def root_view_def)
+qed
+
+lemma link_unresolved_shape_step:
+  assumes guarantee: "system_guarantee sys" and roots: "link_unresolved_roots sys"
+    and shape: "link_unresolved_shape sys" and finalize_data: "link_finalize_data sys"
+    and rg': "root_guarantee (system_root sys') (root_view (system_common sys'))"
+    and step: "system_step participants sys sys'"
+  shows "link_unresolved_shape sys'"
+  unfolding link_unresolved_shape_def
+proof (intro allI impI)
+  fix repository_data old
+  assume member': "repository_data \<in> system_unresolved sys'" and reg': "register_data sys' = Some old"
+  show "(\<exists>snapshot_id results metas. snapshot_id \<notin> snapshots old
+            \<and> repository_data = add_snapshot snapshot_id results metas old)
+        \<or> (\<exists>(run :: delete_run) rewrite_map. old = run_old run
+              \<and> repository_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) old)"
+  proof (cases "system_unresolved sys = {}")
+    case False
+    from frozen_step[OF guarantee roots False _ step] member' have
+      same: "system_unresolved sys' = system_unresolved sys"
+      and gen: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
+      by auto
+    from register_data_exists[OF guarantee] obtain data0 where reg0: "register_data sys = Some data0" by blast
+    from register_data_kept[OF guarantee rg' step gen reg0] reg' have "old = data0" by simp
+    from shape[unfolded link_unresolved_shape_def, rule_format, of repository_data old] member' same reg0 \<open>old = data0\<close>
+    show ?thesis by simp
+  next
+    case True
+    from roots have quiet: "system_unresolved sys \<noteq> {} \<longrightarrow> root_quiet_operation (root_operation (system_root sys))"
+      by (simp add: link_unresolved_roots_def)
+    from roots have r4: "root_failing_operation (root_operation (system_root sys))
+                         \<longrightarrow> generation (system_metadata (system_common sys))
+                               < pending_generation (system_metadata (system_common sys))
+                         \<longrightarrow> old_data_awaiting sys"
+      by (simp add: link_unresolved_roots_def)
+    from guarantee have rfg_fin: "finalizer_guarantee (system_finalize sys) (finalize_view (system_common sys))"
+      and dg: "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
+      by (simp_all add: system_guarantee_def)
+    from step member' True show ?thesis
+    proof (cases rule: system_step.cases)
+      case (root_fail_answer_finalize root_after snapshot_id expected existing new_data finalize_after sip_after)
+      from root_fault_step_answer_failed[OF root_fail_answer_finalize(2)] have
+        op: "root_operation (system_root sys) = Some Fail_publish" by simp
+      from root_fail_answer_finalize(6) member' True have lt: "generation (system_metadata (system_common sys))
+            < pending_generation (system_metadata (system_common sys))" and eq: "repository_data = new_data"
+        by (auto split: if_splits)
+      from r4 op lt have oda: "old_data_awaiting sys" by (simp add: root_failing_operation_def)
+      from oda root_fail_answer_finalize(3) have "register_data sys = Some existing"
+        by (auto simp: old_data_awaiting_def)
+      with reg' root_fail_answer_finalize(6) have old: "old = existing" by (simp add: register_data_def)
+      from finalize_data[unfolded link_finalize_data_def] root_fail_answer_finalize(3) eq old
+      show ?thesis by (auto simp: finalize_data_from_entry_def)
+    next
+      case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
+      from root_fault_step_answer_failed[OF root_fail_answer_delete(2)] have
+        op: "root_operation (system_root sys) = Some Fail_publish" by simp
+      from root_fail_answer_delete(6) member' True have lt: "generation (system_metadata (system_common sys))
+            < pending_generation (system_metadata (system_common sys))" and eq: "repository_data = new_data"
+        by (auto split: if_splits)
+      from r4 op lt have oda: "old_data_awaiting sys" by (simp add: root_failing_operation_def)
+      from oda root_fail_answer_delete(3) have "register_data sys = Some (run_old run)"
+        by (auto simp: old_data_awaiting_def)
+      with reg' root_fail_answer_delete(6) have old: "old = run_old run" by (simp add: register_data_def)
+      from dg root_fail_answer_delete(3) have "new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)"
+        by (simp add: delete_guarantee_def delete_view_def)
+      with eq old show ?thesis by blast
+    qed auto
+  qed
+qed
+
 lemma link_unresolved_step:
   assumes "system_reachable sys" and "system_guarantee sys" and "live_set sys"
     and "live_set_base sys'"
