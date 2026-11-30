@@ -451,7 +451,7 @@ next
   assume "root_write_index_blob local shared local' shared'"
   then obtain repository_data expected new response repository_store' where
     written: "(response, repository_store') \<in>
-        write_blob
+        write_blob_atomic
             True
             (Index_generation_blob new)
             (Repository_data_blob repository_data)
@@ -462,11 +462,11 @@ next
   show ?thesis
   proof (cases "root_store shared (Index_generation_blob new)")
     case None
-    from write_blob_create_if_absent_absent[OF written None not_failed] shared' None
+    from write_blob_atomic_create_if_absent_absent[OF written None not_failed] shared' None
     show ?thesis by auto
   next
     case (Some existing)
-    from write_blob_create_if_absent_exists[OF written Some] shared'
+    from write_blob_atomic_create_if_absent_exists[OF written Some] shared'
     show ?thesis by auto
   qed
 next
@@ -647,8 +647,12 @@ proof -
                                                                 (snd key)
                                                                 new_uuid
                     \<mapsto> Shard_generation_content
-                          (retain_entries (surviving_names (run_old run) (run_targets run) (fst key)) entries))"
-    using write_blob_store_cases[OF written] by (auto simp: write_blob_effect_def)
+                          (retain_entries (surviving_names (run_old run) (run_targets run) (fst key)) entries))
+                \<or> repository_store' = (delete_store shared)(Shard_generation_blob
+                                                                (fst key)
+                                                                (snd key)
+                                                                new_uuid \<mapsto> Partial_blob_content)"
+    using write_blob_store_cases[OF written] absent by (auto simp: write_blob_effect_def)
   show "delete_store shared' = delete_store shared
         \<or> (\<exists>index shard uuid content.
               delete_store shared (Shard_generation_blob index shard uuid) = None
@@ -661,17 +665,29 @@ proof -
     assume "repository_store' = delete_store shared"
     then show ?thesis using shared' by simp
   next
-    assume store: "repository_store' = (delete_store shared)(Shard_generation_blob
-                                                                 (fst key)
-                                                                 (snd key)
-                                                                 new_uuid
+    assume "repository_store' = (delete_store shared)(Shard_generation_blob (fst key) (snd key) new_uuid
+          \<mapsto> Shard_generation_content
+                (retain_entries (surviving_names (run_old run) (run_targets run) (fst key)) entries))
+          \<or> repository_store' = (delete_store shared)(Shard_generation_blob (fst key) (snd key) new_uuid
+                                                       \<mapsto> Partial_blob_content)"
+    then show ?thesis
+    proof (elim disjE)
+      assume store: "repository_store' = (delete_store shared)(Shard_generation_blob (fst key) (snd key) new_uuid
           \<mapsto> Shard_generation_content
                 (retain_entries (surviving_names (run_old run) (run_targets run) (fst key)) entries))"
-    show ?thesis
-      by (rule disjI2, rule exI[of _ "fst key"], rule exI[of _ "snd key"], rule exI[of _ new_uuid],
-          rule exI[of _ "Shard_generation_content
-                (retain_entries (surviving_names (run_old run) (run_targets run) (fst key)) entries)"])
-         (use absent fresh store shared' in \<open>simp add: content_fits_def\<close>)
+      show ?thesis
+        by (rule disjI2, rule exI[of _ "fst key"], rule exI[of _ "snd key"], rule exI[of _ new_uuid],
+            rule exI[of _ "Shard_generation_content
+                  (retain_entries (surviving_names (run_old run) (run_targets run) (fst key)) entries)"])
+           (use absent fresh store shared' in \<open>simp add: content_fits_def\<close>)
+    next
+      assume store: "repository_store' = (delete_store shared)(Shard_generation_blob (fst key) (snd key) new_uuid
+                                                       \<mapsto> Partial_blob_content)"
+      show ?thesis
+        by (rule disjI2, rule exI[of _ "fst key"], rule exI[of _ "snd key"], rule exI[of _ new_uuid],
+            rule exI[of _ Partial_blob_content])
+           (use absent fresh store shared' in \<open>simp add: content_fits_def\<close>)
+    qed
   qed
   show "chosen_uuids shared \<subseteq> chosen_uuids shared'" using shared' by auto
 qed

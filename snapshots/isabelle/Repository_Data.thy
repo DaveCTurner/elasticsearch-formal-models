@@ -202,11 +202,17 @@ lemma listed_files_with_added_snapshot_subset:
   "listed_files (with_added_snapshot entries name files) \<subseteq> listed_files entries \<union> files"
   by (auto simp: listed_files_def with_added_snapshot_def split: if_splits)
 
-text \<open>The kind of content a blob name holds.\<close>
+text \<open>
+  The kind of content a blob name holds. A partial blob (@{const Partial_blob_content}) is the
+  content that a failed write left under a name, whatever the name: it fits every name, as the
+  kind of the content it should have had is lost, and it is never read as one (it is not present,
+  @{text present_blobs}).
+\<close>
 
 definition content_fits :: "blob_name \<Rightarrow> blob_content \<Rightarrow> bool"
   where "content_fits blob_name content =
-    (case blob_name of
+    (content = Partial_blob_content \<or>
+     (case blob_name of
        Index_generation_blob generation \<Rightarrow>
          (case content of Repository_data_blob repository_data \<Rightarrow> True | _ \<Rightarrow> False)
      | Snapshot_info_blob snapshot \<Rightarrow> content = Snapshot_info
@@ -216,7 +222,7 @@ definition content_fits :: "blob_name \<Rightarrow> blob_content \<Rightarrow> b
          (case content of Shard_generation_content entries \<Rightarrow> True | _ \<Rightarrow> False)
      | Shard_snapshot_blob index shard snapshot \<Rightarrow>
          (case content of Shard_snapshot_content files \<Rightarrow> True | _ \<Rightarrow> False)
-     | Data_blob index shard uuid \<Rightarrow> content = Data_content)"
+     | Data_blob index shard uuid \<Rightarrow> content = Data_content))"
 
 subsection \<open>The reference graph\<close>
 
@@ -547,7 +553,7 @@ lemma shard_generation_blob_ok_reachable:
   assumes "reachable_blobs repository_store repository_data \<subseteq> present_blobs repository_store"
     and "shard_generations repository_data index shard = Some (Shard_generation uuid)"
     and "\<forall>blob_name content. repository_store blob_name = Some content
-           \<longrightarrow> content \<noteq> Partial_blob_content \<longrightarrow> content_fits blob_name content"
+           \<longrightarrow> content_fits blob_name content"
   shows "shard_generation_blob_ok repository_store index shard uuid"
 proof -
   have root: "Shard_generation_blob index shard uuid \<in> referenced_blobs repository_data"
@@ -560,7 +566,7 @@ proof -
     by (auto simp: present_blobs_def)
   with assms(3) have "content_fits (Shard_generation_blob index shard uuid) content" by blast
   then obtain entries where entries: "content = Shard_generation_content entries"
-    by (cases content) (auto simp: content_fits_def)
+    by (cases content) (use complete in \<open>auto simp: content_fits_def\<close>)
   have "stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs repository_store"
   proof
     fix blob_name
@@ -645,7 +651,7 @@ lemma intact_restorable:
     and "repository_data_at repository_store generation = Some repository_data"
     and "snapshot \<in> snapshots repository_data"
     and "\<forall>blob_name content. repository_store blob_name = Some content
-           \<longrightarrow> content \<noteq> Partial_blob_content \<longrightarrow> content_fits blob_name content"
+           \<longrightarrow> content_fits blob_name content"
   shows "restorable repository_store generation snapshot"
 proof -
   from assms(1,2) have reachable:
@@ -670,7 +676,7 @@ proof -
       by (auto simp: present_blobs_def)
     with assms(4) have "content_fits (Shard_snapshot_blob index shard snapshot) content" by blast
     then obtain files where files: "content = Shard_snapshot_content files"
-      by (cases content) (auto simp: content_fits_def)
+      by (cases content) (use complete in \<open>auto simp: content_fits_def\<close>)
     have "stored_data_blobs index shard files \<subseteq> present_blobs repository_store"
     proof
       fix blob_name
