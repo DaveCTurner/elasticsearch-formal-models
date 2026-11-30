@@ -245,6 +245,23 @@ definition create_name_ok :: "system \<Rightarrow> sip_event option \<Rightarrow
                     snapshot_name_of snapshot_id \<notin> snapshot_name_of ` snapshots repository_data)))"
 
 text \<open>
+  The source of a clone is a snapshot of the repository data of the safe generation
+  (@{text cloneSnapshot}, @{text "SnapshotsService.java:464-468"}: the source is found in the data the task
+  carries) and the shards of the clone are shards of that snapshot in the data (the shard counts of the
+  source's indices, @{text "SnapshotsService.java:576-587"}; the clone has no other shards). The refusal to
+  clone a snapshot that a delete entry holds is a guard of the rule @{text create_snapshot}.
+\<close>
+
+definition create_source_ok :: "system \<Rightarrow> sip_event option \<Rightarrow> bool"
+  where "create_source_ok sys event =
+    (\<forall>snapshot_id source_id keys. event = Some (Create_snapshot snapshot_id (Some source_id) keys)
+       \<longrightarrow> (\<exists>repository_data.
+              repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+                = Some repository_data
+              \<and> source_id \<in> snapshots repository_data
+              \<and> keys \<subseteq> snapshot_shards repository_data source_id))"
+
+text \<open>
   The result that the master records when it accepts a shard's report: the generation the shard
   reported, for the snapshot and the shard.
 \<close>
@@ -360,6 +377,21 @@ definition failed_delete_publish_orphans :: "delete_local \<Rightarrow> blob_nam
 
 subsection \<open>The step relation\<close>
 
+text \<open>
+  The statuses that the master publishes for a started shard of an entry: the @{text INIT} status the
+  data node starts from and, for the entry of a clone, the @{const Clone_shard_status} that names the
+  snapshot the shard is copied from. The master runs the clone of a shard itself
+  (@{text runReadyShardClone}), in the shard snapshotter's record of the model.
+\<close>
+
+definition publish_statuses ::
+  "snapshot_entry \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow> shard_generation \<Rightarrow> data_node_status set \<Rightarrow> data_node_status set"
+  where "publish_statuses entry index shard previous statuses =
+    insert (Init_shard_snapshot_status (snapshot entry) index shard previous)
+      (case clone_source entry of
+         None \<Rightarrow> statuses
+       | Some source_id \<Rightarrow> insert (Clone_shard_status (snapshot entry) source_id index shard) statuses)"
+
 inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> system \<Rightarrow> bool"
   where
     sip_alone:
@@ -368,6 +400,7 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
          event_snapshots event \<inter> system_created sys = {};
          create_indices_ok sys event;
          create_name_ok sys event;
+         create_source_ok sys event;
          sys' = sys\<lparr>
            system_sip            := sip_after,
            system_created        := system_created sys \<union> event_snapshots event,
@@ -378,11 +411,11 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
       "\<lbrakk> snapshot_status_entry \<in> set (entries (system_sip sys)); \<not> aborted snapshot_status_entry;
          shards snapshot_status_entry (snapshot_status_index, snapshot_status_shard) = Some (Shard_Snapshot_Status.Shard_init snapshot_status_previous);
          sys' = sys\<lparr>system_common := (system_common sys)\<lparr>system_snapshot_statuses :=
-                   insert (Init_shard_snapshot_status
-                               (snapshot snapshot_status_entry)
-                               snapshot_status_index
-                               snapshot_status_shard
-                               snapshot_status_previous)
+                   publish_statuses
+                     snapshot_status_entry
+                     snapshot_status_index
+                     snapshot_status_shard
+                     snapshot_status_previous
                      (system_snapshot_statuses (system_common sys))\<rparr>\<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Sip_component} sys sys'"
   | shard_alone:

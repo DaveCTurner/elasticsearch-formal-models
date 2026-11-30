@@ -245,6 +245,8 @@ lemma shard_step_chosen:
     write_generation_blob_def upload_data_blob_def write_shard_level_snapshot_blob_def
     report_shard_result_def fail_shard_snapshot_def fail_read_history_def fail_write_generation_def
     fail_upload_data_def fail_write_shard_level_snapshot_blob_def abandon_shard_snapshot_def answer_shard_status_def
+    start_shard_clone_def write_clone_snapshot_blob_def write_clone_generation_blob_def
+    fail_write_clone_snapshot_blob_def fail_write_clone_generation_blob_def
   by auto
 
 lemma delete_step_chosen:
@@ -290,6 +292,12 @@ proof -
     case (Report_result snapshot index shard new history)
     with assms(3,4) have "uuid = new" by auto
     with chosen Report_result show ?thesis by auto
+  next
+    case (Clone_write_snapshot snapshot index shard history files)
+    with assms(3) show ?thesis by simp
+  next
+    case (Clone_write_generation snapshot index shard history files)
+    with assms(3,4) show ?thesis by auto
   qed
 qed
 
@@ -411,6 +419,45 @@ next
   from write_blob_frame[OF written] store' assms(2)
   show ?thesis by simp
 next
+  assume "start_shard_clone records shared records' shared'"
+  then have "shared' = shared" by (rule start_shard_clone_shared)
+  with assms(2) show ?thesis by auto
+next
+  assume "write_clone_snapshot_blob records shared records' shared'"
+  then obtain index' shard' snapshot files repository_store' where
+    written: "(Write_succeeded, repository_store') \<in>
+        write_blob
+            False
+            (Shard_snapshot_blob index' shard' snapshot)
+            (Shard_snapshot_content files)
+            (shard_store shared)"
+    and store': "shard_store shared' = repository_store'"
+    unfolding write_clone_snapshot_blob_def by auto
+  from write_blob_frame[OF written] store' assms(2)
+  show ?thesis by simp
+next
+  assume "write_clone_generation_blob records shared records' shared'"
+  then obtain index' shard' new_generation content repository_store' where
+    written: "(Write_succeeded, repository_store') \<in>
+        write_blob
+            False
+            (Shard_generation_blob index' shard' new_generation)
+            content
+            (shard_store shared)"
+    and fresh: "new_generation \<notin> chosen_uuids shared"
+    and store': "shard_store shared' = repository_store'"
+    unfolding write_clone_generation_blob_def by auto
+  show ?thesis
+  proof (cases "Shard_generation_blob index shard uuid
+                = Shard_generation_blob index' shard' new_generation")
+    case True
+    then show ?thesis using fresh by simp
+  next
+    case False
+    from write_blob_frame[OF written False] store' assms(2)
+    show ?thesis by simp
+  qed
+next
   fix snapshot index' shard' new
   assume "report_shard_result snapshot index' shard' new records shared records' shared'"
   with assms(2) show ?thesis unfolding report_shard_result_def by auto
@@ -419,6 +466,70 @@ next
   assume "fail_shard_snapshot snapshot index' shard' records shared records' shared'"
   then show ?thesis unfolding fail_shard_snapshot_def
   proof (elim disjE)
+    assume "fail_write_clone_snapshot_blob snapshot index' shard' records shared records' shared'"
+    then obtain history files repository_store' where
+      written: "(Write_failed, repository_store') \<in> write_blob
+                                                        False
+                                                        (Shard_snapshot_blob index' shard' snapshot)
+                                                        (Shard_snapshot_content files)
+                                                        (shard_store shared)"
+      and "shared' = answer_shard_status
+                         snapshot
+                         index'
+                         shard'
+                         (shared\<lparr>
+                           shard_store    := repository_store',
+                           overwrote_blob := (overwrote_blob shared
+                                              \<or> shard_store shared (Shard_snapshot_blob
+                                                                        index'
+                                                                        shard'
+                                                                        snapshot) \<noteq> None)
+                         \<rparr>)"
+      unfolding fail_write_clone_snapshot_blob_def by blast
+    then have store': "shard_store shared' = repository_store'" by (simp add: answer_shard_status_def)
+    from failed_write_frame[OF written] store' assms(2)
+    show ?thesis by (auto split: if_splits)
+  next
+    assume "fail_write_clone_generation_blob snapshot index' shard' records shared records' shared'"
+    then obtain history files new_generation repository_store' where
+      written: "(Write_failed, repository_store') \<in> write_blob
+                                                        False
+                                                        (Shard_generation_blob
+                                                             index'
+                                                             shard'
+                                                             new_generation)
+                                                        (Shard_generation_content (with_added_snapshot
+                                                                                       history
+                                                                                       (snapshot_name_of snapshot)
+                                                                                       files))
+                                                        (shard_store shared)"
+      and fresh: "new_generation \<notin> chosen_uuids shared"
+      and shared': "shared' = answer_shard_status
+                                  snapshot
+                                  index'
+                                  shard'
+                                  (shared\<lparr>
+                                    shard_store    := repository_store',
+                                    chosen_uuids   := insert new_generation (chosen_uuids shared),
+                                    overwrote_blob := (overwrote_blob shared
+                                                       \<or> shard_store shared (Shard_generation_blob
+                                                                                 index'
+                                                                                 shard'
+                                                                                 new_generation) \<noteq> None)
+                                  \<rparr>)"
+      unfolding fail_write_clone_generation_blob_def by blast
+    from shared' have store': "shard_store shared' = repository_store'" by (simp add: answer_shard_status_def)
+    show ?thesis
+    proof (cases "Shard_generation_blob index shard uuid
+                  = Shard_generation_blob index' shard' new_generation")
+      case True
+      then show ?thesis using fresh by simp
+    next
+      case False
+      from failed_write_frame[OF written] store' assms(2) False
+      show ?thesis by (auto split: if_splits)
+    qed
+  next
     assume "fail_read_history snapshot index' shard' records shared records' shared'"
     with assms(2) show ?thesis unfolding fail_read_history_def answer_shard_status_def by auto
   next

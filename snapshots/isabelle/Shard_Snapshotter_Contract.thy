@@ -357,6 +357,20 @@ definition start_shard_clone ::
        \<and> records' = records((index, shard) \<mapsto> Clone_write_snapshot snapshot index shard history files)
        \<and> shared' = shared\<lparr>shard_store := store_after_source\<rparr>)"
 
+lemma start_shard_clone_shared:
+  assumes "start_shard_clone records shared records' shared'"
+  shows "shared' = shared"
+proof -
+  from assms obtain index shard previous history files source store_after_history store_after_source where
+    "shared' = shared\<lparr>shard_store := store_after_source\<rparr>"
+    and "(Blob_content (Shard_generation_content history), store_after_history) \<in>
+           read_blob (Shard_generation_blob index shard previous) (shard_store shared)"
+    and "(Blob_content (Shard_snapshot_content files), store_after_source) \<in>
+           read_blob (Shard_snapshot_blob index shard source) store_after_history"
+    unfolding start_shard_clone_def by blast
+  then show ?thesis using read_blob_store by (metis shard_shared.surjective shard_shared.update_convs(1))
+qed
+
 text \<open>
   The write of the target's shard-level @{text "snap-<target uuid>.dat"} blob (@{text "BlobStoreRepository.java:737-742"}),
   the source's blob with the target's name: the same file list, and no data blob is written. It comes
