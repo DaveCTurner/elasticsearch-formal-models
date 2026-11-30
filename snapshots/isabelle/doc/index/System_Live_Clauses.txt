@@ -16,3 +16,12 @@ lemma system_step_safe_generation L203-L216
 definition live_publications L226-L239
 lemma live_publications_initial L241-L248
 lemma live_publications_step L250-L399
+lemma cleanup_list_blobs(1) L409-L431
+lemma cleanup_list_blobs(2) L409-L431
+lemma cleanup_list_blobs(3) L409-L431
+lemma cleanup_list_blobs(4) L409-L431
+lemma cleanup_list_containers(1) L433-L438
+lemma cleanup_list_containers(2) L433-L438
+lemma cleanup_list_containers(3) L433-L438
+lemma cleanup_ready_entries L440-L445
+lemma cleanup_list_fresh L447-L459

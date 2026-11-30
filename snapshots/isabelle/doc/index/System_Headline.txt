@@ -12,3 +12,6 @@ theorem scheduling_exclusion(1) L233-L237
 theorem scheduling_exclusion(2) L233-L237
 theorem scheduling_exclusion(3) L233-L237
 theorem scheduling_exclusion(4) L233-L237
+theorem repository_cleanup_list_unreferenced L250-L261
+theorem repository_cleanup_containers_unprotected L263-L290
+theorem repository_cleanup_keeps_restorable_blobs L292-L297

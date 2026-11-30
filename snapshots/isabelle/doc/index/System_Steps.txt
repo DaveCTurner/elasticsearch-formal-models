@@ -24,8 +24,11 @@ lemma publish_statuses_init L395-L405
 lemma init_status_not_clone L407-L414
 lemma publish_statuses_subset L416-L417
 lemma publish_statuses_other L419-L428
-inductive system_step L430-L769
-definition system.reachable L773-L776
-definition system_any_step L773-L776
-abbreviation system_reachable L778-L779
-definition others_step L788-L792
+definition held_indices L447-L451
+definition repository_cleanup_removals L453-L464
+definition repository_cleanup_ready L476-L484
+inductive system_step L486-L841
+definition system.reachable L845-L848
+definition system_any_step L845-L848
+abbreviation system_reachable L850-L851
+definition others_step L860-L864

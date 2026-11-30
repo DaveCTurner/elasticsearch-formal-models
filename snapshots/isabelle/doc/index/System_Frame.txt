@@ -22,6 +22,6 @@ lemma finalize_moved L164-L197
 lemma delete_moved L199-L234
 lemma restore_moved L236-L240
 lemma removal_guarantee_protected_shrinks L250-L261
-lemma removal_moved L263-L305
-definition either L307-L308
-lemma system_step_root_cases L310-L369
+lemma removal_moved L263-L312
+definition either L314-L315
+lemma system_step_root_cases L317-L376
