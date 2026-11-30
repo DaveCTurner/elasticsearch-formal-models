@@ -446,7 +446,7 @@ lemma sip_step_held:
   using assms(1)
 proof (cases rule: sip_step.cases)
   case (create_snapshot snapshot_id source keys)
-  from held_create[of _ state snapshot_id keys key some_generation] assms(2) create_snapshot
+  from held_create[of _ state snapshot_id keys source key some_generation] assms(2) create_snapshot
   show ?thesis by auto
 next
   case (update_shard_snapshot_status snapshot_id index shard generation before entry after previous)
