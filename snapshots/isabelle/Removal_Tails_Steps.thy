@@ -56,7 +56,8 @@ proof -
                     \<rparr>"
     and "shared' = shared\<lparr>removal_store := repository_store'\<rparr>"
     by (auto simp: removal_abandon_def)
-  from deleted \<open>response = Blob_Container.Delete_failed\<close> obtain removed
+  from deleted \<open>response = Blob_Container.Delete_failed\<close>
+  obtain removed
     where "removed \<subseteq> blobs"
     and "repository_store' = delete_blobs_effect removed (removal_store shared)"
     by (auto elim: delete_blobs_cases)
@@ -358,9 +359,9 @@ proof -
       proof (cases "other_key = key")
         case True
         with other local' have other_entry: "other_entry = entry\<lparr>
-                          removal_blobs_left      := removal_blobs_left entry - blobs,
-                          removal_containers_left := removal_containers_left entry - containers
-                        \<rparr>" by simp
+          removal_blobs_left      := removal_blobs_left entry - blobs,
+          removal_containers_left := removal_containers_left entry - containers
+        \<rparr>" by simp
         from unprotected' has_entry
         have "removal_blobs_left entry \<inter> protected_blobs shared' = {}"
           and "container_blobs (removal_store shared') (removal_containers_left entry)
@@ -426,13 +427,13 @@ proof -
                                              local'
                                              shared')
                       \<or> (\<exists>key blobs containers. removal_abandon
-                                                     key
-                                                     blobs
-                                                     containers
-                                                     local
-                                                     shared
-                                                     local'
-                                                     shared')
+                                                    key
+                                                    blobs
+                                                    containers
+                                                    local
+                                                    shared
+                                                    local'
+                                                    shared')
                       \<or> (\<exists>key. removal_finish_record key local shared local' shared')"
     unfolding removal_step_def by blast
   then show ?thesis

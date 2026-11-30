@@ -266,7 +266,14 @@ definition removal_step ::
      \<or> (event = None
         \<and> ((\<exists>key blob_name. removal_remove_blob key blob_name local shared local' shared')
            \<or> (\<exists>key container. removal_list_container key container local shared local' shared')
-           \<or> (\<exists>key blobs containers. removal_abandon key blobs containers local shared local' shared')
+           \<or> (\<exists>key blobs containers. removal_abandon
+                                         key
+                                         blobs
+                                         containers
+                                         local
+                                         shared
+                                         local'
+                                         shared')
            \<or> (\<exists>key. removal_finish_record key local shared local' shared'))))"
 
 text \<open>

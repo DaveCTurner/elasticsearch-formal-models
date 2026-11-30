@@ -125,17 +125,18 @@ proof -
                   shared_after"
       and "system_common sys' = removal_inject shared_after (system_common sys)"
       by (auto simp: removal_writes_def)
-    from system_removal.removal_step_shared_cases[OF removal_g step'] show ?thesis
+    from system_removal.removal_step_shared_cases[OF removal_g step']
+    show ?thesis
     proof
       assume "shared_after = removal_shared_of sys"
       with \<open>system_common sys' = _\<close> show ?thesis
         by (auto simp: removal_inject_def removal_shared_of_def store_extends_refl)
     next
       assume "\<exists>removed key entry. removal_records (system_removal sys) key = Some entry
-                \<and> removed \<subseteq> removal_blobs_left entry
-                \<and> removed \<inter> system_protected (removal_shared_of sys) = {}
-                \<and> shared_after = (removal_shared_of sys)
-                    \<lparr>removal_store := delete_blobs_effect removed (removal_store (removal_shared_of sys))\<rparr>"
+                                  \<and> removed \<subseteq> removal_blobs_left entry
+                                  \<and> removed \<inter> system_protected (removal_shared_of sys) = {}
+                                  \<and> shared_after = (removal_shared_of sys)
+                                      \<lparr>removal_store := delete_blobs_effect removed (removal_store (removal_shared_of sys))\<rparr>"
       then obtain removed key entry where "removal_records (system_removal sys) key = Some entry"
         and "removed \<subseteq> removal_blobs_left entry"
         and "removed \<inter> system_protected (removal_shared_of sys) = {}"

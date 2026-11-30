@@ -79,6 +79,13 @@ lemma removal_remove_blob_added:
   using assms unfolding system_removal.removal_remove_blob_def
   by (auto split: if_splits)
 
+lemma removal_abandon_added:
+  assumes "system_removal.removal_abandon key0 blobs0 containers0 local shared local' shared'"
+    and "removal_records local' key = Some entry" and "blob_name \<in> removal_blobs_left entry"
+  shows "\<exists>entry0. removal_records local key = Some entry0 \<and> blob_name \<in> removal_blobs_left entry0"
+  using assms unfolding system_removal.removal_abandon_def
+  by (auto split: if_splits)
+
 lemma removal_finish_added:
   assumes "system_removal.removal_finish_record key0 local shared local' shared'"
     and "removal_records local' key = Some entry" and "blob_name \<in> removal_blobs_left entry"
@@ -158,6 +165,10 @@ next
   from removal_list_container_added[OF this assms(2,3)]
   show ?thesis by blast
 next
+  fix key1 blobs1 containers1
+  assume "system_removal.removal_abandon key1 blobs1 containers1 local shared local' shared'"
+  from removal_abandon_added[OF this assms(2,3)] show ?thesis by blast
+next
   fix key1
   assume "system_removal.removal_finish_record key1 local shared local' shared'"
   from removal_finish_added[OF this assms(2,3)] show ?thesis by blast
@@ -205,6 +216,8 @@ next
   fix key1 blob1 assume "Some event = None" then show ?thesis by simp
 next
   fix key1 container1 assume "Some event = None" then show ?thesis by simp
+next
+  fix key1 blobs1 containers1 assume "Some event = None" then show ?thesis by simp
 next
   fix key1 assume "Some event = None" then show ?thesis by simp
 qed
@@ -428,7 +441,7 @@ lemma removal_step_containers:
   using assms(1)
   unfolding system_removal.removal_step_def system_removal.removal_create_record_def
     system_removal.removal_remove_blob_def system_removal.removal_list_container_def
-    system_removal.removal_finish_record_def
+    system_removal.removal_abandon_def system_removal.removal_finish_record_def
 proof (elim disjE conjE exE)
   fix blobs key1
   assume "event = Some (Finalize_list_received (Cleanup_list blobs))"
@@ -468,6 +481,15 @@ next
            (key1 \<mapsto> old_record\<lparr>
              removal_blobs_left      := removal_blobs_left old_record \<union> found,
              removal_containers_left := removal_containers_left old_record - {container1}
+           \<rparr>)\<rparr>"
+  with assms(2,3) show ?thesis by (cases "key = key1") auto
+next
+  fix key1 blobs1 containers1 old_record response store1
+  assume "removal_records local key1 = Some old_record"
+    and "local' = local\<lparr>removal_records := (removal_records local)
+           (key1 \<mapsto> old_record\<lparr>
+             removal_blobs_left      := removal_blobs_left old_record - blobs1,
+             removal_containers_left := removal_containers_left old_record - containers1
            \<rparr>)\<rparr>"
   with assms(2,3) show ?thesis by (cases "key = key1") auto
 next

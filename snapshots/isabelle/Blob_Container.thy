@@ -324,7 +324,8 @@ lemma delete_blobs_named:
   assumes "(response, repository_store') \<in> delete_blobs_ignoring_if_not_exists
                                                blob_names
                                                repository_store"
-  shows "repository_store' blob_name = repository_store blob_name \<or> repository_store' blob_name = None"
+  shows "repository_store' blob_name = repository_store blob_name
+         \<or> repository_store' blob_name = None"
   using assms by (cases rule: delete_blobs_cases) (auto simp: delete_blobs_effect_def)
 
 lemma delete_blobs_absent:

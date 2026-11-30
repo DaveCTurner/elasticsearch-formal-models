@@ -75,7 +75,8 @@ proof -
             list_blobs_by_prefix_def)
     next
       case (abandon key blobs containers)
-      from system_removal.removal_abandon_effect[OF abandon(2)] obtain entry removed
+      from system_removal.removal_abandon_effect[OF abandon(2)]
+      obtain entry removed
         where has_entry: "removal_records (system_removal sys) key = Some entry"
         and blobs: "blobs \<subseteq> removal_blobs_left entry"
         and removed: "removed \<subseteq> blobs"

@@ -174,7 +174,7 @@ next
   have within: "removal_record_within_list entry"
     by (simp add: removal_guarantee_def removal_records_within_lists_def)
   from in_removed removed blobs within have "blob_name \<in> removal_list_blobs entry
-      \<or> blob_name \<in> blobs_in_containers (removal_list_containers entry)"
+                                             \<or> blob_name \<in> blobs_in_containers (removal_list_containers entry)"
     by (auto simp: removal_record_within_list_def)
   with none has_entry show ?thesis by blast
 next
@@ -245,9 +245,9 @@ lemma removal_step_shared_cases:
   assumes "removal_guarantee local shared" and "removal_step local shared event local' shared'"
   shows "shared' = shared
          \<or> (\<exists>removed key entry. removal_records local key = Some entry
-                \<and> removed \<subseteq> removal_blobs_left entry
-                \<and> removed \<inter> protected_blobs shared = {}
-                \<and> shared' = shared\<lparr>removal_store := delete_blobs_effect removed (removal_store shared)\<rparr>)"
+                                \<and> removed \<subseteq> removal_blobs_left entry
+                                \<and> removed \<inter> protected_blobs shared = {}
+                                \<and> shared' = shared\<lparr>removal_store := delete_blobs_effect removed (removal_store shared)\<rparr>)"
   using assms(2)
 proof (cases rule: removal_step_cases)
   case (create blobs containers)

@@ -77,7 +77,8 @@ next
   from removal_update_lists[OF has_entry _ this] show ?thesis by simp
 next
   case (abandon key blobs containers)
-  from system_removal.removal_abandon_effect[OF abandon(2)] obtain entry
+  from system_removal.removal_abandon_effect[OF abandon(2)]
+  obtain entry
     where has_entry: "removal_records local key = Some entry"
     and local': "local' = local\<lparr>removal_records := (removal_records local)
                          (key \<mapsto> entry\<lparr>
