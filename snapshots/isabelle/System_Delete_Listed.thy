@@ -456,6 +456,10 @@ proof -
       next
         case (delete_list request delete_after removal_after)
         with new show ?thesis by (auto simp: delete_step_def delete_emit_removal_list_def)
+      next
+        case (delete_write_failed key delete_after shared_after sip_after)
+        with new have "delete_after = Some position'" by simp
+        with dc_g3_failed_delete_ends[OF delete_write_failed(2)] show ?thesis by simp
       qed auto
     qed
     from inherit[OF before] show "snapshot_id \<in> system_created sys'
