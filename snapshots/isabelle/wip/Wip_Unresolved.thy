@@ -859,4 +859,39 @@ proof (intro impI)
   qed
 qed
 
+
+lemma link_unresolved_roots_step:
+  assumes guarantee: "system_guarantee sys" and roots: "link_unresolved_roots sys"
+    and root_data: "link_root_data sys" and slots: "link_finalize_slot sys" "link_delete_slot sys"
+    and old: "link_old_data sys"
+    and rg': "root_guarantee (system_root sys') (root_view (system_common sys'))"
+    and step: "system_step participants sys sys'"
+  shows "link_unresolved_roots sys'"
+proof -
+  from link_unresolved_roots_step_basic[OF guarantee roots step]
+  have basic: "pending_generation (system_metadata (system_common sys'))
+                 \<le> generation (system_metadata (system_common sys')) + 1
+               \<and> (system_unresolved sys' \<noteq> {}
+                  \<longrightarrow> generation (system_metadata (system_common sys'))
+                        < pending_generation (system_metadata (system_common sys'))
+                      \<and> root_quiet_operation (root_operation (system_root sys')))" .
+  from roots have blobs: "unresolved_blobs_adoptable sys"
+    and bound: "pending_generation (system_metadata (system_common sys))
+                \<le> generation (system_metadata (system_common sys)) + 1"
+    and r4: "root_failing_operation (root_operation (system_root sys))
+             \<longrightarrow> generation (system_metadata (system_common sys))
+                   < pending_generation (system_metadata (system_common sys))
+             \<longrightarrow> old_data_awaiting sys"
+    by (simp_all add: link_unresolved_roots_def unresolved_blobs_adoptable_def)
+  from r3_step[OF guarantee blobs root_data slots step rg']
+  have "unresolved_blobs_adoptable sys'" .
+  from r4_step[OF guarantee rg' old bound r4 step]
+  have "root_failing_operation (root_operation (system_root sys'))
+        \<longrightarrow> generation (system_metadata (system_common sys'))
+              < pending_generation (system_metadata (system_common sys'))
+        \<longrightarrow> old_data_awaiting sys'" .
+  with basic \<open>unresolved_blobs_adoptable sys'\<close>
+  show ?thesis by (simp add: link_unresolved_roots_def unresolved_blobs_adoptable_def)
+qed
+
 end
