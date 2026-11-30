@@ -293,6 +293,14 @@ next
   case (root_publish_delete publish_generation root_after delete_after publish_run publish_rewrite publish_data shared_after publish_sip)
   from root_step_answered[OF root_publish_delete(2)] root_publish_delete(6)
   show ?thesis by (auto simp: link_root_data_def)
+next
+  case (delete_write_failed key delete_after shared_after sip_after)
+  from dc_g3_failed_delete_ends[OF delete_write_failed(2)] have none: "delete_after = None" by simp
+  from delete_write_failed(2) have not_await: "\<And>run rewrite_map new_data.
+      system_delete sys \<noteq> Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data)"
+    by (auto simp: delete_write_shard_generation_failed_def)
+  from assms(1) show ?thesis
+    using delete_write_failed none not_await by (auto simp: link_root_data_def)
 qed
 
 end

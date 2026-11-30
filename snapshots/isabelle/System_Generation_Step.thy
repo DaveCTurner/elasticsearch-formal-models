@@ -148,6 +148,13 @@ proof -
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
       by (rule R_same) (use restore_marker(1) in simp)
     show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use restore_marker S in auto)
+  next
+    case (delete_write_failed key delete_after shared_after sip_after)
+    have S: "safe_generation sip_after = safe_generation (system_sip sys)"
+      using sip_step_safe_cases[OF delete_write_failed(3)] by simp
+    have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
+      by (rule R_same) (use delete_write_failed(1) in simp)
+    show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use delete_write_failed S in auto)
   qed
 qed
 
