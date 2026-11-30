@@ -96,15 +96,25 @@ proof -
            = Some (Clone_write_generation snapshot_id index_written shard_written history files)"
     and h2: "new_written \<notin> chosen_uuids shared"
     and h3: "(Write_succeeded, store_after) \<in>
-         write_blob False (Shard_generation_blob index_written shard_written new_written)
-           (Shard_generation_content (with_added_snapshot history (snapshot_name_of snapshot_id) files))
-           (shard_store shared)"
+         write_blob
+             False
+             (Shard_generation_blob index_written shard_written new_written)
+             (Shard_generation_content (with_added_snapshot
+                                            history
+                                            (snapshot_name_of snapshot_id)
+                                            files))
+             (shard_store shared)"
     and h4: "records' = records((index_written, shard_written)
                 \<mapsto> Report_result snapshot_id index_written shard_written new_written history)"
-    and h5: "shared' = shared\<lparr>shard_store := store_after,
-                chosen_uuids := insert new_written (chosen_uuids shared),
-                overwrote_blob := (overwrote_blob shared
-                  \<or> shard_store shared (Shard_generation_blob index_written shard_written new_written) \<noteq> None)\<rparr>"
+    and h5: "shared' = shared\<lparr>
+      shard_store    := store_after,
+      chosen_uuids   := insert new_written (chosen_uuids shared),
+      overwrote_blob := (overwrote_blob shared
+                         \<or> shard_store shared (Shard_generation_blob
+                                                   index_written
+                                                   shard_written
+                                                   new_written) \<noteq> None)
+    \<rparr>"
     unfolding write_clone_generation_blob_def by blast
   from h5 have h5': "shard_store shared' = store_after" by simp
   from h3 have h3': "store_after = (shard_store shared)
@@ -114,7 +124,12 @@ proof -
   show ?thesis
   proof (cases "key = (index_written, shard_written)")
     case True
-    with present h4 have op: "operation' = Report_result snapshot_id index_written shard_written new_written history"
+    with present h4 have op: "operation' = Report_result
+                                               snapshot_id
+                                               index_written
+                                               shard_written
+                                               new_written
+                                               history"
       by simp
     with generation have eqs: "index = index_written" "shard = shard_written" "new = new_written" by simp_all
     from shard_guarantee_sound[OF guarantee h1] have listed: "files \<subseteq> listed_files history"
@@ -180,13 +195,15 @@ next
   show ?thesis
   proof (cases "start_shard_clone records shared records' shared'")
     case True
-    from start_shard_clone_flight[OF True present generation] show ?thesis by blast
+    from start_shard_clone_flight[OF True present generation]
+    show ?thesis by blast
   next
     case False note not_start = this
     show ?thesis
     proof (cases "write_clone_snapshot_blob records shared records' shared'")
       case True
-      from write_clone_snapshot_blob_flight[OF True present generation] show ?thesis by blast
+      from write_clone_snapshot_blob_flight[OF True present generation]
+      show ?thesis by blast
     next
       case False note not_snapshot = this
       show ?thesis
