@@ -58,6 +58,7 @@ the new `index-` blob as an orphan.
 
 ## Guarantees
 
+- **SH-G1 (success), M7.3.** 'Present' in SH-G1 means complete: a data blob, a shard-level `snap-` blob or a uuid-named generation blob whose write failed may stay partial under its name (JAVA-4); it is not present, the shard does not report success for it, and no generation lists it.
 - **SH-G1 (success).** If it reports success with generation `g'` for snapshot `S`, shard `k`: the blob `index-g'` is present and has an
   entry for `S` (keyed by `S`'s name) whose files are exactly `S`'s files; every stored
   file of `S` is present, whether reused from the history or uploaded; the shard-level `snap-S` blob is

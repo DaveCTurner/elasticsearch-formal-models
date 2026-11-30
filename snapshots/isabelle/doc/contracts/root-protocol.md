@@ -59,7 +59,7 @@ model, which reads the cluster state, is stronger than the Java in RP-G1.
 - **RP-G2 (write-once).** `index-g_new` is created with create-if-absent and is never overwritten. A later
   write never targets a generation at or below `pending`.
 - **RP-G3 (write-before-reference).** The data of a generation never references an absent blob at the time
-  the generation's root blob is written.
+  the generation's root blob is written. Since M7.3 'absent' includes a partial blob: the references of the data are present, that is complete (`present_blobs`). The root generation blob itself is written atomically (`write_blob_atomic`, A15), so a failed root write leaves no partial `index-N`.
 - **RP-G4 (atomic commit).** The safe generation, the caller's state filter and the re-basing change in one
   task. A write whose claim has been superseded fails in step 3 (`generation != g` or `pending != g_new`), so a
   zombie master cannot commit. The commit is a **joint event** with SIP and with the caller (`Published`; in the system `root_publish_finalize` and `root_publish_delete`, one step, D68, so the register's generation equals SIP's safe generation in every state): RP's side is the register change

@@ -68,6 +68,7 @@ the old data referenced and the new data does not.
 - **DC-G3 (completion before removal).** The report of completion happens before the removals, and the
   removals are not undone by anything later. Later operations may start while removals are pending, and are
   safe because of DC-G2.
+- **DC-G4 and a partial blob (M7.3).** A failed write of a rewritten shard generation blob may leave a partial blob under its fresh uuid; the delete is abandoned (DC-G3), the blob is an orphan and no data references it. The removal tails remove a partial blob if a listing finds it in a dropped container (`stored_blobs`).
 - **DC-G3, DC-G4 for a failed removal (M7.2).** A failed or partial removal removes only blobs of its own list, never a protected one (DC-G2), and removes them only by taking them out of the store; what it did not remove stays and is never removed by this tail again (an orphan). A record ends when its work is done or abandoned.
 - **DC-G4 (publish before removal).** No removal of a blob that the old data referenced starts before the new
   root, without the deleted snapshots, is committed. If the publish fails (possibly ambiguously), nothing is

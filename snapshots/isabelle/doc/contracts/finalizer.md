@@ -59,6 +59,7 @@ unreachable because the start guard needs the snapshot's root blobs absent. The 
   every snapshot of the data of `g` with the same shards and references; and every blob it references is
   present: the root and index metadata blobs, `snap-S`, and the shard generation, shard `snap-` and data
   blobs the shard results give. `S` is then restorable and the generation is intact.
+- **FN-G2 (write-before-reference), M7.3.** A failed write of a metadata blob (`snap-`, `meta-`, index metadata) may leave a partial blob under its name; the finalize is then abandoned (FN-G3) and the blob is an orphan, never referenced: only complete (present) blobs are referenced.
 - **FN-G2 (write-before-reference).** No generation containing `S` is written before the blobs it references
   are present.
 - **FN-G3 (failure leaves orphans only).** If it fails, what it wrote before the root protocol is

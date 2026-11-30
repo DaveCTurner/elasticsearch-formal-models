@@ -31,11 +31,12 @@ The components are composed in `System_State`, `System_Views`, `System_Steps` an
 
 | Id | Status | Evidence | Note |
 | --- | --- | --- | --- |
-| BC-G1 | proved | `Blob_Container`: `write_blob_frame`, `write_blob_frame_exists`, `delete_blobs_frame`, `write_blob_store_cases` | M7.1: holds for the failed and the ambiguous outcomes (`Write_failed`). M7.2: holds for the partial delete (`Delete_failed`). |
+| BC-G1 | proved | `Blob_Container`: `write_blob_frame`, `write_blob_frame_exists`, `delete_blobs_frame`, `write_blob_store_cases` | M7.1: holds for the failed and the ambiguous outcomes (`Write_failed`). M7.2: holds for the partial delete (`Delete_failed`). M7.3: holds for the partial new blob (`write_blob_store_cases` has the third case). |
 | BC-G2 | assumed | A9. In the model the store is a map from name to one content, so a write replaces it in one step and a read sees one version (`write_blob_overwrite`, `read_blob_after_write_blob`) | By construction. Torn reads and `BlobVersionMismatchException` are not modelled. |
-| BC-G3 | proved | `write_blob_create_if_absent_exists`, `write_blob_create_if_absent_keeps_content` | M7.1: whatever the response. Partial blobs not modelled. |
+| BC-G3 | proved | `write_blob_create_if_absent_exists`, `write_blob_create_if_absent_keeps_content` | M7.1: whatever the response. M7.3: also when the existing blob is a partial one (`write_blob_create_if_absent_exists` for the non-atomic `write_blob`). |
 | BC-G4 | proved | `delete_blobs_absent`, `delete_blobs_absent_unchanged`, `delete_blobs_cases`, `delete_blobs_only_removes` | M7.2: holds for the failed (partial) outcome; only a success removes every named blob. |
 | BC-G5 | stated | `list_blobs_by_prefix` and `list_blobs_by_prefix_response` in `Blob_Container` | No rule lists a prefix (RP-G7 and the recovery paths are not built), so the guarantee is unused. Needed from the milestone that builds RP-G7 and RR. |
+| BC-G6 | proved | `write_blob_store_cases`, `write_blob_failed` in `Blob_Container`; system: `System_Headline` `complete_blobs_stay`, `written_before_referenced` | M7.3: a partial blob appears only under a name that held no blob, after a reported failure; no complete blob becomes partial; the data at the safe generation reaches only complete blobs. The root generation blob and the numeric shard generation are atomic (`write_blob_atomic`, A15). |
 | BC-R1 | assumed | A1 | |
 
 The fault outcomes of the table in the contract (failed without effect, took effect but reported failure, partial
