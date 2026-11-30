@@ -76,7 +76,15 @@ next
                                  (system_delete sys')
                                  (delete_view (system_common sys))
                              \<and> system_common sys' = system_common sys
-                             \<and> Root_component \<notin> participants)"
+                             \<and> Root_component \<notin> participants)
+               \<or> (\<exists>key shared'. delete_write_shard_generation_failed
+                                        key
+                                        (system_delete sys)
+                                        (delete_view (system_common sys))
+                                        (system_delete sys')
+                                        shared'
+                                    \<and> system_common sys' = delete_inject shared' (system_common sys)
+                                    \<and> Root_component \<notin> participants)"
     by blast
   from cases show ?thesis
   proof (elim disjE exE conjE)
@@ -220,6 +228,15 @@ next
       and common: "system_common sys' = system_common sys"
     from delete_step_new[OF delete_g dstep] member[unfolded common]
     show ?thesis by (cases response) (auto simp: system_protected_views)
+  next
+    fix key shared'
+    assume fstep: "delete_write_shard_generation_failed
+                       key
+                       (system_delete sys)
+                       (delete_view (system_common sys))
+                       (system_delete sys')
+                       shared'"
+    from dc_g3_failed_delete_ends[OF fstep] member show ?thesis by (simp add: delete_protects_def)
   qed
 qed
 

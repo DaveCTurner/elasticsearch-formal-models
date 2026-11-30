@@ -171,6 +171,14 @@ lemma system_step_delete_cases:
                            (delete_view (system_common sys))
                        \<and> system_common sys' = system_common sys
                        \<and> Root_component \<notin> participants)
+         \<or> (\<exists>key shared'. delete_write_shard_generation_failed
+                                  key
+                                  (system_delete sys)
+                                  (delete_view (system_common sys))
+                                  (system_delete sys')
+                                  shared'
+                              \<and> system_common sys' = delete_inject shared' (system_common sys)
+                              \<and> Root_component \<notin> participants)
          \<or> Removal_component \<in> participants"
   using assms by (cases rule: system_step.cases) auto
 
