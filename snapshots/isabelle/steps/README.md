@@ -61,6 +61,10 @@ names and invariants earlier ones chose.
 | M7-R | M7-R.md | Review and refactor M7 | done 65b0f0a |
 | M7-C | M7-C.md | Contract review of M7 | done d747b62 |
 
+| M8.1 | [M8-1.md](M8-1.md) | The remote read-only reader (RR), `remote_observed_snapshot_restorable`, RP-G8 and DC-G7 | todo |
+| M8-R | M8-R.md | Review and refactor M8 | todo |
+| M8-C | M8-C.md | Contract review of M8 | todo |
+
 Status values: todo, running, done (with commit hash), blocked (see `<id>-notes.md`).
 
 Every milestone ends with a review-and-refactor step, `M<n>-R`, run by a fresh agent just before the
