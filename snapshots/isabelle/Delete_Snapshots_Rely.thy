@@ -99,7 +99,18 @@ proof -
   from reachable_blobs_same[OF this] have same:
     "reachable_blobs repository_store' repository_data = reachable_blobs repository_store repository_data" .
   have "reachable_blobs repository_store' repository_data \<subseteq> present_blobs repository_store'"
-    using same present assms(3) by (auto simp: present_blobs_def)
+  proof
+    fix blob_name
+    assume "blob_name \<in> reachable_blobs repository_store' repository_data"
+    with same have member: "blob_name \<in> reachable_blobs repository_store repository_data" by simp
+    with assms(1) have old: "blob_name \<in> present_blobs repository_store"
+      by (auto simp: references_present_def)
+    from present member have stored: "repository_store blob_name \<noteq> None" by blast
+    from assms(3) member stored have "repository_store' blob_name \<noteq> None" by blast
+    with kept member stored have "repository_store' blob_name = repository_store blob_name"
+      by (auto simp: blobs_kept_def)
+    with old show "blob_name \<in> present_blobs repository_store'" by (simp add: present_blobs_def)
+  qed
   with same kept show ?thesis by (simp add: references_present_def)
 qed
 

@@ -99,7 +99,11 @@ proof -
                                                                (snd key)
                                                                new_uuid
                     \<mapsto> Shard_generation_content
-                          (retain_entries (surviving_names (run_old run) (run_targets run) (fst key)) entries))"
+                          (retain_entries (surviving_names (run_old run) (run_targets run) (fst key)) entries))
+               \<or> repository_store' = (delete_store shared)(Shard_generation_blob
+                                                               (fst key)
+                                                               (snd key)
+                                                               new_uuid \<mapsto> Partial_blob_content)"
     by (auto simp: write_blob_effect_def)
   have "delete_uuid_blobs_used shared'"
     unfolding delete_uuid_blobs_used_def
