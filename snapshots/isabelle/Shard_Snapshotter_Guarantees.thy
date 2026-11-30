@@ -26,7 +26,8 @@ lemma shard_step_guarantee:
   using assms unfolding shard_snapshotter_step_def
   by (auto intro: start_shard_snapshot_guarantee read_shard_generation_blob_guarantee
       write_generation_blob_guarantee upload_data_blob_guarantee
-      write_shard_level_snapshot_blob_guarantee report_shard_result_guarantee)
+      write_shard_level_snapshot_blob_guarantee report_shard_result_guarantee
+      fail_shard_snapshot_guarantee)
 
 lemma shard_guarantee_local_step: "shard_snapshotter.guarantee_local_step shard_guarantee"
   unfolding shard_snapshotter.guarantee_local_step_def shard_snapshotter.local_step_def
@@ -258,6 +259,55 @@ next
   assume "report_shard_result snapshot index shard new records shared records' shared'"
   then show ?thesis unfolding report_shard_result_def
     by (intro exI[of _ "(index, shard)"]) auto
+next
+  fix snapshot index shard
+  assume "fail_shard_snapshot snapshot index shard records shared records' shared'"
+  then show ?thesis unfolding fail_shard_snapshot_def
+  proof (elim disjE)
+    assume "fail_read_history snapshot index shard records shared records' shared'"
+    then show ?thesis unfolding fail_read_history_def answer_shard_status_def
+      by (intro exI[of _ "(index, shard)"]) auto
+  next
+    assume "fail_write_generation snapshot index shard records shared records' shared'"
+    then obtain history new_generation reused new_files repository_store' where
+      written: "(Write_failed, repository_store') \<in> write_blob False (Shard_generation_blob index shard new_generation)
+          (Shard_generation_content (with_added_snapshot history (snapshot_name_of snapshot) (reused \<union> new_files)))
+          (shard_store shared)"
+      and "records' = records((index, shard) := None)"
+      and "shared' = answer_shard_status snapshot index shard
+                    (shared\<lparr>shard_store := repository_store',
+                       chosen_uuids := chosen_uuids shared \<union> insert new_generation (data_file_uuid ` new_files),
+                       overwrote_blob := (overwrote_blob shared
+                                          \<or> shard_store shared (Shard_generation_blob index shard new_generation) \<noteq> None)\<rparr>)"
+      unfolding fail_write_generation_def by blast
+    with failed_write_frame[OF written] show ?thesis unfolding answer_shard_status_def
+      by (intro exI[of _ "(index, shard)"]) auto
+  next
+    assume "fail_upload_data snapshot index shard records shared records' shared'"
+    then obtain new_generation files outstanding history uuid repository_store' where
+      written: "(Write_failed, repository_store') \<in> write_blob False (Data_blob index shard uuid) Data_content (shard_store shared)"
+      and "records' = records((index, shard) := None)"
+      and "shared' = answer_shard_status snapshot index shard
+                    (shared\<lparr>shard_store := repository_store',
+                       overwrote_blob := (overwrote_blob shared
+                                          \<or> shard_store shared (Data_blob index shard uuid) \<noteq> None)\<rparr>)"
+      unfolding fail_upload_data_def by blast
+    with failed_write_frame[OF written] show ?thesis unfolding answer_shard_status_def
+      by (intro exI[of _ "(index, shard)"]) auto
+  next
+    assume "fail_write_shard_level_snapshot_blob snapshot index shard records shared records' shared'"
+    then obtain new_generation files history repository_store' where
+      written: "(Write_failed, repository_store') \<in> write_blob False (Shard_snapshot_blob index shard snapshot)
+          (Shard_snapshot_content files) (shard_store shared)"
+      and "records' = records((index, shard) := None)"
+      and "shared' = answer_shard_status snapshot index shard
+                    (shared\<lparr>shard_store := repository_store',
+                       overwrote_blob := (overwrote_blob shared
+                                          \<or> shard_store shared (Shard_snapshot_blob index shard snapshot) \<noteq> None)\<rparr>)"
+      unfolding fail_write_shard_level_snapshot_blob_def by blast
+    with failed_write_frame[OF written] show ?thesis unfolding answer_shard_status_def
+      by (intro exI[of _ "(index, shard)"]) auto
+  qed
 qed
 
 text \<open>
