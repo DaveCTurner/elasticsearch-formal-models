@@ -274,6 +274,65 @@ definition root_fault_alone_step ::
      \<or> root_resolve_read local shared local' shared'
      \<or> root_resolve_copy local shared local' shared')"
 
+text \<open>
+  The adoption of the resolved generation, as a step of the root alone. It is a joint event of the
+  cluster-state task that makes the candidate the safe generation, so it is not a step of the
+  system by itself.
+\<close>
+
+definition root_adopt_step ::
+  "root_local \<Rightarrow> root_shared \<Rightarrow> root_local \<Rightarrow> root_shared \<Rightarrow> bool"
+  where "root_adopt_step local shared local' shared' =
+    (\<exists>candidate repository_data. root_resolve_adopt candidate repository_data local shared local' shared')"
+
+lemma root_adopt_step_unfold:
+  assumes "root_adopt_step local shared local' shared'"
+  shows "\<exists>candidate repository_data latest metadata'.
+           (True, metadata') = resolve_generation_task candidate (root_metadata shared)
+           \<and> shared' = shared\<lparr>root_metadata := metadata'\<rparr>
+           \<and> local' = local\<lparr>root_operation := (if candidate = pending_generation (root_metadata shared)
+                                              then Some Fail_publish
+                                              else Some (Resolve_copy latest repository_data))\<rparr>"
+proof -
+  from assms obtain candidate repository_data where
+    step: "root_resolve_adopt candidate repository_data local shared local' shared'"
+    unfolding root_adopt_step_def by blast
+  from step[unfolded root_resolve_adopt_def] show ?thesis by blast
+qed
+
+lemma root_adopt_step_store:
+  assumes "root_adopt_step local shared local' shared'"
+  shows "root_store shared' = root_store shared"
+  using root_adopt_step_unfold[OF assms] by auto
+
+lemma root_adopt_step_metadata:
+  assumes "root_adopt_step local shared local' shared'"
+  shows "generation (root_metadata shared) \<le> generation (root_metadata shared')
+         \<and> pending_generation (root_metadata shared') = pending_generation (root_metadata shared)"
+proof -
+  from root_adopt_step_unfold[OF assms] obtain candidate metadata' where
+    eq: "(True, metadata') = resolve_generation_task candidate (root_metadata shared)"
+    and sh: "shared' = shared\<lparr>root_metadata := metadata'\<rparr>" by blast
+  from eq have "generation (root_metadata shared) \<le> candidate"
+    and "metadata' = (root_metadata shared)\<lparr>generation := candidate\<rparr>"
+    unfolding resolve_generation_task_def by (auto split: if_splits)
+  with sh show ?thesis by simp
+qed
+
+lemma root_adopt_step_no_data:
+  assumes "root_adopt_step local shared local' shared'" and "root_operation local' = Some operation"
+  shows "root_write_data operation = None"
+proof -
+  from root_adopt_step_unfold[OF assms(1)] obtain candidate latest repository_data where
+    lp: "local' = local\<lparr>root_operation := (if candidate = pending_generation (root_metadata shared)
+                                              then Some Fail_publish
+                                              else Some (Resolve_copy latest repository_data))\<rparr>"
+    by blast
+  with assms(2) have "operation = Fail_publish \<or> operation = Resolve_copy latest repository_data"
+    by (auto split: if_splits)
+  then show ?thesis by auto
+qed
+
 subsection \<open>Rules that change only the position\<close>
 
 text \<open>

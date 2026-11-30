@@ -122,10 +122,24 @@ qed
 
 lemma root_step_typed_all:
   assumes "root_protocol_step local shared event local' shared'
-           \<or> root_fault_alone_step local shared local' shared'"
+           \<or> root_fault_alone_step local shared local' shared'
+           \<or> root_adopt_step local shared local' shared'"
     and "store_typed (root_store shared)"
   shows "store_typed (root_store shared')"
-  using assms root_step_typed root_fault_alone_step_typed by blast
+  using assms(2)
+proof -
+  from assms(1) show ?thesis
+  proof (elim disjE)
+    assume "root_protocol_step local shared event local' shared'"
+    from root_step_typed[OF this assms(2)] show ?thesis .
+  next
+    assume "root_fault_alone_step local shared local' shared'"
+    from root_fault_alone_step_typed[OF this assms(2)] show ?thesis .
+  next
+    assume "root_adopt_step local shared local' shared'"
+    from root_adopt_step_store[OF this] assms(2) show ?thesis by simp
+  qed
+qed
 
 lemma finalizer_step_typed:
   assumes "finalizer_step local shared event local' shared'"
@@ -334,6 +348,11 @@ proof -
                   (system_root sys')
                   shared_after
               \<or> root_fault_alone_step
+                    (system_root sys)
+                    (root_view (system_common sys))
+                    (system_root sys')
+                    shared_after
+              \<or> root_adopt_step
                     (system_root sys)
                     (root_view (system_common sys))
                     (system_root sys')

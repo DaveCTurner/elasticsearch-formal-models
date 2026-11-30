@@ -45,6 +45,11 @@ lemma system_step_root_cases:
                            (system_root sys)
                            (root_view (system_common sys))
                            (system_root sys')
+                           shared'
+                     \<or> root_adopt_step
+                           (system_root sys)
+                           (root_view (system_common sys))
+                           (system_root sys')
                            shared')
                     \<and> system_common sys' = root_inject shared' (system_common sys))
          \<or> (\<exists>request. root_protocol_step

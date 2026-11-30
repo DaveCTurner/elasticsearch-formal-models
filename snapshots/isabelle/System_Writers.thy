@@ -39,6 +39,11 @@ definition root_writes :: "component set \<Rightarrow> system \<Rightarrow> syst
                 (system_root sys)
                 (root_view (system_common sys))
                 (system_root sys')
+                shared_after
+          \<or> root_adopt_step
+                (system_root sys)
+                (root_view (system_common sys))
+                (system_root sys')
                 shared_after)
          \<and> system_common sys' = root_inject shared_after (system_common sys))"
 
@@ -461,13 +466,24 @@ qed
 
 lemma root_step_store_all:
   assumes "root_protocol_step local shared event local' shared'
-           \<or> root_fault_alone_step local shared local' shared'"
+           \<or> root_fault_alone_step local shared local' shared'
+           \<or> root_adopt_step local shared local' shared'"
   shows "root_store shared' = root_store shared
          \<or> (\<exists>root_generation content.
                root_store shared (Index_generation_blob root_generation) = None
                \<and> root_store shared'
                    = (root_store shared)(Index_generation_blob root_generation \<mapsto> content))"
-  using assms root_step_store root_fault_alone_step_store by blast
+  using assms
+proof (elim disjE)
+  assume "root_protocol_step local shared event local' shared'"
+  from root_step_store[OF this] show ?thesis .
+next
+  assume "root_fault_alone_step local shared local' shared'"
+  from root_fault_alone_step_store[OF this] show ?thesis .
+next
+  assume "root_adopt_step local shared local' shared'"
+  from root_adopt_step_store[OF this] show ?thesis by simp
+qed
 
 text \<open>
   The delete creates a shard generation blob of a UUID that it has just chosen, which no blob and no

@@ -504,6 +504,19 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
            system_orphans := system_orphans sys \<union> failed_delete_publish_orphans (system_delete sys)
          \<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Root_component, Delete_component, Sip_component} sys sys'"
+  | root_resolve_adopt:
+      "\<lbrakk> root_fault_step
+             (system_root sys)
+             (root_view (system_common sys))
+             (Some (Root_resolved candidate repository_data))
+             root_after shared_after;
+         sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after;
+         sys' = sys\<lparr>
+           system_root   := root_after,
+           system_sip    := sip_after,
+           system_common := root_inject shared_after (system_common sys)
+         \<rparr> \<rbrakk> \<Longrightarrow>
+       system_step {Root_component, Sip_component} sys sys'"
   | root_request_finalize:
       "\<lbrakk> finalizer_step
              (system_finalize sys)

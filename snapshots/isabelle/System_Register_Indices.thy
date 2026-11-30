@@ -224,6 +224,11 @@ lemma system_step_root_blob_cases:
                    (system_root sys)
                    (root_view (system_common sys))
                    root_after
+                   shared_after
+             \<or> root_adopt_step
+                   (system_root sys)
+                   (root_view (system_common sys))
+                   root_after
                    shared_after)
             \<and> system_store (system_common sys') = root_store shared_after)
          \<or> system_store (system_common sys') = system_store (system_common sys)"
@@ -264,6 +269,11 @@ proof -
                      (system_root sys)
                      (root_view (system_common sys))
                      root_after
+                     shared_after
+               \<or> root_adopt_step
+                     (system_root sys)
+                     (root_view (system_common sys))
+                     root_after
                      shared_after)
               \<and> system_store (system_common sys') = root_store shared_after"
     then obtain event root_after shared_after where
@@ -274,6 +284,11 @@ proof -
                  root_after
                  shared_after
              \<or> root_fault_alone_step
+                   (system_root sys)
+                   (root_view (system_common sys))
+                   root_after
+                   shared_after
+             \<or> root_adopt_step
                    (system_root sys)
                    (root_view (system_common sys))
                    root_after
