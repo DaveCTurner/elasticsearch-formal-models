@@ -25,6 +25,14 @@ lemma entry_settled_refl: "entry_settled entry entry"
 lemma entry_settled_in: "entry \<in> set entries_list \<Longrightarrow> \<exists>other \<in> set entries_list. entry_settled other entry"
   by (auto intro: bexI[of _ entry] simp: entry_settled_refl)
 
+lemma abort_entry_settled: "entry_settled entry (abort_entry entry)"
+  unfolding entry_settled_def abort_entry_def abort_status_def shard_settled_def terminal_status_def
+  by (auto split: if_splits option.splits shard_snapshot_status.splits)
+
+lemma abort_entries_settled:
+  "entry' \<in> set (abort_entries targets entries_list) \<Longrightarrow> \<exists>entry \<in> set entries_list. entry_settled entry entry'"
+  by (auto dest!: abort_entries_member intro: abort_entry_settled entry_settled_refl)
+
 lemma hand_over_shard_settled:
   "entry' \<in> set (hand_over_shard key shard_generation entries_list)
     \<Longrightarrow> \<exists>entry \<in> set entries_list. entry_settled entry entry'"
@@ -244,6 +252,18 @@ next
                                         generation
                                         (entries state))" by simp
   from rebase_entries_settled[OF this] show ?thesis by blast
+next
+  case (delete_snapshots_add_to_waiting targets before deletion after)
+  with assms(2) have "entry' \<in> set (abort_entries targets (entries state))" by simp
+  from abort_entries_settled[OF this] show ?thesis by blast
+next
+  case (delete_snapshots_new_entry targets)
+  with assms(2) have "entry' \<in> set (abort_entries targets (entries state))" by simp
+  from abort_entries_settled[OF this] show ?thesis by blast
+next
+  case (delete_snapshots_aborted_only targets)
+  with assms(2) have "entry' \<in> set (abort_entries targets (entries state))" by simp
+  from abort_entries_settled[OF this] show ?thesis by blast
 qed (use assms(2) in \<open>auto intro: bexI[of _ entry'] simp: entry_settled_refl\<close>)
 
 
@@ -265,6 +285,14 @@ definition entry_started :: "snapshot_entry \<Rightarrow> snapshot_entry \<Right
 
 lemma entry_started_refl: "entry_started entry entry"
   by (simp add: entry_started_def)
+
+lemma abort_entry_started: "entry_started entry (abort_entry entry)"
+  unfolding entry_started_def abort_entry_def abort_status_def
+  by (auto split: if_splits option.splits shard_snapshot_status.splits)
+
+lemma abort_entries_started:
+  "entry' \<in> set (abort_entries targets entries_list) \<Longrightarrow> \<exists>entry \<in> set entries_list. entry_started entry entry'"
+  by (auto dest!: abort_entries_member intro: abort_entry_started entry_started_refl)
 
 lemma entry_started_in: "entry \<in> set entries_list \<Longrightarrow> \<exists>other \<in> set entries_list. entry_started other entry"
   by (auto intro: bexI[of _ entry] simp: entry_started_refl)
@@ -484,6 +512,18 @@ next
                                         generation
                                         (entries state))" by simp
   from rebase_entries_started[OF this] show ?thesis by blast
+next
+  case (delete_snapshots_add_to_waiting targets before deletion after)
+  with assms(2) have "entry' \<in> set (abort_entries targets (entries state))" by simp
+  from abort_entries_started[OF this] show ?thesis by blast
+next
+  case (delete_snapshots_new_entry targets)
+  with assms(2) have "entry' \<in> set (abort_entries targets (entries state))" by simp
+  from abort_entries_started[OF this] show ?thesis by blast
+next
+  case (delete_snapshots_aborted_only targets)
+  with assms(2) have "entry' \<in> set (abort_entries targets (entries state))" by simp
+  from abort_entries_started[OF this] show ?thesis by blast
 qed (use assms(2) in \<open>auto intro: bexI[of _ entry'] simp: entry_started_refl\<close>)
 
 

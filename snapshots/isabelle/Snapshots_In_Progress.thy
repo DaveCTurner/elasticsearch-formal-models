@@ -621,6 +621,35 @@ proof -
   ultimately show ?thesis using assms(2) by blast
 qed
 
+lemma abort_entries_init:
+  assumes "entry \<in> set entry_list" and "shards entry key = Some (Shard_init generation)"
+  shows "\<exists>kept \<in> set (abort_entries targets entry_list).
+           snapshot kept = snapshot entry \<and> shards kept key = Some (Shard_init generation)"
+  using assms
+proof (induction entry_list)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons head rest)
+  have unfold: "abort_entries targets (head # rest) =
+        (if snapshot head \<in> targets then (if abort_removes head then [] else [abort_entry head]) else [head])
+        @ abort_entries targets rest"
+    by (simp add: abort_entries_def)
+  from Cons.prems(1) have "entry = head \<or> entry \<in> set rest" by simp
+  then show ?case
+  proof
+    assume "entry = head"
+    with Cons.prems(2) have init: "shards head key = Some (Shard_init generation)" by simp
+    have "\<not> abort_removes head" unfolding abort_removes_def using init by blast
+    moreover have "shards (abort_entry head) key = Some (Shard_init generation)"
+      by (simp add: abort_entry_def abort_status_def init)
+    ultimately show ?thesis using unfold \<open>entry = head\<close> init by (auto split: if_splits)
+  next
+    assume "entry \<in> set rest"
+    from Cons.IH[OF this Cons.prems(2)] show ?thesis using unfold by auto
+  qed
+qed
+
 lemma abort_entries_snapshots:
   "snapshot ` set (abort_entries targets entry_list) \<subseteq> snapshot ` set entry_list"
   by (auto simp: abort_entries_def split: if_splits)

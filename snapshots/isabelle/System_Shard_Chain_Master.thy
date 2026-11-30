@@ -116,10 +116,16 @@ proof -
       and success: "shards entry' key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
     from origin[OF member success] obtain old where old: "old \<in> set (entries state)"
       and "snapshot old = snapshot entry'" and "shards old key = Some (Shard_Snapshot_Status.Shard_success shard_gen)" by blast
-    then show "(\<exists>old \<in> set (entries state). snapshot old = snapshot entry'
-                  \<and> (\<exists>old_gen. shards old key = Some (Shard_Snapshot_Status.Shard_success old_gen)))
-               \<and> shard_held state key shard_gen"
-      unfolding shard_held_def by blast
+    then show "\<exists>old \<in> set (entries state). snapshot old = snapshot entry'
+                  \<and> (\<exists>old_gen. shards old key = Some (Shard_Snapshot_Status.Shard_success old_gen))"
+      by blast
+  next
+    fix entry' key shard_gen
+    assume member: "entry' \<in> set (entries state')"
+      and success: "shards entry' key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+    from origin[OF member success] obtain old where old: "old \<in> set (entries state)"
+      and "shards old key = Some (Shard_Snapshot_Status.Shard_success shard_gen)" by blast
+    then show "shard_held state key shard_gen" unfolding shard_held_def by blast
   next
     fix key
     show "shard_held state key (repository_shard_generations state' key)" using copy by (simp add: shard_held_def)
