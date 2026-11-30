@@ -192,6 +192,20 @@ definition unresolved_data_indices :: "repository_blob_store \<Rightarrow> repos
        safe_data_indices repository_store root_generation)"
 
 text \<open>
+  The indices of the data of the root writes that were reported failed and that may still land as a
+  root blob above the safe generation (@{const root_inflight}): the data the late root would hold
+  has its indices live until the safe generation passes the write's generation.
+\<close>
+
+definition inflight_data_indices :: "root_local \<Rightarrow> repository_metadata \<Rightarrow> index_id set"
+  where "inflight_data_indices local metadata =
+    (\<Union>(root_generation, repository_data) \<in> {(root_generation, repository_data).
+         (root_generation, repository_data) \<in> root_inflight local
+         \<and> generation metadata < root_generation
+         \<and> root_generation \<le> pending_generation metadata}.
+       data_indices repository_data)"
+
+text \<open>
   The index ids a create may take: each is an id of the safe data, an id of an entry in flight, or
   fresh (never minted, A3 for index ids).
 \<close>
@@ -549,7 +563,9 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
            system_root       := root_after,
            system_sip        := sip_after,
            system_handed     := system_handed sys \<union> adopted_handed (system_sip sys) repository_data,
-           system_unresolved := {},
+           system_unresolved := (if candidate = generation (system_metadata (system_common sys))
+                                 then system_unresolved sys
+                                 else {}),
            system_common     := root_inject shared_after (system_common sys)
          \<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Root_component, Sip_component} sys sys'"

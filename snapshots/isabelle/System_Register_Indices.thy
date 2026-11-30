@@ -269,7 +269,8 @@ qed (auto simp: root_inject_def)
 
 text \<open>
   A root blob that appears holds the data of the write in flight, or (the copy of the resolution)
-  data that the safe generation holds.
+  data that the safe generation holds, or the data of a write that was reported failed and lands
+  late.
 \<close>
 
 lemma system_step_root_blob_written:
@@ -281,7 +282,9 @@ lemma system_step_root_blob_written:
                            \<and> content = Repository_data_blob data)
          \<or> (\<exists>data. content = Repository_data_blob data
                    \<and> repository_data_at (system_store (system_common sys))
-                        (generation (system_metadata (system_common sys))) = Some data)"
+                        (generation (system_metadata (system_common sys))) = Some data)
+         \<or> (\<exists>data. content = Repository_data_blob data
+                   \<and> (root_generation, data) \<in> root_inflight (system_root sys))"
 proof -
   have "system_store (system_common sys') (Index_generation_blob root_generation) \<noteq> None"
     using assms(4) by simp
@@ -426,7 +429,8 @@ lemma unresolved_data_indices_step:
   shows "unresolved_data_indices (system_store (system_common sys')) (system_metadata (system_common sys'))
            \<subseteq> unresolved_data_indices (system_store (system_common sys)) (system_metadata (system_common sys))
              \<union> register_indices sys
-             \<union> finalize_indices (system_finalize sys) \<union> delete_indices (system_delete sys)"
+             \<union> finalize_indices (system_finalize sys) \<union> delete_indices (system_delete sys)
+             \<union> inflight_data_indices (system_root sys) (system_metadata (system_common sys))"
 proof
   fix index
   assume "index \<in> unresolved_data_indices (system_store (system_common sys')) (system_metadata (system_common sys'))"
@@ -447,7 +451,8 @@ proof
     by (auto simp: repository_data_at_def split: option.splits blob_content.splits)
   show "index \<in> unresolved_data_indices (system_store (system_common sys)) (system_metadata (system_common sys))
             \<union> register_indices sys
-            \<union> finalize_indices (system_finalize sys) \<union> delete_indices (system_delete sys)"
+            \<union> finalize_indices (system_finalize sys) \<union> delete_indices (system_delete sys)
+            \<union> inflight_data_indices (system_root sys) (system_metadata (system_common sys))"
   proof (cases "system_store (system_common sys) (Index_generation_blob root_generation)")
     case None
     from system_step_root_blob_written[OF assms(1,3) None blob']
@@ -456,9 +461,11 @@ proof
                                 \<and> Repository_data_blob data = Repository_data_blob data')
              \<or> (\<exists>data'. Repository_data_blob data = Repository_data_blob data'
                         \<and> repository_data_at (system_store (system_common sys))
-                            (generation (system_metadata (system_common sys))) = Some data')" .
-    show ?thesis
-    proof (rule disjE[OF W])
+                            (generation (system_metadata (system_common sys))) = Some data')
+             \<or> (\<exists>data'. Repository_data_blob data = Repository_data_blob data'
+                        \<and> (root_generation, data') \<in> root_inflight (system_root sys))" .
+    from W show ?thesis
+    proof (elim disjE)
       assume "\<exists>operation data'. root_operation (system_root sys) = Some operation
                                 \<and> root_write_data operation = Some data'
                                 \<and> Repository_data_blob data = Repository_data_blob data'"
@@ -475,6 +482,16 @@ proof
                             (generation (system_metadata (system_common sys))) = Some data" by simp
       with member show ?thesis
         by (auto simp: register_indices_def safe_data_indices_def)
+    next
+      assume "\<exists>data'. Repository_data_blob data = Repository_data_blob data'
+                      \<and> (root_generation, data') \<in> root_inflight (system_root sys)"
+      then have flight: "(root_generation, data) \<in> root_inflight (system_root sys)" by simp
+      from assms(1) have "inflight_roots_below (system_root sys) (root_view (system_common sys))"
+        by (simp add: system_guarantee_def root_fault_clauses_def root_inflight_ok_def)
+      then have "root_generation \<le> pending_generation (system_metadata (system_common sys))"
+        using flight unfolding inflight_roots_below_def root_view_def by auto
+      with flight above member show ?thesis
+        by (auto simp: inflight_data_indices_def)
     qed
   next
     case (Some old)
