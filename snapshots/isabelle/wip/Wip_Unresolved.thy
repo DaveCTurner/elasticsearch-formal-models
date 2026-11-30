@@ -228,4 +228,104 @@ lemma system_step_await_stays:
      (auto dest: finalizer_await_leaves finalizer_fault_step_await_event delete_await_leaves
         delete_fault_step_await_event simp: delete_write_shard_generation_failed_def)
 
+
+definition unresolved_blobs_adoptable :: "system \<Rightarrow> bool"
+  where "unresolved_blobs_adoptable sys =
+    (\<forall>root_generation repository_data.
+       generation (system_metadata (system_common sys)) < root_generation
+       \<longrightarrow> repository_data_at (system_store (system_common sys)) root_generation = Some repository_data
+       \<longrightarrow> adoptable_data sys repository_data
+           \<or> (root_writing_operation (root_operation (system_root sys))
+              \<and> awaiting_data sys repository_data))"
+
+lemma r3_generic:
+  assumes guarantee: "system_guarantee sys" and blobs: "unresolved_blobs_adoptable sys"
+    and root_data: "link_root_data sys"
+    and step: "system_step participants sys sys'"
+    and rg': "root_guarantee (system_root sys') (root_view (system_common sys'))"
+    and gen_same: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
+    and set_sub: "system_unresolved sys \<subseteq> system_unresolved sys'"
+    and writing_stays: "root_writing_operation (root_operation (system_root sys))
+                        \<longrightarrow> root_writing_operation (root_operation (system_root sys'))"
+    and await_stays: "\<And>repository_data. awaiting_data sys repository_data \<Longrightarrow> awaiting_data sys' repository_data"
+    and new_blob: "\<And>root_generation operation data.
+                     system_store (system_common sys) (Index_generation_blob root_generation) = None
+                     \<Longrightarrow> system_store (system_common sys') (Index_generation_blob root_generation) \<noteq> None
+                     \<Longrightarrow> root_operation (system_root sys) = Some operation
+                     \<Longrightarrow> root_write_data operation = Some data
+                     \<Longrightarrow> root_writing_operation (root_operation (system_root sys'))"
+  shows "unresolved_blobs_adoptable sys'"
+  unfolding unresolved_blobs_adoptable_def
+proof (intro allI impI)
+  fix root_generation repository_data
+  assume gt: "generation (system_metadata (system_common sys')) < root_generation"
+    and at': "repository_data_at (system_store (system_common sys')) root_generation = Some repository_data"
+  from rg' have ordered: "empty_repo_gen \<le> generation (system_metadata (system_common sys'))"
+    by (auto simp: root_guarantee_def generations_ordered_def root_view_def)
+  with gt have not_empty: "root_generation \<noteq> empty_repo_gen" by simp
+  from at' not_empty have blob': "system_store (system_common sys') (Index_generation_blob root_generation)
+                                    = Some (Repository_data_blob repository_data)"
+    by (auto simp: repository_data_at_def split: option.splits blob_content.splits)
+  have kept: "\<And>data. register_data sys = Some data \<Longrightarrow> register_data sys' = Some data"
+    using register_data_kept[OF guarantee rg' step gen_same] .
+  show "adoptable_data sys' repository_data
+        \<or> (root_writing_operation (root_operation (system_root sys'))
+           \<and> awaiting_data sys' repository_data)"
+  proof (cases "system_store (system_common sys) (Index_generation_blob root_generation)")
+    case None
+    from system_step_store(2)[OF guarantee step, rule_format, OF None] blob'
+    have "Root_component \<in> participants" by (auto simp: new_blob_written_def)
+    from system_step_root_blob_written[OF guarantee step None blob']
+    show ?thesis
+    proof
+      assume "\<exists>operation data. root_operation (system_root sys) = Some operation
+                                \<and> root_write_data operation = Some data
+                                \<and> Repository_data_blob repository_data = Repository_data_blob data"
+      then obtain operation data where op: "root_operation (system_root sys) = Some operation"
+        and written: "root_write_data operation = Some data" and eq: "repository_data = data" by auto
+      from root_data[unfolded link_root_data_def, rule_format, OF op written]
+      have "awaiting_data sys repository_data" using eq by (auto simp: awaiting_data_def)
+      from await_stays[OF this] new_blob[OF None _ op written] blob'
+      show ?thesis by simp
+    next
+      assume "\<exists>data. Repository_data_blob repository_data = Repository_data_blob data
+                       \<and> repository_data_at (system_store (system_common sys))
+                            (generation (system_metadata (system_common sys))) = Some data"
+      then have "register_data sys = Some repository_data" by (auto simp: register_data_def)
+      from kept[OF this] show ?thesis by (simp add: adoptable_data_def)
+    qed
+  next
+    case (Some content)
+    have ne: "system_store (system_common sys) (Index_generation_blob root_generation) \<noteq> None"
+      using Some by simp
+    from system_step_store(1)[OF guarantee step, rule_format, OF ne] blob'
+    have same: "system_store (system_common sys) (Index_generation_blob root_generation)
+                  = Some (Repository_data_blob repository_data)" by auto
+    from gt gen_same have gt0: "generation (system_metadata (system_common sys)) < root_generation" by simp
+    from same not_empty have at0: "repository_data_at (system_store (system_common sys)) root_generation
+                                     = Some repository_data" by (simp add: repository_data_at_def)
+    from blobs[unfolded unresolved_blobs_adoptable_def, rule_format, OF gt0 at0]
+    show ?thesis
+    proof
+      assume "adoptable_data sys repository_data"
+      then have "register_data sys = Some repository_data \<or> repository_data \<in> system_unresolved sys"
+        by (simp add: adoptable_data_def)
+      then show ?thesis
+      proof (elim disjE)
+        assume "register_data sys = Some repository_data"
+        from kept[OF this] show ?thesis by (simp add: adoptable_data_def)
+      next
+        assume "repository_data \<in> system_unresolved sys"
+        with set_sub show ?thesis by (auto simp: adoptable_data_def)
+      qed
+    next
+      assume "root_writing_operation (root_operation (system_root sys))
+              \<and> awaiting_data sys repository_data"
+      then have w: "root_writing_operation (root_operation (system_root sys))"
+        and a: "awaiting_data sys repository_data" by simp_all
+      from writing_stays w await_stays[OF a] show ?thesis by simp
+    qed
+  qed
+qed
+
 end
