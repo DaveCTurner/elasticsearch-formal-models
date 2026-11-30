@@ -657,11 +657,11 @@ proof (rule r3_generic[OF guarantee blobs root_data step rg'])
       by (simp add: root_inject_def root_view_def)
   next
     fix root_generation operation data
-    assume "(root_generation, data) \<in> root_inflight (system_root sys')"
-      and "(root_generation, data) \<notin> root_inflight (system_root sys)"
-      and "root_operation (system_root sys) = Some operation" and "root_write_data operation = Some data"
-    have f1: "(root_generation, data) \<in> root_inflight root_after" using this(1) eq by simp
-    from root_fault_step_new_flight[OF fstep rg f1 this(2,3,4)] eq
+    assume a1: "(root_generation, data) \<in> root_inflight (system_root sys')"
+      and a2: "(root_generation, data) \<notin> root_inflight (system_root sys)"
+      and a3: "root_operation (system_root sys) = Some operation" and a4: "root_write_data operation = Some data"
+    have f1: "(root_generation, data) \<in> root_inflight root_after" using a1 eq by simp
+    from root_fault_step_new_flight[OF fstep rg f1 a2 a3 a4] eq
     show "root_writing_operation (root_operation (system_root sys'))" by simp
   qed
 qed
@@ -775,68 +775,65 @@ proof (intro allI impI)
   from root_fault_step_resolved[OF fstep] obtain latest metadata' where
     op: "root_operation (system_root sys) = Some (Resolve_adopt latest candidate repository_data)"
     unfolding root_resolve_adopt_def by blast
-  from rfg op have "root_resolution_ok
-                        (system_store (system_common sys))
-                        (system_metadata (system_common sys))
-                        (Resolve_adopt latest candidate repository_data)"
-    by (auto simp: root_fault_guarantee_def root_view_def)
-  then have none: "\<forall>root_generation. candidate < root_generation
-          \<longrightarrow> system_store (system_common sys) (Index_generation_blob root_generation) = None"
-    by simp
   from rfg have ordered: "empty_repo_gen \<le> generation (system_metadata (system_common sys))"
     by (auto simp: root_fault_guarantee_def root_guarantee_def generations_ordered_def root_view_def)
   from root_resolve_adopt_data[OF rfg root_fault_step_resolved[OF fstep]]
   have cand_ge: "generation (system_metadata (system_common sys)) \<le> candidate"
     by (simp add: root_view_def)
   from gt gen' have gt': "candidate < root_generation" by simp
-  from at'' show "adoptable_data sys' data
+  from rfg have below: "inflight_roots_below (system_root sys) (root_view (system_common sys))"
+    and bound: "pending_generation (root_metadata (root_view (system_common sys)))
+                \<le> generation (root_metadata (root_view (system_common sys))) + 1"
+    and not_above: "roots_not_above_pending (system_root sys) (root_view (system_common sys))"
+    by (simp_all add: root_fault_guarantee_def root_inflight_ok_def root_guarantee_def)
+  from at'' have old_at: "repository_data_at (system_store (system_common sys)) root_generation = Some data
+                          \<or> (root_generation, data) \<in> root_inflight (system_root sys)"
+    using store flight_same by simp
+  have le: "root_generation \<le> generation (system_metadata (system_common sys)) + 1"
+  proof -
+    from old_at have "root_generation \<le> pending_generation (system_metadata (system_common sys))"
+    proof
+      assume at0: "repository_data_at (system_store (system_common sys)) root_generation = Some data"
+      from ordered cand_ge gt' have "root_generation \<noteq> empty_repo_gen" by simp
+      with at0 have "system_store (system_common sys) (Index_generation_blob root_generation) \<noteq> None"
+        by (auto simp: repository_data_at_def split: option.splits blob_content.splits)
+      with not_above show ?thesis by (auto simp: roots_not_above_pending_def root_view_def)
+    next
+      assume "(root_generation, data) \<in> root_inflight (system_root sys)"
+      with below show ?thesis unfolding inflight_roots_below_def root_view_def by auto
+    qed
+    with bound show ?thesis by (simp add: root_view_def)
+  qed
+  show "adoptable_data sys' data
         \<or> (root_writing_operation (root_operation (system_root sys'))
            \<and> awaiting_data sys' data)"
-  proof
-    assume at': "repository_data_at (system_store (system_common sys')) root_generation = Some data"
-    from ordered cand_ge gt' have ne: "root_generation \<noteq> empty_repo_gen" by simp
-    from none[rule_format, OF gt'] ne at' store
-    show ?thesis by (auto simp: repository_data_at_def split: if_splits option.splits)
-  next
-    assume flight': "(root_generation, data) \<in> root_inflight (system_root sys')"
-    with flight_same have flight: "(root_generation, data) \<in> root_inflight (system_root sys)" by simp
-    from rfg have below: "inflight_roots_below (system_root sys) (root_view (system_common sys))"
-      and bound: "pending_generation (root_metadata (root_view (system_common sys)))
-                  \<le> generation (root_metadata (root_view (system_common sys))) + 1"
-      by (simp_all add: root_fault_guarantee_def root_inflight_ok_def)
-    from below flight have "root_generation \<le> pending_generation (system_metadata (system_common sys))"
-      unfolding inflight_roots_below_def root_view_def by auto
-    with bound have le: "root_generation \<le> generation (system_metadata (system_common sys)) + 1"
-      by (simp add: root_view_def)
+  proof (cases "candidate = generation (system_metadata (system_common sys))")
+    case True
+    with gt' have gt0: "generation (system_metadata (system_common sys)) < root_generation" by simp
+    from blobs[unfolded unresolved_blobs_adoptable_def, rule_format, OF gt0 old_at]
     show ?thesis
-    proof (cases "candidate = generation (system_metadata (system_common sys))")
-      case True
-      with gt' have gt0: "generation (system_metadata (system_common sys)) < root_generation" by simp
-      from blobs[unfolded unresolved_blobs_adoptable_def, rule_format, OF gt0 disjI2[OF flight]]
-      show ?thesis
+    proof
+      assume "adoptable_data sys data"
+      then have "register_data sys = Some data \<or> data \<in> system_unresolved sys"
+        by (simp add: adoptable_data_def)
+      then show ?thesis
       proof
-        assume "adoptable_data sys data"
-        then have "register_data sys = Some data \<or> data \<in> system_unresolved sys"
-          by (simp add: adoptable_data_def)
-        then show ?thesis
-        proof
-          assume "register_data sys = Some data"
-          then show ?thesis using store gen' True
-            by (simp add: adoptable_data_def register_data_def)
-        next
-          assume "data \<in> system_unresolved sys"
-          then show ?thesis using set' True by (simp add: adoptable_data_def)
-        qed
+        assume "register_data sys = Some data"
+        then show ?thesis using store gen' True
+          by (simp add: adoptable_data_def register_data_def)
       next
-        assume "root_writing_operation (root_operation (system_root sys))
-                \<and> awaiting_data sys data"
-        with op show ?thesis by (simp add: root_writing_operation_def)
+        assume "data \<in> system_unresolved sys"
+        then show ?thesis using set' True by (simp add: adoptable_data_def)
       qed
     next
-      case False
-      with cand_ge have "generation (system_metadata (system_common sys)) < candidate" by simp
-      with le gt' show ?thesis by simp
+      assume "root_writing_operation (root_operation (system_root sys))
+              \<and> awaiting_data sys data"
+      with op show ?thesis by (simp add: root_writing_operation_def)
     qed
+  next
+    case False
+    with cand_ge have "generation (system_metadata (system_common sys)) < candidate" by simp
+    with le gt' show ?thesis by simp
   qed
 qed
 
@@ -1283,7 +1280,7 @@ proof -
                \<and> (system_unresolved sys' \<noteq> {}
                   \<longrightarrow> generation (system_metadata (system_common sys'))
                         < pending_generation (system_metadata (system_common sys'))
-                    \<and> root_quiet_operation (root_operation (system_root sys')))" .
+                    \<and> root_resolving_operation (root_operation (system_root sys')))" .
   from roots have blobs: "unresolved_blobs_adoptable sys"
     and bound: "pending_generation (system_metadata (system_common sys))
                 \<le> generation (system_metadata (system_common sys)) + 1"
