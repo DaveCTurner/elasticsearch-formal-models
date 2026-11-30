@@ -31,10 +31,10 @@ lemma link_report_copy_initial L661-L664
 lemma delete_step_report L666-L676
 lemma system_step_report_origin L678-L696
 lemma link_report_copy_step L698-L767
-lemma system_step_delete_report L769-L792
-definition link_held_pending_containers L797-L799
-lemma link_held_pending_containersD L801-L804
-lemma pending_containers_dropping L806-L807
-lemma link_held_pending_containers_step L809-L911
-lemma link_held_containers_initial L915-L918
-lemma link_held_pending_containers_initial L920-L923
+lemma system_step_delete_report L769-L797
+definition link_held_pending_containers L802-L804
+lemma link_held_pending_containersD L806-L809
+lemma pending_containers_dropping L811-L812
+lemma link_held_pending_containers_step L814-L918
+lemma link_held_containers_initial L922-L925
+lemma link_held_pending_containers_initial L927-L930

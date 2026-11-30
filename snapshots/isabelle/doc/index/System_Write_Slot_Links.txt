@@ -28,4 +28,4 @@ lemma link_slots_initial(2) L423-L428
 lemma system_step_sip_events L430-L454
 lemma finalizer_step_emitting L456-L463
 lemma link_finalize_slot_step L465-L660
-lemma link_delete_slot_step L662-L794
+lemma link_delete_slot_step L662-L799

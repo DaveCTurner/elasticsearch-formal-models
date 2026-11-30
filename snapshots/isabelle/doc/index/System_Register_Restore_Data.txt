@@ -5,4 +5,4 @@ lemma finalize_register_data L148-L177
 lemma delete_register_data L179-L193
 definition link_old_data L195-L209
 lemma link_old_data_initial L211-L214
-lemma link_old_data_step L216-L503
+lemma link_old_data_step L216-L504

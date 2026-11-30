@@ -10,7 +10,8 @@ lemma root_step_typed L65-L94
 lemma finalizer_step_typed L97-L145
 lemma finalizer_fault_step_typed L147-L185
 lemma delete_step_typed L187-L205
-lemma removal_step_typed L207-L221
-definition link_store_typed L229-L230
-lemma link_store_typed_initial L232-L239
-lemma link_store_typed_step L241-L340
+lemma delete_fault_step_typed L207-L227
+lemma removal_step_typed L229-L243
+definition link_store_typed L251-L252
+lemma link_store_typed_initial L254-L261
+lemma link_store_typed_step L263-L364

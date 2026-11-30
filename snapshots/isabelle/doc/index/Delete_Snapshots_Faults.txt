@@ -6,3 +6,4 @@ lemma delete_write_shard_generation_failed_guarantee L61-L122
 lemma delete_receive_publish_failed_guarantee L124-L128
 theorem delete_fault_step_guarantee L130-L137
 lemma dc_g3_failed_delete_ends L144-L154
+lemma delete_write_failed_not_some L158-L160

@@ -18,7 +18,7 @@ lemma sip_moved L137-L141
 lemma shard_moved L143-L147
 lemma root_moved L149-L155
 lemma finalize_moved L157-L186
-lemma delete_moved L188-L214
-lemma restore_moved L216-L220
-lemma removal_guarantee_protected_shrinks L230-L241
-lemma removal_moved L243-L285
+lemma delete_moved L188-L219
+lemma restore_moved L221-L225
+lemma removal_guarantee_protected_shrinks L235-L246
+lemma removal_moved L248-L290
