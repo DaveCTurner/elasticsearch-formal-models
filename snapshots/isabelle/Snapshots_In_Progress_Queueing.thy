@@ -819,10 +819,10 @@ proof -
       case True
       with chain_key_old queueing[of key] have sorted_old: "sorted_wrt chain_before (chain key before @ Shard_init previous # chain key after)"
         by simp
-      from eq True chain_key_new have "chain key before @ Shard_failed # start_first_queued previous (chain key after)
-          = before_other @ Shard_init generation_other # after_other" by simp
       have previous: "previous = latest_generation (repository_shard_generations state key) (chain key before)"
         by (rule hand_over[of key "chain key before" previous "chain key after"]) (use chain_key_old in simp)
+      from eq True chain_key_new have "chain key before @ Shard_failed # start_first_queued previous (chain key after)
+          = before_other @ Shard_init generation_other # after_other" by simp
       from init_after_failure[OF sorted_old this previous] True show ?thesis
         by simp
     next
