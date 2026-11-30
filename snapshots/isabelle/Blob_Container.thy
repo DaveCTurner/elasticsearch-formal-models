@@ -568,4 +568,43 @@ lemma delete_blobs_single:
   using assms
   by (auto simp: delete_blobs_ignoring_if_not_exists_def delete_blobs_effect_def fun_eq_iff)
 
+subsection \<open>The late landing of a write that was reported failed\<close>
+
+text \<open>
+  A cloud repository client that gives up on a request (a timeout, a failed connection, an abort of
+  the call) does not stop the object store from executing the request it had already sent: the
+  request lands later, after the issuer was told that it failed. The store applies it as it would
+  have applied it when it was issued, to the store as it is then: a create-if-absent request finds
+  the blob present or absent as of the landing, an overwrite replaces whatever is there.
+  @{text land_blob} is that late effect; it is the effect of the write at the time of the landing.
+  The local file system container has no such outcome (its calls return when the effect is done).
+\<close>
+
+definition land_blob ::
+  "bool \<Rightarrow> 'name \<Rightarrow> 'content \<Rightarrow> ('name, 'content) blob_store \<Rightarrow> ('name, 'content) blob_store"
+  where "land_blob fail_if_already_exists blob_name content repository_store
+         = write_blob_effect fail_if_already_exists blob_name content repository_store"
+
+lemma land_blob_cases:
+  "land_blob fail_if_already_exists blob_name content repository_store = repository_store
+   \<or> land_blob fail_if_already_exists blob_name content repository_store
+     = repository_store(blob_name \<mapsto> content)"
+  by (auto simp: land_blob_def write_blob_effect_def)
+
+lemma land_blob_frame:
+  assumes "other \<noteq> blob_name"
+  shows "land_blob fail_if_already_exists blob_name content repository_store other
+         = repository_store other"
+  using assms by (auto simp: land_blob_def write_blob_effect_def)
+
+lemma land_blob_create_if_absent_present:
+  assumes "repository_store blob_name \<noteq> None"
+  shows "land_blob True blob_name content repository_store = repository_store"
+  using assms by (simp add: land_blob_def write_blob_effect_def)
+
+lemma land_blob_never_removes:
+  assumes "repository_store other \<noteq> None"
+  shows "land_blob fail_if_already_exists blob_name content repository_store other \<noteq> None"
+  using assms by (auto simp: land_blob_def write_blob_effect_def)
+
 end
