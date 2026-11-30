@@ -309,46 +309,76 @@ proof -
     and member: "snapshot_id \<in> snapshots data" by (auto simp: finalized_def)
   from system_guarantee_and_live_set[OF reachable]
   have guarantee: "system_guarantee sys" and live: "live_set sys" by blast+
-  from system_step_root_blob_written[OF guarantee step assms(5,6)]
-  obtain operation where
-    operation: "root_operation (system_root sys) = Some operation" and written': "root_write_data operation = Some written"
-    by auto
-  from live have root_data: "link_root_data sys" and old: "link_old_data sys" and register: "link_register_safe sys"
+  from live have root_data0: "link_root_data sys" and register0: "link_register_safe sys"
     by (simp_all add: live_set_def live_set_held_def live_set_base_def container_links_def)
-  from root_data operation written' consider
-    (finalize) snapshot_id' expected existing where "system_finalize sys = Some (Finalizer_Contract.Await_publication
-                                                                                     snapshot_id'
-                                                                                     expected
-                                                                                     existing
-                                                                                     written)"
-    | (delete) run rewrite_map where "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
-                                                                    run
-                                                                    rewrite_map
-                                                                    written)"
-    unfolding link_root_data_def by blast
-  then show ?thesis
-  proof cases
-    case finalize
-    from old finalize have "register_data sys = Some existing" by (auto simp: link_old_data_def)
-    with at register have existing: "existing = data" by (simp add: register_data_def link_register_safe_def)
-    from guarantee have "finalizer_guarantee (system_finalize sys) (finalize_view (system_common sys))"
-      by (simp add: system_guarantee_def)
-    from finalizer_guarantee_position[OF this finalize]
-    have "keeps_snapshots existing written"
-      by simp
-    with member existing show ?thesis by (auto simp: keeps_snapshots_def)
+  have dichotomy: "(\<exists>operation. root_operation (system_root sys) = Some operation
+                                \<and> root_write_data operation = Some written)
+                   \<or> snapshot_id \<in> snapshots written"
+    using system_step_root_blob_written[OF guarantee step assms(5,6)]
+  proof (elim disjE)
+    assume "\<exists>operation data. root_operation (system_root sys) = Some operation
+                                \<and> root_write_data operation = Some data
+                                \<and> Repository_data_blob written = Repository_data_blob data"
+    then show ?thesis by auto
   next
-    case delete
-    from old delete have "register_data sys = Some (run_old run)" by (auto simp: link_old_data_def)
-    with at register have old_data: "run_old run = data" by (simp add: register_data_def link_register_safe_def)
-    from guarantee have "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
-      by (simp add: system_guarantee_def)
-    from delete_guarantee_position[OF this delete]
-    have built: "written
-                 = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)"
-      by (auto simp only: delete_position_ok.simps delete_view_def delete_shared.simps)
-    from delete_await_not_started[OF live delete assms(4)] member built old_data
-    show ?thesis by auto
+    assume "\<exists>data'. Repository_data_blob written = Repository_data_blob data'
+                      \<and> repository_data_at (system_store (system_common sys))
+                           (generation (system_metadata (system_common sys))) = Some data'"
+    then obtain data' where same: "written = data'"
+      and at': "repository_data_at (system_store (system_common sys))
+                  (generation (system_metadata (system_common sys))) = Some data'" by auto
+    from register0 have "generation (system_metadata (system_common sys)) = safe_generation (system_sip sys)"
+      by (simp add: link_register_safe_def)
+    with at' at have "data' = data" by simp
+    with same member show ?thesis by simp
+  qed
+  show ?thesis
+  proof (cases "\<exists>operation. root_operation (system_root sys) = Some operation
+                                \<and> root_write_data operation = Some written")
+    case False
+    with dichotomy show ?thesis by blast
+  next
+    case True
+    then obtain operation where
+      operation: "root_operation (system_root sys) = Some operation" and written': "root_write_data operation = Some written"
+      by blast
+    from live have root_data: "link_root_data sys" and old: "link_old_data sys" and register: "link_register_safe sys"
+      by (simp_all add: live_set_def live_set_held_def live_set_base_def container_links_def)
+    from root_data operation written' consider
+      (finalize) snapshot_id' expected existing where "system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                                                                       snapshot_id'
+                                                                                       expected
+                                                                                       existing
+                                                                                       written)"
+      | (delete) run rewrite_map where "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                                                      run
+                                                                      rewrite_map
+                                                                      written)"
+      unfolding link_root_data_def by blast
+    then show ?thesis
+    proof cases
+      case finalize
+      from old finalize have "register_data sys = Some existing" by (auto simp: link_old_data_def)
+      with at register have existing: "existing = data" by (simp add: register_data_def link_register_safe_def)
+      from guarantee have "finalizer_guarantee (system_finalize sys) (finalize_view (system_common sys))"
+        by (simp add: system_guarantee_def)
+      from finalizer_guarantee_position[OF this finalize]
+      have "keeps_snapshots existing written"
+        by simp
+      with member existing show ?thesis by (auto simp: keeps_snapshots_def)
+    next
+      case delete
+      from old delete have "register_data sys = Some (run_old run)" by (auto simp: link_old_data_def)
+      with at register have old_data: "run_old run = data" by (simp add: register_data_def link_register_safe_def)
+      from guarantee have "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
+        by (simp add: system_guarantee_def)
+      from delete_guarantee_position[OF this delete]
+      have built: "written
+                   = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)"
+        by (auto simp only: delete_position_ok.simps delete_view_def delete_shared.simps)
+      from delete_await_not_started[OF live delete assms(4)] member built old_data
+      show ?thesis by auto
+    qed
   qed
 qed
 

@@ -393,7 +393,7 @@ proof
     from system_step_root_blob_written[OF assms(1,3) None blob']
     show ?thesis
       using system_step_root_blob_written[OF assms(1,3) None blob']
-    proof
+    proof (elim disjE)
       assume "\<exists>operation data'. root_operation (system_root sys) = Some operation
                                    \<and> root_write_data operation = Some data'
                                    \<and> Repository_data_blob data = Repository_data_blob data'"

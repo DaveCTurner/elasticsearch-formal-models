@@ -1334,6 +1334,7 @@ lemma root_fault_alone_step_no_data:
   using assms unfolding root_fault_alone_step_def
   by (auto simp: root_write_index_blob_failed_def root_start_resolution_def root_resolve_list_def
       root_resolve_read_def root_resolve_copy_def split: write_response.splits)
+     (metis write_response.exhaust)
 
 subsection \<open>What the rules that touch the root protocol alone do to the store\<close>
 
@@ -1441,6 +1442,137 @@ next
     by (auto simp: root_resolution_ok.simps)
   from write_blob_create_shape[OF written] assms(3,4) shared' at
   show ?thesis by (auto split: if_splits)
+qed
+
+subsection \<open>The footprint under the rules that touch the root protocol alone\<close>
+
+text \<open>
+  A write of one root blob changes the data of the safe generation and of the unresolved roots only
+  by what the written data reaches.
+\<close>
+
+lemma footprint_after_root_write:
+  assumes frame: "\<forall>blob_name. blob_name \<noteq> Index_generation_blob new
+                    \<longrightarrow> repository_store' blob_name = repository_store blob_name"
+    and landed: "repository_store' (Index_generation_blob new)
+                   = repository_store (Index_generation_blob new)
+                 \<or> repository_store' (Index_generation_blob new)
+                   = Some (Repository_data_blob repository_data)"
+    and not_empty: "new \<noteq> empty_repo_gen" and not_safe: "new \<noteq> generation metadata"
+  shows "safe_generation_blobs repository_store' (generation metadata)
+           \<union> unresolved_blobs repository_store' metadata
+         \<subseteq> safe_generation_blobs repository_store (generation metadata)
+           \<union> unresolved_blobs repository_store metadata
+           \<union> reachable_blobs repository_store repository_data"
+proof -
+  have outside: "\<forall>blob_name. blob_shard blob_name \<noteq> None
+                  \<longrightarrow> repository_store' blob_name = repository_store blob_name"
+  proof (intro allI impI)
+    fix blob_name
+    assume "blob_shard blob_name \<noteq> None"
+    then have "blob_name \<noteq> Index_generation_blob new" by auto
+    with frame show "repository_store' blob_name = repository_store blob_name" by blast
+  qed
+  from not_safe frame have "repository_data_at repository_store' (generation metadata)
+                              = repository_data_at repository_store (generation metadata)"
+    by (intro repository_data_at_same_root) simp
+  then have safe: "safe_generation_blobs repository_store' (generation metadata)
+                    = safe_generation_blobs repository_store (generation metadata)"
+    using reachable_blobs_same_outside_shards[OF outside]
+    by (simp add: safe_generation_blobs_def split: option.splits)
+  from unresolved_blobs_write_root[OF frame landed not_empty, of metadata] safe show ?thesis by blast
+qed
+
+lemma root_protects_fault_alone:
+  assumes "root_fault_guarantee local shared" and "root_fault_alone_step local shared local' shared'"
+  shows "root_protects local' shared' \<subseteq> root_protects local shared"
+proof -
+  from assms(1) have base: "root_guarantee local shared"
+    and ok: "\<And>operation. root_operation local = Some operation
+               \<Longrightarrow> root_resolution_ok (root_store shared) (root_metadata shared) operation"
+    by (auto simp: root_fault_guarantee_def)
+  from base have ordered: "empty_repo_gen \<le> generation (root_metadata shared)"
+    by (simp add: root_guarantee_def generations_ordered_def)
+  have refs': "root_write_references (root_store shared') (root_operation local') = {}"
+  proof (cases "root_operation local'")
+    case None
+    then show ?thesis by (simp add: root_write_references_def)
+  next
+    case (Some operation)
+    from root_fault_alone_step_no_data[OF assms(2) Some]
+    show ?thesis using Some by (simp add: root_write_references_def)
+  qed
+  from assms(2) show ?thesis unfolding root_fault_alone_step_def
+  proof (elim disjE)
+    assume "root_write_index_blob_failed local shared local' shared'"
+    then obtain new repository_data expected repository_store' where
+      operation: "root_operation local = Some (Write_root_blob repository_data expected new)"
+      and written: "(Write_failed, repository_store') \<in>
+          write_blob True (Index_generation_blob new) (Repository_data_blob repository_data) (root_store shared)"
+      and local': "root_operation local' = Some Fail_publish"
+      and shared': "shared' = shared\<lparr>root_store := repository_store'\<rparr>"
+      by (auto simp: root_write_index_blob_failed_def)
+    from root_guarantee_operation[OF base operation]
+    have "expected = generation (root_metadata shared)" "expected < new" by simp_all
+    with ordered have not_empty: "new \<noteq> empty_repo_gen" and not_safe: "new \<noteq> generation (root_metadata shared)"
+      by simp_all
+    from write_blob_create_shape[OF written]
+    have frame: "\<forall>blob_name. blob_name \<noteq> Index_generation_blob new
+                  \<longrightarrow> repository_store' blob_name = root_store shared blob_name"
+      and landed: "repository_store' (Index_generation_blob new) = root_store shared (Index_generation_blob new)
+                   \<or> repository_store' (Index_generation_blob new) = Some (Repository_data_blob repository_data)"
+      by auto
+    from footprint_after_root_write[OF frame landed not_empty not_safe, of "root_metadata shared"]
+    show ?thesis
+      using operation shared' refs'
+      by (auto simp: root_protects_def root_write_references_def)
+  next
+    assume "root_start_resolution local shared local' shared'"
+    then show ?thesis
+      using refs' by (auto simp: root_start_resolution_def root_protects_def)
+  next
+    assume "root_resolve_list local shared local' shared'"
+    then show ?thesis
+      using refs' by (auto simp: root_resolve_list_def list_blobs_by_prefix_def root_protects_def)
+  next
+    assume "root_resolve_read local shared local' shared'"
+    then show ?thesis
+      using refs' by (auto simp: root_resolve_read_def read_blob_def root_protects_def split: if_splits)
+  next
+    assume "root_resolve_copy local shared local' shared'"
+    then obtain latest repository_data response repository_store' where
+      operation: "root_operation local = Some (Resolve_copy latest repository_data)"
+      and written: "(response, repository_store') \<in>
+          write_blob True (Index_generation_blob (generation (root_metadata shared) + 1))
+            (Repository_data_blob repository_data) (root_store shared)"
+      and shared': "shared' = shared\<lparr>root_store := repository_store'\<rparr>"
+      by (auto simp: root_resolve_copy_def)
+    from ok[OF operation] have at: "repository_data_at (root_store shared) (generation (root_metadata shared))
+                                      = Some repository_data"
+      by (auto simp: root_resolution_ok.simps)
+    from ordered have not_empty: "generation (root_metadata shared) + 1 \<noteq> empty_repo_gen" by simp
+    from write_blob_create_shape[OF written]
+    have frame: "\<forall>blob_name. blob_name \<noteq> Index_generation_blob (generation (root_metadata shared) + 1)
+                  \<longrightarrow> repository_store' blob_name = root_store shared blob_name"
+      and landed: "repository_store' (Index_generation_blob (generation (root_metadata shared) + 1))
+                     = root_store shared (Index_generation_blob (generation (root_metadata shared) + 1))
+                   \<or> repository_store' (Index_generation_blob (generation (root_metadata shared) + 1))
+                     = Some (Repository_data_blob repository_data)"
+      by auto
+    from footprint_after_root_write[OF frame landed not_empty, of "root_metadata shared"]
+    have "safe_generation_blobs repository_store' (generation (root_metadata shared))
+            \<union> unresolved_blobs repository_store' (root_metadata shared)
+          \<subseteq> safe_generation_blobs (root_store shared) (generation (root_metadata shared))
+            \<union> unresolved_blobs (root_store shared) (root_metadata shared)
+            \<union> reachable_blobs (root_store shared) repository_data"
+      by simp
+    moreover from at have "reachable_blobs (root_store shared) repository_data
+                             \<subseteq> safe_generation_blobs (root_store shared) (generation (root_metadata shared))"
+      by (simp add: safe_generation_blobs_def)
+    ultimately show ?thesis
+      using shared' refs'
+      by (auto simp: root_protects_def)
+  qed
 qed
 
 end

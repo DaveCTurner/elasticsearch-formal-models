@@ -934,33 +934,42 @@ proof -
       show ?thesis
       proof (cases "system_store (system_common sys) (Index_generation_blob root_generation)")
         case None
-        from system_step_root_blob_written[OF guarantee step None blob']
-        obtain operation data' where operation: "root_operation (system_root sys) = Some operation"
-          and written: "root_write_data operation = Some data'" and same: "data = data'" by auto
-        from root_data[unfolded link_root_data_def, rule_format, OF operation written]
-        show ?thesis
-        proof
-          assume "\<exists>snapshot_id expected existing.
-                    system_finalize sys = Some (Finalizer_Contract.Await_publication
-                                                    snapshot_id
-                                                    expected
-                                                    existing
+        have first: "(\<exists>operation data'. root_operation (system_root sys) = Some operation
+                          \<and> root_write_data operation = Some data'
+                          \<and> Repository_data_blob data = Repository_data_blob data') \<Longrightarrow> data_generations_used (used_generations sys') data"
+        proof -
+          assume "\<exists>operation data'. root_operation (system_root sys) = Some operation
+                          \<and> root_write_data operation = Some data'
+                          \<and> Repository_data_blob data = Repository_data_blob data'"
+          then obtain operation data' where operation: "root_operation (system_root sys) = Some operation"
+            and written: "root_write_data operation = Some data'" and same: "data = data'" by auto
+          from root_data[unfolded link_root_data_def, rule_format, OF operation written]
+          show ?thesis
+          proof
+            assume "\<exists>snapshot_id expected existing.
+                      system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                                      snapshot_id
+                                                      expected
+                                                      existing
+                                                      data')"
+            with finalize have "data_generations_used (used_generations sys) data'"
+              by (auto simp: finalize_generations_used_def)
+            from data_generations_used_mono[OF this grow] same
+            show ?thesis by simp
+          next
+            assume "\<exists>run rewrite_map.
+                      system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                                    run
+                                                    rewrite_map
                                                     data')"
-          with finalize have "data_generations_used (used_generations sys) data'"
-            by (auto simp: finalize_generations_used_def)
-          from data_generations_used_mono[OF this grow] same
-          show ?thesis by simp
-        next
-          assume "\<exists>run rewrite_map.
-                    system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
-                                                  run
-                                                  rewrite_map
-                                                  data')"
-          with delete have "data_generations_used (used_generations sys) data'"
-            by (auto simp: delete_generations_used_def)
-          from data_generations_used_mono[OF this grow] same
-          show ?thesis by simp
+            with delete have "data_generations_used (used_generations sys) data'"
+              by (auto simp: delete_generations_used_def)
+            from data_generations_used_mono[OF this grow] same
+            show ?thesis by simp
+          qed
         qed
+        from system_step_root_blob_written[OF guarantee step None blob']
+        show ?thesis by (elim disjE) (use first stored' in auto)
       next
         case (Some old)
         from system_step_store(1)[OF guarantee step, rule_format, of "Index_generation_blob root_generation"] Some blob'
