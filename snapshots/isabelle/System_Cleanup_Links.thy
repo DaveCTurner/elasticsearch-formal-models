@@ -844,6 +844,7 @@ lemma link_cleanup_unused_step:
     and unused: "link_cleanup_unused sys" and fresh: "link_rewrites_fresh sys"
     and old_data: "link_old_data sys" and register: "link_register_safe sys" and copy: "link_shard_copy sys"
     and step: "system_step participants sys sys'"
+    and unresolved: "link_unresolved_roots sys" and unresolved_cleanup: "link_unresolved_cleanup sys"
   shows "link_cleanup_unused sys'"
   unfolding link_cleanup_unused_def
 proof (intro allI impI)
@@ -953,6 +954,49 @@ proof (intro allI impI)
                  \<and> system_sip sys' = sip_after
                  \<and> system_handed sys' = system_handed sys \<union> failed_finalize_handed (system_sip sys) snapshot_id'"
       with old show ?thesis by auto
+    next
+      assume "\<exists>candidate adopted root_after shared_after sip_after.
+                 root_fault_step
+                     (system_root sys)
+                     (root_view (system_common sys))
+                     (Some (Root_resolved candidate adopted))
+                     root_after
+                     shared_after
+                 \<and> sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after
+                 \<and> system_sip sys' = sip_after
+                 \<and> system_root sys' = root_after
+                 \<and> system_common sys' = root_inject shared_after (system_common sys)
+                 \<and> system_store (system_common sys') = system_store (system_common sys)
+                 \<and> system_handed sys' = system_handed sys \<union> adopted_handed (system_sip sys) adopted"
+      then obtain candidate adopted root_after shared_after sip_after where
+        rstep: "root_fault_step
+                    (system_root sys)
+                    (root_view (system_common sys))
+                    (Some (Root_resolved candidate adopted))
+                    root_after
+                    shared_after"
+        and sip: "sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after"
+        and sipeq: "system_sip sys' = sip_after"
+        and common: "system_common sys' = root_inject shared_after (system_common sys)"
+        by blast
+      from adoption_register[OF guarantee unresolved rstep common]
+      have reg: "register_data sys' = Some adopted" and adopt: "adoptable_data sys adopted"
+        and gen: "generation (system_metadata (system_common sys')) = candidate" by simp_all
+      from sip_step_root_resolved[OF sip] sipeq have safe': "safe_generation (system_sip sys') = candidate"
+        by simp
+      from at' reg gen safe' have same: "repository_data = adopted" by (simp add: register_data_def)
+      from adopt[unfolded adoptable_data_def] show ?thesis
+      proof
+        assume "register_data sys = Some adopted"
+        then have atd: "repository_data_at (system_store (system_common sys))
+                          (safe_generation (system_sip sys)) = Some adopted"
+          using register[unfolded link_register_safe_def] by (simp add: register_data_def)
+        from unused[unfolded link_cleanup_unused_def, rule_format, OF old member atd] same show ?thesis by simp
+      next
+        assume "adopted \<in> system_unresolved sys"
+        from unresolved_cleanup[unfolded link_unresolved_cleanup_def, rule_format, OF this old member] same
+        show ?thesis by simp
+      qed
     qed
   next
     assume "\<exists>event shared_after.

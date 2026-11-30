@@ -628,6 +628,30 @@ lemma link_cleanup_unused_initial:
   using assms by (simp add: link_cleanup_unused_def system_initial_def finalizer_initial_def)
 
 text \<open>
+  The data of a failed write that the resolution may adopt holds none of the shard generations that a
+  pending cleanup list names either.
+\<close>
+
+definition link_unresolved_cleanup :: "system \<Rightarrow> bool"
+  where "link_unresolved_cleanup sys =
+    (\<forall>repository_data snapshot_id expected existing new_data published cleanup_list index shard uuid.
+       repository_data \<in> system_unresolved sys
+       \<longrightarrow> system_finalize sys = Some (Emit_cleanup_list
+                                       snapshot_id
+                                       expected
+                                       existing
+                                       new_data
+                                       published
+                                       cleanup_list)
+       \<longrightarrow> Shard_generation_blob index shard uuid \<in> cleanup_list
+       \<longrightarrow> shard_generations repository_data index shard \<noteq> Some (Shard_generation uuid))"
+
+lemma link_unresolved_cleanup_initial:
+  assumes "system_initial sys"
+  shows "link_unresolved_cleanup sys"
+  using assms by (simp add: link_unresolved_cleanup_def system_initial_def)
+
+text \<open>
   The cleanup list of a finalize names a shard generation blob only when the old data held the
   generation and the new data replaces it, and then the commit that the finalize reports leaves no
   copy of the generation in the master's state.

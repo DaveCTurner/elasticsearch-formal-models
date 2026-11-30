@@ -1083,6 +1083,7 @@ lemma link_shard_copy_of:
 lemma link_shard_copy_step:
   assumes "system_guarantee sys" and "live_root_blobs sys" and "link_shard_copy sys"
     and "link_finalize_data sys" and "link_expected_safe sys" and "system_step participants sys sys'"
+    and unresolved: "link_unresolved_roots sys"
   shows "link_shard_copy sys'"
 proof -
   from assms(3) obtain repository_data where
@@ -1343,6 +1344,60 @@ proof -
         from copy' sipeq notsucc have k1: "repository_shard_generations (system_sip sys') (index, shard)
               = repository_shard_generations (system_sip sys) (index, shard)" by metis
         from copy[of index shard] k1 handed show ?thesis by auto
+      qed
+    qed
+  next
+    assume "\<exists>candidate repository_data root_after shared_after sip_after.
+               root_fault_step
+                   (system_root sys)
+                   (root_view (system_common sys))
+                   (Some (Root_resolved candidate repository_data))
+                   root_after
+                   shared_after
+               \<and> sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after
+               \<and> system_sip sys' = sip_after
+               \<and> system_root sys' = root_after
+               \<and> system_common sys' = root_inject shared_after (system_common sys)
+               \<and> system_store (system_common sys') = system_store (system_common sys)
+               \<and> system_handed sys' = system_handed sys \<union> adopted_handed (system_sip sys) repository_data"
+    then obtain candidate adopted root_after shared_after sip_after where
+      rstep: "root_fault_step
+                  (system_root sys)
+                  (root_view (system_common sys))
+                  (Some (Root_resolved candidate adopted))
+                  root_after
+                  shared_after"
+      and sip: "sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after"
+      and sipeq: "system_sip sys' = sip_after"
+      and common: "system_common sys' = root_inject shared_after (system_common sys)"
+      and handed: "system_handed sys' = system_handed sys \<union> adopted_handed (system_sip sys) adopted"
+      by blast
+    from adoption_register[OF assms(1) unresolved rstep common]
+    have reg: "register_data sys' = Some adopted"
+      and gen: "generation (system_metadata (system_common sys')) = candidate" by simp_all
+    from sip_step_root_resolved[OF sip] sipeq
+    have copy': "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)"
+      and safe': "safe_generation (system_sip sys') = candidate" by simp_all
+    show ?thesis
+    proof (rule link_shard_copy_of)
+      from reg gen safe' show "repository_data_at (system_store (system_common sys'))
+                                 (safe_generation (system_sip sys')) = Some adopted"
+        by (simp add: register_data_def)
+      fix index shard
+      show "repository_shard_generations (system_sip sys') (index, shard)
+              = delete_done_shard_generations adopted (index, shard)
+            \<or> ((index, shard), repository_shard_generations (system_sip sys') (index, shard))
+                \<in> system_handed sys'"
+      proof (cases "repository_shard_generations (system_sip sys) (index, shard)
+                      = delete_done_shard_generations adopted (index, shard)")
+        case True
+        with copy' show ?thesis by simp
+      next
+        case False
+        then have "((index, shard), repository_shard_generations (system_sip sys) (index, shard))
+                     \<in> adopted_handed (system_sip sys) adopted"
+          by (auto simp: adopted_handed_def)
+        with handed copy' show ?thesis by simp
       qed
     qed
   qed
