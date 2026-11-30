@@ -689,10 +689,15 @@ proof -
       have cross: "\<forall>earlier \<in> set (chain key before).
                      \<forall>later \<in> set (Shard_failed # start_first_queued previous (chain key after)).
                        success_pair (repository_shard_generations state key) earlier later"
-        using rest_nonsuccess by (auto intro: success_pair_right)
+      proof (intro ballI)
+        fix earlier later
+        assume "later \<in> set (Shard_failed # start_first_queued previous (chain key after))"
+        with rest_nonsuccess have "\<forall>other_generation. later \<noteq> Shard_success other_generation" by blast
+        then show "success_pair (repository_shard_generations state key) earlier later" by (rule success_pair_right)
+      qed
       have tail_sorted: "sorted_wrt (success_pair (repository_shard_generations state key))
                            (Shard_failed # start_first_queued previous (chain key after))"
-        using rest_nonsuccess by (auto intro: success_pair_right sorted_nonsuccess)
+        by (rule sorted_nonsuccess[OF rest_nonsuccess])
       from True show ?thesis
         using chain_key_new order_before cross tail_sorted by (simp add: sorted_wrt_append)
     qed
@@ -709,9 +714,17 @@ proof -
       show ?thesis by blast
     next
       case True
-      with member_new chain_key_new rest_nonsuccess
-      have "Shard_success other_generation \<in> set (chain key before)" by auto
-      then have "Shard_success other_generation \<in> set (chain key (entries state))" using chain_key_old by simp
+      from member_new chain_key_new True
+      have "Shard_success other_generation \<in> set (chain key before)
+            \<or> Shard_success other_generation \<in> set (start_first_queued previous (chain key after))" by simp
+      then have before_member: "Shard_success other_generation \<in> set (chain key before)"
+      proof
+        assume "Shard_success other_generation \<in> set (start_first_queued previous (chain key after))"
+        then have "Shard_success other_generation \<in> set (Shard_failed # start_first_queued previous (chain key after))"
+          by simp
+        with rest_nonsuccess show ?thesis by blast
+      qed
+      from before_member have "Shard_success other_generation \<in> set (chain key (entries state))" using chain_key_old by simp
       with generations_fresh_success_used[OF fresh] True
       show ?thesis by blast
     qed
