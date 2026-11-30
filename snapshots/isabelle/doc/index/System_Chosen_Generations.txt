@@ -36,8 +36,8 @@ lemma used_generation_stays L604-L635
 lemma used_generations_grow L637-L645
 definition link_generations_chosen L657-L664
 lemma link_generations_chosen_initial L666-L679
-lemma link_generations_chosen_step L681-L976
-definition link_handed_copy L987-L999
-lemma link_handed_copy_initial L1001-L1006
-definition live_set_base L1008-L1034
-lemma live_set_base_initial L1036-L1055
+lemma link_generations_chosen_step L681-L985
+definition link_handed_copy L996-L1008
+lemma link_handed_copy_initial L1010-L1015
+definition live_set_base L1017-L1043
+lemma live_set_base_initial L1045-L1064

@@ -7,4 +7,4 @@ lemma restore_run_protects_index L69-L126
 lemma data_in_live_indices L130-L142
 lemma expected_footprint_index L144-L162
 lemma snapshot_status_blobs_member L164-L196
-lemma protected_blob_index_live L200-L449
+lemma protected_blob_index_live L200-L462

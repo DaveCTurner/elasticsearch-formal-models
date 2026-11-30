@@ -15,8 +15,9 @@ lemma sip_step_send_delete L234-L237
 lemma sip_step_finalize_done L239-L246
 lemma sip_step_delete_published L248-L252
 lemma root_step_generation_stays L256-L260
-lemma root_step_published L262-L269
-lemma slots_exclusive L271-L276
-definition link_register_safe L284-L286
-lemma link_register_safe_initial L288-L293
-lemma link_register_safe_transfer L295-L300
+lemma root_step_published_pending L262-L269
+lemma root_step_published L271-L278
+lemma slots_exclusive L280-L285
+definition link_register_safe L293-L295
+lemma link_register_safe_initial L297-L302
+lemma link_register_safe_transfer L304-L309

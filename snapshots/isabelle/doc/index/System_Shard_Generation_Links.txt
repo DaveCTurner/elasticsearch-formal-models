@@ -29,6 +29,6 @@ lemma link_finalize_data_write L497-L507
 lemma link_finalize_data_await L509-L517
 lemma link_finalize_data_copy L519-L527
 lemma finalize_read_existing_not_member L529-L577
-lemma link_finalize_step L581-L991
-lemma link_shard_copy_of L993-L1000
-lemma link_shard_copy_step L1002-L1272
+lemma link_finalize_step L581-L994
+lemma link_shard_copy_of L996-L1003
+lemma link_shard_copy_step L1005-L1275

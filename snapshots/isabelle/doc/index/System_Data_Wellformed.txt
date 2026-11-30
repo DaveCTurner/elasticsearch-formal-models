@@ -14,9 +14,6 @@ definition delete_data_wellformed L160-L171
 lemma finalizer_step_read_existing L173-L191
 lemma finalizer_step_data_wellformed L193-L234
 lemma delete_step_data_wellformed L236-L246
-lemma root_step_blob_data L250-L303
-lemma system_step_root_blob_cases L305-L317
-lemma system_step_root_blob_written L319-L356
-definition link_data_wellformed L365-L370
-lemma link_data_wellformed_initial L372-L382
-lemma link_data_wellformed_step L384-L507
+definition link_data_wellformed L255-L260
+lemma link_data_wellformed_initial L262-L272
+lemma link_data_wellformed_step L274-L406

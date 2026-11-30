@@ -16,9 +16,10 @@ lemma system_step_frame_metadata L117-L124
 lemma sip_step_guarantee L128-L133
 lemma sip_moved L137-L141
 lemma shard_moved L143-L147
-lemma root_moved L149-L155
-lemma finalize_moved L157-L186
-lemma delete_moved L188-L219
-lemma restore_moved L221-L225
-lemma removal_guarantee_protected_shrinks L235-L246
-lemma removal_moved L248-L290
+lemma root_fault_moved L149-L155
+lemma root_moved L157-L161
+lemma finalize_moved L163-L192
+lemma delete_moved L194-L225
+lemma restore_moved L227-L231
+lemma removal_guarantee_protected_shrinks L241-L252
+lemma removal_moved L254-L296
