@@ -456,7 +456,7 @@ text \<open>
   (@{text SnapshotShardsService.pauseShardSnapshots}, @{text notifyUnsuccessfulSnapshotShard} with
   @{text PAUSED_FOR_NODE_REMOVAL}): the local record ends with no blob effect and a node that reported the
   pause never reports that shard snapshot's success. The master's entry keeps the active status (the
-  @{text PAUSED_FOR_NODE_REMOVAL} status is not modelled) and the resume on the new primary is the master
+  distinct @{text PAUSED_FOR_NODE_REMOVAL} status is not represented) and the resume on the new primary is the master
   publishing the status again with the same generation, after which a record starts from it.
 \<close>
 

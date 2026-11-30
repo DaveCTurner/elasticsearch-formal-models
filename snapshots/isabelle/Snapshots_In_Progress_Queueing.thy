@@ -95,11 +95,6 @@ lemma latest_generation_no_success:
   "(\<And>generation. Shard_success generation \<notin> set xs) \<Longrightarrow> latest_generation base xs = base"
   by (induction xs arbitrary: base) (auto split: Shard_Snapshot_Status.shard_snapshot_status.splits)
 
-lemma sorted_success_prefix:
-  "(\<forall>status \<in> set prefix. \<exists>generation. status = Shard_success generation) \<longrightarrow>
-    sorted_wrt chain_before rest \<longrightarrow> sorted_wrt chain_before (prefix @ rest)"
-  by (induction prefix) (auto simp: chain_before_def)
-
 lemma sorted_chain_before_all_queued:
   "set statuses \<subseteq> {Shard_queued} \<Longrightarrow> sorted_wrt chain_before statuses"
   by (induction statuses) (auto simp: chain_before_def)

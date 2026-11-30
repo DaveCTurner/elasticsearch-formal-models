@@ -49,10 +49,6 @@ lemma sorted_completed_prefix:
     sorted_wrt chain_before (prefix @ rest)"
   by (induction prefix) (auto simp: chain_before_def completed_link_def)
 
-lemma latest_generation_all_same:
-  "latest_generation generation (map (\<lambda>_. Shard_success generation) statuses) = generation"
-  by (induction statuses) auto
-
 lemma chain_rebase_entries:
   "chain key (rebase_entries old_generation new_generation entry_list) = chain key entry_list"
 proof -

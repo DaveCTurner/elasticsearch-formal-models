@@ -356,11 +356,6 @@ proof -
   qed
 qed
 
-lemma executing_replaced_waiting:
-  assumes "deletion_state replacement = deletion_state deletion"
-  shows "executing_deletion (before @ replacement # after) \<longleftrightarrow> executing_deletion (before @ deletion # after)"
-  using assms by (auto simp: executing_deletion_def)
-
 lemma not_writing_no_init: "\<not> writing_to_repository entry \<Longrightarrow> \<not> has_init entry"
   by (simp add: writing_to_repository_def)
 

@@ -12,9 +12,9 @@ text \<open>
   blob in it. This machine is its own contract at this layer, so there is no separate contract
   machine and no refinement proof.
 
-  Java methods and line ranges are in @{text "TRACEABILITY.md"}. The machine is the happy path: no
-  shard fails, is aborted or is missing, no node leaves, there is one master, and a delete never
-  covers a snapshot that is in progress (the abort of a snapshot by a delete is not modelled).
+  Java methods and line ranges are in @{text "TRACEABILITY.md"}. A shard may fail, be missing or be
+  abandoned by a node that leaves, a delete that covers a snapshot in progress aborts it, and there
+  is one master.
 
   \<^descr>[Shared state.] There is none. Everything the machine reads or writes is its own: the
   entries, the delete and cleanup entries, the in-use markers of restores, the write slot, the safe
@@ -674,9 +674,6 @@ next
     using Cons.prems abort_entries_snapshots[of targets rest] by auto
   ultimately show ?case using Cons by (auto simp: image_iff)
 qed
-
-lemma cleanup_targets_subset: "cleanup_targets targets entry_list \<subseteq> targets"
-  by (auto simp: cleanup_targets_def)
 
 lemma abort_entries_queued:
   assumes "\<forall>entry \<in> set entry_list. \<forall>key status. shards entry key = Some status \<longrightarrow> status = Shard_queued"

@@ -19,9 +19,10 @@ text \<open>
     blob store: an ambiguous write that took effect but was reported failed, a write that leaves a
     partial blob, a bulk delete that removes only some blobs, a root write that lands late, a failed
     finalize, a failed delete and the resolution of an indeterminate root generation (JAVA-6). The failure of
-    a shard or a node (and the abort of an in-progress snapshot by a delete) are steps; the pause of a
-    shard for node removal, the resume on a second node and the takeover of an older session's snapshots
-    and deletions are not modelled: the theorems say nothing about executions with them. The zombie master (a deposed master whose operations
+    a shard or a node and the abort of an in-progress snapshot by a delete are steps; the pause of a
+    shard for node removal and its resume on a second node are the node's abandoning of the shard
+    followed by the publication of its status. The takeover of an older session's snapshots
+    and deletions is not modelled: the theorems say nothing about executions with them. The zombie master (a deposed master whose operations
     still write, and whose cluster-state tasks fail) is in @{text System_Zombies}, where every theorem is
     restated; a new master starts only when no snapshot, deletion or cleanup is in the cluster state (A16).
     One cluster writes the repository (A4), and cluster-state updates are linearizable
