@@ -143,6 +143,14 @@ next
   show ?thesis
     by (insert hyp[unfolded root_resolve_copy_def]; elim exE conjE; simp;
         rule store_typed_write_atomic[OF assms(2) content_fits_generation(4)]; assumption)
+next
+  assume "root_late_landing local shared local' shared'"
+  then obtain landed repository_data where
+    shared': "shared' = shared\<lparr>root_store := land_blob True (Index_generation_blob landed)
+                              (Repository_data_blob repository_data) (root_store shared)\<rparr>"
+    by (auto simp: root_late_landing_def)
+  with assms(2) show ?thesis
+    by (auto simp: store_typed_def land_blob_def write_blob_effect_def content_fits_def split: if_splits)
 qed
 
 lemma root_step_typed_all:

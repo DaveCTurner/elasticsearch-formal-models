@@ -124,8 +124,14 @@ next
     unfolding link_root_data_def
   proof (intro allI impI)
     fix op data
-    assume "root_operation (system_root sys') = Some op" and "root_write_data op = Some data"
-    with root_fault_alone_step_no_data[OF root_fault_alone(2)] root_fault_alone(3)
+    assume op': "root_operation (system_root sys') = Some op" and data: "root_write_data op = Some data"
+    from root_fault_alone_step_no_data[OF root_fault_alone(2)] root_fault_alone(3) op' data
+    have landing: "root_late_landing (system_root sys) (root_view (system_common sys)) root_after shared_after"
+      by simp
+    then have "root_operation root_after = root_operation (system_root sys)"
+      by (auto simp: root_late_landing_def)
+    with op' root_fault_alone(3) have "root_operation (system_root sys) = Some op" by simp
+    from assms(1)[unfolded link_root_data_def] this data
     show "(\<exists>snapshot_id expected existing.
               system_finalize sys' = Some (Finalizer_Contract.Await_publication
                                                snapshot_id
@@ -137,7 +143,7 @@ next
                                                run
                                                rewrite_map
                                                data))"
-      by simp
+      using root_fault_alone(3) by simp
   qed
   next
     case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)

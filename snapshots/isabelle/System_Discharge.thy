@@ -302,7 +302,11 @@ lemma root_environment_stays:
                (system_root sys)
                (root_view (system_common sys))
                (root_view (system_common sys'))
-         \<and> rely_root_unresolved_stay (root_view (system_common sys)) (root_view (system_common sys'))"
+         \<and> rely_root_unresolved_stay (root_view (system_common sys)) (root_view (system_common sys'))
+         \<and> rely_root_inflight_stay
+               (system_root sys)
+               (root_view (system_common sys))
+               (root_view (system_common sys'))"
   using assms
 proof (elim others_stepE)
   fix participants
@@ -335,6 +339,14 @@ lemma obligation_root_references_stay:
 lemma obligation_root_unresolved_stay:
   "others_step Root_component sys sys' \<Longrightarrow>
     rely_root_unresolved_stay (root_view (system_common sys)) (root_view (system_common sys'))"
+  using root_environment_stays by blast
+
+lemma obligation_root_inflight_stay:
+  "others_step Root_component sys sys' \<Longrightarrow>
+    rely_root_inflight_stay
+        (system_root sys)
+        (root_view (system_common sys))
+        (root_view (system_common sys'))"
   using root_environment_stays by blast
 
 lemma finalize_environment_stays:
