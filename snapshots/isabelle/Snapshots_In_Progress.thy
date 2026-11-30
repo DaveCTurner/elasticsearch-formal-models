@@ -171,6 +171,8 @@ text \<open>
     the delete's response carries). @{text Receive_delete_done}: the delete's report, a later task.
     @{text Receive_delete_failed}: the delete failed before it committed. A failed finalize arrives as
     @{text Receive_finalize_response} with @{const Finalize_failed}.
+  \<^item> @{text Receive_root_resolved}: the cluster-state task that makes the root generation found by the
+    resolution of an indeterminate write the safe generation, while a write holds the slot.
   \<^item> @{text Cleanup_done}: the root generation after the cleanup, equal to the expected one when
     the cleanup had nothing to write.
 \<close>
@@ -186,6 +188,7 @@ datatype sip_event =
   | Receive_delete_published generation "shard_key \<Rightarrow> shard_generation"
   | Receive_delete_done generation
   | Receive_delete_failed
+  | Receive_root_resolved generation
   | Send_finalize_request finalize_request
   | Send_delete_request delete_request
 
@@ -427,9 +430,11 @@ text \<open>
     started, a shard whose marker the data node holds. The shard generation it carries is chosen by
     the data node and is not constrained here.
   \<^item> SIP-R2: a finalization response arrives only for the finalization in the write slot, and
-    reports a generation above the one expected. A delete response arrives only for a delete in the
-    slot and reports a generation not below the expected one (a delete with nothing to write leaves
-    it). A cleanup response arrives only while a cleanup is in progress. A restore finishes only if
+    reports a generation above the safe generation (the write claimed the safe generation, and the
+    resolution of an earlier indeterminate write may have raised it since the master recorded the
+    write). A delete response arrives only for a delete in the slot and reports a generation not
+    below the safe generation (a delete with nothing to write leaves it); its report that it is done
+    names the safe generation. A cleanup response arrives only while a cleanup is in progress. A restore finishes only if
     a restore is in progress.
   \<^item> SIP-R3: tasks are atomic and there is one master, so no event is lost or repeated, and
     there is nothing to state: every step is one task.
@@ -457,12 +462,17 @@ primrec sip_rely_input :: "sip_state \<Rightarrow> sip_event \<Rightarrow> bool"
       (case response of
         Finalize_done snapshot_id generation \<Rightarrow>
           (\<exists>expected. write_task state = Write_finalizing snapshot_id expected
-                      \<and> expected < generation)
+                      \<and> safe_generation state < generation)
       | Finalize_failed _ \<Rightarrow> False)"
   | "sip_rely_input state (Receive_delete_published generation _) =
-      (\<exists>expected. write_task state = Write_deleting expected \<and> expected \<le> generation)"
-  | "sip_rely_input state (Receive_delete_done generation) = (write_task state = Write_deleting generation)"
+      (\<exists>expected. write_task state = Write_deleting expected \<and> safe_generation state \<le> generation)"
+  | "sip_rely_input state (Receive_delete_done generation) =
+      (write_task state = Write_deleting generation \<and> generation = safe_generation state)"
   | "sip_rely_input state Receive_delete_failed = False"
+  | "sip_rely_input state (Receive_root_resolved generation) =
+      (((\<exists>snapshot_id expected. write_task state = Write_finalizing snapshot_id expected)
+        \<or> (\<exists>expected. write_task state = Write_deleting expected))
+       \<and> safe_generation state \<le> generation)"
   | "sip_rely_input state (Send_finalize_request _) = False"
   | "sip_rely_input state (Send_delete_request _) = False"
 
@@ -622,6 +632,16 @@ inductive sip_step :: "sip_state \<Rightarrow> sip_event option \<Rightarrow> si
          deletions state = before @ deletion # after; deletion_state deletion = Delete_started;
          \<forall>earlier \<in> set before. deletion_state earlier \<noteq> Delete_started \<rbrakk> \<Longrightarrow>
        sip_step state (Some Receive_delete_failed) (fail_delete_state state before after)"
+  | resolve_safe_generation:
+      "sip_rely_input state (Receive_root_resolved generation) \<Longrightarrow>
+       sip_step
+           state
+           (Some (Receive_root_resolved generation))
+           (state\<lparr>
+             entries         := rebase_entries (safe_generation state) generation (entries state),
+             deletions       := rebase_deletions (safe_generation state) generation (deletions state),
+             safe_generation := generation
+           \<rparr>)"
   | start_repository_cleanup:
       "\<lbrakk> sip_rely_input state Cleanup_repository; cleanup state = None; deletions state = [];
          entries state = [] \<rbrakk> \<Longrightarrow>

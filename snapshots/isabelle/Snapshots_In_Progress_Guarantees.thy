@@ -126,6 +126,9 @@ proof -
     with distinct show ?thesis
       by (simp add: distinct_snapshots_def fail_delete_state_def Let_def map_snapshot_start_queued_shards)
   next
+    case (resolve_safe_generation generation)
+    with distinct show ?thesis by (simp add: distinct_snapshots_def map_snapshot_rebase_entries)
+  next
     case start_repository_cleanup
     with distinct show ?thesis by (simp add: distinct_snapshots_def)
   next
@@ -221,6 +224,9 @@ proof -
       using no_active by (simp add: no_active_shard_while_executing_def)
     from queueing_fail_delete[OF assms(1) this executing, of before after]
     show ?thesis using finish_delete_failed by simp
+  next
+    case (resolve_safe_generation generation)
+    then show ?thesis using assms(1) queueing_resolve[OF assms(1)] by simp
   next
     case start_repository_cleanup
     then show ?thesis using queueing_same_entries[OF assms(1), of state'] by simp
@@ -679,6 +685,26 @@ proof -
           by (simp add: executing_queued_def fail_delete_state_def Let_def)
       qed
     qed
+  next
+    case (resolve_safe_generation generation)
+    show ?thesis unfolding executing_queued_def
+    proof (intro impI ballI allI)
+      fix entry key status
+      assume ex: "executing_deletion (deletions state')" and mem: "entry \<in> set (entries state')"
+        and st: "shards entry key = Some status"
+      from ex resolve_safe_generation have exec: "executing_deletion (deletions state)"
+        by (simp add: executing_rebase_deletions_same)
+      from mem resolve_safe_generation
+      have "entry \<in> set (rebase_entries (safe_generation state) generation (entries state))" by simp
+      from rebase_entries_held[OF this] obtain other where
+        other: "other \<in> set (entries state)" "shards other = shards entry" by blast
+      from assms(3) exec other(1)
+      have allq: "\<forall>a b status. shards other (a, b) = Some status \<longrightarrow> status = Shard_queued"
+        by (auto simp: executing_queued_def)
+      obtain a b where key: "key = (a, b)" by (cases key)
+      from st other(2) key have "shards other (a, b) = Some status" by simp
+      then show "status = Shard_queued" using allq by blast
+    qed
   qed (use assms(3) in \<open>auto simp: executing_queued_def executing_deletion_def\<close>)
 qed
 
@@ -762,8 +788,8 @@ proof -
 qed
 
 text \<open>
-  SIP-G5: at most one write holds the slot (it has one value). The write in the slot expects the
-  safe generation, no cleanup runs with it, a finalization in the slot is of a completed entry that
+  SIP-G5: at most one write holds the slot (it has one value). The write in the slot expects a
+  generation not above the safe generation, no cleanup runs with it, a finalization in the slot is of a completed entry that
   is still there, and a delete in the slot is the executing one. Every snapshot and delete entry
   expects the safe generation.
 \<close>
@@ -771,11 +797,11 @@ text \<open>
 theorem sip_g5_one_root_writer:
   assumes "sip.reachable_state state shared"
   shows "write_task state = Write_finalizing snapshot_id generation \<Longrightarrow>
-      generation = safe_generation state
+      generation \<le> safe_generation state
       \<and> cleanup state = None
       \<and> (\<exists>entry \<in> set (entries state). snapshot entry = snapshot_id \<and> completed entry)"
     and "write_task state = Write_deleting generation \<Longrightarrow>
-      generation = safe_generation state
+      generation \<le> safe_generation state
       \<and> cleanup state = None
       \<and> executing_deletion (deletions state)"
     and "\<forall>entry \<in> set (entries state). repository_state_id entry = safe_generation state"

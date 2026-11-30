@@ -200,6 +200,10 @@ next
   from start_queued_shards_settled[OF this]
   show ?thesis
     by (auto intro: entry_settled_trans)
+next
+  case (resolve_safe_generation generation)
+  with assms(2) have "entry' \<in> set (rebase_entries (safe_generation state) generation (entries state))" by simp
+  from rebase_entries_settled[OF this] show ?thesis by blast
 qed (use assms(2) in \<open>auto intro: bexI[of _ entry'] simp: entry_settled_refl\<close>)
 
 
@@ -396,6 +400,10 @@ next
   from start_queued_shards_started[OF this]
   show ?thesis
     by (auto intro: entry_started_trans)
+next
+  case (resolve_safe_generation generation)
+  with assms(2) have "entry' \<in> set (rebase_entries (safe_generation state) generation (entries state))" by simp
+  from rebase_entries_started[OF this] show ?thesis by blast
 qed (use assms(2) in \<open>auto intro: bexI[of _ entry'] simp: entry_started_refl\<close>)
 
 

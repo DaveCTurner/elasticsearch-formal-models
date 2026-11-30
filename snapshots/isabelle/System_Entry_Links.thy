@@ -86,6 +86,9 @@ next
   case (finish_delete_failed expected before deletion after)
   then show ?thesis
     by (auto simp: entry_snapshots_map fail_delete_state_def Let_def start_queued_shards_snapshots)
+next
+  case (resolve_safe_generation generation)
+  then show ?thesis by (auto simp: entry_snapshots_map rebase_entries_snapshots)
 qed (auto simp: entry_snapshots_map)
 
 definition live_entries_created :: "system \<Rightarrow> bool"
@@ -324,6 +327,11 @@ next
   from start_queued_shards_grows[OF this]
   show ?thesis
     by (auto simp: entry_grows_def)
+next
+  case (resolve_safe_generation generation)
+  with assms(2) have "entry' \<in> set (rebase_entries (safe_generation state) generation (entries state))"
+    by simp
+  from rebase_entries_grows[OF this] show ?thesis by blast
 qed (use assms(2) in \<open>auto intro: bexI[of _ entry'] simp: entry_grows_refl\<close>)
 
 end

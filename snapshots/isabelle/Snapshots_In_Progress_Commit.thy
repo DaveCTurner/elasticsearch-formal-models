@@ -21,6 +21,11 @@ lemma queueing_same_entries:
   using assms
   by (auto simp: queueing_def shard_queueing_def queued_shards_follow_active_def generation_hand_over_def)
 
+lemma executing_rebase_deletions_same:
+  "executing_deletion (rebase_deletions old_generation new_generation deletion_list)
+   \<longleftrightarrow> executing_deletion deletion_list"
+  by (induct deletion_list) (auto simp: executing_deletion_def rebase_deletions_def)
+
 subsection \<open>A finalized snapshot is removed\<close>
 
 lemma latest_generation_all_same:
@@ -36,6 +41,16 @@ proof -
   then show ?thesis
     unfolding rebase_entries_def by (rule mp[OF chain_map_same])
 qed
+
+lemma queueing_resolve:
+  assumes "queueing state"
+    and "entries state' = rebase_entries old_generation new_generation (entries state)"
+    and "deletions state' = rebase_deletions old_generation new_generation (deletions state)"
+    and "repository_shard_generations state' = repository_shard_generations state"
+  shows "queueing state'"
+  using assms
+  by (simp add: queueing_def shard_queueing_def queued_shards_follow_active_def generation_hand_over_def
+                chain_rebase_entries executing_rebase_deletions_same)
 
 lemma queueing_finalize:
   assumes "queueing state" and "entries state = before @ finished # after" and "completed finished"

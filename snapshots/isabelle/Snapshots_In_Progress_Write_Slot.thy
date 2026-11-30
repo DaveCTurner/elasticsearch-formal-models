@@ -96,11 +96,11 @@ lemma write_slot_exclusion_preserved:
   shows "write_slot_exclusion state'"
 proof -
   from assms(1) have finalizing: "\<And>snapshot_id generation. write_task state = Write_finalizing snapshot_id generation \<Longrightarrow>
-      generation = safe_generation state
+      generation \<le> safe_generation state
       \<and> cleanup state = None
       \<and> (\<exists>entry \<in> set (entries state). snapshot entry = snapshot_id \<and> completed entry)"
     and deleting: "\<And>generation. write_task state = Write_deleting generation \<Longrightarrow>
-      generation = safe_generation state
+      generation \<le> safe_generation state
       \<and> cleanup state = None
       \<and> executing_deletion (deletions state)"
     and cleanup_clause: "\<And>generation. cleanup state = Some generation \<Longrightarrow>
@@ -118,7 +118,7 @@ proof -
     proof (rule conjI)
       show "\<forall>finalizing_snapshot finalizing_generation.
           write_task state' = Write_finalizing finalizing_snapshot finalizing_generation \<longrightarrow>
-          finalizing_generation = safe_generation state'
+          finalizing_generation \<le> safe_generation state'
           \<and> cleanup state' = None
           \<and> (\<exists>entry \<in> set (entries state'). snapshot entry = finalizing_snapshot \<and> completed entry)"
       proof (intro allI impI)
@@ -128,7 +128,7 @@ proof -
           by simp
         from finalizing[OF this] obtain witness where witness: "witness \<in> set (entries state)"
           "snapshot witness = finalizing_snapshot" "completed witness" and rest:
-          "finalizing_generation = safe_generation state" "cleanup state = None" by blast
+          "finalizing_generation \<le> safe_generation state" "cleanup state = None" by blast
         from witness(1) update_shard_snapshot_status
         have
           "witness \<in> set before \<or> witness = entry \<or> witness \<in> set after" by auto
@@ -138,14 +138,14 @@ proof -
         then have "witness \<in> set (entries state')" using update_shard_snapshot_status by simp
         with witness rest update_shard_snapshot_status
         show
-          "finalizing_generation = safe_generation state'
+          "finalizing_generation \<le> safe_generation state'
            \<and> cleanup state' = None
            \<and> (\<exists>entry \<in> set (entries state'). snapshot entry = finalizing_snapshot \<and> completed entry)"
           by auto
       qed
     next
       show "\<forall>deleting_generation. write_task state' = Write_deleting deleting_generation \<longrightarrow>
-          deleting_generation = safe_generation state'
+          deleting_generation \<le> safe_generation state'
           \<and> cleanup state' = None
           \<and> executing_deletion (deletions state')"
       proof (intro allI impI)
@@ -154,7 +154,7 @@ proof -
         with update_shard_snapshot_status have "write_task state = Write_deleting deleting_generation" by simp
         from deleting[OF this] update_shard_snapshot_status
         show
-          "deleting_generation = safe_generation state'
+          "deleting_generation \<le> safe_generation state'
            \<and> cleanup state' = None
            \<and> executing_deletion (deletions state')" by simp
       qed
@@ -205,6 +205,55 @@ proof -
     next
     case (finish_delete_failed expected before deletion after)
     then show ?thesis by (simp add: write_slot_exclusion_def fail_delete_state_def Let_def)
+  next
+    case (resolve_safe_generation generation)
+    show ?thesis unfolding write_slot_exclusion_def
+    proof (rule conjI)
+      show "\<forall>finalizing_snapshot finalizing_generation.
+          write_task state' = Write_finalizing finalizing_snapshot finalizing_generation \<longrightarrow>
+          finalizing_generation \<le> safe_generation state'
+          \<and> cleanup state' = None
+          \<and> (\<exists>entry \<in> set (entries state'). snapshot entry = finalizing_snapshot \<and> completed entry)"
+      proof (intro allI impI)
+        fix finalizing_snapshot finalizing_generation
+        assume "write_task state' = Write_finalizing finalizing_snapshot finalizing_generation"
+        with resolve_safe_generation have slot: "write_task state = Write_finalizing finalizing_snapshot finalizing_generation"
+          by simp
+        from finalizing[OF slot] obtain entry where
+          entry: "entry \<in> set (entries state)" "snapshot entry = finalizing_snapshot" "completed entry" by blast
+        from rebase_entries_member[OF entry(1), of "safe_generation state" generation] obtain rebased where
+          rebased: "rebased \<in> set (rebase_entries (safe_generation state) generation (entries state))"
+          "snapshot rebased = snapshot entry" "shards rebased = shards entry" by blast
+        from entry(3) rebased(3) have complete: "completed rebased" by (simp add: completed_def)
+        from finalizing[OF slot] resolve_safe_generation
+        have bounds: "finalizing_generation \<le> safe_generation state'" "cleanup state' = None" by simp_all
+        from rebased resolve_safe_generation entry(2)
+        have kept: "rebased \<in> set (entries state')" "snapshot rebased = finalizing_snapshot" by simp_all
+        show "finalizing_generation \<le> safe_generation state'
+              \<and> cleanup state' = None
+              \<and> (\<exists>entry \<in> set (entries state'). snapshot entry = finalizing_snapshot \<and> completed entry)"
+        proof (intro conjI)
+          show "finalizing_generation \<le> safe_generation state'" by (rule bounds(1))
+          show "cleanup state' = None" by (rule bounds(2))
+          show "\<exists>entry \<in> set (entries state'). snapshot entry = finalizing_snapshot \<and> completed entry"
+            by (rule bexI[of _ rebased]; simp add: kept complete)
+        qed
+      qed
+    next
+      show "\<forall>deleting_generation. write_task state' = Write_deleting deleting_generation \<longrightarrow>
+          deleting_generation \<le> safe_generation state'
+          \<and> cleanup state' = None
+          \<and> executing_deletion (deletions state')"
+      proof (intro allI impI)
+        fix deleting_generation
+        assume "write_task state' = Write_deleting deleting_generation"
+        with resolve_safe_generation have slot: "write_task state = Write_deleting deleting_generation" by simp
+        with deleting[OF slot] resolve_safe_generation
+        show "deleting_generation \<le> safe_generation state' \<and> cleanup state' = None
+              \<and> executing_deletion (deletions state')"
+          by (simp add: executing_rebase_deletions_same)
+      qed
+    qed
   next
     case start_repository_cleanup
     then have "entries state = []" "deletions state = []" by simp_all
@@ -448,6 +497,27 @@ proof -
         by (auto simp: fail_delete_state_def Let_def)
     qed
   next
+    case (resolve_safe_generation generation)
+    show ?thesis unfolding operations_expect_safe_generation_def
+    proof (intro conjI ballI)
+      fix updated assume "updated \<in> set (entries state')"
+      with resolve_safe_generation have "updated \<in> set (rebase_entries (safe_generation state) generation (entries state))"
+        by simp
+      from rebase_entries_ids[rule_format, OF this] obtain original where
+        "original \<in> set (entries state)"
+        "repository_state_id original = safe_generation state \<longrightarrow> repository_state_id updated = generation" by blast
+      with entries_ok resolve_safe_generation show "repository_state_id updated = safe_generation state'" by auto
+    next
+      fix updated assume "updated \<in> set (deletions state')"
+      with resolve_safe_generation have "updated \<in> set (rebase_deletions (safe_generation state) generation (deletions state))"
+        by simp
+      from rebase_deletions_fields[rule_format, OF this] obtain original where
+        "original \<in> set (deletions state)"
+        "deletion_repository_state_id original = safe_generation state
+         \<longrightarrow> deletion_repository_state_id updated = generation" by blast
+      with deletions_ok resolve_safe_generation show "deletion_repository_state_id updated = safe_generation state'" by auto
+    qed
+  next
     case start_repository_cleanup
     then show ?thesis using entries_ok deletions_ok by (auto simp: operations_expect_safe_generation_def)
   next
@@ -524,6 +594,11 @@ proof -
     next
     case (finish_delete_failed expected before deletion after)
     with none_if_deletion show ?thesis by (simp add: cleanup_excludes_operations_def fail_delete_state_def Let_def)
+  next
+    case (resolve_safe_generation generation)
+    from resolve_safe_generation assms(1) have "cleanup state = None"
+      by (auto simp: exclusion_def write_slot_exclusion_def)
+    with resolve_safe_generation show ?thesis by (simp add: cleanup_excludes_operations_def)
   next
     case start_repository_cleanup
     then show ?thesis by (simp add: cleanup_excludes_operations_def)
@@ -702,6 +777,20 @@ proof -
         by auto
     qed
   next
+    case (resolve_safe_generation generation)
+    show ?thesis unfolding restores_not_deleted_def
+    proof (intro ballI)
+      fix restored updated
+      assume "restored \<in> set (restores state')" and "updated \<in> set (deletions state')"
+      with resolve_safe_generation have restored: "restored \<in> set (restores state)"
+        and updated: "updated \<in> set (rebase_deletions (safe_generation state) generation (deletions state))"
+        by simp_all
+      from rebase_deletions_fields[rule_format, OF updated]
+      obtain original where
+        "original \<in> set (deletions state)" "deletion_snapshots updated = deletion_snapshots original" by metis
+      with not_deleted[OF restored] show "restored \<notin> deletion_snapshots updated" by simp
+    qed
+  next
     case start_repository_cleanup
     then show ?thesis using not_deleted by (auto simp: restores_not_deleted_def)
   next
@@ -765,7 +854,8 @@ lemma sip_step_finalizing_keeps_entry:
   shows "(\<exists>snapshot_id new_generation.
             event = Some (Receive_finalize_response (Finalize_done snapshot_id new_generation)))
          \<or> (\<exists>snapshot_id. event = Some (Receive_finalize_response (Finalize_failed snapshot_id)))
-         \<or> (write_task state' = write_task state \<and> entry \<in> set (entries state'))"
+         \<or> (write_task state' = write_task state
+                \<and> (\<exists>kept \<in> set (entries state'). snapshot kept = snapshot entry \<and> shards kept = shards entry))"
   using assms(1)
 proof (cases rule: sip_step.cases)
   case (update_shard_snapshot_status snapshot_id index shard generation before entry0 after previous)
@@ -774,7 +864,7 @@ proof (cases rule: sip_step.cases)
   with update_shard_snapshot_status assms(4) have "entry \<in> set before \<or> entry \<in> set after" by auto
   then have "entry \<in> set (before @ hand_over_shard (index, shard) generation after)"
     using hand_over_keeps_completed[rule_format, of entry after "(index, shard)" generation] assms(5) by auto
-  with update_shard_snapshot_status show ?thesis by simp
+  with update_shard_snapshot_status show ?thesis by (auto intro: bexI[of _ entry])
 next
   case (finalize_snapshot_done snapshot_id generation before entry0 after)
   then show ?thesis by blast
@@ -796,6 +886,12 @@ next
   with assms(2,3) have False
     by (auto simp: exclusion_def delete_excludes_work_def executing_deletion_def)
   then show ?thesis by simp
+next
+  case (resolve_safe_generation generation)
+  from rebase_entries_member[OF assms(4), of "safe_generation state" generation] obtain rebased where
+    "rebased \<in> set (rebase_entries (safe_generation state) generation (entries state))"
+    "snapshot rebased = snapshot entry" "shards rebased = shards entry" by blast
+  with resolve_safe_generation show ?thesis by auto
 qed (use assms(2,3,4) in \<open>auto simp: exclusion_def write_slot_exclusion_def cleanup_excludes_operations_def\<close>)
 
 end

@@ -339,6 +339,29 @@ next
   from held_delete[of state' "repository_shard_generations state" state key some_generation] assms(2)
     finish_delete_failed show ?thesis
     by (auto simp: fail_delete_state_def Let_def shard_held_def)
+next
+  case (resolve_safe_generation generation)
+  from assms(2) resolve_safe_generation have h: "repository_shard_generations state key = some_generation
+      \<or> (\<exists>entry \<in> set (rebase_entries (safe_generation state) generation (entries state)).
+           shards entry key = Some (Shard_Snapshot_Status.Shard_init some_generation)
+           \<or> shards entry key = Some (Shard_Snapshot_Status.Shard_success some_generation))"
+    by (simp add: shard_held_def)
+  have "shard_held state key some_generation"
+  proof (cases "repository_shard_generations state key = some_generation")
+    case True
+    then show ?thesis by (simp add: shard_held_def)
+  next
+    case False
+    with h obtain entry where entry: "entry \<in> set (rebase_entries (safe_generation state) generation (entries state))"
+      "shards entry key = Some (Shard_Snapshot_Status.Shard_init some_generation)
+       \<or> shards entry key = Some (Shard_Snapshot_Status.Shard_success some_generation)" by blast
+    from rebase_entries_held[OF entry(1)] obtain other where
+      "other \<in> set (entries state)" "shards other = shards entry" by blast
+    with entry(2) have "shards other key = Some (Shard_Snapshot_Status.Shard_init some_generation)
+        \<or> shards other key = Some (Shard_Snapshot_Status.Shard_success some_generation)" by simp
+    with \<open>other \<in> set (entries state)\<close> show ?thesis unfolding shard_held_def by blast
+  qed
+  then show ?thesis by simp
 qed (use assms(2) in \<open>auto simp: shard_held_def\<close>)
 
 end

@@ -88,6 +88,11 @@ proof (cases rule: sip_step.cases)
                                                                  (deletions state)"
     by (simp add: publish_delete_state_def Let_def)
   from rebase_deletions_kept[OF assms(2), of "safe_generation state" generation] assms(3) dl show ?thesis by simp
+next
+  case (resolve_safe_generation generation)
+  from resolve_safe_generation have dl: "deletions state' = rebase_deletions (safe_generation state) generation (deletions state)"
+    by simp
+  from rebase_deletions_kept[OF assms(2), of "safe_generation state" generation] assms(3) dl show ?thesis by simp
 qed (auto simp: finalize_snapshot_state_def Let_def intro!: bexI[of _ deletion])
 
 lemma restore_step_inner:

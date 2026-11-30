@@ -421,6 +421,9 @@ next
   next
   case (finish_delete_failed expected before deletion after)
   with idle show ?thesis by (auto simp: executing_deletion_def)
+next
+  case (resolve_safe_generation generation)
+  with started idle show ?thesis by (simp add: executing_rebase_deletions_same)
 qed (use started idle in \<open>auto simp: executing_deletion_def\<close>)
 
 section \<open>The generations stay ordered and fresh over the steps of the SIP\<close>
@@ -466,6 +469,15 @@ lemma generations_fresh_same:
     and "repository_shard_generations state' = repository_shard_generations state" and "used \<subseteq> used'"
   shows "generations_fresh used' state'"
   using assms unfolding generations_fresh_def success_chain_ordered_def generations_used_def by auto
+
+lemma generations_fresh_rebase:
+  assumes "generations_fresh used state"
+    and "entries state' = rebase_entries old_generation new_generation (entries state)"
+    and "repository_shard_generations state' = repository_shard_generations state" and "used \<subseteq> used'"
+  shows "generations_fresh used' state'"
+  using assms
+  unfolding generations_fresh_def success_chain_ordered_def generations_used_def
+  by (auto simp: chain_rebase_entries)
 
 lemma generations_fresh_create:
   assumes fresh: "generations_fresh used state"
@@ -1026,6 +1038,9 @@ next
     by (auto simp: executing_queued_def executing_deletion_def)
   from generations_fresh_fail_delete[OF all_queued fresh sub]
   show ?thesis using finish_delete_failed by simp
+next
+  case (resolve_safe_generation generation)
+  with fresh sub show ?thesis by (intro generations_fresh_rebase[OF fresh _ _ sub]) simp_all
 qed (use fresh sub in \<open>auto intro: generations_fresh_same\<close>)
 
 end

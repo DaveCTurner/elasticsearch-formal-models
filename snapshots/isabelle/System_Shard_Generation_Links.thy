@@ -118,6 +118,7 @@ lemma sip_step_safe_stays:
     and "\<forall>snapshot_id reported. event \<noteq> Some (Receive_finalize_response (Finalize_done snapshot_id reported))"
     and "\<forall>reported shards. event \<noteq> Some (Receive_delete_published reported shards)"
     and "\<forall>reported. event = Some (Cleanup_done reported) \<longrightarrow> reported = safe_generation state"
+    and "\<forall>reported. event \<noteq> Some (Receive_root_resolved reported)"
   shows "safe_generation state' = safe_generation state"
   using sip_step_safe_cases[OF assms(1)]
 proof (elim disjE)
@@ -134,6 +135,9 @@ next
 next
   assume "\<exists>reported. event = Some (Cleanup_done reported) \<and> safe_generation state' = reported"
   with assms(4) show ?thesis by blast
+next
+  assume "\<exists>reported. event = Some (Receive_root_resolved reported) \<and> safe_generation state' = reported"
+  with assms(5) show ?thesis by blast
 qed
 
 lemma sip_local_event_cases:
@@ -149,6 +153,11 @@ next
   case (Some sip_event)
   with assms show ?thesis by (cases sip_event) (auto simp: sip_local_event_def)
 qed
+
+lemma sip_local_event_no_resolution:
+  assumes "sip_local_event state event"
+  shows "\<forall>reported. event \<noteq> Some (Receive_root_resolved reported)"
+  using assms by (auto simp: sip_local_event_def)
 
 lemma sip_step_finalize_done_copy:
   assumes "sip_step
@@ -271,7 +280,7 @@ proof (cases rule: system_step.cases)
     and nd: "\<forall>reported shards. event \<noteq> Some (Receive_delete_published reported shards)"
     and nc: "\<forall>reported. event = Some (Cleanup_done reported) \<longrightarrow> reported = safe_generation (system_sip sys)"
     by simp_all
-  from sip_step_copy_stays[OF sip_alone(2) nf nd conjunct1[OF sip_local_event_no_failure[OF sip_alone(3)]]] sip_step_safe_stays[OF sip_alone(2) nf nd nc] sip_alone(7)
+  from sip_step_copy_stays[OF sip_alone(2) nf nd conjunct1[OF sip_local_event_no_failure[OF sip_alone(3)]]] sip_step_safe_stays[OF sip_alone(2) nf nd nc sip_local_event_no_resolution[OF sip_alone(3)]] sip_alone(7)
   show ?thesis by simp
 next
   case (shard_result result shard_after shared_after sip_after)
@@ -601,7 +610,7 @@ proof -
       \<Longrightarrow> \<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id))
       \<Longrightarrow> (\<exists>snapshot_id expected. write_task (system_sip sys) = Write_finalizing snapshot_id expected)
       \<Longrightarrow> entry \<in> set (entries (system_sip sys)) \<Longrightarrow> completed entry
-      \<Longrightarrow> entry \<in> set (entries sip_after)
+      \<Longrightarrow> (\<exists>kept \<in> set (entries sip_after). snapshot kept = snapshot entry \<and> shards kept = shards entry)
         \<and> repository_shard_generations sip_after = repository_shard_generations (system_sip sys)"
   proof -
     fix event sip_after entry
@@ -614,8 +623,10 @@ proof -
     then obtain snapshot_id expected where
       slot: "write_task (system_sip sys) = Write_finalizing snapshot_id expected" by blast
     from sip_step_finalizing_keeps_entry[OF sip excl slot member finished] nf nfail
-    have kept: "write_task sip_after = write_task (system_sip sys) \<and> entry \<in> set (entries sip_after)" by blast
-    show "entry \<in> set (entries sip_after)
+    have kept: "write_task sip_after = write_task (system_sip sys)
+        \<and> (\<exists>kept \<in> set (entries sip_after). snapshot kept = snapshot entry \<and> shards kept = shards entry)"
+      by blast
+    show "(\<exists>kept \<in> set (entries sip_after). snapshot kept = snapshot entry \<and> shards kept = shards entry)
           \<and> repository_shard_generations sip_after = repository_shard_generations (system_sip sys)"
     proof (cases "\<exists>reported shards. event = Some (Receive_delete_published reported shards)")
       case True
@@ -659,10 +670,19 @@ proof -
         entry: "entry \<in> set (entries (system_sip sys))" "snapshot entry = snapshot_id"
         "completed entry" "entry_shard_results entry = results"
         by (auto simp: link_finalize_results_def)
-      from held[OF sip nf nfail slot entry(1,3)] s1 entry
-      show "\<exists>entry \<in> set (entries (system_sip sys'')).
+      from held[OF sip nf nfail slot entry(1,3)] s1 obtain kept where
+        kept: "kept \<in> set (entries (system_sip sys''))" "snapshot kept = snapshot entry"
+        "shards kept = shards entry" by blast
+      have "completed kept" using entry(3) kept(3) by (simp add: completed_def)
+      moreover have "entry_shard_results kept = results"
+      proof -
+        have "entry_shard_results kept = entry_shard_results entry"
+          by (rule ext) (simp add: entry_shard_results_def kept(3))
+        with entry(4) show ?thesis by simp
+      qed
+      ultimately show "\<exists>entry \<in> set (entries (system_sip sys'')).
           snapshot entry = snapshot_id \<and> completed entry \<and> entry_shard_results entry = results"
-        by auto
+        using kept(1,2) entry(2) by blast
     qed
     have c2: "link_finalize_data sys''"
       unfolding link_finalize_data_def
@@ -710,20 +730,33 @@ proof -
         by (auto simp: finalize_data_from_entry_def)
       from task[OF old] have slot: "\<exists>snapshot_id expected.
           write_task (system_sip sys) = Write_finalizing snapshot_id expected" by auto
-      from held[OF sip nf nfail slot entry(1,3)] s1
-      have member: "entry \<in> set (entries (system_sip sys''))"
+      from held[OF sip nf nfail slot entry(1,3)] s1 obtain kept where
+        kept: "kept \<in> set (entries (system_sip sys''))" "snapshot kept = snapshot entry"
+        "shards kept = shards entry"
         and copy_fun: "repository_shard_generations (system_sip sys'')
                      = repository_shard_generations (system_sip sys)" by auto
-      have copy: "\<And>key. repository_shard_generations (system_sip sys'') key
-                          = repository_shard_generations (system_sip sys) key"
-        by (rule fun_cong[OF copy_fun])
-      from member entry show "finalize_data_from_entry
-                                  (system_sip sys'')
-                                  snapshot_id
-                                  existing
-                                  new_data"
-        by (auto simp: finalize_data_from_entry_def copy intro!: bexI[of _ entry]
-            split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+      have kept_completed: "completed kept" using entry(3) kept(3) by (simp add: completed_def)
+      have kept_results: "entry_shard_results kept = entry_shard_results entry"
+        by (rule ext) (simp add: entry_shard_results_def kept(3))
+      show "finalize_data_from_entry
+                (system_sip sys'')
+                snapshot_id
+                existing
+                new_data"
+        unfolding finalize_data_from_entry_def
+      proof (rule bexI[of _ kept])
+        show "snapshot kept = snapshot_id
+              \<and> completed kept
+              \<and> (\<forall>key. delete_done_shard_generations new_data key =
+                     (case shards kept key of
+                        Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
+                      | _ \<Rightarrow> delete_done_shard_generations existing key))
+              \<and> snapshot_id \<notin> snapshots existing
+              \<and> (\<exists>metas. new_data = add_snapshot snapshot_id (entry_shard_results kept) metas existing)"
+          using entry kept kept_completed kept_results by (simp add: kept(3))
+      next
+        show "kept \<in> set (entries (system_sip sys''))" by (rule kept(1))
+      qed
       show "finalize_copy_agrees sys'' existing"
         by (rule finalize_copy_agrees_frame[OF copy_fun s3 link_finalize_data_copy[OF assms(5) old]])
     qed

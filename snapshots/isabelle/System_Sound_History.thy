@@ -110,6 +110,9 @@ next
   next
     case Receive_delete_failed
     with Some sip_step_entry_snapshots[OF step] show ?thesis by (intro inj_on_subset[OF inj]) auto
+  next
+    case (Receive_root_resolved generation)
+    with Some sip_step_entry_snapshots[OF step] show ?thesis by (intro inj_on_subset[OF inj]) auto
   qed
 qed
 

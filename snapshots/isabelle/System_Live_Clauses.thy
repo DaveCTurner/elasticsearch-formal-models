@@ -137,15 +137,15 @@ definition live_root_blobs :: "system \<Rightarrow> bool"
 subsection \<open>The master's safe generation only grows\<close>
 
 text \<open>
-  The write in the slot of the master expects the safe generation (SIP-G5), so a commit that reports
-  a generation above the expected one raises the safe generation. The cleanup of the repository
+  The write in the slot of the master expects a generation not above the safe generation (SIP-G5), and a
+  commit reports a generation above the safe one (SIP-R2), so a commit raises the safe generation. The cleanup of the repository
   reports the generation it expected, which is the safe one (the rule @{text sip_alone}).
 \<close>
 
 lemma sip_guarantee_write_task:
   assumes "sip_guarantee state shared"
-  shows "write_task state = Write_finalizing snapshot_id expected \<Longrightarrow> expected = safe_generation state"
-    and "write_task state = Write_deleting expected \<Longrightarrow> expected = safe_generation state"
+  shows "write_task state = Write_finalizing snapshot_id expected \<Longrightarrow> expected \<le> safe_generation state"
+    and "write_task state = Write_deleting expected \<Longrightarrow> expected \<le> safe_generation state"
   using assms
   by (auto simp: sip_guarantee_def exclusion_def write_slot_exclusion_def)
 

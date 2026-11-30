@@ -1,0 +1,3 @@
+2:Snapshots FAILED (see also "isabelle build_log -H Error Snapshots")
+26:*** At command "qed" (line 804 of "~/src/elasticsearch-formal-models/snapshots/isabelle/Snapshots_In_Progress_Write_Slot.thy")
+43:*** At command "qed" (line 222 of "~/src/elasticsearch-formal-models/snapshots/isabelle/Snapshots_In_Progress_Write_Slot.thy")

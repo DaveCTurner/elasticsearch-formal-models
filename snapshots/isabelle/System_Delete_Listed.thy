@@ -676,6 +676,11 @@ next
     finish_delete_failed
   show ?thesis
     by (auto simp: fail_delete_state_def Let_def)
+next
+  case (resolve_safe_generation generation)
+  from rebase_entries_active[OF assms(2,3), of "safe_generation state" generation] resolve_safe_generation
+  show ?thesis
+    by auto
 qed (use assms(2,3) in \<open>auto intro!: bexI[of _ entry]\<close>)
 
 lemma system_snapshot_statuses_new:

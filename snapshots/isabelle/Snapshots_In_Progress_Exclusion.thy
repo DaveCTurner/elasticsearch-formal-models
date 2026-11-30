@@ -21,7 +21,8 @@ text \<open>
     sentence is true only of an executing delete, see the Java notes.)
   \<^item> @{text write_slot_exclusion} (SIP-G5): the slot is held by one write, the finalization of an
     entry that is completed and is still there, or the executing delete, and the generation the
-    write expects is the safe generation. No cleanup runs then.
+    write expects is not above the safe generation (the resolution of an indeterminate root write
+    moves the safe generation under a write that waits). No cleanup runs then.
   \<^item> @{text operations_expect_safe_generation} (SIP-G5, re-basing): every snapshot entry and every
     delete entry expects the safe generation. The commit steps re-base them.
   \<^item> @{text cleanup_excludes_operations} (SIP-G4): a repository cleanup runs only when there is no
@@ -49,11 +50,11 @@ definition delete_excludes_work :: "sip_state \<Rightarrow> bool"
 definition write_slot_exclusion :: "sip_state \<Rightarrow> bool"
   where "write_slot_exclusion state \<longleftrightarrow>
     (\<forall>snapshot_id generation. write_task state = Write_finalizing snapshot_id generation \<longrightarrow>
-        generation = safe_generation state
+        generation \<le> safe_generation state
         \<and> cleanup state = None
         \<and> (\<exists>entry \<in> set (entries state). snapshot entry = snapshot_id \<and> completed entry))
     \<and> (\<forall>generation. write_task state = Write_deleting generation \<longrightarrow>
-        generation = safe_generation state
+        generation \<le> safe_generation state
         \<and> cleanup state = None
         \<and> executing_deletion (deletions state))"
 
@@ -186,6 +187,27 @@ proof -
     unfolding rebase_entries_def Ball_set list.pred_map o_def one by (rule refl)
 qed
 
+text \<open>An entry of the list has a re-based copy that differs only in the generation it expects.\<close>
+
+lemma rebase_entries_member:
+  assumes "entry \<in> set entry_list"
+  shows "\<exists>rebased \<in> set (rebase_entries old_generation new_generation entry_list).
+           snapshot rebased = snapshot entry \<and> shards rebased = shards entry"
+proof (cases "repository_state_id entry = old_generation")
+  case True
+  with assms show ?thesis
+    by (intro bexI[of _ "entry\<lparr>repository_state_id := new_generation\<rparr>"]) (auto simp: rebase_entries_def)
+next
+  case False
+  with assms show ?thesis
+    by (intro bexI[of _ entry]) (auto simp: rebase_entries_def)
+qed
+
+lemma rebase_entries_origin:
+  assumes "rebased \<in> set (rebase_entries old_generation new_generation entry_list)"
+  shows "\<exists>entry \<in> set entry_list. snapshot entry = snapshot rebased \<and> shards entry = shards rebased"
+  using assms by (auto simp: rebase_entries_def split: if_splits)
+
 lemma queued_not_completed: "shards entry key = Some Shard_queued \<Longrightarrow> \<not> completed entry"
 proof
   assume queued: "shards entry key = Some Shard_queued" and finished: "completed entry"
@@ -306,6 +328,9 @@ proof -
     with finish_delete_failed show ?thesis
       using shape_start_ready_deletions
       by (simp add: fail_delete_state_def Let_def)
+  next
+    case (resolve_safe_generation generation)
+    then show ?thesis using shape shape_rebase_deletions by simp
   next
     case start_repository_cleanup
     then show ?thesis using shape by simp
@@ -576,6 +601,23 @@ proof -
       assume "executing_deletion (deletions state')"
       with finish_delete_failed show "\<forall>snapshot_id generation. write_task state' \<noteq> Write_finalizing snapshot_id generation"
         by (simp add: fail_delete_state_def Let_def)
+    qed
+  next
+    case (resolve_safe_generation generation)
+    show ?thesis
+      unfolding delete_excludes_work_def no_active_shard_while_executing_def
+    proof (intro conjI impI)
+      assume "executing_deletion (deletions state')"
+      with resolve_safe_generation have "executing_deletion (deletions state)"
+        by (simp add: executing_rebase_deletions_same)
+      with no_active have "\<forall>entry \<in> set (entries state). \<not> has_init entry" by simp
+      with resolve_safe_generation show "\<forall>entry \<in> set (entries state'). \<not> has_init entry"
+        by (simp add: rebase_entries_no_init)
+    next
+      assume "executing_deletion (deletions state')"
+      with resolve_safe_generation not_finalizing
+      show "\<forall>snapshot_id generation. write_task state' \<noteq> Write_finalizing snapshot_id generation"
+        by (simp add: executing_rebase_deletions_same)
     qed
   next
     case start_repository_cleanup
