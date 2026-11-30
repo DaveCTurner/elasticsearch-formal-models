@@ -38,7 +38,7 @@ lemma root_environment:
   using obligation_root_register_unchanged[OF assms] obligation_root_roots_unwritten[OF assms]
     obligation_root_blobs_write_once[OF assms] obligation_root_roots_stay[OF assms]
     obligation_root_safe_data_stays[OF assms] obligation_root_references_stay[OF assms]
-    obligation_root_unresolved_stay[OF assms]
+    obligation_root_unresolved_stay[OF assms] obligation_root_inflight_stay[OF assms]
   by (simp add: root_rely_def)
 
 lemma finalize_environment:

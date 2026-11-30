@@ -201,8 +201,17 @@ proof -
       show ?thesis by (auto simp: root_view_def root_quiet_operation_def root_resolving_operation_def split: if_splits)
     next
       case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)
-      from root_fault_step_adopt[OF root_resolve_adopt(2)] root_fault_step_pending_bound[OF root_resolve_adopt(2) b1' rg] b1 root_resolve_adopt
-      show ?thesis by (auto simp: root_inject_def root_view_def root_adopt_step_def)
+      from guarantee have rfg: "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
+        by (simp add: system_guarantee_def root_fault_guarantee_iff)
+      from root_fault_step_resolved[OF root_resolve_adopt(2)]
+      have ra: "root_resolve_adopt candidate repository_data (system_root sys) (root_view (system_common sys))
+                  root_after shared_after" .
+      from root_resolve_adopt_data[OF rfg ra] root_adopt_step_metadata[OF root_fault_step_adopt[OF root_resolve_adopt(2)]]
+        root_fault_step_pending_bound[OF root_resolve_adopt(2) b1' rg] b1 b2 root_resolve_adopt(4)
+      show ?thesis
+        using ra
+        by (auto simp: root_inject_def root_view_def root_resolve_adopt_def root_resolving_operation_def
+            split: if_splits)
     qed (use True in auto)
   qed
 qed
@@ -479,7 +488,7 @@ proof (intro allI impI)
     have "Root_component \<in> participants" by (auto simp: new_blob_written_def)
     from system_step_root_blob_written[OF guarantee step None blob']
     show ?thesis
-    proof
+    proof (elim disjE)
       assume "\<exists>operation data. root_operation (system_root sys) = Some operation
                                \<and> root_write_data operation = Some data
                                \<and> Repository_data_blob repository_data = Repository_data_blob data"
@@ -647,22 +656,30 @@ proof (rule r3_generic[OF guarantee blobs root_data step rg'])
                \<or> (root_generation, data) \<in> root_inflight (system_root sys)"
   proof -
     fix root_generation operation data
-    assume "system_store (system_common sys) (Index_generation_blob root_generation) = None"
-      and "system_store (system_common sys') (Index_generation_blob root_generation)
-             = Some (Repository_data_blob data)"
-      and "root_operation (system_root sys) = Some operation" and "root_write_data operation = Some data"
-    from root_fault_step_new_blob_writing[OF fstep _ this(3,4) _ rg2] this(1,2) eq
+    assume h1: "system_store (system_common sys) (Index_generation_blob root_generation) = None"
+      and h2: "system_store (system_common sys') (Index_generation_blob root_generation) \<noteq> None"
+      and h3: "root_operation (system_root sys) = Some operation" and h4: "root_write_data operation = Some data"
+      and h5: "system_store (system_common sys') (Index_generation_blob root_generation)
+                 = Some (Repository_data_blob data)"
+    from root_fault_step_new_blob_writing[OF fstep _ h3 h4 _ rg2] h1 h5 eq
     show "root_writing_operation (root_operation (system_root sys'))
           \<or> (root_generation, data) \<in> root_inflight (system_root sys)"
       by (simp add: root_inject_def root_view_def)
-  next
+  qed
+  show "\<And>root_generation operation data.
+           (root_generation, data) \<in> root_inflight (system_root sys')
+           \<Longrightarrow> (root_generation, data) \<notin> root_inflight (system_root sys)
+           \<Longrightarrow> root_operation (system_root sys) = Some operation
+           \<Longrightarrow> root_write_data operation = Some data
+           \<Longrightarrow> root_writing_operation (root_operation (system_root sys'))"
+  proof -
     fix root_generation operation data
     assume a1: "(root_generation, data) \<in> root_inflight (system_root sys')"
       and a2: "(root_generation, data) \<notin> root_inflight (system_root sys)"
       and a3: "root_operation (system_root sys) = Some operation" and a4: "root_write_data operation = Some data"
     have f1: "(root_generation, data) \<in> root_inflight root_after" using a1 eq by simp
     from root_fault_step_new_flight[OF fstep rg f1 a2 a3 a4] eq
-    show "root_writing_operation (root_operation (system_root sys'))" by simp
+    show "root_writing_operation (root_operation (system_root sys'))" by (simp add: eq)
   qed
 qed
 
@@ -1512,7 +1529,7 @@ proof (intro allI impI)
                                                               (run_old run)"
         by (simp add: delete_guarantee_def delete_view_def)
       with eq old show ?thesis by blast
-    qed auto
+    qed (auto split: if_splits)
   qed
 qed
 
