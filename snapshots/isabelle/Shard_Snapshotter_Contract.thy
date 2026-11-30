@@ -443,6 +443,25 @@ definition fail_write_shard_level_snapshot_blob ::
                                                                       snapshot) \<noteq> None)
                        \<rparr>))"
 
+text \<open>
+  The departure of the data node (@{text SnapshotsServiceUtils.processWaitingShardsAndRemovedNodes}: the
+  master finds the node of a non-completed shard gone and fails the shard, "node left the cluster during
+  snapshot"). The data node's shard snapshot, wherever it is, is no longer the master's: its record ends
+  without a blob effect and its published status is answered. The node, if it still runs (a zombie data
+  node), may go on writing blobs; the blobs of the ended record stay as orphans, and nothing names them,
+  because the report that would is rejected (the master's status is completed). A shard whose status the
+  node has not picked up yet has no record, and the abandonment changes only the published status.
+\<close>
+
+definition abandon_shard_snapshot ::
+  "snapshot_id \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow>
+    shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_records \<Rightarrow> shard_shared \<Rightarrow> bool"
+  where "abandon_shard_snapshot snapshot index shard records shared records' shared' =
+    ((\<forall>operation. records (index, shard) = Some operation
+        \<longrightarrow> shard_position_target operation = (snapshot, index, shard))
+     \<and> records' = records((index, shard) := None)
+     \<and> shared' = answer_shard_status snapshot index shard shared)"
+
 definition fail_shard_snapshot ::
   "snapshot_id \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow>
     shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_records \<Rightarrow> shard_shared \<Rightarrow> bool"
@@ -450,7 +469,8 @@ definition fail_shard_snapshot ::
     (fail_read_history snapshot index shard records shared records' shared'
      \<or> fail_write_generation snapshot index shard records shared records' shared'
      \<or> fail_upload_data snapshot index shard records shared records' shared'
-     \<or> fail_write_shard_level_snapshot_blob snapshot index shard records shared records' shared')"
+     \<or> fail_write_shard_level_snapshot_blob snapshot index shard records shared records' shared'
+     \<or> abandon_shard_snapshot snapshot index shard records shared records' shared')"
 
 subsection \<open>The labelled step and the initial states\<close>
 

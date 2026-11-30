@@ -416,10 +416,10 @@ text \<open>
   its status is answered, is no longer owned by anything.
 \<close>
 
-lemma guarantee_after_failure:
+lemma guarantee_after_failure_general:
   assumes guarantee: "shard_guarantee records shared"
-    and current: "records (index, shard) = Some operation"
-    and target: "shard_position_target operation = (snapshot, index, shard)"
+    and target: "\<forall>operation. records (index, shard) = Some operation
+                    \<longrightarrow> shard_position_target operation = (snapshot, index, shard)"
     and records': "records' = records((index, shard) := None)"
     and statuses': "shard_snapshot_statuses shared' = {status \<in> shard_snapshot_statuses
                                                                     shared.
@@ -511,8 +511,8 @@ proof -
     have different: "(other_index, other_shard) \<noteq> (index, shard)"
     proof
       assume same: "(other_index, other_shard) = (index, shard)"
-      with other_operation current have "other_operation = operation" by simp
-      with other_target target same have "other_snapshot = snapshot" by simp
+      with other_operation have "records (index, shard) = Some other_operation" by simp
+      from target[rule_format, OF this] other_target same have "other_snapshot = snapshot" by simp
       with not_reported same show False by simp
     qed
     with other_operation other_target written records'
@@ -562,6 +562,33 @@ proof -
   qed
   show ?thesis
     unfolding shard_guarantee_def using sound' owned' generations' uuids' not_overwritten by blast
+qed
+
+lemma guarantee_after_failure:
+  assumes guarantee: "shard_guarantee records shared"
+    and current: "records (index, shard) = Some operation"
+    and target: "shard_position_target operation = (snapshot, index, shard)"
+    and records': "records' = records((index, shard) := None)"
+    and statuses': "shard_snapshot_statuses shared' = {status \<in> shard_snapshot_statuses
+                                                                    shared.
+                                                                    snapshot_status_target
+                                                                    status \<noteq> (snapshot, index, shard)}"
+    and store_ext: "store_extends (shard_store shared) (shard_store shared')"
+    and used: "chosen_uuids shared \<subseteq> chosen_uuids shared'"
+    and new_names: "\<And>blob_name. shard_store shared blob_name = None \<Longrightarrow> shard_store shared' blob_name \<noteq> None
+        \<Longrightarrow> blob_shard blob_name = Some (index, shard)
+          \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared')
+          \<and> (\<forall>other_snapshot other_index other_shard.
+               blob_name = Shard_snapshot_blob other_index other_shard other_snapshot
+               \<longrightarrow> (other_snapshot, other_index, other_shard) = (snapshot, index, shard))"
+    and not_overwritten: "\<not> overwrote_blob shared'"
+  shows "shard_guarantee records' shared'"
+proof -
+  from target have "\<forall>operation. records (index, shard) = Some operation
+                      \<longrightarrow> shard_position_target operation = (snapshot, index, shard)"
+    using current by simp
+  from guarantee_after_failure_general[OF guarantee this records' statuses' store_ext used new_names not_overwritten]
+  show ?thesis .
 qed
 
 text \<open>
@@ -679,10 +706,36 @@ proof -
                                                                     shard
                                                                     snapshot) \<noteq> None)
                      \<rparr>)"
+    | (abandon)
+      "\<forall>operation. records (index, shard) = Some operation
+          \<longrightarrow> shard_position_target operation = (snapshot, index, shard)"
+      "records' = records((index, shard) := None)"
+      "shared' = answer_shard_status snapshot index shard shared"
     unfolding fail_shard_snapshot_def fail_read_history_def fail_write_generation_def
-      fail_upload_data_def fail_write_shard_level_snapshot_blob_def by blast
+      fail_upload_data_def fail_write_shard_level_snapshot_blob_def abandon_shard_snapshot_def by blast
   then show ?thesis
   proof cases
+    case abandon
+    show ?thesis
+    proof (rule guarantee_after_failure_general[OF guarantee abandon(1) abandon(2)])
+      show "shard_snapshot_statuses shared' = {status \<in> shard_snapshot_statuses
+                                                            shared.
+                                                            snapshot_status_target
+                                                            status \<noteq> (snapshot, index, shard)}"
+        using abandon(3) by (simp add: answer_shard_status_def)
+      show "store_extends (shard_store shared) (shard_store shared')"
+        using abandon(3) by (simp add: answer_shard_status_def store_extends_refl)
+      show "chosen_uuids shared \<subseteq> chosen_uuids shared'" using abandon(3) by (simp add: answer_shard_status_def)
+      show "\<not> overwrote_blob shared'" using abandon(3) no_overwrite by (simp add: answer_shard_status_def)
+      show "\<And>blob_name. shard_store shared blob_name = None \<Longrightarrow> shard_store shared' blob_name \<noteq> None
+          \<Longrightarrow> blob_shard blob_name = Some (index, shard)
+            \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared')
+            \<and> (\<forall>other_snapshot other_index other_shard.
+                 blob_name = Shard_snapshot_blob other_index other_shard other_snapshot
+                 \<longrightarrow> (other_snapshot, other_index, other_shard) = (snapshot, index, shard))"
+        using abandon(3) by (simp add: answer_shard_status_def)
+    qed
+  next
     case read
     show ?thesis
     proof (rule guarantee_after_failure[OF guarantee read(1) _ read(2)])
@@ -843,8 +896,8 @@ text \<open>
 
 lemma fail_shard_snapshot_effect:
   assumes "fail_shard_snapshot snapshot index shard records shared records' shared'"
-  shows "(\<exists>operation. records (index, shard) = Some operation
-                      \<and> shard_position_target operation = (snapshot, index, shard))
+  shows "(\<forall>operation. records (index, shard) = Some operation
+                      \<longrightarrow> shard_position_target operation = (snapshot, index, shard))
          \<and> records' = records((index, shard) := None)
          \<and> shard_snapshot_statuses shared' = {status \<in> shard_snapshot_statuses
                                                            shared.
@@ -940,8 +993,12 @@ next
                                                                       shard
                                                                       snapshot) \<noteq> None)
                        \<rparr>)"
-    unfolding fail_write_shard_level_snapshot_blob_def by blast
+    unfolding fail_write_shard_level_snapshot_blob_def abandon_shard_snapshot_def by blast
   with failed_write_frame[OF written] show ?thesis unfolding answer_shard_status_def by auto
+ next
+  assume "abandon_shard_snapshot snapshot index shard records shared records' shared'"
+  then show ?thesis unfolding abandon_shard_snapshot_def answer_shard_status_def by auto
 qed
+
 
 end

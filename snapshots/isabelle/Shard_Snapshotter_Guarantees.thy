@@ -347,7 +347,7 @@ next
                                                                         shard
                                                                         snapshot) \<noteq> None)
                          \<rparr>)"
-      unfolding fail_write_shard_level_snapshot_blob_def by blast
+      unfolding fail_write_shard_level_snapshot_blob_def abandon_shard_snapshot_def by blast
     with failed_write_frame[OF written] show ?thesis unfolding answer_shard_status_def
       by (intro exI[of _ "(index, shard)"]) auto
   qed
