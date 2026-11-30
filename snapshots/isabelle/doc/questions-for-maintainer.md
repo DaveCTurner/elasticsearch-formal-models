@@ -66,3 +66,7 @@ See JAVA-14. The create-time name check is not repeated at finalize and `Reposit
 
 The M7.3 reading of `FsBlobContainer.writeBlob` found that an overwrite with `failIfAlreadyExists = false` deletes the existing blob and rewrites it, so on the file system it is not atomic (a crash between the delete and the rewrite leaves no blob, or a partial one). The model keeps A9 (overwrites are atomic) because the root generation blobs use `writeAtomic` (temp file and hard link) and the other overwrites are of derived-name blobs by a retried or stale writer. If A9 is false on the file system, a retried finalize of the same snapshot uuid or a stale writer can leave a partial `meta-<uuid>` or `snap-<uuid>` blob that is referenced. Is that a real exposure (and does JAVA-8's fresh uuid close it), or is the overwrite atomic enough in practice? Status: open. Model assumption: A9.
 
+## Q7. Can an old root generation number be re-created, with different content, after its blob was removed (JAVA-15 candidate)?
+
+See JAVA-15 for the trace. Only with a store whose client completes a request after reporting failure. If it is real, a remote reader that listed `index-g` and reads it later can get data that was never committed. The model assumes (A18) that the read finds the data the listing showed, or fails. Is it intended that old roots are removed while a timed-out write to the same generation may still land, or does the writing side protect against it? Status: open. Model assumption: A18.
+
