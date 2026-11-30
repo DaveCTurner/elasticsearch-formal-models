@@ -373,4 +373,48 @@ lemma awaiting_exclusive:
   using assms
   by (auto simp: awaiting_data_def link_finalize_slot_def link_delete_slot_def)
 
+
+lemma awaiting_data_same:
+  assumes "system_finalize sys' = system_finalize sys" and "system_delete sys' = system_delete sys"
+  shows "awaiting_data sys' repository_data = awaiting_data sys repository_data"
+  using assms by (simp add: awaiting_data_def)
+
+lemma r3_alone:
+  assumes guarantee: "system_guarantee sys" and blobs: "unresolved_blobs_adoptable sys"
+    and root_data: "link_root_data sys"
+    and step: "system_step participants sys sys'"
+    and rg: "root_guarantee (system_root sys) (root_view (system_common sys))"
+    and rg': "root_guarantee (system_root sys') (root_view (system_common sys'))"
+    and fstep: "root_fault_step (system_root sys) (root_view (system_common sys)) None root_after shared_after"
+    and eq: "sys' = sys\<lparr>system_root := root_after, system_common := root_inject shared_after (system_common sys)\<rparr>"
+  shows "unresolved_blobs_adoptable sys'"
+proof (rule r3_generic[OF guarantee blobs root_data step rg'])
+  from root_fault_step_generation_same[OF fstep rg, simplified] eq
+  show "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
+    by (simp add: root_inject_def root_view_def)
+  from eq show "system_unresolved sys \<subseteq> system_unresolved sys'" by simp
+  have rg2: "root_guarantee root_after shared_after"
+    using rg' eq by (cases shared_after) (simp add: root_inject_def root_view_def)
+  show "root_writing_operation (root_operation (system_root sys))
+        \<longrightarrow> root_writing_operation (root_operation (system_root sys'))"
+    using root_fault_step_writing_stays[OF fstep _ rg rg2, simplified] eq by simp
+  show "\<And>repository_data. awaiting_data sys repository_data \<Longrightarrow> awaiting_data sys' repository_data"
+    using eq by (simp add: awaiting_data_def)
+  show "\<And>root_generation operation data.
+           system_store (system_common sys) (Index_generation_blob root_generation) = None
+           \<Longrightarrow> system_store (system_common sys') (Index_generation_blob root_generation) \<noteq> None
+           \<Longrightarrow> root_operation (system_root sys) = Some operation
+           \<Longrightarrow> root_write_data operation = Some data
+           \<Longrightarrow> root_writing_operation (root_operation (system_root sys'))"
+  proof -
+    fix root_generation operation data
+    assume "system_store (system_common sys) (Index_generation_blob root_generation) = None"
+      and "system_store (system_common sys') (Index_generation_blob root_generation) \<noteq> None"
+      and "root_operation (system_root sys) = Some operation" and "root_write_data operation = Some data"
+    from root_fault_step_new_blob_writing[OF fstep _ _ this(3,4) rg2] this(1,2) eq
+    show "root_writing_operation (root_operation (system_root sys'))"
+      by (simp add: root_inject_def root_view_def)
+  qed
+qed
+
 end
