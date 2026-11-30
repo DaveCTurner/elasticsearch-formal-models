@@ -123,7 +123,8 @@ lemma restore_step_start:
            \<and> restore_runs local' = (restore_runs local)(key \<mapsto> run)
            \<and> restore_run_snapshot run = snapshot_id
            \<and> restore_run_data run = repository_data
-           \<and> (\<forall>index \<in> restore_run_indices run. snapshot_id \<in> index_snapshots repository_data index)"
+           \<and> (\<forall>index \<in> restore_run_indices run. snapshot_id \<in> index_snapshots repository_data index)
+           \<and> snapshot_id \<in> snapshots repository_data"
   using assms
 proof (cases rule: restore_step_cases)
   case (start snapshot_id' indices include_global_state expected)

@@ -81,6 +81,85 @@ next
   qed
 qed
 
+lemma restore_run_source:
+  assumes "system_step participants sys sys'"
+    and "restore_runs (system_restore sys') key = Some run"
+  shows "(\<exists>run0. restore_runs (system_restore sys) key = Some run0
+                 \<and> restore_run_snapshot run0 = restore_run_snapshot run
+                 \<and> restore_run_indices run0 = restore_run_indices run)
+         \<or> (restore_runs (system_restore sys) key = None
+            \<and> pending_generation (system_metadata (system_common sys))
+                = generation (system_metadata (system_common sys))
+            \<and> restore_run_snapshot run \<in> snapshots (restore_run_data run)
+            \<and> repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+                = Some (restore_run_data run))"
+  using system_step_restore_cases[OF assms(1)]
+proof (elim disjE exE conjE)
+  assume "restores (system_sip sys') = restores (system_sip sys)" and "system_restore sys' = system_restore sys"
+  with assms(2) show ?thesis by auto
+next
+  fix shared'
+  assume "restores (system_sip sys') = restores (system_sip sys)"
+    and step: "restore_step
+                   (system_restore sys)
+                   (restore_view (system_common sys))
+                   None
+                   (system_restore sys')
+                   shared'"
+  note inner = restore_step_inner[OF step]
+  have "restore_runs (system_restore sys) key \<noteq> None"
+    using assms(2) inner[THEN conjunct1, rule_format, of key] by auto
+  then obtain run0 where run0: "restore_runs (system_restore sys) key = Some run0"
+    by (cases "restore_runs (system_restore sys) key") auto
+  from inner[THEN conjunct2, rule_format, OF run0 assms(2)] run0
+  show ?thesis by auto
+next
+  fix marker restore_after shared_after
+  assume step: "restore_step
+                    (system_restore sys)
+                    (restore_view (system_common sys))
+                    (Some (Restore_marker_sent marker))
+                    restore_after
+                    shared_after"
+    and after: "system_restore sys' = restore_after"
+    and safe: "restore_starts_safe sys restore_after"
+  from assms(2) after have run_after: "restore_runs restore_after key = Some run" by simp
+  show ?thesis
+  proof (cases marker)
+    case (Restore_in_use snapshot_id)
+    from restore_step_start[OF step[unfolded Restore_in_use]]
+    obtain key0 run0 data0 where none0: "restore_runs (system_restore sys) key0 = None"
+      and runs0: "restore_runs restore_after = (restore_runs (system_restore sys))(key0 \<mapsto> run0)"
+      and snap0: "restore_run_snapshot run0 = snapshot_id"
+      and data0: "restore_run_data run0 = data0"
+      and member0: "snapshot_id \<in> snapshots data0"
+      using restore_step_start by blast
+    show ?thesis
+    proof (cases "key = key0")
+      case True
+      with run_after runs0 have run: "run = run0" by simp
+      from safe[unfolded restore_starts_safe_def, rule_format, OF run_after] none0 True
+      have "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+              = Some (restore_run_data run)
+            \<and> pending_generation (system_metadata (system_common sys))
+                = generation (system_metadata (system_common sys))"
+        by simp
+      with run snap0 data0 member0 none0 True show ?thesis by simp
+    next
+      case False
+      with run_after runs0 have "restore_runs (system_restore sys) key = Some run" by simp
+      then show ?thesis by blast
+    qed
+  next
+    case (Restore_finish snapshot_id)
+    from restore_step_finish[OF step[unfolded Restore_finish]]
+    obtain key0 run0 where runs0: "restore_runs restore_after = (restore_runs (system_restore sys))(key0 := None)"
+      by blast
+    with run_after have "restore_runs (system_restore sys) key = Some run" by (auto split: if_splits)
+    then show ?thesis by blast
+  qed
+qed
+
 definition link_restore_rows :: "system \<Rightarrow> bool"
   where "link_restore_rows sys =
     (\<forall>key run index. restore_runs (system_restore sys) key = Some run
@@ -90,7 +169,8 @@ definition link_restore_rows :: "system \<Rightarrow> bool"
 
 text \<open>
   The rows of the running restores are also in the data of a failed write that the resolution may
-  adopt: that data keeps the indices of the restores (a finalize adds a snapshot, a delete removes
+  adopt, and so is the snapshot of a restore that the data at the safe generation holds: that data
+  keeps the indices of the restores (a finalize adds a snapshot, a delete removes
   only snapshots that no restore reads), and no restore starts while a failed write is unresolved
   (assumption A13).
 \<close>
@@ -99,7 +179,9 @@ definition link_unresolved_rows :: "system \<Rightarrow> bool"
   where "link_unresolved_rows sys =
     (\<forall>repository_data key run. repository_data \<in> system_unresolved sys
        \<longrightarrow> restore_runs (system_restore sys) key = Some run
-       \<longrightarrow> restore_run_snapshot run \<in> snapshots repository_data
+       \<longrightarrow> (\<forall>data. register_data sys = Some data
+              \<longrightarrow> restore_run_snapshot run \<in> snapshots data
+              \<longrightarrow> restore_run_snapshot run \<in> snapshots repository_data)
          \<and> (\<forall>index \<in> restore_run_indices run.
                restore_run_snapshot run \<in> index_snapshots repository_data index))"
 

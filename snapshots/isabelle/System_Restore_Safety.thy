@@ -106,7 +106,6 @@ theorem restoring_snapshot_not_delete_target:
            \<Longrightarrow> restore_run_snapshot run \<notin> deletion_snapshots deletion"
     and "\<And>position. system_delete sys = Some position \<Longrightarrow> \<not> delete_position_emitting position
            \<Longrightarrow> restore_run_snapshot run \<notin> delete_position_targets position"
-    and "\<not> delete_started sys (restore_run_snapshot run)"
 proof -
   from system_guarantee_and_live_set[OF assms(1)] have live: "live_set sys" by blast
   then have restores: "link_restores sys" and targets: "link_delete_targets sys"
@@ -127,11 +126,27 @@ proof -
       by (auto simp: link_delete_targets_def)
     with not_covered show "restore_run_snapshot run \<notin> delete_position_targets position" by blast
   qed
-  from live have "link_unresolved sys" by (simp add: live_set_def)
+qed
+
+theorem restoring_snapshot_not_delete_started:
+  assumes "system_reachable sys" and "restore_runs (system_restore sys) key = Some run"
+    and "finalized sys (restore_run_snapshot run)"
+  shows "\<not> delete_started sys (restore_run_snapshot run)"
+proof -
+  from system_guarantee_and_live_set[OF assms(1)] have live: "live_set sys" by blast
+  from restoring_snapshot_not_delete_target(2)[OF assms(1,2)]
+  have not_covered: "\<And>deletion. deletion \<in> set (deletions (system_sip sys))
+           \<Longrightarrow> restore_run_snapshot run \<notin> deletion_snapshots deletion" .
+  from live have "link_unresolved sys" and register: "link_register_safe sys"
+    by (simp_all add: live_set_def live_set_held_def live_set_base_def container_links_def)
   then have unresolved_rows: "link_unresolved_rows sys" by (simp add: link_unresolved_def)
-  from not_covered unresolved_rows[unfolded link_unresolved_rows_def] assms(2)
-  show "\<not> delete_started sys (restore_run_snapshot run)"
-    by (auto simp: delete_started_def)
+  from assms(3) obtain data where at: "repository_data_at (system_store (system_common sys))
+                                          (safe_generation (system_sip sys)) = Some data"
+    and member: "restore_run_snapshot run \<in> snapshots data" by (auto simp: finalized_def)
+  from at register have "register_data sys = Some data"
+    by (simp add: register_data_def link_register_safe_def)
+  from not_covered unresolved_rows[unfolded link_unresolved_rows_def] assms(2) this member
+  show ?thesis by (auto simp: delete_started_def)
 qed
 
 text \<open>
@@ -149,7 +164,7 @@ theorem restoring_snapshot_stays:
              (safe_generation (system_sip sys'))
              (restore_run_snapshot run)"
 proof -
-  from restoring_snapshot_not_delete_target(4)[OF assms(1,4)]
+  from restoring_snapshot_not_delete_started[OF assms(1,4,5)]
   have "finalized sys' (restore_run_snapshot run)"
     using finalized_stays[OF assms(1,2,3,5)] by blast
   then show "finalized sys' (restore_run_snapshot run)" .
