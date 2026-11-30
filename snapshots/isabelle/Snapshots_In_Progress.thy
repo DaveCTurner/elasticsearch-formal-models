@@ -72,7 +72,7 @@ definition terminal_status :: "Shard_Snapshot_Status.shard_snapshot_status \<Rig
   where "terminal_status status =
     (case status of
        Shard_success _ \<Rightarrow> True
-     | Shard_failed _ \<Rightarrow> True
+     | Shard_failed \<Rightarrow> True
      | Shard_missing \<Rightarrow> True
      | _ \<Rightarrow> False)"
 
@@ -219,9 +219,8 @@ text \<open>
 
 text \<open>
   What a status contributes to a chain. A missing shard has no place in the chain: it holds no
-  generation and nothing waits on it. A failed shard counts as a completed shard snapshot that
-  left the generation as it was (its status holds the generation it started from, which is the
-  latest one), so in the chain it is a success of that generation.
+  generation and nothing waits on it. A failed shard is a completed shard snapshot that left the
+  generation as it was.
 \<close>
 
 primrec chain_status ::
@@ -230,7 +229,7 @@ primrec chain_status ::
     "chain_status Shard_queued = Some Shard_queued"
   | "chain_status (Shard_init generation) = Some (Shard_init generation)"
   | "chain_status (Shard_success generation) = Some (Shard_success generation)"
-  | "chain_status (Shard_failed generation) = Some (Shard_success generation)"
+  | "chain_status Shard_failed = Some Shard_failed"
   | "chain_status Shard_missing = None"
 
 primrec chain :: "shard_key \<Rightarrow> snapshot_entry list \<Rightarrow> Shard_Snapshot_Status.shard_snapshot_status list"
@@ -309,8 +308,7 @@ text \<open>
   The effect of removing a finalized snapshot on the entries before it
   (@{text "SnapshotsServiceUtils.stateWithoutSnapshot"}, @{text "SnapshotsServiceUtils.java:695-810"}):
   the generation of an earlier success of a shard the finished snapshot also covers becomes the
-  finished snapshot's (the generation of an earlier failure is dead after the report, and follows
-  the success so that the chain stays uniform), since its shard generation blob includes the earlier shard snapshot. The
+  finished snapshot's, since its shard generation blob includes the earlier shard snapshot. The
   entries after it are untouched.
 \<close>
 
@@ -319,7 +317,6 @@ definition rewrite_generations :: "snapshot_entry \<Rightarrow> snapshot_entry \
     entry\<lparr>shards := \<lambda>key.
       (case (shards finished key, shards entry key) of
         (Some (Shard_success new_generation), Some (Shard_success _)) \<Rightarrow> Some (Shard_success new_generation)
-      | (Some (Shard_success new_generation), Some (Shard_failed _)) \<Rightarrow> Some (Shard_failed new_generation)
       | _ \<Rightarrow> shards entry key)\<rparr>"
 
 text \<open>
@@ -594,7 +591,7 @@ inductive sip_step :: "sip_state \<Rightarrow> sip_event option \<Rightarrow> si
            state
            (Some (Receive_shard_result (Shard_snapshot_result snapshot_id index shard Shard_snapshot_failure)))
            (state\<lparr>entries := before
-               @ entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_failed previous)\<rparr>
+               @ entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_failed)\<rparr>
                  # hand_over_shard (index, shard) previous after\<rparr>)"
   | mark_shard_missing:
       "\<lbrakk> entries state = before @ entry # after; shards entry key = Some Shard_queued \<rbrakk> \<Longrightarrow>
@@ -740,7 +737,7 @@ text \<open>
     shard becomes a success, and the first later entry that has the shard queued is started in the
     same task.
   \<^item> @{text update_shard_snapshot_failed}: the same task for a failure report: the shard becomes
-    failed with the generation it started from, and the first later entry that has the shard queued
+    failed, and the first later entry that has the shard queued
     is started from that generation (@{text tryStartNextTaskAfterSnapshotUpdated}).
   \<^item> @{text mark_shard_missing}: a shard queued behind another snapshot whose index is gone is
     marked missing (@{text processExternalChanges}, @{text "SnapshotsServiceUtils.java:396-440"}).

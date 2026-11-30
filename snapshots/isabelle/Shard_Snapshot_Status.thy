@@ -18,10 +18,12 @@ text \<open>
   or for an executing delete, and has no generation. @{text Shard_init} is @{text INIT}: it holds
   the shard generation the data node starts from. @{text Shard_success} is @{text SUCCESS}: it
   holds the shard generation the data node reported. The node is left out (no event carries one).
-  @{text Shard_failed} is @{text FAILED}: the data node reported a failure, and the status holds the
-  generation the shard snapshot started from (what @{text notifyUnsuccessfulSnapshotShard} sends),
-  never a generation the failed snapshot wrote. @{text Shard_missing} is @{text MISSING}: the index
-  or the shard is gone, and the status has no generation. Both are terminal and have no result.
+  @{text Shard_failed} is @{text FAILED}: the data node reported a failure. The Java status holds the
+  generation the shard snapshot started from (what @{text notifyUnsuccessfulSnapshotShard} sends), but
+  nothing reads it afterwards: the master hands the shard over at the report with the generation the
+  @{text INIT} status held, the finalization records no generation for a failed shard and the
+  in-flight generations count only successes. The model leaves it out. @{text Shard_missing} is
+  @{text MISSING}: the index or the shard is gone. Both are terminal and have no result.
   @{text ABORTED}, @{text WAITING} and @{text PAUSED_FOR_NODE_REMOVAL} are not modelled.
 \<close>
 
@@ -29,7 +31,7 @@ datatype shard_snapshot_status =
     Shard_queued
   | Shard_init shard_generation
   | Shard_success shard_generation
-  | Shard_failed shard_generation
+  | Shard_failed
   | Shard_missing
 
 end

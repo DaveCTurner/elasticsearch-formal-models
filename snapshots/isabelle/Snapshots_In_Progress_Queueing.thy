@@ -6,7 +6,7 @@ section \<open>Queueing of shard snapshots and the hand-over of generations (SIP
 
 text \<open>
   For each shard, the statuses across the entries in start order (@{text chain}) have the shape
-  @{text "Shard_success* Shard_init? Shard_queued*"} (a failed shard counts as a success and a missing
+  @{text "Shard_success* Shard_init? Shard_queued*"} (a failed shard stands where a success does and a missing
   shard is left out, see @{const chain_status}), except that while a delete is executing no
   shard is started, so the shape is @{text "Shard_success* Shard_queued*"}. Three clauses say it.
 
@@ -60,8 +60,10 @@ lemma chain_status_init [simp]: "chain_status status = Some (Shard_init generati
   by (cases status) auto
 
 lemma chain_status_success [simp]:
-  "chain_status status = Some (Shard_success generation)
-    \<longleftrightarrow> status = Shard_success generation \<or> status = Shard_failed generation"
+  "chain_status status = Some (Shard_success generation) \<longleftrightarrow> status = Shard_success generation"
+  by (cases status) auto
+
+lemma chain_status_failed [simp]: "chain_status status = Some Shard_failed \<longleftrightarrow> status = Shard_failed"
   by (cases status) auto
 
 lemma chain_members:
@@ -105,11 +107,16 @@ lemma sorted_chain_before_all_queued:
   "set statuses \<subseteq> {Shard_queued} \<Longrightarrow> sorted_wrt chain_before statuses"
   by (induction statuses) (auto simp: chain_before_def)
 
+text \<open>A link of a chain that is behind a started shard: a success or a failure.\<close>
+
+definition completed_link :: "Shard_Snapshot_Status.shard_snapshot_status \<Rightarrow> bool"
+  where "completed_link status \<longleftrightarrow> (\<exists>generation. status = Shard_success generation) \<or> status = Shard_failed"
+
 text \<open>The shape of a chain around a started shard.\<close>
 
 lemma chain_around_init:
   assumes "sorted_wrt chain_before (before @ Shard_init generation # after)"
-  shows "(\<forall>status \<in> set before. \<exists>success_generation. status = Shard_success success_generation)"
+  shows "(\<forall>status \<in> set before. completed_link status)"
     and "set after \<subseteq> {Shard_queued}" and "sorted_wrt chain_before before"
     and "sorted_wrt chain_before after"
 proof -
@@ -118,31 +125,31 @@ proof -
     and "sorted_wrt chain_before before" and "sorted_wrt chain_before after"
     by (auto simp: sorted_wrt_append)
   then show "sorted_wrt chain_before before" "sorted_wrt chain_before after" by simp_all
-  show "\<forall>status \<in> set before. \<exists>success_generation. status = Shard_success success_generation"
+  show "\<forall>status \<in> set before. completed_link status"
   proof
     fix status assume "status \<in> set before"
     with order have "chain_before status (Shard_init generation)" by simp
-    then show "\<exists>success_generation. status = Shard_success success_generation"
-      by (cases status) (auto simp: chain_before_def)
+    then show "completed_link status"
+      by (cases status) (auto simp: chain_before_def completed_link_def)
   qed
   show "set after \<subseteq> {Shard_queued}" using order_after by (auto simp: chain_before_def)
 qed
 
 lemma chain_around_success:
   assumes "sorted_wrt chain_before (before @ Shard_success generation # after)"
-  shows "\<forall>status \<in> set before. \<exists>success_generation. status = Shard_success success_generation"
+  shows "\<forall>status \<in> set before. completed_link status"
     and "sorted_wrt chain_before after"
 proof -
   from assms have order: "\<forall>status \<in> set before. chain_before status (Shard_success generation)"
     and "sorted_wrt chain_before after"
     by (auto simp: sorted_wrt_append)
   then show "sorted_wrt chain_before after" by simp
-  show "\<forall>status \<in> set before. \<exists>success_generation. status = Shard_success success_generation"
+  show "\<forall>status \<in> set before. completed_link status"
   proof
     fix status assume "status \<in> set before"
     with order have "chain_before status (Shard_success generation)" by simp
-    then show "\<exists>success_generation. status = Shard_success success_generation"
-      by (cases status) (auto simp: chain_before_def)
+    then show "completed_link status"
+      by (cases status) (auto simp: chain_before_def completed_link_def)
   qed
 qed
 
@@ -247,8 +254,10 @@ next
       by auto
     from Cons.IH[OF this] show ?thesis using Shard_success by (simp add: chain_before_def)
   next
-    case (Shard_failed generation)
-    with Cons.prems(1) show ?thesis by (cases rest) (auto simp: chain_before_def)
+    case Shard_failed
+    from Cons.prems have "sorted_wrt chain_before rest" and "\<And>generation. Shard_init generation \<notin> set rest"
+      by auto
+    from Cons.IH[OF this] show ?thesis using Shard_failed by (simp add: chain_before_def)
   next
     case Shard_missing
     with Cons.prems(1) show ?thesis by (cases rest) (auto simp: chain_before_def)
@@ -299,7 +308,6 @@ definition rewrite_status :: "snapshot_entry \<Rightarrow> shard_key \<Rightarro
   where "rewrite_status finished key status =
     (case (shards finished key, status) of
       (Some (Shard_success new_generation), Shard_success _) \<Rightarrow> Shard_success new_generation
-    | (Some (Shard_success new_generation), Shard_failed _) \<Rightarrow> Shard_failed new_generation
     | _ \<Rightarrow> status)"
 
 lemma shards_rewrite_generations:
@@ -457,7 +465,7 @@ proof -
         case (Shard_success generation)
         with status show ?thesis by (simp add: initial_shard_status_def split: if_splits)
       next
-        case (Shard_failed generation)
+        case Shard_failed
         with status show ?thesis by (simp add: initial_shard_status_def split: if_splits)
       next
         case Shard_missing
@@ -513,10 +521,10 @@ lemma sorted_after_update:
   assumes "sorted_wrt chain_before (before @ Shard_init previous # after)"
   shows "sorted_wrt chain_before (before @ Shard_success generation # start_first_queued generation after)"
 proof -
-  from chain_around_init[OF assms] have before_success: "\<forall>status \<in> set before. \<exists>success_generation. status = Shard_success success_generation"
+  from chain_around_init[OF assms] have before_success: "\<forall>status \<in> set before. completed_link status"
     and after_queued: "set after \<subseteq> {Shard_queued}" and sorted_before: "sorted_wrt chain_before before" by blast+
   have before_ok: "\<forall>status \<in> set before. \<forall>next_status. chain_before status next_status"
-    using before_success by (auto simp: chain_before_def)
+    using before_success by (auto simp: chain_before_def completed_link_def)
   from queued_tail_cases[OF after_queued, of generation]
   have "sorted_wrt chain_before (Shard_success generation # start_first_queued generation after)"
   proof
@@ -539,9 +547,9 @@ lemma queued_or_init_after_update:
     and "Shard_queued \<in> set (before @ Shard_success generation # start_first_queued generation after)"
   shows "\<exists>other. Shard_init other \<in> set (before @ Shard_success generation # start_first_queued generation after)"
 proof -
-  from chain_around_init[OF assms(1)] have before_success: "\<forall>status \<in> set before. \<exists>success_generation. status = Shard_success success_generation"
+  from chain_around_init[OF assms(1)] have before_success: "\<forall>status \<in> set before. completed_link status"
     and after_queued: "set after \<subseteq> {Shard_queued}" by blast+
-  from assms(2) before_success have "Shard_queued \<in> set (start_first_queued generation after)" by force
+  from assms(2) before_success have "Shard_queued \<in> set (start_first_queued generation after)" by (force simp: completed_link_def)
   with queued_tail_cases[OF after_queued, of generation]
   show ?thesis by auto
 qed
@@ -551,10 +559,10 @@ lemma init_after_update:
     and "before @ Shard_success generation # start_first_queued generation after = pre @ Shard_init other # post"
   shows "other = latest_generation base pre"
 proof -
-  from chain_around_init[OF assms(1)] have before_success: "\<forall>status \<in> set before. \<exists>success_generation. status = Shard_success success_generation"
+  from chain_around_init[OF assms(1)] have before_success: "\<forall>status \<in> set before. completed_link status"
     and after_queued: "set after \<subseteq> {Shard_queued}" by blast+
   have no_init_prefix: "\<forall>generation_other. Shard_init generation_other \<notin> set (before @ [Shard_success generation])"
-    using before_success by force
+    using before_success by (force simp: completed_link_def)
   from queued_tail_cases[OF after_queued, of generation]
   show ?thesis
   proof
