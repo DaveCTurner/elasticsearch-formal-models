@@ -713,4 +713,150 @@ lemma system_step_awaiting_origin:
         finalizer_fault_step_await_event delete_fault_step_await_event
         simp: delete_write_shard_generation_failed_def)
 
+
+lemma oda_persist:
+  assumes guarantee: "system_guarantee sys"
+    and rg': "root_guarantee (system_root sys') (root_view (system_common sys'))"
+    and step: "system_step participants sys sys'"
+    and gen_same: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
+    and oda: "old_data_awaiting sys"
+    and finalize_pos: "\<And>snapshot_id expected existing new_data.
+        system_finalize sys' = Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)
+        \<Longrightarrow> system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)"
+    and delete_pos: "\<And>run rewrite_map new_data.
+        system_delete sys' = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data)
+        \<Longrightarrow> system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data)"
+  shows "old_data_awaiting sys'"
+  unfolding old_data_awaiting_def
+proof (intro conjI allI impI)
+  fix snapshot_id expected existing new_data
+  assume "system_finalize sys' = Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)"
+  from oda[unfolded old_data_awaiting_def] finalize_pos[OF this]
+  have "register_data sys = Some existing" by blast
+  from register_data_kept[OF guarantee rg' step gen_same this] show "register_data sys' = Some existing" .
+next
+  fix run rewrite_map new_data
+  assume "system_delete sys' = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data)"
+  from oda[unfolded old_data_awaiting_def] delete_pos[OF this]
+  have "register_data sys = Some (run_old run)" by blast
+  from register_data_kept[OF guarantee rg' step gen_same this] show "register_data sys' = Some (run_old run)" .
+qed
+
+lemma r4_step:
+  assumes guarantee: "system_guarantee sys"
+    and rg': "root_guarantee (system_root sys') (root_view (system_common sys'))"
+    and old: "link_old_data sys"
+    and bound: "pending_generation (system_metadata (system_common sys))
+                \<le> generation (system_metadata (system_common sys)) + 1"
+    and r4: "root_failing_operation (root_operation (system_root sys))
+             \<longrightarrow> generation (system_metadata (system_common sys))
+                   < pending_generation (system_metadata (system_common sys))
+             \<longrightarrow> old_data_awaiting sys"
+    and step: "system_step participants sys sys'"
+  shows "root_failing_operation (root_operation (system_root sys'))
+         \<longrightarrow> generation (system_metadata (system_common sys'))
+               < pending_generation (system_metadata (system_common sys'))
+         \<longrightarrow> old_data_awaiting sys'"
+proof (intro impI)
+  assume failing': "root_failing_operation (root_operation (system_root sys'))"
+    and lt': "generation (system_metadata (system_common sys'))
+              < pending_generation (system_metadata (system_common sys'))"
+  from guarantee have rfg: "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
+    by (simp add: system_guarantee_def root_fault_guarantee_iff)
+  then have rg: "root_guarantee (system_root sys) (root_view (system_common sys))"
+    by (simp add: root_fault_guarantee_def)
+  show "old_data_awaiting sys'"
+  proof (cases "Root_component \<in> participants")
+    case False
+    note frame = system_step_frame_locals[OF step]
+    from system_step_frame_metadata[OF step False] have meta: "system_metadata (system_common sys') = system_metadata (system_common sys)"
+      by simp
+    from frame False have op: "system_root sys' = system_root sys" by simp
+    from failing' lt' op meta r4 have oda: "old_data_awaiting sys" by simp
+    from system_step_awaiting_origin[OF step False] system_step_await_stays[OF step False]
+    show ?thesis
+      by (intro oda_persist[OF guarantee rg' step _ oda]) (auto simp: meta finalize_awaits_def delete_awaits_def)
+  next
+    case True
+    from step show ?thesis
+    proof (cases rule: system_step.cases)
+      case (root_alone root_after shared_after)
+      have fs: "root_fault_step (system_root sys) (root_view (system_common sys)) None root_after shared_after"
+        by (rule root_protocol_fault_step[OF root_alone(2)])
+      from root_fault_step_generation_same[OF fs rg, simplified] root_alone(3)
+      have gen: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
+        by (simp add: root_inject_def root_view_def)
+      have oda: "old_data_awaiting sys"
+      proof (cases "root_failing_operation (root_operation (system_root sys))")
+        case True
+        from root_fault_step_failing_metadata[OF fs True, simplified] root_alone(3) lt' r4 True
+        show ?thesis by (simp add: root_inject_def root_view_def)
+      next
+        case False
+        from link_old_data_awaiting[OF old False] show ?thesis .
+      qed
+      show ?thesis
+        by (rule oda_persist[OF guarantee rg' step gen oda]) (use root_alone(3) in simp_all)
+    next
+      case (root_fault_alone root_after shared_after)
+      have fs: "root_fault_step (system_root sys) (root_view (system_common sys)) None root_after shared_after"
+        using root_fault_alone(2) by (simp add: root_fault_step_def root_fault_alone_step_def)
+      from root_fault_step_generation_same[OF fs rg, simplified] root_fault_alone(3)
+      have gen: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
+        by (simp add: root_inject_def root_view_def)
+      have oda: "old_data_awaiting sys"
+      proof (cases "root_failing_operation (root_operation (system_root sys))")
+        case True
+        from root_fault_step_failing_metadata[OF fs True, simplified] root_fault_alone(3) lt' r4 True
+        show ?thesis by (simp add: root_inject_def root_view_def)
+      next
+        case False
+        from link_old_data_awaiting[OF old False] show ?thesis .
+      qed
+      show ?thesis
+        by (rule oda_persist[OF guarantee rg' step gen oda]) (use root_fault_alone(3) in simp_all)
+    next
+      case (root_request_finalize request finalize_after root_after)
+      from root_request_not_failing[OF root_request_finalize(3)] failing' root_request_finalize(4)
+      show ?thesis by simp
+    next
+      case (root_request_delete request delete_after root_after)
+      from root_request_not_failing[OF root_request_delete(3)] failing' root_request_delete(4)
+      show ?thesis by simp
+    next
+      case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data
+          finalize_after sip_after)
+      from root_answered_not_failing[OF root_protocol_fault_step[OF root_publish_finalize(2)]] failing' root_publish_finalize(6)
+      show ?thesis by simp
+    next
+      case (root_publish_delete new_generation root_after shared_after run rewrite_map new_data delete_after sip_after)
+      from root_answered_not_failing[OF root_protocol_fault_step[OF root_publish_delete(2)]] failing' root_publish_delete(6)
+      show ?thesis by simp
+    next
+      case (root_fail_answer_finalize root_after snapshot_id expected existing new_data finalize_after sip_after)
+      from root_answered_not_failing[OF root_fail_answer_finalize(2)] failing' root_fail_answer_finalize(6)
+      show ?thesis by simp
+    next
+      case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
+      from root_answered_not_failing[OF root_fail_answer_delete(2)] failing' root_fail_answer_delete(6)
+      show ?thesis by simp
+    next
+      case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)
+      from root_resolve_adopt_data[OF rfg root_fault_step_resolved[OF root_resolve_adopt(2)]] root_resolve_adopt(4) lt'
+      have bounds: "generation (system_metadata (system_common sys)) \<le> candidate"
+        "candidate < pending_generation (system_metadata (system_common sys))"
+        "generation (system_metadata (system_common sys')) = candidate"
+        by (simp_all add: root_inject_def root_view_def)
+      with bound have cand: "candidate = generation (system_metadata (system_common sys))" by simp
+      from root_fault_step_resolved[OF root_resolve_adopt(2)] obtain latest metadata' where
+        op: "root_operation (system_root sys) = Some (Resolve_adopt latest candidate repository_data)"
+        unfolding root_resolve_adopt_def by blast
+      from r4 op bounds cand have oda: "old_data_awaiting sys"
+        by (simp add: root_failing_operation_def)
+      show ?thesis
+        by (rule oda_persist[OF guarantee rg' step _ oda]) (use root_resolve_adopt(4) bounds cand in simp_all)
+    qed (use True in auto)
+  qed
+qed
+
 end
