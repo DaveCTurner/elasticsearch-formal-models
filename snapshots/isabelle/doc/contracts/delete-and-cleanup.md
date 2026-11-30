@@ -84,7 +84,7 @@ the old data referenced and the new data does not.
   This holds because the delete's commit excludes from its drop list every index id that `SnapshotsInProgress` mentions
   at that moment (`preserved = entry_indices`, assumption A11, JAVA-10), a later create resolves against the data at the
   safe generation or mints a fresh id (A3, JAVA-12), and a reported finalize or delete names no index (D34).
-- **DC-G7 (no retention window).** No old root generation needs to be kept for safety (JAVA-3). A reader that
+- **DC-G7 (no retention window; exercised and proved in M8.1: `System_Remote_Reader.lives_on_step`, `reader_read_removed_root`).** No old root generation needs to be kept for safety (JAVA-3). A reader that
   reads a stale root only fails on blobs of snapshots that were deleted, which it is not owed, or is a writer that
   will fail because it is not master. Other masters never touch shard generation blobs.
 

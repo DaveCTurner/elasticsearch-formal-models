@@ -82,7 +82,7 @@ model, which reads the cluster state, is stronger than the Java in RP-G1.
   corruption and blocks writes. The next write therefore never builds on data older than what a reader of
   another cluster may already have seen. **This is a required Java change** (the issue is open). Needed from
   the fault milestone.
-- **RP-G8 (readers).** The master reads exactly the safe generation and never lists (in the normal consistent
+- **RP-G8 (readers; built in M8.1: every root at or above the safe generation, in particular the highest root of any state, is intact: `root_at_or_above_safe_intact`, `highest_root_intact`; older roots are not claimed).** The master reads exactly the safe generation and never lists (in the normal consistent
   mode). Outside readers, and the master in best-effort mode, find a root **by listing** the repository root and
   taking the highest `index-<generation>` they see, which may be a generation that was written but not
   committed. Every snapshot in a generation they can read stays restorable until a delete of it starts: its restore blobs are

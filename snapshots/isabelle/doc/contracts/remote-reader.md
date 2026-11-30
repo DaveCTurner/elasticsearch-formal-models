@@ -1,6 +1,6 @@
 # Remote reader (RR)
 
-Status: draft. Subsystem layer. Built in a later milestone (M8). Per-row status: [status.md](status.md).
+Status: built (M8.1), as a world beside the system. Subsystem layer. Per-row status: [status.md](status.md).
 
 ## Java
 
@@ -72,11 +72,13 @@ writing cluster is covered by RP.
 
 ## Existing model
 
-None. A `remote_reader` actor and the theorem `remote_observed_snapshot_restorable` (README.md section 4) are
-planned. The M2.5 history ghost `written_repository_data` is what `observe` ranges over. The nearest proved facts are
-`finalized_snapshot_blobs_present` (the restore blobs of a finalized snapshot stay present, in the data it was finalized
-with), `no_lost_updates` and `written_data_keeps_finalized`. They do not say that an old *root* is intact, only that every
-snapshot of the data written at it is restorable (RP-G8 corrected).
+`Remote_Reader_Contract` (the actor: `reader_local`, `reader_step` over a read-only store and a history of listings, `highest_root_data`, `reader_guarantee`) and `System_Remote_Reader` (the world: `remote_world` = system + `world_history` + `world_deleted` + reader; `world_step`, `remote.reachable`). The reader is not a participant of `system_step` (its steps change no shared state, RR-G1): `system` and every earlier theorem are unchanged. The ghosts are derived from the states (`state_history`: the highest root blob of every state so far; `state_deleted`: every snapshot for which `delete_started` has held), so no rule was touched.
+
+- **RR-G2, RR-G4**: `remote_observed_snapshot_restorable`: reader holds data D from a root it listed, S in D, no delete of S ever started ==> `restorable_data store D S`. Core invariant `lives_on sys D S`: S is in the data of a root at or above the safe generation with the same shards and references (`lives_on_step`: roots at or above the safe generation stay, `root_data_stays`; the safe generation passes a root only when that root was the safe one, `system_step_generation_pending`, then `finalized_snapshot_shards_immutable`); `highest_root_lives_on`; `lives_on_restorable` with `root_at_or_above_safe_intact` (RP-G8 restated: safe root and `unresolved_intact`). `remote_restore_fails_only_after_delete`.
+- **RR-G1**: the reader step has no store output.
+- **RR-G3**: `reader_read_removed_root`, `reader_read_returns_listed_blob`.
+- **A18 (new, candidate Java issue)**: the reader's read of `index-g` is enabled only when the blob holds the data the listing showed. Without it: the root `g` listed as the highest (a copy by the resolution) is removed by a cleanup and re-created by the late landing (A17) of the failed write at `g`, whose data names a snapshot never committed whose blobs are removed; the reader then reads that data. See the report.
+- The statement differs from README section 4: `restorable store g S` is replaced by `restorable_data store D S` for the data read (the root `g` may be gone), and `not delete_started state S` by the history `S not in world_deleted`.
 
 ## Open questions
 

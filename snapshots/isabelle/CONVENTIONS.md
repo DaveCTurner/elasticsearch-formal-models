@@ -165,6 +165,8 @@ snapshots/isabelle/
   System_Scheduling_Safety.thy  `scheduling_exclusion` (four predicates over the system), `delete_waits_for_snapshots`, `snapshot_during_delete_queued`, `held_generation_never_listed`, `dedup_blobs_not_removed`
   System_Restore_Safety.thy  the restore use case: `restore_writes_nothing`, `restore_footprint_present_and_kept`, `restore_reads_present_blobs`, `restoring_snapshot_not_delete_target`, `restoring_snapshot_stays`
   System_Generation_Safety.thy  the generations are ordered (`generations_ordered`), `safe_generation_never_decreases` over a run, a finalized snapshot's shards and blobs are immutable
+  Remote_Reader_Contract.thy  the remote read-only reader: its local state, its steps over a read-only store, the highest root of a listing
+  System_Remote_Reader.thy    the reader beside the system: the world with the history of listings and of deletes, `remote_observed_snapshot_restorable`
   System_Headline.thy     the headline theorems of README.md section 4 at the system layer, with the assumptions stated in prose at its top
   Map_Utilities.thy       map restriction, update and domain lemmas (only if shared by several theories)
 

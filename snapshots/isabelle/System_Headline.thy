@@ -38,8 +38,11 @@ text \<open>
     The create's guard @{const create_indices_ok} says that it resolves index names against the safe data
     current when its task runs, and @{text create_name_ok} that it refuses a name already in the data.
   \<^item> A9: an overwriting write of a metadata blob and every read is atomic, and any version of a
-    snapshot's metadata is valid. A10: a remote reader finds a root by listing and the pending
-    generation is not modelled as readable, so the readable generation is the safe generation alone.
+    snapshot's metadata is valid. A10: a remote reader finds a root by listing and takes the
+    highest root blob; the headline theorems of this theory are about the safe generation, and the
+    theorem about what a remote reader observed (@{text remote_observed_snapshot_restorable}, with
+    the reader as a world beside the system, A18: the read finds the data that the listing showed) is
+    in @{text System_Remote_Reader}, which imports this theory.
     A12 needs no guard: the shard-level blob of a result is covered by its generation
     blob, which is a theorem (@{text chain_covered}).
   \<^item> Java changes the theorems depend on: JAVA-6 (the root generation is resolved before any write),
