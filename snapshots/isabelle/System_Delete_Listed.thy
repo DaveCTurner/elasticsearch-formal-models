@@ -628,12 +628,11 @@ next
       case False
       with mark_shard_missing \<open>entry = entry0\<close> assms(3)
       show ?thesis
-        by (auto simp: has_active_def intro!: bexI[of _ "entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_failed)\<rparr>"])
+        by (auto simp: has_active_def intro!: bexI[of _ "entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_missing)\<rparr>"])
     qed
   next
     assume "entry \<in> set after"
-    from hand_over_shard_active[OF this assms(3), of "(index, shard)" previous] mark_shard_missing
-    show ?thesis by auto
+    with mark_shard_missing assms(3) show ?thesis by (auto intro!: bexI[of _ entry])
   qed
 next
   case (finalize_snapshot_done snapshot_id generation before entry0 after)

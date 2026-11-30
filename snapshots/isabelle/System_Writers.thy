@@ -517,6 +517,44 @@ next
     then have store': "shard_store shared' = repository_store'" by (simp add: answer_shard_status_def)
     from failed_write_frame[OF written] store' assms(2)
     show ?thesis by (auto split: if_splits)
+    next
+    assume "abandon_shard_snapshot snapshot index' shard' records shared records' shared'"
+    with assms(2) show ?thesis unfolding abandon_shard_snapshot_def answer_shard_status_def by auto
+  next
+    assume "fail_write_generation snapshot index' shard' records shared records' shared'"
+    then obtain history new_generation reused new_files repository_store' where
+      written: "(Write_failed, repository_store') \<in> write_blob
+                                                        False
+                                                        (Shard_generation_blob
+                                                             index'
+                                                             shard'
+                                                             new_generation)
+                                                        (Shard_generation_content (with_added_snapshot
+                                                                                       history
+                                                                                       (snapshot_name_of snapshot)
+                                                                                       (reused \<union> new_files)))
+                                                        (shard_store shared)"
+      and fresh: "new_generation \<notin> chosen_uuids shared"
+      and shared': "shared' = answer_shard_status
+                                  snapshot
+                                  index'
+                                  shard'
+                                  (shared\<lparr>
+                                    shard_store    := repository_store',
+                                    chosen_uuids   := chosen_uuids shared \<union> insert new_generation (data_file_uuid ` new_files),
+                                    overwrote_blob := (overwrote_blob shared
+                                                       \<or> shard_store shared (Shard_generation_blob
+                                                                                 index'
+                                                                                 shard'
+                                                                                 new_generation) \<noteq> None)
+                                  \<rparr>)"
+      unfolding fail_write_generation_def by blast
+    from shared' have store': "shard_store shared' = repository_store'" by (simp add: answer_shard_status_def)
+    show ?thesis
+    proof (cases "Shard_generation_blob index shard uuid
+                  = Shard_generation_blob index' shard' new_generation")
+      case True
+      then show ?thesis using fresh by simp
   qed
 qed
 

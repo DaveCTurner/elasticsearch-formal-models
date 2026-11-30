@@ -284,19 +284,18 @@ next
 next
   case (mark_shard_missing before entry after index shard)
   with assms(2) have "entry' \<in> set before
-                      \<or> entry' \<in> set (hand_over_shard (index, shard) previous after)
-                      \<or> entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_failed)\<rparr>"
+                      \<or> entry' \<in> set (after)
+                      \<or> entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_missing)\<rparr>"
     by auto
   then show ?thesis
   proof (elim disjE)
     assume "entry' \<in> set before"
     with mark_shard_missing show ?thesis by (auto dest: entry_grows_in)
   next
-    assume "entry' \<in> set (hand_over_shard (index, shard) previous after)"
-    from hand_over_shard_grows[OF this] mark_shard_missing
-    show ?thesis by auto
+    assume "entry' \<in> set (after)"
+    with mark_shard_missing show ?thesis by (auto dest: entry_grows_in)
   next
-    assume "entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_failed)\<rparr>"
+    assume "entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_missing)\<rparr>"
     with mark_shard_missing show ?thesis
       by (auto simp: entry_grows_def nonqueued_def intro!: bexI[of _ entry])
   qed

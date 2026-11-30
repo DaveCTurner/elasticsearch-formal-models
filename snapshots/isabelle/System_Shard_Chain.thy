@@ -56,6 +56,12 @@ lemma shard_chain_ok_append:
       \<and> shard_chain_ok store key (shard_chain_end key current before) after)"
   by (induction before arbitrary: current) (auto split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
 
+lemma shard_chain_ok_missing:
+  assumes queued: "shards entry key0 = Some Shard_Snapshot_Status.Shard_queued"
+  shows "shard_chain_ok store key current (before @ entry\<lparr>shards := (shards entry)(key0 \<mapsto> Shard_missing)\<rparr> # after)
+         = shard_chain_ok store key current (before @ entry # after)"
+  by (cases "key = key0") (simp_all add: shard_chain_ok_append queued)
+
 lemma shard_chain_ok_no_success:
   assumes "\<forall>entry \<in> set entry_list. \<forall>shard_gen. shards entry key \<noteq> Some (Shard_Snapshot_Status.Shard_success shard_gen)"
   shows "shard_chain_ok store key current entry_list"

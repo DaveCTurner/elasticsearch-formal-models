@@ -182,6 +182,106 @@ next
   qed
 qed
 
+    next
+    assume "abandon_shard_snapshot snapshot index shard records shared records' shared'"
+    with assms(2) show ?thesis unfolding abandon_shard_snapshot_def answer_shard_status_def by auto
+  next
+    assume "fail_write_generation snapshot index shard records shared records' shared'"
+    then obtain history new_generation reused new_files repository_store' where
+      written: "(Write_failed, repository_store') \<in> write_blob
+                                                        False
+                                                        (Shard_generation_blob
+                                                             index
+                                                             shard
+                                                             new_generation)
+                                                        (Shard_generation_content (with_added_snapshot
+                                                                                       history
+                                                                                       (snapshot_name_of snapshot)
+                                                                                       (reused \<union> new_files)))
+                                                        (shard_store shared)"
+      and "shared' = answer_shard_status
+                         snapshot
+                         index
+                         shard
+                         (shared\<lparr>
+                           shard_store    := repository_store',
+                           chosen_uuids   := chosen_uuids shared \<union> insert new_generation (data_file_uuid ` new_files),
+                           overwrote_blob := (overwrote_blob shared
+                                              \<or> shard_store shared (Shard_generation_blob
+                                                                        index
+                                                                        shard
+                                                                        new_generation) \<noteq> None)
+                         \<rparr>)"
+      unfolding fail_write_generation_def by blast
+    then have store': "shard_store shared' = repository_store'" by (simp add: answer_shard_status_def)
+    from failed_write_frame[OF written] store' assms(2,3)
+    show ?thesis by (auto split: if_splits)
+  next
+    assume "fail_upload_data snapshot index shard records shared records' shared'"
+    then obtain new_generation files outstanding history file_uuid repository_store' where
+      written: "(Write_failed, repository_store') \<in> write_blob
+                                                        False
+                                                        (Data_blob index shard file_uuid)
+                                                        Data_content
+                                                        (shard_store shared)"
+      and "shared' = answer_shard_status
+                         snapshot
+                         index
+                         shard
+                         (shared\<lparr>
+                           shard_store    := repository_store',
+                           overwrote_blob := (overwrote_blob shared
+                                              \<or> shard_store shared (Data_blob index shard file_uuid) \<noteq> None)
+                         \<rparr>)"
+      unfolding fail_upload_data_def by blast
+    then have store': "shard_store shared' = repository_store'" by (simp add: answer_shard_status_def)
+    from failed_write_frame[OF written] store' assms(2,3)
+    show ?thesis by (auto split: if_splits)
+  next
+    assume "fail_write_shard_level_snapshot_blob
+                snapshot
+                index
+                shard
+                records
+                shared
+                records'
+                shared'"
+    then obtain new_generation files history repository_store' where
+      current: "records (index, shard) = Some (Upload_data
+                                                   snapshot
+                                                   index
+                                                   shard
+                                                   new_generation
+                                                   files
+                                                   {}
+                                                   history)"
+      and written: "(Write_failed, repository_store') \<in> write_blob
+                                                            False
+                                                            (Shard_snapshot_blob
+                                                                 index
+                                                                 shard
+                                                                 snapshot)
+                                                            (Shard_snapshot_content files)
+                                                            (shard_store shared)"
+      and "shared' = answer_shard_status
+                         snapshot
+                         index
+                         shard
+                         (shared\<lparr>
+                           shard_store    := repository_store',
+                           overwrote_blob := (overwrote_blob shared
+                                              \<or> shard_store shared (Shard_snapshot_blob
+                                                                        index
+                                                                        shard
+                                                                        snapshot) \<noteq> None)
+                         \<rparr>)"
+      unfolding fail_write_shard_level_snapshot_blob_def by blast
+    then have store': "shard_store shared' = repository_store'" by (simp add: answer_shard_status_def)
+    from failed_write_frame[OF written] store' assms(2,3) current
+    show ?thesis by (auto split: if_splits)
+  qed
+qed
+
 subsection \<open>The cleanup lists leave the finalize and the delete at the report\<close>
 
 text \<open>
