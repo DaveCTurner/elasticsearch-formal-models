@@ -167,4 +167,65 @@ lemma root_fault_step_new_blob_writing:
   by (elim disjE exE conjE)
      (auto simp: root_guarantee_def split: option.splits if_splits write_response.splits dest: blob_exists_store)
 
+
+lemma finalizer_fault_step_await_event:
+  assumes "finalizer_fault_step local shared event local' shared'"
+    and "local = Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)"
+  shows "\<exists>result. event = Some (Root_published result)"
+proof -
+  from assms(1) consider (plain) "finalizer_step local shared event local' shared'"
+    | (writing) snapshot where "event = Some (Finalize_failure_reported snapshot)"
+    | (failed) "event = Some (Root_published Publish_failed)"
+    unfolding finalizer_fault_step_def by blast
+  then show ?thesis
+  proof cases
+    case plain
+    from finalizer_await_leaves[OF plain assms(2)] show ?thesis by blast
+  next
+    case writing
+    from finalizer_fault_step_failure_writing[OF assms(1)[unfolded writing]] assms(2) show ?thesis by auto
+  next
+    case failed
+    then show ?thesis by blast
+  qed
+qed
+
+lemma delete_fault_step_await_event:
+  assumes "delete_fault_step local shared event local' shared'"
+    and "local = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data)"
+  shows "\<exists>result preserved. event = Some (Delete_published result preserved)"
+proof -
+  from assms(1) consider (plain) "delete_step local shared event local' shared'"
+    | (writing) key where "event = Some (Delete_reported Delete_failed)"
+                          "delete_write_shard_generation_failed key local shared local' shared'"
+    | (failed) preserved where "event = Some (Delete_published Publish_failed preserved)"
+                               "delete_receive_publish_failed local shared local' shared'"
+    unfolding delete_fault_step_def by blast
+  then show ?thesis
+  proof cases
+    case plain
+    from delete_await_leaves[OF plain assms(2)] show ?thesis by blast
+  next
+    case writing
+    then show ?thesis using assms(2) by (auto simp: delete_write_shard_generation_failed_def)
+  next
+    case failed
+    then show ?thesis by blast
+  qed
+qed
+
+
+lemma system_step_await_stays:
+  assumes "system_step participants sys sys'" and "Root_component \<notin> participants"
+  shows "(\<forall>snapshot_id expected existing new_data.
+            system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)
+            \<longrightarrow> system_finalize sys' = system_finalize sys)
+         \<and> (\<forall>run rewrite_map new_data.
+              system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data)
+              \<longrightarrow> system_delete sys' = system_delete sys)"
+  using assms
+  by (cases rule: system_step.cases)
+     (auto dest: finalizer_await_leaves finalizer_fault_step_await_event delete_await_leaves
+        delete_fault_step_await_event simp: delete_write_shard_generation_failed_def)
+
 end
