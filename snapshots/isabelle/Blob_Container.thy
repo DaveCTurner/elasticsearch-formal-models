@@ -100,8 +100,8 @@ text \<open>
 definition write_blob ::
   "bool \<Rightarrow> 'name \<Rightarrow> 'content::partial_blob \<Rightarrow> ('name, 'content) blob_store
     \<Rightarrow> (write_response \<times> ('name, 'content) blob_store) set"
-  where "write_blob fail_if_already_exists blob_name content repository_store =
-    write_blob_atomic fail_if_already_exists blob_name content repository_store
+  where "write_blob fail_if_already_exists blob_name content repository_store
+         = write_blob_atomic fail_if_already_exists blob_name content repository_store
     \<union> (if repository_store blob_name = None
         then {(Write_failed, repository_store(blob_name \<mapsto> partial_content))} else {})"
 
@@ -212,7 +212,11 @@ lemma write_blob_atomic_create_if_absent_exists:
 text \<open>A create-if-absent write that reports success of a missing blob writes it.\<close>
 
 lemma write_blob_atomic_create_if_absent_missing:
-  assumes "(Write_succeeded, repository_store') \<in> write_blob_atomic True blob_name content repository_store"
+  assumes "(Write_succeeded, repository_store') \<in> write_blob_atomic
+                                                      True
+                                                      blob_name
+                                                      content
+                                                      repository_store"
     and "repository_store blob_name = None"
   shows "repository_store' = repository_store(blob_name \<mapsto> content)"
   using assms by (auto simp: write_blob_atomic_def write_blob_effect_def write_blob_response_def)
@@ -299,8 +303,8 @@ lemma write_blob_store_cases:
 proof -
   from assms have "(response, repository_store')
       \<in> write_blob_atomic fail_if_already_exists blob_name content repository_store
-      \<or> (repository_store blob_name = None
-         \<and> repository_store' = repository_store(blob_name \<mapsto> partial_content))"
+                   \<or> (repository_store blob_name = None
+                      \<and> repository_store' = repository_store(blob_name \<mapsto> partial_content))"
     by (auto simp: write_blob_def split: if_splits)
   then show ?thesis
   proof (elim disjE)
@@ -375,7 +379,11 @@ lemma write_blob_create_if_absent_absent:
 text \<open>A write without the flag, reported as a success, replaces the blob.\<close>
 
 lemma write_blob_overwrite:
-  assumes "(Write_succeeded, repository_store') \<in> write_blob False blob_name content repository_store"
+  assumes "(Write_succeeded, repository_store') \<in> write_blob
+                                                      False
+                                                      blob_name
+                                                      content
+                                                      repository_store"
   shows "repository_store' = repository_store(blob_name \<mapsto> content)"
   using assms
   by (auto simp: write_blob_def write_blob_atomic_def write_blob_effect_def write_blob_response_def split: if_splits)

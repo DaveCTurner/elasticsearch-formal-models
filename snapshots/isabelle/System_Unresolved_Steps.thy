@@ -2314,7 +2314,7 @@ next
       using gen by (auto simp: referenced_blobs_def shard_generation_blobs_def)
     from subsetD[OF intact subsetD[OF referenced_blobs_reachable[of repository_data store] ref]]
     have complete: "Shard_generation_blob (fst key) (snd key) uuid \<in> present_blobs store"
-      using subsetD[OF intact subsetD[OF referenced_blobs_reachable[of repository_data store] ref]] .
+      using intact referenced_blobs_reachable[of repository_data store] ref by blast
     then obtain content where c: "store (Shard_generation_blob (fst key) (snd key) uuid) = Some content"
       and notpartial: "content \<noteq> Partial_blob_content" by (auto simp: present_blobs_def)
     with typed have "content_fits (Shard_generation_blob (fst key) (snd key) uuid) content"

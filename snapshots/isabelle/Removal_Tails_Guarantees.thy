@@ -298,7 +298,8 @@ lemma dc_g3_abandon_leaves_orphans:
   assumes "removal.reachable_state local shared"
     and "removal_abandon key blobs containers local shared local' shared'"
   shows "removal_store shared' blob_name = removal_store shared blob_name
-         \<or> (removal_store shared' blob_name = None \<and> blob_name \<in> blobs
+         \<or> (removal_store shared' blob_name = None
+            \<and> blob_name \<in> blobs
             \<and> blob_name \<notin> protected_blobs shared)"
 proof -
   from removal_abandon_effect[OF assms(2)] obtain entry removed

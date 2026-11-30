@@ -665,14 +665,23 @@ proof -
     assume "repository_store' = delete_store shared"
     then show ?thesis using shared' by simp
   next
-    assume "repository_store' = (delete_store shared)(Shard_generation_blob (fst key) (snd key) new_uuid
+    assume "repository_store' = (delete_store shared)(Shard_generation_blob
+                                                          (fst key)
+                                                          (snd key)
+                                                          new_uuid
           \<mapsto> Shard_generation_content
                 (retain_entries (surviving_names (run_old run) (run_targets run) (fst key)) entries))
-          \<or> repository_store' = (delete_store shared)(Shard_generation_blob (fst key) (snd key) new_uuid
-                                                       \<mapsto> Partial_blob_content)"
+            \<or> repository_store' = (delete_store shared)(Shard_generation_blob
+                                                            (fst key)
+                                                            (snd key)
+                                                            new_uuid
+                                                         \<mapsto> Partial_blob_content)"
     then show ?thesis
     proof (elim disjE)
-      assume store: "repository_store' = (delete_store shared)(Shard_generation_blob (fst key) (snd key) new_uuid
+      assume store: "repository_store' = (delete_store shared)(Shard_generation_blob
+                                                                   (fst key)
+                                                                   (snd key)
+                                                                   new_uuid
           \<mapsto> Shard_generation_content
                 (retain_entries (surviving_names (run_old run) (run_targets run) (fst key)) entries))"
       show ?thesis
@@ -681,7 +690,10 @@ proof -
                   (retain_entries (surviving_names (run_old run) (run_targets run) (fst key)) entries)"])
            (use absent fresh store shared' in \<open>simp add: content_fits_def\<close>)
     next
-      assume store: "repository_store' = (delete_store shared)(Shard_generation_blob (fst key) (snd key) new_uuid
+      assume store: "repository_store' = (delete_store shared)(Shard_generation_blob
+                                                                   (fst key)
+                                                                   (snd key)
+                                                                   new_uuid
                                                        \<mapsto> Partial_blob_content)"
       show ?thesis
         by (rule disjI2, rule exI[of _ "fst key"], rule exI[of _ "snd key"], rule exI[of _ new_uuid],

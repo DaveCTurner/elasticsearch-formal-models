@@ -211,18 +211,18 @@ text \<open>
 
 definition content_fits :: "blob_name \<Rightarrow> blob_content \<Rightarrow> bool"
   where "content_fits blob_name content =
-    (content = Partial_blob_content \<or>
-     (case blob_name of
-       Index_generation_blob generation \<Rightarrow>
-         (case content of Repository_data_blob repository_data \<Rightarrow> True | _ \<Rightarrow> False)
-     | Snapshot_info_blob snapshot \<Rightarrow> content = Snapshot_info
-     | Global_metadata_blob snapshot \<Rightarrow> content = Global_metadata
-     | Index_metadata_blob index uuid \<Rightarrow> content = Index_metadata
-     | Shard_generation_blob index shard uuid \<Rightarrow>
-         (case content of Shard_generation_content entries \<Rightarrow> True | _ \<Rightarrow> False)
-     | Shard_snapshot_blob index shard snapshot \<Rightarrow>
-         (case content of Shard_snapshot_content files \<Rightarrow> True | _ \<Rightarrow> False)
-     | Data_blob index shard uuid \<Rightarrow> content = Data_content))"
+    (content = Partial_blob_content
+     \<or> (case blob_name of
+         Index_generation_blob generation \<Rightarrow>
+           (case content of Repository_data_blob repository_data \<Rightarrow> True | _ \<Rightarrow> False)
+       | Snapshot_info_blob snapshot \<Rightarrow> content = Snapshot_info
+       | Global_metadata_blob snapshot \<Rightarrow> content = Global_metadata
+       | Index_metadata_blob index uuid \<Rightarrow> content = Index_metadata
+       | Shard_generation_blob index shard uuid \<Rightarrow>
+           (case content of Shard_generation_content entries \<Rightarrow> True | _ \<Rightarrow> False)
+       | Shard_snapshot_blob index shard snapshot \<Rightarrow>
+           (case content of Shard_snapshot_content files \<Rightarrow> True | _ \<Rightarrow> False)
+       | Data_blob index shard uuid \<Rightarrow> content = Data_content))"
 
 subsection \<open>The reference graph\<close>
 
@@ -235,7 +235,7 @@ text \<open>
 definition present_blobs :: "('name, 'content::partial_blob) blob_store \<Rightarrow> 'name set"
   where "present_blobs repository_store =
     {blob_name. repository_store blob_name \<noteq> None
-                \<and> repository_store blob_name \<noteq> Some partial_content}"
+     \<and> repository_store blob_name \<noteq> Some partial_content}"
 
 text \<open>
   The names of every blob a store holds, complete or partial: what a listing of a container finds.

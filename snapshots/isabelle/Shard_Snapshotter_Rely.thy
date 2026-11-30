@@ -26,7 +26,8 @@ lemma present_blob_stays:
 proof -
   from assms(2) have old: "store blob_name \<noteq> None" "store blob_name \<noteq> Some partial_content"
     by (simp_all add: present_blobs_def)
-  from assms(1)[rule_format, OF assms(3) old(1)] assms(4) have "store' blob_name = store blob_name"
+  from assms(1)[rule_format, OF assms(3) old(1)] assms(4)
+  have "store' blob_name = store blob_name"
     by blast
   with old show ?thesis by (simp add: present_blobs_def)
 qed
@@ -232,15 +233,17 @@ proof -
       next
         case False
         with member covered have "blob_name \<in> present_blobs (shard_store shared)
-            \<or> blob_name \<in> Data_blob index shard ` outstanding" by blast
+                                  \<or> blob_name \<in> Data_blob index shard ` outstanding" by blast
         then show ?thesis
         proof (elim disjE)
           assume old: "blob_name \<in> present_blobs (shard_store shared)"
           from member obtain data_uuid where data: "blob_name = Data_blob index shard data_uuid"
             by (auto simp: stored_data_blobs_def)
-          from stays member children Upload_data old have "shard_store shared' blob_name \<noteq> None"
+          from stays member children Upload_data old
+          have "shard_store shared' blob_name \<noteq> None"
             by (auto simp: present_blobs_def)
-          with data present_blob_stays[OF conf old] show ?thesis by simp
+          with data present_blob_stays[OF conf old]
+          show ?thesis by simp
         qed blast
       qed
     qed

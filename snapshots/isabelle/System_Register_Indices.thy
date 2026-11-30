@@ -224,7 +224,8 @@ next
     with assms(3) shared' True operation show ?thesis by auto
   next
     case False
-    from write_blob_atomic_frame[OF written] False have "repository_store' (Index_generation_blob root_generation)
+    from write_blob_atomic_frame[OF written] False
+    have "repository_store' (Index_generation_blob root_generation)
         = root_store shared (Index_generation_blob root_generation)" by simp
     with assms(2,3) shared' show ?thesis by simp
   qed

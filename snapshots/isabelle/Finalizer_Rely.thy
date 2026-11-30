@@ -334,7 +334,8 @@ proof -
       assume member: "blob_name \<in> snapshot_metadata_blobs snapshot metas - outstanding"
       with others have old: "blob_name \<in> present_blobs (finalize_store shared)" by blast
       then have stored: "finalize_store shared blob_name \<noteq> None" by (simp add: present_blobs_def)
-      with protected member Write_snapshot_metadata have stored': "finalize_store shared' blob_name \<noteq> None"
+      with protected member Write_snapshot_metadata
+      have stored': "finalize_store shared' blob_name \<noteq> None"
         by auto
       from finalize_kept_content[OF once stored stored'] old
       show "blob_name \<in> present_blobs (finalize_store shared')" by (simp add: present_blobs_def)
