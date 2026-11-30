@@ -15,3 +15,9 @@ The finalizer's failure path in the Java (`removeFailedSnapshotFromClusterState`
 the snapshots in `RepositoryData` ('sound, not exact'). The model's current `link_history_sound`, `link_shard_chain` and `delete_data_sound` say the history of a shard names only snapshots of the data (plus the master's entries); with a failed finalize that can be false. Is the superset the **intended** design (a leak that the delete of a later snapshot tolerates), or does the Java clean
 those entries? The model will restate the three clauses as 'history entries are drawn from snapshots that were created', which allows the superset, unless you say otherwise.
 Status: open. Model assumption: superset allowed.
+
+## Q3. After an ambiguously failed delete and the JAVA-6 resolution, may a later snapshot's shard history still name the deleted snapshot? (raised in M7.1, related to Q2)
+
+Scenario found by the model: a delete fails ambiguously at publish and its root lands above the safe generation; snapshots queued behind it start from the old shard generations; the JAVA-6 resolution adopts the delete's root; their finalizes fail once (Q1); `removeFailedSnapshotFromClusterState` hands the failed snapshot's shard generations to the entries behind. A later snapshot's shard-level history can then name the deleted snapshot, which the adopted data no longer names. The model's `link_handed_copy` would fail because the delete's rewritten generation is not an extension of the old one.
+Safety is not affected by this (`delete_is_all_or_nothing` and `no_lost_updates` should still hold, by Q1); it looks like a leak (a shard-level history entry for a snapshot that no longer exists, harmless until a later delete of the shard). Is that an accepted leak, or does the Java prevent or clean it? Standing assumption: it is an accepted leak, like Q2's superset.
+Status: open. Model assumption: accepted leak (history entries drawn from snapshots that were created, not only those in the data).
