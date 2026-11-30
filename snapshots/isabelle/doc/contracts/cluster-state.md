@@ -77,7 +77,9 @@ repository's entry.
 ## Faults and zombies
 
 A zombie master can submit tasks, which fail (CS-G2). A zombie data node acts on a stale view (CS-G4) and sends
-messages (see SIP) that the master may accept or reject.
+messages (see SIP) that the master may accept or reject. In the model the data node reads the state directly; the stale view of a
+departed node is covered by two facts: the master's status is already terminal, so its report is rejected (SIP-G6, D114), and its
+late blob writes are fresh-named orphans (A19). The node's departure is `abandon_shard_snapshot` (D116).
 
 ## Existing model
 

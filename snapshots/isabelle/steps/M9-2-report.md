@@ -1,19 +1,33 @@
-# M9.2 report: the missing shard, node failure, zombie data nodes (PLAN, then status)
+# M9.2 report: the missing shard, the node's departure, JAVA-2, the zombie data node
 
-STATUS: IN PROGRESS on branch `m9-2-wip` (red allowed; the main branch is green).
+STATUS: DONE except the mechanical model of the zombie's late writes (assumption A19, D117) and node identity on the status (D114). Full build green, 134 theories, no sorry. Decisions D114 to D117.
 
-## Java read first (what decides the model; commit pinned in README)
-- Update check (`SnapshotsService.applyShardSnapshotUpdate`, ~line 1759): an update is dropped if the entry's status for the shard is already completed (`existing.state().completed()`: "data nodes resend after a disconnect") and applied otherwise. It does NOT compare `nodeId`. The shard status snapshot id is part of the update (`ShardSnapshotUpdate.snapshot`), so a report from an old node for an older snapshot never reaches another snapshot's status.
-- Node left (`processWaitingShardsAndRemovedNodes`, `SnapshotsServiceUtils` ~495): a non-completed shard whose node is gone becomes FAILED ("node left the cluster during snapshot") with the status's generation; a QUEUED shard that waited on a failed one copies the failure (`knownFailures`); a QUEUED shard whose index routing is gone becomes MISSING (~line 421) (a shard unassigned at creation: `initShardSnapshotStatus`, MISSING).
-- JAVA-2 verdict: a late success from a replaced node is rejected exactly when the master already failed the shard (status completed). The one trace the check does not stop is PAUSED_FOR_NODE_REMOVAL resumed on a second node (same entry, status INIT again): not modelled (no PAUSED), so no model trace. Not a new issue for the modelled rules; stays a candidate for M9.3 (shutdown).
+## Java read first (commit pinned in README)
+- `SnapshotsService.applyShardSnapshotUpdate` (~1759): an update is dropped when the entry's status for the shard is already completed ("data nodes resend after a disconnect") and applied otherwise. It does NOT compare `nodeId`; the update carries its snapshot, so an old node's report never reaches another snapshot's status.
+- Node left (`SnapshotsServiceUtils.processWaitingShardsAndRemovedNodes`, ~495): a non-completed shard whose node is gone becomes FAILED "node left the cluster during snapshot" with the status's generation; a queued shard that waited on it copies the failure (`knownFailures`); a queued shard whose index routing is gone becomes MISSING (~421); unassigned at creation: MISSING.
+- JAVA-2 verdict: the late success of a replaced node is rejected exactly when the master has already failed the shard. The trace the Java check does not stop (PAUSED_FOR_NODE_REMOVAL resumed on a second node, the first node's success in flight) needs the resume, which is not modelled: no model trace, no JAVA_ISSUES entry. It is the candidate for M9.3.
 
-## Plan and decisions
-1. Node identity. NOT added to `Shard_init`/`Init_shard_snapshot_status` (a ripple of ~250 pattern uses). The model's status never leaves a terminal status within an entry, so the Java's `completed()` check is the whole of SIP-G6: a report is applied only if the status is `Shard_init` and a report for a failed shard is a stutter. The assignment of a shard to a node is the data node picking the published status up (the record is the node's); `node_left` abandons the record. Reverse: add the node field when PAUSED/resume is modelled.
-2. `mark_shard_missing` (`sip_step`): a queued shard becomes `Shard_missing` (index deleted while queued, or no primary at creation). Case analyses over `sip_step` gain a case (wip/dup.py approach).
-3. `abandon_shard_snapshot` (node left, SH side, a fifth sub-rule of `fail_shard_snapshot`): the record of (index, shard) at any position (or none, for a published status not yet picked up) ends, the published status is answered away, the store is unchanged; the master side is the M9.1 `update_shard_snapshot_failed` (reason node-left). The record's blobs stay as orphans (footprint dropped, as for the M9.1 failure).
-4. Zombie data node: the abandoned snapshot's key joins the ghost `system_zombies`; rule `zombie_write` writes ONE blob under a fresh name (uuid not chosen before: data blob, generation blob) or the derived `snap-<snapshot>` of a snapshot in `system_zombies` (never reported, so no one reads them); `zombie_end` drops the key (its late report: rejected, a stutter). Writes into dropped containers are not modelled (assumption in the form of A17: names fresh, nothing reads them).
-5. Predicted breakage: every `system_step.cases` proof gains `node_left` (as the failure) plus `zombie_write`/`zombie_end`; `system_step_store`, `system_step_writer`, `new_blob_written` (writer sets), the obligations that mention the shard's rely, `link_store_typed`, `live_containers`/`live_minted`, `store_new_blob`, K clauses (a zombie's generation blob is never held), `live_fresh_snapshots`.
-6. Staging: (A) `mark_shard_missing` and repair; (B) abandon/node-left; (C) zombie rules; (D) fault pass; (E) docs. Commit after each repaired theory.
+## Built
+- `Snapshots_In_Progress`: rule `mark_shard_missing` (event none: a queued shard becomes `Shard_missing`, no hand-over, only while no delete executes so `executing_queued` is unchanged); lemma `has_init_missing`.
+- SIP proofs repaired: `queueing_update_missing`, `chain_missing`, `generations_fresh_missing`, `held_missing`, the write-slot, exclusion and guarantee cases.
+- `Shard_Snapshotter_Contract.abandon_shard_snapshot`: the node's departure, a fifth sub-rule of `fail_shard_snapshot` (the record at any position, or none, ends with no blob effect; the published status is answered). Its master side is M9.1's `update_shard_snapshot_failed`, so there is no new `system_step` rule. `fail_shard_snapshot_effect` now says the record is constrained only when it exists and that a missing record means an unchanged store; `guarantee_after_failure_general` (the old lemma is a corollary); `shard_chain_ok_missing`.
+- System layer: the missing and abandon cases in `System_Entry_Links`, `System_Settled_Links` (two), `System_Delete_Listed`, `System_Shard_Chain(_Master)`, `System_Store_Typed`, `System_Minted_Indices`, `System_Write_Slot_Links`, `System_Writers`. No headline or use-case statement changed.
 
-## Status
-Nothing built yet.
+## Decisions (see doc/decisions.md)
+- D114: the node is not on `Shard_init`/`Init_shard_snapshot_status` (about 250 pattern uses): within an entry a terminal status never becomes active again, so the Java's completed-status check is the whole of SIP-G6; a zombie's report has no step.
+- D115: `mark_shard_missing`. D116: departure as `abandon_shard_snapshot`; the Java fails a queued shard with the copied failure, the model hands it over; the model fails one shard per step.
+- D117 and README A19: the zombie's late writes (data blobs, shard generation blobs, `snap-<snapshot>` of its own failed shard snapshot) are not a step, in the form of A17. The interleavings (a) to (d) of the brief are argued there. A zombie cannot be a record of the model: `shard_guarantee` requires the status assigned and there is one slot per shard.
+
+## Not done
+- The `zombie_write` rule (a ghost set of abandoned shard snapshots and a store write under a fresh name): every `system_step.cases` proof (88 over 37 theories) would gain a case. The statements would not change. Moves to M9.3 if A19 is to be proved.
+- Node identity on the status and a rule for a rejoining node with an old record (the id alone does not matter: the status is terminal).
+- A missing shard at creation (the primary unassigned) and a started shard that becomes missing: the model treats both as failed shards.
+
+## Java issues
+None new. Differences recorded: `knownFailures` (queued shard fails with the copied failure) and the single-update failing of all shards of a node.
+
+## Method
+Temporary ROOT split (`Snapshots_Base` = theories before `Snapshots_In_Progress`), `wip/rest.sh`, `wip/errs.py`, `wip/dupm.py` (duplicate the failed case as the missing case), `wip/repl.py`, `wip/fixmiss.py`, `wip/pt.sh` (one thread, shows the failing line of a timeout). The real ROOT is restored. `wip/rest/` is scratch (not committed).
+
+## Build
+`isabelle build -b -o threads=8 -o parallel_proofs=1 -o timeout=300 -o quick_and_dirty=false -D .`: Finished Snapshots, 134 theories.

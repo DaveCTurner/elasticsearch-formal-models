@@ -58,6 +58,7 @@ text \<open>
     create refuses the name of a snapshot in an unresolved root, because the name is checked when a
     create starts and not when it finalizes); A15 (the root generation blob is written atomically);
     A17 (a late write of a data, metadata or shard generation blob has a fresh name, so it only leaks);
+    A19 (the same for the late writes of a data node that left, and a late report of it is rejected);
     JAVA-15 and A18 (the remote reader's read of a root blob finds the data its listing showed, or
     fails: a root removed by a cleanup could otherwise be re-created by the late landing of a failed
     write, with data naming a snapshot that was never committed).

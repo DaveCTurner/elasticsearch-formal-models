@@ -124,6 +124,13 @@ completion is rejected (SIP-G6), so what it wrote is an unreferenced orphan (SH-
 makes the shard snapshot fail or succeed as if the write had landed. Partial new blobs (JAVA-4) are
 unreferenced until the `snap-` blob names them, and the `snap-` blob is written after they are complete.
 
+**As modelled (M9.2).** The departure of the node is `abandon_shard_snapshot`, a sub-rule of `fail_shard_snapshot`: the record of the
+shard ends at any position (or does not exist yet) with no blob effect, the published status is answered and the master's step is
+`update_shard_snapshot_failed` (D116). What the zombie goes on to write is not a step of the model (assumption A19): data blobs and
+shard generation blobs under fresh uuids, and `snap-<snapshot>` of its own failed shard snapshot, which no other writer uses because a
+terminal status never starts again (`entry_settled`) and which no delete removes, because the failed shard is in no snapshot's data
+(`failed_shard_not_claimed`).
+
 ## Existing model
 
 **The component** (`Shard_Snapshotter_Contract`, `_Rely`, `_Steps`, `_Writes`, `_Guarantees`; imports data-level theories only). Positions

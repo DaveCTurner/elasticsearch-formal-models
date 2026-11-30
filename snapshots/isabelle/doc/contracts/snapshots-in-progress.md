@@ -90,6 +90,12 @@ identifier yet (added when the data node is a separate actor).
 - **SIP-G6 (stale result rejected).** A `shard_snapshot_result` is accepted only for the node that holds the
   shard's current `INIT` shard snapshot status and only while the shard status is not complete. A late or duplicate result
   from a failed, aborted or replaced node is ignored and does not change the recorded generation (JAVA-2).
+  **As modelled (M9.2, D114):** the Java does not compare the node: `applyShardSnapshotUpdate` drops an update whose status is already
+  completed, and the update names its snapshot, so a late report never reaches another snapshot's status. In the model a terminal
+  status never becomes active again within an entry, so that check is the whole of SIP-G6: a report for a failed or missing shard
+  has no `sip_step` (the zombie's report is a stutter). The node field is not on the status; the resume of a paused shard on a
+  second node (PAUSED_FOR_NODE_REMOVAL), where the node would matter, is not modelled (M9.3). `mark_shard_missing` is the rule
+  that turns a queued shard of a deleted index into `Shard_missing`.
 - **SIP-G7 (in-use).** A snapshot that has a restore in progress, is being cloned, or is protected as the source of a mounted
   searchable snapshot is not deleted (`SDSB.checkConcurrentClonesAndRestores`), and a restore of a snapshot that a delete entry
   (`WAITING` or `STARTED`) covers is refused (`RestoreService.ensureSnapshotNotDeleted`). Both checks are master-service tasks
