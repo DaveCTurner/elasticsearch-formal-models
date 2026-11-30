@@ -746,6 +746,11 @@ proof (intro allI impI)
       assume pos: "system_finalize sys = Some position" and noemit: "\<not> finalize_position_emitting position"
       from slots_exclusive[OF assms(2,3) pos noemit before]
       show ?thesis by simp
+    next
+      fix candidate sip_after
+      assume "sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after"
+        "system_sip sys' = sip_after"
+      with sip_step_root_resolved copy show ?thesis by simp
     qed
   next
     assume "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication

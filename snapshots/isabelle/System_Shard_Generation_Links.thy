@@ -272,7 +272,12 @@ lemma system_step_copy_cases:
                \<and> (\<exists>position. system_finalize sys = Some position
                              \<and> \<not> finalize_position_emitting position)
                \<and> system_sip sys' = sip_after
-               \<and> system_handed sys' = system_handed sys \<union> failed_finalize_handed (system_sip sys) snapshot_id)"
+               \<and> system_handed sys' = system_handed sys \<union> failed_finalize_handed (system_sip sys) snapshot_id)
+         \<or> (\<exists>candidate sip_after.
+               sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after
+               \<and> system_sip sys' = sip_after
+               \<and> system_store (system_common sys') = system_store (system_common sys)
+               \<and> system_handed sys' = system_handed sys)"
   using assms
 proof (cases rule: system_step.cases)
   case (sip_alone event sip_after)
@@ -355,6 +360,12 @@ next
   case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
   from sip_step_copy_stays[OF root_fail_answer_delete(5)] sip_step_safe_stays[OF root_fail_answer_delete(5)] root_fail_answer_delete(6)
   show ?thesis by simp
+next
+  case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)
+  have "root_store shared_after = system_store (system_common sys)"
+    using root_adopt_step_store[OF root_fault_step_adopt[OF root_resolve_adopt(2)]] by (simp add: root_view_def)
+  with root_resolve_adopt show ?thesis
+    by (intro disjI2 exI[of _ candidate] exI[of _ sip_after]) (auto simp: root_inject_def)
 qed auto
 
 lemma system_step_handed_grows:
@@ -1038,6 +1049,12 @@ proof -
         by auto
       with grows keep[OF root_fail_answer_delete(5)]
       show ?thesis by blast
+  next
+    case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)
+    from root_resolve_adopt have "system_sip sys' = sip_after" "system_finalize sys' = system_finalize sys"
+      by auto
+    with grows keep[OF root_resolve_adopt(3)]
+    show ?thesis by blast
   qed
 qed
 

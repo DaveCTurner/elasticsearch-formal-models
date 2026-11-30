@@ -98,6 +98,10 @@ next
   case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
   from sip_step_copy_stays[OF root_fail_answer_delete(5)] root_fail_answer_delete(6)
   show ?thesis by auto
+next
+  case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)
+  from sip_step_root_resolved[OF root_resolve_adopt(3)] root_resolve_adopt(4)
+  show ?thesis by auto
 qed (auto)
 
 
