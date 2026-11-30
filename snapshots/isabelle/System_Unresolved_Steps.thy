@@ -2313,12 +2313,14 @@ next
     have ref: "Shard_generation_blob (fst key) (snd key) uuid \<in> referenced_blobs repository_data"
       using gen by (auto simp: referenced_blobs_def shard_generation_blobs_def)
     from subsetD[OF intact subsetD[OF referenced_blobs_reachable[of repository_data store] ref]]
-    have "store (Shard_generation_blob (fst key) (snd key) uuid) \<noteq> None" by (simp add: present_blobs_def)
-    then obtain content where c: "store (Shard_generation_blob (fst key) (snd key) uuid) = Some content" by blast
+    have complete: "Shard_generation_blob (fst key) (snd key) uuid \<in> present_blobs store"
+      using subsetD[OF intact subsetD[OF referenced_blobs_reachable[of repository_data store] ref]] .
+    then obtain content where c: "store (Shard_generation_blob (fst key) (snd key) uuid) = Some content"
+      and notpartial: "content \<noteq> Partial_blob_content" by (auto simp: present_blobs_def)
     with typed have "content_fits (Shard_generation_blob (fst key) (snd key) uuid) content"
       by (auto simp: store_typed_def)
     then obtain history where "content = Shard_generation_content history"
-      by (cases content) (auto simp: content_fits_def)
+      by (cases content) (use notpartial in \<open>auto simp: content_fits_def\<close>)
     with c gen show ?thesis by (simp add: delete_done_shard_generations_def generation_entries_def)
   qed
 qed

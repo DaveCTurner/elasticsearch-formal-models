@@ -207,7 +207,7 @@ next
   then obtain repository_data expected new response repository_store' where
     operation: "root_operation local = Some (Write_root_blob repository_data expected new)"
     and written: "(response, repository_store') \<in>
-        write_blob
+        write_blob_atomic
             True
             (Index_generation_blob new)
             (Repository_data_blob repository_data)
@@ -218,13 +218,13 @@ next
   show ?thesis
   proof (cases "root_generation = new")
     case True
-    from write_blob_create_if_absent_absent[OF written _ not_failed] assms(2) True
+    from write_blob_atomic_create_if_absent_absent[OF written _ not_failed] assms(2) True
     have "repository_store' = (root_store shared)(Index_generation_blob new \<mapsto> Repository_data_blob repository_data)"
       by simp
     with assms(3) shared' True operation show ?thesis by auto
   next
     case False
-    from write_blob_frame[OF written] False have "repository_store' (Index_generation_blob root_generation)
+    from write_blob_atomic_frame[OF written] False have "repository_store' (Index_generation_blob root_generation)
         = root_store shared (Index_generation_blob root_generation)" by simp
     with assms(2,3) shared' show ?thesis by simp
   qed

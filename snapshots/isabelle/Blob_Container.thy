@@ -380,6 +380,14 @@ lemma write_blob_overwrite:
   using assms
   by (auto simp: write_blob_def write_blob_atomic_def write_blob_effect_def write_blob_response_def split: if_splits)
 
+text \<open>The outcomes of a write that reports success are those of an atomic write.\<close>
+
+lemma write_blob_Write_succeeded:
+  "((Write_succeeded, repository_store') \<in> write_blob fail blob_name content repository_store)
+   = ((Write_succeeded, repository_store')
+        \<in> write_blob_atomic fail blob_name content repository_store)"
+  by (auto simp: write_blob_def split: if_splits)
+
 text \<open>A write that reports success leaves the blob holding the written content.\<close>
 
 lemma write_blob_succeeded:
