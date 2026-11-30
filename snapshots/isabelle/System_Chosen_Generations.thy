@@ -935,12 +935,12 @@ proof -
       proof (cases "system_store (system_common sys) (Index_generation_blob root_generation)")
         case None
         have first: "(\<exists>operation data'. root_operation (system_root sys) = Some operation
-                          \<and> root_write_data operation = Some data'
-                          \<and> Repository_data_blob data = Repository_data_blob data') \<Longrightarrow> data_generations_used (used_generations sys') data"
+                                        \<and> root_write_data operation = Some data'
+                                        \<and> Repository_data_blob data = Repository_data_blob data') \<Longrightarrow> data_generations_used (used_generations sys') data"
         proof -
           assume "\<exists>operation data'. root_operation (system_root sys) = Some operation
-                          \<and> root_write_data operation = Some data'
-                          \<and> Repository_data_blob data = Repository_data_blob data'"
+                                    \<and> root_write_data operation = Some data'
+                                    \<and> Repository_data_blob data = Repository_data_blob data'"
           then obtain operation data' where operation: "root_operation (system_root sys) = Some operation"
             and written: "root_write_data operation = Some data'" and same: "data = data'" by auto
           from root_data[unfolded link_root_data_def, rule_format, OF operation written]

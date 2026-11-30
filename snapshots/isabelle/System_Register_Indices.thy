@@ -240,11 +240,11 @@ lemma system_step_root_blob_written:
     and "system_store (system_common sys) (Index_generation_blob root_generation) = None"
     and "system_store (system_common sys') (Index_generation_blob root_generation) = Some content"
   shows "(\<exists>operation data. root_operation (system_root sys) = Some operation
-                          \<and> root_write_data operation = Some data
-                          \<and> content = Repository_data_blob data)
+                           \<and> root_write_data operation = Some data
+                           \<and> content = Repository_data_blob data)
          \<or> (\<exists>data. content = Repository_data_blob data
-                    \<and> repository_data_at (system_store (system_common sys))
-                         (generation (system_metadata (system_common sys))) = Some data)"
+                   \<and> repository_data_at (system_store (system_common sys))
+                        (generation (system_metadata (system_common sys))) = Some data)"
 proof -
   have "system_store (system_common sys') (Index_generation_blob root_generation) \<noteq> None"
     using assms(4) by simp
@@ -282,19 +282,19 @@ proof -
     from step show ?thesis
     proof
       assume step: "root_protocol_step
-                 (system_root sys)
-                 (root_view (system_common sys))
-                 event
-                 root_after
-                 shared_after"
+                        (system_root sys)
+                        (root_view (system_common sys))
+                        event
+                        root_after
+                        shared_after"
       from root_step_blob_data[OF step _ assms(4)[unfolded store]] assms(3)
       show ?thesis by simp
     next
       assume step: "root_fault_alone_step
-                   (system_root sys)
-                   (root_view (system_common sys))
-                   root_after
-                   shared_after"
+                        (system_root sys)
+                        (root_view (system_common sys))
+                        root_after
+                        shared_after"
       from assms(1) have "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
         by (simp add: system_guarantee_def root_fault_guarantee_iff)
       from root_fault_alone_step_blob_data[OF this step _ assms(4)[unfolded store]] assms(3)
@@ -391,12 +391,17 @@ proof
   proof (cases "system_store (system_common sys) (Index_generation_blob root_generation)")
     case None
     from system_step_root_blob_written[OF assms(1,3) None blob']
+    have W: "(\<exists>operation data'. root_operation (system_root sys) = Some operation
+                                \<and> root_write_data operation = Some data'
+                                \<and> Repository_data_blob data = Repository_data_blob data')
+             \<or> (\<exists>data'. Repository_data_blob data = Repository_data_blob data'
+                        \<and> repository_data_at (system_store (system_common sys))
+                            (generation (system_metadata (system_common sys))) = Some data')" .
     show ?thesis
-      using system_step_root_blob_written[OF assms(1,3) None blob']
-    proof (elim disjE)
+    proof (rule disjE[OF W])
       assume "\<exists>operation data'. root_operation (system_root sys) = Some operation
-                                   \<and> root_write_data operation = Some data'
-                                   \<and> Repository_data_blob data = Repository_data_blob data'"
+                                \<and> root_write_data operation = Some data'
+                                \<and> Repository_data_blob data = Repository_data_blob data'"
       then obtain operation data' where operation: "root_operation (system_root sys) = Some operation"
         and written: "root_write_data operation = Some data'" and same: "data = data'" by auto
       from assms(2)[unfolded link_root_data_def, rule_format, OF operation written] member same
@@ -404,8 +409,8 @@ proof
         by (auto simp: finalize_indices_def delete_indices_def)
     next
       assume "\<exists>data'. Repository_data_blob data = Repository_data_blob data'
-                        \<and> repository_data_at (system_store (system_common sys))
-                            (generation (system_metadata (system_common sys))) = Some data'"
+                      \<and> repository_data_at (system_store (system_common sys))
+                          (generation (system_metadata (system_common sys))) = Some data'"
       then have at: "repository_data_at (system_store (system_common sys))
                             (generation (system_metadata (system_common sys))) = Some data" by simp
       with member show ?thesis

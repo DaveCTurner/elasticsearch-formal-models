@@ -1363,10 +1363,15 @@ proof (elim disjE)
   assume "root_write_index_blob_failed local shared local' shared'"
   then obtain new repository_data repository_store' where
     written: "(Write_failed, repository_store') \<in>
-        write_blob True (Index_generation_blob new) (Repository_data_blob repository_data) (root_store shared)"
+        write_blob
+            True
+            (Index_generation_blob new)
+            (Repository_data_blob repository_data)
+            (root_store shared)"
     and shared': "shared' = shared\<lparr>root_store := repository_store'\<rparr>"
     by (auto simp: root_write_index_blob_failed_def)
-  from write_blob_create_shape[OF written] shared' show ?thesis by auto
+  from write_blob_create_shape[OF written] shared'
+  show ?thesis by auto
 next
   assume "root_start_resolution local shared local' shared'"
   then show ?thesis by (auto simp: root_start_resolution_def)
@@ -1381,11 +1386,15 @@ next
   assume "root_resolve_copy local shared local' shared'"
   then obtain response repository_data repository_store' where
     written: "(response, repository_store') \<in>
-        write_blob True (Index_generation_blob (generation (root_metadata shared) + 1))
-          (Repository_data_blob repository_data) (root_store shared)"
+        write_blob
+            True
+            (Index_generation_blob (generation (root_metadata shared) + 1))
+            (Repository_data_blob repository_data)
+            (root_store shared)"
     and shared': "shared' = shared\<lparr>root_store := repository_store'\<rparr>"
     by (auto simp: root_resolve_copy_def)
-  from write_blob_create_shape[OF written] shared' show ?thesis by auto
+  from write_blob_create_shape[OF written] shared'
+  show ?thesis by auto
 qed
 
 lemma root_fault_alone_step_metadata:
@@ -1400,8 +1409,8 @@ lemma root_fault_alone_step_blob_data:
     and "root_store shared (Index_generation_blob root_generation) = None"
     and "root_store shared' (Index_generation_blob root_generation) = Some content"
   shows "(\<exists>operation repository_data. root_operation local = Some operation
-                                         \<and> root_write_data operation = Some repository_data
-                                         \<and> content = Repository_data_blob repository_data)
+                                      \<and> root_write_data operation = Some repository_data
+                                      \<and> content = Repository_data_blob repository_data)
          \<or> (\<exists>repository_data. content = Repository_data_blob repository_data
                               \<and> repository_data_at (root_store shared) (generation (root_metadata shared))
                                   = Some repository_data)"
@@ -1411,10 +1420,15 @@ proof (elim disjE)
   then obtain new repository_data expected repository_store' where
     operation: "root_operation local = Some (Write_root_blob repository_data expected new)"
     and written: "(Write_failed, repository_store') \<in>
-        write_blob True (Index_generation_blob new) (Repository_data_blob repository_data) (root_store shared)"
+        write_blob
+            True
+            (Index_generation_blob new)
+            (Repository_data_blob repository_data)
+            (root_store shared)"
     and shared': "shared' = shared\<lparr>root_store := repository_store'\<rparr>"
     by (auto simp: root_write_index_blob_failed_def)
-  from write_blob_create_shape[OF written] shared' assms(3,4) operation show ?thesis
+  from write_blob_create_shape[OF written] shared' assms(3,4) operation
+  show ?thesis
     by (auto split: if_splits)
 next
   assume "root_start_resolution local shared local' shared'"
@@ -1430,12 +1444,17 @@ next
   then obtain latest repository_data response repository_store' where
     operation: "root_operation local = Some (Resolve_copy latest repository_data)"
     and written: "(response, repository_store') \<in>
-        write_blob True (Index_generation_blob (generation (root_metadata shared) + 1))
-          (Repository_data_blob repository_data) (root_store shared)"
+        write_blob
+            True
+            (Index_generation_blob (generation (root_metadata shared) + 1))
+            (Repository_data_blob repository_data)
+            (root_store shared)"
     and shared': "shared' = shared\<lparr>root_store := repository_store'\<rparr>"
     by (auto simp: root_resolve_copy_def)
-  from assms(1) operation have ok: "root_resolution_ok (root_store shared) (root_metadata shared)
-                                       (Resolve_copy latest repository_data)"
+  from assms(1) operation have ok: "root_resolution_ok
+                                        (root_store shared)
+                                        (root_metadata shared)
+                                        (Resolve_copy latest repository_data)"
     by (auto simp: root_fault_guarantee_def)
   from ok have at: "repository_data_at (root_store shared) (generation (root_metadata shared))
                       = Some repository_data"
@@ -1480,7 +1499,8 @@ proof -
                     = safe_generation_blobs repository_store (generation metadata)"
     using reachable_blobs_same_outside_shards[OF outside]
     by (simp add: safe_generation_blobs_def split: option.splits)
-  from unresolved_blobs_write_root[OF frame landed not_empty, of metadata] safe show ?thesis by blast
+  from unresolved_blobs_write_root[OF frame landed not_empty, of metadata] safe
+  show ?thesis by blast
 qed
 
 lemma root_protects_fault_alone:
@@ -1508,7 +1528,11 @@ proof -
     then obtain new repository_data expected repository_store' where
       operation: "root_operation local = Some (Write_root_blob repository_data expected new)"
       and written: "(Write_failed, repository_store') \<in>
-          write_blob True (Index_generation_blob new) (Repository_data_blob repository_data) (root_store shared)"
+          write_blob
+              True
+              (Index_generation_blob new)
+              (Repository_data_blob repository_data)
+              (root_store shared)"
       and local': "root_operation local' = Some Fail_publish"
       and shared': "shared' = shared\<lparr>root_store := repository_store'\<rparr>"
       by (auto simp: root_write_index_blob_failed_def)
@@ -1522,7 +1546,7 @@ proof -
       and landed: "repository_store' (Index_generation_blob new) = root_store shared (Index_generation_blob new)
                    \<or> repository_store' (Index_generation_blob new) = Some (Repository_data_blob repository_data)"
       by auto
-    from footprint_after_root_write[OF frame landed not_empty not_safe, of "root_metadata shared"]
+    from footprint_after_root_write[OF frame landed not_empty not_safe]
     show ?thesis
       using operation shared' refs'
       by (auto simp: root_protects_def root_write_references_def)
@@ -1543,14 +1567,18 @@ proof -
     then obtain latest repository_data response repository_store' where
       operation: "root_operation local = Some (Resolve_copy latest repository_data)"
       and written: "(response, repository_store') \<in>
-          write_blob True (Index_generation_blob (generation (root_metadata shared) + 1))
-            (Repository_data_blob repository_data) (root_store shared)"
+          write_blob
+              True
+              (Index_generation_blob (generation (root_metadata shared) + 1))
+              (Repository_data_blob repository_data)
+              (root_store shared)"
       and shared': "shared' = shared\<lparr>root_store := repository_store'\<rparr>"
       by (auto simp: root_resolve_copy_def)
     from ok[OF operation] have at: "repository_data_at (root_store shared) (generation (root_metadata shared))
                                       = Some repository_data"
       by (auto simp: root_resolution_ok.simps)
     from ordered have not_empty: "generation (root_metadata shared) + 1 \<noteq> empty_repo_gen" by simp
+    have not_safe: "generation (root_metadata shared) + 1 \<noteq> generation (root_metadata shared)" by simp
     from write_blob_create_shape[OF written]
     have frame: "\<forall>blob_name. blob_name \<noteq> Index_generation_blob (generation (root_metadata shared) + 1)
                   \<longrightarrow> repository_store' blob_name = root_store shared blob_name"
@@ -1559,7 +1587,7 @@ proof -
                    \<or> repository_store' (Index_generation_blob (generation (root_metadata shared) + 1))
                      = Some (Repository_data_blob repository_data)"
       by auto
-    from footprint_after_root_write[OF frame landed not_empty, of "root_metadata shared"]
+    from footprint_after_root_write[OF frame landed not_empty not_safe]
     have "safe_generation_blobs repository_store' (generation (root_metadata shared))
             \<union> unresolved_blobs repository_store' (root_metadata shared)
           \<subseteq> safe_generation_blobs (root_store shared) (generation (root_metadata shared))

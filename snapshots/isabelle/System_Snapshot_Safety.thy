@@ -317,13 +317,13 @@ proof -
     using system_step_root_blob_written[OF guarantee step assms(5,6)]
   proof (elim disjE)
     assume "\<exists>operation data. root_operation (system_root sys) = Some operation
-                                \<and> root_write_data operation = Some data
-                                \<and> Repository_data_blob written = Repository_data_blob data"
+                             \<and> root_write_data operation = Some data
+                             \<and> Repository_data_blob written = Repository_data_blob data"
     then show ?thesis by auto
   next
     assume "\<exists>data'. Repository_data_blob written = Repository_data_blob data'
-                      \<and> repository_data_at (system_store (system_common sys))
-                           (generation (system_metadata (system_common sys))) = Some data'"
+                    \<and> repository_data_at (system_store (system_common sys))
+                         (generation (system_metadata (system_common sys))) = Some data'"
     then obtain data' where same: "written = data'"
       and at': "repository_data_at (system_store (system_common sys))
                   (generation (system_metadata (system_common sys))) = Some data'" by auto
@@ -334,7 +334,7 @@ proof -
   qed
   show ?thesis
   proof (cases "\<exists>operation. root_operation (system_root sys) = Some operation
-                                \<and> root_write_data operation = Some written")
+                            \<and> root_write_data operation = Some written")
     case False
     with dichotomy show ?thesis by blast
   next

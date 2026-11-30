@@ -203,10 +203,10 @@ proof -
                      (system_root sys')
                      shared_after
                  \<or> root_fault_alone_step
-                     (system_root sys)
-                     (root_view (system_common sys))
-                     (system_root sys')
-                     shared_after"
+                       (system_root sys)
+                       (root_view (system_common sys))
+                       (system_root sys')
+                       shared_after"
       and common: "system_common sys' = root_inject shared_after (system_common sys)"
       by (auto simp: root_writes_def)
     have store': "system_store (system_common sys') = root_store shared_after"

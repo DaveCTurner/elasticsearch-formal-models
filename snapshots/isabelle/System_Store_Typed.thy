@@ -334,10 +334,10 @@ proof -
                   (system_root sys')
                   shared_after
               \<or> root_fault_alone_step
-                  (system_root sys)
-                  (root_view (system_common sys))
-                  (system_root sys')
-                  shared_after"
+                    (system_root sys)
+                    (root_view (system_common sys))
+                    (system_root sys')
+                    shared_after"
       and "system_common sys' = root_inject shared_after (system_common sys)"
       by (auto simp: root_writes_def)
     with root_step_typed_all[OF step'] store show ?thesis

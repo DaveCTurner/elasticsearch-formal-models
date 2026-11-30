@@ -41,11 +41,11 @@ lemma system_step_root_cases:
                          None
                          (system_root sys')
                          shared'
-                        \<or> root_fault_alone_step
-                              (system_root sys)
-                              (root_view (system_common sys))
-                              (system_root sys')
-                              shared')
+                     \<or> root_fault_alone_step
+                           (system_root sys)
+                           (root_view (system_common sys))
+                           (system_root sys')
+                           shared')
                     \<and> system_common sys' = root_inject shared' (system_common sys))
          \<or> (\<exists>request. root_protocol_step
                           (system_root sys)
@@ -354,10 +354,10 @@ next
   next
     fix shared'
     assume fstep: "root_fault_alone_step
-                (system_root sys)
-                (root_view (system_common sys))
-                (system_root sys')
-                shared'"
+                       (system_root sys)
+                       (root_view (system_common sys))
+                       (system_root sys')
+                       shared'"
       and common: "system_common sys' = root_inject shared' (system_common sys)"
     have view': "root_view (system_common sys') = shared'" by (simp add: common root_view_inject)
     have "blob_name \<in> root_protects (system_root sys') shared'" using member by (simp add: view')
