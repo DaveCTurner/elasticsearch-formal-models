@@ -394,10 +394,47 @@ text \<open>
   master does not know: the same as the blobs that a failed finalize and a failed delete leave.
 \<close>
 
+text \<open>The snapshot a finalize is for.\<close>
+
+primrec finalize_position_snapshot :: "finalize_position \<Rightarrow> snapshot_id"
+  where "finalize_position_snapshot (Read_existing_data snapshot_id results expected) = snapshot_id"
+  | "finalize_position_snapshot (Write_snapshot_metadata
+                                     snapshot_id
+                                     results
+                                     expected
+                                     existing
+                                     metas
+                                     outstanding)
+     =
+      snapshot_id"
+  | "finalize_position_snapshot (Finalizer_Contract.Await_publication
+                                     snapshot_id
+                                     expected
+                                     existing
+                                     new_data)
+     =
+      snapshot_id"
+  | "finalize_position_snapshot (Emit_cleanup_list
+                                     snapshot_id
+                                     expected
+                                     existing
+                                     new_data
+                                     published
+                                     cleanup_list)
+     =
+      snapshot_id"
+
+definition takeover_finalize_blobs :: "finalize_local \<Rightarrow> blob_name set"
+  where "takeover_finalize_blobs local = (case local of
+    Some position \<Rightarrow> {Snapshot_info_blob (finalize_position_snapshot position),
+                      Global_metadata_blob (finalize_position_snapshot position)}
+  | None \<Rightarrow> {})"
+
 definition takeover_orphans ::
   "finalize_local \<Rightarrow> delete_local \<Rightarrow> repository_blob_store \<Rightarrow> blob_name set"
   where "takeover_orphans finalize_position delete_position repository_store =
-    failed_finalize_orphans finalize_position
+    takeover_finalize_blobs finalize_position
+    \<union> failed_finalize_orphans finalize_position
     \<union> failed_publish_orphans finalize_position repository_store
     \<union> failed_delete_orphans delete_position repository_store repository_store
     \<union> failed_delete_publish_orphans delete_position"

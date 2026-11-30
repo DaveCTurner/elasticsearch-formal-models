@@ -151,8 +151,12 @@ proof -
       "snapshot_id \<in> system_created sys'
        \<and> (\<forall>entry \<in> set (entries (system_sip sys')). snapshot entry = snapshot_id
             \<longrightarrow> nonqueued entry (index, shard))"
-    proof
+    proof (elim disjE)
       assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
+      with created started show ?thesis by simp
+    next
+      assume "system_takeover sys sys' \<and> system_created sys' = system_created sys
+              \<and> Finalize_component \<in> participants \<and> Delete_component \<in> participants"
       with created started show ?thesis by simp
     next
       assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
@@ -215,7 +219,8 @@ lemma system_step_finalize_position:
                       \<and> finalize_position_snapshot position' = finalize_position_snapshot position)
          \<or> (system_finalize sys' = None \<and> finalize_position_emitting position)
          \<or> (system_finalize sys' = None
-            \<and> finalize_position_snapshot position \<notin> entry_snapshots (system_sip sys'))"
+            \<and> finalize_position_snapshot position \<notin> entry_snapshots (system_sip sys'))
+         \<or> (system_finalize sys' = None \<and> system_takeover sys sys')"
 proof (cases "Finalize_component \<in> participants")
   case False
   with assms show ?thesis using system_step_frame_locals by auto
@@ -317,8 +322,12 @@ proof -
   from system_step_sip_events[OF assms(3)] have
     "snapshot_id \<in> system_created sys'
      \<and> (\<forall>entry \<in> set (entries (system_sip sys')). snapshot entry = snapshot_id \<longrightarrow> nonqueued entry key)"
-  proof
+  proof (elim disjE)
     assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
+    with assms(1,2) show ?thesis by simp
+  next
+    assume "system_takeover sys sys' \<and> system_created sys' = system_created sys
+            \<and> Finalize_component \<in> participants \<and> Delete_component \<in> participants"
     with assms(1,2) show ?thesis by simp
   next
     assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
@@ -382,8 +391,12 @@ lemma step_entry_snapshots:
     and "system_step participants sys sys'"
   shows "snapshot_id \<in> entry_snapshots (system_sip sys)"
   using system_step_sip_events[OF assms(3)]
-proof
+proof (elim disjE)
   assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
+  with assms(2) show ?thesis by simp
+next
+  assume "system_takeover sys sys' \<and> system_created sys' = system_created sys
+          \<and> Finalize_component \<in> participants \<and> Delete_component \<in> participants"
   with assms(2) show ?thesis by simp
 next
   assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
@@ -422,7 +435,7 @@ lemma finalize_holds_after:
   assumes "system_guarantee sys" and "link_finalize_slot sys"
     and "system_finalize sys = Some position"
     and "finalize_position_snapshot position \<in> system_created sys"
-    and "system_step participants sys sys'"
+    and "system_step participants sys sys'" and "\<not> system_takeover sys sys'"
     and "finalize_position_snapshot position \<in> entry_snapshots (system_sip sys')"
   shows "\<exists>position'. system_finalize sys' = Some position'
                      \<and> finalize_position_snapshot position' = finalize_position_snapshot position"
@@ -439,10 +452,13 @@ proof -
     assume "system_finalize sys' = None \<and> finalize_position_emitting position"
     with assms(2,3) have "finalize_position_snapshot position \<notin> entry_snapshots (system_sip sys)"
       by (auto simp: link_finalize_slot_def)
-    with step_entry_snapshots[OF assms(4,6,5)] show ?thesis by blast
+    with step_entry_snapshots[OF assms(4,7,5)] show ?thesis by blast
   next
     assume "system_finalize sys' = None
             \<and> finalize_position_snapshot position \<notin> entry_snapshots (system_sip sys')"
+    with assms(7) show ?thesis by blast
+  next
+    assume "system_finalize sys' = None \<and> system_takeover sys sys'"
     with assms(6) show ?thesis by blast
   qed
 qed

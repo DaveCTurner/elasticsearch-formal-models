@@ -568,8 +568,12 @@ proof -
     proof -
       assume created: "snapshot_id \<in> system_created sys"
       from system_step_sip_events[OF assms(5)] show ?thesis
-      proof
+      proof (elim disjE)
         assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
+        with member named init show ?thesis by auto
+      next
+        assume "system_takeover sys sys' \<and> system_created sys' = system_created sys
+                \<and> Finalize_component \<in> participants \<and> Delete_component \<in> participants"
         with member named init show ?thesis by auto
       next
         assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
@@ -1014,8 +1018,12 @@ proof -
       with old have settled: "\<forall>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
                                 \<longrightarrow> shard_settled (shards entry (index, shard))" by blast
       from system_step_sip_events[OF assms(4)] show ?thesis
-      proof
+      proof (elim disjE)
         assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
+        with settled show ?thesis by simp
+      next
+        assume "system_takeover sys sys' \<and> system_created sys' = system_created sys
+                \<and> Finalize_component \<in> participants \<and> Delete_component \<in> participants"
         with settled show ?thesis by simp
       next
         assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')

@@ -350,34 +350,6 @@ text \<open>
   emits the list).
 \<close>
 
-primrec finalize_position_snapshot :: "finalize_position \<Rightarrow> snapshot_id"
-  where "finalize_position_snapshot (Read_existing_data snapshot_id results expected) = snapshot_id"
-  | "finalize_position_snapshot (Write_snapshot_metadata
-                                     snapshot_id
-                                     results
-                                     expected
-                                     existing
-                                     metas
-                                     outstanding)
-     =
-      snapshot_id"
-  | "finalize_position_snapshot (Finalizer_Contract.Await_publication
-                                     snapshot_id
-                                     expected
-                                     existing
-                                     new_data)
-     =
-      snapshot_id"
-  | "finalize_position_snapshot (Emit_cleanup_list
-                                     snapshot_id
-                                     expected
-                                     existing
-                                     new_data
-                                     published
-                                     cleanup_list)
-     =
-      snapshot_id"
-
 lemma finalizer_fault_step_failure_position:
   assumes "finalizer_fault_step
                local
@@ -639,6 +611,8 @@ lemma link_slots_initial:
 lemma system_step_sip_events:
   assumes "system_step participants sys sys'"
   shows "(system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys)
+         \<or> (system_takeover sys sys' \<and> system_created sys' = system_created sys
+             \<and> Finalize_component \<in> participants \<and> Delete_component \<in> participants)
          \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                     \<and> system_created sys' = system_created sys \<union> event_snapshots event
                     \<and> event_snapshots event \<inter> system_created sys = {}
@@ -658,9 +632,7 @@ lemma system_step_sip_events:
                          \<longrightarrow> Delete_component \<in> participants)
                     \<and> (\<forall>snapshot_id. event = Some (Receive_finalize_response (Finalize_failed snapshot_id))
                          \<longrightarrow> Finalize_component \<in> participants)
-                    \<and> (event = Some Receive_delete_failed \<longrightarrow> Delete_component \<in> participants))
-         \<or> (system_takeover sys sys' \<and> system_created sys' = system_created sys
-             \<and> Finalize_component \<in> participants \<and> Delete_component \<in> participants)"
+                    \<and> (event = Some Receive_delete_failed \<longrightarrow> Delete_component \<in> participants))"
   using assms
   by (cases rule: system_step.cases)
      (auto simp: event_snapshots_def sip_local_event_def system_takeover_def)
@@ -703,6 +675,10 @@ proof (cases "Finalize_component \<in> participants")
     proof (elim disjE)
       assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
       with slot show ?thesis by simp
+    next
+      assume "system_takeover sys sys' \<and> system_created sys' = system_created sys
+              \<and> Finalize_component \<in> participants \<and> Delete_component \<in> participants"
+      with False show ?thesis by simp
     next
       assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                       \<and> system_created sys' = system_created sys \<union> event_snapshots event
@@ -747,10 +723,6 @@ proof (cases "Finalize_component \<in> participants")
         from sip_step_finalizing_stays[OF step wt] no_finalize no_failed not_emitting wt
         show ?thesis by auto
       qed
-    next
-      assume "system_takeover sys sys' \<and> system_created sys' = system_created sys
-              \<and> Finalize_component \<in> participants \<and> Delete_component \<in> participants"
-      with False show ?thesis by simp
     qed
   qed
 next
@@ -899,6 +871,10 @@ proof (cases "Delete_component \<in> participants")
       assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
       with wt show ?thesis by simp
     next
+      assume "system_takeover sys sys' \<and> system_created sys' = system_created sys
+              \<and> Finalize_component \<in> participants \<and> Delete_component \<in> participants"
+      with False show ?thesis by simp
+    next
       assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                       \<and> system_created sys' = system_created sys \<union> event_snapshots event
                       \<and> event_snapshots event \<inter> system_created sys = {}
@@ -925,10 +901,6 @@ proof (cases "Delete_component \<in> participants")
         using False by blast
       from sip_step_deleting_stays[OF step wt] no_done no_failed wt
       show ?thesis by auto
-    next
-      assume "system_takeover sys sys' \<and> system_created sys' = system_created sys
-              \<and> Finalize_component \<in> participants \<and> Delete_component \<in> participants"
-      with False show ?thesis by simp
     qed
   qed
 next

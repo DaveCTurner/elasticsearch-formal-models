@@ -13,15 +13,27 @@ text \<open>
   metadata blobs to a snapshot whose entry the finalize holds for as long as an entry has it.
 \<close>
 
+text \<open>
+  The metadata blobs of a snapshot with an entry are held by the finalize of the snapshot, or are
+  orphans: the finalize that wrote them was dropped by a change of master and the entry stays for
+  the new master's finalize to write them again.
+\<close>
+
+definition metadata_held :: "system \<Rightarrow> snapshot_id \<Rightarrow> bool"
+  where "metadata_held sys snapshot_id \<longleftrightarrow>
+    (\<exists>position. system_finalize sys = Some position
+                \<and> finalize_position_snapshot position = snapshot_id)
+    \<or> (\<forall>blob_name \<in> {Snapshot_info_blob snapshot_id, Global_metadata_blob snapshot_id}.
+         system_store (system_common sys) blob_name \<noteq> None
+         \<longrightarrow> blob_name \<in> system_orphans sys)"
+
 definition link_store :: "system \<Rightarrow> bool"
   where "link_store sys =
     ((\<forall>snapshot_id.
         (system_store (system_common sys) (Snapshot_info_blob snapshot_id) \<noteq> None
          \<or> system_store (system_common sys) (Global_metadata_blob snapshot_id) \<noteq> None)
         \<longrightarrow> snapshot_id \<in> system_created sys
-          \<and> (snapshot_id \<in> entry_snapshots (system_sip sys)
-              \<longrightarrow> (\<exists>position. system_finalize sys = Some position
-                            \<and> finalize_position_snapshot position = snapshot_id)))
+          \<and> (snapshot_id \<in> entry_snapshots (system_sip sys) \<longrightarrow> metadata_held sys snapshot_id))
      \<and> (\<forall>index shard snapshot_id.
           system_store (system_common sys) (Shard_snapshot_blob index shard snapshot_id) \<noteq> None
           \<longrightarrow> snapshot_id \<in> system_created sys
@@ -37,6 +49,116 @@ proof -
   then show ?thesis by (simp add: link_store_def)
 qed
 
+lemma system_step_orphans_grow:
+  assumes "system_step participants sys sys'"
+  shows "system_orphans sys \<subseteq> system_orphans sys'"
+  using assms by (cases rule: system_step.cases) auto
+
+lemma link_store_metadata_step:
+  assumes "system_guarantee sys" and "link_finalize_created sys" and "link_finalize_slot sys"
+    and "link_store sys" and "system_step participants sys sys'"
+    and "snapshot_id \<in> system_created sys"
+    and "system_store (system_common sys') (Snapshot_info_blob snapshot_id) \<noteq> None
+         \<or> system_store (system_common sys') (Global_metadata_blob snapshot_id) \<noteq> None"
+  shows "snapshot_id \<in> entry_snapshots (system_sip sys') \<longrightarrow> metadata_held sys' snapshot_id"
+proof (cases "system_takeover sys sys'")
+  case True
+  show ?thesis
+  proof
+    assume held: "snapshot_id \<in> entry_snapshots (system_sip sys')"
+    from True have same_store: "system_store (system_common sys') = system_store (system_common sys)"
+      and same_orphans: "system_orphans sys \<subseteq> system_orphans sys'"
+      and kept: "takeover_finalize_blobs (system_finalize sys) \<subseteq> system_orphans sys'"
+      by (auto simp: takeover_orphans_def)
+    from True have "entry_snapshots (system_sip sys') = entry_snapshots (system_sip sys)" by simp
+    with held have in_entries: "snapshot_id \<in> entry_snapshots (system_sip sys)" by simp
+    from assms(4) assms(7) same_store in_entries have old: "metadata_held sys snapshot_id"
+      unfolding link_store_def by auto
+    show "metadata_held sys' snapshot_id"
+      using old
+    proof (unfold metadata_held_def, elim disjE exE conjE)
+      fix position
+      assume "system_finalize sys = Some position" "finalize_position_snapshot position = snapshot_id"
+      then have "{Snapshot_info_blob snapshot_id, Global_metadata_blob snapshot_id}
+                 \<subseteq> takeover_finalize_blobs (system_finalize sys)"
+        by (simp add: takeover_finalize_blobs_def)
+      with kept show "(\<exists>position. system_finalize sys' = Some position
+                        \<and> finalize_position_snapshot position = snapshot_id)
+                     \<or> (\<forall>blob_name \<in> {Snapshot_info_blob snapshot_id, Global_metadata_blob snapshot_id}.
+                          system_store (system_common sys') blob_name \<noteq> None
+                          \<longrightarrow> blob_name \<in> system_orphans sys')"
+        by blast
+    next
+      assume "\<forall>blob_name \<in> {Snapshot_info_blob snapshot_id, Global_metadata_blob snapshot_id}.
+               system_store (system_common sys) blob_name \<noteq> None
+               \<longrightarrow> blob_name \<in> system_orphans sys"
+      with same_store same_orphans show "(\<exists>position. system_finalize sys' = Some position
+                        \<and> finalize_position_snapshot position = snapshot_id)
+                     \<or> (\<forall>blob_name \<in> {Snapshot_info_blob snapshot_id, Global_metadata_blob snapshot_id}.
+                          system_store (system_common sys') blob_name \<noteq> None
+                          \<longrightarrow> blob_name \<in> system_orphans sys')"
+        by blast
+    qed
+  qed
+next
+  case False
+  show ?thesis
+  proof
+    assume held: "snapshot_id \<in> entry_snapshots (system_sip sys')"
+    from step_entry_snapshots[OF assms(6) held assms(5)]
+    have in_entries: "snapshot_id \<in> entry_snapshots (system_sip sys)" .
+    show "metadata_held sys' snapshot_id"
+    proof (cases "\<exists>blob_name \<in> {Snapshot_info_blob snapshot_id, Global_metadata_blob snapshot_id}.
+        system_store (system_common sys) blob_name = None
+        \<and> system_store (system_common sys') blob_name \<noteq> None")
+      case True
+      then obtain blob_name where named: "blob_name \<in> {Snapshot_info_blob snapshot_id, Global_metadata_blob snapshot_id}"
+        and absent: "system_store (system_common sys) blob_name = None"
+        and present: "system_store (system_common sys') blob_name \<noteq> None" by blast
+      have derived: "blob_derived_snapshot blob_name = Some snapshot_id" using named by auto
+      from store_new_blob[OF assms(1,5) absent present derived] named
+      obtain position where position: "system_finalize sys = Some position"
+        and snap: "finalize_position_snapshot position = snapshot_id" by auto
+      from assms(3) have "True" by simp
+      from finalize_holds_after[OF assms(1,3) position _ assms(5) False] assms(6) snap held
+      show ?thesis unfolding metadata_held_def by auto
+    next
+      case False
+      then have no_new: "\<forall>blob_name \<in> {Snapshot_info_blob snapshot_id, Global_metadata_blob snapshot_id}.
+          system_store (system_common sys') blob_name \<noteq> None
+          \<longrightarrow> system_store (system_common sys) blob_name \<noteq> None" by blast
+      with assms(7) have present_old: "system_store (system_common sys) (Snapshot_info_blob snapshot_id) \<noteq> None
+          \<or> system_store (system_common sys) (Global_metadata_blob snapshot_id) \<noteq> None" by blast
+      from assms(4) present_old in_entries have old: "metadata_held sys snapshot_id"
+        unfolding link_store_def by blast
+      from system_step_orphans_grow[OF assms(5)] have grow: "system_orphans sys \<subseteq> system_orphans sys'" .
+      from old show ?thesis
+      proof (unfold metadata_held_def, elim disjE exE conjE)
+        fix position
+        assume position: "system_finalize sys = Some position"
+          and snap: "finalize_position_snapshot position = snapshot_id"
+        from finalize_holds_after[OF assms(1,3) position _ assms(5) False] assms(6) snap held
+        show "(\<exists>position. system_finalize sys' = Some position
+                        \<and> finalize_position_snapshot position = snapshot_id)
+                     \<or> (\<forall>blob_name \<in> {Snapshot_info_blob snapshot_id, Global_metadata_blob snapshot_id}.
+                          system_store (system_common sys') blob_name \<noteq> None
+                          \<longrightarrow> blob_name \<in> system_orphans sys')"
+          by auto
+      next
+        assume orphans: "\<forall>blob_name \<in> {Snapshot_info_blob snapshot_id, Global_metadata_blob snapshot_id}.
+               system_store (system_common sys) blob_name \<noteq> None
+               \<longrightarrow> blob_name \<in> system_orphans sys"
+        with no_new grow show "(\<exists>position. system_finalize sys' = Some position
+                        \<and> finalize_position_snapshot position = snapshot_id)
+                     \<or> (\<forall>blob_name \<in> {Snapshot_info_blob snapshot_id, Global_metadata_blob snapshot_id}.
+                          system_store (system_common sys') blob_name \<noteq> None
+                          \<longrightarrow> blob_name \<in> system_orphans sys')"
+          by blast
+      qed
+    qed
+  qed
+qed
+
 lemma link_store_step:
   assumes "system_guarantee sys" and "live_entries_created sys" and "link_finalize_created sys"
     and "link_finalize_slot sys" and "link_snapshot_statuses sys" and "link_store sys"
@@ -45,58 +167,33 @@ lemma link_store_step:
 proof -
   from system_step_sip_events[OF assms(7)] have grows: "system_created sys \<subseteq> system_created sys'"
     by auto
-  have metadata: "\<And>snapshot_id blob_name. blob_name = Snapshot_info_blob snapshot_id
-                                          \<or> blob_name = Global_metadata_blob snapshot_id \<Longrightarrow>
-      system_store (system_common sys') blob_name \<noteq> None \<Longrightarrow>
-      snapshot_id \<in> system_created sys'
-      \<and> (snapshot_id \<in> entry_snapshots (system_sip sys')
-          \<longrightarrow> (\<exists>position. system_finalize sys' = Some position
-                        \<and> finalize_position_snapshot position = snapshot_id))"
+  have created_old: "\<And>snapshot_id.
+      system_store (system_common sys') (Snapshot_info_blob snapshot_id) \<noteq> None
+      \<or> system_store (system_common sys') (Global_metadata_blob snapshot_id) \<noteq> None
+      \<Longrightarrow> snapshot_id \<in> system_created sys"
   proof -
-    fix snapshot_id blob_name
-    assume named: "blob_name = Snapshot_info_blob snapshot_id
-                   \<or> blob_name = Global_metadata_blob snapshot_id"
-      and present: "system_store (system_common sys') blob_name \<noteq> None"
-    have derived: "blob_derived_snapshot blob_name = Some snapshot_id" using named by auto
-    show "snapshot_id \<in> system_created sys'
-          \<and> (snapshot_id \<in> entry_snapshots (system_sip sys')
-              \<longrightarrow> (\<exists>position. system_finalize sys' = Some position
-                            \<and> finalize_position_snapshot position = snapshot_id))"
-    proof (cases "system_store (system_common sys) blob_name = None")
+    fix snapshot_id
+    assume present: "system_store (system_common sys') (Snapshot_info_blob snapshot_id) \<noteq> None
+      \<or> system_store (system_common sys') (Global_metadata_blob snapshot_id) \<noteq> None"
+    show "snapshot_id \<in> system_created sys"
+    proof (cases "\<exists>blob_name \<in> {Snapshot_info_blob snapshot_id, Global_metadata_blob snapshot_id}.
+        system_store (system_common sys) blob_name = None
+        \<and> system_store (system_common sys') blob_name \<noteq> None")
       case True
-      from store_new_blob[OF assms(1,7) True present derived] named
-      obtain position where
-        position: "system_finalize sys = Some position"
-        and snap: "finalize_position_snapshot position = snapshot_id"
-        by auto
-      from assms(3) position snap have created: "snapshot_id \<in> system_created sys"
-        by (auto simp: link_finalize_created_def)
-      from finalize_holds_after[OF assms(1,4) position _ assms(7)] created snap grows
-      show ?thesis
-        by auto
+      then obtain blob_name where named: "blob_name \<in> {Snapshot_info_blob snapshot_id, Global_metadata_blob snapshot_id}"
+        and absent: "system_store (system_common sys) blob_name = None"
+        and present': "system_store (system_common sys') blob_name \<noteq> None" by blast
+      have derived: "blob_derived_snapshot blob_name = Some snapshot_id" using named by auto
+      from store_new_blob[OF assms(1,7) absent present' derived] named
+      obtain position where position: "system_finalize sys = Some position"
+        and snap: "finalize_position_snapshot position = snapshot_id" by auto
+      from assms(3) position snap show ?thesis by (auto simp: link_finalize_created_def)
     next
       case False
-      from assms(6) False named have old: "snapshot_id \<in> system_created sys
-                                           \<and> (snapshot_id \<in> entry_snapshots (system_sip sys)
-                                               \<longrightarrow> (\<exists>position. system_finalize sys = Some position
-                                                             \<and> finalize_position_snapshot position = snapshot_id))"
-        unfolding link_store_def by auto
-      then have created: "snapshot_id \<in> system_created sys" by simp
-      show ?thesis
-      proof (intro conjI impI)
-        from created grows show "snapshot_id \<in> system_created sys'" by blast
-      next
-        assume "snapshot_id \<in> entry_snapshots (system_sip sys')"
-        from step_entry_snapshots[OF created this assms(7)] old
-        obtain position where
-          position: "system_finalize sys = Some position"
-          and snap: "finalize_position_snapshot position = snapshot_id" by blast
-        from finalize_holds_after[OF assms(1,4) position _ assms(7)] created snap
-          \<open>snapshot_id \<in> entry_snapshots (system_sip sys')\<close> show
-          "\<exists>position. system_finalize sys' = Some position
-                      \<and> finalize_position_snapshot position = snapshot_id"
-          by auto
-      qed
+      then have "system_store (system_common sys) (Snapshot_info_blob snapshot_id) \<noteq> None
+          \<or> system_store (system_common sys) (Global_metadata_blob snapshot_id) \<noteq> None"
+        using present by blast
+      with assms(6) show ?thesis unfolding link_store_def by blast
     qed
   qed
   show ?thesis
@@ -106,24 +203,16 @@ proof -
         (system_store (system_common sys') (Snapshot_info_blob snapshot_id) \<noteq> None
          \<or> system_store (system_common sys') (Global_metadata_blob snapshot_id) \<noteq> None)
         \<longrightarrow> snapshot_id \<in> system_created sys'
-          \<and> (snapshot_id \<in> entry_snapshots (system_sip sys')
-              \<longrightarrow> (\<exists>position. system_finalize sys' = Some position
-                            \<and> finalize_position_snapshot position = snapshot_id))"
+          \<and> (snapshot_id \<in> entry_snapshots (system_sip sys') \<longrightarrow> metadata_held sys' snapshot_id)"
     proof (intro allI impI)
-    fix snapshot_id
-    assume "system_store (system_common sys') (Snapshot_info_blob snapshot_id) \<noteq> None
+      fix snapshot_id
+      assume present: "system_store (system_common sys') (Snapshot_info_blob snapshot_id) \<noteq> None
             \<or> system_store (system_common sys') (Global_metadata_blob snapshot_id) \<noteq> None"
-    then show "snapshot_id \<in> system_created sys'
-               \<and> (snapshot_id \<in> entry_snapshots (system_sip sys')
-                   \<longrightarrow> (\<exists>position. system_finalize sys' = Some position
-                                 \<and> finalize_position_snapshot position = snapshot_id))"
-    proof (elim disjE)
-      assume "system_store (system_common sys') (Snapshot_info_blob snapshot_id) \<noteq> None"
-      from metadata[where snapshot_id=snapshot_id and blob_name="Snapshot_info_blob snapshot_id"] this show ?thesis by simp
-    next
-      assume "system_store (system_common sys') (Global_metadata_blob snapshot_id) \<noteq> None"
-      from metadata[where snapshot_id=snapshot_id and blob_name="Global_metadata_blob snapshot_id"] this show ?thesis by simp
-    qed
+      from created_old[OF present] grows have "snapshot_id \<in> system_created sys'" by blast
+      moreover from link_store_metadata_step[OF assms(1,3,4,6,7) created_old[OF present] present]
+      have "snapshot_id \<in> entry_snapshots (system_sip sys') \<longrightarrow> metadata_held sys' snapshot_id" .
+      ultimately show "snapshot_id \<in> system_created sys'
+          \<and> (snapshot_id \<in> entry_snapshots (system_sip sys') \<longrightarrow> metadata_held sys' snapshot_id)" by blast
     qed
   next
     show "\<forall>index shard snapshot_id.

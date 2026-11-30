@@ -26,6 +26,10 @@ text \<open>The snapshot ids of the entries of the master.\<close>
 definition entry_snapshots :: "sip_state \<Rightarrow> snapshot_id set"
   where "entry_snapshots state = snapshot ` set (entries state)"
 
+lemma entry_snapshots_slot [simp]:
+  "entry_snapshots (state\<lparr>write_task := slot\<rparr>) = entry_snapshots state"
+  by (simp add: entry_snapshots_def)
+
 subsection \<open>The entries of the master name only snapshots that a create has used\<close>
 
 text \<open>
@@ -121,9 +125,9 @@ lemma live_entries_created_initial:
 lemma system_step_sip_created:
   assumes "system_step participants sys sys'"
   shows "(system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys)
+         \<or> (system_takeover sys sys' \<and> system_created sys' = system_created sys)
          \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
-                    \<and> system_created sys' = system_created sys \<union> event_snapshots event)
-         \<or> (system_takeover sys sys' \<and> system_created sys' = system_created sys)"
+                    \<and> system_created sys' = system_created sys \<union> event_snapshots event)"
   using assms
   by (cases rule: system_step.cases) (auto simp: event_snapshots_def system_takeover_def)
 
@@ -135,6 +139,10 @@ proof (elim disjE)
   assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
   with assms(1) show ?thesis by (simp add: live_entries_created_def)
 next
+  assume "system_takeover sys sys' \<and> system_created sys' = system_created sys"
+  with assms(1) show ?thesis
+    by (auto simp: live_entries_created_def entry_snapshots_def system_takeover_def)
+next
   assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                   \<and> system_created sys' = system_created sys \<union> event_snapshots event"
   then obtain event where step: "sip_step (system_sip sys) event (system_sip sys')"
@@ -142,10 +150,6 @@ next
   from sip_step_entry_snapshots[OF step] assms(1) created
   show ?thesis
     by (auto simp: live_entries_created_def event_snapshots_def split: option.splits sip_event.splits)
-next
-  assume "system_takeover sys sys' \<and> system_created sys' = system_created sys"
-  with assms(1) show ?thesis
-    by (auto simp: live_entries_created_def entry_snapshots_def system_takeover_def)
 qed
 
 subsection \<open>A shard that has started stays started\<close>
