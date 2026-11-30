@@ -407,7 +407,7 @@ text \<open>
 \<close>
 
 lemma cleanup_list_blobs:
-  assumes "repository_cleanup_removals repository_store old expected = (blobs, containers)"
+  assumes "repository_cleanup_removals repository_store old expected held = (blobs, containers)"
     and "blob_name \<in> blobs"
   shows "repository_store blob_name \<noteq> None"
     and "blob_uuid blob_name = None"
@@ -429,9 +429,9 @@ proof -
 qed
 
 lemma cleanup_list_containers:
-  assumes "repository_cleanup_removals repository_store old expected = (blobs, containers)"
+  assumes "repository_cleanup_removals repository_store old expected held = (blobs, containers)"
     and "index \<in> containers"
-  shows "index \<notin> data_indices old"
+  shows "index \<notin> data_indices old" and "index \<notin> held"
     and "\<exists>blob_name. blob_index blob_name = Some index \<and> repository_store blob_name \<noteq> None"
   using assms by (auto simp: repository_cleanup_removals_def removed_containers_def)
 
@@ -444,7 +444,7 @@ lemma cleanup_ready_entries:
 
 lemma cleanup_list_fresh:
   assumes "system_guarantee sys" and "link_store sys" and "repository_cleanup_ready sys old"
-    and "repository_cleanup_removals (system_store (system_common sys)) old expected = (blobs, containers)"
+    and "repository_cleanup_removals (system_store (system_common sys)) old expected held = (blobs, containers)"
     and "blob_name \<in> blobs" and "blob_derived_snapshot blob_name = Some snapshot_id"
   shows "snapshot_id \<in> system_created sys \<and> snapshot_id \<notin> entry_snapshots (system_sip sys)"
 proof -

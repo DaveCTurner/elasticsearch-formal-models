@@ -388,7 +388,7 @@ proof -
                         removal_after
                         (removal_shared_of sys)"
         and list: "repository_cleanup_removals (system_store (system_common sys)) old
-                       (safe_generation (system_sip sys)) = (blobs, containers)"
+                       (safe_generation (system_sip sys)) (held_indices (system_sip sys)) = (blobs, containers)"
         and new: "sys' = sys\<lparr>system_removal := removal_after\<rparr>"
         by blast+
       from rstep have create: "system_removal.removal_create_record

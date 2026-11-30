@@ -1,5 +1,6 @@
 # usage: dupcl.py FILE LINE... : in the lemma enclosing each LINE, duplicate each `case (delete_list ...)` block as a `repository_cleanup_list` case (premise numbers shifted)
-import re,sys
+import re,sys,os
+SRC=os.environ.get('SRC','delete_list')
 f=sys.argv[1]; lines=sorted({int(x) for x in sys.argv[2:]},reverse=True)
 for line in lines:
     L=open(f).read().split('\n')
@@ -10,7 +11,7 @@ for line in lines:
     body=L[st:en]
     out=[];i=0;done=0
     while i<len(body):
-        m=re.match(r'^(\s*)case \(delete_list ([^)]*)\)',body[i])
+        m=re.match(r'^(\s*)case \('+SRC+' ([^)]*)\)',body[i])
         if not m:
             out.append(body[i]); i+=1; continue
         j=i+1
@@ -28,9 +29,9 @@ for line in lines:
             sep=m.group(1)+'next'; trailing=False
         out+=blk
         txt='\n'.join(blk)
-        txt=txt.replace('case (delete_list '+m.group(2)+')','case (repository_cleanup_list old blobs containers removal_after)',1)
-        txt=txt.replace('delete_list(4)','repository_cleanup_list(5)').replace('delete_list(3)','repository_cleanup_list(4)')
-        txt=txt.replace('delete_list','repository_cleanup_list')
+        txt=txt.replace('case ('+SRC+' '+m.group(2)+')','case (repository_cleanup_list old blobs containers removal_after)',1)
+        if SRC=='delete_list': txt=txt.replace('delete_list(4)','repository_cleanup_list(5)').replace('delete_list(3)','repository_cleanup_list(4)')
+        txt=txt.replace(SRC,'repository_cleanup_list')
         out.append(sep); out+=txt.split('\n')
         if trailing: out.append(sep)
         i=j; done+=1

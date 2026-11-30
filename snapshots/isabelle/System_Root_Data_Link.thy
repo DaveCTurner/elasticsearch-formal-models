@@ -110,6 +110,9 @@ next
   case (removal_alone removal_after shared_after)
   with assms(1) show ?thesis by (simp add: link_root_data_def)
 next
+  case (repository_cleanup_list old blobs containers removal_after)
+  with assms(1) show ?thesis by (simp add: link_root_data_def)
+next
   case (restore_alone restore_after shared_after)
   with assms(1) show ?thesis by (simp add: link_root_data_def)
 next

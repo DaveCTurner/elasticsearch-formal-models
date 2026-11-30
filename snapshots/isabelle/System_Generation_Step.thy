@@ -68,6 +68,11 @@ proof -
       by (rule R_same) (use removal_alone(1) in simp)
     show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use removal_alone in auto)
   next
+    case (repository_cleanup_list old blobs containers removal_after)
+    have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
+      by (rule R_same) (use repository_cleanup_list(1) in simp)
+    show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use repository_cleanup_list in auto)
+  next
     case (restore_alone restore_after shared_after)
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
       by (rule R_same) (use restore_alone(1) in simp)
@@ -551,6 +556,9 @@ next
 next
   case (removal_alone removal_after shared_after)
   show ?thesis by (rule link_expected_safe_transfer[OF assms(3)]) (use removal_alone in auto)
+next
+  case (repository_cleanup_list old blobs containers removal_after)
+  show ?thesis by (rule link_expected_safe_transfer[OF assms(3)]) (use repository_cleanup_list in auto)
 next
   case (restore_alone restore_after shared_after)
   show ?thesis by (rule link_expected_safe_transfer[OF assms(3)]) (use restore_alone in auto)

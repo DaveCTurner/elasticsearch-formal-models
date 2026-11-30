@@ -230,7 +230,7 @@ proof -
   from live_fresh_snapshots_step[OF guarantee links containers listed fresh step]
     live_delete_listed_step[OF guarantee links listed step]
     dropping_containers_step[OF guarantee finalize_slot delete_slot register expected statuses data
-      records runs_minted restore_data dropping step]
+      records runs_minted restore_data dropping step store_minted rows]
     live_used_uuids_step[OF guarantee uuids step]
     snapshot_links_step[OF guarantee links step]
     container_links_step[OF guarantee links clinks step]

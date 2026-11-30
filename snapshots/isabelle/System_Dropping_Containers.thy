@@ -255,10 +255,67 @@ next
     by (auto simp: system_removal.removal_finish_record_def removal_left_def ran_def split: if_splits; blast)
 qed
 
+text \<open>
+  The containers that a cleanup fixes at the state: none of them is a live index, and all are minted. The entry excludes
+  every operation (no entry, so no shard record, and the finalize and the delete at rest); the data at the safe generation does not
+  name them, and neither does a restore (the rows of a restore are in that data); no root above the safe generation
+  exists as the pending generation is the safe one.
+\<close>
+
+definition cleanup_dropped :: "system \<Rightarrow> index_id set"
+  where "cleanup_dropped sys =
+    {index. \<exists>old blobs containers. repository_cleanup_ready sys old
+       \<and> repository_cleanup_removals
+             (system_store (system_common sys)) old (safe_generation (system_sip sys)) (held_indices (system_sip sys))
+           = (blobs, containers)
+       \<and> index \<in> containers}"
+
+lemma cleanup_dropped_ok:
+  assumes "system_guarantee sys" and "link_register_safe sys" and "link_records_active sys"
+    and "link_restore_rows sys" and "link_store_minted sys" and "index \<in> cleanup_dropped sys"
+  shows "index \<notin> live_indices sys \<and> index \<in> system_minted_indices sys"
+proof -
+  from assms(6) obtain old blobs containers where ready: "repository_cleanup_ready sys old"
+    and list: "repository_cleanup_removals (system_store (system_common sys)) old
+                   (safe_generation (system_sip sys)) (held_indices (system_sip sys)) = (blobs, containers)"
+    and member: "index \<in> containers" by (auto simp: cleanup_dropped_def)
+  from cleanup_list_containers[OF list member]
+  have not_data: "index \<notin> data_indices old" and stored: "\<exists>blob_name. blob_index blob_name = Some index
+                                                      \<and> system_store (system_common sys) blob_name \<noteq> None"
+    by blast+
+  from stored assms(5) have minted: "index \<in> system_minted_indices sys" by (auto simp: link_store_minted_def)
+  from cleanup_ready_entries[OF assms(1) ready] have no_entries: "entries (system_sip sys) = []" .
+  from assms(3) no_entries have no_records: "\<And>key shard_record. system_shard sys key \<noteq> Some shard_record"
+    by (auto simp: link_records_active_def)
+  from ready have data: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some old"
+    and idle: "system_finalize sys = None" "system_delete sys = None"
+    and pending: "pending_generation (system_metadata (system_common sys))
+                    = generation (system_metadata (system_common sys))"
+    by (simp_all add: repository_cleanup_ready_def)
+  from assms(2) data have register: "register_data sys = Some old"
+    by (simp add: link_register_safe_def register_data_def)
+  have "index \<notin> restore_indices (system_restore sys)"
+  proof
+    assume "index \<in> restore_indices (system_restore sys)"
+    then obtain key run where "restore_runs (system_restore sys) key = Some run" "index \<in> restore_run_indices run"
+      by (auto simp: restore_indices_def)
+    with assms(4) register obtain data where "register_data sys = Some data"
+      and "restore_run_snapshot run \<in> index_snapshots data index" by (auto simp: link_restore_rows_def)
+    with register not_data show False by (auto simp: data_indices_def)
+  qed
+  moreover from not_data data assms(2) have "index \<notin> register_indices sys"
+    by (auto simp: register_indices_def safe_data_indices_def link_register_safe_def)
+  ultimately have "index \<notin> live_indices sys"
+    using no_entries no_records idle pending
+    by (auto simp: live_indices_def entry_indices_def shard_record_indices_def finalize_indices_def
+        delete_indices_def unresolved_data_indices_def inflight_data_indices_def)
+  with minted show ?thesis by simp
+qed
+
 lemma system_step_removal_left:
   assumes "system_step participants sys sys'"
   shows "removal_left (system_removal sys')
-           \<subseteq> removal_left (system_removal sys) \<union> delete_dropped (system_delete sys)"
+           \<subseteq> removal_left (system_removal sys) \<union> delete_dropped (system_delete sys) \<union> cleanup_dropped sys"
 proof (cases "Removal_component \<in> participants")
   case False
   with system_step_frame_locals[OF assms] show ?thesis by auto
@@ -307,6 +364,23 @@ next
     have "containers \<subseteq> delete_dropped (system_delete sys)" .
     with removal_step_left[OF step[unfolded request]] after request
     show ?thesis by auto
+  next
+    case (repository_cleanup_list old blobs containers removal_after)
+    from repository_cleanup_list have step: "system_removal.removal_step
+                                       (system_removal sys)
+                                       (removal_shared_of sys)
+                                       (Some (Delete_list_received (Delete_cleanup_list blobs containers)))
+                                       removal_after
+                                       (removal_shared_of sys)"
+      and after: "system_removal sys' = removal_after"
+      and ready: "repository_cleanup_ready sys old"
+      and list: "repository_cleanup_removals (system_store (system_common sys)) old
+                     (safe_generation (system_sip sys)) (held_indices (system_sip sys)) = (blobs, containers)"
+      by auto
+    from removal_step_left[OF step] after
+    have "removal_left (system_removal sys') \<subseteq> removal_left (system_removal sys) \<union> containers" by simp
+    moreover from ready list have "containers \<subseteq> cleanup_dropped sys" by (auto simp: cleanup_dropped_def)
+    ultimately show ?thesis by blast
   qed auto
 qed
 
@@ -591,7 +665,7 @@ lemma dropping_containers_step:
     and "link_register_safe sys" and "link_expected_safe sys"
     and "link_snapshot_statuses_init sys" and "link_root_data sys" and "link_records_active sys"
     and "link_runs_minted sys" and "link_restore_data sys" and "dropping_containers sys"
-    and "system_step participants sys sys'"
+    and "system_step participants sys sys'" and "link_store_minted sys" and "link_restore_rows sys"
   shows "dropping_containers sys'"
 proof -
   note mono = system_step_minted_mono[OF assms(12)]
@@ -612,12 +686,28 @@ proof -
   qed
   from system_step_removal_left[OF assms(12)]
   have removal: "removal_left (system_removal sys')
-                   \<subseteq> removal_left (system_removal sys) \<union> delete_dropped (system_delete sys)" .
+                   \<subseteq> removal_left (system_removal sys) \<union> delete_dropped (system_delete sys)
+                       \<union> cleanup_dropped sys" .
+  have cleanup: "\<forall>index \<in> cleanup_dropped sys.
+                   index \<notin> live_indices sys' \<and> index \<in> system_minted_indices sys'"
+  proof (intro ballI conjI)
+    fix index
+    assume member: "index \<in> cleanup_dropped sys"
+    from cleanup_dropped_ok[OF assms(1) assms(4) assms(8) assms(14) assms(13) member]
+    have not_live: "index \<notin> live_indices sys" and minted: "index \<in> system_minted_indices sys" by blast+
+    from minted mono show "index \<in> system_minted_indices sys'" by blast
+    show "index \<notin> live_indices sys'"
+    proof
+      assume "index \<in> live_indices sys'"
+      from live_indices_step[OF assms(1-7) assms(12) this] not_live minted
+      show False by blast
+    qed
+  qed
   from system_step_delete_dropped[OF assms(12)] show ?thesis
   proof
     assume "delete_dropped (system_delete sys') \<subseteq> delete_dropped (system_delete sys)"
-    with removal have "dropping sys' \<subseteq> dropping sys" by (auto simp: dropping_def)
-    with old show ?thesis by (auto simp: dropping_containers_def)
+    with removal have "dropping sys' \<subseteq> dropping sys \<union> cleanup_dropped sys" by (auto simp: dropping_def)
+    with old cleanup show ?thesis by (auto simp: dropping_containers_def)
   next
     assume "\<exists>new_generation root_after shared_after delete_after sip_after run rewrite_map new_data.
               root_protocol_step

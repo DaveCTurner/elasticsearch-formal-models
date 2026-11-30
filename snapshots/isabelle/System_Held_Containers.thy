@@ -56,7 +56,23 @@ lemma removal_step_shape:
               \<and> system_delete sys' = delete_after
               \<and> system_common sys' = system_common sys
               \<and> system_sip sys' = system_sip sys
-              \<and> system_finalize sys' = system_finalize sys)"
+              \<and> system_finalize sys' = system_finalize sys)
+         \<or> (\<exists>old blobs containers rem_after.
+              repository_cleanup_ready sys old
+              \<and> repository_cleanup_removals
+                    (system_store (system_common sys)) old (safe_generation (system_sip sys)) (held_indices (system_sip sys))
+                  = (blobs, containers)
+              \<and> system_removal.removal_step
+                    (system_removal sys)
+                    (removal_shared_of sys)
+                    (Some (Delete_list_received (Delete_cleanup_list blobs containers)))
+                    rem_after
+                    (removal_shared_of sys)
+              \<and> system_removal sys' = rem_after
+              \<and> system_common sys' = system_common sys
+              \<and> system_sip sys' = system_sip sys
+              \<and> system_finalize sys' = system_finalize sys
+              \<and> system_delete sys' = system_delete sys)"
 proof (cases "Removal_component \<in> participants")
   case False
   from system_step_frame_locals[OF step] False show ?thesis by simp
@@ -424,6 +440,43 @@ next
                          {}"
       by (auto simp: pending_blobs_def common)
   qed
+next
+  fix old blobs containers rem_after
+  assume ready: "repository_cleanup_ready sys old"
+    and list: "repository_cleanup_removals (system_store (system_common sys)) old
+                   (safe_generation (system_sip sys)) (held_indices (system_sip sys)) = (blobs, containers)"
+    and rstep: "system_removal.removal_step
+                    (system_removal sys)
+                    (removal_shared_of sys)
+                    (Some (Delete_list_received (Delete_cleanup_list blobs containers)))
+                    rem_after
+                    (removal_shared_of sys)"
+    and rem': "system_removal sys' = rem_after" and common: "system_common sys' = system_common sys"
+    and sip: "system_sip sys' = system_sip sys"
+  show ?thesis
+  proof (rule link_held_unlisted_general[OF guarantee typed held_ok unlisted step, where added = "\<lambda>key. blobs"])
+    fix key entry blob_name
+    assume "removal_records (system_removal sys') key = Some entry" "blob_name \<in> removal_blobs_left entry"
+    from removal_create_added[OF rstep] this[unfolded rem']
+    show
+      "(\<exists>entry0. removal_records (system_removal sys) key = Some entry0
+                 \<and> blob_name \<in> removal_blobs_left entry0)
+       \<or> blob_name \<in> blobs" by auto
+  next
+    fix key index shard uuid
+    assume "held_generation sys' index shard uuid"
+    show "blobs \<inter> generation_blobs (system_store (system_common sys')) index shard uuid = {}"
+    proof (rule Int_emptyI)
+      fix blob_name
+      assume member: "blob_name \<in> blobs"
+        and in_generation: "blob_name \<in> generation_blobs (system_store (system_common sys')) index shard uuid"
+      from list member have "root_container_blob blob_name"
+        by (auto simp: repository_cleanup_removals_def stale_root_blobs_def)
+      with in_generation common show False
+        by (cases blob_name) (auto simp: generation_blobs_def blob_children_def stored_data_blobs_def
+            split: option.splits blob_content.splits)
+    qed
+  qed
 qed
 
 
@@ -634,6 +687,38 @@ proof (intro allI impI)
       next
         assume "index \<in> containers_list"
         with pending held position show False by (auto simp: link_held_pending_def pending_containers_def)
+      qed
+    next
+      fix old blobs containers_list rem_after
+      assume list: "repository_cleanup_removals (system_store (system_common sys)) old
+                        (safe_generation (system_sip sys)) (held_indices (system_sip sys))
+                      = (blobs, containers_list)"
+        and rstep: "system_removal.removal_step
+                        (system_removal sys)
+                        (removal_shared_of sys)
+                        (Some (Delete_list_received (Delete_cleanup_list blobs containers_list)))
+                        rem_after
+                        (removal_shared_of sys)"
+        and rem': "system_removal sys' = rem_after" and sip: "system_sip sys' = system_sip sys"
+      from held' sip have held: "held_generation sys index shard uuid" by (simp add: held_generation_def)
+      from entry' rem' have entry'': "removal_records rem_after key = Some entry" by simp
+      from removal_step_containers[OF rstep entry'' in']
+      have "(\<exists>entry0. removal_records (system_removal sys) key = Some entry0
+                      \<and> index \<in> removal_containers_left entry0)
+            \<or> index \<in> containers_list"
+        by simp
+      then show False
+      proof
+        assume "\<exists>entry0. removal_records (system_removal sys) key = Some entry0
+                         \<and> index \<in> removal_containers_left entry0"
+        then obtain entry0 where "removal_records (system_removal sys) key = Some entry0"
+          "index \<in> removal_containers_left entry0" by blast
+        with link_held_containersD[OF containers _ held]
+        show False by blast
+      next
+        assume "index \<in> containers_list"
+        from cleanup_list_containers(2)[OF list this] held show False
+          by (auto simp: held_generation_def held_indices_def)
       qed
     qed
   qed

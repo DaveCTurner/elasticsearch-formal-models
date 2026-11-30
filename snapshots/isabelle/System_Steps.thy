@@ -1,5 +1,5 @@
 theory System_Steps
-  imports System_Views Finalizer_Faults Delete_Snapshots_Faults Root_Protocol_Faults
+  imports System_Views Finalizer_Faults Delete_Snapshots_Faults Root_Protocol_Faults Snapshots_In_Progress_Held
 begin
 
 section \<open>The steps of the system\<close>
@@ -437,20 +437,33 @@ text \<open>
   exclusion of the entry leaves (an earlier operation's tail and a zombie).
 \<close>
 
+text \<open>
+  The indices of which the master holds a shard generation (the copy of the shard generations of the data and, with
+  an entry, the generations of its statuses). The model never drops the container of such an index
+  (a generation that a failed write handed over may name an index that the data at the safe generation lacks).
+  This is an abstraction: the Java drops every container the data does not name, and so leaves less behind.
+\<close>
+
+definition held_indices :: "sip_state \<Rightarrow> index_id set"
+  where "held_indices state = {index. \<exists>shard uuid. shard_held state (index, shard) (Shard_generation uuid)}"
+
 definition repository_cleanup_removals ::
-  "repository_blob_store \<Rightarrow> repository_data \<Rightarrow> generation \<Rightarrow> blob_name set \<times> index_id set"
-  where "repository_cleanup_removals repository_store old expected =
+  "repository_blob_store \<Rightarrow> repository_data \<Rightarrow> generation \<Rightarrow> index_id set \<Rightarrow>
+    blob_name set \<times> index_id set"
+  where "repository_cleanup_removals repository_store old expected held =
     (stale_root_blobs
          old
          expected
          {blob_name. root_container_blob blob_name \<and> repository_store blob_name \<noteq> None},
      removed_containers
          old
-         {index. \<exists>blob_name. blob_index blob_name = Some index \<and> repository_store blob_name \<noteq> None})"
+         {index. \<exists>blob_name. blob_index blob_name = Some index \<and> repository_store blob_name \<noteq> None}
+       - held)"
 
 text \<open>
-  The state in which a cleanup's removals are fixed: the entry is open for the safe generation, no root write is in flight
-  and the pending generation is the safe one, so that the cleanup's own write of the data it read
+  The state in which a cleanup's removals are fixed: the entry is open for the safe generation, the finalize and the delete
+  of the master are at rest (an operation's tail has been handed to the tails before the entry opened, the master having run
+  the task that reports it first), no root write is in flight and the pending generation is the safe one, so that the cleanup's own write of the data it read
   succeeds (JAVA-6: a write over a pending generation resolves it first and fails, and then the Java
   removes nothing), and the data at that generation can be read. The write itself, which writes the same data
   under the next generation, is not a step of the model: its only effects are the fence, which the
@@ -460,6 +473,8 @@ text \<open>
 definition repository_cleanup_ready :: "system \<Rightarrow> repository_data \<Rightarrow> bool"
   where "repository_cleanup_ready sys old =
     (cleanup (system_sip sys) = Some (safe_generation (system_sip sys))
+     \<and> system_finalize sys = None
+     \<and> system_delete sys = None
      \<and> root_operation (system_root sys) = None
      \<and> pending_generation (system_metadata (system_common sys))
          = generation (system_metadata (system_common sys))
@@ -808,6 +823,7 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
   | repository_cleanup_list:
       "\<lbrakk> repository_cleanup_ready sys old;
          repository_cleanup_removals (system_store (system_common sys)) old (safe_generation (system_sip sys))
+             (held_indices (system_sip sys))
            = (blobs, containers);
          system_removal.removal_step
              (system_removal sys)
