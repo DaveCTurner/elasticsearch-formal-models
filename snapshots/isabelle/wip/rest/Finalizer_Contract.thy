@@ -1,5 +1,5 @@
 theory Finalizer_Contract
-  imports Snapshots_Base.Contract_Events Snapshots_Base.Boundary_Events Snapshots_Base.Repository_Data_Cleanup Repository_Data_References Repository_Ghosts
+  imports Snapshots_Base.Contract_Events Snapshots_Base.Boundary_Events Snapshots_Base.Repository_Data_Cleanup Snapshots_Base.Repository_Data_References Snapshots_Base.Repository_Ghosts
 begin
 
 section \<open>The finalizer as a component: state, rules, rely and guarantee\<close>

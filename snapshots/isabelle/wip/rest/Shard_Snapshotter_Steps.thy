@@ -1,5 +1,5 @@
 theory Shard_Snapshotter_Steps
-  imports Shard_Snapshotter_Contract
+  imports Snapshots_Base.Shard_Snapshotter_Contract
 begin
 
 section \<open>The shard rules keep the guarantee: the generic step lemmas and the rules that start, read and write the generation\<close>
@@ -73,6 +73,13 @@ next
   with assms(1,3) show ?thesis
     using shard_generation_blob_ok_extends[OF assms(2)] shard_snapshot_blob_ok_extends[OF assms(2)]
     by auto
+next
+  case (Clone_write_snapshot snapshot index shard history files)
+  with assms(1,3) show ?thesis using store_extends_present[OF assms(2)] by auto
+next
+  case (Clone_write_generation snapshot index shard history files)
+  with assms(1,3) show ?thesis
+    using store_extends_present[OF assms(2)] shard_snapshot_blob_ok_extends[OF assms(2)] by auto
 qed
 
 text \<open>
@@ -509,6 +516,58 @@ proof -
               \<and> (index, shard) = (other_index, other_shard)"
       using store_state' by (auto split: if_splits)
   qed
+qed
+
+text \<open>
+  The start of the clone of a shard: the two reads leave the store as it is, and the record starts
+  with the history that the (complete) previous generation blob holds and the files of the source's
+  entry, which the history lists.
+\<close>
+
+lemma start_shard_clone_guarantee:
+  assumes "shard_guarantee records shared" and "start_shard_clone records shared records' shared'"
+  shows "shard_guarantee records' shared'"
+proof -
+  from assms(2) obtain snapshot source index shard previous history files store_after_history
+    store_after_source where
+    no_shard: "records (index, shard) = None"
+    and status: "Init_shard_snapshot_status snapshot index shard (Shard_generation previous)
+                   \<in> shard_snapshot_statuses shared"
+    and read: "(Blob_content (Shard_generation_content history), store_after_history) \<in>
+        read_blob (Shard_generation_blob index shard previous) (shard_store shared)"
+    and source_entry: "history (snapshot_name_of source) = Some files"
+    and target_free: "history (snapshot_name_of snapshot) = None"
+    and records': "records' = records
+        ((index, shard) \<mapsto> Clone_write_snapshot snapshot index shard history files)"
+    and shared': "shared' = shared\<lparr>shard_store := store_after_source\<rparr>"
+    and read_source: "(Blob_content (Shard_snapshot_content files), store_after_source) \<in>
+        read_blob (Shard_snapshot_blob index shard source) store_after_history"
+    unfolding start_shard_clone_def by blast
+  from read_blob_store[OF read] have store1: "store_after_history = shard_store shared" .
+  from read_blob_store[OF read_source] store1 have store2: "store_after_source = shard_store shared" by simp
+  with shared' have shared'_eq: "shared' = shared" by simp
+  from read have content: "shard_store shared (Shard_generation_blob index shard previous)
+                            = Some (Shard_generation_content history)"
+    by (cases "shard_store shared (Shard_generation_blob index shard previous)")
+      (auto simp: read_blob_def)
+  from assms(1) have "pending_generations_ok shared" by (simp add: shard_guarantee_def)
+  with status have ok: "shard_generation_blob_ok (shard_store shared) index shard previous"
+    by (auto simp: pending_generations_ok_def)
+  from ok content have present: "stored_data_blobs index shard (listed_files history)
+                                   \<subseteq> present_blobs (shard_store shared)"
+    by (auto simp: shard_generation_blob_ok_def)
+  from source_entry have files_listed: "files \<subseteq> listed_files history"
+    unfolding listed_files_def by auto
+  have assigned: "shard_assigned shared snapshot index shard"
+    using status by (auto simp: shard_assigned_def)
+  have sound: "shard_record_sound
+                   (index, shard)
+                   (Clone_write_snapshot snapshot index shard history files)
+                   shared"
+    using assigned present files_listed target_free
+    by (auto simp: shard_record_sound_def shard_record_matches_key_def)
+  show ?thesis
+    using guarantee_after_record_only[OF assms(1) sound] no_shard records' shared'_eq by simp
 qed
 
 end

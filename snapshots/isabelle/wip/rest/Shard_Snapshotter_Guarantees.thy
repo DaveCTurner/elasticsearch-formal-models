@@ -27,7 +27,8 @@ lemma shard_step_guarantee:
   by (auto intro: start_shard_snapshot_guarantee read_shard_generation_blob_guarantee
       write_generation_blob_guarantee upload_data_blob_guarantee
       write_shard_level_snapshot_blob_guarantee report_shard_result_guarantee
-      fail_shard_snapshot_guarantee)
+      fail_shard_snapshot_guarantee start_shard_clone_guarantee write_clone_snapshot_blob_guarantee
+      write_clone_generation_blob_guarantee)
 
 lemma shard_guarantee_local_step: "shard_snapshotter.guarantee_local_step shard_guarantee"
   unfolding shard_snapshotter.guarantee_local_step_def shard_snapshotter.local_step_def
@@ -255,6 +256,59 @@ next
   show ?thesis
     by (intro exI[of _ "(index, shard)"]) auto
 next
+  assume "start_shard_clone records shared records' shared'"
+  then obtain snapshot source index shard previous history files store_after_history store_after_source where
+    "records' = records((index, shard) \<mapsto> Clone_write_snapshot snapshot index shard history files)"
+    and "shared' = shared\<lparr>shard_store := store_after_source\<rparr>"
+    and read: "(Blob_content (Shard_generation_content history), store_after_history) \<in>
+        read_blob (Shard_generation_blob index shard previous) (shard_store shared)"
+    and read_source: "(Blob_content (Shard_snapshot_content files), store_after_source) \<in>
+        read_blob (Shard_snapshot_blob index shard source) store_after_history"
+    unfolding start_shard_clone_def by blast
+  with read_blob_store[OF read] read_blob_store[OF read_source] show ?thesis
+    by (intro exI[of _ "(index, shard)"]) auto
+next
+  assume "write_clone_snapshot_blob records shared records' shared'"
+  then obtain snapshot index shard history files repository_store' where
+    written: "(Write_succeeded, repository_store') \<in>
+        write_blob
+            False
+            (Shard_snapshot_blob index shard snapshot)
+            (Shard_snapshot_content files)
+            (shard_store shared)"
+    and records': "records' = records
+        ((index, shard) \<mapsto> Clone_write_generation snapshot index shard history files)"
+    and shared': "shared' = shared\<lparr>
+      shard_store    := repository_store',
+      overwrote_blob := (overwrote_blob shared
+                         \<or> shard_store shared (Shard_snapshot_blob index shard snapshot) \<noteq> None)
+    \<rparr>"
+    unfolding write_clone_snapshot_blob_def by blast
+  from write_blob_overwrite[OF written] shared' records'
+  show ?thesis
+    by (intro exI[of _ "(index, shard)"]) auto
+next
+  assume "write_clone_generation_blob records shared records' shared'"
+  then obtain snapshot index shard history files new_generation repository_store' where
+    written: "(Write_succeeded, repository_store') \<in>
+        write_blob
+            False
+            (Shard_generation_blob index shard new_generation)
+            (Shard_generation_content (with_added_snapshot history (snapshot_name_of snapshot) files))
+            (shard_store shared)"
+    and records': "records' = records
+        ((index, shard) \<mapsto> Report_result snapshot index shard new_generation history)"
+    and shared': "shared' = shared\<lparr>
+      shard_store    := repository_store',
+      chosen_uuids   := insert new_generation (chosen_uuids shared),
+      overwrote_blob := (overwrote_blob shared
+                         \<or> shard_store shared (Shard_generation_blob index shard new_generation) \<noteq> None)
+    \<rparr>"
+    unfolding write_clone_generation_blob_def by blast
+  from write_blob_overwrite[OF written] shared' records'
+  show ?thesis
+    by (intro exI[of _ "(index, shard)"]) auto
+next
   fix snapshot index shard new
   assume "report_shard_result snapshot index shard new records shared records' shared'"
   then show ?thesis unfolding report_shard_result_def
@@ -353,6 +407,61 @@ next
   next
     assume "abandon_shard_snapshot snapshot index shard records shared records' shared'"
     then show ?thesis unfolding abandon_shard_snapshot_def answer_shard_status_def
+      by (intro exI[of _ "(index, shard)"]) auto
+  next
+    assume "fail_write_clone_snapshot_blob snapshot index shard records shared records' shared'"
+    then obtain history files repository_store' where
+      written: "(Write_failed, repository_store') \<in> write_blob
+                                                        False
+                                                        (Shard_snapshot_blob index shard snapshot)
+                                                        (Shard_snapshot_content files)
+                                                        (shard_store shared)"
+      and "records' = records((index, shard) := None)"
+      and "shared' = answer_shard_status
+                         snapshot
+                         index
+                         shard
+                         (shared\<lparr>
+                           shard_store    := repository_store',
+                           overwrote_blob := (overwrote_blob shared
+                                              \<or> shard_store shared (Shard_snapshot_blob
+                                                                        index
+                                                                        shard
+                                                                        snapshot) \<noteq> None)
+                         \<rparr>)"
+      unfolding fail_write_clone_snapshot_blob_def by blast
+    with failed_write_frame[OF written] show ?thesis unfolding answer_shard_status_def
+      by (intro exI[of _ "(index, shard)"]) auto
+  next
+    assume "fail_write_clone_generation_blob snapshot index shard records shared records' shared'"
+    then obtain history files new_generation repository_store' where
+      written: "(Write_failed, repository_store') \<in> write_blob
+                                                        False
+                                                        (Shard_generation_blob
+                                                             index
+                                                             shard
+                                                             new_generation)
+                                                        (Shard_generation_content (with_added_snapshot
+                                                                                       history
+                                                                                       (snapshot_name_of snapshot)
+                                                                                       files))
+                                                        (shard_store shared)"
+      and "records' = records((index, shard) := None)"
+      and "shared' = answer_shard_status
+                         snapshot
+                         index
+                         shard
+                         (shared\<lparr>
+                           shard_store    := repository_store',
+                           chosen_uuids   := insert new_generation (chosen_uuids shared),
+                           overwrote_blob := (overwrote_blob shared
+                                              \<or> shard_store shared (Shard_generation_blob
+                                                                        index
+                                                                        shard
+                                                                        new_generation) \<noteq> None)
+                         \<rparr>)"
+      unfolding fail_write_clone_generation_blob_def by blast
+    with failed_write_frame[OF written] show ?thesis unfolding answer_shard_status_def
       by (intro exI[of _ "(index, shard)"]) auto
   qed
 qed

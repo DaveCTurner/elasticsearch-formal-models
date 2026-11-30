@@ -1,5 +1,5 @@
 theory Root_Protocol_Footprint
-  imports Root_Protocol_Contract Repository_Data_Footprints
+  imports Root_Protocol_Contract Snapshots_Base.Repository_Data_Footprints
 begin
 
 section \<open>The footprint of the root protocol\<close>

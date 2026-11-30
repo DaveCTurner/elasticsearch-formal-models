@@ -1,5 +1,5 @@
 theory Root_Protocol_Fault_Rules
-  imports Root_Protocol_Guarantees Root_Protocol_Footprint Repository_Data_Footprints
+  imports Root_Protocol_Guarantees Root_Protocol_Footprint Snapshots_Base.Repository_Data_Footprints
 begin
 
 section \<open>The root protocol under an ambiguous write and the resolution of the root generation\<close>

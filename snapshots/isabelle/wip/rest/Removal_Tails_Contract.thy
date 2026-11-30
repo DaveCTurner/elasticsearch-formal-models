@@ -1,5 +1,5 @@
 theory Removal_Tails_Contract
-  imports Snapshots_Base.Contract_Events Snapshots_Base.Boundary_Events Repository_Data_Remove
+  imports Snapshots_Base.Contract_Events Snapshots_Base.Boundary_Events Snapshots_Base.Repository_Data_Remove
 begin
 
 section \<open>The removal tails as a component: state, rules, rely and guarantee\<close>

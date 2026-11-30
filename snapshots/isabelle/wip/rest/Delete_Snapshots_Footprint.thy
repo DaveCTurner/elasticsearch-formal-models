@@ -1,5 +1,5 @@
 theory Delete_Snapshots_Footprint
-  imports Delete_Snapshots_Contract Repository_Data_Footprints
+  imports Delete_Snapshots_Contract Snapshots_Base.Repository_Data_Footprints
 begin
 
 section \<open>The footprint of the snapshot delete\<close>

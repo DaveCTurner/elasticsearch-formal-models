@@ -1,5 +1,5 @@
 theory Root_Protocol_Contract
-  imports Snapshots_Base.Contract_Events Snapshots_Base.Boundary_Events Snapshots_Base.Cluster_State Repository_Data_References
+  imports Snapshots_Base.Contract_Events Snapshots_Base.Boundary_Events Snapshots_Base.Cluster_State Snapshots_Base.Repository_Data_References
 begin
 
 section \<open>The root protocol as a component: state, rules, rely and guarantee\<close>

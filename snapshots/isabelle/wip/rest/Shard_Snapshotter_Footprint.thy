@@ -1,5 +1,5 @@
 theory Shard_Snapshotter_Footprint
-  imports Shard_Snapshotter_Rely Shard_Snapshotter_Writes Repository_Data_Footprints
+  imports Shard_Snapshotter_Rely Shard_Snapshotter_Writes Snapshots_Base.Repository_Data_Footprints
 begin
 
 section \<open>The footprint of the shard snapshotter\<close>
@@ -98,6 +98,17 @@ next
                             = blob_children store (Shard_snapshot_blob index shard snapshot)"
     by (rule blob_children_same_content)
   ultimately show ?thesis using Report_result by simp
+next
+  case (Clone_write_snapshot snapshot index shard history files)
+  then show ?thesis by simp
+next
+  case (Clone_write_generation snapshot index shard history files)
+  with assms have snap: "store' (Shard_snapshot_blob index shard snapshot)
+                          = store (Shard_snapshot_blob index shard snapshot)" by simp
+  then have "blob_children store' (Shard_snapshot_blob index shard snapshot)
+              = blob_children store (Shard_snapshot_blob index shard snapshot)"
+    by (rule blob_children_same_content)
+  with Clone_write_generation show ?thesis by simp
 qed
 
 subsection \<open>Where the footprint changes\<close>

@@ -54,10 +54,10 @@ lemma rewrite_generations_snapshot: "snapshot (rewrite_generations finished entr
 lemma sip_step_entry_snapshots:
   assumes "sip_step state event state'"
   shows "entry_snapshots state' \<subseteq> entry_snapshots state
-         \<union> (case event of Some (Create_snapshot snapshot_id keys) \<Rightarrow> {snapshot_id} | _ \<Rightarrow> {})"
+         \<union> (case event of Some (Create_snapshot snapshot_id source keys) \<Rightarrow> {snapshot_id} | _ \<Rightarrow> {})"
   using assms
 proof (cases rule: sip_step.cases)
-  case (create_snapshot snapshot_id keys)
+  case (create_snapshot snapshot_id source keys)
   then show ?thesis by (auto simp: entry_snapshots_map)
 next
   case (update_shard_snapshot_status snapshot_id index shard generation before entry after previous)
@@ -256,12 +256,12 @@ qed
 lemma sip_step_entries_grow:
   assumes "sip_step state event state'" and "entry' \<in> set (entries state')"
   shows "(\<exists>entry \<in> set (entries state). entry_grows entry entry')
-         \<or> (\<exists>snapshot_id keys. event = Some (Create_snapshot snapshot_id keys)
+         \<or> (\<exists>snapshot_id source keys. event = Some (Create_snapshot snapshot_id source keys)
                                \<and> snapshot entry' = snapshot_id
                                \<and> (\<forall>key. shards entry' key \<noteq> None \<longrightarrow> key \<in> keys))"
   using assms(1)
 proof (cases rule: sip_step.cases)
-  case (create_snapshot snapshot_id keys)
+  case (create_snapshot snapshot_id source keys)
   with assms(2) show ?thesis by (auto dest: entry_grows_in split: if_splits)
 next
   case (update_shard_snapshot_status snapshot_id index shard generation before entry after previous)

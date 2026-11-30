@@ -1,5 +1,5 @@
 theory Finalizer_Footprint
-  imports Finalizer_Contract Repository_Data_Footprints
+  imports Finalizer_Contract Snapshots_Base.Repository_Data_Footprints
 begin
 
 section \<open>The footprint of the finalizer\<close>

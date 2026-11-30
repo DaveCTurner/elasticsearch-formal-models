@@ -1,5 +1,5 @@
 theory Shard_Snapshotter_Rely
-  imports Shard_Snapshotter_Contract
+  imports Snapshots_Base.Shard_Snapshotter_Contract
 begin
 
 section \<open>The environment keeps the guarantee\<close>
@@ -144,6 +144,29 @@ lemma rely_kept_not_generation:
   using assms unfolding rely_shard_confined_def by metis
 
 text \<open>
+  The stored data blobs that a history lists stay present when the environment removes none of them
+  and replaces none.
+\<close>
+
+lemma history_present_after_rely:
+  assumes "\<forall>blob_name. blob_shard blob_name \<noteq> None \<longrightarrow> store blob_name \<noteq> None \<longrightarrow>
+           store' blob_name = store blob_name \<or> store' blob_name = None"
+    and "stored_data_blobs index shard (listed_files history) \<subseteq> present_blobs store"
+    and "\<forall>blob_name \<in> stored_data_blobs index shard (listed_files history).
+           store blob_name \<noteq> None \<longrightarrow> store' blob_name \<noteq> None"
+  shows "stored_data_blobs index shard (listed_files history) \<subseteq> present_blobs store'"
+proof
+  fix blob_name
+  assume member: "blob_name \<in> stored_data_blobs index shard (listed_files history)"
+  then obtain data_uuid where "blob_name = Data_blob index shard data_uuid"
+    by (auto simp: stored_data_blobs_def)
+  moreover from member assms(2) have old: "blob_name \<in> present_blobs store" by blast
+  moreover from assms(3) member old have "store' blob_name \<noteq> None" by (auto simp: present_blobs_def)
+  ultimately show "blob_name \<in> present_blobs store'"
+    by (intro present_blob_stays[OF assms(1)]) simp_all
+qed
+
+text \<open>
   The clause of a record's position is kept by a rely step: the status stays, and the blobs the
   record relies on stay, with their content.
 \<close>
@@ -275,6 +298,27 @@ proof -
     moreover have "shard_snapshot_blob_ok (shard_store shared') index shard snapshot"
       using snapshot_ok_after_rely[OF snapshot_ok conf] stays Report_result by auto
     ultimately show ?thesis using Report_result by simp
+  next
+    case (Clone_write_snapshot snapshot index shard history files)
+    with assms(1) have present: "stored_data_blobs index shard (listed_files history)
+                                   \<subseteq> present_blobs (shard_store shared)"
+      and pend: "shard_assigned shared snapshot index shard" by simp_all
+    from assigned[OF _ pend] Clone_write_snapshot have "shard_assigned shared' snapshot index shard" by simp
+    moreover have "stored_data_blobs index shard (listed_files history) \<subseteq> present_blobs (shard_store shared')"
+      by (rule history_present_after_rely[OF conf present]) (use stays Clone_write_snapshot in simp)
+    ultimately show ?thesis using Clone_write_snapshot by simp
+  next
+    case (Clone_write_generation snapshot index shard history files)
+    with assms(1) have present: "stored_data_blobs index shard (listed_files history)
+                                   \<subseteq> present_blobs (shard_store shared)"
+      and snapshot_ok: "shard_snapshot_blob_ok (shard_store shared) index shard snapshot"
+      and pend: "shard_assigned shared snapshot index shard" by simp_all
+    from assigned[OF _ pend] Clone_write_generation have "shard_assigned shared' snapshot index shard" by simp
+    moreover have "stored_data_blobs index shard (listed_files history) \<subseteq> present_blobs (shard_store shared')"
+      by (rule history_present_after_rely[OF conf present]) (use stays Clone_write_generation in auto)
+    moreover have "shard_snapshot_blob_ok (shard_store shared') index shard snapshot"
+      using snapshot_ok_after_rely[OF snapshot_ok conf] stays Clone_write_generation by auto
+    ultimately show ?thesis using Clone_write_generation by simp
   qed
 qed
 
@@ -317,6 +361,17 @@ proof -
       by simp_all
     from rely_kept[OF assms(3) _ _ gen_present] rely_kept[OF assms(3) _ _ written_present]
       content written entry built fresh Report_result show ?thesis by auto
+  next
+    case (Clone_write_snapshot snapshot index shard history files)
+    with assms(1) show ?thesis by simp
+  next
+    case (Clone_write_generation snapshot index shard history files)
+    with assms(1) have written: "shard_store shared (Shard_snapshot_blob index shard snapshot)
+                                 = Some (Shard_snapshot_content files)"
+      and rest: "files \<subseteq> listed_files history \<and> history (snapshot_name_of snapshot) = None" by simp_all
+    from stays Clone_write_generation written
+    have "shard_store shared' (Shard_snapshot_blob index shard snapshot) \<noteq> None" by simp
+    from rely_kept[OF assms(3) _ _ this] written rest Clone_write_generation show ?thesis by auto
   qed simp_all
 qed
 

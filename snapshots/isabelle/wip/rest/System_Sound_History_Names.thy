@@ -43,7 +43,7 @@ lemma link_history_sound_initial:
 subsection \<open>Names\<close>
 
 lemma sip_step_create_name:
-  assumes "sip_step state (Some (Create_snapshot snapshot_id keys)) state'"
+  assumes "sip_step state (Some (Create_snapshot snapshot_id source keys)) state'"
   shows "\<forall>entry \<in> set (entries state). snapshot_name_of (snapshot entry) \<noteq> snapshot_name_of snapshot_id"
   using assms by (cases rule: sip_step.cases) auto
 
@@ -55,7 +55,7 @@ lemma system_step_sip_names:
 
 lemma names_step_data:
   assumes inj: "inj_on snapshot_name_of (snapshots data \<union> entry_snapshots (system_sip sys))"
-    and fresh_data: "\<forall>snapshot_id keys. event = Some (Create_snapshot snapshot_id keys)
+    and fresh_data: "\<forall>snapshot_id source keys. event = Some (Create_snapshot snapshot_id source keys)
                        \<longrightarrow> snapshot_name_of snapshot_id \<notin> snapshot_name_of ` snapshots data"
     and step: "sip_step (system_sip sys) event sip_after"
   shows "inj_on snapshot_name_of (snapshots data \<union> entry_snapshots sip_after)"
@@ -67,7 +67,7 @@ next
   case (Some sip_event)
   show ?thesis
   proof (cases sip_event)
-    case (Create_snapshot snapshot_id keys)
+    case (Create_snapshot snapshot_id source keys)
     with Some step have names: "\<forall>entry \<in> set (entries (system_sip sys)).
                                  snapshot_name_of (snapshot entry) \<noteq> snapshot_name_of snapshot_id"
       by (simp add: sip_step_create_name)

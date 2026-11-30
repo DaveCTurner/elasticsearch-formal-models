@@ -191,10 +191,10 @@ proof
     from dom named have "shards entry (index, shard) \<noteq> None" by blast
     with old_member show ?thesis unfolding entry_indices_def by blast
   next
-    assume "\<exists>snapshot_id keys. event = Some (Create_snapshot snapshot_id keys)
+    assume "\<exists>snapshot_id source keys. event = Some (Create_snapshot snapshot_id source keys)
                                \<and> snapshot entry' = snapshot_id
                                \<and> (\<forall>key. shards entry' key \<noteq> None \<longrightarrow> key \<in> keys)"
-    then obtain snapshot_id keys where event: "event = Some (Create_snapshot snapshot_id keys)"
+    then obtain snapshot_id keys where event: "event = Some (Create_snapshot snapshot_id source keys)"
       and keyed: "\<forall>key. shards entry' key \<noteq> None \<longrightarrow> key \<in> keys" by blast
     from keyed named have "(index, shard) \<in> keys" by blast
     then have "index \<in> fst ` keys" by (auto intro: image_eqI[of index fst "(index, shard)"])
