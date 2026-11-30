@@ -4,6 +4,7 @@ lemma generation_ok_after_rely L41-L84
 lemma snapshot_ok_after_rely L86-L129
 lemma rely_kept L131-L135
 lemma rely_kept_not_generation L139-L144
-lemma position_after_rely L151-L279
-lemma entries_agree_after_rely L281-L321
-lemma shard_guarantee_after_rely L328-L411
+lemma history_present_after_rely L151-L167
+lemma position_after_rely L174-L324
+lemma entries_agree_after_rely L326-L378
+lemma shard_guarantee_after_rely L385-L468

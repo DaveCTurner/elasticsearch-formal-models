@@ -71,7 +71,7 @@ names and invariants earlier ones chose.
 | M9.4 | (brief later) | `zombie_write` step: prove A19 mechanically (88 `system_step.cases` proofs gain a case) | todo |
 | M9-R | M9-R.md | Review and refactor M9 | done 8d330dc |
 | M9-C | M9-C.md | Contract review of M9 | done e9cf367 |
-| M10.1 | [M10-1.md](M10-1.md) | Clone a snapshot (SIP-G7 clones, the shard clone in the shard snapshotter; D124, D125) | done (hash in git log) |
+| M10.1 | [M10-1.md](M10-1.md) | Clone a snapshot (SIP-G7 clones, the shard clone in the shard snapshotter; D124, D125) | done (2311f4d) |
 
 Status values: todo, running, done (with commit hash), blocked (see `<id>-notes.md`).
 
