@@ -15,12 +15,16 @@ text \<open>
 
   \<^item> The model's steps (@{const system_step}): the master, the shard snapshotters, the finalizer, the
     delete, the removal tails, the restores, the root protocol and the cluster-state update that
-    commits a finalize or a delete are the only actors. The failure rules of the shard and the node, and the takeover of an older session's
-    snapshots and deletions, are not modelled: the theorems say nothing about executions with them.
-    The zombie master (a deposed master whose operations still write, and whose cluster-state tasks
-    fail) is in @{text System_Zombies}, where every theorem is restated. One cluster writes the repository (A4), and
-    cluster-state updates are linearizable compare-and-set (A2), so one task is one step and the
-    write slot has one holder.
+    commits a finalize or a delete are the only actors. The steps include the failure outcomes of the
+    blob store: an ambiguous write that took effect but was reported failed, a write that leaves a
+    partial blob, a bulk delete that removes only some blobs, a root write that lands late, a failed
+    finalize, a failed delete and the resolution of an indeterminate root generation (JAVA-6). The failure of
+    a shard or a node and the takeover of an older session's snapshots and deletions are not modelled: the
+    theorems say nothing about executions with them. The zombie master (a deposed master whose operations
+    still write, and whose cluster-state tasks fail) is in @{text System_Zombies}, where every theorem is
+    restated; a new master starts only when no snapshot, deletion or cleanup is in the cluster state (A16).
+    One cluster writes the repository (A4), and cluster-state updates are linearizable
+    compare-and-set (A2), so one task is one step and the write slot has one holder.
   \<^item> A9 and JAVA-4: a write that creates a blob on a store that is not atomic may fail and leave a partial
     blob, and the overwrite of an existing blob is atomic. The root generation blob is written atomically.
     A blob is referenced only after its writer was told success (@{text written_before_referenced}).
@@ -43,14 +47,30 @@ text \<open>
     data, encoded as @{const restore_starts_safe}), JAVA-10 (the delete's commit preserves the index ids of
     the entries), JAVA-12 (the create's data matches the repository metadata). JAVA-11 (a delete that
     survives a loss and regain of mastership) is not an issue, and is a proof obligation of the takeover model.
+  \<^item> Assumptions found by the model about behaviour the Java may not guarantee, each a candidate Java
+    issue recorded in @{text "JAVA_ISSUES.md"} and asked of the maintainer in
+    @{text "doc/questions-for-maintainer.md"}: JAVA-13 and A13 (a restore starts only when no root blob lies
+    above the safe generation, because an ambiguously failed delete whose root a later write adopts
+    would otherwise let a later delete drop an index under the running restore); JAVA-14 and A14 (a
+    create refuses the name of a snapshot in an unresolved root, because the name is checked when a
+    create starts and not when it finalizes); A15 (the root generation blob is written atomically);
+    A17 (a late write of a data, metadata or shard generation blob has a fresh name, so it only leaks).
+    The remaining open questions are Q1 to Q6 of that file, each with the model's standing answer.
   \<^item> The remaining modelling guards, which restrict the executions: the delete's targets are among the
     snapshots of the data it reads (@{text "targets \<subseteq> snapshots old"}), @{const restore_starts_safe}
     (JAVA-9), @{const create_indices_ok} (JAVA-12) and @{text create_name_ok}. The guards on the start of
     a finalize and of a delete that say the data is intact and sound are proved implied by every request
     the master can send (@{thm finalize_start_guards_implied}, @{thm delete_start_guards_implied}).
 
-  The headline theorems of the plan that are not here: @{text failed_shard_not_claimed} (it needs the failure
-  rules) and @{text remote_observed_snapshot_restorable} (it needs the remote reader).
+  \<^bold>\<open>What changed under failures.\<close> Every theorem below holds with its stated form, except
+  @{text no_lost_updates}: a write that lands late at a generation the safe generation has already
+  reached creates a stale root whose data lacks a later finalized snapshot, so the statement admits
+  either the snapshot in the written data or a written blob that is an in-flight write at a generation not
+  above the safe generation; such a root is never the greatest above the safe generation, so no
+  resolution adopts it.
+
+  The headline theorems of the plan that are not here: @{text failed_shard_not_claimed} (it needs the failure of a shard
+  and a node) and @{text remote_observed_snapshot_restorable} (it needs the remote reader).
 \<close>
 
 subsection \<open>The repository is never corrupted\<close>
