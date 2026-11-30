@@ -70,7 +70,7 @@ names and invariants earlier ones chose.
 | M9.3 | [M9-3.md](M9-3.md) | The abort of an in-progress snapshot by a delete (SIP-G8), `scheduling_exclusion` re-run, PAUSED shard and resume on a second node (JAVA-2 as written) | done (abort built; pause and resume covered by the existing abandon and publish steps, D122; e7b5481) |
 | M9.4 | (brief later) | `zombie_write` step: prove A19 mechanically (88 `system_step.cases` proofs gain a case) | todo |
 | M9-R | M9-R.md | Review and refactor M9 | done 8d330dc |
-| M9-C | M9-C.md | Contract review of M9 | todo |
+| M9-C | M9-C.md | Contract review of M9 | done e9cf367 |
 
 Status values: todo, running, done (with commit hash), blocked (see `<id>-notes.md`).
 
