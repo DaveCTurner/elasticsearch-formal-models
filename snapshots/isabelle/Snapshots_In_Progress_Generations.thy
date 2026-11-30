@@ -640,6 +640,88 @@ proof -
   qed
 qed
 
+lemma generations_fresh_failed:
+  assumes queueing: "queueing state" and fresh: "generations_fresh used state"
+    and split: "entries state = before @ entry # after"
+    and init: "shards entry key = Some (Shard_init previous)"
+  shows "generations_fresh used
+    (state\<lparr>entries := before @ entry\<lparr>shards := (shards entry)(key \<mapsto> Shard_failed)\<rparr>
+       # hand_over_shard key previous after\<rparr>)"
+proof -
+  let ?new_entries = "before @ entry\<lparr>shards := (shards entry)(key \<mapsto> Shard_failed)\<rparr>
+        # hand_over_shard key previous after"
+  have chain_other: "\<And>other. other \<noteq> key \<Longrightarrow> chain other ?new_entries = chain other (entries state)"
+  proof -
+    fix other assume other: "other \<noteq> key"
+    from chain_hand_over_other[OF other, of previous after] split
+    show "chain other ?new_entries = chain other (entries state)"
+      by (simp add: chain_append other split: option.splits)
+  qed
+  have chain_key_old: "chain key (entries state) = chain key before @ Shard_init previous # chain key after"
+    using split init by (simp add: chain_append)
+  have chain_key_new: "chain key ?new_entries =
+      chain key before @ Shard_failed # start_first_queued previous (chain key after)"
+    by (simp add: chain_append chain_hand_over)
+  have sorted_old: "sorted_wrt chain_before (chain key before @ Shard_init previous # chain key after)"
+    using queueing_sorted[OF queueing, of key] chain_key_old by simp
+  from chain_around_init[OF sorted_old]
+  have after_queued: "set (chain key after) \<subseteq> {Shard_queued}" by blast
+  have rest_nonsuccess: "\<forall>status \<in> set (Shard_failed # start_first_queued previous (chain key after)).
+                          \<forall>other_generation. status \<noteq> Shard_success other_generation"
+    using queued_tail_cases[OF after_queued, of previous] by auto
+  from generations_fresh_sorted[OF fresh, of key] chain_key_old
+  have order_old: "sorted_wrt (success_pair (repository_shard_generations state key))
+                     (chain key before @ Shard_init previous # chain key after)" by simp
+  have order_before: "sorted_wrt (success_pair (repository_shard_generations state key)) (chain key before)"
+    using order_old by (simp add: sorted_wrt_append)
+  show ?thesis
+    unfolding generations_fresh_def success_chain_ordered_def generations_used_def
+  proof (intro conjI allI impI)
+    fix other
+    show "sorted_wrt (success_pair (repository_shard_generations (state\<lparr>entries := ?new_entries\<rparr>) other))
+            (chain other (entries (state\<lparr>entries := ?new_entries\<rparr>)))"
+    proof (cases "other = key")
+      case False
+      with chain_other generations_fresh_sorted[OF fresh, of other]
+      show ?thesis by simp
+    next
+      case True
+      have cross: "\<forall>earlier \<in> set (chain key before).
+                     \<forall>later \<in> set (Shard_failed # start_first_queued previous (chain key after)).
+                       success_pair (repository_shard_generations state key) earlier later"
+        using rest_nonsuccess by (auto intro: success_pair_right)
+      have tail_sorted: "sorted_wrt (success_pair (repository_shard_generations state key))
+                           (Shard_failed # start_first_queued previous (chain key after))"
+        using rest_nonsuccess by (auto intro: success_pair_right sorted_nonsuccess)
+      from True show ?thesis
+        using chain_key_new order_before cross tail_sorted by (simp add: sorted_wrt_append)
+    qed
+  next
+    fix other other_generation
+    assume "Shard_success other_generation
+              \<in> set (chain other (entries (state\<lparr>entries := ?new_entries\<rparr>)))"
+    then have member_new: "Shard_success other_generation \<in> set (chain other ?new_entries)" by simp
+    show "other_generation \<in> used"
+    proof (cases "other = key")
+      case False
+      with member_new chain_other have "Shard_success other_generation \<in> set (chain other (entries state))" by simp
+      with generations_fresh_success_used[OF fresh]
+      show ?thesis by blast
+    next
+      case True
+      with member_new chain_key_new rest_nonsuccess
+      have "Shard_success other_generation \<in> set (chain key before)" by auto
+      then have "Shard_success other_generation \<in> set (chain key (entries state))" using chain_key_old by simp
+      with generations_fresh_success_used[OF fresh] True
+      show ?thesis by blast
+    qed
+  next
+    fix other
+    from generations_fresh_repository_used[OF fresh, of other]
+    show "repository_shard_generations (state\<lparr>entries := ?new_entries\<rparr>) other \<in> used" by auto
+  qed
+qed
+
 lemma success_pair_rebase:
   assumes "success_pair old_generation (Shard_success finished_generation) first"
     and "success_pair old_generation (Shard_success finished_generation) second"
@@ -703,6 +785,43 @@ proof -
              Some (Shard_success finished_generation) \<Rightarrow> finished_generation
            | _ \<Rightarrow> repository_shard_generations state key)"
     by (simp add: finalize_snapshot_state_def Let_def)
+  have terminal_cases: "\<And>key. (\<forall>generation. shards finished key \<noteq> Some (Shard_success generation))
+      \<or> (\<exists>generation. shards finished key = Some (Shard_success generation))"
+    by blast
+  have inert_old: "\<And>key. (\<forall>generation. shards finished key \<noteq> Some (Shard_success generation)) \<Longrightarrow>
+      \<exists>middle. (middle = [] \<or> middle = [Shard_failed])
+        \<and> chain key (entries state) = chain key before @ middle @ chain key after"
+  proof -
+    fix key assume inert: "\<forall>generation. shards finished key \<noteq> Some (Shard_success generation)"
+    show "\<exists>middle. (middle = [] \<or> middle = [Shard_failed])
+        \<and> chain key (entries state) = chain key before @ middle @ chain key after"
+    proof (cases "shards finished key")
+      case None
+      then show ?thesis using split by (intro exI[of _ "[]"]) (simp add: chain_append)
+    next
+      case (Some status)
+      with completed[unfolded completed_def] have "terminal_status status" by blast
+      with Some inert show ?thesis using split
+        by (cases status) (auto simp: terminal_status_def chain_append intro: exI[of _ "[]"] exI[of _ "[Shard_failed]"])
+    qed
+  qed
+  have inert_new: "\<And>key. (\<forall>generation. shards finished key \<noteq> Some (Shard_success generation)) \<Longrightarrow>
+      chain key (entries (finalize_snapshot_state state before finished after new_generation)) = chain key before @ chain key after
+      \<and> repository_shard_generations (finalize_snapshot_state state before finished after new_generation) key
+          = repository_shard_generations state key"
+  proof -
+    fix key assume inert: "\<forall>generation. shards finished key \<noteq> Some (Shard_success generation)"
+    have "\<And>status. rewrite_status finished key status = status"
+      using inert by (auto simp: rewrite_status_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+    then have "map (rewrite_status finished key) (chain key before) = chain key before" by (intro map_idI) simp
+    moreover have "repository_shard_generations (finalize_snapshot_state state before finished after new_generation) key
+        = repository_shard_generations state key"
+      using inert by (auto simp: repository_new split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+    ultimately show "chain key (entries (finalize_snapshot_state state before finished after new_generation)) = chain key before @ chain key after
+      \<and> repository_shard_generations (finalize_snapshot_state state before finished after new_generation) key
+          = repository_shard_generations state key"
+      by (simp add: chain_new)
+  qed
   show ?thesis
     unfolding generations_fresh_def success_chain_ordered_def generations_used_def
   proof (intro conjI allI impI)
@@ -712,26 +831,28 @@ proof -
     show "sorted_wrt (success_pair (repository_shard_generations
               (finalize_snapshot_state state before finished after new_generation) key))
             (chain key (entries (finalize_snapshot_state state before finished after new_generation)))"
-    proof (cases "shards finished key")
-      case None
-      then have eq1: "chain key (entries state) = chain key before @ chain key after"
-        using split by (simp add: chain_append)
-      have eq2: "map (rewrite_status finished key) (chain key before) = chain key before"
-        by (intro map_idI) (simp add: rewrite_status_def None)
-      show ?thesis using None old eq1 eq2 by (simp add: chain_new repository_new)
+    proof (cases "\<exists>generation. shards finished key = Some (Shard_success generation)")
+      case False
+      then have inert: "\<forall>generation. shards finished key \<noteq> Some (Shard_success generation)" by blast
+      from inert_old[OF inert] obtain middle where "chain key (entries state) = chain key before @ middle @ chain key after" by blast
+      with old have "sorted_wrt (success_pair (repository_shard_generations state key)) (chain key before @ middle @ chain key after)"
+        by simp
+      then have "sorted_wrt (success_pair (repository_shard_generations state key)) (chain key before @ chain key after)"
+        by (simp add: sorted_wrt_append)
+      then show ?thesis using inert_new[OF inert] by simp
     next
-      case (Some status)
-      with completed obtain finished_generation where success: "shards finished key = Some (Shard_success finished_generation)"
-        unfolding completed_def by blast
+      case True
+      then obtain finished_generation where success: "shards finished key = Some (Shard_success finished_generation)" by blast
       have chain_old: "chain key (entries state) = chain key before @ Shard_success finished_generation # chain key after"
         using split success by (simp add: chain_append)
       have sorted_chain: "sorted_wrt chain_before (chain key before @ Shard_success finished_generation # chain key after)"
         using queueing_sorted[OF queueing, of key] chain_old by simp
       from chain_around_success(1)[OF sorted_chain]
-      have before_success: "\<forall>status \<in> set (chain key before). \<exists>other. status = Shard_success other" .
+      have before_done: "\<forall>status \<in> set (chain key before). completed_link status" .
       have rewritten: "\<forall>status \<in> set (map (rewrite_status finished key) (chain key before)).
-                         status = Shard_success finished_generation"
-        using before_success success by (auto simp: rewrite_status_def)
+                         status = Shard_success finished_generation \<or> status = Shard_failed"
+        using before_done success
+        by (auto simp: rewrite_status_def completed_link_def)
       from old chain_old have order: "sorted_wrt (success_pair (repository_shard_generations state key))
             (chain key before @ Shard_success finished_generation # chain key after)" by simp
       then have order_tail: "sorted_wrt (success_pair (repository_shard_generations state key))
@@ -772,17 +893,18 @@ proof -
         fix first second
         assume "first \<in> set (map (rewrite_status finished key) (chain key before))"
           "second \<in> set (map (rewrite_status finished key) (chain key before))"
-        with rewritten have "first = Shard_success finished_generation" "second = Shard_success finished_generation" by blast+
-        then show "success_pair finished_generation first second" by (simp add: success_pair_success)
+        with rewritten have "first = Shard_success finished_generation \<or> first = Shard_failed"
+          "second = Shard_success finished_generation \<or> second = Shard_failed" by blast+
+        then show "success_pair finished_generation first second" by (auto simp: success_pair_success success_pair_def)
       qed
       have cross: "\<forall>first \<in> set (map (rewrite_status finished key) (chain key before)).
                     \<forall>second \<in> set (chain key after). success_pair finished_generation first second"
       proof (intro ballI)
         fix first second
         assume "first \<in> set (map (rewrite_status finished key) (chain key before))"
-        with rewritten have first: "first = Shard_success finished_generation" by blast
-        show "success_pair finished_generation first second"
-          unfolding first by (cases second) (simp_all add: success_pair_def)
+        with rewritten have first: "first = Shard_success finished_generation \<or> first = Shard_failed" by blast
+        then show "success_pair finished_generation first second"
+          by (cases second) (auto simp: success_pair_def)
       qed
       have ordered_new: "sorted_wrt (success_pair finished_generation)
             (map (rewrite_status finished key) (chain key before) @ chain key after)"
@@ -811,17 +933,18 @@ proof -
       with member obtain status where status: "status \<in> set (chain key before)"
         and rewritten: "rewrite_status finished key status = Shard_success generation" by auto
       show ?thesis
-      proof (cases "shards finished key")
-        case None
-        with rewritten have "status = Shard_success generation" by (simp add: rewrite_status_def)
+      proof (cases "\<exists>finished_generation. shards finished key = Some (Shard_success finished_generation)")
+        case False
+        then have "\<And>other. rewrite_status finished key other = other"
+          by (auto simp: rewrite_status_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+        with rewritten have "status = Shard_success generation" by simp
         with status have "Shard_success generation \<in> set (chain key (entries state))"
           by (intro chain_members_split[OF split]) simp
         with generations_fresh_success_used[OF fresh]
         show ?thesis by blast
       next
-        case (Some other)
-        with completed obtain finished_generation where success: "shards finished key = Some (Shard_success finished_generation)"
-          unfolding completed_def by blast
+        case True
+        then obtain finished_generation where success: "shards finished key = Some (Shard_success finished_generation)" by blast
         have "Shard_success finished_generation \<in> set (chain key (entries state))"
           using split success by (simp add: chain_append)
         with generations_fresh_success_used[OF fresh]
@@ -850,13 +973,13 @@ proof -
                                             finished
                                             after
                                             new_generation) key \<in> used"
-    proof (cases "shards finished key")
-      case None
-      then show ?thesis using generations_fresh_repository_used[OF fresh, of key] by (simp add: repository_new)
+    proof (cases "\<exists>finished_generation. shards finished key = Some (Shard_success finished_generation)")
+      case False
+      then have "\<forall>generation. shards finished key \<noteq> Some (Shard_success generation)" by blast
+      from inert_new[OF this] generations_fresh_repository_used[OF fresh, of key] show ?thesis by simp
     next
-      case (Some status)
-      with completed obtain finished_generation where success: "shards finished key = Some (Shard_success finished_generation)"
-        unfolding completed_def by blast
+      case True
+      then obtain finished_generation where success: "shards finished key = Some (Shard_success finished_generation)" by blast
       have "Shard_success finished_generation \<in> set (chain key (entries state))"
         using split success by (simp add: chain_append)
       with generations_fresh_success_used[OF fresh]
@@ -1008,12 +1131,11 @@ next
   next
   case (update_shard_snapshot_failed snapshot_id index shard before entry after previous)
   note rule = update_shard_snapshot_failed
-  from reported[of snapshot_id index shard generation] rule
-  have new: "generation \<notin> used" "generation \<in> used'" by simp_all
   from rule have split: "entries state = before @ entry # after"
     and init: "shards entry (index, shard) = Some (Shard_init previous)" by blast+
-  from generations_fresh_update[OF queueing fresh split init new(1) sub new(2)]
-  show ?thesis using rule by simp
+  from generations_fresh_failed[OF queueing fresh split init]
+  have "generations_fresh used state'" using rule by simp
+  then show ?thesis using sub by (auto intro: generations_fresh_same)
 next
   case (finalize_snapshot_done snapshot_id generation before entry after)
   note rule = finalize_snapshot_done
