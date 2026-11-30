@@ -266,8 +266,9 @@ proof -
       with reg_old at' show ?thesis by simp
     next
       assume member: "adopted \<in> system_unresolved sys"
-      from shape[unfolded link_unresolved_shape_def, rule_format, OF member reg_old]
-      show ?thesis using member at' by blast
+      note sh = shape[unfolded link_unresolved_shape_def, rule_format, OF member reg_old]
+      show ?thesis
+        by (rule disjI2, rule disjI2, rule disjI2, rule exI[of _ adopted], intro conjI member sh at')
     qed
   qed
 qed

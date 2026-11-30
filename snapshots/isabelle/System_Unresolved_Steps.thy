@@ -17,6 +17,6 @@ lemma link_unresolved_step:
     and "finalizer_guarantee (system_finalize sys') (finalize_view (system_common sys'))"
     and "system_step participants sys sys'"
   shows "link_unresolved sys'"
-  sorry
+  oops
 
 end
