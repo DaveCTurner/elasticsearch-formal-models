@@ -493,12 +493,17 @@ lemma system_step_delete_generations:
                   shared'
               \<and> (\<forall>uuid. uuid \<in> chosen_uuids shared' \<longrightarrow> uuid \<notin> chosen_uuids (system_common sys)
                        \<longrightarrow> uuid \<in> chosen_uuids (system_common sys'))
-              \<and> system_shard sys' = system_shard sys)"
+              \<and> system_shard sys' = system_shard sys)
+         \<or> system_delete sys' = None"
   using assms
 proof (cases rule: system_step.cases)
   case (delete_alone delete_after shared_after)
   then show ?thesis
     by (intro disjI2 exI[of _ None] exI[of _ shared_after] conjI) (auto simp: delete_inject_def)
+next
+  case (delete_write_failed key delete_after shared_after sip_after)
+  then have "delete_after = None" using dc_g3_failed_delete_ends by blast
+  with delete_write_failed show ?thesis by simp
 next
   case (delete_request request sip_after delete_after)
   then have eq1: "system_delete sys' = delete_after" and eq2: "system_shard sys' = system_shard sys" by simp_all
@@ -867,7 +872,7 @@ proof -
   qed
   have delete': "delete_generations_used (used_generations sys') (system_delete sys')"
     using system_step_delete_generations[OF step]
-  proof
+  proof (elim disjE)
     assume "system_delete sys' = system_delete sys"
     with delete_generations_used_mono[OF delete grow]
     show ?thesis by simp
@@ -906,6 +911,9 @@ proof -
     from delete_step_generations_used[OF dstep delete_generations_used_mono[OF delete grow] _ this]
       stored'
     show ?thesis by (simp add: delete_view_def)
+  next
+    assume "system_delete sys' = None"
+    then show ?thesis by (simp add: delete_generations_used_def)
   qed
   have store': "\<forall>root_generation data. repository_data_at (system_store (system_common sys')) root_generation
                     = Some data \<longrightarrow> data_generations_used (used_generations sys') data"
