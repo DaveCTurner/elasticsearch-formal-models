@@ -179,7 +179,7 @@ proof -
           then obtain entry where "entry \<in> set (entries (system_sip sys))" "entry_grows entry entry'" by blast
           with started named show ?thesis by (auto simp: entry_grows_def)
         next
-          assume "\<exists>new_snapshot keys. event = Some (Create_snapshot new_snapshot keys)
+          assume "\<exists>new_snapshot source keys. event = Some (Create_snapshot new_snapshot source keys)
                                       \<and> snapshot entry' = new_snapshot
                                       \<and> (\<forall>key. shards entry' key \<noteq> None \<longrightarrow> key \<in> keys)"
           with fresh named created show ?thesis by (auto simp: event_snapshots_def)
@@ -348,7 +348,7 @@ proof -
         from assms(2) member_old same_name named have "nonqueued entry key" by simp
         with carry show ?thesis by blast
       next
-        assume "\<exists>new_snapshot keys. event = Some (Create_snapshot new_snapshot keys)
+        assume "\<exists>new_snapshot source keys. event = Some (Create_snapshot new_snapshot source keys)
                                     \<and> snapshot entry' = new_snapshot
                                     \<and> (\<forall>key. shards entry' key \<noteq> None \<longrightarrow> key \<in> keys)"
         with fresh named assms(1) show ?thesis by (auto simp: event_snapshots_def)

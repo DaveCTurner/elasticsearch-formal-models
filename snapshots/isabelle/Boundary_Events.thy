@@ -29,11 +29,16 @@ text \<open>
   @{text Init_shard_snapshot_status} carries the previous shard generation of the shard, or
   @{text New_shard_generation}. @{text Abort_shard_snapshot_status} is the abort of a shard snapshot, from a
   delete of the snapshot or the removal of the node.
+  @{text Clone_shard_status} is published together with the @{text Init_shard_snapshot_status} of a shard of a
+  clone entry (@{text SnapshotsInProgress.Entry.source}): the snapshot, the snapshot it is a clone of, the
+  index and the shard. The master, which runs the clone, starts the clone of a shard (@{text runReadyShardClone})
+  from the pair; a status with no such companion is a shard snapshot proper.
 \<close>
 
 datatype data_node_status =
     Init_shard_snapshot_status snapshot_id index_id shard_id shard_generation
   | Abort_shard_snapshot_status snapshot_id index_id shard_id
+  | Clone_shard_status snapshot_id snapshot_id index_id shard_id
 
 text \<open>
   The outcome of a shard snapshot, as the data node reports it to the master. The data node chooses

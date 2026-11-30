@@ -72,7 +72,7 @@ proof -
   from assms(1) have distinct: "distinct (map snapshot (entries state))" by (simp add: distinct_snapshots_def)
   from assms(2) show ?thesis
   proof (cases rule: sip_step.cases)
-    case (create_snapshot snapshot_id keys)
+    case (create_snapshot snapshot_id source keys)
     then have "snapshot_id \<notin> snapshot ` set (entries state)"
       by (auto simp: image_iff)
     with create_snapshot distinct show ?thesis by (simp add: distinct_snapshots_def)
@@ -162,13 +162,14 @@ proof -
     by (simp add: exclusion_def delete_excludes_work_def no_active_shard_while_executing_def)
   from assms(3) show ?thesis
   proof (cases rule: sip_step.cases)
-    case (create_snapshot snapshot_id keys)
+    case (create_snapshot snapshot_id source keys)
     have "queueing (state\<lparr>entries := entries state @
         [\<lparr>
           snapshot            = snapshot_id,
           shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
           repository_state_id = safe_generation state,
-          aborted             = False
+          aborted             = False,
+          clone_source             = source
         \<rparr>]\<rparr>)"
       by (rule queueing_append_entry[OF assms(1)]) (auto split: if_splits)
     with create_snapshot show ?thesis by simp
@@ -429,7 +430,7 @@ proof -
     by (simp add: executing_queued_def)
   from assms(4) show ?thesis
   proof (cases rule: sip_step.cases)
-    case (create_snapshot snapshot_id keys)
+    case (create_snapshot snapshot_id source keys)
     show ?thesis
       using create_snapshot executing
       by (auto simp: executing_queued_def initial_shard_status_def split: if_splits)

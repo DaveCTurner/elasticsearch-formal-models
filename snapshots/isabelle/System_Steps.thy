@@ -112,7 +112,7 @@ definition sip_local_event :: "sip_state \<Rightarrow> sip_event option \<Righta
   where "sip_local_event state event \<longleftrightarrow>
     (case event of
        None \<Rightarrow> True
-     | Some (Create_snapshot _ _) \<Rightarrow> True
+     | Some (Create_snapshot _ _ _) \<Rightarrow> True
      | Some (Delete_snapshots _) \<Rightarrow> True
      | Some Cleanup_repository \<Rightarrow> True
      | Some (Cleanup_done reported) \<Rightarrow> reported = safe_generation state
@@ -152,7 +152,7 @@ text \<open>
 definition event_snapshots :: "sip_event option \<Rightarrow> snapshot_id set"
   where "event_snapshots event =
     (case event of
-       Some (Create_snapshot snapshot_id _) \<Rightarrow> {snapshot_id}
+       Some (Create_snapshot snapshot_id _ _) \<Rightarrow> {snapshot_id}
      | _ \<Rightarrow> {})"
 
 text \<open>
@@ -162,7 +162,7 @@ text \<open>
 definition event_indices :: "sip_event option \<Rightarrow> index_id set"
   where "event_indices event =
     (case event of
-       Some (Create_snapshot _ keys) \<Rightarrow> fst ` keys
+       Some (Create_snapshot _ _ keys) \<Rightarrow> fst ` keys
      | _ \<Rightarrow> {})"
 
 text \<open>The indices of the shards of the entries of the master.\<close>
@@ -235,12 +235,12 @@ text \<open>
 
 definition create_name_ok :: "system \<Rightarrow> sip_event option \<Rightarrow> bool"
   where "create_name_ok sys event =
-    (\<forall>snapshot_id keys. event = Some (Create_snapshot snapshot_id keys)
+    (\<forall>snapshot_id source keys. event = Some (Create_snapshot snapshot_id source keys)
        \<longrightarrow> (\<forall>repository_data.
               repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
                 = Some repository_data
               \<longrightarrow> snapshot_name_of snapshot_id \<notin> snapshot_name_of ` snapshots repository_data)
-         \<and> (\<forall>snapshot_id keys. event = Some (Create_snapshot snapshot_id keys)
+         \<and> (\<forall>snapshot_id source keys. event = Some (Create_snapshot snapshot_id source keys)
               \<longrightarrow> (\<forall>repository_data \<in> system_unresolved sys.
                     snapshot_name_of snapshot_id \<notin> snapshot_name_of ` snapshots repository_data)))"
 

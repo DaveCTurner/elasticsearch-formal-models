@@ -113,11 +113,11 @@ lemma entry_settled_trans: "entry_settled earlier_entry middle_entry \<Longright
 lemma sip_step_entries_settled:
   assumes "sip_step state event state'" and "entry' \<in> set (entries state')"
   shows "(\<exists>entry \<in> set (entries state). entry_settled entry entry')
-         \<or> (\<exists>snapshot_id keys. event = Some (Create_snapshot snapshot_id keys)
+         \<or> (\<exists>snapshot_id source keys. event = Some (Create_snapshot snapshot_id source keys)
                                \<and> snapshot entry' = snapshot_id)"
   using assms(1)
 proof (cases rule: sip_step.cases)
-  case (create_snapshot snapshot_id keys)
+  case (create_snapshot snapshot_id source keys)
   with assms(2) show ?thesis by (auto dest: entry_settled_in split: if_splits)
 next
   case (update_shard_snapshot_status snapshot_id index shard generation before entry after previous)
@@ -373,11 +373,11 @@ lemma entry_started_trans: "entry_started earlier_entry middle_entry \<Longright
 lemma sip_step_entries_started:
   assumes "sip_step state event state'" and "entry' \<in> set (entries state')"
   shows "(\<exists>entry \<in> set (entries state). entry_started entry entry')
-         \<or> (\<exists>snapshot_id keys. event = Some (Create_snapshot snapshot_id keys)
+         \<or> (\<exists>snapshot_id source keys. event = Some (Create_snapshot snapshot_id source keys)
                                \<and> snapshot entry' = snapshot_id)"
   using assms(1)
 proof (cases rule: sip_step.cases)
-  case (create_snapshot snapshot_id keys)
+  case (create_snapshot snapshot_id source keys)
   with assms(2) show ?thesis by (auto dest: entry_started_in split: if_splits)
 next
   case (update_shard_snapshot_status snapshot_id index shard generation before entry after previous)
@@ -601,7 +601,7 @@ proof -
           then obtain old where "old \<in> set (entries (system_sip sys))" "entry_started old entry'" by blast
           with named init show ?thesis by (auto simp: entry_started_def intro!: bexI[of _ old])
         next
-          assume "\<exists>snapshot_id' keys. event = Some (Create_snapshot snapshot_id' keys)
+          assume "\<exists>snapshot_id' source keys. event = Some (Create_snapshot snapshot_id' source keys)
                                       \<and> snapshot entry' = snapshot_id'"
           with named fresh created show ?thesis by (auto simp: event_snapshots_def)
         qed
@@ -1044,7 +1044,7 @@ proof -
             then obtain entry where "entry \<in> set (entries (system_sip sys))" "entry_settled entry entry'" by blast
             with named settled show ?thesis by (auto simp: entry_settled_def)
           next
-            assume "\<exists>snapshot_id' keys. event = Some (Create_snapshot snapshot_id' keys)
+            assume "\<exists>snapshot_id' source keys. event = Some (Create_snapshot snapshot_id' source keys)
                                         \<and> snapshot entry' = snapshot_id'"
             with named fresh created show ?thesis by (auto simp: event_snapshots_def)
           qed

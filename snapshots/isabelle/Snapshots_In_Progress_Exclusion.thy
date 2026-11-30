@@ -241,7 +241,7 @@ proof -
   from assms(1) have shape: "deletion_queue_shape (deletions state)" by (simp add: exclusion_def)
   from assms(2) show ?thesis
   proof (cases rule: sip_step.cases)
-    case (create_snapshot snapshot_id keys)
+    case (create_snapshot snapshot_id source keys)
     then show ?thesis using shape by simp
   next
     case (update_shard_snapshot_status snapshot_id index shard generation before entry after previous)
@@ -393,7 +393,7 @@ proof -
     by (auto simp: exclusion_def delete_excludes_work_def no_active_shard_while_executing_def write_slot_exclusion_def)
   from assms(2) show ?thesis
   proof (cases rule: sip_step.cases)
-    case (create_snapshot snapshot_id keys)
+    case (create_snapshot snapshot_id source keys)
     show ?thesis
       unfolding delete_excludes_work_def no_active_shard_while_executing_def
     proof (intro conjI impI)
@@ -403,7 +403,8 @@ proof -
         snapshot            = snapshot_id,
         shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
         repository_state_id = safe_generation state,
-        aborted             = False
+        aborted             = False,
+        clone_source             = source
       \<rparr>"
         using executing_before by (auto simp: has_init_def initial_shard_status_def)
       with create_snapshot no_active[OF executing_before]

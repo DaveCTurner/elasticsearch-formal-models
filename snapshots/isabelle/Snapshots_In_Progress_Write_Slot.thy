@@ -169,7 +169,7 @@ proof -
     by (auto simp: exclusion_def write_slot_exclusion_def cleanup_excludes_operations_def)
   from assms(2) show ?thesis
   proof (cases rule: sip_step.cases)
-    case (create_snapshot snapshot_id keys)
+    case (create_snapshot snapshot_id source keys)
     then show ?thesis using finalizing deleting by (auto simp: write_slot_exclusion_def)
   next
     case (update_shard_snapshot_status snapshot_id index shard generation before entry after previous)
@@ -444,7 +444,7 @@ proof -
     by (auto simp: exclusion_def operations_expect_safe_generation_def cleanup_excludes_operations_def)
   from assms(2) show ?thesis
   proof (cases rule: sip_step.cases)
-    case (create_snapshot snapshot_id keys)
+    case (create_snapshot snapshot_id source keys)
     then show ?thesis using entries_ok deletions_ok by (auto simp: operations_expect_safe_generation_def)
   next
     case (update_shard_snapshot_status snapshot_id index shard generation before entry after previous)
@@ -758,7 +758,7 @@ proof -
     using cleanup_clause by (metis Nil_is_append_conv list.distinct(1) not_None_eq)
   from assms(2) show ?thesis
   proof (cases rule: sip_step.cases)
-    case (create_snapshot snapshot_id keys)
+    case (create_snapshot snapshot_id source keys)
     then show ?thesis by (simp add: cleanup_excludes_operations_def)
   next
     case (update_shard_snapshot_status snapshot_id index shard generation before entry after previous)
@@ -844,7 +844,7 @@ proof -
     by (auto simp: exclusion_def restores_not_deleted_def)
   from assms(2) show ?thesis
   proof (cases rule: sip_step.cases)
-    case (create_snapshot snapshot_id keys)
+    case (create_snapshot snapshot_id source keys)
     then show ?thesis using not_deleted by (auto simp: restores_not_deleted_def)
   next
     case (update_shard_snapshot_status snapshot_id index shard generation before entry after previous)

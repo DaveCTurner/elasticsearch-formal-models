@@ -1309,7 +1309,7 @@ lemma generations_fresh_step:
   shows "generations_fresh used' state'"
   using step
 proof (cases rule: sip_step.cases)
-  case (create_snapshot snapshot_id keys)
+  case (create_snapshot snapshot_id source keys)
   have added: "\<forall>key status. (\<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None) key = Some status
                  \<longrightarrow> (\<forall>generation. status \<noteq> Shard_success generation)"
     by (auto simp: initial_shard_status_def split: if_splits)
@@ -1317,13 +1317,15 @@ proof (cases rule: sip_step.cases)
     snapshot            = snapshot_id,
     shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
     repository_state_id = safe_generation state,
-    aborted             = False
+    aborted             = False,
+    clone_source             = source
   \<rparr>"] added
   have "generations_fresh used (state\<lparr>entries := entries state @ [\<lparr>
     snapshot            = snapshot_id,
     shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
     repository_state_id = safe_generation state,
-    aborted             = False
+    aborted             = False,
+    clone_source             = source
   \<rparr>]\<rparr>)" by simp
   then show ?thesis using create_snapshot sub by (auto intro: generations_fresh_same)
 next

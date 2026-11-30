@@ -162,12 +162,13 @@ proof -
     unfolding chain_facts_def using chain by (auto simp: shard_held_def intro: exI[of _ "_"])
   from step show ?thesis
   proof (cases rule: sip_step.cases)
-    case (create_snapshot snapshot_id keys)
+    case (create_snapshot snapshot_id source keys)
     let ?new = "\<lparr>
       snapshot            = snapshot_id,
       shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
       repository_state_id = safe_generation state,
-      aborted             = False
+      aborted             = False,
+      clone_source             = source
     \<rparr>"
     have no_success: "\<And>key shard_gen. shards ?new key \<noteq> Some (Shard_Snapshot_Status.Shard_success shard_gen)"
       by (auto simp: initial_shard_status_def split: if_splits)

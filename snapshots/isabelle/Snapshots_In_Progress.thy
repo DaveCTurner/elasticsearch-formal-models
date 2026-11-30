@@ -46,7 +46,11 @@ text \<open>
   @{text repository_state_id} is the root generation the entry expects. The state of the entry
   (@{text STARTED}, then @{text SUCCESS}) is derived: the entry is @{text completed} when every
   shard is terminal. @{text aborted} is the entry state @{text ABORTED}: a delete request named the
-  snapshot while it was in progress (@{text abort_entry}).
+  snapshot while it was in progress (@{text abort_entry}). @{text clone_source} is
+  @{text SnapshotsInProgress.Entry.source}: the entry of a clone names the snapshot it copies, and a
+  snapshot that is the source of an entry cannot be deleted (SIP-G7). The shards of a clone are the
+  shards of the source's indices; a shard status is the same as for a snapshot (the clone runs on the
+  master, which plays the data node).
 \<close>
 
 record snapshot_entry =
@@ -54,6 +58,7 @@ record snapshot_entry =
   shards :: "shard_key \<Rightarrow> Shard_Snapshot_Status.shard_snapshot_status option"
   repository_state_id :: generation
   aborted :: bool
+  clone_source :: "snapshot_id option"
 
 text \<open>
   The shard generations that an entry holds as @{text SUCCESS}: the generations that the
@@ -194,7 +199,7 @@ text \<open>
   the cleanup result carries the data the master reads from the new repository data. Events out
   are the requests to the finalizer and the delete.
 
-  \<^item> @{text Create_snapshot}: the snapshot and its shards. In the Java the shards come from the
+  \<^item> @{text Create_snapshot}: the snapshot, the snapshot it clones (none for a snapshot) and its shards. In the Java the shards come from the
     index metadata and the routing table, and their generations from the repository data of the safe
     generation. The model takes the shards as the request's parameter and the generations from
     @{text repository_shard_generations}.
@@ -212,7 +217,7 @@ text \<open>
 \<close>
 
 datatype sip_event =
-    Create_snapshot snapshot_id "shard_key set"
+    Create_snapshot snapshot_id "snapshot_id option" "shard_key set"
   | Delete_snapshots "snapshot_id set"
   | Cleanup_repository
   | Cleanup_done generation
@@ -495,7 +500,7 @@ text \<open>
 
 primrec sip_rely_input :: "sip_state \<Rightarrow> sip_event \<Rightarrow> bool"
   where
-    "sip_rely_input state (Create_snapshot _ _) = True"
+    "sip_rely_input state (Create_snapshot _ _ _) = True"
   | "sip_rely_input state (Delete_snapshots _) = True"
   | "sip_rely_input state Cleanup_repository = True"
   | "sip_rely_input state (Cleanup_done generation) =
@@ -768,14 +773,15 @@ text \<open>
   A request to delete is allowed (@{text "SnapshotDeletionStartBatcher.Executor.execute"},
   @{text "SnapshotDeletionStartBatcher.java:516-600"}) when it targets something, no repository
   cleanup is in progress (@{text ensureNoCleanupInProgress}), and no target has a restore in
-  progress (@{text checkConcurrentClonesAndRestores}, SIP-G7). A target that is in progress is aborted by the same task (@{const abort_entries}).
+  progress (@{text checkConcurrentClonesAndRestores}, SIP-G7), and no target is the source of an entry (a clone). A target that is in progress is aborted by the same task (@{const abort_entries}).
 \<close>
 
 definition delete_request_allowed :: "sip_state \<Rightarrow> snapshot_id set \<Rightarrow> bool"
   where "delete_request_allowed state targets \<longleftrightarrow>
     targets \<noteq> {}
     \<and> cleanup state = None
-    \<and> (\<forall>snapshot_id \<in> targets. snapshot_id \<notin> set (restores state))"
+    \<and> (\<forall>snapshot_id \<in> targets. snapshot_id \<notin> set (restores state))
+    \<and> (\<forall>entry \<in> set (entries state). \<forall>source_id \<in> targets. clone_source entry \<noteq> Some source_id)"
 
 text \<open>
   An executing delete already covers the request: its entry is @{const Delete_started} and holds
@@ -800,18 +806,21 @@ text \<open>
 inductive sip_step :: "sip_state \<Rightarrow> sip_event option \<Rightarrow> sip_state \<Rightarrow> bool"
   where
     create_snapshot:
-      "\<lbrakk> sip_rely_input state (Create_snapshot snapshot_id keys);
+      "\<lbrakk> sip_rely_input state (Create_snapshot snapshot_id source keys);
          cleanup state = None;
-         \<forall>entry \<in> set (entries state). snapshot_name_of (snapshot entry) \<noteq> snapshot_name_of snapshot_id \<rbrakk> \<Longrightarrow>
+         \<forall>entry \<in> set (entries state). snapshot_name_of (snapshot entry) \<noteq> snapshot_name_of snapshot_id;
+         \<forall>source_id. source = Some source_id
+           \<longrightarrow> (\<forall>deletion \<in> set (deletions state). source_id \<notin> deletion_snapshots deletion) \<rbrakk> \<Longrightarrow>
        sip_step
            state
-           (Some (Create_snapshot snapshot_id keys))
+           (Some (Create_snapshot snapshot_id source keys))
            (state\<lparr>entries := entries state @
                [\<lparr>
                  snapshot            = snapshot_id,
                  shards              = (\<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None),
                  repository_state_id = safe_generation state,
-                 aborted             = False
+                 aborted             = False,
+                 clone_source        = source
                \<rparr>]\<rparr>)"
   | update_shard_snapshot_status:
       "\<lbrakk> sip_rely_input state (Receive_shard_result

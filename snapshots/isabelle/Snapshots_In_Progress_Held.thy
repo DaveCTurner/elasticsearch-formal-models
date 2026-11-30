@@ -94,7 +94,8 @@ lemma held_create:
     snapshot            = snapshot_id,
     shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
     repository_state_id = safe_generation state,
-    aborted             = False
+    aborted             = False,
+    clone_source             = source
   \<rparr>]\<rparr>"
     and "shard_held state' key some_generation"
   shows "shard_held state key some_generation"
@@ -103,7 +104,8 @@ proof -
     snapshot            = snapshot_id,
     shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
     repository_state_id = safe_generation state,
-    aborted             = False
+    aborted             = False,
+    clone_source             = source
   \<rparr>"
   from assms have "shard_held state key some_generation
                    \<or> shards ?new key = Some (Shard_Snapshot_Status.Shard_init some_generation)"
@@ -443,7 +445,7 @@ lemma sip_step_held:
                               \<and> news key = some_generation)"
   using assms(1)
 proof (cases rule: sip_step.cases)
-  case (create_snapshot snapshot_id keys)
+  case (create_snapshot snapshot_id source keys)
   from held_create[of _ state snapshot_id keys key some_generation] assms(2) create_snapshot
   show ?thesis by auto
 next
