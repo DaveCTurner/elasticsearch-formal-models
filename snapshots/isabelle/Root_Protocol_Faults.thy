@@ -260,6 +260,20 @@ definition root_fault_step ::
           event = Some (Root_resolved candidate repository_data)
           \<and> root_resolve_adopt candidate repository_data local shared local' shared'))"
 
+text \<open>
+  The steps of the fault rules that touch the root protocol alone: the failed write, the start of the
+  resolution, the listing, the read, and the copy.
+\<close>
+
+definition root_fault_alone_step ::
+  "root_local \<Rightarrow> root_shared \<Rightarrow> root_local \<Rightarrow> root_shared \<Rightarrow> bool"
+  where "root_fault_alone_step local shared local' shared' =
+    (root_write_index_blob_failed local shared local' shared'
+     \<or> root_start_resolution local shared local' shared'
+     \<or> root_resolve_list local shared local' shared'
+     \<or> root_resolve_read local shared local' shared'
+     \<or> root_resolve_copy local shared local' shared')"
+
 subsection \<open>Rules that change only the position\<close>
 
 text \<open>

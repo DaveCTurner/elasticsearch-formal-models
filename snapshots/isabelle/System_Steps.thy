@@ -326,6 +326,13 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
            system_common := root_inject shared_after (system_common sys)
          \<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Root_component} sys sys'"
+  | root_fault_alone:
+      "\<lbrakk> root_fault_alone_step (system_root sys) (root_view (system_common sys)) root_after shared_after;
+         sys' = sys\<lparr>
+           system_root   := root_after,
+           system_common := root_inject shared_after (system_common sys)
+         \<rparr> \<rbrakk> \<Longrightarrow>
+       system_step {Root_component} sys sys'"
   | finalize_alone:
       "\<lbrakk> finalizer_step
              (system_finalize sys)
