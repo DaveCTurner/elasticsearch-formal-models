@@ -479,7 +479,7 @@ lemma delete_generations_shape:
               \<and> system_shard sys' = system_shard sys)
          \<or> system_delete sys' = None"
   using assms
-  by (insert, rule disjI2, rule disjI1, intro exI[of _ event] exI[of _ "delete_view (system_common sys)"] conjI)
+  by (intro disjI2[OF disjI1] exI[of _ event] exI[of _ "delete_view (system_common sys)"] conjI)
      (simp_all add: delete_view_def)
 
 lemma system_step_delete_generations:
@@ -500,7 +500,7 @@ lemma system_step_delete_generations:
 proof (cases rule: system_step.cases)
   case (delete_alone delete_after shared_after)
   then show ?thesis
-    by (insert, rule disjI2, rule disjI1, intro exI[of _ None] exI[of _ shared_after] conjI)
+    by (intro disjI2[OF disjI1] exI[of _ None] exI[of _ shared_after] conjI)
        (auto simp: delete_inject_def delete_fault_step_def)
 next
   case (delete_write_failed key delete_after shared_after sip_after)
