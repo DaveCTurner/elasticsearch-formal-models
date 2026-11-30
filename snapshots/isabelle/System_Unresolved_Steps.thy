@@ -83,7 +83,7 @@ proof -
       by (cases response) (auto simp: root_quiet_operation_def root_resolving_operation_def)
   next
     assume "event = None \<and> root_late_landing local shared local' shared'"
-    then show ?thesis by (auto simp: root_late_landing_def root_resolving_operation_def root_quiet_operation_def)
+    with op show ?thesis by (auto simp: root_late_landing_def)
   next
     assume "event = Some (Root_answered Publish_failed) \<and> root_answer_publish_failed local shared local' shared'"
     then show ?thesis
@@ -651,7 +651,7 @@ proof (rule r3_generic[OF guarantee blobs root_data step rg'])
       and "system_store (system_common sys') (Index_generation_blob root_generation)
              = Some (Repository_data_blob data)"
       and "root_operation (system_root sys) = Some operation" and "root_write_data operation = Some data"
-    from root_fault_step_new_blob_writing[OF fstep this(1) this(3,4) this(2) rg2] eq
+    from root_fault_step_new_blob_writing[OF fstep _ this(3,4) _ rg2] this(1,2) eq
     show "root_writing_operation (root_operation (system_root sys'))
           \<or> (root_generation, data) \<in> root_inflight (system_root sys)"
       by (simp add: root_inject_def root_view_def)
@@ -660,7 +660,8 @@ proof (rule r3_generic[OF guarantee blobs root_data step rg'])
     assume "(root_generation, data) \<in> root_inflight (system_root sys')"
       and "(root_generation, data) \<notin> root_inflight (system_root sys)"
       and "root_operation (system_root sys) = Some operation" and "root_write_data operation = Some data"
-    from root_fault_step_new_flight[OF fstep rg this(1,2,3,4)] eq
+    have f1: "(root_generation, data) \<in> root_inflight root_after" using this(1) eq by simp
+    from root_fault_step_new_flight[OF fstep rg f1 this(2,3,4)] eq
     show "root_writing_operation (root_operation (system_root sys'))" by simp
   qed
 qed
@@ -670,12 +671,23 @@ lemma r3_vacuous:
   assumes rg': "root_guarantee (system_root sys') (root_view (system_common sys'))"
     and "pending_generation (system_metadata (system_common sys'))
          \<le> generation (system_metadata (system_common sys'))"
+    and below': "\<And>root_generation repository_data. (root_generation, repository_data) \<in> root_inflight (system_root sys')
+                   \<Longrightarrow> root_generation \<le> pending_generation (system_metadata (system_common sys'))"
   shows "unresolved_blobs_adoptable sys'"
   unfolding unresolved_blobs_adoptable_def
 proof (intro allI impI)
   fix root_generation repository_data
   assume gt: "generation (system_metadata (system_common sys')) < root_generation"
-    and at': "repository_data_at (system_store (system_common sys')) root_generation = Some repository_data"
+    and at'': "repository_data_at (system_store (system_common sys')) root_generation = Some repository_data
+               \<or> (root_generation, repository_data) \<in> root_inflight (system_root sys')"
+  from at'' show "adoptable_data sys' repository_data
+                  \<or> (root_writing_operation (root_operation (system_root sys'))
+                     \<and> awaiting_data sys' repository_data)"
+  proof
+    assume "(root_generation, repository_data) \<in> root_inflight (system_root sys')"
+    from below'[OF this] assms(2) gt show ?thesis by simp
+  next
+  assume at': "repository_data_at (system_store (system_common sys')) root_generation = Some repository_data"
   from rg' have ordered: "empty_repo_gen \<le> generation (system_metadata (system_common sys'))"
     and above: "\<forall>root_generation. system_store (system_common sys') (Index_generation_blob root_generation) \<noteq> None
                   \<longrightarrow> root_generation \<le> pending_generation (system_metadata (system_common sys'))"
@@ -687,6 +699,7 @@ proof (intro allI impI)
                                                      \<or> (root_writing_operation (root_operation (system_root sys'))
                                                         \<and> awaiting_data sys' repository_data)"
     by simp
+  qed
 qed
 
 lemma r3_answer:
@@ -695,6 +708,9 @@ lemma r3_answer:
     and rg': "root_guarantee (system_root sys') (root_view (system_common sys'))"
     and common: "system_common sys' = system_common sys"
     and only: "\<And>repository_data. awaiting_data sys repository_data \<Longrightarrow> repository_data = new_data"
+    and flight_same: "root_inflight (system_root sys') = root_inflight (system_root sys)"
+    and below': "\<And>root_generation repository_data. (root_generation, repository_data) \<in> root_inflight (system_root sys')
+                   \<Longrightarrow> root_generation \<le> pending_generation (system_metadata (system_common sys'))"
     and set': "system_unresolved sys' = (if generation (system_metadata (system_common sys))
                                           < pending_generation (system_metadata (system_common sys))
                                        then insert new_data (system_unresolved sys)
@@ -703,17 +719,20 @@ lemma r3_answer:
 proof (cases "generation (system_metadata (system_common sys))
               < pending_generation (system_metadata (system_common sys))")
   case False
-  with common show ?thesis by (intro r3_vacuous[OF rg']) simp
+  with common show ?thesis by (intro r3_vacuous[OF rg' _ below']) simp
 next
   case True
   show ?thesis unfolding unresolved_blobs_adoptable_def
   proof (intro allI impI)
     fix root_generation repository_data
     assume gt: "generation (system_metadata (system_common sys')) < root_generation"
-      and at': "repository_data_at (system_store (system_common sys')) root_generation = Some repository_data"
-    from gt at' common have "generation (system_metadata (system_common sys)) < root_generation"
-      and "repository_data_at (system_store (system_common sys)) root_generation = Some repository_data" by simp_all
-    from blobs[unfolded unresolved_blobs_adoptable_def, rule_format, OF this]
+      and at'': "repository_data_at (system_store (system_common sys')) root_generation = Some repository_data
+                 \<or> (root_generation, repository_data) \<in> root_inflight (system_root sys')"
+    from gt common have gt0: "generation (system_metadata (system_common sys)) < root_generation" by simp
+    from at'' common flight_same have at0: "repository_data_at (system_store (system_common sys)) root_generation
+                                  = Some repository_data
+                                \<or> (root_generation, repository_data) \<in> root_inflight (system_root sys)" by simp
+    from blobs[unfolded unresolved_blobs_adoptable_def, rule_format, OF gt0 at0]
     show "adoptable_data sys' repository_data
           \<or> (root_writing_operation (root_operation (system_root sys'))
              \<and> awaiting_data sys' repository_data)"
@@ -731,6 +750,7 @@ qed
 
 lemma r3_adopt:
   assumes rfg: "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
+    and blobs: "unresolved_blobs_adoptable sys"
     and fstep: "root_fault_step
                     (system_root sys)
                     (root_view (system_common sys))
@@ -738,12 +758,16 @@ lemma r3_adopt:
                     root_after
                     shared_after"
     and eq: "system_common sys' = root_inject shared_after (system_common sys)"
+    and flight_same: "root_inflight (system_root sys') = root_inflight (system_root sys)"
+    and set': "system_unresolved sys' = (if candidate = generation (system_metadata (system_common sys))
+                                         then system_unresolved sys else {})"
   shows "unresolved_blobs_adoptable sys'"
   unfolding unresolved_blobs_adoptable_def
 proof (intro allI impI)
   fix root_generation data
   assume gt: "generation (system_metadata (system_common sys')) < root_generation"
-    and at': "repository_data_at (system_store (system_common sys')) root_generation = Some data"
+    and at'': "repository_data_at (system_store (system_common sys')) root_generation = Some data
+               \<or> (root_generation, data) \<in> root_inflight (system_root sys')"
   from root_resolve_adopt_data[OF rfg root_fault_step_resolved[OF fstep]] eq
   have gen': "generation (system_metadata (system_common sys')) = candidate"
     and store: "system_store (system_common sys') = system_store (system_common sys)"
@@ -762,15 +786,58 @@ proof (intro allI impI)
   from rfg have ordered: "empty_repo_gen \<le> generation (system_metadata (system_common sys))"
     by (auto simp: root_fault_guarantee_def root_guarantee_def generations_ordered_def root_view_def)
   from root_resolve_adopt_data[OF rfg root_fault_step_resolved[OF fstep]]
-  have "generation (root_metadata (root_view (system_common sys))) \<le> candidate"
-    by simp
-  with ordered gt gen' have gt': "candidate < root_generation" and ne: "root_generation \<noteq> empty_repo_gen"
-    by (simp_all add: root_view_def)
-  from none[rule_format, OF gt'] ne at' store
-  show "adoptable_data sys' data
+  have cand_ge: "generation (system_metadata (system_common sys)) \<le> candidate"
+    by (simp add: root_view_def)
+  from gt gen' have gt': "candidate < root_generation" by simp
+  from at'' show "adoptable_data sys' data
         \<or> (root_writing_operation (root_operation (system_root sys'))
            \<and> awaiting_data sys' data)"
-    by (auto simp: repository_data_at_def split: if_splits option.splits)
+  proof
+    assume at': "repository_data_at (system_store (system_common sys')) root_generation = Some data"
+    from ordered cand_ge gt' have ne: "root_generation \<noteq> empty_repo_gen" by simp
+    from none[rule_format, OF gt'] ne at' store
+    show ?thesis by (auto simp: repository_data_at_def split: if_splits option.splits)
+  next
+    assume flight': "(root_generation, data) \<in> root_inflight (system_root sys')"
+    with flight_same have flight: "(root_generation, data) \<in> root_inflight (system_root sys)" by simp
+    from rfg have below: "inflight_roots_below (system_root sys) (root_view (system_common sys))"
+      and bound: "pending_generation (root_metadata (root_view (system_common sys)))
+                  \<le> generation (root_metadata (root_view (system_common sys))) + 1"
+      by (simp_all add: root_fault_guarantee_def root_inflight_ok_def)
+    from below flight have "root_generation \<le> pending_generation (system_metadata (system_common sys))"
+      unfolding inflight_roots_below_def root_view_def by auto
+    with bound have le: "root_generation \<le> generation (system_metadata (system_common sys)) + 1"
+      by (simp add: root_view_def)
+    show ?thesis
+    proof (cases "candidate = generation (system_metadata (system_common sys))")
+      case True
+      with gt' have gt0: "generation (system_metadata (system_common sys)) < root_generation" by simp
+      from blobs[unfolded unresolved_blobs_adoptable_def, rule_format, OF gt0 disjI2[OF flight]]
+      show ?thesis
+      proof
+        assume "adoptable_data sys data"
+        then have "register_data sys = Some data \<or> data \<in> system_unresolved sys"
+          by (simp add: adoptable_data_def)
+        then show ?thesis
+        proof
+          assume "register_data sys = Some data"
+          then show ?thesis using store gen' True
+            by (simp add: adoptable_data_def register_data_def)
+        next
+          assume "data \<in> system_unresolved sys"
+          then show ?thesis using set' True by (simp add: adoptable_data_def)
+        qed
+      next
+        assume "root_writing_operation (root_operation (system_root sys))
+                \<and> awaiting_data sys data"
+        with op show ?thesis by (simp add: root_writing_operation_def)
+      qed
+    next
+      case False
+      with cand_ge have "generation (system_metadata (system_common sys)) < candidate" by simp
+      with le gt' show ?thesis by simp
+    qed
+  qed
 qed
 
 
@@ -806,15 +873,26 @@ proof -
                \<Longrightarrow> system_store (system_common sys') (Index_generation_blob root_generation) \<noteq> None
                \<Longrightarrow> root_operation (system_root sys) = Some operation
                \<Longrightarrow> root_write_data operation = Some data
-               \<Longrightarrow> root_writing_operation (root_operation (system_root sys'))"
+               \<Longrightarrow> system_store (system_common sys') (Index_generation_blob root_generation)
+                     = Some (Repository_data_blob data)
+               \<Longrightarrow> root_writing_operation (root_operation (system_root sys'))
+                   \<or> (root_generation, data) \<in> root_inflight (system_root sys)"
       proof -
         fix root_generation operation data
         assume "system_store (system_common sys) (Index_generation_blob root_generation) = None"
           and "system_store (system_common sys') (Index_generation_blob root_generation) \<noteq> None"
         from system_step_store(2)[OF guarantee step, rule_format, OF this] False
-        show "root_writing_operation (root_operation (system_root sys'))"
+        show "root_writing_operation (root_operation (system_root sys'))
+              \<or> (root_generation, data) \<in> root_inflight (system_root sys)"
           by (simp add: new_blob_written_def)
       qed
+      show "\<And>root_generation operation data.
+               (root_generation, data) \<in> root_inflight (system_root sys')
+               \<Longrightarrow> (root_generation, data) \<notin> root_inflight (system_root sys)
+               \<Longrightarrow> root_operation (system_root sys) = Some operation
+               \<Longrightarrow> root_write_data operation = Some data
+               \<Longrightarrow> root_writing_operation (root_operation (system_root sys'))"
+        using frame False by simp
     qed
   next
     case True
@@ -860,8 +938,18 @@ proof -
                \<Longrightarrow> system_store (system_common sys') (Index_generation_blob root_generation) \<noteq> None
                \<Longrightarrow> root_operation (system_root sys) = Some operation
                \<Longrightarrow> root_write_data operation = Some data
-               \<Longrightarrow> root_writing_operation (root_operation (system_root sys'))"
+               \<Longrightarrow> system_store (system_common sys') (Index_generation_blob root_generation)
+                     = Some (Repository_data_blob data)
+               \<Longrightarrow> root_writing_operation (root_operation (system_root sys'))
+                   \<or> (root_generation, data) \<in> root_inflight (system_root sys)"
           using root_request_finalize(4) by simp
+        show "\<And>root_generation operation data.
+                 (root_generation, data) \<in> root_inflight (system_root sys')
+                 \<Longrightarrow> (root_generation, data) \<notin> root_inflight (system_root sys)
+                 \<Longrightarrow> root_operation (system_root sys) = Some operation
+                 \<Longrightarrow> root_write_data operation = Some data
+                 \<Longrightarrow> root_writing_operation (root_operation (system_root sys'))"
+          using root_protocol_step_inflight[OF root_request_finalize(3)] root_request_finalize(4) by simp
       qed
     next
       case (root_request_delete request delete_after root_after)
@@ -888,18 +976,30 @@ proof -
                \<Longrightarrow> system_store (system_common sys') (Index_generation_blob root_generation) \<noteq> None
                \<Longrightarrow> root_operation (system_root sys) = Some operation
                \<Longrightarrow> root_write_data operation = Some data
-               \<Longrightarrow> root_writing_operation (root_operation (system_root sys'))"
+               \<Longrightarrow> system_store (system_common sys') (Index_generation_blob root_generation)
+                     = Some (Repository_data_blob data)
+               \<Longrightarrow> root_writing_operation (root_operation (system_root sys'))
+                   \<or> (root_generation, data) \<in> root_inflight (system_root sys)"
           using root_request_delete(4) by simp
+        show "\<And>root_generation operation data.
+                 (root_generation, data) \<in> root_inflight (system_root sys')
+                 \<Longrightarrow> (root_generation, data) \<notin> root_inflight (system_root sys)
+                 \<Longrightarrow> root_operation (system_root sys) = Some operation
+                 \<Longrightarrow> root_write_data operation = Some data
+                 \<Longrightarrow> root_writing_operation (root_operation (system_root sys'))"
+          using root_protocol_step_inflight[OF root_request_delete(3)] root_request_delete(4) by simp
       qed
     next
       case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data
           finalize_after sip_after)
       from root_published_pending[OF root_publish_finalize(2) rg] root_publish_finalize(6)
-      show ?thesis by (intro r3_vacuous[OF rg']) (simp add: root_inject_def root_view_def)
+      show ?thesis
+        by (intro r3_vacuous[OF rg' _ system_step_inflight_below[OF guarantee step]]) (simp add: root_inject_def root_view_def)
     next
       case (root_publish_delete new_generation root_after shared_after run rewrite_map new_data delete_after sip_after)
       from root_published_pending[OF root_publish_delete(2) rg] root_publish_delete(6)
-      show ?thesis by (intro r3_vacuous[OF rg']) (simp add: root_inject_def root_view_def)
+      show ?thesis
+        by (intro r3_vacuous[OF rg' _ system_step_inflight_below[OF guarantee step]]) (simp add: root_inject_def root_view_def)
     next
       case (root_fail_answer_finalize root_after snapshot_id expected existing new_data finalize_after sip_after)
       have common: "system_common sys' = system_common sys" using root_fail_answer_finalize(6) by simp
@@ -910,7 +1010,11 @@ proof -
                                            then insert new_data (system_unresolved sys)
                                            else system_unresolved sys)"
         using root_fail_answer_finalize(6) by simp
-      show ?thesis by (rule r3_answer[OF blobs slots rg' common only set'])
+      have flight_same: "root_inflight (system_root sys') = root_inflight (system_root sys)"
+        using root_fault_step_answer_failed[OF root_fail_answer_finalize(2)] root_fail_answer_finalize(6) by simp
+      show ?thesis
+        by (rule r3_answer[OF blobs slots rg' common only flight_same system_step_inflight_below[OF guarantee step]
+            set'])
     next
       case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
       have common: "system_common sys' = system_common sys" using root_fail_answer_delete(6) by simp
@@ -921,11 +1025,19 @@ proof -
                                            then insert new_data (system_unresolved sys)
                                            else system_unresolved sys)"
         using root_fail_answer_delete(6) by simp
-      show ?thesis by (rule r3_answer[OF blobs slots rg' common only set'])
+      have flight_same: "root_inflight (system_root sys') = root_inflight (system_root sys)"
+        using root_fault_step_answer_failed[OF root_fail_answer_delete(2)] root_fail_answer_delete(6) by simp
+      show ?thesis
+        by (rule r3_answer[OF blobs slots rg' common only flight_same system_step_inflight_below[OF guarantee step]
+            set'])
     next
       case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)
+      have flight_same: "root_inflight (system_root sys') = root_inflight (system_root sys)"
+        using root_adopt_step_inflight[OF root_fault_step_adopt[OF root_resolve_adopt(2)]] root_resolve_adopt(4)
+        by simp
       show ?thesis
-        by (rule r3_adopt[OF rfg root_resolve_adopt(2)]) (use root_resolve_adopt in simp)
+        by (rule r3_adopt[OF rfg blobs root_resolve_adopt(2)])
+           (use root_resolve_adopt flight_same in simp_all)
     qed (use True in auto)
   qed
 qed

@@ -452,6 +452,29 @@ next
   qed
 qed
 
+text \<open>A write in flight after a step is not above the pending generation after the step.\<close>
+
+lemma system_step_inflight_below:
+  assumes "system_guarantee sys" and "system_step participants sys sys'"
+    and "(root_generation, data) \<in> root_inflight (system_root sys')"
+  shows "root_generation \<le> pending_generation (system_metadata (system_common sys'))"
+proof (cases "Root_component \<in> participants")
+  case True
+  from assms(1) have "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
+    by (simp add: system_guarantee_def root_fault_guarantee_iff)
+  from root_fault_moved[OF assms(2) True this]
+  have "inflight_roots_below (system_root sys') (root_view (system_common sys'))"
+    by (simp add: root_fault_guarantee_def root_inflight_ok_def)
+  with assms(3) show ?thesis by (auto simp: inflight_roots_below_def root_view_def)
+next
+  case False
+  from system_step_frame_locals[OF assms(2)] False have root: "system_root sys' = system_root sys" by simp
+  from system_step_frame_metadata[OF assms(2) False] have meta: "system_metadata (system_common sys') = system_metadata (system_common sys)" by simp
+  from assms(1) have "inflight_roots_below (system_root sys) (root_view (system_common sys))"
+    by (simp add: system_guarantee_def root_fault_clauses_def root_inflight_ok_def)
+  with assms(3) root meta show ?thesis by (auto simp: inflight_roots_below_def root_view_def)
+qed
+
 lemma root_step_generation_mono:
   assumes "root_guarantee local shared" and "root_protocol_step local shared event local' shared'"
   shows "generation (root_metadata shared) \<le> generation (root_metadata shared')"
