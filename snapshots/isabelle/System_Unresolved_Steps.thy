@@ -1301,29 +1301,26 @@ proof -
 qed
 
 text \<open>
-  While the set of unresolved data is nonempty no write is in flight: the root is quiet, so no step
-  publishes, answers a failure or moves the safe generation, and the set stays as it is (the next
-  step that changes it is the adoption).
+  While the set of unresolved data is nonempty the root is resolving: no step publishes or moves the
+  safe generation, and a member of the set that is still a member after a step (the set only grows,
+  except at the adoption of a generation above the safe one, which empties it) has seen the safe
+  generation stay.
 \<close>
 
 lemma frozen_step:
   assumes guarantee: "system_guarantee sys" and roots: "link_unresolved_roots sys"
-    and before: "system_unresolved sys \<noteq> {}" and after: "system_unresolved sys' \<noteq> {}"
+    and member: "member_data \<in> system_unresolved sys" and after: "member_data \<in> system_unresolved sys'"
     and step: "system_step participants sys sys'"
-  shows "system_unresolved sys' = system_unresolved sys
-         \<and> generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
+  shows "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
 proof -
-  from roots before have quiet: "root_quiet_operation (root_operation (system_root sys))"
+  from member have before: "system_unresolved sys \<noteq> {}" by blast
+  from roots before have quiet: "root_resolving_operation (root_operation (system_root sys))"
     by (simp add: link_unresolved_roots_def)
-  have set_same: "system_unresolved sys' = system_unresolved sys"
-    using step after
-    by (cases rule: system_step.cases)
-       (use quiet in \<open>auto dest: root_fault_step_answer_failed simp: root_quiet_operation_def\<close>)
   from system_step_register_cases[OF guarantee step]
   show ?thesis
   proof (elim disjE conjE)
     assume "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
-    with set_same show ?thesis by simp
+    then show ?thesis by simp
   next
     assume "\<exists>new_generation root_after shared_after finalize_after sip_after.
                root_protocol_step
@@ -1351,7 +1348,8 @@ proof -
            (Some (Root_answered (Published new_generation)))
            root_after
            shared_after" by blast
-    from root_published_commit[OF this] quiet show ?thesis by (auto simp: root_quiet_operation_def)
+    from root_published_commit[OF this] quiet
+    show ?thesis by (auto simp: root_resolving_operation_def root_quiet_operation_def)
   next
     assume "\<exists>new_generation root_after shared_after delete_after sip_after run rewrite_map new_data.
                root_protocol_step
@@ -1387,7 +1385,8 @@ proof -
            (Some (Root_answered (Published new_generation)))
            root_after
            shared_after" by blast
-    from root_published_commit[OF this] quiet show ?thesis by (auto simp: root_quiet_operation_def)
+    from root_published_commit[OF this] quiet
+    show ?thesis by (auto simp: root_resolving_operation_def root_quiet_operation_def)
   next
     assume "\<exists>candidate repository_data root_after shared_after sip_after.
                root_fault_step
@@ -1405,7 +1404,27 @@ proof -
                                  then system_unresolved sys else {}),
                  system_common     := root_inject shared_after (system_common sys)
                \<rparr>"
-    with after show ?thesis by auto
+    then obtain candidate repository_data root_after shared_after sip_after where
+      fstep: "root_fault_step
+                   (system_root sys)
+                   (root_view (system_common sys))
+                   (Some (Root_resolved candidate repository_data))
+                   root_after
+                   shared_after"
+      and eq: "sys' = sys\<lparr>
+                 system_root       := root_after,
+                 system_sip        := sip_after,
+                 system_handed     := system_handed sys \<union> adopted_handed (system_sip sys) repository_data,
+                 system_unresolved := (if candidate = generation (system_metadata (system_common sys))
+                                 then system_unresolved sys else {}),
+                 system_common     := root_inject shared_after (system_common sys)
+               \<rparr>" by blast
+    from after eq have cand: "candidate = generation (system_metadata (system_common sys))"
+      by (auto split: if_splits)
+    from guarantee have rfg: "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
+      by (simp add: system_guarantee_def root_fault_guarantee_iff)
+    from root_resolve_adopt_data[OF rfg root_fault_step_resolved[OF fstep]] eq cand
+    show ?thesis by (simp add: root_inject_def root_view_def)
   qed
 qed
 
@@ -1435,21 +1454,20 @@ proof (intro allI impI)
                                                                      (run_targets run)
                                                                      (rewrite_updates rewrite_map)
                                                                      old)"
-  proof (cases "system_unresolved sys = {}")
+  proof (cases "repository_data \<notin> system_unresolved sys")
     case False
-    from frozen_step[OF guarantee roots False _ step] member'
-    have
-      same: "system_unresolved sys' = system_unresolved sys"
-      and gen: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
-      by auto
+    then have old_member: "repository_data \<in> system_unresolved sys" by simp
+    then have ne: "system_unresolved sys \<noteq> {}" by blast
+    from frozen_step[OF guarantee roots old_member member' step]
+    have gen: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))" .
     from register_data_exists[OF guarantee] obtain data0 where reg0: "register_data sys = Some data0" by blast
     from register_data_kept[OF guarantee rg' step gen reg0] reg'
     have "old = data0" by simp
-    from shape[unfolded link_unresolved_shape_def, rule_format, of repository_data old] member' same reg0 \<open>old = data0\<close>
+    from shape[unfolded link_unresolved_shape_def, rule_format, of repository_data old] old_member reg0 \<open>old = data0\<close>
     show ?thesis by simp
   next
     case True
-    from roots have quiet: "system_unresolved sys \<noteq> {} \<longrightarrow> root_quiet_operation (root_operation (system_root sys))"
+    from roots have quiet: "system_unresolved sys \<noteq> {} \<longrightarrow> root_resolving_operation (root_operation (system_root sys))"
       by (simp add: link_unresolved_roots_def)
     from roots have r4: "root_failing_operation (root_operation (system_root sys))
                          \<longrightarrow> generation (system_metadata (system_common sys))
@@ -1505,7 +1523,7 @@ text \<open>
   is emitting its cleanup list was emitting it before.
 \<close>
 lemma new_member_cases:
-  assumes empty: "system_unresolved sys = {}" and member: "member_data \<in> system_unresolved sys'"
+  assumes new: "member_data \<notin> system_unresolved sys" and member: "member_data \<in> system_unresolved sys'"
     and step: "system_step participants sys sys'"
   shows "(\<exists>snapshot_id expected existing sip_after.
             system_finalize sys = Some (Finalizer_Contract.Await_publication
@@ -1537,13 +1555,13 @@ lemma new_member_cases:
             \<and> system_restore sys' = system_restore sys
             \<and> system_delete sys' = None
             \<and> system_finalize sys' = system_finalize sys)"
-  using step member empty
+  using step member new
 proof (cases rule: system_step.cases)
   case (root_fail_answer_finalize root_after snapshot_id expected existing new_data finalize_after sip_after)
   from root_fault_step_answer_failed[OF root_fail_answer_finalize(2)]
   have
     op: "root_operation (system_root sys) = Some Fail_publish" by simp
-  from root_fail_answer_finalize(6) member empty have lt: "generation (system_metadata (system_common sys))
+  from root_fail_answer_finalize(6) member new have lt: "generation (system_metadata (system_common sys))
         < pending_generation (system_metadata (system_common sys))" and eq: "member_data = new_data"
     by (auto split: if_splits)
   from finalizer_fault_step_publish_failed[OF root_fail_answer_finalize(4)]
@@ -1556,7 +1574,7 @@ next
   from root_fault_step_answer_failed[OF root_fail_answer_delete(2)]
   have
     op: "root_operation (system_root sys) = Some Fail_publish" by simp
-  from root_fail_answer_delete(6) member empty have lt: "generation (system_metadata (system_common sys))
+  from root_fail_answer_delete(6) member new have lt: "generation (system_metadata (system_common sys))
         < pending_generation (system_metadata (system_common sys))" and eq: "member_data = new_data"
     by (auto split: if_splits)
   from delete_fault_step_publish_failed[OF root_fail_answer_delete(4)]
@@ -1597,17 +1615,16 @@ proof (intro allI impI)
               \<longrightarrow> restore_run_snapshot run \<in> snapshots member_data)
         \<and> (\<forall>index \<in> restore_run_indices run.
               restore_run_snapshot run \<in> index_snapshots member_data index)"
-  proof (cases "system_unresolved sys = {}")
+  proof (cases "member_data \<notin> system_unresolved sys")
     case False
-    from frozen_step[OF guarantee roots False _ step] member'
-    have
-      same: "system_unresolved sys' = system_unresolved sys"
-      and gen: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
-      by auto
+    then have old_member: "member_data \<in> system_unresolved sys" by simp
+    then have ne: "system_unresolved sys \<noteq> {}" by blast
+    from frozen_step[OF guarantee roots old_member member' step]
+    have gen: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))" .
     from register_data_exists[OF guarantee] obtain data0 where reg0: "register_data sys = Some data0" by blast
     from register_data_kept[OF guarantee rg' step gen reg0]
     have reg': "register_data sys' = Some data0" .
-    from roots False have lt: "generation (system_metadata (system_common sys))
+    from roots ne have lt: "generation (system_metadata (system_common sys))
                                < pending_generation (system_metadata (system_common sys))"
       by (simp add: link_unresolved_roots_def)
     from restore_run_source[OF step run'] show ?thesis
@@ -1618,7 +1635,7 @@ proof (intro allI impI)
       then obtain run0 where run0: "restore_runs (system_restore sys) key = Some run0"
         and snap: "restore_run_snapshot run0 = restore_run_snapshot run"
         and indices: "restore_run_indices run0 = restore_run_indices run" by blast
-      from rows[unfolded link_unresolved_rows_def, rule_format, of member_data key run0] member' same run0
+      from rows[unfolded link_unresolved_rows_def, rule_format, of member_data key run0] old_member run0
       show ?thesis using reg' reg0 snap indices by auto
     next
       assume "restore_runs (system_restore sys) key = None
@@ -1757,7 +1774,7 @@ proof (intro allI impI)
 qed
 
 lemma emit_stays_quiet:
-  assumes step: "system_step participants sys sys'" and quiet: "root_quiet_operation (root_operation (system_root sys))"
+  assumes step: "system_step participants sys sys'" and quiet: "root_resolving_operation (root_operation (system_root sys))"
     and new: "system_finalize sys' = Some (Emit_cleanup_list
                                                snapshot_id
                                                expected
@@ -1776,7 +1793,7 @@ lemma emit_stays_quiet:
 proof (cases rule: system_step.cases)
   case (root_publish_finalize new_generation root_after shared_after snapshot_id' expected' existing' new_data' finalize_after sip_after)
   from root_published_commit[OF root_publish_finalize(2)] quiet
-  show ?thesis by (auto simp: root_quiet_operation_def)
+  show ?thesis by (auto simp: root_quiet_operation_def root_resolving_operation_def)
 next
   case (finalize_alone finalize_after shared_after)
   from finalizer_step_shape[OF finalize_alone(2)] new finalize_alone
@@ -1824,12 +1841,11 @@ proof (intro allI impI)
                                                cleanup_list)"
     and listed: "Shard_generation_blob index shard uuid \<in> cleanup_list"
   show "shard_generations member_data index shard \<noteq> Some (Shard_generation uuid)"
-  proof (cases "system_unresolved sys = {}")
+  proof (cases "member_data \<notin> system_unresolved sys")
     case False
-    from frozen_step[OF guarantee roots False _ step] member'
-    have
-      same: "system_unresolved sys' = system_unresolved sys" by auto
-    from roots False have quiet: "root_quiet_operation (root_operation (system_root sys))"
+    then have old_member: "member_data \<in> system_unresolved sys" by simp
+    then have ne: "system_unresolved sys \<noteq> {}" by blast
+    from roots ne have quiet: "root_resolving_operation (root_operation (system_root sys))"
       by (simp add: link_unresolved_roots_def)
     from emit_stays_quiet[OF step quiet new] have old: "system_finalize sys = Some (Emit_cleanup_list
                                                                                         snapshot_id
@@ -1838,7 +1854,7 @@ proof (intro allI impI)
                                                                                         new_data
                                                                                         published
                                                                                         cleanup_list)" .
-    from cleanup[unfolded link_unresolved_cleanup_def, rule_format, of member_data] member' same old listed
+    from cleanup[unfolded link_unresolved_cleanup_def, rule_format, of member_data] old_member old listed
     show ?thesis by simp
   next
     case True
@@ -2315,7 +2331,7 @@ qed
 
 lemma copy_moves_only_by_failed_finalize:
   assumes step: "system_step participants sys sys'"
-    and quiet: "root_quiet_operation (root_operation (system_root sys))"
+    and quiet: "root_resolving_operation (root_operation (system_root sys))"
   shows "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
          \<or> (\<exists>snapshot_id sip_after.
                sip_step
@@ -2341,7 +2357,7 @@ next
   case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data
       finalize_after sip_after)
   from root_published_commit[OF root_publish_finalize(2)] quiet
-  show ?thesis by (auto simp: root_quiet_operation_def)
+  show ?thesis by (auto simp: root_quiet_operation_def root_resolving_operation_def)
 next
   case (finalize_request request sip_after finalize_after)
   obtain snapshot_id expected request_results where
@@ -2359,7 +2375,7 @@ next
   case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data
       delete_after publish_sip)
   from root_published_commit[OF root_publish_delete(2)] quiet
-  show ?thesis by (auto simp: root_quiet_operation_def)
+  show ?thesis by (auto simp: root_quiet_operation_def root_resolving_operation_def)
 next
   case (delete_report reported_generation reported_shards delete_after sip_after)
   from sip_step_copy_stays[OF delete_report(3)] sip_step_safe_stays[OF delete_report(3)] delete_report(4)
@@ -2672,14 +2688,11 @@ proof (intro allI impI)
                       (system_sip sys')
                       key
                       (delete_done_shard_generations member_data key))"
-  proof (cases "system_unresolved sys = {}")
+  proof (cases "member_data \<notin> system_unresolved sys")
     case False
-    with member' have after: "system_unresolved sys' \<noteq> {}" by auto
-    from frozen_step[OF guarantee roots False after step]
-    have same: "system_unresolved sys' = system_unresolved sys"
-      by simp
-    with member' have member: "member_data \<in> system_unresolved sys" by simp
-    from roots False have quiet: "root_quiet_operation (root_operation (system_root sys))"
+    then have member: "member_data \<in> system_unresolved sys" by simp
+    then have ne: "system_unresolved sys \<noteq> {}" by blast
+    from roots ne have quiet: "root_resolving_operation (root_operation (system_root sys))"
       by (simp add: link_unresolved_roots_def)
     from unresolved_copy[unfolded link_unresolved_copy_def, rule_format, OF member]
     have used: "data_generations_used (used_generations sys) member_data"
