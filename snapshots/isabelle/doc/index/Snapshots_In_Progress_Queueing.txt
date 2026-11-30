@@ -57,3 +57,5 @@ lemma queued_or_init_after_failure L624-L634
 lemma init_after_failure L636-L674
 lemma queueing_update_shard L676-L754
 lemma queueing_update_failed L756-L837
+lemma chain_missing L840-L845
+lemma queueing_update_missing L847-L936

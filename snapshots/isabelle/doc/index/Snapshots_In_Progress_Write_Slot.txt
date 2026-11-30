@@ -5,10 +5,10 @@ lemma start_queued_shards_ids L25-L49
 lemma rebase_entries_ids L51-L55
 lemma deletions_without_snapshots_fields L57-L61
 lemma rebase_ready_deletions_origin L69-L92
-lemma write_slot_exclusion_preserved L94-L324
-lemma operations_expect_safe_generation_preserved L326-L627
-lemma cleanup_excludes_operations_preserved L629-L711
-lemma restores_not_deleted_preserved L713-L909
-lemma exclusion_preserved L911-L917
-lemma cleanup_not_with_write L924-L942
-lemma sip_step_finalizing_keeps_entry L952-L1014
+lemma write_slot_exclusion_preserved L94-L370
+lemma operations_expect_safe_generation_preserved L372-L677
+lemma cleanup_excludes_operations_preserved L679-L764
+lemma restores_not_deleted_preserved L766-L965
+lemma exclusion_preserved L967-L973
+lemma cleanup_not_with_write L980-L998
+lemma sip_step_finalizing_keeps_entry L1008-L1081

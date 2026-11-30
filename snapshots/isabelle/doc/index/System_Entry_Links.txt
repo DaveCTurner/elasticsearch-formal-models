@@ -19,4 +19,4 @@ lemma hand_over_shard_grows L156-L182
 lemma start_queued_shards_grows L184-L215
 lemma rebase_entries_grows L217-L220
 lemma rewrite_generations_grows L222-L234
-lemma sip_step_entries_grow L236-L362
+lemma sip_step_entries_grow L236-L380

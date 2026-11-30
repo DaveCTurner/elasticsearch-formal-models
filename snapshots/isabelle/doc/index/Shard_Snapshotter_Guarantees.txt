@@ -7,6 +7,6 @@ theorem shard_guarantee_holds L43-L46
 lemma sh_g1_success_blobs L57-L74
 lemma shard_result_accepted L84-L139
 lemma in_flight_history_present L147-L152
-lemma step_frame L160-L354
-lemma sh_g2_confinement L361-L395
-lemma sh_g4_independence L402-L438
+lemma step_frame L160-L358
+lemma sh_g2_confinement L365-L399
+lemma sh_g4_independence L406-L442
