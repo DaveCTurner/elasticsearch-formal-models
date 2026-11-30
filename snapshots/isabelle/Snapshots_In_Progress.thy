@@ -639,7 +639,10 @@ inductive sip_step :: "sip_state \<Rightarrow> sip_event option \<Rightarrow> si
            (Some (Receive_root_resolved generation))
            (state\<lparr>
              entries         := rebase_entries (safe_generation state) generation (entries state),
-             deletions       := rebase_deletions (safe_generation state) generation (deletions state),
+             deletions       := rebase_deletions
+                                    (safe_generation state)
+                                    generation
+                                    (deletions state),
              safe_generation := generation
            \<rparr>)"
   | start_repository_cleanup:

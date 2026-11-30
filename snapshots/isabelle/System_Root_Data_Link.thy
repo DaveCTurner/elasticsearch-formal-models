@@ -201,11 +201,11 @@ next
                                              expected
                                              existing
                                              data))
-        \<or> (\<exists>run rewrite_map.
-              system_delete sys' = Some (Delete_Snapshots_Contract.Await_publication
-                                             run
-                                             rewrite_map
-                                             data))"
+                                                   \<or> (\<exists>run rewrite_map.
+                                                         system_delete sys' = Some (Delete_Snapshots_Contract.Await_publication
+                                                                                        run
+                                                                                        rewrite_map
+                                                                                        data))"
       by simp
   qed
 next
@@ -360,11 +360,11 @@ next
                                              expected
                                              existing
                                              data))
-        \<or> (\<exists>run rewrite_map.
-              system_delete sys' = Some (Delete_Snapshots_Contract.Await_publication
-                                             run
-                                             rewrite_map
-                                             data))"
+                                                 \<or> (\<exists>run rewrite_map.
+                                                       system_delete sys' = Some (Delete_Snapshots_Contract.Await_publication
+                                                                                      run
+                                                                                      rewrite_map
+                                                                                      data))"
       by simp
   qed
 qed

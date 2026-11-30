@@ -304,9 +304,19 @@ text \<open>
 
 definition failed_delete_publish_orphans :: "delete_local \<Rightarrow> blob_name set"
   where "failed_delete_publish_orphans local =
-    {Shard_generation_blob (fst key) (snd key) uuid | key rewrite_map uuid files names.
-       (\<exists>run new_data. local = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data))
-       \<and> rewrite_map key = Some (Shard_rewritten (Updated_shard_generation uuid) files names)}"
+    {Shard_generation_blob (fst key) (snd key) uuid | key
+                                                          rewrite_map
+                                                          uuid
+                                                          files
+                                                          names.
+                                                          (\<exists>run new_data. local = Some (Delete_Snapshots_Contract.Await_publication
+                                                                                            run
+                                                                                            rewrite_map
+                                                                                            new_data))
+                                                      \<and> rewrite_map key = Some (Shard_rewritten
+                                                                                    (Updated_shard_generation uuid)
+                                                                                    files
+                                                                                    names)}"
 
 subsection \<open>The step relation\<close>
 

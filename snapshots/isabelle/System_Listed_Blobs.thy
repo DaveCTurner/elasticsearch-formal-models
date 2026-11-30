@@ -86,12 +86,12 @@ next
                                 \<and> system_common sys' = delete_inject shared' (system_common sys)
                                 \<and> Root_component \<notin> participants)
                \<or> (\<exists>preserved. delete_fault_step
-                                    (system_delete sys)
-                                    (delete_view (system_common sys))
-                                    (Some (Delete_published Publish_failed preserved))
-                                    (system_delete sys')
-                                    (delete_view (system_common sys))
-                                \<and> system_common sys' = system_common sys)"
+                                  (system_delete sys)
+                                  (delete_view (system_common sys))
+                                  (Some (Delete_published Publish_failed preserved))
+                                  (system_delete sys')
+                                  (delete_view (system_common sys))
+                              \<and> system_common sys' = system_common sys)"
     by blast
   from cases show ?thesis
   proof (elim disjE exE conjE)

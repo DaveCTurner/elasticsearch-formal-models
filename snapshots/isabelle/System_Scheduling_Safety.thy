@@ -51,8 +51,8 @@ definition cleanup_exclusive :: "system \<Rightarrow> bool"
          \<and> (\<forall>position. system_delete sys = Some position \<longrightarrow> delete_position_emitting position))"
 
 text \<open>
-  At most one writer holds the root write slot: the slot holds one write, it expects the safe
-  generation, no cleanup runs with it, the finalize in it is for a completed entry and the delete in
+  At most one writer holds the root write slot: the slot holds one write, it expects a generation not above the safe
+  generation (the resolution of an indeterminate write moves the safe generation under a waiting write), no cleanup runs with it, the finalize in it is for a completed entry and the delete in
   it is the executing one, every entry and deletion expects the safe generation, and a finalize and a
   delete that have not reported are never both in flight.
 \<close>
@@ -60,11 +60,11 @@ text \<open>
 definition at_most_one_root_writer :: "system \<Rightarrow> bool"
   where "at_most_one_root_writer sys =
     ((\<forall>snapshot_id expected. write_task (system_sip sys) = Write_finalizing snapshot_id expected
-        \<longrightarrow> expected = safe_generation (system_sip sys)
+        \<longrightarrow> expected \<le> safe_generation (system_sip sys)
           \<and> cleanup (system_sip sys) = None
           \<and> (\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id \<and> completed entry))
      \<and> (\<forall>expected. write_task (system_sip sys) = Write_deleting expected
-        \<longrightarrow> expected = safe_generation (system_sip sys)
+        \<longrightarrow> expected \<le> safe_generation (system_sip sys)
           \<and> cleanup (system_sip sys) = None
           \<and> executing_deletion (deletions (system_sip sys)))
      \<and> (\<forall>entry \<in> set (entries (system_sip sys)). repository_state_id entry = safe_generation (system_sip sys))
@@ -204,7 +204,7 @@ proof -
   proof (intro conjI; intro allI impI ballI)
     fix snapshot_id expected
     assume "write_task (system_sip sys) = Write_finalizing snapshot_id expected"
-    with slot_excl show "expected = safe_generation (system_sip sys)
+    with slot_excl show "expected \<le> safe_generation (system_sip sys)
                          \<and> cleanup (system_sip sys) = None
                          \<and> (\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
                                                                      \<and> completed entry)"
@@ -212,7 +212,7 @@ proof -
   next
     fix expected
     assume "write_task (system_sip sys) = Write_deleting expected"
-    with slot_excl show "expected = safe_generation (system_sip sys)
+    with slot_excl show "expected \<le> safe_generation (system_sip sys)
                          \<and> cleanup (system_sip sys) = None
                          \<and> executing_deletion (deletions (system_sip sys))"
       by (auto simp: write_slot_exclusion_def)

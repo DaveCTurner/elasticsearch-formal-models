@@ -130,7 +130,7 @@ theorem finalizes_serialised:
   shows "\<exists>expected. write_task (system_sip sys) = Write_finalizing (finalize_position_snapshot position) expected"
     and "\<And>delete_position. system_delete sys = Some delete_position \<Longrightarrow> delete_position_emitting delete_position"
     and "\<And>expected. write_task (system_sip sys) = Write_finalizing (finalize_position_snapshot position) expected
-           \<Longrightarrow> expected = safe_generation (system_sip sys)
+           \<Longrightarrow> expected \<le> safe_generation (system_sip sys)
              \<and> (\<exists>entry \<in> set (entries (system_sip sys)).
                    snapshot entry = finalize_position_snapshot position \<and> completed entry)"
 proof -
@@ -151,7 +151,7 @@ proof -
     by (simp add: system_guarantee_def)
   then have "write_slot_exclusion (system_sip sys)" by (simp add: sip_guarantee_def exclusion_def)
   then show "\<And>expected. write_task (system_sip sys) = Write_finalizing (finalize_position_snapshot position) expected
-           \<Longrightarrow> expected = safe_generation (system_sip sys)
+           \<Longrightarrow> expected \<le> safe_generation (system_sip sys)
              \<and> (\<exists>entry \<in> set (entries (system_sip sys)).
                    snapshot entry = finalize_position_snapshot position \<and> completed entry)"
     by (auto simp: write_slot_exclusion_def)

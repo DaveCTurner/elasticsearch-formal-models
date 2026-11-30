@@ -219,7 +219,8 @@ lemma sip_step_safe_cases:
          \<or> (\<exists>reported shard_gens. event = Some (Receive_delete_published reported shard_gens)
                                   \<and> safe_generation state' = reported)
          \<or> (\<exists>reported. event = Some (Cleanup_done reported) \<and> safe_generation state' = reported)
-         \<or> (\<exists>reported. event = Some (Receive_root_resolved reported) \<and> safe_generation state' = reported)"
+         \<or> (\<exists>reported. event = Some (Receive_root_resolved reported)
+                       \<and> safe_generation state' = reported)"
   using assms
   by (cases rule: sip_step.cases)
      (auto simp: finalize_snapshot_state_def publish_delete_state_def finish_delete_state_def fail_delete_state_def Let_def)

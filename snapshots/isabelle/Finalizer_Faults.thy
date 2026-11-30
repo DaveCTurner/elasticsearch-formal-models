@@ -246,7 +246,8 @@ text \<open>The answer @{const Publish_failed} ends the finalize and changes not
 
 lemma finalizer_fault_step_publish_failed:
   assumes "finalizer_fault_step local shared (Some (Root_published Publish_failed)) local' shared'"
-  shows "local' = None \<and> shared' = shared
+  shows "local' = None
+         \<and> shared' = shared
          \<and> (\<exists>snapshot expected existing new_data.
                local = Some (Await_publication snapshot expected existing new_data))"
   using assms unfolding finalizer_fault_step_def finalizer_step_def finalize_read_existing_data_def

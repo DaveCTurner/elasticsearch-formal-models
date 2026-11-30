@@ -74,12 +74,12 @@ lemma system_step_root_cases:
                                  shared'
                              \<and> system_common sys' = root_inject shared' (system_common sys))
          \<or> (root_fault_step
-                 (system_root sys)
-                 (root_view (system_common sys))
-                 (Some (Root_answered Publish_failed))
-                 (system_root sys')
-                 (root_view (system_common sys))
-             \<and> system_common sys' = system_common sys)"
+                (system_root sys)
+                (root_view (system_common sys))
+                (Some (Root_answered Publish_failed))
+                (system_root sys')
+                (root_view (system_common sys))
+            \<and> system_common sys' = system_common sys)"
   using assms by (cases rule: system_step.cases) (auto simp: either_def)
 
 lemma system_step_finalize_cases:
@@ -134,12 +134,12 @@ lemma system_step_finalize_cases:
                                 \<and> system_common sys' = finalize_inject shared' (system_common sys)
                                 \<and> Root_component \<notin> participants)
          \<or> (finalizer_fault_step
-                 (system_finalize sys)
-                 (finalize_view (system_common sys))
-                 (Some (Root_published Publish_failed))
-                 (system_finalize sys')
-                 (finalize_view (system_common sys))
-             \<and> system_common sys' = system_common sys)
+                (system_finalize sys)
+                (finalize_view (system_common sys))
+                (Some (Root_published Publish_failed))
+                (system_finalize sys')
+                (finalize_view (system_common sys))
+            \<and> system_common sys' = system_common sys)
          \<or> Removal_component \<in> participants"
   using assms by (cases rule: system_step.cases) auto
 
@@ -199,12 +199,12 @@ lemma system_step_delete_cases:
                           \<and> system_common sys' = delete_inject shared' (system_common sys)
                           \<and> Root_component \<notin> participants)
          \<or> (\<exists>preserved. delete_fault_step
-                              (system_delete sys)
-                              (delete_view (system_common sys))
-                              (Some (Delete_published Publish_failed preserved))
-                              (system_delete sys')
-                              (delete_view (system_common sys))
-                          \<and> system_common sys' = system_common sys)
+                            (system_delete sys)
+                            (delete_view (system_common sys))
+                            (Some (Delete_published Publish_failed preserved))
+                            (system_delete sys')
+                            (delete_view (system_common sys))
+                        \<and> system_common sys' = system_common sys)
          \<or> Removal_component \<in> participants"
   using assms
 proof (cases rule: system_step.cases)
@@ -663,12 +663,12 @@ next
                                       \<and> system_common sys' = finalize_inject shared' (system_common sys)
                                       \<and> Root_component \<notin> participants)
                \<or> (finalizer_fault_step
-                       (system_finalize sys)
-                       (finalize_view (system_common sys))
-                       (Some (Root_published Publish_failed))
-                       (system_finalize sys')
-                       (finalize_view (system_common sys))
-                   \<and> system_common sys' = system_common sys)"
+                      (system_finalize sys)
+                      (finalize_view (system_common sys))
+                      (Some (Root_published Publish_failed))
+                      (system_finalize sys')
+                      (finalize_view (system_common sys))
+                  \<and> system_common sys' = system_common sys)"
     by blast
   from cases show ?thesis
   proof (elim disjE exE conjE)

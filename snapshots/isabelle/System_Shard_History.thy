@@ -1061,7 +1061,11 @@ proof -
       using resolve_safe_generation by simp_all
     show ?thesis unfolding chain_facts_def
     proof (rule disjI2, intro conjI)
-      show "\<forall>key. shard_chain_ok store key (repository_shard_generations state' key) (entries state')"
+      show "\<forall>key. shard_chain_ok
+                      store
+                      key
+                      (repository_shard_generations state' key)
+                      (entries state')"
         using chain repo ents by (simp add: shard_chain_ok_rebase)
     next
       show "\<forall>entry key shard_gen. entry \<in> set (entries state')
@@ -1073,13 +1077,18 @@ proof -
         fix entry key shard_gen
         assume mem: "entry \<in> set (entries state')"
           and success: "shards entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
-        from mem ents have "entry \<in> set (rebase_entries (safe_generation state) generation (entries state))" by simp
+        from mem ents have "entry \<in> set (rebase_entries
+                                             (safe_generation state)
+                                             generation
+                                             (entries state))" by simp
         from rebase_entries_origin[OF this] obtain old where
           old: "old \<in> set (entries state)" "snapshot old = snapshot entry" "shards old = shards entry" by blast
-        with success show "(\<exists>old \<in> set (entries state). snapshot old = snapshot entry
-                              \<and> (\<exists>old_gen. shards old key = Some (Shard_Snapshot_Status.Shard_success old_gen)))
-                            \<and> shard_held state key shard_gen"
-          by (auto simp: shard_held_def)
+        from old(3) success have old_success: "shards old key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+          by simp
+        with old show "(\<exists>old \<in> set (entries state). snapshot old = snapshot entry
+                                                    \<and> (\<exists>old_gen. shards old key = Some (Shard_Snapshot_Status.Shard_success old_gen)))
+                       \<and> shard_held state key shard_gen"
+          unfolding shard_held_def by blast
       qed
     next
       show "\<forall>key. shard_held state key (repository_shard_generations state' key)"

@@ -231,11 +231,13 @@ proof -
         have kept: "rebased \<in> set (entries state')" "snapshot rebased = finalizing_snapshot" by simp_all
         show "finalizing_generation \<le> safe_generation state'
               \<and> cleanup state' = None
-              \<and> (\<exists>entry \<in> set (entries state'). snapshot entry = finalizing_snapshot \<and> completed entry)"
+              \<and> (\<exists>entry \<in> set (entries state'). snapshot entry = finalizing_snapshot
+                                                \<and> completed entry)"
         proof (intro conjI)
           show "finalizing_generation \<le> safe_generation state'" by (rule bounds(1))
           show "cleanup state' = None" by (rule bounds(2))
-          show "\<exists>entry \<in> set (entries state'). snapshot entry = finalizing_snapshot \<and> completed entry"
+          show "\<exists>entry \<in> set (entries state'). snapshot entry = finalizing_snapshot
+                                               \<and> completed entry"
             by (rule bexI[of _ rebased]; simp add: kept complete)
         qed
       qed
@@ -249,7 +251,8 @@ proof -
         assume "write_task state' = Write_deleting deleting_generation"
         with resolve_safe_generation have slot: "write_task state = Write_deleting deleting_generation" by simp
         with deleting[OF slot] resolve_safe_generation
-        show "deleting_generation \<le> safe_generation state' \<and> cleanup state' = None
+        show "deleting_generation \<le> safe_generation state'
+              \<and> cleanup state' = None
               \<and> executing_deletion (deletions state')"
           by (simp add: executing_rebase_deletions_same)
       qed
@@ -501,17 +504,25 @@ proof -
     show ?thesis unfolding operations_expect_safe_generation_def
     proof (intro conjI ballI)
       fix updated assume "updated \<in> set (entries state')"
-      with resolve_safe_generation have "updated \<in> set (rebase_entries (safe_generation state) generation (entries state))"
+      with resolve_safe_generation have "updated \<in> set (rebase_entries
+                                                            (safe_generation state)
+                                                            generation
+                                                            (entries state))"
         by simp
-      from rebase_entries_ids[rule_format, OF this] obtain original where
+      from rebase_entries_ids[rule_format, OF this]
+      obtain original where
         "original \<in> set (entries state)"
         "repository_state_id original = safe_generation state \<longrightarrow> repository_state_id updated = generation" by blast
       with entries_ok resolve_safe_generation show "repository_state_id updated = safe_generation state'" by auto
     next
       fix updated assume "updated \<in> set (deletions state')"
-      with resolve_safe_generation have "updated \<in> set (rebase_deletions (safe_generation state) generation (deletions state))"
+      with resolve_safe_generation have "updated \<in> set (rebase_deletions
+                                                            (safe_generation state)
+                                                            generation
+                                                            (deletions state))"
         by simp
-      from rebase_deletions_fields[rule_format, OF this] obtain original where
+      from rebase_deletions_fields[rule_format, OF this]
+      obtain original where
         "original \<in> set (deletions state)"
         "deletion_repository_state_id original = safe_generation state
          \<longrightarrow> deletion_repository_state_id updated = generation" by blast
@@ -783,7 +794,10 @@ proof -
       fix restored updated
       assume "restored \<in> set (restores state')" and "updated \<in> set (deletions state')"
       with resolve_safe_generation have restored: "restored \<in> set (restores state)"
-        and updated: "updated \<in> set (rebase_deletions (safe_generation state) generation (deletions state))"
+        and updated: "updated \<in> set (rebase_deletions
+                                         (safe_generation state)
+                                         generation
+                                         (deletions state))"
         by simp_all
       from rebase_deletions_fields[rule_format, OF updated]
       obtain original where
@@ -855,7 +869,8 @@ lemma sip_step_finalizing_keeps_entry:
             event = Some (Receive_finalize_response (Finalize_done snapshot_id new_generation)))
          \<or> (\<exists>snapshot_id. event = Some (Receive_finalize_response (Finalize_failed snapshot_id)))
          \<or> (write_task state' = write_task state
-                \<and> (\<exists>kept \<in> set (entries state'). snapshot kept = snapshot entry \<and> shards kept = shards entry))"
+            \<and> (\<exists>kept \<in> set (entries state'). snapshot kept = snapshot entry
+                                             \<and> shards kept = shards entry))"
   using assms(1)
 proof (cases rule: sip_step.cases)
   case (update_shard_snapshot_status snapshot_id index shard generation before entry0 after previous)

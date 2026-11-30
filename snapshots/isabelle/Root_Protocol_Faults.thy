@@ -1032,7 +1032,8 @@ text \<open>The answer @{const Publish_failed} ends the write: the operation goe
 
 lemma root_fault_step_answer_failed:
   assumes "root_fault_step local shared (Some (Root_answered Publish_failed)) local' shared'"
-  shows "local' = local\<lparr>root_operation := None\<rparr> \<and> shared' = shared
+  shows "local' = local\<lparr>root_operation := None\<rparr>
+         \<and> shared' = shared
          \<and> root_operation local = Some Fail_publish"
   using assms
   unfolding root_fault_step_def root_protocol_step_def root_answer_publish_failed_def

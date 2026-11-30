@@ -156,8 +156,14 @@ qed
 text \<open>The answer @{const Publish_failed} ends the delete and changes nothing shared.\<close>
 
 lemma delete_fault_step_publish_failed:
-  assumes "delete_fault_step local shared (Some (Delete_published Publish_failed preserved)) local' shared'"
-  shows "local' = None \<and> shared' = shared
+  assumes "delete_fault_step
+               local
+               shared
+               (Some (Delete_published Publish_failed preserved))
+               local'
+               shared'"
+  shows "local' = None
+         \<and> shared' = shared
          \<and> (\<exists>run rewrite_map new_data. local = Some (Await_publication run rewrite_map new_data))"
   using assms unfolding delete_fault_step_def delete_step_def delete_list_root_blobs_def
     delete_read_old_data_def delete_list_index_containers_def delete_list_shard_def
