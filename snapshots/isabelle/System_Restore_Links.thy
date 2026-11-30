@@ -514,14 +514,7 @@ lemma system_step_finalize_move:
                               event
                               (system_finalize sys')
                               shared')
-         \<or> (system_finalize sys' = None
-            \<and> (\<exists>snapshot_id shared'.
-                 finalizer_fault_step
-                     (system_finalize sys)
-                     (finalize_view (system_common sys))
-                     (Some (Finalize_failure_reported snapshot_id))
-                     None
-                     shared'))"
+         \<or> (system_finalize sys' = None)"
   using assms
 proof (cases rule: system_step.cases)
   case (finalize_write_failed failed_id finalize_after shared_after sip_after)
@@ -535,6 +528,10 @@ proof (cases rule: system_step.cases)
     by auto
   from finalizer_fault_step_failure_ends[OF step] eq step
   show ?thesis by auto
+next
+  case (root_fail_answer_finalize root_after snapshot_id expected existing new_data finalize_after sip_after)
+  then have "finalize_after = None" using finalizer_fault_step_publish_failed by blast
+  with root_fail_answer_finalize show ?thesis by auto
 qed (auto simp: finalizer_fault_step_failure_ends)
 
 definition link_delete_targets :: "system \<Rightarrow> bool"
@@ -705,6 +702,10 @@ proof -
          auto
   next
     case (finalize_write_failed snapshot_id finalize_after shared_after sip_after)
+    then show ?thesis
+      by (intro sip_only[of "Some (Receive_finalize_response (Finalize_failed snapshot_id))" sip_after]) auto
+  next
+    case (root_fail_answer_finalize root_after snapshot_id expected existing new_data finalize_after sip_after)
     then show ?thesis
       by (intro sip_only[of "Some (Receive_finalize_response (Finalize_failed snapshot_id))" sip_after]) auto
   next
