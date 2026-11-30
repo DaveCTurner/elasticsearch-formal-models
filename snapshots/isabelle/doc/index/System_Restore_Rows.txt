@@ -5,6 +5,6 @@ definition link_restore_rows L163-L168
 definition link_unresolved_rows L178-L186
 lemma link_unresolved_rows_initial L188-L191
 lemma link_restore_rows_initial L193-L196
-lemma link_restore_rows_step L198-L474
-definition link_restore_data L484-L492
-lemma link_restore_data_holds L494-L539
+lemma link_restore_rows_step L198-L476
+definition link_restore_data L486-L494
+lemma link_restore_data_holds L496-L541

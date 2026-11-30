@@ -4,7 +4,8 @@ lemma finalizer_step_live L22-L75
 lemma delete_step_live L77-L104
 lemma system_step_finalizer L107-L155
 lemma system_step_deleter L157-L195
-lemma live_indices_step L202-L309
-definition container_links L314-L320
-lemma container_links_initial L322-L327
-lemma container_links_step L329-L348
+lemma inflight_data_indices_step L203-L238
+lemma live_indices_step L245-L357
+definition container_links L362-L368
+lemma container_links_initial L370-L375
+lemma container_links_step L377-L396

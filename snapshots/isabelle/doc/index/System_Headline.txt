@@ -6,9 +6,9 @@ theorem created_snapshot_restorable L125-L131
 theorem index_blobs_write_once(1) L137-L142
 theorem index_blobs_write_once(2) L137-L142
 theorem delete_is_all_or_nothing L153-L160
-theorem no_lost_updates L170-L176
-theorem generation_monotonic L185-L188
-theorem scheduling_exclusion(1) L197-L201
-theorem scheduling_exclusion(2) L197-L201
-theorem scheduling_exclusion(3) L197-L201
-theorem scheduling_exclusion(4) L197-L201
+theorem no_lost_updates L173-L181
+theorem generation_monotonic L190-L193
+theorem scheduling_exclusion(1) L202-L206
+theorem scheduling_exclusion(2) L202-L206
+theorem scheduling_exclusion(3) L202-L206
+theorem scheduling_exclusion(4) L202-L206

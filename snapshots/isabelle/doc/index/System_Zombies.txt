@@ -33,7 +33,7 @@ theorem zombie_scheduling_exclusion(2) L196-L202
 theorem zombie_scheduling_exclusion(3) L196-L202
 theorem zombie_scheduling_exclusion(4) L196-L202
 theorem zombie_generation_monotonic L209-L224
-theorem zombie_no_lost_updates L226-L241
-lemma zombie_step_participants L251-L254
-theorem zombie_removal_removes_only_unprotected L256-L271
-theorem zombie_blobs_immutable L278-L293
+theorem zombie_no_lost_updates L226-L243
+lemma zombie_step_participants L253-L256
+theorem zombie_removal_removes_only_unprotected L258-L273
+theorem zombie_blobs_immutable L280-L295

@@ -60,3 +60,8 @@ lemma delete_blobs_absent L525-L531
 lemma delete_blobs_only_removes L538-L544
 lemma delete_blobs_absent_unchanged L551-L558
 lemma delete_blobs_single L562-L569
+definition land_blob L583-L586
+lemma land_blob_cases L588-L592
+lemma land_blob_frame L594-L598
+lemma land_blob_create_if_absent_present L600-L603
+lemma land_blob_never_removes L605-L608

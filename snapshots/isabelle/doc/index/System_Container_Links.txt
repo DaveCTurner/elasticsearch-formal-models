@@ -6,10 +6,10 @@ lemma link_snapshot_statuses_init_step L49-L139
 definition restore_indices L143-L145
 lemma restore_step_runs L147-L174
 definition register_indices L178-L180
-definition live_indices L182-L187
-lemma shard_step_record_keys L189-L198
-lemma system_step_sip_indices L200-L206
-lemma live_indices_entries L208-L234
-lemma live_indices_records L236-L280
-lemma live_indices_restores L282-L336
-lemma finalizer_step_shape L340-L398
+definition live_indices L182-L188
+lemma shard_step_record_keys L190-L199
+lemma system_step_sip_indices L201-L207
+lemma live_indices_entries L209-L235
+lemma live_indices_records L237-L281
+lemma live_indices_restores L283-L337
+lemma finalizer_step_shape L341-L399

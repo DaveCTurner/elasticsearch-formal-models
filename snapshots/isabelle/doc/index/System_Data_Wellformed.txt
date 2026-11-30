@@ -14,6 +14,6 @@ definition delete_data_wellformed L160-L171
 lemma finalizer_step_read_existing L173-L191
 lemma finalizer_step_data_wellformed L193-L234
 lemma delete_step_data_wellformed L236-L246
-definition link_data_wellformed L255-L260
-lemma link_data_wellformed_initial L262-L272
-lemma link_data_wellformed_step L274-L399
+definition link_data_wellformed L255-L262
+lemma link_data_wellformed_initial L264-L274
+lemma link_data_wellformed_step L276-L466

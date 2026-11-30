@@ -5,5 +5,5 @@ theorem created_snapshot_restorable L34-L51
 lemma safe_data_step L55-L285
 lemma delete_await_not_started L287-L302
 theorem finalized_stays L309-L374
-theorem no_lost_updates L383-L470
-theorem finalize_start_blobs_absent L483-L500
+theorem no_lost_updates L383-L523
+theorem finalize_start_blobs_absent L536-L553
