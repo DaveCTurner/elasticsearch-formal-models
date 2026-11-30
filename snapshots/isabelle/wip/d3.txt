@@ -1,0 +1,4 @@
+case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
+with new have "delete_after = Some position'" by simp
+with delete_fault_step_publish_failed[OF root_fail_answer_delete(4)]
+show ?thesis by simp

@@ -1,0 +1,4 @@
+case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
+from delete_fault_step_publish_failed[OF root_fail_answer_delete(4)]
+have "delete_after = None" by simp
+with root_fail_answer_delete show ?thesis by (simp add: link_delete_targets_def)

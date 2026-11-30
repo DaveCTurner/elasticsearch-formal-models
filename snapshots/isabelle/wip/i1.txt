@@ -1,0 +1,3 @@
+case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
+from sip_step_copy_stays[OF root_fail_answer_delete(5)] root_fail_answer_delete(6)
+show ?thesis by auto

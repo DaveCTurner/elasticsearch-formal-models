@@ -84,7 +84,14 @@ next
                                     (system_delete sys')
                                     shared'
                                 \<and> system_common sys' = delete_inject shared' (system_common sys)
-                                \<and> Root_component \<notin> participants)"
+                                \<and> Root_component \<notin> participants)
+               \<or> (\<exists>preserved. delete_fault_step
+                                    (system_delete sys)
+                                    (delete_view (system_common sys))
+                                    (Some (Delete_published Publish_failed preserved))
+                                    (system_delete sys')
+                                    (delete_view (system_common sys))
+                                \<and> system_common sys' = system_common sys)"
     by blast
   from cases show ?thesis
   proof (elim disjE exE conjE)
@@ -237,6 +244,16 @@ next
                        (system_delete sys')
                        shared'"
     from dc_g3_failed_delete_ends[OF fstep] member
+    show ?thesis by (simp add: delete_protects_def)
+  next
+    fix preserved
+    assume fstep: "delete_fault_step
+                       (system_delete sys)
+                       (delete_view (system_common sys))
+                       (Some (Delete_published Publish_failed preserved))
+                       (system_delete sys')
+                       (delete_view (system_common sys))"
+    from delete_fault_step_publish_failed[OF fstep] member
     show ?thesis by (simp add: delete_protects_def)
   qed
 qed
