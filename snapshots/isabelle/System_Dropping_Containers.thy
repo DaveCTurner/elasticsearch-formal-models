@@ -1000,6 +1000,10 @@ next
                                    (delete_view (system_common sys))"
     and after: "system_delete sys' = delete_after" by auto
   from delete_step_dropped[OF step] after show ?thesis by auto
+next
+  case (delete_write_failed key delete_after shared_after sip_after)
+  from dc_g3_failed_delete_ends[OF delete_write_failed(2)] delete_write_failed(4)
+  show ?thesis by (auto simp: delete_dropped_def)
 qed auto
 
 subsection \<open>The commit of a delete fixes the containers to drop\<close>
