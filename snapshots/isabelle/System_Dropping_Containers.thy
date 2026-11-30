@@ -1160,8 +1160,8 @@ proof -
     using eq generation pending by (auto simp: unresolved_data_indices_def root_inject_def)
   have idle: "finalize_indices (system_finalize sys) = {}"
     by (rule finalize_indices_idle[OF assms(2,3) pos]) simp
-  from assms(6) pos have restore_ok: "restore_indices (system_restore sys) \<subseteq> data_indices new_data"
-    by (simp add: link_restore_data_def)
+  from assms(6)[unfolded link_restore_data_def, rule_format, OF root_published_not_failing[OF rstep]] pos
+  have restore_ok: "restore_indices (system_restore sys) \<subseteq> data_indices new_data" by blast
   note records = shard_record_indices_entries[OF assms(4)]
   show ?thesis
   proof (intro ballI conjI)

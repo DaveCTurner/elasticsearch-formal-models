@@ -495,7 +495,8 @@ lemma system_step_finalize_commit:
          \<and> cleanup_list' = cleanup_old_metadata_blobs expected published' existing new_data
          \<and> empty_repo_gen < published'
          \<and> system_store (system_common sys') (Index_generation_blob published') = Some (Repository_data_blob new_data)
-         \<and> safe_generation (system_sip sys') = published'"
+         \<and> safe_generation (system_sip sys') = published'
+         \<and> \<not> root_failing_operation (root_operation (system_root sys))"
   using step
 proof (cases rule: system_step.cases)
   case (root_publish_finalize new_generation root_after shared_after snapshot_id0 expected0 existing0 new_data0
@@ -523,7 +524,7 @@ proof (cases rule: system_step.cases)
     using root_answered_keeps_store[OF root_publish_finalize(2)] by (simp add: root_view_def)
   from sip_step_finalize_done_copy[OF root_publish_finalize(5)]
   have safe: "safe_generation sip_after = new_generation" by blast
-  with root_publish_finalize(5,6) eq0 rec store_same eqs
+  with root_publish_finalize(5,6) eq0 rec store_same eqs root_published_not_failing[OF root_publish_finalize(2)]
   show ?thesis
     by (auto simp: root_inject_def)
 next
@@ -642,22 +643,26 @@ lemma cleanup_list_shard_generation:
 
 lemma existing_at_safe:
   assumes "link_old_data sys" and "link_register_safe sys"
+    and "\<not> root_failing_operation (root_operation (system_root sys))"
     and "system_finalize sys = Some (Finalizer_Contract.Await_publication
                                          snapshot_id
                                          expected
                                          existing
                                          new_data)"
   shows "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some existing"
-  using assms by (simp add: link_old_data_def link_register_safe_def register_data_def)
+  using link_old_data_awaiting[OF assms(1,3)] assms(2,4)
+  by (simp add: old_data_awaiting_def link_register_safe_def register_data_def)
 
 lemma old_at_safe:
   assumes "link_old_data sys" and "link_register_safe sys"
+    and "\<not> root_failing_operation (root_operation (system_root sys))"
     and "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
                                        run
                                        rewrite_map
                                        new_data)"
   shows "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some (run_old run)"
-  using assms by (simp add: link_old_data_def link_register_safe_def register_data_def)
+  using link_old_data_awaiting[OF assms(1,3)] assms(2,4)
+  by (simp add: old_data_awaiting_def link_register_safe_def register_data_def)
 
 lemma link_held_cleanup_report:
   assumes guarantee: "system_guarantee sys" and fc: "link_finalize_copy sys" and data: "link_finalize_data sys"
@@ -694,7 +699,9 @@ proof -
     and new_gen: "shard_generations new_data index shard = Some updated"
     and differs: "updated \<noteq> Shard_generation uuid" by auto
   from fc before have agrees: "finalize_copy_agrees sys existing" by (simp add: link_finalize_copy_def)
-  from existing_at_safe[OF old_data register before]
+  from system_step_finalize_commit[OF step before after]
+  have settled: "\<not> root_failing_operation (root_operation (system_root sys))" by simp
+  from existing_at_safe[OF old_data register settled before]
   have at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some existing" .
   have dgen: "delete_done_shard_generations existing (index, shard) = Shard_generation uuid"
     using old_gen by (simp add: delete_done_shard_generations_def)

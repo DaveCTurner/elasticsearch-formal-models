@@ -192,7 +192,7 @@ proof (intro allI impI)
         (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)"
       by (simp add: system_guarantee_def finalizer_guarantee_def)
     then have keeps: "keeps_snapshots existing new_data" by simp
-    from assms(5)[unfolded link_old_data_def] fpos reg
+    from link_old_data_awaiting[OF assms(5) root_published_not_failing[OF rstep], unfolded old_data_awaiting_def] fpos reg
     have data: "data = existing" by auto
     from row data keeps_snapshots_index_snapshots[OF keeps]
     have row': "restore_run_snapshot run \<in> index_snapshots new_data index" by auto
@@ -283,7 +283,7 @@ proof (intro allI impI)
       and stored: "delete_store (delete_view (system_common sys)) (Index_generation_blob new_generation)
                      = Some (Repository_data_blob new_data)"
       unfolding delete_receive_published_def by blast
-    from assms(5)[unfolded link_old_data_def] dpos reg
+    from link_old_data_awaiting[OF assms(5) root_published_not_failing[OF rstep], unfolded old_data_awaiting_def] dpos reg
     have data: "data = run_old delete_run" by auto
     from link_restores_marker[OF assms(3) run0] have marked: "restore_run_snapshot run \<in> set (restores (system_sip sys))" .
     from assms(4)[unfolded link_delete_targets_def, rule_format, OF dpos]
@@ -334,12 +334,13 @@ text \<open>
 
 definition link_restore_data :: "system \<Rightarrow> bool"
   where "link_restore_data sys =
-    (\<forall>run rewrite_map new_data.
+    (\<not> root_failing_operation (root_operation (system_root sys))
+     \<longrightarrow> (\<forall>run rewrite_map new_data.
        system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
                                      run
                                      rewrite_map
                                      new_data)
-       \<longrightarrow> restore_indices (system_restore sys) \<subseteq> data_indices new_data)"
+       \<longrightarrow> restore_indices (system_restore sys) \<subseteq> data_indices new_data))"
 
 lemma link_restore_data_holds:
   assumes "system_guarantee sys" and "link_restores sys" and "link_delete_targets sys"
@@ -347,6 +348,7 @@ lemma link_restore_data_holds:
   shows "link_restore_data sys"
   unfolding link_restore_data_def
 proof (intro allI impI subsetI)
+  assume settled: "\<not> root_failing_operation (root_operation (system_root sys))"
   fix run rewrite_map new_data index
   assume dpos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
                                               run
@@ -359,7 +361,7 @@ proof (intro allI impI subsetI)
   obtain data where
     reg: "register_data sys = Some data"
     and row: "restore_run_snapshot restore_run \<in> index_snapshots data index" by blast
-  from assms(4)[unfolded link_old_data_def] dpos reg
+  from link_old_data_awaiting[OF assms(4) settled, unfolded old_data_awaiting_def] dpos reg
   have data: "data = run_old run" by auto
   from link_restores_marker[OF assms(2) run0] have marked: "restore_run_snapshot restore_run \<in> set (restores (system_sip sys))" .
   from assms(3)[unfolded link_delete_targets_def, rule_format, OF dpos]

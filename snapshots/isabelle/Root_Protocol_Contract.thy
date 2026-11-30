@@ -276,6 +276,35 @@ definition root_protocol_step ::
      \<or> (\<exists>new. event = Some (Root_answered (Published new))
               \<and> root_set_safe_generation new local shared local' shared'))"
 
+text \<open>
+  An operation in the resolution of a failure, or about to answer one: the write failed, and the
+  master resolves an indeterminate failure (listing, reading, adopting a write that did land, copying)
+  before it answers. The register does not hold the data the operation was started with then (it may
+  hold the data of an adopted write).
+\<close>
+
+primrec root_failing_write :: "root_write \<Rightarrow> bool"
+  where "root_failing_write (Claim_generation repository_data expected) = False"
+  | "root_failing_write (Ensure_root_exists repository_data expected new) = False"
+  | "root_failing_write (Mark_root_corrupted corrupted) = False"
+  | "root_failing_write (Write_root_blob repository_data expected new) = False"
+  | "root_failing_write (Commit_root repository_data expected new) = False"
+  | "root_failing_write Fail_publish = True"
+  | "root_failing_write Resolve_list = True"
+  | "root_failing_write (Resolve_read latest) = True"
+  | "root_failing_write (Resolve_adopt latest candidate repository_data) = True"
+  | "root_failing_write (Resolve_copy latest repository_data) = True"
+
+definition root_failing_operation :: "root_write option \<Rightarrow> bool"
+  where "root_failing_operation operation =
+    (case operation of None \<Rightarrow> False | Some write \<Rightarrow> root_failing_write write)"
+
+lemma root_published_not_failing:
+  assumes "root_protocol_step local shared (Some (Root_answered (Published new))) local' shared'"
+  shows "\<not> root_failing_operation (root_operation local)"
+  using assms
+  by (auto simp: root_protocol_step_def root_set_safe_generation_def root_failing_operation_def)
+
 definition root_initial :: "root_local \<Rightarrow> root_shared \<Rightarrow> bool"
   where "root_initial local shared =
     (root_operation local = None

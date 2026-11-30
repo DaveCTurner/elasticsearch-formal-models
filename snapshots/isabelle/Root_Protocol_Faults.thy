@@ -1806,4 +1806,17 @@ proof -
   then show ?thesis by simp
 qed
 
+lemma root_fault_step_failing_ends:
+  assumes "root_fault_step local shared event local' shared'"
+    and "root_failing_operation (root_operation local)"
+    and "\<not> root_failing_operation (root_operation local')"
+  shows "event = Some (Root_answered Publish_failed) \<and> root_operation local' = None"
+  using assms
+  unfolding root_fault_step_def root_protocol_step_def root_set_pending_generation_def
+    root_ensure_safe_generation_exists_def root_mark_repo_corrupted_def root_write_index_blob_def
+    root_start_write_index_gen_def root_set_safe_generation_def root_write_index_blob_failed_def
+    root_start_resolution_def root_resolve_list_def root_resolve_read_def root_resolve_copy_def
+    root_answer_publish_failed_def root_resolve_adopt_def root_failing_operation_def
+  by (auto split: option.splits write_response.splits if_splits) (metis write_response.exhaust)+
+
 end
