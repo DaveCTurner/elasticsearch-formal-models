@@ -566,6 +566,10 @@ next
   case (finalize_write_failed failed_id finalize_after shared_after sip_after)
   from finalizer_fault_step_failure_ends[OF finalize_write_failed(2)] finalize_write_failed(4) after
   show ?thesis by simp
+next
+  case (root_fail_answer_finalize root_after snapshot_j expected_j existing_j new_j finalize_after sip_after)
+  from finalizer_fault_step_publish_failed[OF root_fail_answer_finalize(4)] root_fail_answer_finalize(6) after
+  show ?thesis by simp
 qed (use before after in simp_all)
 
 definition link_held_cleanup :: "system \<Rightarrow> bool"

@@ -259,14 +259,6 @@ lemma system_step_copy_cases:
                    (system_sip sys)
                    (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
                    sip_after
-               \<and> (\<exists>results expected existing metas outstanding.
-                     system_finalize sys = Some (Write_snapshot_metadata
-                                                     snapshot_id
-                                                     results
-                                                     expected
-                                                     existing
-                                                     metas
-                                                     outstanding))
                \<and> system_sip sys' = sip_after
                \<and> system_handed sys' = system_handed sys \<union> failed_finalize_handed (system_sip sys) snapshot_id)"
   using assms
@@ -339,6 +331,10 @@ next
     by blast
   with finalize_write_failed show ?thesis
     by (intro disjI2 disjI2 exI[of _ snapshot_id] exI[of _ sip_after]) auto
+next
+  case (root_fail_answer_finalize root_after snapshot_j expected_j existing_j new_j finalize_after sip_after)
+  from root_fail_answer_finalize show ?thesis
+    by (intro disjI2 disjI2 exI[of _ snapshot_j] exI[of _ sip_after]) auto
 next
   case (delete_write_failed key delete_after shared_after sip_after)
   from sip_step_copy_stays[OF delete_write_failed(3)] sip_step_safe_stays[OF delete_write_failed(3)] delete_write_failed(4)
@@ -986,6 +982,10 @@ proof -
     from finalizer_fault_step_failure_ends[OF finalize_write_failed(2)] finalize_write_failed(4)
     show ?thesis by (simp add: link_finalize_results_def link_finalize_data_def)
   next
+    case (root_fail_answer_finalize root_after snapshot_j expected_j existing_j new_j finalize_after sip_after)
+    from finalizer_fault_step_publish_failed[OF root_fail_answer_finalize(4)] root_fail_answer_finalize(6)
+    show ?thesis by (simp add: link_finalize_results_def link_finalize_data_def)
+  next
     case (delete_write_failed key delete_after shared_after sip_after)
     from delete_write_failed have "system_sip sys' = sip_after" "system_finalize sys' = system_finalize sys"
       by auto
@@ -1215,14 +1215,6 @@ proof -
                    (system_sip sys)
                    (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
                    sip_after
-               \<and> (\<exists>results expected existing metas outstanding.
-                     system_finalize sys = Some (Write_snapshot_metadata
-                                                     snapshot_id
-                                                     results
-                                                     expected
-                                                     existing
-                                                     metas
-                                                     outstanding))
                \<and> system_sip sys' = sip_after
                \<and> system_handed sys' = system_handed sys \<union> failed_finalize_handed (system_sip sys) snapshot_id"
     then obtain snapshot_id sip_after where

@@ -940,14 +940,6 @@ proof (intro allI impI)
                      (system_sip sys)
                      (Some (Receive_finalize_response (Finalize_failed snapshot_id')))
                      sip_after
-                 \<and> (\<exists>results expected' existing' metas outstanding.
-                       system_finalize sys = Some (Write_snapshot_metadata
-                                                       snapshot_id'
-                                                       results
-                                                       expected'
-                                                       existing'
-                                                       metas
-                                                       outstanding))
                  \<and> system_sip sys' = sip_after
                  \<and> system_handed sys' = system_handed sys \<union> failed_finalize_handed (system_sip sys) snapshot_id'"
       with old show ?thesis by auto
