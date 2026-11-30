@@ -93,7 +93,8 @@ lemma held_create:
   assumes "state' = state\<lparr>entries := entries state @ [\<lparr>
     snapshot            = snapshot_id,
     shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
-    repository_state_id = safe_generation state
+    repository_state_id = safe_generation state,
+        aborted = False
   \<rparr>]\<rparr>"
     and "shard_held state' key some_generation"
   shows "shard_held state key some_generation"
@@ -101,7 +102,8 @@ proof -
   let ?new = "\<lparr>
     snapshot            = snapshot_id,
     shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
-    repository_state_id = safe_generation state
+    repository_state_id = safe_generation state,
+        aborted = False
   \<rparr>"
   from assms have "shard_held state key some_generation
                    \<or> shards ?new key = Some (Shard_Snapshot_Status.Shard_init some_generation)"

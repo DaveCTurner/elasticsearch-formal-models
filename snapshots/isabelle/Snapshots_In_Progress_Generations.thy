@@ -374,23 +374,30 @@ lemma delete_start_no_entries:
 proof (cases rule: sip_step.cases)
   case (delete_snapshots_new_entry targets)
   from started idle delete_snapshots_new_entry
-  have guard: "\<forall>entry \<in> set (entries state). \<not> writing_to_repository entry"
+  have guard: "\<forall>entry \<in> set (abort_entries targets (entries state)). \<not> writing_to_repository entry"
     by (auto simp: executing_deletion_def split: if_splits)
   show ?thesis
-  proof (cases "entries state")
-    case Nil
-    with delete_snapshots_new_entry show ?thesis by simp
-  next
-    case (Cons first rest)
-    from not_writing_has_queued[of first] guard Cons
-    obtain key where "shards first key = Some Shard_queued" by auto
-    with Cons have "Shard_queued \<in> set (chain key (entries state))" by (auto simp: chain_members)
+  proof (rule ccontr)
+    assume "entries state' \<noteq> []"
+    with delete_snapshots_new_entry have "abort_entries targets (entries state) \<noteq> []" by simp
+    then obtain remaining where remaining: "remaining \<in> set (abort_entries targets (entries state))"
+      by (cases "abort_entries targets (entries state)") auto
+    from not_writing_has_queued[of remaining] guard remaining obtain key
+      where "shards remaining key = Some Shard_queued" by auto
+    with remaining obtain original where original: "original \<in> set (entries state)"
+      and "shards original key = Some Shard_queued"
+      by (auto dest!: abort_entries_member abort_entry_shards)
+    then have "Shard_queued \<in> set (chain key (entries state))" by (auto simp: chain_members)
     from queueing_follow[OF queueing idle this] obtain generation
       where "Shard_init generation \<in> set (chain key (entries state))" by blast
     then obtain init_entry where "init_entry \<in> set (entries state)" "shards init_entry key = Some (Shard_init generation)"
       by (auto simp: chain_members)
-    with guard started_shard_writing show ?thesis by blast
+    from abort_entries_keep_init[OF this(1)] this(2) guard show False
+      by (auto simp: has_init_def writing_to_repository_def)
   qed
+next
+  case (delete_snapshots_aborted_only targets)
+  with started idle show ?thesis by simp
 next
   case (finalize_snapshot_done snapshot_id generation before entry after)
   let ?remaining = "map (rewrite_generations entry) before @ after"
@@ -1265,12 +1272,14 @@ proof (cases rule: sip_step.cases)
   from generations_fresh_create[OF fresh, of "\<lparr>
     snapshot            = snapshot_id,
     shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
-    repository_state_id = safe_generation state
+    repository_state_id = safe_generation state,
+        aborted = False
   \<rparr>"] added
   have "generations_fresh used (state\<lparr>entries := entries state @ [\<lparr>
     snapshot            = snapshot_id,
     shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
-    repository_state_id = safe_generation state
+    repository_state_id = safe_generation state,
+        aborted = False
   \<rparr>]\<rparr>)" by simp
   then show ?thesis using create_snapshot sub by (auto intro: generations_fresh_same)
 next

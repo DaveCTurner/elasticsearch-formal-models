@@ -280,6 +280,9 @@ proof -
     case (delete_snapshots_covered targets)
     then show ?thesis using shape by simp
   next
+    case (delete_snapshots_aborted_only targets)
+    then show ?thesis using shape by simp
+  next
     case (begin_delete_snapshots deletion)
     then show ?thesis using shape by simp
   next
@@ -404,7 +407,8 @@ proof -
       have "\<not> has_init \<lparr>
         snapshot            = snapshot_id,
         shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
-        repository_state_id = safe_generation state
+        repository_state_id = safe_generation state,
+        aborted = False
       \<rparr>"
         using executing_before by (auto simp: has_init_def initial_shard_status_def)
       with create_snapshot no_active[OF executing_before]
@@ -425,7 +429,8 @@ proof -
     case (delete_snapshots_add_to_waiting targets before deletion after)
     then show ?thesis
       using no_active not_finalizing
-      by (auto simp: executing_deletion_def delete_excludes_work_def no_active_shard_while_executing_def)
+      by (auto simp: executing_deletion_def delete_excludes_work_def no_active_shard_while_executing_def
+          dest: abort_entries_member abort_entry_has_init)
   next
     case (delete_snapshots_new_entry targets)
     show ?thesis
@@ -435,11 +440,11 @@ proof -
       show "\<forall>entry \<in> set (entries state'). \<not> has_init entry"
       proof (cases "executing_deletion (deletions state)")
         case True
-        with delete_snapshots_new_entry no_active show ?thesis by simp
+        with delete_snapshots_new_entry abort_entries_has_init[OF no_active[OF True]] show ?thesis by simp
       next
         case False
         with executing delete_snapshots_new_entry have
-          "\<forall>entry \<in> set (entries state). \<not> writing_to_repository entry"
+          "\<forall>entry \<in> set (abort_entries targets (entries state)). \<not> writing_to_repository entry"
           by (auto simp: executing_deletion_def split: if_splits)
         with delete_snapshots_new_entry show ?thesis using not_writing_no_init by auto
       qed
@@ -453,7 +458,7 @@ proof -
       next
         case False
         with executing delete_snapshots_new_entry have not_writing:
-          "\<forall>entry \<in> set (entries state). \<not> writing_to_repository entry"
+          "\<forall>entry \<in> set (abort_entries targets (entries state)). \<not> writing_to_repository entry"
           by (auto simp: executing_deletion_def split: if_splits)
         show ?thesis
         proof (intro allI notI)
@@ -461,7 +466,7 @@ proof -
           assume "write_task state' = Write_finalizing snapshot_id generation"
           with delete_snapshots_new_entry have "write_task state = Write_finalizing snapshot_id generation" by simp
           from finalizing[OF this] obtain entry where "entry \<in> set (entries state)" "completed entry" by blast
-          with not_writing show False by (auto simp: writing_to_repository_def)
+          with not_writing abort_entries_completed show False by (auto simp: writing_to_repository_def)
         qed
       qed
     qed
@@ -469,6 +474,10 @@ proof -
     case (delete_snapshots_covered targets)
     then show ?thesis using no_active not_finalizing
       by (simp add: delete_excludes_work_def no_active_shard_while_executing_def)
+  next
+    case (delete_snapshots_aborted_only targets)
+    then show ?thesis using no_active not_finalizing abort_entries_has_init
+      by (auto simp: delete_excludes_work_def no_active_shard_while_executing_def)
   next
     case (begin_delete_snapshots deletion)
     then show ?thesis using no_active by (simp add: delete_excludes_work_def no_active_shard_while_executing_def)

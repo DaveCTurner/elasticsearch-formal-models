@@ -164,7 +164,8 @@ proof -
         [\<lparr>
           snapshot            = snapshot_id,
           shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
-          repository_state_id = safe_generation state
+          repository_state_id = safe_generation state,
+        aborted = False
         \<rparr>]\<rparr>)"
       by (rule queueing_append_entry[OF assms(1)]) (auto split: if_splits)
     with create_snapshot show ?thesis by simp

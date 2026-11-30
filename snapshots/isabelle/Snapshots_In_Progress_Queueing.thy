@@ -50,9 +50,6 @@ definition no_active_shard_while_executing :: "sip_state \<Rightarrow> bool"
 
 subsection \<open>Facts about chains\<close>
 
-lemma chain_append: "chain key (xs @ ys) = chain key xs @ chain key ys"
-  by (induction xs) (auto split: option.splits)
-
 lemma chain_status_queued [simp]: "chain_status status = Some Shard_queued \<longleftrightarrow> status = Shard_queued"
   by (cases status) auto
 

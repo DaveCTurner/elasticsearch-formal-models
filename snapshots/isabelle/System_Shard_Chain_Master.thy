@@ -112,7 +112,8 @@ proof -
     let ?new = "\<lparr>
       snapshot            = snapshot_id,
       shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
-      repository_state_id = safe_generation state
+      repository_state_id = safe_generation state,
+        aborted = False
     \<rparr>"
     have no_success: "\<And>key shard_gen. shards ?new key \<noteq> Some (Shard_Snapshot_Status.Shard_success shard_gen)"
       by (auto simp: initial_shard_status_def split: if_splits)

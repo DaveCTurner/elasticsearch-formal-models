@@ -52,6 +52,7 @@ record snapshot_entry =
   snapshot :: snapshot_id
   shards :: "shard_key \<Rightarrow> Shard_Snapshot_Status.shard_snapshot_status option"
   repository_state_id :: generation
+  aborted :: bool
 
 text \<open>
   The shard generations that an entry holds as @{text SUCCESS}: the generations that the
@@ -530,19 +531,215 @@ primrec sip_rely_input :: "sip_state \<Rightarrow> sip_event \<Rightarrow> bool"
 subsection \<open>The rules\<close>
 
 text \<open>
+  The abort of a snapshot by a delete request (@{text "SnapshotsInProgress.Entry.abort"}, called by
+  @{text "SnapshotDeletionStartBatcher.abortRunningSnapshots"}). An entry that is not completed and not
+  aborted yet is aborted: its entry state becomes @{text ABORTED} (@{const aborted}), its active
+  shards stay @{const Shard_init} (the Java's @{text ABORTED} status: the data node stops the shard
+  snapshot and reports its failure, or reports the success of one that finished first, and the master
+  applies either report as for an @{text INIT} shard), and its queued shards become terminal with no
+  generation and no place in a chain. The Java marks them @{text FAILED} with a null generation; the
+  model uses @{const Shard_missing}, which has the same two properties and is skipped by the chain.
+\<close>
+
+definition abort_entry :: "snapshot_entry \<Rightarrow> snapshot_entry"
+  where "abort_entry entry =
+    (if completed entry \<or> aborted entry then entry
+     else entry\<lparr>aborted := True,
+                shards := \<lambda>key. (case shards entry key of
+                                    Some Shard_queued \<Rightarrow> Some Shard_missing
+                                  | status \<Rightarrow> status)\<rparr>)"
+
+text \<open>
+  An entry whose shards are all queued has done no work and is removed from the cluster state without
+  finalization (@{text "Entry.abort"} returns @{text null}).
+\<close>
+
+definition abort_removes :: "snapshot_entry \<Rightarrow> bool"
+  where "abort_removes entry \<longleftrightarrow>
+    \<not> completed entry \<and> \<not> aborted entry \<and> (\<forall>key status. shards entry key = Some status \<longrightarrow> status = Shard_queued)"
+
+definition abort_entries :: "snapshot_id set \<Rightarrow> snapshot_entry list \<Rightarrow> snapshot_entry list"
+  where "abort_entries targets entry_list =
+    concat (map (\<lambda>entry. if snapshot entry \<in> targets
+                          then (if abort_removes entry then [] else [abort_entry entry])
+                          else [entry]) entry_list)"
+
+text \<open>
+  The targets that still need a delete entry: those whose entry was removed outright need none
+  (@{text snapshotIdsRequiringCleanup}).
+\<close>
+
+definition cleanup_targets :: "snapshot_id set \<Rightarrow> snapshot_entry list \<Rightarrow> snapshot_id set"
+  where "cleanup_targets targets entry_list =
+    targets - {snapshot_id. \<exists>entry \<in> set entry_list. snapshot entry = snapshot_id \<and> abort_removes entry}"
+
+lemma abort_entry_shards:
+  assumes "shards (abort_entry entry) key = Some status"
+  shows "shards entry key = Some status \<or> (status = Shard_missing \<and> shards entry key = Some Shard_queued)"
+  using assms by (auto simp: abort_entry_def split: if_splits option.splits shard_snapshot_status.splits)
+
+lemma abort_entry_has_init: "has_init (abort_entry entry) \<Longrightarrow> has_init entry"
+  by (auto simp: has_init_def dest!: abort_entry_shards)
+
+lemma abort_entry_snapshot [simp]: "snapshot (abort_entry entry) = snapshot entry"
+  by (simp add: abort_entry_def)
+
+lemma abort_entry_repository_state_id [simp]:
+  "repository_state_id (abort_entry entry) = repository_state_id entry"
+  by (simp add: abort_entry_def)
+
+lemma abort_entries_member:
+  assumes "entry \<in> set (abort_entries targets entry_list)"
+  shows "\<exists>original \<in> set entry_list. entry = original \<or> entry = abort_entry original"
+  using assms by (auto simp: abort_entries_def split: if_splits)
+
+lemma abort_entries_has_init:
+  "\<forall>entry \<in> set entry_list. \<not> has_init entry \<Longrightarrow> \<forall>entry \<in> set (abort_entries targets entry_list). \<not> has_init entry"
+  by (auto dest!: abort_entries_member abort_entry_has_init)
+
+lemma abort_entries_completed:
+  assumes "completed entry" and "entry \<in> set entry_list"
+  shows "entry \<in> set (abort_entries targets entry_list)"
+  using assms by (auto simp: abort_entries_def abort_removes_def abort_entry_def)
+
+lemma abort_entries_keep_init:
+  assumes "entry \<in> set entry_list" and "has_init entry"
+  shows "\<exists>kept \<in> set (abort_entries targets entry_list). has_init kept"
+proof -
+  from assms(2) obtain key generation where init: "shards entry key = Some (Shard_init generation)"
+    by (auto simp: has_init_def)
+  have "\<not> abort_removes entry" unfolding abort_removes_def using init by blast
+  with assms(1) have "abort_entry entry \<in> set (abort_entries targets entry_list)
+                      \<or> entry \<in> set (abort_entries targets entry_list)"
+    by (induct entry_list) (auto simp: abort_entries_def)
+  moreover have "has_init (abort_entry entry)"
+  proof -
+    have "shards (abort_entry entry) key = Some (Shard_init generation)" by (simp add: abort_entry_def init)
+    then show ?thesis unfolding has_init_def by blast
+  qed
+  ultimately show ?thesis using assms(2) by blast
+qed
+
+lemma abort_entries_snapshots:
+  "snapshot ` set (abort_entries targets entry_list) \<subseteq> snapshot ` set entry_list"
+  by (auto simp: abort_entries_def split: if_splits)
+
+lemma abort_entries_distinct:
+  "distinct (map snapshot entry_list) \<Longrightarrow> distinct (map snapshot (abort_entries targets entry_list))"
+proof (induction entry_list)
+  case Nil
+  then show ?case by (simp add: abort_entries_def)
+next
+  case (Cons entry rest)
+  have "abort_entries targets (entry # rest) =
+        (if snapshot entry \<in> targets then (if abort_removes entry then [] else [abort_entry entry]) else [entry])
+        @ abort_entries targets rest"
+    by (simp add: abort_entries_def)
+  moreover have "snapshot entry \<notin> snapshot ` set (abort_entries targets rest)"
+    using Cons.prems abort_entries_snapshots[of targets rest] by auto
+  ultimately show ?case using Cons by (auto simp: image_iff)
+qed
+
+lemma abort_entries_queued:
+  assumes "\<forall>entry \<in> set entry_list. \<forall>key status. shards entry key = Some status \<longrightarrow> status = Shard_queued"
+  shows "\<forall>entry \<in> set (abort_entries targets entry_list). \<forall>key status. shards entry key = Some status \<longrightarrow> status = Shard_queued"
+  using assms
+proof (induction entry_list)
+  case Nil
+  then show ?case by (simp add: abort_entries_def)
+next
+  case (Cons head rest)
+  have head: "\<forall>key status. shards head key = Some status \<longrightarrow> status = Shard_queued" using Cons.prems by simp
+  have same: "\<not> abort_removes head \<Longrightarrow> abort_entry head = head"
+  proof -
+    assume "\<not> abort_removes head"
+    with head have "completed head \<or> aborted head" by (auto simp: abort_removes_def)
+    then show ?thesis by (auto simp: abort_entry_def)
+  qed
+  have "abort_entries targets (head # rest) =
+        (if snapshot head \<in> targets then (if abort_removes head then [] else [abort_entry head]) else [head])
+        @ abort_entries targets rest"
+    by (simp add: abort_entries_def)
+  then show ?case using Cons head same by (auto split: if_splits)
+qed
+
+lemma chain_append: "chain key (xs @ ys) = chain key xs @ chain key ys"
+  by (induction xs) (auto split: option.splits)
+
+inductive drops_queued ::
+  "Shard_Snapshot_Status.shard_snapshot_status list \<Rightarrow> Shard_Snapshot_Status.shard_snapshot_status list \<Rightarrow> bool"
+  where
+    drops_nil: "drops_queued [] []"
+  | drops_keep: "drops_queued xs ys \<Longrightarrow> drops_queued (x # xs) (x # ys)"
+  | drops_drop: "drops_queued xs ys \<Longrightarrow> drops_queued (Shard_queued # xs) ys"
+
+lemma drops_queued_refl: "drops_queued xs xs"
+  by (induction xs) (auto intro: drops_queued.intros)
+
+lemma drops_queued_append: "drops_queued xs ys \<Longrightarrow> drops_queued xs' ys' \<Longrightarrow> drops_queued (xs @ xs') (ys @ ys')"
+  by (induction rule: drops_queued.induct) (auto intro: drops_queued.intros)
+
+lemma abort_entries_chain:
+  "drops_queued (chain key entry_list) (chain key (abort_entries targets entry_list))"
+proof (induction entry_list)
+  case Nil
+  then show ?case by (simp add: abort_entries_def drops_nil)
+next
+  case (Cons head rest)
+  have unfold: "abort_entries targets (head # rest) =
+        (if snapshot head \<in> targets then (if abort_removes head then [] else [abort_entry head]) else [head])
+        @ abort_entries targets rest"
+    by (simp add: abort_entries_def)
+  have step: "drops_queued (chain key [head]) (chain key (if snapshot head \<in> targets
+         then (if abort_removes head then [] else [abort_entry head]) else [head]))"
+  proof (cases "snapshot head \<in> targets")
+    case False
+    then show ?thesis by (simp add: drops_queued_refl)
+  next
+    case True
+    show ?thesis
+    proof (cases "abort_removes head")
+      case True
+      then have all_queued: "\<forall>status. shards head key = Some status \<longrightarrow> status = Shard_queued"
+        by (cases key) (auto simp: abort_removes_def)
+      show ?thesis
+      proof (cases "shards head key")
+        case None
+        with True \<open>snapshot head \<in> targets\<close> show ?thesis by (simp add: drops_nil)
+      next
+        case (Some status)
+        with all_queued have "status = Shard_queued" by blast
+        with Some True \<open>snapshot head \<in> targets\<close> show ?thesis
+          by (simp add: drops_queued.intros)
+      qed
+    next
+      case False
+      with \<open>snapshot head \<in> targets\<close> show ?thesis
+        by (cases "shards head key")
+           (auto simp: abort_entry_def drops_queued_refl intro: drops_queued.intros split: shard_snapshot_status.splits option.splits)
+    qed
+  qed
+  have lhs: "chain key (head # rest) = chain key [head] @ chain key rest"
+    by (metis chain_append append_Cons append_Nil)
+  have rhs: "chain key (abort_entries targets (head # rest)) =
+      chain key (if snapshot head \<in> targets then (if abort_removes head then [] else [abort_entry head]) else [head])
+      @ chain key (abort_entries targets rest)"
+    by (metis unfold chain_append)
+  from drops_queued_append[OF step Cons.IH] lhs rhs show ?case by simp
+qed
+
+text \<open>
   A request to delete is allowed (@{text "SnapshotDeletionStartBatcher.Executor.execute"},
   @{text "SnapshotDeletionStartBatcher.java:516-600"}) when it targets something, no repository
   cleanup is in progress (@{text ensureNoCleanupInProgress}), and no target has a restore in
-  progress (@{text checkConcurrentClonesAndRestores}, SIP-G7). A target that is in progress would
-  be aborted, which is not modelled, so the request names only snapshots that are not in progress.
+  progress (@{text checkConcurrentClonesAndRestores}, SIP-G7). A target that is in progress is aborted by the same task (@{const abort_entries}).
 \<close>
 
 definition delete_request_allowed :: "sip_state \<Rightarrow> snapshot_id set \<Rightarrow> bool"
   where "delete_request_allowed state targets \<longleftrightarrow>
     targets \<noteq> {}
     \<and> cleanup state = None
-    \<and> (\<forall>snapshot_id \<in> targets. snapshot_id \<notin> set (restores state)
-                               \<and> (\<forall>entry \<in> set (entries state). snapshot entry \<noteq> snapshot_id))"
+    \<and> (\<forall>snapshot_id \<in> targets. snapshot_id \<notin> set (restores state))"
 
 text \<open>
   An executing delete already covers the request: its entry is @{const Delete_started} and holds
@@ -577,7 +774,8 @@ inductive sip_step :: "sip_state \<Rightarrow> sip_event option \<Rightarrow> si
                [\<lparr>
                  snapshot            = snapshot_id,
                  shards              = (\<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None),
-                 repository_state_id = safe_generation state
+                 repository_state_id = safe_generation state,
+                 aborted             = False
                \<rparr>]\<rparr>)"
   | update_shard_snapshot_status:
       "\<lbrakk> sip_rely_input state (Receive_shard_result
@@ -622,28 +820,41 @@ inductive sip_step :: "sip_state \<Rightarrow> sip_event option \<Rightarrow> si
   | delete_snapshots_add_to_waiting:
       "\<lbrakk> sip_rely_input state (Delete_snapshots targets); delete_request_allowed state targets;
          \<not> delete_covered state targets;
+         cleanup_targets targets (entries state) \<noteq> {};
          deletions state = before @ deletion # after; deletion_state deletion = Delete_waiting;
          \<forall>earlier \<in> set before. deletion_state earlier \<noteq> Delete_waiting \<rbrakk> \<Longrightarrow>
        sip_step
            state
            (Some (Delete_snapshots targets))
-           (state\<lparr>deletions := before
-               @ deletion\<lparr>deletion_snapshots := deletion_snapshots deletion \<union> targets\<rparr> # after\<rparr>)"
+           (state\<lparr>entries := abort_entries targets (entries state),
+                  deletions := before
+               @ deletion\<lparr>deletion_snapshots := deletion_snapshots deletion
+                                                   \<union> cleanup_targets targets (entries state)\<rparr> # after\<rparr>)"
   | delete_snapshots_new_entry:
       "\<lbrakk> sip_rely_input state (Delete_snapshots targets); delete_request_allowed state targets;
          \<not> delete_covered state targets;
+         cleanup_targets targets (entries state) \<noteq> {};
          \<forall>deletion \<in> set (deletions state). deletion_state deletion \<noteq> Delete_waiting \<rbrakk> \<Longrightarrow>
        sip_step
            state
            (Some (Delete_snapshots targets))
-           (state\<lparr>deletions := deletions state @
+           (state\<lparr>entries := abort_entries targets (entries state),
+                  deletions := deletions state @
                [\<lparr>
-                 deletion_snapshots           = targets,
-                 deletion_state               = (if (\<forall>entry \<in> set (entries state). \<not> writing_to_repository entry)
+                 deletion_snapshots           = cleanup_targets targets (entries state),
+                 deletion_state               = (if (\<forall>entry \<in> set (abort_entries targets (entries state)). \<not> writing_to_repository entry)
                                                     \<and> \<not> executing_deletion (deletions state)
                                                  then Delete_started else Delete_waiting),
                  deletion_repository_state_id = safe_generation state
                \<rparr>]\<rparr>)"
+  | delete_snapshots_aborted_only:
+      "\<lbrakk> sip_rely_input state (Delete_snapshots targets); delete_request_allowed state targets;
+         \<not> delete_covered state targets;
+         cleanup_targets targets (entries state) = {} \<rbrakk> \<Longrightarrow>
+       sip_step
+           state
+           (Some (Delete_snapshots targets))
+           (state\<lparr>entries := abort_entries targets (entries state)\<rparr>)"
   | delete_snapshots_covered:
       "\<lbrakk> sip_rely_input state (Delete_snapshots targets); targets \<noteq> {}; delete_covered state targets \<rbrakk> \<Longrightarrow>
        sip_step state (Some (Delete_snapshots targets)) state"
