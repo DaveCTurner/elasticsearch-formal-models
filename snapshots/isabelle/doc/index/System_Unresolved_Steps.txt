@@ -51,6 +51,6 @@ lemma delete_step_rewrite_origin L2092-L2133
 lemma delete_rewrite_used L2135-L2163
 lemma link_delete_unheld_step L2165-L2288
 lemma data_used_generation L2290-L2295
-lemma data_generation_present L2297-L2324
-lemma link_unresolved_copy_step L2326-L2749
-lemma link_unresolved_step L2751-L2783
+lemma data_generation_present L2297-L2326
+lemma link_unresolved_copy_step L2328-L2751
+lemma link_unresolved_step L2753-L2785

@@ -24,4 +24,4 @@ lemma restore_start_adds_one_footprint L424-L457
 lemma restore_protects_no_runs L472-L475
 lemma rs_g5_between_restores L477-L482
 lemma rs_g5_unprotected_blob_replaceable L484-L491
-lemma rs_g5_metadata_blob_replaceable L493-L500
+lemma rs_g5_metadata_blob_replaceable L493-L501
