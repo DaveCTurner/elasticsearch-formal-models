@@ -541,13 +541,14 @@ text \<open>
   model uses @{const Shard_missing}, which has the same two properties and is skipped by the chain.
 \<close>
 
+definition abort_status ::
+  "Shard_Snapshot_Status.shard_snapshot_status \<Rightarrow> Shard_Snapshot_Status.shard_snapshot_status"
+  where "abort_status status = (if status = Shard_queued then Shard_missing else status)"
+
 definition abort_entry :: "snapshot_entry \<Rightarrow> snapshot_entry"
   where "abort_entry entry =
     (if completed entry \<or> aborted entry then entry
-     else entry\<lparr>aborted := True,
-                shards := \<lambda>key. (case shards entry key of
-                                    Some Shard_queued \<Rightarrow> Some Shard_missing
-                                  | status \<Rightarrow> status)\<rparr>)"
+     else entry\<lparr>aborted := True, shards := \<lambda>key. map_option abort_status (shards entry key)\<rparr>)"
 
 text \<open>
   An entry whose shards are all queued has done no work and is removed from the cluster state without
@@ -576,7 +577,7 @@ definition cleanup_targets :: "snapshot_id set \<Rightarrow> snapshot_entry list
 lemma abort_entry_shards:
   assumes "shards (abort_entry entry) key = Some status"
   shows "shards entry key = Some status \<or> (status = Shard_missing \<and> shards entry key = Some Shard_queued)"
-  using assms by (auto simp: abort_entry_def split: if_splits option.splits shard_snapshot_status.splits)
+  using assms by (auto simp: abort_entry_def abort_status_def split: if_splits)
 
 lemma abort_entry_has_init: "has_init (abort_entry entry) \<Longrightarrow> has_init entry"
   by (auto simp: has_init_def dest!: abort_entry_shards)
@@ -614,7 +615,7 @@ proof -
     by (induct entry_list) (auto simp: abort_entries_def)
   moreover have "has_init (abort_entry entry)"
   proof -
-    have "shards (abort_entry entry) key = Some (Shard_init generation)" by (simp add: abort_entry_def init)
+    have "shards (abort_entry entry) key = Some (Shard_init generation)" by (simp add: abort_entry_def abort_status_def init)
     then show ?thesis unfolding has_init_def by blast
   qed
   ultimately show ?thesis using assms(2) by blast
@@ -719,7 +720,7 @@ next
       case False
       with \<open>snapshot head \<in> targets\<close> show ?thesis
         by (cases "shards head key")
-           (auto simp: abort_entry_def drops_queued_refl intro: drops_queued.intros split: shard_snapshot_status.splits option.splits)
+           (auto simp: abort_entry_def abort_status_def drops_queued_refl intro: drops_queued.intros split: if_splits option.splits)
     qed
   qed
   have lhs: "chain key (head # rest) = chain key [head] @ chain key rest"

@@ -67,10 +67,29 @@ lemma shard_chain_ok_missing:
           shard_chain_ok store key current (before @ entry # after)"
   by (cases "key = key0") (simp_all add: shard_chain_ok_append queued success_files_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
 
+lemma success_files_abort [simp]:
+  "success_files store key (abort_entry entry) shard_gen = success_files store key entry shard_gen"
+  by (simp add: success_files_def)
+
 lemma shard_chain_ok_abort_entry:
   "shard_chain_ok store key current (abort_entry entry # rest) = shard_chain_ok store key current (entry # rest)"
-  by (cases "shards entry key")
-     (auto simp: abort_entry_def success_files_def split: shard_snapshot_status.splits)
+proof (cases "shards entry key")
+  case None
+  then have "shards (abort_entry entry) key = None" by (simp add: abort_entry_def)
+  with None show ?thesis by simp
+next
+  case (Some status)
+  then have "shards (abort_entry entry) key = Some (abort_status status)
+             \<or> shards (abort_entry entry) key = Some status" by (auto simp: abort_entry_def)
+  then show ?thesis
+  proof (elim disjE)
+    assume eq: "shards (abort_entry entry) key = Some (abort_status status)"
+    show ?thesis using Some by (cases status) (simp_all add: abort_status_def eq)
+  next
+    assume eq: "shards (abort_entry entry) key = Some status"
+    show ?thesis using Some by (cases status) (simp_all add: eq)
+  qed
+qed
 
 lemma shard_chain_ok_abort:
   "shard_chain_ok store key current (abort_entries targets entry_list) = shard_chain_ok store key current entry_list"
@@ -83,10 +102,19 @@ next
         (if snapshot head \<in> targets then (if abort_removes head then [] else [abort_entry head]) else [head])
         @ abort_entries targets rest"
     by (simp add: abort_entries_def)
+  have keep: "shard_chain_ok store key current (head # abort_entries targets rest)
+              = shard_chain_ok store key current (head # rest)"
+  proof (cases "shards head key")
+    case None
+    then show ?thesis by (simp add: Cons.IH)
+  next
+    case (Some status)
+    then show ?thesis by (cases status) (simp_all add: Cons.IH)
+  qed
   show ?case
   proof (cases "snapshot head \<in> targets")
     case False
-    with unfold Cons show ?thesis by (cases "shards head key") (auto split: shard_snapshot_status.splits)
+    with unfold keep show ?thesis by simp
   next
     case True
     show ?thesis
@@ -94,16 +122,13 @@ next
       case True
       then have "shards head key = None \<or> shards head key = Some Shard_queued"
         by (cases key) (cases "shards head key", auto simp: abort_removes_def)
-      with True \<open>snapshot head \<in> targets\<close> unfold Cons show ?thesis by auto
+      then show ?thesis using True \<open>snapshot head \<in> targets\<close> unfold Cons.IH
+        by (auto simp: Cons.IH)
     next
       case False
       with \<open>snapshot head \<in> targets\<close> unfold
       have "abort_entries targets (head # rest) = abort_entry head # abort_entries targets rest" by simp
-      moreover have "shard_chain_ok store key current (abort_entry head # abort_entries targets rest)
-          = shard_chain_ok store key current (head # abort_entries targets rest)"
-        by (rule shard_chain_ok_abort_entry)
-      ultimately show ?thesis using Cons
-        by (cases "shards head key") (auto split: shard_snapshot_status.splits)
+      then show ?thesis using shard_chain_ok_abort_entry keep by simp
     qed
   qed
 qed

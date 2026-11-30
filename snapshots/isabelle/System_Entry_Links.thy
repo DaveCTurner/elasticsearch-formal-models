@@ -166,8 +166,8 @@ lemma entry_grows_in: "entry \<in> set entries_list \<Longrightarrow> \<exists>o
   by (auto intro: bexI[of _ entry] simp: entry_grows_refl)
 
 lemma abort_entry_grows: "entry_grows entry (abort_entry entry)"
-  unfolding entry_grows_def nonqueued_def abort_entry_def
-  by (auto split: option.splits shard_snapshot_status.splits)
+  unfolding entry_grows_def nonqueued_def abort_entry_def abort_status_def
+  by (auto split: if_splits)
 
 lemma abort_entries_grows:
   "entry' \<in> set (abort_entries targets entries_list) \<Longrightarrow> \<exists>entry \<in> set entries_list. entry_grows entry entry'"
