@@ -349,14 +349,16 @@ text \<open>
 definition link_unresolved :: "system \<Rightarrow> bool"
   where "link_unresolved sys =
     (link_unresolved_roots sys \<and> link_unresolved_rows sys \<and> link_unresolved_cleanup sys
-     \<and> link_unresolved_copy sys \<and> link_unresolved_shape sys)"
+     \<and> link_unresolved_copy sys \<and> link_unresolved_shape sys \<and> link_delete_retained sys
+     \<and> link_delete_unheld sys)"
 
 lemma link_unresolved_initial:
   assumes "system_initial sys"
   shows "link_unresolved sys"
   using assms
   by (simp add: link_unresolved_def link_unresolved_roots_initial link_unresolved_rows_initial
-      link_unresolved_cleanup_initial link_unresolved_copy_initial link_unresolved_shape_initial)
+      link_unresolved_cleanup_initial link_unresolved_copy_initial link_unresolved_shape_initial
+      link_delete_retained_initial link_delete_unheld_initial)
 
 definition live_set :: "system \<Rightarrow> bool"
   where "live_set sys = (live_set_held sys \<and> link_shard_chain sys \<and> link_success_blobs sys

@@ -737,7 +737,8 @@ proof -
   proof (cases "repository_shard_generations (system_sip sys) (index, shard) = Shard_generation uuid")
     case False
     from handed[unfolded link_handed_copy_def, rule_format, OF at, of "(index, shard)"] False dgen
-    have unheld: "\<not> shard_held (system_sip sys) (index, shard) (Shard_generation uuid)" by simp
+    have unheld: "\<not> shard_held (system_sip sys) (index, shard) (Shard_generation uuid)"
+      by (simp add: unheld_generation_def)
     show ?thesis
     proof
       assume "held_generation sys' index shard uuid"

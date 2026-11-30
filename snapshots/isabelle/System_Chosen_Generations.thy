@@ -419,7 +419,11 @@ lemma system_step_sip_generations:
                                                            rewrite_map
                                                            new_data)
                              \<and> new_shard_generations = delete_done_shard_generations new_data
-                             \<and> \<not> root_failing_operation (root_operation (system_root sys))))"
+                             \<and> \<not> root_failing_operation (root_operation (system_root sys))))
+                 \<and> (\<forall>generation new_shard_generations.
+                      event = Some (Receive_delete_published generation new_shard_generations)
+                      \<longrightarrow> (\<exists>run rewrite_map new_data published removals.
+                             system_delete sys' = Some (Report_deleted run rewrite_map new_data published removals)))"
   using assms
 proof (cases rule: system_step.cases)
   case (sip_alone event sip_after)
@@ -456,7 +460,8 @@ next
 next
   case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data
       delete_after publish_sip)
-  then show ?thesis using root_published_not_failing[OF root_publish_delete(2)] by auto
+  from delete_published_to_report[OF root_publish_delete(4)] root_publish_delete
+  show ?thesis using root_published_not_failing[OF root_publish_delete(2)] by auto
 qed auto
 
 lemma delete_generations_shape:
@@ -991,6 +996,14 @@ text \<open>
   generation is the one a later commit replaces and its blobs can be removed.
 \<close>
 
+text \<open>
+  The generation @{term New_shard_generation} has no blob, so no removal list names it: it counts as
+  unheld whatever an entry reports.
+\<close>
+
+definition unheld_generation :: "sip_state \<Rightarrow> shard_key \<Rightarrow> shard_generation \<Rightarrow> bool"
+  where "unheld_generation sip key shard_gen = (shard_gen = New_shard_generation \<or> \<not> shard_held sip key shard_gen)"
+
 definition link_handed_copy :: "system \<Rightarrow> bool"
   where "link_handed_copy sys =
     (\<forall>repository_data key.
@@ -1003,7 +1016,7 @@ definition link_handed_copy :: "system \<Rightarrow> bool"
              key
              (delete_done_shard_generations repository_data key)
              (repository_shard_generations (system_sip sys) key)
-         \<and> \<not> shard_held (system_sip sys) key (delete_done_shard_generations repository_data key))"
+         \<and> unheld_generation (system_sip sys) key (delete_done_shard_generations repository_data key))"
 
 lemma link_handed_copy_initial:
   assumes "system_initial sys"
@@ -1029,12 +1042,59 @@ definition link_unresolved_copy :: "system \<Rightarrow> bool"
                     key
                     (delete_done_shard_generations repository_data key)
                     (repository_shard_generations (system_sip sys) key)
-                \<and> \<not> shard_held (system_sip sys) key (delete_done_shard_generations repository_data key)))"
+                \<and> unheld_generation (system_sip sys) key (delete_done_shard_generations repository_data key)))"
 
 lemma link_unresolved_copy_initial:
   assumes "system_initial sys"
   shows "link_unresolved_copy sys"
   using assms by (simp add: link_unresolved_copy_def system_initial_def)
+
+text \<open>
+  A delete that has rewritten its shards (and waits for the publication) has, for each rewritten shard,
+  the old generation of the data and, when the rewrite wrote a new generation blob, the new generation
+  used; the listing of the new generation is what the delete retains, which the old generation's
+  listing includes.
+\<close>
+
+definition link_delete_retained :: "system \<Rightarrow> bool"
+  where "link_delete_retained sys =
+    (\<forall>run rewrite_map new_data key update retained blobs.
+       system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data)
+       \<longrightarrow> rewrite_map key = Some (Shard_rewritten update retained blobs)
+       \<longrightarrow> delete_done_shard_generations (run_old run) key \<in> used_generations sys
+         \<and> (\<forall>listing. generation_entries (system_store (system_common sys)) key
+                            (delete_done_shard_generations (run_old run) key) = Some listing
+                        \<longrightarrow> retained \<subseteq>\<^sub>m listing)
+         \<and> (\<forall>uuid. update = Updated_shard_generation uuid
+                \<longrightarrow> Shard_generation uuid \<in> used_generations sys
+                  \<and> (\<forall>listing. generation_entries (system_store (system_common sys)) key
+                                     (Shard_generation uuid) = Some listing
+                                 \<longrightarrow> listing = retained)))"
+
+lemma link_delete_retained_initial:
+  assumes "system_initial sys"
+  shows "link_delete_retained sys"
+  using assms by (simp add: link_delete_retained_def system_initial_def delete_initial_def)
+
+
+text \<open>
+  The fresh generation of a rewritten shard is named by no entry and is not the master's copy while
+  the delete runs: nothing but the delete's own publication can make it the copy.
+\<close>
+
+definition link_delete_unheld :: "system \<Rightarrow> bool"
+  where "link_delete_unheld sys =
+    (\<forall>run rewrite_map key retained blobs uuid.
+       (system_delete sys = Some (Rewrite_shards run rewrite_map)
+        \<or> (\<exists>new_data. system_delete sys
+                       = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data)))
+       \<longrightarrow> rewrite_map key = Some (Shard_rewritten (Updated_shard_generation uuid) retained blobs)
+       \<longrightarrow> \<not> shard_held (system_sip sys) key (Shard_generation uuid))"
+
+lemma link_delete_unheld_initial:
+  assumes "system_initial sys"
+  shows "link_delete_unheld sys"
+  using assms by (simp add: link_delete_unheld_def system_initial_def delete_initial_def)
 
 definition live_set_base :: "system \<Rightarrow> bool"
   where "live_set_base sys =

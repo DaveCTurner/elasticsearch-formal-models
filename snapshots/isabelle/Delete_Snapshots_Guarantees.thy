@@ -509,4 +509,22 @@ qed
 
 subsection \<open>Nothing leaks, as far as the model can say\<close>
 
+lemma delete_published_to_report:
+  assumes "delete_step local shared (Some (Delete_published (Published new_generation) preserved)) local' shared'"
+  shows "\<exists>run rewrite_map new_data removals.
+           local' = Some (Report_deleted run rewrite_map new_data new_generation removals)"
+  using assms by (auto simp: delete_step_def delete_receive_published_def)
+
+lemma delete_step_to_await_map:
+  assumes "delete_step local shared event local' shared'"
+    and "local' = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data)"
+  shows "local = Some (Rewrite_shards run rewrite_map)"
+  using assms
+  unfolding delete_step_def delete_list_root_blobs_def delete_read_old_data_def
+    delete_list_index_containers_def delete_list_shard_def delete_read_shard_generation_def
+    delete_write_shard_generation_def delete_start_def delete_send_write_index_gen_def
+    delete_receive_published_def delete_report_done_def delete_emit_removal_list_def
+  by (elim disjE exE conjE) auto
+
+
 end

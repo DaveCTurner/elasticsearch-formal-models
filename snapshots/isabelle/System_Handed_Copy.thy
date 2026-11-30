@@ -23,11 +23,13 @@ text \<open>
   the copy).
 \<close>
 
-lemma unheld_step:
+lemma unheld_step_general:
   assumes guarantee: "system_guarantee sys" and step: "system_step participants sys sys'"
     and unheld: "\<not> shard_held (system_sip sys) key shard_gen"
-    and used: "shard_gen \<in> used_generations sys"
-    and differs: "repository_shard_generations (system_sip sys') key \<noteq> shard_gen"
+    and unrecorded: "\<forall>uuid. shard_gen = Shard_generation uuid \<longrightarrow> uuid \<notin> record_news (system_shard sys)"
+    and differs: "repository_shard_generations (system_sip sys') key \<noteq> shard_gen
+                  \<or> (\<forall>run rewrite_map new_data published removals.
+                        system_delete sys' \<noteq> Some (Report_deleted run rewrite_map new_data published removals))"
   shows "\<not> shard_held (system_sip sys') key shard_gen"
 proof (cases "system_sip sys' = system_sip sys")
   case True
@@ -50,6 +52,10 @@ next
                                                                           shard
                                                                           uuid
                                                                           history))"
+    and left: "\<forall>generation new_shard_generations.
+          event = Some (Receive_delete_published generation new_shard_generations)
+          \<longrightarrow> (\<exists>run rewrite_map new_data published removals.
+                 system_delete sys' = Some (Report_deleted run rewrite_map new_data published removals))"
     by blast
   show ?thesis
   proof
@@ -77,17 +83,52 @@ next
         by blast
       then have "uuid \<in> news_of (system_shard sys (index, shard))" by (simp add: news_of_def)
       then have "uuid \<in> record_news (system_shard sys)" unfolding record_news_def by blast
-      with used gen show False by (simp add: used_generations_def)
+      with unrecorded gen show False by simp
     next
       fix generation news
       assume event: "event = Some (Receive_delete_published generation news)"
         and news_key: "news key = shard_gen"
       from sip_step_delete_published_copy[OF sstep[unfolded event]]
-      have "repository_shard_generations (system_sip sys') = news"
+      have copy_eq: "repository_shard_generations (system_sip sys') = news"
         by simp
-      with news_key differs show False by simp
+      from differs show False
+      proof
+        assume "repository_shard_generations (system_sip sys') key \<noteq> shard_gen"
+        with news_key copy_eq show False by simp
+      next
+        assume "\<forall>run rewrite_map new_data published removals.
+                   system_delete sys' \<noteq> Some (Report_deleted run rewrite_map new_data published removals)"
+        with left event show False by blast
+      qed
     qed
   qed
+qed
+
+lemma unheld_step:
+  assumes guarantee: "system_guarantee sys" and step: "system_step participants sys sys'"
+    and unheld: "\<not> shard_held (system_sip sys) key shard_gen"
+    and used: "shard_gen \<in> used_generations sys"
+    and differs: "repository_shard_generations (system_sip sys') key \<noteq> shard_gen"
+  shows "\<not> shard_held (system_sip sys') key shard_gen"
+proof (rule unheld_step_general[OF guarantee step unheld _ disjI1[OF differs]])
+  from used show "\<forall>uuid. shard_gen = Shard_generation uuid \<longrightarrow> uuid \<notin> record_news (system_shard sys)"
+    by (auto simp: used_generations_def)
+qed
+
+lemma unheld_generation_step:
+  assumes guarantee: "system_guarantee sys" and step: "system_step participants sys sys'"
+    and unheld: "unheld_generation (system_sip sys) key shard_gen"
+    and used: "shard_gen = New_shard_generation \<or> shard_gen \<in> used_generations sys"
+    and differs: "repository_shard_generations (system_sip sys') key \<noteq> shard_gen"
+  shows "unheld_generation (system_sip sys') key shard_gen"
+proof (cases "shard_gen = New_shard_generation")
+  case True
+  then show ?thesis by (simp add: unheld_generation_def)
+next
+  case False
+  with unheld used have "\<not> shard_held (system_sip sys) key shard_gen" "shard_gen \<in> used_generations sys"
+    by (simp_all add: unheld_generation_def)
+  from unheld_step[OF guarantee step this differs] False show ?thesis by (simp add: unheld_generation_def)
 qed
 
 text \<open>
@@ -209,10 +250,7 @@ proof (intro allI impI)
                                                  key
                                                  (delete_done_shard_generations data' key)
                                                  (repository_shard_generations (system_sip sys') key)
-                                             \<and> \<not> shard_held
-                                                     (system_sip sys')
-                                                     key
-                                                     (delete_done_shard_generations data' key)"
+                                             \<and> unheld_generation (system_sip sys') key (delete_done_shard_generations data' key)"
   proof (elim disjE)
     assume same: "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
                   \<and> safe_generation (system_sip sys') = safe_generation (system_sip sys)"
@@ -225,15 +263,15 @@ proof (intro allI impI)
                                            key
                                            (delete_done_shard_generations data_before key)
                                            (repository_shard_generations (system_sip sys) key)"
-      and u: "\<not> shard_held (system_sip sys) key (delete_done_shard_generations data_before key)" by simp_all
+      and u: "unheld_generation (system_sip sys) key (delete_done_shard_generations data_before key)" by simp_all
     from extends_transfer[OF e stays_old stays_copy] same data_eq
     have "generation_extends
               (system_store (system_common sys'))
               key
               (delete_done_shard_generations data' key)
               (repository_shard_generations (system_sip sys') key)" by simp
-    moreover from unheld_step[OF guarantee step u used_old] differs' data_eq
-    have "\<not> shard_held (system_sip sys') key (delete_done_shard_generations data' key)" by simp
+    moreover from unheld_generation_step[OF guarantee step u disjI2[OF used_old]] differs' data_eq
+    have "unheld_generation (system_sip sys') key (delete_done_shard_generations data' key)" by simp
     ultimately show ?thesis by blast
   next
     assume "\<exists>snapshot_id reported expected existing new_data finalize_after sip_after.
@@ -328,15 +366,15 @@ proof (intro allI impI)
                                              key
                                              (delete_done_shard_generations data_before key)
                                              (repository_shard_generations (system_sip sys) key)"
-        and u: "\<not> shard_held (system_sip sys) key (delete_done_shard_generations data_before key)" by simp_all
+        and u: "unheld_generation (system_sip sys) key (delete_done_shard_generations data_before key)" by simp_all
       from e store k1 k2 data_eq
       have "generation_extends
                 (system_store (system_common sys'))
                 key
                 (delete_done_shard_generations data' key)
                 (repository_shard_generations (system_sip sys') key)" by simp
-      moreover from unheld_step[OF guarantee step u used_old] differs' k2 data_eq
-      have "\<not> shard_held (system_sip sys') key (delete_done_shard_generations data' key)" by simp
+      moreover from unheld_generation_step[OF guarantee step u disjI2[OF used_old]] differs' k2 data_eq
+      have "unheld_generation (system_sip sys') key (delete_done_shard_generations data' key)" by simp
       ultimately show ?thesis by blast
     qed
   next
@@ -447,20 +485,17 @@ proof (intro allI impI)
                           (delete_done_shard_generations data' key)
                           (repository_shard_generations (system_sip sys') key)"
         by simp
-      have unheld': "\<not> shard_held (system_sip sys') key (delete_done_shard_generations data' key)"
+      have unheld': "unheld_generation (system_sip sys') key (delete_done_shard_generations data' key)"
       proof (cases "repository_shard_generations (system_sip sys) key = delete_done_shard_generations data_before key")
         case True
         from sip_failed_finalize_no_old_generation[OF queueing ordered distinct sip member entries(2) success]
           differs_success True
-        show ?thesis using sipeq data_eq by simp
+        show ?thesis using sipeq data_eq by (simp add: unheld_generation_def)
       next
         case False
-        from hand[of key] False have u: "\<not> shard_held
-                                               (system_sip sys)
-                                               key
-                                               (delete_done_shard_generations data_before key)"
+        from hand[of key] False have u: "unheld_generation (system_sip sys) key (delete_done_shard_generations data_before key)"
           by simp
-        from unheld_step[OF guarantee step u used_old] differs' data_eq
+        from unheld_generation_step[OF guarantee step u disjI2[OF used_old]] differs' data_eq
         show ?thesis by simp
       qed
       from extends' unheld' show ?thesis by blast
@@ -478,15 +513,15 @@ proof (intro allI impI)
                                              key
                                              (delete_done_shard_generations data_before key)
                                              (repository_shard_generations (system_sip sys) key)"
-        and u: "\<not> shard_held (system_sip sys) key (delete_done_shard_generations data_before key)" by simp_all
+        and u: "unheld_generation (system_sip sys) key (delete_done_shard_generations data_before key)" by simp_all
       from extends_transfer[OF e stays_old stays_copy] k1 data_eq
       have "generation_extends
                 (system_store (system_common sys'))
                 key
                 (delete_done_shard_generations data' key)
                 (repository_shard_generations (system_sip sys') key)" by simp
-      moreover from unheld_step[OF guarantee step u used_old] differs' data_eq
-      have "\<not> shard_held (system_sip sys') key (delete_done_shard_generations data' key)" by simp
+      moreover from unheld_generation_step[OF guarantee step u disjI2[OF used_old]] differs' data_eq
+      have "unheld_generation (system_sip sys') key (delete_done_shard_generations data' key)" by simp
       ultimately show ?thesis by blast
     qed
   next
@@ -526,7 +561,7 @@ proof (intro allI impI)
                                               \<noteq> delete_done_shard_generations adopted key" by simp
     have facts: "generation_extends (system_store (system_common sys)) key
                     (delete_done_shard_generations adopted key) (repository_shard_generations (system_sip sys) key)
-                 \<and> \<not> shard_held (system_sip sys) key (delete_done_shard_generations adopted key)
+                 \<and> unheld_generation (system_sip sys) key (delete_done_shard_generations adopted key)
                  \<and> delete_done_shard_generations adopted key \<in> used_generations sys"
     proof (rule disjE[OF adopt[unfolded adoptable_data_def]])
       assume "register_data sys = Some adopted"
@@ -543,7 +578,7 @@ proof (intro allI impI)
                       \<noteq> delete_done_shard_generations adopted key
                     \<longrightarrow> generation_extends (system_store (system_common sys)) key
                           (delete_done_shard_generations adopted key) (repository_shard_generations (system_sip sys) key)
-                        \<and> \<not> shard_held (system_sip sys) key (delete_done_shard_generations adopted key)"
+                        \<and> unheld_generation (system_sip sys) key (delete_done_shard_generations adopted key)"
         by simp_all
       from used have "delete_done_shard_generations adopted key \<in> used_generations sys"
         by (cases key) (auto simp: data_generations_used_def delete_done_shard_generations_def
@@ -552,10 +587,10 @@ proof (intro allI impI)
     qed
     from facts have e: "generation_extends (system_store (system_common sys)) key
                     (delete_done_shard_generations adopted key) (repository_shard_generations (system_sip sys) key)"
-      and u: "\<not> shard_held (system_sip sys) key (delete_done_shard_generations adopted key)"
+      and u: "unheld_generation (system_sip sys) key (delete_done_shard_generations adopted key)"
       and used: "delete_done_shard_generations adopted key \<in> used_generations sys" by simp_all
-    from unheld_step[OF guarantee step u used] differs' same
-    have "\<not> shard_held (system_sip sys') key (delete_done_shard_generations data' key)" by simp
+    from unheld_generation_step[OF guarantee step u disjI2[OF used]] differs' same
+    have "unheld_generation (system_sip sys') key (delete_done_shard_generations data' key)" by simp
     with e store copy' same show ?thesis by simp
   qed
 qed
