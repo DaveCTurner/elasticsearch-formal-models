@@ -738,6 +738,24 @@ next
   from rebase_entries_active[OF assms(2,3), of "safe_generation state" generation] resolve_safe_generation
   show ?thesis
     by auto
+next
+  case (delete_snapshots_add_to_waiting targets before deletion after)
+  from assms(3) obtain generation where "shards entry key = Some (Shard_Snapshot_Status.Shard_init generation)"
+    by (auto simp: has_active_def)
+  from abort_entries_init[OF assms(2) this, of targets] delete_snapshots_add_to_waiting show ?thesis
+    by (auto simp: has_active_def)
+next
+  case (delete_snapshots_new_entry targets)
+  from assms(3) obtain generation where "shards entry key = Some (Shard_Snapshot_Status.Shard_init generation)"
+    by (auto simp: has_active_def)
+  from abort_entries_init[OF assms(2) this, of targets] delete_snapshots_new_entry show ?thesis
+    by (auto simp: has_active_def)
+next
+  case (delete_snapshots_aborted_only targets)
+  from assms(3) obtain generation where "shards entry key = Some (Shard_Snapshot_Status.Shard_init generation)"
+    by (auto simp: has_active_def)
+  from abort_entries_init[OF assms(2) this, of targets] delete_snapshots_aborted_only show ?thesis
+    by (auto simp: has_active_def)
 qed (use assms(2,3) in \<open>auto intro!: bexI[of _ entry]\<close>)
 
 lemma system_snapshot_statuses_new:
