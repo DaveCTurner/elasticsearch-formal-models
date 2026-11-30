@@ -107,6 +107,12 @@ next
   next
     case (Shard_success generation)
     with Cons[of generation] show ?thesis by auto
+  next
+    case Shard_failed
+    with Cons[of base] show ?thesis by auto
+  next
+    case Shard_missing
+    with Cons[of base] show ?thesis by auto
   qed
 qed
 
@@ -185,8 +191,6 @@ proof -
         using chain_split after_chain by simp
       from queueing_hand_over[OF queueing whole]
       have generation: "held_generation = latest_generation ?old (chain key before @ Shard_success new_generation # middle)" .
-      from sorted whole have middle_success: "\<forall>status \<in> set middle. \<exists>generation. status = Shard_success generation"
-        using chain_around_init(1)[of "chain key before @ Shard_success new_generation # middle"] by auto
       have "latest_generation ?old (chain key before @ Shard_success new_generation # middle)
             = latest_generation new_generation middle"
         by (simp add: latest_generation_append)

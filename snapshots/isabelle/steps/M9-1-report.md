@@ -1,24 +1,28 @@
 # M9.1 report: failed and missing shard statuses and the data node's failure event
 
-Status: PLAN (nothing built yet). Updated below as the work proceeds.
+STATUS: IN PROGRESS, NOT GREEN. Branch `m9-1-wip` is checked out; main (`2026/11/27/snapshots-model`) is unchanged and green. A successor with the same step id continues from the failing state listed under "Failing state".
 
-## Java read first
-- `ShardSnapshotStatus` carries a generation in every state; a FAILED status reported by the data node carries `snapshotStatus.generation()`, the generation the shard snapshot STARTED from (the INIT generation): `SnapshotShardsService.notifyUnsuccessfulSnapshotShard`. It carries no result.
-- JAVA-1 settled: the master replaces the entry's INIT by FAILED with that generation; the next queued shard of the same shard is started from `updatedState.generation()` (`tryStartNextTaskAfterSnapshotUpdated`), so a failed shard hands over its start generation. `InFlightShardSnapshotStates` counts only SUCCESS generations, so a later `create` starts from the latest success or the data's generation, never from a failed one.
-- Finalize: `buildGenerations` puts `null` for a failed shard (`ShardGenerations.Builder.put(.., status)`: "only track generations for successful shard status values"); the data keeps the shard's old generation. `endSnapshot` lists `shardFailures` for every FAILED/MISSING shard; the snapshot is finalized (state PARTIAL; a non-partial request in which a shard failed ends as a FAILED-state snapshot, still written). The model does not carry `partial`: both write the snapshot, with results for the successful shards only.
-- `MISSING` is set by `initShardSnapshotStatus` (primary unassigned) or by `processExternalChanges` for a queued shard whose index was deleted (generation none).
+## Java read first (decisions of the model)
+- A FAILED status reported by the data node carries `snapshotStatus.generation()`, the generation the shard snapshot STARTED from (`SnapshotShardsService.notifyUnsuccessfulSnapshotShard`), and no result. JAVA-1 answer: nothing reads that generation afterwards. The master hands the shard over at the report with the generation the INIT held (`tryStartNextTaskAfterSnapshotUpdated` uses `updatedState.generation()`), `InFlightShardSnapshotStates` counts only SUCCESS, and `ShardGenerations.Builder.put(.., status)` records `null` for a failed status (the data keeps the old generation). So the model's `Shard_failed` has NO generation; the hand-over uses the INIT's generation `previous`.
+- Finalize: `endSnapshot` lists `shardFailures` for every FAILED or MISSING shard and finalizes the snapshot (state PARTIAL); the model does not carry `partial`: an entry whose shards are all terminal is `completed` and finalizes with results for the successful shards only (`entry_shard_results` is `None` for anything but `Shard_success`). `finalize_snapshot_state` leaves the repository's shard generation of a failed shard alone and rewrites nothing for it.
+- MISSING comes from `initShardSnapshotStatus` (primary unassigned) or `processExternalChanges` (queued shard of a deleted index).
 
-## Statuses (Shard_Snapshot_Status)
-`Shard_failed generation` (terminal, carries the generation the shard started from) and `Shard_missing` (terminal, no generation). `completed`: every shard is terminal. `entry_shard_results` is already `None` for anything but `Shard_success`.
+## Built (committed on the WIP branch)
+- `Shard_Snapshot_Status`: `Shard_failed` (no generation), `Shard_missing`.
+- `Snapshots_In_Progress`: `terminal_status`, `completed` = every shard terminal, `chain_status` (the chain view: a failed shard stays `Shard_failed`, a missing shard is left out), rule `update_shard_snapshot_failed` (INIT becomes failed, `hand_over_shard` with the INIT's generation), the failure outcome of `sip_rely_input`, lemmas `completed_terminal`, `completed_not_init`, `completed_not_queued`.
+- `Shard_Snapshotter_Contract`: `answer_shard_status`, `fail_read_history`, `fail_write_generation`, `fail_upload_data`, `fail_write_shard_level_snapshot_blob`, `fail_shard_snapshot`, and the failure event in `shard_snapshotter_step` (record ends, no generation, blobs left as orphans, a failed write may leave a complete or partial blob, BC-G3/JAVA-4).
+- Repaired theories (build green up to here, checked with `process_theories`): `Snapshots_In_Progress_Queueing` (`chain_before` now also requires a valid chain link, `completed_link`, `queueing_update_failed`, `sorted_after_failure`, `init_after_failure`), `_Commit` (`queueing_finalize` for a finished shard that is none, missing, failed or success; `rewrite_link`, `latest_generation_skip_failed`), `_Exclusion`, `_Write_Slot`, `_Guarantees`.
 
-## Rules
-- Data node (SH-G3): failure steps `fail_read_history`, `fail_write_generation`, `fail_upload_data`, `fail_write_shard_snapshot_blob`: the failing blob write (outcome `Write_failed`, store may or may not hold the blob: BC-G3) ends the record with event `Shard_snapshot_result .. Shard_snapshot_failure`; no generation recorded; blobs written stay as orphans (leaked).
-- Master (SIP): `shard_snapshot_failed` (INIT g becomes `Shard_failed g`, then `hand_over_shard` with g), `shard_marked_missing` (a queued shard becomes `Shard_missing`).
-- System: `shard_result` carries the failure outcome (the rule is already generic); a `mark_missing` is a SIP-alone step.
-- Not done here: the unification of the data node's INIT status with `Shard_Snapshot_Status` (needs an abort constructor, M9.3), reassignment and node identity (M9.2).
+## Not built (decisions to review)
+- `mark_shard_missing` (queued shard of a deleted index becomes `Shard_missing`) and a missing status at creation: the constructor exists and every repaired clause handles it, but no rule produces it yet. Adding the rule needs one more case in each `sip_step` case analysis.
+- The unification of the data node's INIT status type (`data_node_status`) with `Shard_Snapshot_Status` (M5-R): not done, no abort constructor is needed before M9.3.
 
-## Predicted breakage
-`link_snapshot_statuses*`, `link_records_active/_init`, `link_store_typed`, `link_data_wellformed`, held-generation clauses K1 to K3c, `link_history_sound`, `link_shard_chain`, `link_success_blobs`, `entry_settled`, `completed`-dependent finalize guards, `delete_start_guards_implied`.
+## Failing state (what the next run starts from)
+`process_theories -d . -l HOL-Library -o threads=4 -o timeout=3000 -o parallel_proofs=0 -o quick_and_dirty=false Snapshots.<Theory>` (it reports every failing command, one theory at a time; `*** exception THM` lines are errors too). Last theory checked: `Snapshots_In_Progress_Generations` (in progress: `generations_fresh` finalize step and later lemmas treat the finished entry as all successes; the `update_shard_snapshot_failed` copies were generated from the success cases by script and need the same repair). Not yet looked at: `Snapshots_In_Progress_Held`, `Shard_Snapshotter_*` (Rely, Steps, Writes, Guarantees, Footprint: new failure rules need guarantee cases), and every System_* theory (about 90 `shard_result` and `update_shard_snapshot_status` case analyses; the failure event needs `link_*` clauses for orphans, `completed` with failed shards in finalize guards, `finalize_start_guards_implied`, `delete_start_guards_implied`, `link_history_sound`, `link_shard_chain`).
 
-## Staging
-Unguarded full build to map; then WIP branch `m9-1-wip`, one theory per commit; then the fault pass (`failed_shard_not_claimed`), docs, index.
+## Predicted breakage (confirmed so far)
+`completed`-based lemmas assumed all-success (Commit, Exclusion, Write_Slot, Guarantees, Generations); chain shape lemmas assumed `Shard_success*` before a started shard (now `completed_link`). Everything else in the prediction list of the plan is still open.
+
+## Not done: the fault pass, `failed_shard_not_claimed`, docs, decisions, README rows, theory index.
+
+Build: no full build is green on this branch yet.
