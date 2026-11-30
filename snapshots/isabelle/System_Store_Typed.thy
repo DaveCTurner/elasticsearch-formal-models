@@ -81,6 +81,18 @@ next
   show ?thesis
     by (insert hyp[unfolded write_shard_level_snapshot_blob_def]; elim exE conjE; simp; rule store_typed_write[OF assms(2) content_fits_generation(2)]; assumption)
 next
+  assume "start_shard_clone records shared records' shared'"
+  then have "shared' = shared" by (rule start_shard_clone_shared)
+  with assms(2) show ?thesis by simp
+next
+  assume hyp: "write_clone_snapshot_blob records shared records' shared'"
+  show ?thesis
+    by (insert hyp[unfolded write_clone_snapshot_blob_def]; elim exE conjE; simp; rule store_typed_write[OF assms(2) content_fits_generation(2)]; assumption)
+next
+  assume hyp: "write_clone_generation_blob records shared records' shared'"
+  show ?thesis
+    by (insert hyp[unfolded write_clone_generation_blob_def]; elim exE conjE; simp; rule store_typed_write[OF assms(2) content_fits_generation(1)]; assumption)
+next
   fix snapshot index shard new
   assume "report_shard_result snapshot index shard new records shared records' shared'"
   then show ?thesis using assms(2) by (auto simp: report_shard_result_def)
@@ -113,6 +125,16 @@ next
     show ?thesis
       by (insert hyp[unfolded fail_write_shard_level_snapshot_blob_def]; elim exE conjE; simp add: answer_shard_status_def;
           rule store_typed_write[OF assms(2) content_fits_generation(2)]; assumption)
+  next
+    assume hyp: "fail_write_clone_snapshot_blob snapshot index shard records shared records' shared'"
+    show ?thesis
+      by (insert hyp[unfolded fail_write_clone_snapshot_blob_def]; elim exE conjE; simp add: answer_shard_status_def;
+          rule store_typed_write[OF assms(2) content_fits_generation(2)]; assumption)
+  next
+    assume hyp: "fail_write_clone_generation_blob snapshot index shard records shared records' shared'"
+    show ?thesis
+      by (insert hyp[unfolded fail_write_clone_generation_blob_def]; elim exE conjE; simp add: answer_shard_status_def;
+          rule store_typed_write[OF assms(2) content_fits_generation(1)]; assumption)
   next
     assume "abandon_shard_snapshot snapshot index shard records shared records' shared'"
     then show ?thesis using assms(2) by (auto simp: abandon_shard_snapshot_def answer_shard_status_def)

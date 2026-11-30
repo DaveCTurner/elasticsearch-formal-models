@@ -420,10 +420,7 @@ next
   show ?thesis by simp
 next
   assume "start_shard_clone records shared records' shared'"
-  then obtain index' shard' repository_store' blob_name_after response where
-    "shared' = shared\<lparr>shard_store := repository_store'\<rparr>"
-    and "repository_store' = shard_store shared"
-    unfolding start_shard_clone_def by (auto dest: read_blob_store)
+  then have "shared' = shared" by (rule start_shard_clone_shared)
   with assms(2) show ?thesis by auto
 next
   assume "write_clone_snapshot_blob records shared records' shared'"
