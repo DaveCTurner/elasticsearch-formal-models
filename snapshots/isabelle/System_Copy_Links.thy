@@ -733,7 +733,7 @@ lemma sip_step_finalize_failed_task:
   using assms by (cases rule: sip_step.cases) auto
 
 lemma system_step_delete_copy:
-  assumes "system_step participants sys sys'"
+  assumes "system_step participants sys sys'" and "system_delete sys' \<noteq> None"
   shows "(system_delete sys' = system_delete sys
           \<and> (repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
              \<or> (\<exists>snapshot_id published.
@@ -796,6 +796,10 @@ next
 next
   case (finalize_write_failed failed_id finalize_after shared_after sip_after)
   then show ?thesis by (intro disjI1 conjI disjI2 exI[of _ failed_id]) auto
+next
+  case (delete_write_failed key delete_after shared_after sip_after)
+  from dc_g3_failed_delete_ends[OF delete_write_failed(2)] delete_write_failed(4) assms(2)
+  show ?thesis by simp
 next
   case (finalize_request request finalize_after sip_after)
   from sip_step_copy_stays[OF finalize_request(2)] finalize_request(3,4)
@@ -888,7 +892,8 @@ proof (intro allI impI)
     using ex by (cases position') auto
   from guarantee have dg: "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
     by (simp add: system_guarantee_def)
-  from system_step_delete_copy[OF step] show "finalize_copy_agrees sys' old'"
+  have present: "system_delete sys' \<noteq> None" using new by simp
+  from system_step_delete_copy[OF step present] show "finalize_copy_agrees sys' old'"
   proof (rule disjE)
     assume first: "system_delete sys' = system_delete sys
                    \<and> (repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)

@@ -64,7 +64,11 @@ lemma system_step_delete_emit_origin:
   shows "system_delete sys = Some (Emit_removal_list run rewrite_map new_data published removals)
          \<or> system_delete sys = Some (Report_deleted run rewrite_map new_data published removals)"
   using assms
-  by (cases rule: system_step.cases) (auto dest: delete_step_emit)
+proof (cases rule: system_step.cases)
+  case (delete_write_failed key delete_after shared_after sip_after)
+  from dc_g3_failed_delete_ends[OF delete_write_failed(2)] assms(2) delete_write_failed(4)
+  show ?thesis by simp
+qed (auto dest: delete_step_emit)
 
 lemma record_generation_start [simp]:
   "record_generation (shard_start_position snapshot_id index shard previous) = None"
