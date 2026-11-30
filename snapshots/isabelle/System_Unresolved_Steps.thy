@@ -28,18 +28,68 @@ lemma root_fault_step_pending_bound:
 
 lemma root_fault_step_quiet:
   assumes "root_fault_step local shared event local' shared'"
-    and "root_quiet_operation (root_operation local)"
+    and "root_resolving_operation (root_operation local)"
     and "generation (root_metadata shared) < pending_generation (root_metadata shared)"
     and "\<forall>candidate repository_data. event \<noteq> Some (Root_resolved candidate repository_data)"
-  shows "root_quiet_operation (root_operation local') \<and> root_metadata shared' = root_metadata shared"
-  using assms
-  unfolding root_fault_step_def root_protocol_step_def root_set_pending_generation_def
-    root_ensure_safe_generation_exists_def root_mark_repo_corrupted_def root_write_index_blob_def
-    root_start_write_index_gen_def root_set_safe_generation_def root_write_index_blob_failed_def
-    root_start_resolution_def root_resolve_list_def root_resolve_read_def root_resolve_copy_def
-    root_answer_publish_failed_def root_resolve_adopt_def root_quiet_operation_def
-    root_late_landing_def
-  by (elim disjE exE conjE) (auto split: option.splits)
+  shows "root_resolving_operation (root_operation local') \<and> root_metadata shared' = root_metadata shared"
+proof -
+  note op = assms(2)
+  from assms(1) have "root_protocol_step local shared event local' shared'
+      \<or> (event = None \<and> root_write_index_blob_failed local shared local' shared')
+      \<or> (event = None \<and> root_start_resolution local shared local' shared')
+      \<or> (event = None \<and> root_resolve_list local shared local' shared')
+      \<or> (event = None \<and> root_resolve_read local shared local' shared')
+      \<or> (event = None \<and> root_resolve_copy local shared local' shared')
+      \<or> (event = None \<and> root_late_landing local shared local' shared')
+      \<or> (event = Some (Root_answered Publish_failed) \<and> root_answer_publish_failed local shared local' shared')"
+    using assms(4) unfolding root_fault_step_def by blast
+  then show ?thesis
+  proof (elim disjE)
+    assume "root_protocol_step local shared event local' shared'"
+    with op assms(3) show ?thesis
+      unfolding root_protocol_step_def root_set_pending_generation_def
+        root_ensure_safe_generation_exists_def root_mark_repo_corrupted_def root_write_index_blob_def
+        root_start_write_index_gen_def root_set_safe_generation_def root_quiet_operation_def
+        root_resolving_operation_def
+      by (elim disjE exE conjE) (auto split: option.splits)
+  next
+    assume "event = None \<and> root_write_index_blob_failed local shared local' shared'"
+    with op show ?thesis
+      by (auto simp: root_write_index_blob_failed_def root_quiet_operation_def root_resolving_operation_def
+          split: option.splits)
+  next
+    assume "event = None \<and> root_start_resolution local shared local' shared'"
+    then show ?thesis
+      by (auto simp: root_start_resolution_def root_quiet_operation_def root_resolving_operation_def)
+  next
+    assume "event = None \<and> root_resolve_list local shared local' shared'"
+    then show ?thesis
+      by (auto simp: root_resolve_list_def root_quiet_operation_def root_resolving_operation_def)
+  next
+    assume "event = None \<and> root_resolve_read local shared local' shared'"
+    then show ?thesis
+      by (auto simp: root_resolve_read_def root_quiet_operation_def root_resolving_operation_def)
+  next
+    assume "event = None \<and> root_resolve_copy local shared local' shared'"
+    then obtain latest repository_data response where
+      "root_operation local' = (case response of
+                                  Write_succeeded \<Rightarrow> Some (Resolve_adopt latest (generation (root_metadata shared) + 1)
+                                                             repository_data)
+                                | Already_exists \<Rightarrow> Some Resolve_list
+                                | Write_failed \<Rightarrow> Some Fail_publish)"
+      and "root_metadata shared' = root_metadata shared"
+      unfolding root_resolve_copy_def by auto
+    then show ?thesis
+      by (cases response) (auto simp: root_quiet_operation_def root_resolving_operation_def)
+  next
+    assume "event = None \<and> root_late_landing local shared local' shared'"
+    then show ?thesis by (auto simp: root_late_landing_def root_resolving_operation_def root_quiet_operation_def)
+  next
+    assume "event = Some (Root_answered Publish_failed) \<and> root_answer_publish_failed local shared local' shared'"
+    then show ?thesis
+      by (auto simp: root_answer_publish_failed_def root_quiet_operation_def root_resolving_operation_def)
+  qed
+qed
 
 lemma root_published_commit:
   assumes "root_protocol_step local shared (Some (Root_answered (Published new))) local' shared'"
@@ -66,9 +116,9 @@ lemma root_fault_step_unresolved:
     and "\<forall>candidate repository_data. event \<noteq> Some (Root_resolved candidate repository_data)"
   shows "pending_generation (root_metadata shared') \<le> generation (root_metadata shared') + 1
          \<and> (generation (root_metadata shared) < pending_generation (root_metadata shared)
-            \<and> root_quiet_operation (root_operation local)
+            \<and> root_resolving_operation (root_operation local)
             \<longrightarrow> generation (root_metadata shared') < pending_generation (root_metadata shared')
-              \<and> root_quiet_operation (root_operation local'))"
+              \<and> root_resolving_operation (root_operation local'))"
   using root_fault_step_pending_bound[OF assms(1-3)] root_fault_step_quiet[OF assms(1) _ _ assms(4)]
   by auto
 
@@ -85,7 +135,7 @@ lemma link_unresolved_roots_step_basic:
          \<and> (system_unresolved sys' \<noteq> {}
             \<longrightarrow> generation (system_metadata (system_common sys'))
                   < pending_generation (system_metadata (system_common sys'))
-              \<and> root_quiet_operation (root_operation (system_root sys')))"
+              \<and> root_resolving_operation (root_operation (system_root sys')))"
 proof -
   from guarantee have rg: "root_guarantee (system_root sys) (root_view (system_common sys))"
     by (simp add: system_guarantee_def)
@@ -93,7 +143,7 @@ proof -
                          \<le> generation (system_metadata (system_common sys)) + 1"
     and b2: "system_unresolved sys \<noteq> {} \<longrightarrow> generation (system_metadata (system_common sys))
                < pending_generation (system_metadata (system_common sys))
-                                          \<and> root_quiet_operation (root_operation (system_root sys))"
+                                          \<and> root_resolving_operation (root_operation (system_root sys))"
     by (simp_all add: link_unresolved_roots_def)
   have b1': "pending_generation (root_metadata (root_view (system_common sys)))
                \<le> generation (root_metadata (root_view (system_common sys))) + 1"
@@ -135,20 +185,20 @@ proof -
           finalize_after sip_after)
       from root_published_commit[OF root_publish_finalize(2)] b2 root_publish_finalize
         root_fault_step_pending_bound[OF root_protocol_fault_step[OF root_publish_finalize(2)] b1' rg]
-      show ?thesis by (auto simp: root_quiet_operation_def root_inject_def root_view_def)
+      show ?thesis by (auto simp: root_quiet_operation_def root_resolving_operation_def root_inject_def root_view_def)
     next
       case (root_publish_delete new_generation root_after shared_after run rewrite_map new_data delete_after sip_after)
       from root_published_commit[OF root_publish_delete(2)] b2 root_publish_delete
         root_fault_step_pending_bound[OF root_protocol_fault_step[OF root_publish_delete(2)] b1' rg]
-      show ?thesis by (auto simp: root_quiet_operation_def root_inject_def root_view_def)
+      show ?thesis by (auto simp: root_quiet_operation_def root_resolving_operation_def root_inject_def root_view_def)
     next
       case (root_fail_answer_finalize root_after snapshot_id expected existing new_data finalize_after sip_after)
       from root_fault_step_answer_failed[OF root_fail_answer_finalize(2)] root_fail_answer_finalize b1 b2
-      show ?thesis by (auto simp: root_view_def root_quiet_operation_def split: if_splits)
+      show ?thesis by (auto simp: root_view_def root_quiet_operation_def root_resolving_operation_def split: if_splits)
     next
       case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
       from root_fault_step_answer_failed[OF root_fail_answer_delete(2)] root_fail_answer_delete b1 b2
-      show ?thesis by (auto simp: root_view_def root_quiet_operation_def split: if_splits)
+      show ?thesis by (auto simp: root_view_def root_quiet_operation_def root_resolving_operation_def split: if_splits)
     next
       case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)
       from root_fault_step_adopt[OF root_resolve_adopt(2)] root_fault_step_pending_bound[OF root_resolve_adopt(2) b1' rg] b1 root_resolve_adopt
@@ -189,12 +239,26 @@ proof -
     from root_protocol_step_inflight[OF this] assms(3,4) show ?thesis by simp
   next
     assume alone: "root_fault_alone_step local shared local' shared'"
-    with assms(3,4) show ?thesis
-      unfolding root_fault_alone_step_def
-      by (elim disjE)
-         (auto simp: root_write_index_blob_failed_def root_start_resolution_def root_resolve_list_def
-            root_resolve_read_def root_resolve_copy_def root_late_landing_def root_writing_operation_def
-            split: write_response.splits)
+    from alone show ?thesis unfolding root_fault_alone_step_def
+    proof (elim disjE)
+      assume "root_write_index_blob_failed local shared local' shared'"
+      then show ?thesis by (auto simp: root_write_index_blob_failed_def root_writing_operation_def)
+    next
+      assume "root_start_resolution local shared local' shared'"
+      with assms(3,4) show ?thesis by (auto simp: root_start_resolution_def)
+    next
+      assume "root_resolve_list local shared local' shared'"
+      with assms(3,4) show ?thesis by (auto simp: root_resolve_list_def)
+    next
+      assume "root_resolve_read local shared local' shared'"
+      with assms(3,4) show ?thesis by (auto simp: root_resolve_read_def)
+    next
+      assume "root_resolve_copy local shared local' shared'"
+      with assms(5,6) show ?thesis by (auto simp: root_resolve_copy_def)
+    next
+      assume "root_late_landing local shared local' shared'"
+      with assms(3,4) show ?thesis by (auto simp: root_late_landing_def)
+    qed
   qed
 qed
 
@@ -423,7 +487,9 @@ proof (intro allI impI)
         and written: "root_write_data operation = Some data" and eq: "repository_data = data" by auto
       from root_data[unfolded link_root_data_def, rule_format, OF op written]
       have "awaiting_data sys repository_data" using eq by (auto simp: awaiting_data_def)
-      from new_blob[OF None _ op written] blob' eq
+      from blob' eq have bd: "system_store (system_common sys') (Index_generation_blob root_generation)
+                                = Some (Repository_data_blob data)" by simp
+      from new_blob[OF None _ op written bd] bd eq
       have "root_writing_operation (root_operation (system_root sys'))
             \<or> (root_generation, repository_data) \<in> root_inflight (system_root sys)" by simp
       then show ?thesis
