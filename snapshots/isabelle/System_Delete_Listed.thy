@@ -622,8 +622,8 @@ next
     show ?thesis
     proof (cases "key = (index, shard)")
       case True
-      with mark_shard_missing \<open>entry = entry0\<close>
-      show ?thesis by auto
+      with mark_shard_missing \<open>entry = entry0\<close> assms(3)
+      show ?thesis by (auto simp: has_active_def)
     next
       case False
       with mark_shard_missing \<open>entry = entry0\<close> assms(3)
