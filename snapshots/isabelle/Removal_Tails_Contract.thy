@@ -30,8 +30,9 @@ text \<open>
 
   Abstractions. The Java deletes with bulk calls whose blobs disappear one by one, in order or in
   batches; the model removes one blob per step in any order, which includes every such run. A
-  failed removal is logged and ignored, so it leaves orphans and nothing else: it has no step. A
-  retried removal and the tails running while the master changes are not modelled. A container drop
+  failed bulk delete has removed any subset of what it was given; the tail logs it and does not
+  retry, so what stayed is leaked, an orphan, and nothing else changes (@{text removal_abandon}).
+  A retried removal and the tails running while the master changes are not modelled. A container drop
   is one listing effect followed by the removal of what was found (the Java lists and deletes in
   pages, which only differs when something writes into the container, and the rely says nothing
   does). A container that is already gone lists nothing, so its drop does nothing. DC-G7 (no
@@ -164,6 +165,7 @@ definition removal_remove_blob ::
        \<and> blob_name \<in> removal_blobs_left record
        \<and> (response, repository_store') \<in>
            delete_blobs_ignoring_if_not_exists {blob_name} (removal_store shared)
+       \<and> response = Blob_Container.Delete_succeeded
        \<and> local' = local\<lparr>
                       removal_records := (removal_records local)
                         (key \<mapsto> record\<lparr>removal_blobs_left := removal_blobs_left record - {blob_name}\<rparr>)
@@ -200,6 +202,39 @@ definition removal_list_container ::
        \<and> shared' = shared\<lparr>removal_store := repository_store'\<rparr>)"
 
 text \<open>
+  A bulk delete of the tail fails part way (@{text "deleteFromContainer"}, @{text "BlobContainer.delete"}
+  of an index container; the tail catches the exception, logs it and does not retry, @{text
+  "BlobStoreRepository.java:1604-1613"} and @{text "1630-1640"}, @{text "1650-1664"}). The call was
+  given some of the blobs left and some of the containers left. It removed any subset of the blobs
+  and of the present blobs of the containers, and the rest stay in the store. The record no longer
+  has the abandoned blobs and containers to remove: the blobs that stayed are leaked, orphans
+  (D81). The tasks of one record run apart from each other, so a record can lose some of its work
+  this way and carry on with the rest.
+\<close>
+
+definition removal_abandon ::
+  "nat \<Rightarrow> blob_name set \<Rightarrow> index_id set \<Rightarrow> removal_local \<Rightarrow> 'view removal_shared \<Rightarrow>
+    removal_local \<Rightarrow> 'view removal_shared \<Rightarrow> bool"
+  where "removal_abandon key blobs containers local shared local' shared' =
+    (\<exists>record response repository_store'.
+       removal_records local key = Some record
+       \<and> blobs \<subseteq> removal_blobs_left record
+       \<and> containers \<subseteq> removal_containers_left record
+       \<and> (response, repository_store') \<in>
+           delete_blobs_ignoring_if_not_exists
+               (blobs \<union> container_blobs (removal_store shared) containers)
+               (removal_store shared)
+       \<and> response = Blob_Container.Delete_failed
+       \<and> local' = local\<lparr>
+                      removal_records := (removal_records local)
+                        (key \<mapsto> record\<lparr>
+                          removal_blobs_left      := removal_blobs_left record - blobs,
+                          removal_containers_left := removal_containers_left record - containers
+                        \<rparr>)
+                    \<rparr>
+       \<and> shared' = shared\<lparr>removal_store := repository_store'\<rparr>)"
+
+text \<open>
   A tail ends when nothing is left (the listeners complete, @{text "onAfter"} of the finalize tail,
   @{text "BlobStoreRepository.java:2278"}). The record goes.
 \<close>
@@ -231,6 +266,7 @@ definition removal_step ::
      \<or> (event = None
         \<and> ((\<exists>key blob_name. removal_remove_blob key blob_name local shared local' shared')
            \<or> (\<exists>key container. removal_list_container key container local shared local' shared')
+           \<or> (\<exists>key blobs containers. removal_abandon key blobs containers local shared local' shared')
            \<or> (\<exists>key. removal_finish_record key local shared local' shared'))))"
 
 text \<open>

@@ -22,6 +22,50 @@ lemma container_blobs_mono:
   by (auto simp: container_blobs_def blobs_in_containers_def)
 
 text \<open>
+  The effect of an abandonment in closed form: the record loses the abandoned blobs and containers
+  and the store loses a subset of the blobs they name (BC-G1 and the partial outcome).
+\<close>
+
+lemma removal_abandon_effect:
+  assumes "removal_abandon key blobs containers local shared local' shared'"
+  obtains entry removed where "removal_records local key = Some entry"
+    and "blobs \<subseteq> removal_blobs_left entry" and "containers \<subseteq> removal_containers_left entry"
+    and "removed \<subseteq> blobs \<union> container_blobs (removal_store shared) containers"
+    and "local' = local\<lparr>
+                      removal_records := (removal_records local)
+                        (key \<mapsto> entry\<lparr>
+                          removal_blobs_left      := removal_blobs_left entry - blobs,
+                          removal_containers_left := removal_containers_left entry - containers
+                        \<rparr>)
+                    \<rparr>"
+    and "shared' = shared\<lparr>removal_store := delete_blobs_effect removed (removal_store shared)\<rparr>"
+proof -
+  from assms obtain entry response repository_store'
+    where has_entry: "removal_records local key = Some entry"
+    and "blobs \<subseteq> removal_blobs_left entry" and "containers \<subseteq> removal_containers_left entry"
+    and deleted: "(response, repository_store') \<in>
+                    delete_blobs_ignoring_if_not_exists
+                        (blobs \<union> container_blobs (removal_store shared) containers)
+                        (removal_store shared)"
+    and "response = Blob_Container.Delete_failed"
+    and "local' = local\<lparr>
+                      removal_records := (removal_records local)
+                        (key \<mapsto> entry\<lparr>
+                          removal_blobs_left      := removal_blobs_left entry - blobs,
+                          removal_containers_left := removal_containers_left entry - containers
+                        \<rparr>)
+                    \<rparr>"
+    and "shared' = shared\<lparr>removal_store := repository_store'\<rparr>"
+    by (auto simp: removal_abandon_def)
+  from deleted \<open>response = Blob_Container.Delete_failed\<close> obtain removed
+    where "removed \<subseteq> blobs \<union> container_blobs (removal_store shared) containers"
+    and "repository_store' = delete_blobs_effect removed (removal_store shared)"
+    by (auto elim: delete_blobs_cases)
+  with that has_entry show ?thesis using \<open>blobs \<subseteq> _\<close> \<open>containers \<subseteq> _\<close> \<open>local' = _\<close> \<open>shared' = _\<close>
+    by simp
+qed
+
+text \<open>
   A store that only lost blobs has no more present blobs in any set of containers, and its
   protected set is no larger.
 \<close>
@@ -127,6 +171,7 @@ proof -
     where has_entry: "removal_records local key = Some entry"
     and deleted: "(response, repository_store') \<in>
                     delete_blobs_ignoring_if_not_exists {blob_name} (removal_store shared)"
+    and succeeded: "response = Blob_Container.Delete_succeeded"
     and local': "local' = local\<lparr>
                              removal_records := (removal_records local)
                                (key \<mapsto> entry\<lparr>removal_blobs_left := removal_blobs_left entry - {blob_name}\<rparr>)
@@ -134,7 +179,7 @@ proof -
     and shared': "shared' = shared\<lparr>removal_store := repository_store'\<rparr>"
     by (auto simp: removal_remove_blob_def)
   from deleted have "repository_store' = delete_blobs_effect {blob_name} (removal_store shared)"
-    by (simp add: delete_blobs_ignoring_if_not_exists_def)
+    using delete_blobs_cases[OF deleted] succeeded by auto
   with shared' have "store_shrinks shared shared'" by (simp add: store_shrinks_removal)
   from assms(1) have within: "removal_records_within_lists local"
     and received: "removal_records_received local"
@@ -257,6 +302,82 @@ proof -
   ultimately show ?thesis by (simp add: removal_guarantee_def)
 qed
 
+text \<open>
+  Abandoning work after a failed bulk delete: the record has fewer blobs and containers left, the
+  store only loses blobs (a subset of those the call was given), and no other record changes.
+\<close>
+
+lemma removal_abandon_guarantee:
+  assumes "removal_guarantee local shared" and "removal_abandon
+                                                    key
+                                                    blobs
+                                                    containers
+                                                    local
+                                                    shared
+                                                    local'
+                                                    shared'"
+  shows "removal_guarantee local' shared'"
+proof -
+  from removal_abandon_effect[OF assms(2)] obtain entry removed
+    where has_entry: "removal_records local key = Some entry"
+    and local': "local' = local\<lparr>
+                      removal_records := (removal_records local)
+                        (key \<mapsto> entry\<lparr>
+                          removal_blobs_left      := removal_blobs_left entry - blobs,
+                          removal_containers_left := removal_containers_left entry - containers
+                        \<rparr>)
+                    \<rparr>"
+    and shared': "shared' = shared\<lparr>removal_store := delete_blobs_effect removed (removal_store shared)\<rparr>"
+    by blast
+  from shared' have "store_shrinks shared shared'" by (simp add: store_shrinks_removal)
+  from assms(1) have within: "removal_records_within_lists local"
+    and received: "removal_records_received local"
+    and unprotected: "removal_unprotected local shared"
+    by (simp_all add: removal_guarantee_def)
+  from within has_entry have within_entry: "removal_record_within_list entry"
+    by (simp add: removal_records_within_lists_def)
+  have "removal_records_within_lists local'"
+    using within local' has_entry within_entry
+    by (auto simp: removal_records_within_lists_def removal_record_within_list_def)
+  moreover have "removal_records_received local'"
+    using received local' has_entry by (auto simp: removal_records_received_def)
+  moreover have "removal_unprotected local' shared'"
+  proof -
+    from removal_unprotected_shrinks[OF unprotected \<open>store_shrinks shared shared'\<close>]
+    have unprotected': "removal_unprotected local shared'" .
+    have mono: "container_blobs (removal_store shared') (removal_containers_left entry - containers)
+                  \<subseteq> container_blobs (removal_store shared') (removal_containers_left entry)"
+      by (rule container_blobs_mono) blast
+    show ?thesis
+      unfolding removal_unprotected_def
+    proof (intro allI impI)
+      fix other_key other_entry
+      assume other: "removal_records local' other_key = Some other_entry"
+      show "removal_blobs_left other_entry \<inter> protected_blobs shared' = {}
+            \<and> container_blobs (removal_store shared') (removal_containers_left other_entry)
+                \<inter> protected_blobs shared' = {}"
+      proof (cases "other_key = key")
+        case True
+        with other local' have other_entry: "other_entry = entry\<lparr>
+                          removal_blobs_left      := removal_blobs_left entry - blobs,
+                          removal_containers_left := removal_containers_left entry - containers
+                        \<rparr>" by simp
+        from unprotected' has_entry
+        have "removal_blobs_left entry \<inter> protected_blobs shared' = {}"
+          and "container_blobs (removal_store shared') (removal_containers_left entry)
+                 \<inter> protected_blobs shared' = {}"
+          by (auto simp: removal_unprotected_def)
+        with mono other_entry show ?thesis by auto
+      next
+        case False
+        with other local' have "removal_records local other_key = Some other_entry" by simp
+        with unprotected' show ?thesis by (auto simp: removal_unprotected_def)
+      qed
+    qed
+  qed
+  ultimately show ?thesis by (simp add: removal_guarantee_def)
+qed
+
 text \<open>Finishing a record drops it.\<close>
 
 lemma removal_finish_record_guarantee:
@@ -305,12 +426,20 @@ proof -
                                              shared
                                              local'
                                              shared')
+                      \<or> (\<exists>key blobs containers. removal_abandon
+                                                     key
+                                                     blobs
+                                                     containers
+                                                     local
+                                                     shared
+                                                     local'
+                                                     shared')
                       \<or> (\<exists>key. removal_finish_record key local shared local' shared')"
     unfolding removal_step_def by blast
   then show ?thesis
     by (elim disjE exE)
       (use assms(1) in \<open>blast intro: removal_create_record_guarantee removal_remove_blob_guarantee
-          removal_list_container_guarantee removal_finish_record_guarantee\<close>)+
+          removal_list_container_guarantee removal_abandon_guarantee removal_finish_record_guarantee\<close>)+
 qed
 
 end

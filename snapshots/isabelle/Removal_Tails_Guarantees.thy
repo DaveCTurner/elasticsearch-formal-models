@@ -80,8 +80,12 @@ lemma removal_step_cases:
     "removal_remove_blob key blob_name local shared local' shared'"
   | (list_container) key container where "event = None"
     "removal_list_container key container local shared local' shared'"
+  | (abandon) key blobs containers where "event = None"
+    "removal_abandon key blobs containers local shared local' shared'"
   | (finish) key where "event = None" "removal_finish_record key local shared local' shared'"
   using assms unfolding removal_step_def by blast
+
+
 
 text \<open>
   The effect of a removal in closed form: the record loses the blob and the store loses the blob.
@@ -102,14 +106,15 @@ proof -
     and member: "blob_name \<in> removal_blobs_left entry"
     and deleted: "(response, repository_store') \<in>
                     delete_blobs_ignoring_if_not_exists {blob_name} (removal_store shared)"
+    and succeeded: "response = Blob_Container.Delete_succeeded"
     and local': "local' = local\<lparr>
                              removal_records := (removal_records local)
                                (key \<mapsto> entry\<lparr>removal_blobs_left := removal_blobs_left entry - {blob_name}\<rparr>)
                            \<rparr>"
     and shared': "shared' = shared\<lparr>removal_store := repository_store'\<rparr>"
     by (auto simp: removal_remove_blob_def)
-  from deleted have "repository_store' = (removal_store shared)(blob_name := None)"
-    by (rule delete_blobs_single)
+  have "repository_store' = (removal_store shared)(blob_name := None)"
+    by (rule delete_blobs_single[OF deleted succeeded])
   with shared' have "shared' = shared\<lparr>removal_store := (removal_store shared)(blob_name := None)\<rparr>"
     by simp
   with has_entry member local' show ?thesis using that by blast
@@ -154,6 +159,30 @@ next
   with assms(3) show ?thesis
     by (auto simp: removal_list_container_def dest: list_blobs_by_prefix_store)
 next
+  case (abandon key blobs containers)
+  from removal_abandon_effect[OF abandon(2)] obtain entry removed
+    where has_entry: "removal_records local key = Some entry"
+    and blobs: "blobs \<subseteq> removal_blobs_left entry"
+    and containers: "containers \<subseteq> removal_containers_left entry"
+    and removed: "removed \<subseteq> blobs \<union> container_blobs (removal_store shared) containers"
+    and shared': "shared' = shared\<lparr>removal_store := delete_blobs_effect removed (removal_store shared)\<rparr>"
+    by blast
+  from assms(3) shared' have in_removed: "blob_name \<in> removed"
+    by (auto simp: delete_blobs_effect_def split: if_splits)
+  with shared' have none: "removal_store shared' blob_name = None"
+    by (simp add: delete_blobs_effect_def)
+  from removal_guarantee_holds[OF assms(1)] has_entry
+  have within: "removal_record_within_list entry"
+    by (simp add: removal_guarantee_def removal_records_within_lists_def)
+  from in_removed removed
+  have "blob_name \<in> blobs \<or> blob_name \<in> blobs_in_containers containers"
+    by (auto simp: container_blobs_def)
+  moreover from within blobs containers
+  have "blobs \<subseteq> removal_list_blobs entry \<union> blobs_in_containers (removal_list_containers entry)"
+    and "blobs_in_containers containers \<subseteq> blobs_in_containers (removal_list_containers entry)"
+    by (auto simp: removal_record_within_list_def blobs_in_containers_def)
+  ultimately show ?thesis using none has_entry by blast
+next
   case (finish key)
   with assms(3) show ?thesis by (auto simp: removal_finish_record_def)
 qed
@@ -191,6 +220,30 @@ proof (rule ccontr)
     case (list_container key container)
     with changed show False
       by (auto simp: removal_list_container_def dest: list_blobs_by_prefix_store)
+  next
+    case (abandon key blobs containers)
+    from removal_abandon_effect[OF abandon(2)] obtain entry removed
+      where has_entry: "removal_records local key = Some entry"
+      and blobs: "blobs \<subseteq> removal_blobs_left entry"
+      and containers: "containers \<subseteq> removal_containers_left entry"
+      and removed: "removed \<subseteq> blobs \<union> container_blobs (removal_store shared) containers"
+      and shared': "shared' = shared\<lparr>removal_store := delete_blobs_effect removed (removal_store shared)\<rparr>"
+      by blast
+    from changed shared' have in_removed: "blob_name \<in> removed"
+      by (auto simp: delete_blobs_effect_def split: if_splits)
+    from removal_guarantee_holds[OF assms(1)] has_entry
+    have "removal_blobs_left entry \<inter> protected_blobs shared = {}"
+      and "container_blobs (removal_store shared) (removal_containers_left entry)
+             \<inter> protected_blobs shared = {}"
+      by (auto simp: removal_guarantee_def removal_unprotected_def)
+    moreover from in_removed removed blobs
+    have "blob_name \<in> removal_blobs_left entry
+          \<or> blob_name \<in> container_blobs (removal_store shared) containers"
+      by blast
+    moreover have "container_blobs (removal_store shared) containers
+                     \<subseteq> container_blobs (removal_store shared) (removal_containers_left entry)"
+      by (rule container_blobs_mono[OF containers])
+    ultimately show False using assms(3) by blast
   next
     case (finish key)
     with changed show False by (auto simp: removal_finish_record_def)
@@ -258,6 +311,9 @@ next
   case (list_container removal_key container)
   with assms(2,3) show ?thesis by (auto simp: removal_list_container_def split: if_splits)
 next
+  case (abandon removal_key blobs containers)
+  with assms(2,3) show ?thesis by (auto simp: removal_abandon_def split: if_splits)
+next
   case (finish removal_key)
   with assms(2,3) show ?thesis by (auto simp: removal_finish_record_def split: if_splits)
 qed
@@ -308,6 +364,19 @@ next
   from listed pending have "found \<subseteq> container_blobs (removal_store shared) (removal_containers_left entry)"
     by (auto simp: list_blobs_by_prefix_def container_blobs_def blobs_in_containers_def)
   with assms(2,3) has_entry local' show ?thesis by (auto split: if_splits)
+next
+  case (abandon removal_key blobs containers)
+  from removal_abandon_effect[OF abandon(2)] obtain entry
+    where "removal_records local removal_key = Some entry"
+    and "local' = local\<lparr>
+                      removal_records := (removal_records local)
+                        (removal_key \<mapsto> entry\<lparr>
+                          removal_blobs_left      := removal_blobs_left entry - blobs,
+                          removal_containers_left := removal_containers_left entry - containers
+                        \<rparr>)
+                    \<rparr>"
+    by blast
+  with assms(2,3) show ?thesis by (auto split: if_splits)
 next
   case (finish removal_key)
   with assms(2,3) show ?thesis by (auto simp: removal_finish_record_def split: if_splits)
