@@ -9,9 +9,6 @@ text \<open>
   has after the step: they were protected before, or they are of the kinds of @{text newly_ok}.
 \<close>
 
-definition either :: "bool \<Rightarrow> bool \<Rightarrow> bool"
-  where "either first second = (first \<or> second)"
-
 subsection \<open>The shape of a step by the component that moves\<close>
 
 lemma system_step_shard_cases:
@@ -108,67 +105,6 @@ proof
       by simp
   qed
 qed
-
-lemma system_step_root_cases:
-  assumes "system_step participants sys sys'" and "Root_component \<in> participants"
-  shows "(\<exists>shared'. (root_protocol_step
-                         (system_root sys)
-                         (root_view (system_common sys))
-                         None
-                         (system_root sys')
-                         shared'
-                     \<or> root_fault_alone_step
-                           (system_root sys)
-                           (root_view (system_common sys))
-                           (system_root sys')
-                           shared'
-                     \<or> root_adopt_step
-                           (system_root sys)
-                           (root_view (system_common sys))
-                           (system_root sys')
-                           shared')
-                    \<and> system_common sys' = root_inject shared' (system_common sys))
-         \<or> (\<exists>request. root_protocol_step
-                          (system_root sys)
-                          (root_view (system_common sys))
-                          (Some (Root_requested request))
-                          (system_root sys')
-                          (root_view (system_common sys))
-                      \<and> system_common sys' = system_common sys
-                      \<and> either (finalizer_step
-                                    (system_finalize sys)
-                                    (finalize_view (system_common sys))
-                                    (Some (Root_write_sent request))
-                                    (system_finalize sys')
-                                    (finalize_view (system_common sys)))
-                         (delete_step
-                              (system_delete sys)
-                              (delete_view (system_common sys))
-                              (Some (Delete_write_sent request))
-                              (system_delete sys')
-                              (delete_view (system_common sys))))
-         \<or> (\<exists>result shared'. root_protocol_step
-                                 (system_root sys)
-                                 (root_view (system_common sys))
-                                 (Some (Root_answered result))
-                                 (system_root sys')
-                                 shared'
-                             \<and> system_common sys' = root_inject shared' (system_common sys))
-         \<or> (root_fault_step
-                (system_root sys)
-                (root_view (system_common sys))
-                (Some (Root_answered Publish_failed))
-                (system_root sys')
-                (root_view (system_common sys))
-            \<and> system_common sys' = system_common sys)"
-  using assms
-proof (cases rule: system_step.cases)
-  case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)
-  from root_fault_step_adopt[OF root_resolve_adopt(2)]
-  have "root_adopt_step (system_root sys) (root_view (system_common sys)) root_after shared_after"
-    by (auto simp: root_adopt_step_def)
-  with root_resolve_adopt show ?thesis by (intro disjI1 exI[of _ shared_after]) auto
-qed (auto simp: either_def)
 
 lemma system_step_finalize_cases:
   assumes "system_step participants sys sys'" and "Finalize_component \<in> participants"

@@ -195,6 +195,48 @@ next
 qed auto
 
 text \<open>
+  The indices of the data of the writes in flight after a step were live before it: the write was in
+  flight (and above the safe generation, which only grows), or it is the write that failed in the
+  step (its data is the data an operation awaits, or the data at the safe generation).
+\<close>
+
+lemma inflight_data_indices_step:
+  assumes "system_guarantee sys" and "link_root_data sys" and "system_step participants sys sys'"
+    and "index \<in> inflight_data_indices (system_root sys') (system_metadata (system_common sys'))"
+  shows "index \<in> live_indices sys"
+proof -
+  from assms(4) obtain root_generation data where
+    flight': "(root_generation, data) \<in> root_inflight (system_root sys')"
+    and range: "generation (system_metadata (system_common sys')) < root_generation"
+    and member: "index \<in> data_indices data"
+    by (auto simp: inflight_data_indices_def)
+  from system_step_generation_mono[OF assms(1,3)] range
+  have above: "generation (system_metadata (system_common sys)) < root_generation" by simp
+  from system_step_inflight[OF assms(1,3) flight'] show ?thesis
+  proof (elim disjE)
+    assume flight: "(root_generation, data) \<in> root_inflight (system_root sys)"
+    from assms(1) have "inflight_roots_below (system_root sys) (root_view (system_common sys))"
+      by (simp add: system_guarantee_def root_fault_clauses_def root_inflight_ok_def)
+    then have "root_generation \<le> pending_generation (system_metadata (system_common sys))"
+      using flight unfolding inflight_roots_below_def root_view_def by auto
+    with flight above member show ?thesis
+      by (auto simp: live_indices_def inflight_data_indices_def)
+  next
+    assume "\<exists>operation. root_operation (system_root sys) = Some operation
+                         \<and> root_write_data operation = Some data"
+    then obtain operation where operation: "root_operation (system_root sys) = Some operation"
+      and written: "root_write_data operation = Some data" by blast
+    from assms(2)[unfolded link_root_data_def, rule_format, OF operation written] member
+    show ?thesis by (auto simp: live_indices_def finalize_indices_def delete_indices_def)
+  next
+    assume "repository_data_at (system_store (system_common sys))
+              (generation (system_metadata (system_common sys))) = Some data"
+    with member show ?thesis
+      by (auto simp: live_indices_def register_indices_def safe_data_indices_def)
+  qed
+qed
+
+text \<open>
   The live indices of the system do not grow except by the indices of a create that are fresh, or the
   ones that were already named by the data (the guard of the create).
 \<close>
@@ -214,7 +256,8 @@ proof -
                       \<or> index \<in> restore_indices (system_restore sys')
                       \<or> index \<in> register_indices sys'
                       \<or> index \<in> unresolved_data_indices (system_store (system_common sys'))
-                                                           (system_metadata (system_common sys'))"
+                                                           (system_metadata (system_common sys'))
+                      \<or> index \<in> inflight_data_indices (system_root sys') (system_metadata (system_common sys'))"
     by (simp add: live_indices_def)
   then show ?thesis
   proof (elim disjE)
@@ -305,6 +348,9 @@ proof -
                                               (system_metadata (system_common sys'))"
     from unresolved_data_indices_step[OF assms(1,7,8)] this
     show ?thesis by (auto simp: live_indices_def)
+  next
+    assume "index \<in> inflight_data_indices (system_root sys') (system_metadata (system_common sys'))"
+    from inflight_data_indices_step[OF assms(1,7,8) this] show ?thesis by simp
   qed
 qed
 

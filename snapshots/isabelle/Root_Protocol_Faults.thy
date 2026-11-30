@@ -2717,4 +2717,75 @@ next
   qed
 qed
 
+subsection \<open>The writes in flight that a step adds\<close>
+
+text \<open>
+  A step of the root protocol or of the adoption leaves the set of writes in flight as it is. A
+  step of the root alone adds at most one: the write that failed (its data is the data of the
+  operation) or the copy that failed (its data is the data at the safe generation).
+\<close>
+
+lemma root_protocol_step_inflight:
+  assumes "root_protocol_step local shared event local' shared'"
+  shows "root_inflight local' = root_inflight local"
+  using assms
+  unfolding root_protocol_step_def root_set_pending_generation_def root_ensure_safe_generation_exists_def
+    root_mark_repo_corrupted_def root_write_index_blob_def root_start_write_index_gen_def
+    root_set_safe_generation_def
+  by (elim disjE exE conjE) (auto split: if_splits write_response.splits)
+
+lemma root_adopt_step_inflight:
+  assumes "root_adopt_step local shared local' shared'"
+  shows "root_inflight local' = root_inflight local"
+  using assms by (auto simp: root_adopt_step_def root_resolve_adopt_def)
+
+lemma root_fault_alone_step_inflight:
+  assumes "root_fault_guarantee local shared" and "root_fault_alone_step local shared local' shared'"
+  shows "root_inflight local' = root_inflight local
+         \<or> (\<exists>root_generation repository_data.
+              root_inflight local' = insert (root_generation, repository_data) (root_inflight local)
+              \<and> ((\<exists>operation. root_operation local = Some operation
+                                  \<and> root_write_data operation = Some repository_data)
+                 \<or> repository_data_at (root_store shared) (generation (root_metadata shared))
+                    = Some repository_data))"
+  using assms(2) unfolding root_fault_alone_step_def
+proof (elim disjE)
+  assume "root_write_index_blob_failed local shared local' shared'"
+  then obtain repository_data expected new where
+    operation: "root_operation local = Some (Write_root_blob repository_data expected new)"
+    and "root_inflight local' = insert (new, repository_data) (root_inflight local)"
+    unfolding root_write_index_blob_failed_def by auto
+  with operation have "root_write_data (Write_root_blob repository_data expected new) = Some repository_data"
+    by simp
+  then show ?thesis using operation \<open>root_inflight local' = insert (new, repository_data) (root_inflight local)\<close>
+    by blast
+next
+  assume "root_start_resolution local shared local' shared'"
+  then show ?thesis by (auto simp: root_start_resolution_def)
+next
+  assume "root_resolve_list local shared local' shared'"
+  then show ?thesis by (auto simp: root_resolve_list_def)
+next
+  assume "root_resolve_read local shared local' shared'"
+  then show ?thesis by (auto simp: root_resolve_read_def)
+next
+  assume "root_late_landing local shared local' shared'"
+  then show ?thesis by (auto simp: root_late_landing_def)
+next
+  assume copy: "root_resolve_copy local shared local' shared'"
+  then obtain latest repository_data response where
+    operation: "root_operation local = Some (Resolve_copy latest repository_data)"
+    and local': "root_inflight local' = (if response = Write_failed
+                               then insert (generation (root_metadata shared) + 1, repository_data)
+                                      (root_inflight local)
+                               else root_inflight local)"
+    unfolding root_resolve_copy_def by auto
+  from assms(1) operation have "root_resolution_ok (root_store shared) (root_metadata shared)
+                                  (Resolve_copy latest repository_data)"
+    by (simp add: root_fault_guarantee_def)
+  then have "repository_data_at (root_store shared) (generation (root_metadata shared)) = Some repository_data"
+    by simp
+  with local' show ?thesis by auto
+qed
+
 end
