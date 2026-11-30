@@ -1,7 +1,6 @@
 # Master takeover (MT)
 
-Status: draft, not modelled. Subsystem layer. Built in M11. Per-row status: [status.md](status.md). **The least understood of the contracts: the Java has
-not been read for it yet.**
+Status: partly modelled (M11.1: takeover at a rest point of the old master, A16 `takeover_at_rest`; the takeover while an operation is in flight is M11.2). Subsystem layer. Per-row status: [status.md](status.md). Java notes: `steps/M11-1-java-notes.md`.
 
 ## Java
 
@@ -120,3 +119,15 @@ M7.4 (D105): a takeover must also decide what happens to the in-flight writes of
 ## M7.5: what M11 must add for ambiguous tasks
 
 CS-G3 needs no rule (D106): an applied task reported failed is the step plus `master_deposed`. M11 must add: (1) the new master's resolution of an entry whose finalize task applied or not (the entry removed means the snapshot is in the data at the safe generation; the entry present means finish or fail it again), replacing A16; (2) a shard's report that applied but was reported failed is retried to the new master, so the status transition must be idempotent for the same result (a retried report finds its status already settled); (3) a retried client create after a takeover is an ordinary create (name check, fresh id, A3): the old session's snapshot is found by name in the entries or the data.
+
+## M11.1: the takeover at a rest point (D127)
+
+Java (`steps/M11-1-java-notes.md`): a newly elected master has no local state beyond the cluster state and the repository. `applyClusterState` submits one external-changes task and `runNextRepositoryDataWriteTask` then re-runs a STARTED deletion first and otherwise the first completed entry, from the entry, by the code of a fresh operation; the cleanup entry is removed (`TransportCleanupRepositoryAction`); a clone without shard statuses is removed; the old master's in-flight writes are not forgotten and a same-node re-election just continues them.
+
+Model: `System_Zombies.master_takes_office` has the guard `takeover_at_rest` (write slot free or between writes, finalize, delete and root write at rest, no clone of the master in flight) and leaves the system alone. The new master's local state is then exactly what the old master's was at the rest point, so the entries, deletions and the cleanup entry are continued by `begin_finalize_snapshot`, `begin_delete_snapshots` and `Cleanup_done` of the ordinary system. Consequences:
+
+- MT-R3 (entries are the truth): by construction, the only link between sessions is the cluster state.
+- MT-G1 (no duplicate snapshot): FN-G4 (`fn_g4_add_snapshot_idempotent`) is the component fact; the second finalize of the same entry needs an in-flight old operation or an adopted root, so the case is M11.2.
+- JAVA-11 (a delete through an ABA failover): the same node keeps the slot and the delete just continues; that is the ordinary delete step, covered by DC-G4, DC-G5 as proved.
+- MT-G3 (abandoned tails): the old master's removal tails are not at issue at a rest point: they stay as records, run under the protected set (`zombie_removal_removes_only_unprotected`).
+- Not done (M11.2): MT-G2 (any prefix of the old master's effects: a finalize or delete or root write in flight when the new master takes office), MT-G1 for a second finalize of the same snapshot, the old master's root write landing after the new master's resolution (A17 gives the root part), a clone of the old master, MT-G4, MT-G5 (the resolution RP-G7 already runs before every write), MT-G6.

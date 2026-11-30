@@ -192,19 +192,19 @@ Not built. No actor, no `observe`, no rule.
 
 ## MT, master takeover (M2-C)
 
-Not built (M11). The Java has not been read for it.
+Partly built (M11.1, D127): the takeover at a rest point of the old master (A16 `takeover_at_rest`); the takeover with an operation in flight is M11.2.
 
 | Id | Status | Evidence | Note |
 | --- | --- | --- | --- |
-| MT-G1 | not modelled | FN-G4 not modelled | M11. |
-| MT-G2 | not modelled | none | |
-| MT-G3 | not modelled | none | |
+| MT-G1 | component only | `fn_g4_add_snapshot_idempotent` (FN-G4) | The second finalize of one entry needs an operation in flight at the takeover: M11.2. |
+| MT-G2 | weakened | rest points only (`takeover_at_rest`) | Any prefix of the old master's effects: M11.2. |
+| MT-G3 | by construction at a rest point | `zombie_removal_removes_only_unprotected` | The old master's tails stay as removal records. |
 | MT-G4 | not modelled | none | Not guaranteed by the Java (JAVA-8). |
-| MT-G5 | not modelled | none | |
+| MT-G5 | by the model's shape | `rp_g7_resolution`, the receive guard `pending = generation` | The new master's write resolves the generation first (JAVA-6 assumed fixed). |
 | MT-G6 | not modelled | none | Deferred on purpose (JAVA-7). |
-| MT-R1 | not modelled | CS-G3 not modelled | |
-| MT-R2 | not modelled | RP-G7 not modelled | |
-| MT-R3 | not modelled | SIP, CS-G1 | | **M5-C:** the SIP machine is connected now; JAVA-11 (a delete carries on through an ABA failover) is a takeover proof obligation for M11. |
+| MT-R1 | discharged | CS-G3 (D106): an ambiguous task is the step plus `master_deposed` | |
+| MT-R2 | discharged | RP-G7 (`rp_g7_resolution`) | |
+| MT-R3 | by construction | `takeover_at_rest` leaves the system alone: the entries are the only link between sessions | | **M5-C:** the SIP machine is connected now; JAVA-11 (a delete carries on through an ABA failover) is a takeover proof obligation for M11. |
 | MT-R4 | assumed | A8 | |
 
 ## Rows that hold because of the model's shape
