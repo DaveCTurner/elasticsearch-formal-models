@@ -63,7 +63,7 @@ names and invariants earlier ones chose.
 
 | M8.1 | [M8-1.md](M8-1.md) | The remote read-only reader (RR), `remote_observed_snapshot_restorable`, RP-G8 and DC-G7 | done (hashes in git log, `M8.1:`; A18, JAVA-15, Q7) |
 | M8-R | M8-R.md | Review and refactor M8 | done 6d3fb2c |
-| M8-C | M8-C.md | Contract review of M8 | todo |
+| M8-C | M8-C.md | Contract review of M8 | done 2ac632b |
 
 Status values: todo, running, done (with commit hash), blocked (see `<id>-notes.md`).
 
