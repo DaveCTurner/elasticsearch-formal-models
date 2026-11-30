@@ -30,4 +30,4 @@ None that threatens safety. The assertion in `beginDeleteSnapshots` ("repository
 
 ## Build
 
-`isabelle build -b -o threads=8 -o parallel_proofs=1 -o timeout=300 -o quick_and_dirty=false -D .`: see the last commit.
+`isabelle build -b -o threads=8 -o parallel_proofs=1 -o timeout=300 -o quick_and_dirty=false -D .`: final line `Finished Snapshots (0:01:07 elapsed time, 0:05:49 cpu time, factor 5.18)` (134 theories, no sorry). Theory index regenerated.
