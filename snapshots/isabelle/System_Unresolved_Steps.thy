@@ -902,6 +902,72 @@ proof -
   show ?thesis by (simp add: link_unresolved_roots_def unresolved_blobs_adoptable_def)
 qed
 
+text \<open>
+  While the set of unresolved data is nonempty no write is in flight: the root is quiet, so no step
+  publishes, answers a failure or moves the safe generation, and the set stays as it is (the next
+  step that changes it is the adoption).
+\<close>
+
+lemma frozen_step:
+  assumes guarantee: "system_guarantee sys" and roots: "link_unresolved_roots sys"
+    and before: "system_unresolved sys \<noteq> {}" and after: "system_unresolved sys' \<noteq> {}"
+    and step: "system_step participants sys sys'"
+  shows "system_unresolved sys' = system_unresolved sys
+         \<and> generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
+proof -
+  from roots before have quiet: "root_quiet_operation (root_operation (system_root sys))"
+    by (simp add: link_unresolved_roots_def)
+  have set_same: "system_unresolved sys' = system_unresolved sys"
+    using step after
+    by (cases rule: system_step.cases)
+       (use quiet in \<open>auto dest: root_fault_step_answer_failed simp: root_quiet_operation_def\<close>)
+  from system_step_register_cases[OF guarantee step] show ?thesis
+  proof (elim disjE conjE)
+    assume "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
+    with set_same show ?thesis by simp
+  next
+    assume "\<exists>new_generation root_after shared_after finalize_after sip_after.
+               root_protocol_step (system_root sys) (root_view (system_common sys))
+                   (Some (Root_answered (Published new_generation))) root_after shared_after
+               \<and> finalizer_step (system_finalize sys) (finalize_view (system_common sys))
+                     (Some (Root_published (Published new_generation))) finalize_after
+                     (finalize_view (system_common sys))
+               \<and> sys' = sys\<lparr>system_root := root_after, system_finalize := finalize_after,
+                           system_sip := sip_after,
+                           system_common := root_inject shared_after (system_common sys)\<rparr>"
+    then obtain new_generation root_after shared_after where
+      "root_protocol_step (system_root sys) (root_view (system_common sys))
+         (Some (Root_answered (Published new_generation))) root_after shared_after" by blast
+    from root_published_commit[OF this] quiet show ?thesis by (auto simp: root_quiet_operation_def)
+  next
+    assume "\<exists>new_generation root_after shared_after delete_after sip_after run rewrite_map new_data.
+               root_protocol_step (system_root sys) (root_view (system_common sys))
+                   (Some (Root_answered (Published new_generation))) root_after shared_after
+               \<and> system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data)
+               \<and> delete_step (system_delete sys) (delete_view (system_common sys))
+                     (Some (Delete_published (Published new_generation) (entry_indices (system_sip sys))))
+                     delete_after (delete_view (system_common sys))
+               \<and> sip_step (system_sip sys)
+                     (Some (Receive_delete_published new_generation (delete_done_shard_generations new_data))) sip_after
+               \<and> sys' = sys\<lparr>system_root := root_after, system_delete := delete_after, system_sip := sip_after,
+                           system_common := root_inject shared_after (system_common sys)\<rparr>"
+    then obtain new_generation root_after shared_after where
+      "root_protocol_step (system_root sys) (root_view (system_common sys))
+         (Some (Root_answered (Published new_generation))) root_after shared_after" by blast
+    from root_published_commit[OF this] quiet show ?thesis by (auto simp: root_quiet_operation_def)
+  next
+    assume "\<exists>candidate repository_data root_after shared_after sip_after.
+               root_fault_step (system_root sys) (root_view (system_common sys))
+                   (Some (Root_resolved candidate repository_data)) root_after shared_after
+               \<and> sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after
+               \<and> sys' = sys\<lparr>system_root := root_after, system_sip := sip_after,
+                           system_handed := system_handed sys \<union> adopted_handed (system_sip sys) repository_data,
+                           system_unresolved := {},
+                           system_common := root_inject shared_after (system_common sys)\<rparr>"
+    with after show ?thesis by auto
+  qed
+qed
+
 lemma link_unresolved_step:
   assumes "system_reachable sys" and "system_guarantee sys" and "live_set sys"
     and "live_set_base sys'"
