@@ -268,6 +268,7 @@ proof -
     then have "blob_name \<in> root_kept_roots (generation (system_metadata (system_common sys)))
                \<or> blob_name \<in> safe_generation_blobs (system_store (system_common sys))
                                  (generation (system_metadata (system_common sys)))
+               \<or> blob_name \<in> unresolved_blobs (system_store (system_common sys)) (system_metadata (system_common sys))
                \<or> blob_name \<in> root_write_references (system_store (system_common sys)) (root_operation (system_root sys))"
       by (auto simp: root_protects_def root_view_def)
     then show ?thesis
@@ -283,6 +284,18 @@ proof -
         by (auto simp: safe_generation_blobs_def split: option.splits)
       from data_in_live_indices[OF wellformed data reach indexed]
       show ?thesis .
+    next
+      assume "blob_name \<in> unresolved_blobs (system_store (system_common sys)) (system_metadata (system_common sys))"
+      then obtain root_generation data where
+        range: "generation (system_metadata (system_common sys)) < root_generation
+                \<and> root_generation \<le> pending_generation (system_metadata (system_common sys))"
+        and data: "repository_data_at (system_store (system_common sys)) root_generation = Some data"
+        and reach: "blob_name \<in> reachable_blobs (system_store (system_common sys)) data"
+        by (auto simp: unresolved_blobs_def safe_generation_blobs_def split: option.splits)
+      from wellformed data have "data_wellformed data" by (simp add: link_data_wellformed_def)
+      from reachable_blobs_index[OF this reach indexed] data range
+      show ?thesis
+        by (auto simp: live_indices_def unresolved_data_indices_def safe_data_indices_def)
     next
       assume "blob_name \<in> root_write_references (system_store (system_common sys)) (root_operation (system_root sys))"
       then obtain operation data where operation: "root_operation (system_root sys) = Some operation"

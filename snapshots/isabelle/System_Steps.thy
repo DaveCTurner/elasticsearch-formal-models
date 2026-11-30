@@ -179,6 +179,18 @@ definition safe_data_indices :: "repository_blob_store \<Rightarrow> generation 
      | None \<Rightarrow> {})"
 
 text \<open>
+  The indices of the data of the root blobs above the safe generation (the unresolved roots, which a
+  failed root write leaves): the resolution can make one of them the safe data, so its indices are
+  live.
+\<close>
+
+definition unresolved_data_indices :: "repository_blob_store \<Rightarrow> repository_metadata \<Rightarrow> index_id set"
+  where "unresolved_data_indices repository_store metadata =
+    (\<Union>root_generation \<in> {root_generation. generation metadata < root_generation
+                         \<and> root_generation \<le> pending_generation metadata}.
+       safe_data_indices repository_store root_generation)"
+
+text \<open>
   The index ids a create may take: each is an id of the safe data, an id of an entry in flight, or
   fresh (never minted, A3 for index ids).
 \<close>

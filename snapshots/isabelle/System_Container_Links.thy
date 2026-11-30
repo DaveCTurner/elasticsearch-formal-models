@@ -183,7 +183,8 @@ definition live_indices :: "system \<Rightarrow> index_id set"
   where "live_indices sys =
     entry_indices (system_sip sys) \<union> shard_record_indices (system_shard sys)
     \<union> finalize_indices (system_finalize sys) \<union> delete_indices (system_delete sys)
-    \<union> restore_indices (system_restore sys) \<union> register_indices sys"
+    \<union> restore_indices (system_restore sys) \<union> register_indices sys
+    \<union> unresolved_data_indices (system_store (system_common sys)) (system_metadata (system_common sys))"
 
 lemma shard_step_record_keys:
   assumes "shard_snapshotter_step records shared event records' shared'"

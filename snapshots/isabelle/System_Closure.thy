@@ -128,11 +128,10 @@ lemma root_fault_closure:
   shows "root_fault_clauses (system_root sys') (root_view (system_common sys'))"
 proof (cases "Root_component \<in> participants")
   case True
-  from assms(2) have "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
+  from assms(2) have guarantee: "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
     by (simp add: system_guarantee_def root_fault_guarantee_iff)
-  with True assms(3) have "root_fault_guarantee (system_root sys') (root_view (system_common sys'))"
-    by (rule root_fault_moved)
-  then show ?thesis by (simp add: root_fault_guarantee_iff)
+  from root_fault_moved[OF assms(3) True guarantee] show ?thesis
+    by (simp add: root_fault_guarantee_iff)
 next
   case False
   from others_step_intro[OF assms False] have "others_step Root_component sys sys'" .

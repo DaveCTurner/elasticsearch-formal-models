@@ -211,7 +211,9 @@ proof -
                       \<or> index \<in> finalize_indices (system_finalize sys')
                       \<or> index \<in> delete_indices (system_delete sys')
                       \<or> index \<in> restore_indices (system_restore sys')
-                      \<or> index \<in> register_indices sys'"
+                      \<or> index \<in> register_indices sys'
+                      \<or> index \<in> unresolved_data_indices (system_store (system_common sys'))
+                                                           (system_metadata (system_common sys'))"
     by (simp add: live_indices_def)
   then show ?thesis
   proof (elim disjE)
@@ -302,6 +304,11 @@ proof -
   next
     assume "index \<in> register_indices sys'"
     from register_indices_step[OF assms(1,7,8)] this
+    show ?thesis by (auto simp: live_indices_def)
+  next
+    assume "index \<in> unresolved_data_indices (system_store (system_common sys'))
+                                              (system_metadata (system_common sys'))"
+    from unresolved_data_indices_step[OF assms(1,7,8)] this
     show ?thesis by (auto simp: live_indices_def)
   qed
 qed

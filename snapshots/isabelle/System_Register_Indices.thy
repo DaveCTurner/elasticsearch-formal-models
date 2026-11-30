@@ -150,6 +150,104 @@ next
   qed (auto simp: system_step_frame_metadata)
 qed
 
+lemma root_step_generation_mono:
+  assumes "root_guarantee local shared" and "root_protocol_step local shared event local' shared'"
+  shows "generation (root_metadata shared) \<le> generation (root_metadata shared')"
+proof (cases "generation (root_metadata shared') = generation (root_metadata shared)")
+  case True
+  then show ?thesis by simp
+next
+  case False
+  from root_step_generation_change[OF assms False] obtain data expected new where
+    op: "root_operation local = Some (Commit_root data expected new)"
+    and "generation (root_metadata shared') = new" by blast
+  from root_guarantee_operation[OF assms(1) op] have "expected = generation (root_metadata shared)"
+    "expected < new" by simp_all
+  with \<open>generation (root_metadata shared') = new\<close> show ?thesis by simp
+qed
+
+lemma system_step_generation_mono:
+  assumes "system_guarantee sys" and "system_step participants sys sys'"
+  shows "generation (system_metadata (system_common sys))
+           \<le> generation (system_metadata (system_common sys'))"
+proof (cases "Root_component \<in> participants")
+  case False
+  from system_step_frame_metadata[OF assms(2) False] show ?thesis by simp
+next
+  case True
+  from assms(1) have root_g: "root_guarantee (system_root sys) (root_view (system_common sys))"
+    by (simp add: system_guarantee_def)
+  from assms(2) True show ?thesis
+  proof (cases rule: system_step.cases)
+    case (root_alone root_after shared_after)
+    from root_step_generation_mono[OF root_g root_alone(2)] root_alone(3)
+    show ?thesis by (auto simp: root_inject_def root_view_def)
+  next
+    case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data finalize_after sip_after)
+    from root_step_generation_mono[OF root_g root_publish_finalize(2)] root_publish_finalize(6)
+    show ?thesis by (auto simp: root_inject_def root_view_def)
+  next
+    case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data delete_after publish_sip)
+    from root_step_generation_mono[OF root_g root_publish_delete(2)] root_publish_delete(6)
+    show ?thesis by (auto simp: root_inject_def root_view_def)
+  qed auto
+qed
+
+text \<open>
+  The indices of the data of the unresolved roots grow only by the data an operation awaits: a root
+  blob that appears holds the data of the write in flight, and one that was there holds the same
+  data.
+\<close>
+
+lemma unresolved_data_indices_step:
+  assumes "system_guarantee sys" and "link_root_data sys" and "system_step participants sys sys'"
+  shows "unresolved_data_indices (system_store (system_common sys')) (system_metadata (system_common sys'))
+           \<subseteq> unresolved_data_indices (system_store (system_common sys)) (system_metadata (system_common sys))
+             \<union> finalize_indices (system_finalize sys) \<union> delete_indices (system_delete sys)"
+proof
+  fix index
+  assume "index \<in> unresolved_data_indices (system_store (system_common sys')) (system_metadata (system_common sys'))"
+  then obtain root_generation data where
+    range: "generation (system_metadata (system_common sys')) < root_generation
+            \<and> root_generation \<le> pending_generation (system_metadata (system_common sys'))"
+    and at': "repository_data_at (system_store (system_common sys')) root_generation = Some data"
+    and member: "index \<in> data_indices data"
+    by (auto simp: unresolved_data_indices_def safe_data_indices_def split: option.splits)
+  from assms(1) have root_g: "root_guarantee (system_root sys) (root_view (system_common sys))"
+    and ordered: "empty_repo_gen \<le> generation (system_metadata (system_common sys))"
+    by (simp_all add: system_guarantee_def root_guarantee_def generations_ordered_def root_view_def)
+  from system_step_generation_mono[OF assms(1,3)] range
+  have above: "generation (system_metadata (system_common sys)) < root_generation" by simp
+  with ordered have not_empty: "root_generation \<noteq> empty_repo_gen" by simp
+  from at' not_empty have blob': "system_store (system_common sys') (Index_generation_blob root_generation)
+                                  = Some (Repository_data_blob data)"
+    by (auto simp: repository_data_at_def split: option.splits blob_content.splits)
+  show "index \<in> unresolved_data_indices (system_store (system_common sys)) (system_metadata (system_common sys))
+            \<union> finalize_indices (system_finalize sys) \<union> delete_indices (system_delete sys)"
+  proof (cases "system_store (system_common sys) (Index_generation_blob root_generation)")
+    case None
+    from system_step_root_blob_written[OF assms(1,3) None blob']
+    obtain operation data' where operation: "root_operation (system_root sys) = Some operation"
+      and written: "root_write_data operation = Some data'" and same: "data = data'" by auto
+    from assms(2)[unfolded link_root_data_def, rule_format, OF operation written] member same
+    show ?thesis
+      by (auto simp: finalize_indices_def delete_indices_def)
+  next
+    case (Some old)
+    from system_step_store(1)[OF assms(1,3), rule_format, of "Index_generation_blob root_generation"] Some blob'
+    have blob: "system_store (system_common sys) (Index_generation_blob root_generation)
+                = Some (Repository_data_blob data)" by auto
+    from assms(1) have "roots_not_above_pending (system_root sys) (root_view (system_common sys))"
+      by (simp add: system_guarantee_def root_guarantee_def)
+    with Some have below: "root_generation \<le> pending_generation (system_metadata (system_common sys))"
+      by (auto simp: roots_not_above_pending_def root_view_def)
+    from blob not_empty have "repository_data_at (system_store (system_common sys)) root_generation = Some data"
+      by (simp add: repository_data_at_def)
+    with above below member show ?thesis
+      by (auto simp: unresolved_data_indices_def safe_data_indices_def)
+  qed
+qed
+
 text \<open>Two entries of the list with the same snapshot are the same entry.\<close>
 
 lemma distinct_snapshots_same:

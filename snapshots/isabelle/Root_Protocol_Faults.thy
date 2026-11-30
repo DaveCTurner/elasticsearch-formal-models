@@ -1230,8 +1230,15 @@ proof -
     show "root_resolution_ok (root_store shared') (root_metadata shared') operation"
     proof (cases operation)
       case (Resolve_read latest)
-      from h[unfolded Resolve_read root_resolution_ok.simps] show ?thesis
-        unfolding Resolve_read root_resolution_ok.simps register using absent data_same by blast
+      from h[unfolded Resolve_read root_resolution_ok.simps]
+      have h1: "generation (root_metadata shared) \<le> latest" and h2: "latest \<le> pending_generation (root_metadata shared)"
+        and h3: "\<forall>root_generation>latest. root_store shared (Index_generation_blob root_generation) = None"
+        and h4: "repository_data_at (root_store shared) latest \<noteq> None" by blast+
+      from h3 absent have "\<forall>root_generation>latest. root_store shared' (Index_generation_blob root_generation) = None"
+        by blast
+      then show ?thesis
+        unfolding Resolve_read root_resolution_ok.simps register
+        using h1 h2 h4 data_same[OF h1] by simp
     next
       case (Resolve_adopt latest candidate repository_data)
       from h[unfolded Resolve_adopt root_resolution_ok.simps] show ?thesis
