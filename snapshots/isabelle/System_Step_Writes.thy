@@ -201,6 +201,11 @@ proof -
                      (root_view (system_common sys))
                      event
                      (system_root sys')
+                     shared_after
+                 \<or> root_fault_alone_step
+                     (system_root sys)
+                     (root_view (system_common sys))
+                     (system_root sys')
                      shared_after"
       and common: "system_common sys' = root_inject shared_after (system_common sys)"
       by (auto simp: root_writes_def)
@@ -210,7 +215,7 @@ proof -
       using common by (simp_all add: root_inject_def)
     have store: "system_store (system_common sys) = root_store (root_view (system_common sys))"
       by (simp add: root_view_def)
-    from root_step_store[OF step] store store'
+    from root_step_store_all[OF step] store store'
     have shape: "system_store (system_common sys') = system_store (system_common sys)
                  \<or> (\<exists>root_generation content.
                        system_store (system_common sys) (Index_generation_blob root_generation) = None

@@ -114,7 +114,9 @@ lemma root_closure:
   shows "root_guarantee (system_root sys') (root_view (system_common sys'))"
 proof (cases "Root_component \<in> participants")
   case True
-  with assms show ?thesis by (auto simp: system_guarantee_def intro: root_moved)
+  from assms(2) have "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
+    by (simp add: system_guarantee_def root_fault_guarantee_iff)
+  from root_moved[OF assms(3) True this] show ?thesis .
 next
   case False
   from others_step_intro[OF assms False] have "others_step Root_component sys sys'" .

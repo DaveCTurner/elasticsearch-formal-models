@@ -93,6 +93,39 @@ next
   then show ?thesis using assms(2) by (auto simp: root_set_safe_generation_def)
 qed
 
+lemma root_fault_alone_step_typed:
+  assumes "root_fault_alone_step local shared local' shared'"
+    and "store_typed (root_store shared)"
+  shows "store_typed (root_store shared')"
+  using assms(1) unfolding root_fault_alone_step_def
+proof (elim disjE)
+  assume hyp: "root_write_index_blob_failed local shared local' shared'"
+  show ?thesis
+    by (insert hyp[unfolded root_write_index_blob_failed_def]; elim exE conjE; simp;
+        rule store_typed_write[OF assms(2) content_fits_generation(4)]; assumption)
+next
+  assume "root_start_resolution local shared local' shared'"
+  then show ?thesis using assms(2) by (auto simp: root_start_resolution_def)
+next
+  assume "root_resolve_list local shared local' shared'"
+  then show ?thesis using assms(2) by (auto simp: root_resolve_list_def list_blobs_by_prefix_def)
+next
+  assume "root_resolve_read local shared local' shared'"
+  then show ?thesis using assms(2)
+    by (auto simp: root_resolve_read_def read_blob_def split: if_splits)
+next
+  assume hyp: "root_resolve_copy local shared local' shared'"
+  show ?thesis
+    by (insert hyp[unfolded root_resolve_copy_def]; elim exE conjE; simp;
+        rule store_typed_write[OF assms(2) content_fits_generation(4)]; assumption)
+qed
+
+lemma root_step_typed_all:
+  assumes "root_protocol_step local shared event local' shared'
+           \<or> root_fault_alone_step local shared local' shared'"
+    and "store_typed (root_store shared)"
+  shows "store_typed (root_store shared')"
+  using assms root_step_typed root_fault_alone_step_typed by blast
 
 lemma finalizer_step_typed:
   assumes "finalizer_step local shared event local' shared'"
@@ -299,10 +332,15 @@ proof -
                   (root_view (system_common sys))
                   event
                   (system_root sys')
+                  shared_after
+              \<or> root_fault_alone_step
+                  (system_root sys)
+                  (root_view (system_common sys))
+                  (system_root sys')
                   shared_after"
       and "system_common sys' = root_inject shared_after (system_common sys)"
       by (auto simp: root_writes_def)
-    with root_step_typed[OF step'] store show ?thesis
+    with root_step_typed_all[OF step'] store show ?thesis
       by (auto simp: link_store_typed_def root_inject_def root_view_def)
   next
     assume "finalize_writes participants sys sys'"

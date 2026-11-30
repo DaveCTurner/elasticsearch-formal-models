@@ -1023,6 +1023,11 @@ qed (auto intro: root_write_index_blob_failed_guarantee[OF assms(1)]
         root_answer_publish_failed_guarantee[OF assms(1)]
         root_resolve_adopt_guarantee[OF assms(1)])
 
+lemma root_fault_alone_step_guarantee:
+  assumes "root_fault_guarantee local shared" and "root_fault_alone_step local shared local' shared'"
+  shows "root_fault_guarantee local' shared'"
+  using assms root_fault_step_guarantee unfolding root_fault_step_def root_fault_alone_step_def by blast
+
 lemma root_fault_step_guarantee_protocol:
   assumes "root_fault_guarantee local shared" and "root_protocol_step
                                                        local
@@ -1318,6 +1323,100 @@ proof -
   qed
   from root_guarantee_after_rely[OF base assms(2)] intact' written' resolution
   show ?thesis by (simp add: root_fault_guarantee_def)
+qed
+
+subsection \<open>What the rules that touch the root protocol alone do to the store\<close>
+
+lemma write_blob_create_shape:
+  assumes "(response, repository_store') \<in> write_blob True blob_name content repository_store"
+  shows "repository_store' = repository_store
+         \<or> (repository_store blob_name = None
+            \<and> repository_store' = repository_store(blob_name \<mapsto> content))"
+  using write_blob_store_cases[OF assms]
+  by (auto simp: write_blob_effect_def split: if_splits)
+
+text \<open>
+  The store is unchanged, or gains one root blob. The register is unchanged. A root blob that
+  appears holds the data of the write in flight, or data that the safe generation holds (the copy).
+\<close>
+
+lemma root_fault_alone_step_store:
+  assumes "root_fault_alone_step local shared local' shared'"
+  shows "root_store shared' = root_store shared
+         \<or> (\<exists>root_generation content.
+               root_store shared (Index_generation_blob root_generation) = None
+               \<and> root_store shared'
+                   = (root_store shared)(Index_generation_blob root_generation \<mapsto> content))"
+  using assms unfolding root_fault_alone_step_def
+proof (elim disjE)
+  assume "root_write_index_blob_failed local shared local' shared'"
+  then show ?thesis
+    using write_blob_create_shape by (fastforce simp: root_write_index_blob_failed_def)
+next
+  assume "root_start_resolution local shared local' shared'"
+  then show ?thesis by (auto simp: root_start_resolution_def)
+next
+  assume "root_resolve_list local shared local' shared'"
+  then show ?thesis by (auto simp: root_resolve_list_def list_blobs_by_prefix_def)
+next
+  assume "root_resolve_read local shared local' shared'"
+  then show ?thesis
+    by (auto simp: root_resolve_read_def read_blob_def split: if_splits)
+next
+  assume "root_resolve_copy local shared local' shared'"
+  then show ?thesis
+    using write_blob_create_shape by (fastforce simp: root_resolve_copy_def)
+qed
+
+lemma root_fault_alone_step_metadata:
+  assumes "root_fault_alone_step local shared local' shared'"
+  shows "root_metadata shared' = root_metadata shared"
+  using assms unfolding root_fault_alone_step_def
+  by (auto simp: root_write_index_blob_failed_def root_start_resolution_def root_resolve_list_def
+      root_resolve_read_def root_resolve_copy_def)
+
+lemma root_fault_alone_step_blob_data:
+  assumes "root_fault_guarantee local shared" and "root_fault_alone_step local shared local' shared'"
+    and "root_store shared (Index_generation_blob root_generation) = None"
+    and "root_store shared' (Index_generation_blob root_generation) = Some content"
+  shows "(\<exists>operation repository_data. root_operation local = Some operation
+                                         \<and> root_write_data operation = Some repository_data
+                                         \<and> content = Repository_data_blob repository_data)
+         \<or> (\<exists>repository_data. content = Repository_data_blob repository_data
+                              \<and> repository_data_at (root_store shared) (generation (root_metadata shared))
+                                  = Some repository_data)"
+  using assms(2) unfolding root_fault_alone_step_def
+proof (elim disjE)
+  assume "root_write_index_blob_failed local shared local' shared'"
+  with assms(3,4) show ?thesis
+    using write_blob_create_shape
+    by (fastforce simp: root_write_index_blob_failed_def)
+next
+  assume "root_start_resolution local shared local' shared'"
+  with assms(3,4) show ?thesis by (auto simp: root_start_resolution_def)
+next
+  assume "root_resolve_list local shared local' shared'"
+  with assms(3,4) show ?thesis by (auto simp: root_resolve_list_def list_blobs_by_prefix_def)
+next
+  assume "root_resolve_read local shared local' shared'"
+  with assms(3,4) show ?thesis by (auto simp: root_resolve_read_def read_blob_def split: if_splits)
+next
+  assume "root_resolve_copy local shared local' shared'"
+  then obtain latest repository_data response repository_store' where
+    operation: "root_operation local = Some (Resolve_copy latest repository_data)"
+    and written: "(response, repository_store') \<in>
+        write_blob True (Index_generation_blob (generation (root_metadata shared) + 1))
+          (Repository_data_blob repository_data) (root_store shared)"
+    and shared': "shared' = shared\<lparr>root_store := repository_store'\<rparr>"
+    by (auto simp: root_resolve_copy_def)
+  from assms(1) operation have ok: "root_resolution_ok (root_store shared) (root_metadata shared)
+                                       (Resolve_copy latest repository_data)"
+    by (auto simp: root_fault_guarantee_def)
+  from ok have at: "repository_data_at (root_store shared) (generation (root_metadata shared))
+                      = Some repository_data"
+    by (auto simp: root_resolution_ok.simps)
+  from write_blob_create_shape[OF written] assms(3,4) shared' at
+  show ?thesis by (auto split: if_splits)
 qed
 
 end

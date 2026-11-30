@@ -60,10 +60,15 @@ proof -
                   (root_view (system_common sys))
                   event
                   (system_root sys')
+                  shared_after
+              \<or> root_fault_alone_step
+                  (system_root sys)
+                  (root_view (system_common sys))
+                  (system_root sys')
                   shared_after"
       and "system_common sys' = root_inject shared_after (system_common sys)"
       by (auto simp: root_writes_def)
-    from root_step_store[OF step'] show ?thesis
+    from root_step_store_all[OF step'] show ?thesis
     proof
       assume "root_store shared_after = root_store (root_view (system_common sys))"
       with \<open>system_common sys' = _\<close> show ?thesis

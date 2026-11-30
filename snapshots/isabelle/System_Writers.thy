@@ -29,12 +29,17 @@ definition root_writes :: "component set \<Rightarrow> system \<Rightarrow> syst
   where "root_writes participants sys sys' \<longleftrightarrow>
     Root_component \<in> participants
     \<and> (\<exists>event shared_after.
-         root_protocol_step
-             (system_root sys)
-             (root_view (system_common sys))
-             event
-             (system_root sys')
-             shared_after
+         (root_protocol_step
+              (system_root sys)
+              (root_view (system_common sys))
+              event
+              (system_root sys')
+              shared_after
+          \<or> root_fault_alone_step
+                (system_root sys)
+                (root_view (system_common sys))
+                (system_root sys')
+                shared_after)
          \<and> system_common sys' = root_inject shared_after (system_common sys))"
 
 definition finalize_writes :: "component set \<Rightarrow> system \<Rightarrow> system \<Rightarrow> bool"
@@ -118,6 +123,11 @@ next
   then show ?thesis by simp
 next
   case (root_alone root_after shared_after)
+  then have "root_writes participants sys sys'"
+    by (auto simp: root_writes_def intro!: exI[of _ None] exI[of _ shared_after])
+  then show ?thesis by simp
+next
+  case (root_fault_alone root_after shared_after)
   then have "root_writes participants sys sys'"
     by (auto simp: root_writes_def intro!: exI[of _ None] exI[of _ shared_after])
   then show ?thesis by simp
@@ -442,6 +452,16 @@ next
   assume "root_set_safe_generation new local shared local' shared'"
   then show ?thesis by (auto simp: root_set_safe_generation_def)
 qed
+
+lemma root_step_store_all:
+  assumes "root_protocol_step local shared event local' shared'
+           \<or> root_fault_alone_step local shared local' shared'"
+  shows "root_store shared' = root_store shared
+         \<or> (\<exists>root_generation content.
+               root_store shared (Index_generation_blob root_generation) = None
+               \<and> root_store shared'
+                   = (root_store shared)(Index_generation_blob root_generation \<mapsto> content))"
+  using assms root_step_store root_fault_alone_step_store by blast
 
 text \<open>
   The delete creates a shard generation blob of a UUID that it has just chosen, which no blob and no

@@ -146,21 +146,19 @@ lemma shard_moved:
   shows "shard_guarantee (system_shard sys') (shard_view (system_common sys'))"
   using assms by (cases rule: system_step.cases) (auto intro: shard_step_guarantee)
 
-lemma root_moved:
-  assumes "system_step participants sys sys'" and "Root_component \<in> participants"
-    and "root_guarantee (system_root sys) (root_view (system_common sys))"
-  shows "root_guarantee (system_root sys') (root_view (system_common sys'))"
-  using assms
-  by (cases rule: system_step.cases)
-     (auto intro: root_step_guarantee)
-
 lemma root_fault_moved:
   assumes "system_step participants sys sys'" and "Root_component \<in> participants"
     and "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
   shows "root_fault_guarantee (system_root sys') (root_view (system_common sys'))"
   using assms
   by (cases rule: system_step.cases)
-     (auto intro: root_fault_step_guarantee_protocol)
+     (auto intro: root_fault_step_guarantee_protocol root_fault_alone_step_guarantee)
+
+lemma root_moved:
+  assumes "system_step participants sys sys'" and "Root_component \<in> participants"
+    and "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
+  shows "root_guarantee (system_root sys') (root_view (system_common sys'))"
+  using root_fault_moved[OF assms] by (simp add: root_fault_guarantee_def)
 
 lemma finalize_moved:
   assumes "system_step participants sys sys'" and "Finalize_component \<in> participants"
