@@ -103,7 +103,8 @@ proof -
     by (simp_all add: finalizer_guarantee_def)
   from write_blob_store_cases[OF written]
   have store: "repository_store' = finalize_store shared
-               \<or> repository_store' = (finalize_store shared)(blob_name \<mapsto> metadata_blob_content blob_name)"
+               \<or> repository_store' = (finalize_store shared)(blob_name \<mapsto> metadata_blob_content blob_name)
+               \<or> repository_store' = (finalize_store shared)(blob_name \<mapsto> Partial_blob_content)"
     using blob_absent by (auto simp: write_blob_effect_def)
   have "finalize_uuid_blobs_used shared'"
     unfolding finalize_uuid_blobs_used_def
@@ -171,7 +172,8 @@ proof -
   from metadata have kind: "is_metadata_blob blob_name" by (auto simp: snapshot_metadata_blobs_def)
   from write_blob_store_cases[OF written] blob_absent
   have "repository_store' = finalize_store shared
-        \<or> repository_store' = (finalize_store shared)(blob_name \<mapsto> metadata_blob_content blob_name)"
+        \<or> repository_store' = (finalize_store shared)(blob_name \<mapsto> metadata_blob_content blob_name)
+        \<or> repository_store' = (finalize_store shared)(blob_name \<mapsto> Partial_blob_content)"
     by (auto simp: write_blob_effect_def)
   then show "finalize_store shared' = finalize_store shared
              \<or> (\<exists>blob_name content. finalize_store shared blob_name = None

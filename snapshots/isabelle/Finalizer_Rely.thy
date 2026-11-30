@@ -46,7 +46,18 @@ proof -
        = reachable_blobs (finalize_store shared) repository_data" .
   have "reachable_blobs (finalize_store shared') repository_data
           \<subseteq> present_blobs (finalize_store shared')"
-    using same present assms(3) by (auto simp: present_blobs_def)
+  proof
+    fix blob_name
+    assume "blob_name \<in> reachable_blobs (finalize_store shared') repository_data"
+    with same have member: "blob_name \<in> reachable_blobs (finalize_store shared) repository_data"
+      by simp
+    with assms(1) have old: "blob_name \<in> present_blobs (finalize_store shared)"
+      by (auto simp: references_present_def)
+    from present member have stored: "finalize_store shared blob_name \<noteq> None" by blast
+    from assms(3) member stored have "finalize_store shared' blob_name \<noteq> None" by blast
+    from finalize_kept_content[OF assms(2) stored this] old
+    show "blob_name \<in> present_blobs (finalize_store shared')" by (simp add: present_blobs_def)
+  qed
   with same show ?thesis by (simp add: references_present_def)
 qed
 
@@ -104,12 +115,14 @@ proof -
   proof
     fix blob_name
     assume member: "blob_name \<in> stored_data_blobs index shard files"
-    with present have "finalize_store shared blob_name \<noteq> None" by (auto simp: present_blobs_def)
-    moreover from member content have "blob_name \<in> blob_closure (finalize_store shared)
+    with present have old: "blob_name \<in> present_blobs (finalize_store shared)" by blast
+    then have stored: "finalize_store shared blob_name \<noteq> None" by (simp add: present_blobs_def)
+    from member content have "blob_name \<in> blob_closure (finalize_store shared)
                                           {Shard_snapshot_blob index shard snapshot}"
       by (auto simp: blob_closure_def blob_children_def)
-    ultimately show "blob_name \<in> present_blobs (finalize_store shared')"
-      using assms(3) by (auto simp: present_blobs_def)
+    with stored assms(3) have stored': "finalize_store shared' blob_name \<noteq> None" by blast
+    from finalize_kept_content[OF assms(2) stored stored'] old
+    show "blob_name \<in> present_blobs (finalize_store shared')" by (simp add: present_blobs_def)
   qed
   with content' show ?thesis by (auto simp: shard_snapshot_blob_ok_def)
 qed
@@ -140,12 +153,14 @@ proof -
   proof
     fix blob_name
     assume member: "blob_name \<in> stored_data_blobs index shard (listed_files entries)"
-    with present have "finalize_store shared blob_name \<noteq> None" by (auto simp: present_blobs_def)
-    moreover from member content have "blob_name \<in> blob_closure (finalize_store shared)
+    with present have old: "blob_name \<in> present_blobs (finalize_store shared)" by blast
+    then have stored: "finalize_store shared blob_name \<noteq> None" by (simp add: present_blobs_def)
+    from member content have "blob_name \<in> blob_closure (finalize_store shared)
                                           {Shard_generation_blob index shard uuid}"
       by (auto simp: blob_closure_def blob_children_def)
-    ultimately show "blob_name \<in> present_blobs (finalize_store shared')"
-      using assms(3) by (auto simp: present_blobs_def)
+    with stored assms(3) have stored': "finalize_store shared' blob_name \<noteq> None" by blast
+    from finalize_kept_content[OF assms(2) stored stored'] old
+    show "blob_name \<in> present_blobs (finalize_store shared')" by (simp add: present_blobs_def)
   qed
   with content' show ?thesis by (auto simp: shard_generation_blob_ok_def)
 qed
@@ -317,10 +332,12 @@ proof -
     proof
       fix blob_name
       assume member: "blob_name \<in> snapshot_metadata_blobs snapshot metas - outstanding"
-      with others have "finalize_store shared blob_name \<noteq> None" by (auto simp: present_blobs_def)
-      with protected member Write_snapshot_metadata
-      show "blob_name \<in> present_blobs (finalize_store shared')"
-        by (auto simp: present_blobs_def)
+      with others have old: "blob_name \<in> present_blobs (finalize_store shared)" by blast
+      then have stored: "finalize_store shared blob_name \<noteq> None" by (simp add: present_blobs_def)
+      with protected member Write_snapshot_metadata have stored': "finalize_store shared' blob_name \<noteq> None"
+        by auto
+      from finalize_kept_content[OF once stored stored'] old
+      show "blob_name \<in> present_blobs (finalize_store shared')" by (simp add: present_blobs_def)
     qed
     show ?thesis
       using data' refs' ok' confined absent' others' by (simp add: Write_snapshot_metadata)

@@ -280,7 +280,7 @@ proof -
     using absent store by auto
   have others': "snapshot_metadata_blobs snapshot metas - (outstanding - {blob_name})
                    \<subseteq> present_blobs repository_store'"
-    using others store_extends_present[OF extends] member confined written_blob
+    using others store_extends_present[OF extends] member confined written_blob store
     by (auto simp: present_blobs_def)
   have position': "finalize_position_ok shared' (Write_snapshot_metadata
                                                      snapshot

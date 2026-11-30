@@ -151,7 +151,7 @@ proof -
   then have "outstanding \<subseteq> snapshot_metadata_blobs snapshot metas" by simp
   with member have metadata: "blob_name \<in> snapshot_metadata_blobs snapshot metas" by blast
   have frame: "\<forall>other. other \<noteq> blob_name \<longrightarrow> finalize_store shared' other = finalize_store shared other"
-    using wrote by (auto simp: write_blob_def write_blob_effect_def)
+    using write_blob_frame[OF wrote] by blast
   have outside: "\<forall>other. blob_shard other \<noteq> None
                     \<longrightarrow> finalize_store shared' other = finalize_store shared other"
   proof (intro allI impI)

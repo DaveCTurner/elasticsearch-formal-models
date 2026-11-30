@@ -289,6 +289,10 @@ definition metadata_blob_content :: "blob_name \<Rightarrow> blob_content"
      | Index_metadata_blob index uuid \<Rightarrow> Index_metadata
      | _ \<Rightarrow> Snapshot_info)"
 
+lemma metadata_blob_content_complete [simp]:
+  "metadata_blob_content blob_name \<noteq> Partial_blob_content"
+  by (simp add: metadata_blob_content_def split: blob_name.splits)
+
 lemma snapshot_metadata_blobs_not_root:
   "blob_name \<in> snapshot_metadata_blobs snapshot metas \<Longrightarrow> blob_name \<noteq> Index_generation_blob generation"
   by (auto simp: snapshot_metadata_blobs_def)
