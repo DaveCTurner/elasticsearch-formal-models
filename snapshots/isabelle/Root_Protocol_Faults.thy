@@ -1513,6 +1513,11 @@ proof -
   show ?thesis by blast
 qed
 
+lemma root_protects_answer_failed:
+  assumes "root_fault_step local shared (Some (Root_answered Publish_failed)) local' shared'"
+  shows "root_protects local' shared' \<subseteq> root_protects local shared"
+  using root_fault_step_answer_failed[OF assms] by (auto simp: root_protects_def root_write_references_def)
+
 lemma root_protects_fault_alone:
   assumes "root_fault_guarantee local shared" and "root_fault_alone_step local shared local' shared'"
   shows "root_protects local' shared' \<subseteq> root_protects local shared"

@@ -72,7 +72,14 @@ lemma system_step_root_cases:
                                  (Some (Root_answered result))
                                  (system_root sys')
                                  shared'
-                             \<and> system_common sys' = root_inject shared' (system_common sys))"
+                             \<and> system_common sys' = root_inject shared' (system_common sys))
+         \<or> (root_fault_step
+                 (system_root sys)
+                 (root_view (system_common sys))
+                 (Some (Root_answered Publish_failed))
+                 (system_root sys')
+                 (root_view (system_common sys))
+             \<and> system_common sys' = system_common sys)"
   using assms by (cases rule: system_step.cases) (auto simp: either_def)
 
 lemma system_step_finalize_cases:
@@ -459,6 +466,18 @@ next
     from subsetD[OF root_step_new[OF root_g rstep] this]
     have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))" by simp
     then show ?thesis by (simp add: system_protected_views)
+  next
+    assume fstep: "root_fault_step
+                       (system_root sys)
+                       (root_view (system_common sys))
+                       (Some (Root_answered Publish_failed))
+                       (system_root sys')
+                       (root_view (system_common sys))"
+      and common: "system_common sys' = system_common sys"
+    have "blob_name \<in> root_protects (system_root sys') (root_view (system_common sys))"
+      using member by (simp add: common)
+    from subsetD[OF root_protects_answer_failed[OF fstep] this]
+    show ?thesis by (simp add: system_protected_views)
   qed
 qed
 
