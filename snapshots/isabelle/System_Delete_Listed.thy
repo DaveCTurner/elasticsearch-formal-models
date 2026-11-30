@@ -239,6 +239,42 @@ lemma delete_step_listed_start:
       delete_write_shard_generation_def delete_start_def delete_send_write_index_gen_def
       delete_receive_published_def delete_report_done_def delete_emit_removal_list_def)
 
+lemma metadata_held_not_deleting:
+  assumes "system_guarantee sys" and "link_finalize_slot sys"
+    and "write_task (system_sip sys) = Write_deleting expected"
+    and "metadata_held sys snapshot_id" and "snapshot_id \<in> entry_snapshots (system_sip sys)"
+  shows False
+proof -
+  from assms(1) have exclusion: "exclusion (system_sip sys)"
+    by (simp add: system_guarantee_def sip_guarantee_def)
+  from assms(4) show False unfolding metadata_held_def
+  proof (elim disjE exE conjE)
+    fix position
+    assume position: "system_finalize sys = Some position"
+      and snap: "finalize_position_snapshot position = snapshot_id"
+    from assms(2) position have slot: "if finalize_position_emitting position
+        then finalize_position_snapshot position \<notin> entry_snapshots (system_sip sys)
+        else \<exists>expected. write_task (system_sip sys)
+                      = Write_finalizing (finalize_position_snapshot position) expected"
+      by (simp add: link_finalize_slot_def)
+    show False
+    proof (cases "finalize_position_emitting position")
+      case True
+      with slot snap assms(5) show False by simp
+    next
+      case False
+      with slot assms(3) show False by auto
+    qed
+  next
+    assume "orphans_held sys snapshot_id"
+    then have "\<not> executing_deletion (deletions (system_sip sys))"
+      by (simp add: orphans_held_def pending_entry_def)
+    moreover from exclusion assms(3) have "executing_deletion (deletions (system_sip sys))"
+      by (simp add: exclusion_def write_slot_exclusion_def)
+    ultimately show False by blast
+  qed
+qed
+
 text \<open>
   While a delete holds the write slot, a blob named after a snapshot that is present is the blob of
   a snapshot that has no entry: nothing finalizes (the slot is the delete's), and no shard snapshot of
@@ -265,59 +301,30 @@ proof -
     with assms(5) have named: "other = snapshot_id" by simp
     from store assms(4) Snapshot_info_blob named have link: "snapshot_id \<in> system_created sys
                                                              \<and> (snapshot_id \<in> entry_snapshots (system_sip sys)
-                                                                 \<longrightarrow> (\<exists>position. system_finalize sys = Some position
-                                                                               \<and> finalize_position_snapshot position = snapshot_id))"
+                                                                 \<longrightarrow> metadata_held sys snapshot_id)"
       unfolding link_store_def by blast
     show ?thesis
     proof (intro conjI notI)
       from link show "snapshot_id \<in> system_created sys" by simp
     next
       assume member: "snapshot_id \<in> entry_snapshots (system_sip sys)"
-      with link obtain position where position: "system_finalize sys = Some position"
-        and snap: "finalize_position_snapshot position = snapshot_id" by blast
-      from finalize_slot position have slot: "if finalize_position_emitting position
-          then finalize_position_snapshot position \<notin> entry_snapshots (system_sip sys)
-          else \<exists>expected. write_task (system_sip sys)
-                        = Write_finalizing (finalize_position_snapshot position) expected"
-        by (simp add: link_finalize_slot_def)
-      show False
-      proof (cases "finalize_position_emitting position")
-        case True
-        with slot snap member show False by simp
-      next
-        case False
-        with slot assms(3) show False by auto
-      qed
+      with link have "metadata_held sys snapshot_id" by blast
+      from metadata_held_not_deleting[OF assms(1) finalize_slot assms(3) this member] show False .
     qed
   next
     case (Global_metadata_blob other)
     with assms(5) have named: "other = snapshot_id" by simp
     from store assms(4) Global_metadata_blob named
     have link: "snapshot_id \<in> system_created sys
-                \<and> (snapshot_id \<in> entry_snapshots (system_sip sys)
-                    \<longrightarrow> (\<exists>position. system_finalize sys = Some position
-                                  \<and> finalize_position_snapshot position = snapshot_id))"
+                \<and> (snapshot_id \<in> entry_snapshots (system_sip sys) \<longrightarrow> metadata_held sys snapshot_id)"
       unfolding link_store_def by blast
     show ?thesis
     proof (intro conjI notI)
       from link show "snapshot_id \<in> system_created sys" by simp
     next
       assume member: "snapshot_id \<in> entry_snapshots (system_sip sys)"
-      with link obtain position where position: "system_finalize sys = Some position"
-        and snap: "finalize_position_snapshot position = snapshot_id" by blast
-      from finalize_slot position have slot: "if finalize_position_emitting position
-          then finalize_position_snapshot position \<notin> entry_snapshots (system_sip sys)
-          else \<exists>expected. write_task (system_sip sys)
-                        = Write_finalizing (finalize_position_snapshot position) expected"
-        by (simp add: link_finalize_slot_def)
-      show False
-      proof (cases "finalize_position_emitting position")
-        case True
-        with slot snap member show False by simp
-      next
-        case False
-        with slot assms(3) show False by auto
-      qed
+      with link have "metadata_held sys snapshot_id" by blast
+      from metadata_held_not_deleting[OF assms(1) finalize_slot assms(3) this member] show False .
     qed
   next
     case (Shard_snapshot_blob index shard other)
