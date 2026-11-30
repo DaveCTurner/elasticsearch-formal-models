@@ -53,9 +53,13 @@ proof -
     next
       assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                       \<and> (\<forall>result. event \<noteq> Some (Receive_shard_result result))"
-      then obtain event where "sip_step (system_sip sys) event (system_sip sys')"
-        and "\<forall>result. event \<noteq> Some (Receive_shard_result result)" by blast
-      from sip_step_chain[OF this allI[OF chain_key] allI[OF allI[OF impI[OF held_present]]] queued]
+      then obtain event where step_event: "sip_step (system_sip sys) event (system_sip sys')"
+        and not_result: "\<forall>result. event \<noteq> Some (Receive_shard_result result)" by blast
+      have not_success: "\<forall>snapshot_id index shard generation. event \<noteq> Some (Receive_shard_result
+          (Shard_snapshot_result snapshot_id index shard (Shard_snapshot_success generation)))"
+        using not_result by blast
+      from
+      from sip_step_chain[OF step_event not_success allI[OF chain_key] allI[OF allI[OF impI[OF held_present]]] queued]
       have facts: "chain_facts ?store (system_sip sys) (system_sip sys')" .
       from facts member' success show ?thesis unfolding chain_facts_def by blast
     qed

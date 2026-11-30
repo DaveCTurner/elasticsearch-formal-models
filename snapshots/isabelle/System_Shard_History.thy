@@ -81,27 +81,6 @@ lemma shard_result_report:
   by (auto simp: start_shard_snapshot_def read_shard_generation_blob_def write_generation_blob_def
         upload_data_blob_def write_shard_level_snapshot_blob_def)
 
-lemma hand_over_shard_origin:
-  assumes "entry \<in> set (hand_over_shard key_handed shard_gen entry_list)"
-    and "shards entry key = Some (Shard_Snapshot_Status.Shard_success success_gen)"
-  shows "\<exists>old \<in> set entry_list. snapshot old = snapshot entry
-                                \<and> shards old key = Some (Shard_Snapshot_Status.Shard_success success_gen)"
-  using assms
-proof (induction entry_list)
-  case Nil
-  then show ?case by simp
-next
-  case (Cons head rest)
-  show ?case
-  proof (cases "shards head key_handed = Some Shard_queued")
-    case True
-    with Cons show ?thesis by (auto split: if_splits)
-  next
-    case False
-    with Cons show ?thesis by auto
-  qed
-qed
-
 lemma link_shard_chain_step:
   assumes guarantee: "system_guarantee sys" and init: "link_records_init sys" and held_ok: "link_held_ok sys"
     and chain: "link_shard_chain sys"
@@ -235,9 +214,13 @@ proof -
     next
       assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                       \<and> (\<forall>result. event \<noteq> Some (Receive_shard_result result))"
-      then obtain event where "sip_step (system_sip sys) event (system_sip sys')"
-        and "\<forall>result. event \<noteq> Some (Receive_shard_result result)" by blast
-      from sip_step_chain[OF this allI[OF chain_key] allI[OF allI[OF impI[OF held_present]]] queued]
+      then obtain event where step_event: "sip_step (system_sip sys) event (system_sip sys')"
+        and not_result: "\<forall>result. event \<noteq> Some (Receive_shard_result result)" by blast
+      have not_success: "\<forall>snapshot_id index shard generation. event \<noteq> Some (Receive_shard_result
+          (Shard_snapshot_result snapshot_id index shard (Shard_snapshot_success generation)))"
+        using not_result by blast
+      from
+      from sip_step_chain[OF step_event not_success allI[OF chain_key] allI[OF allI[OF impI[OF held_present]]] queued]
       have facts: "chain_facts ?store (system_sip sys) (system_sip sys')" .
       show ?thesis by (rule by_facts[OF facts refl])
     qed
