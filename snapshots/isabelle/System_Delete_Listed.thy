@@ -609,8 +609,8 @@ next
 next
   case (mark_shard_missing before entry0 after index shard)
   from assms(2) mark_shard_missing have "entry \<in> set before
-                                                   \<or> entry = entry0
-                                                   \<or> entry \<in> set after"
+                                         \<or> entry = entry0
+                                         \<or> entry \<in> set after"
     by auto
   then show ?thesis
   proof (elim disjE)

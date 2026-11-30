@@ -512,7 +512,8 @@ proof -
     proof
       assume same: "(other_index, other_shard) = (index, shard)"
       with other_operation have "records (index, shard) = Some other_operation" by simp
-      from target[rule_format, OF this] other_target same have "other_snapshot = snapshot" by simp
+      from target[rule_format, OF this] other_target same
+      have "other_snapshot = snapshot" by simp
       with not_reported same show False by simp
     qed
     with other_operation other_target written records'

@@ -209,7 +209,7 @@ proof -
     next
       case 3
       with held_entry(2) have "shards entry key = Some (Shard_Snapshot_Status.Shard_init some_generation)
-         \<or> shards entry key = Some (Shard_Snapshot_Status.Shard_success some_generation)"
+                               \<or> shards entry key = Some (Shard_Snapshot_Status.Shard_success some_generation)"
         by (auto split: if_splits)
       with split show ?thesis by (auto simp: shard_held_def)
     qed

@@ -58,8 +58,13 @@ lemma shard_chain_ok_append:
 
 lemma shard_chain_ok_missing:
   assumes queued: "shards entry key0 = Some Shard_Snapshot_Status.Shard_queued"
-  shows "shard_chain_ok store key current (before @ entry\<lparr>shards := (shards entry)(key0 \<mapsto> Shard_missing)\<rparr> # after)
-         = shard_chain_ok store key current (before @ entry # after)"
+  shows "shard_chain_ok
+             store
+             key
+             current
+             (before @ entry\<lparr>shards := (shards entry)(key0 \<mapsto> Shard_missing)\<rparr> # after)
+         =
+          shard_chain_ok store key current (before @ entry # after)"
   by (cases "key = key0") (simp_all add: shard_chain_ok_append queued success_files_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
 
 lemma shard_chain_ok_no_success:
