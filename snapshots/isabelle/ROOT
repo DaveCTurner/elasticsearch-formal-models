@@ -83,6 +83,7 @@ session Snapshots = HOL +
     "System_Record_Links"
     "System_Restore_Links"
     "System_Register_Restore_Data"
+    "System_Unresolved_Roots"
     "System_Restore_Rows"
     "System_Dropping_Containers"
     "System_Settled_Links"

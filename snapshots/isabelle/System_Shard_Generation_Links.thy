@@ -275,11 +275,19 @@ lemma system_step_copy_cases:
                              \<and> \<not> finalize_position_emitting position)
                \<and> system_sip sys' = sip_after
                \<and> system_handed sys' = system_handed sys \<union> failed_finalize_handed (system_sip sys) snapshot_id)
-         \<or> (\<exists>candidate sip_after.
-               sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after
+         \<or> (\<exists>candidate repository_data root_after shared_after sip_after.
+               root_fault_step
+                   (system_root sys)
+                   (root_view (system_common sys))
+                   (Some (Root_resolved candidate repository_data))
+                   root_after
+                   shared_after
+               \<and> sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after
                \<and> system_sip sys' = sip_after
+               \<and> system_root sys' = root_after
+               \<and> system_common sys' = root_inject shared_after (system_common sys)
                \<and> system_store (system_common sys') = system_store (system_common sys)
-               \<and> system_handed sys' = system_handed sys)"
+               \<and> system_handed sys' = system_handed sys \<union> adopted_handed (system_sip sys) repository_data)"
   using assms
 proof (cases rule: system_step.cases)
   case (sip_alone event sip_after)
@@ -369,7 +377,8 @@ next
   have "root_store shared_after = system_store (system_common sys)"
     using root_adopt_step_store[OF root_fault_step_adopt[OF root_resolve_adopt(2)]] by (simp add: root_view_def)
   with root_resolve_adopt show ?thesis
-    by (intro disjI2 disjI2 disjI2 disjI2 exI[of _ candidate] exI[of _ sip_after]) (auto simp: root_inject_def)
+    by (intro disjI2 disjI2 disjI2 disjI2 exI[of _ candidate] exI[of _ repository_data]
+        exI[of _ root_after] exI[of _ shared_after] exI[of _ sip_after]) (auto simp: root_inject_def)
 qed auto
 
 lemma system_step_handed_grows:

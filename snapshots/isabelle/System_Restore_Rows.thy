@@ -1,5 +1,5 @@
 theory System_Restore_Rows
-  imports System_Register_Restore_Data
+  imports System_Unresolved_Roots
 begin
 
 section \<open>The rows of the running restores are in the data of the register\<close>
@@ -88,6 +88,25 @@ definition link_restore_rows :: "system \<Rightarrow> bool"
        \<longrightarrow> (\<exists>data. register_data sys = Some data
                  \<and> restore_run_snapshot run \<in> index_snapshots data index))"
 
+text \<open>
+  The rows of the running restores are also in the data of a failed write that the resolution may
+  adopt: that data keeps the indices of the restores (a finalize adds a snapshot, a delete removes
+  only snapshots that no restore reads), and no restore starts while a failed write is unresolved
+  (assumption A13).
+\<close>
+
+definition link_unresolved_rows :: "system \<Rightarrow> bool"
+  where "link_unresolved_rows sys =
+    (\<forall>repository_data key run index. repository_data \<in> system_unresolved sys
+       \<longrightarrow> restore_runs (system_restore sys) key = Some run
+       \<longrightarrow> index \<in> restore_run_indices run
+       \<longrightarrow> restore_run_snapshot run \<in> index_snapshots repository_data index)"
+
+lemma link_unresolved_rows_initial:
+  assumes "system_initial sys"
+  shows "link_unresolved_rows sys"
+  using assms by (simp add: link_unresolved_rows_def system_initial_def)
+
 lemma link_restore_rows_initial:
   assumes "system_initial sys"
   shows "link_restore_rows sys"
@@ -98,6 +117,7 @@ lemma link_restore_rows_step:
     and "link_restores sys"
     and "link_delete_targets sys" and "link_old_data sys" and "link_restore_rows sys"
     and register: "link_register_safe sys"
+    and unresolved: "link_unresolved_roots sys" and unresolved_rows: "link_unresolved_rows sys"
     and step: "system_step participants sys sys'"
   shows "link_restore_rows sys'"
   unfolding link_restore_rows_def
@@ -321,6 +341,52 @@ proof (intro allI impI)
     with stored nonempty gen_eq store eq have "register_data sys' = Some new_data"
       by (simp add: register_data_def repository_data_at_def delete_view_def)
     with row' show ?thesis by blast
+  next
+    assume changed: "generation (system_metadata (system_common sys'))
+                       \<noteq> generation (system_metadata (system_common sys))"
+      and "\<exists>candidate repository_data root_after shared_after sip_after.
+               root_fault_step
+                   (system_root sys)
+                   (root_view (system_common sys))
+                   (Some (Root_resolved candidate repository_data))
+                   root_after
+                   shared_after
+               \<and> sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after
+               \<and> sys' = sys\<lparr>
+                 system_root       := root_after,
+                 system_sip        := sip_after,
+                 system_handed     := system_handed sys \<union> adopted_handed (system_sip sys) repository_data,
+                 system_unresolved := {},
+                 system_common     := root_inject shared_after (system_common sys)
+               \<rparr>"
+    then obtain candidate repository_data root_after shared_after sip_after where
+      rstep: "root_fault_step
+                  (system_root sys)
+                  (root_view (system_common sys))
+                  (Some (Root_resolved candidate repository_data))
+                  root_after
+                  shared_after"
+      and eq: "sys' = sys\<lparr>
+                 system_root       := root_after,
+                 system_sip        := sip_after,
+                 system_handed     := system_handed sys \<union> adopted_handed (system_sip sys) repository_data,
+                 system_unresolved := {},
+                 system_common     := root_inject shared_after (system_common sys)
+               \<rparr>" by blast
+    from eq have common: "system_common sys' = root_inject shared_after (system_common sys)"
+      and restores: "system_restore sys' = system_restore sys" by simp_all
+    from adoption_register[OF assms(1) unresolved rstep common]
+    have reg: "register_data sys' = Some repository_data" and adopt: "adoptable_data sys repository_data" by simp_all
+    from run' restores have run0: "restore_runs (system_restore sys) key = Some run" by simp
+    from adopt[unfolded adoptable_data_def] show ?thesis
+    proof
+      assume "register_data sys = Some repository_data"
+      with row_old[OF run0 member] reg show ?thesis by auto
+    next
+      assume "repository_data \<in> system_unresolved sys"
+      from unresolved_rows[unfolded link_unresolved_rows_def, rule_format, OF this run0 member] reg
+      show ?thesis by auto
+    qed
   qed
 qed
 

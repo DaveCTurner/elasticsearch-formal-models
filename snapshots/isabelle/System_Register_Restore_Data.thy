@@ -71,6 +71,7 @@ lemma system_step_register_cases:
                  \<and> sys' = sys\<lparr>
                    system_root       := root_after,
                    system_sip        := sip_after,
+                   system_handed       := system_handed sys \<union> adopted_handed (system_sip sys) repository_data,
                    system_unresolved := {},
                    system_common     := root_inject shared_after (system_common sys)
                  \<rparr>))"
@@ -570,6 +571,7 @@ next
                \<and> sys' = sys\<lparr>
                  system_root       := root_after,
                  system_sip        := sip_after,
+                 system_handed       := system_handed sys \<union> adopted_handed (system_sip sys) repository_data,
                  system_unresolved := {},
                  system_common     := root_inject shared_after (system_common sys)
                \<rparr>"
@@ -583,6 +585,7 @@ next
         and eq: "sys' = sys\<lparr>
           system_root       := root_after,
           system_sip        := sip_after,
+          system_handed       := system_handed sys \<union> adopted_handed (system_sip sys) repository_data,
           system_unresolved := {},
           system_common     := root_inject shared_after (system_common sys)
         \<rparr>" by blast
@@ -736,6 +739,7 @@ next
                \<and> sys' = sys\<lparr>
                  system_root       := root_after,
                  system_sip        := sip_after,
+                 system_handed       := system_handed sys \<union> adopted_handed (system_sip sys) repository_data,
                  system_unresolved := {},
                  system_common     := root_inject shared_after (system_common sys)
                \<rparr>"
@@ -749,6 +753,7 @@ next
         and eq: "sys' = sys\<lparr>
           system_root       := root_after,
           system_sip        := sip_after,
+          system_handed       := system_handed sys \<union> adopted_handed (system_sip sys) repository_data,
           system_unresolved := {},
           system_common     := root_inject shared_after (system_common sys)
         \<rparr>" by blast
