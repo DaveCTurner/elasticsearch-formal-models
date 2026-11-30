@@ -129,6 +129,10 @@ Aim: SH-G3 (a failed shard snapshot leaves the repository usable and records no 
 
 Settled in the model: JAVA-2 is not a model trace (the Java drops a report for a completed status and the model never resumes a terminal status, D114); the node is not on the status; `mark_shard_missing` (D115); the node's departure is `abandon_shard_snapshot` with the failure report as its master side (D116); the zombie data node's late writes are assumption A19 (D117), not a step. Moves to M9.3: ABORTED, PAUSED_FOR_NODE_REMOVAL and its resume on a second node (where the node id would matter, JAVA-2 as written), and a `zombie_write` rule if A19 is to be proved.
 
+### M9.3 progress
+
+Settled in the model: the abort is built (D119, D120). The pause for node removal and its resume are `abandon_shard_snapshot` followed by the existing publication of the status (D122); JAVA-2 as written is not a trace (D121); no Java issue.
+
 ### M9.1 progress (merged)
 
 Settled in the model: the failed status carries no generation (D110, JAVA-1: nothing reads it after the report); a failed shard stands where a success does in the shard chain and a missing shard is left out (D111); an entry with failed or missing shards is `completed` and finalizes with results for the successful shards only (D112); the data node's failure event ends a record with `Shard_snapshot_failure`, leaves its blobs as orphans and records no generation. Done (D113): the system-layer links repaired, `failed_shard_not_claimed`, Q2 and Q3 (no restatement needed). Open: the rule that makes a queued shard missing (moves to M9.2). Moves to M9.2: node identity and reassignment; to M9.3: ABORTED.

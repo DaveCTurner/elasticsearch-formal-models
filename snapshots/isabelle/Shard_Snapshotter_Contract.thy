@@ -451,6 +451,13 @@ text \<open>
   node), may go on writing blobs; the blobs of the ended record stay as orphans, and nothing names them,
   because the report that would is rejected (the master's status is completed). A shard whose status the
   node has not picked up yet has no record, and the abandonment changes only the published status.
+
+  The same step is the pause of a shard whose node is shutting down
+  (@{text SnapshotShardsService.pauseShardSnapshots}, @{text notifyUnsuccessfulSnapshotShard} with
+  @{text PAUSED_FOR_NODE_REMOVAL}): the local record ends with no blob effect and a node that reported the
+  pause never reports that shard snapshot's success. The master's entry keeps the active status (the
+  @{text PAUSED_FOR_NODE_REMOVAL} status is not modelled) and the resume on the new primary is the master
+  publishing the status again with the same generation, after which a record starts from it.
 \<close>
 
 definition abandon_shard_snapshot ::

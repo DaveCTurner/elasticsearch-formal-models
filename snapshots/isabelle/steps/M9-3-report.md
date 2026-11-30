@@ -1,6 +1,6 @@
 # M9.3 report: the abort of an in-progress snapshot by a delete (SIP-G8); the pause and the resume (JAVA-2) verdict
 
-STATUS: item 1 (the abort) DONE, merged, full build green (134 theories, no sorry). Item 2 (PAUSED, resume) NOT built: verdict from the Java in D121, build plan below. Decisions D119 to D121.
+STATUS: DONE. Item 1 (the abort) built; item 2 (PAUSED, resume) needs no new rule (D122). Full build green (134 theories, no sorry). Decisions D119 to D122.
 
 ## Java read first
 - `SnapshotDeletionStartBatcher.Executor.execute` / `abortRunningSnapshots` and `SnapshotsInProgress.Entry.abort`: the delete request aborts the STARTED target entries and adds the remaining targets to a delete entry in one cluster-state task. Active shards (node set) become ABORTED, queued shards FAILED (null generation); all queued: the entry is removed outright (no finalization, no delete target); no active shard left: the entry is SUCCESS and the write task is triggered.
@@ -16,8 +16,8 @@ STATUS: item 1 (the abort) DONE, merged, full build green (134 theories, no sorr
 - D119: abort inside the delete-request task (one atomic update, as the Java). D120: no `Shard_aborted` constructor (flag on the entry; an aborted shard is `Shard_init`); a queued shard of an aborted entry is `Shard_missing` (terminal, no generation, no chain place). The aborted entry finalizes as any completed entry (failed and missing shards are not in the data, D112), then the waiting delete runs.
 - Differences kept: the Java race of a node that saw INIT before the abort may still start (over-approximation); `removeFailedSnapshotFromClusterState`'s removal from the delete entries is not modelled (the change broke the deletion-shape proofs; a delete with a never-finalized target is simply not startable).
 
-## Item 2 (not done)
-D121: by the Java, the first node of a PAUSED shard cannot send a success after it reported PAUSED (local stage machine: `pauseIfNotCompleted` only from INIT or STARTED, success only through FINALIZE); the master resumes with the same generation and compares no node id. So no JAVA-2 trace is expected and none was found. Build plan: an event-none sub-rule `pause_shard_snapshot` (record ends, no blob effect, published status kept) next to `abandon_shard_snapshot`, the resume being the existing start; no node id, no constructor. About ten theories of the shard-snapshotter layer.
+## Item 2 (the pause and the resume): no new rule
+D121: by the Java, the first node of a PAUSED shard cannot send a success after it reported PAUSED (local stage machine); the master resumes with the same generation and compares no node id. D122: the planned `pause_shard_snapshot` (record ends, no blob effect, status kept) reaches no state that `abandon_shard_snapshot` followed by `publish_snapshot_statuses` does not reach (the republication is the resume, same `previous`, only for a non-aborted entry whose shard is `Shard_init`). The master side (PAUSED_FOR_NODE_REMOVAL, kept while the primary is on a node being removed) changes no fact the statements read. So no theory changed except the comment on `abandon_shard_snapshot`; no node id; no `Shard_paused` constructor. The fault pass over the headline statements is therefore the unchanged model: every headline and use-case statement stands as in item 1. The Java's PAUSED update on an ABORTED shard (becomes FAILED) is the abort of item 1.
 
 ## Java issues
 None. JAVA_ISSUES.md is unchanged.

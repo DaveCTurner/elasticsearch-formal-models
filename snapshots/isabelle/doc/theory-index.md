@@ -49,7 +49,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | Root_Protocol_Rely | 200 | 5 |
 | Root_Protocol_Steps | 353 | 11 |
 | Shard_Snapshot_Status | 42 | 6 |
-| Shard_Snapshotter_Contract | 730 | 67 |
+| Shard_Snapshotter_Contract | 737 | 67 |
 | Shard_Snapshotter_Footprint | 766 | 23 |
 | Shard_Snapshotter_Guarantees | 445 | 11 |
 | Shard_Snapshotter_Rely | 414 | 8 |

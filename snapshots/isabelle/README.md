@@ -460,7 +460,7 @@ After M7 the roadmap is below. Each item is described in DESIGN.md section 18 an
 milestones teach us more. Every milestone ends with a code review (M<n>-R) and a contract review (M<n>-C).
 
 - **M8, remote read-only cluster.** The `remote_reader` actor with stale views, finding the root by listing (A10).
-- **M9, shard failure, node failure, disconnects and reassignment.** M9.1 and M9.2 are built (D110 to D117; assumption A19 covers the departed node's late writes). M9.3 is the abort of an in-progress snapshot, the paused shard of a shutting-down node and its resume (JAVA-2 as written).
+- **M9, shard failure, node failure, disconnects and reassignment.** M9.1 and M9.2 are built (D110 to D117; assumption A19 covers the departed node's late writes). M9.3 is built: the abort of an in-progress snapshot (D119, D120), and the paused shard of a shutting-down node and its resume (JAVA-2 as written), which need no new rule (D121, D122).
 - **M10, clone and the repository cleanup operation.**
 - **M11, new-master takeover and generation recovery.**
 - **M12, store-weakening sweep.**

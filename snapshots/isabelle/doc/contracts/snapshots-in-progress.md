@@ -93,8 +93,9 @@ identifier yet (added when the data node is a separate actor).
   **As modelled (M9.2, D114):** the Java does not compare the node: `applyShardSnapshotUpdate` drops an update whose status is already
   completed, and the update names its snapshot, so a late report never reaches another snapshot's status. In the model a terminal
   status never becomes active again within an entry, so that check is the whole of SIP-G6: a report for a failed or missing shard
-  has no `sip_step` (the zombie's report is a stutter). The node field is not on the status; the resume of a paused shard on a
-  second node (PAUSED_FOR_NODE_REMOVAL), where the node would matter, is not modelled (M9.3). `mark_shard_missing` is the rule
+  has no `sip_step` (the zombie's report is a stutter). The node field is not on the status; the pause of a shard for node removal and
+  its resume on a second node are `abandon_shard_snapshot` then the status published again with the same generation (D122); the node
+  would matter only for a report the paused node never sends. `mark_shard_missing` is the rule
   that turns a queued shard of a deleted index into `Shard_missing`.
 - **SIP-G7 (in-use).** A snapshot that has a restore in progress, is being cloned, or is protected as the source of a mounted
   searchable snapshot is not deleted (`SDSB.checkConcurrentClonesAndRestores`), and a restore of a snapshot that a delete entry
@@ -175,7 +176,7 @@ because the monolith is sequential (status.md, last section), not because of the
 - A snapshot with no shards (all indices missing and partial, or no index) is completed on creation. A completed entry then
   appears while a delete executes, and the next write task still picks the delete first. Not modelled (the machine's entries
   always have shards).
-- `PAUSED_FOR_NODE_REMOVAL` resume: on which node, and with which generation.
+- `PAUSED_FOR_NODE_REMOVAL` resume: answered (D121, D122): the same generation, on the new primary, no node id compared.
 - Whether the delete's commit task and its entry-removal task, which are two master tasks in the Java, may be merged as the model
   does (`finish_delete_state`): safe while no step reads the state between them (the next write task is picked only after the
   removal). Check when abort is added.
