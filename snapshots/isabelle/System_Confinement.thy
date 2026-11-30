@@ -192,6 +192,9 @@ proof -
   next
     case (Abort_shard_snapshot_status snapshot_id snapshot_status_index snapshot_status_shard)
     with single show ?thesis by (simp add: snapshot_status_blobs_def)
+  next
+    case (Clone_shard_status snapshot_id source_id snapshot_status_index snapshot_status_shard)
+    with single show ?thesis by (simp add: snapshot_status_blobs_def)
   qed
 qed
 

@@ -337,6 +337,8 @@ primrec shard_record_new :: "shard_snapshot \<Rightarrow> uuid set"
   | "shard_record_new (Write_generation snapshot_id index shard history) = {}"
   | "shard_record_new (Upload_data snapshot_id index shard new files outstanding history) = {new}"
   | "shard_record_new (Report_result snapshot_id index shard new history) = {new}"
+  | "shard_record_new (Clone_write_snapshot snapshot_id index shard history files) = {}"
+  | "shard_record_new (Clone_write_generation snapshot_id index shard history files) = {}"
 
 definition news_of :: "shard_snapshot option \<Rightarrow> uuid set"
   where "news_of record_option = (case record_option of None \<Rightarrow> {} | Some operation \<Rightarrow> shard_record_new operation)"
