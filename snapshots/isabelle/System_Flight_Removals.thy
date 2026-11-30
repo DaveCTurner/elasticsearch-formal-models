@@ -206,14 +206,40 @@ next
       show ?thesis by blast
     next
       case False note not_snapshot = this
+      from step present generation not_clone not_start not_snapshot
       show ?thesis
-  using step present generation not_clone not_start not_snapshot
-  unfolding shard_snapshotter_step_def start_shard_snapshot_def read_shard_generation_blob_def
-    write_generation_blob_def upload_data_blob_def write_shard_level_snapshot_blob_def
-    report_shard_result_def write_blob_Write_succeeded write_blob_atomic_def write_blob_effect_def
-    fail_shard_snapshot_def fail_read_history_def fail_write_generation_def fail_upload_data_def
-    fail_write_shard_level_snapshot_blob_def fail_write_clone_snapshot_blob_def fail_write_clone_generation_blob_def abandon_shard_snapshot_def answer_shard_status_def
-  by (elim disjE exE conjE) (auto split: if_splits option.splits)
+        unfolding shard_snapshotter_step_def
+        apply (elim disjE exE conjE)
+        subgoal
+          unfolding start_shard_snapshot_def by (auto split: if_splits option.splits)
+        subgoal
+          unfolding read_shard_generation_blob_def by (auto split: if_splits option.splits)
+        subgoal
+          unfolding write_generation_blob_def write_blob_Write_succeeded write_blob_atomic_def
+            write_blob_effect_def
+          apply (auto split: if_splits option.splits)
+          apply (rule_tac x=reused in exI)
+          apply (rule conjI, assumption)
+          apply (rule_tac x=new_files in exI)
+          by simp
+        subgoal
+          unfolding upload_data_blob_def write_blob_Write_succeeded write_blob_atomic_def
+            write_blob_effect_def by (auto split: if_splits option.splits)
+        subgoal
+          unfolding write_shard_level_snapshot_blob_def write_blob_Write_succeeded
+            write_blob_atomic_def write_blob_effect_def by (auto split: if_splits option.splits)
+        subgoal by contradiction
+        subgoal by contradiction
+        subgoal by contradiction
+        subgoal
+          unfolding report_shard_result_def by (auto split: if_splits option.splits)
+        subgoal
+          unfolding fail_shard_snapshot_def fail_read_history_def fail_write_generation_def
+            fail_upload_data_def fail_write_shard_level_snapshot_blob_def
+            fail_write_clone_snapshot_blob_def fail_write_clone_generation_blob_def
+            abandon_shard_snapshot_def answer_shard_status_def
+          by (auto split: if_splits option.splits)
+        done
     qed
   qed
 qed
