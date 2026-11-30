@@ -91,10 +91,62 @@ proof -
   with ready show ?thesis by auto
 qed
 
+lemma write_slot_exclusion_abort:
+  assumes "write_slot_exclusion state" and "write_task state' = write_task state"
+    and "safe_generation state' = safe_generation state" and "cleanup state' = cleanup state"
+    and "entries state' = abort_entries targets (entries state)"
+    and "executing_deletion (deletions state) \<Longrightarrow> executing_deletion (deletions state')"
+  shows "write_slot_exclusion state'"
+proof -
+  from assms(1) have finalizing: "\<And>snapshot_id generation.
+      write_task state = Write_finalizing snapshot_id generation \<Longrightarrow>
+      generation \<le> safe_generation state \<and> cleanup state = None
+      \<and> (\<exists>entry \<in> set (entries state). snapshot entry = snapshot_id \<and> completed entry)"
+    and deleting: "\<And>generation. write_task state = Write_deleting generation \<Longrightarrow>
+      generation \<le> safe_generation state \<and> cleanup state = None \<and> executing_deletion (deletions state)"
+    by (auto simp: write_slot_exclusion_def)
+  show ?thesis unfolding write_slot_exclusion_def
+  proof (rule conjI)
+    show "\<forall>snapshot_id generation. write_task state' = Write_finalizing snapshot_id generation \<longrightarrow>
+        generation \<le> safe_generation state' \<and> cleanup state' = None
+        \<and> (\<exists>entry \<in> set (entries state'). snapshot entry = snapshot_id \<and> completed entry)"
+    proof (intro allI impI)
+    fix snapshot_id generation
+    assume slot: "write_task state' = Write_finalizing snapshot_id generation"
+    with assms(2) have "write_task state = Write_finalizing snapshot_id generation" by simp
+    from finalizing[OF this] obtain entry
+      where "generation \<le> safe_generation state" "cleanup state = None" "entry \<in> set (entries state)"
+        "snapshot entry = snapshot_id" "completed entry" by blast
+    then have "entry \<in> set (entries state')"
+      using assms(5) abort_entries_completed[of entry "entries state" targets] by simp
+    show "generation \<le> safe_generation state' \<and> cleanup state' = None
+          \<and> (\<exists>entry \<in> set (entries state'). snapshot entry = snapshot_id \<and> completed entry)"
+    proof (intro conjI)
+      show "generation \<le> safe_generation state'" using \<open>generation \<le> safe_generation state\<close> assms(3) by simp
+      show "cleanup state' = None" using \<open>cleanup state = None\<close> assms(4) by simp
+      show "\<exists>entry \<in> set (entries state'). snapshot entry = snapshot_id \<and> completed entry"
+        using \<open>entry \<in> set (entries state')\<close> \<open>snapshot entry = snapshot_id\<close> \<open>completed entry\<close> by blast
+    qed
+    qed
+  next
+    show "\<forall>generation. write_task state' = Write_deleting generation \<longrightarrow>
+        generation \<le> safe_generation state' \<and> cleanup state' = None \<and> executing_deletion (deletions state')"
+    proof (intro allI impI)
+    fix generation
+    assume slot: "write_task state' = Write_deleting generation"
+    with assms(2) have "write_task state = Write_deleting generation" by simp
+    from deleting[OF this] assms(3,4,6) show
+      "generation \<le> safe_generation state' \<and> cleanup state' = None \<and> executing_deletion (deletions state')"
+      by simp
+    qed
+  qed
+qed
+
 lemma write_slot_exclusion_preserved:
   assumes "exclusion state" and "sip_step state event state'"
   shows "write_slot_exclusion state'"
 proof -
+  from assms(1) have write_slot: "write_slot_exclusion state" by (simp add: exclusion_def)
   from assms(1) have finalizing: "\<And>snapshot_id generation. write_task state = Write_finalizing snapshot_id generation \<Longrightarrow>
       generation \<le> safe_generation state
       \<and> cleanup state = None
@@ -256,14 +308,16 @@ proof -
     qed
     next
     case (delete_snapshots_add_to_waiting targets before deletion after)
-    then show ?thesis
-      using finalizing deleting
-      by (auto simp: write_slot_exclusion_def executing_deletion_def)
+    show ?thesis
+      by (rule write_slot_exclusion_abort[OF write_slot]) (use delete_snapshots_add_to_waiting in \<open>auto simp: executing_deletion_def\<close>)
   next
     case (delete_snapshots_new_entry targets)
-    then show ?thesis
-      using finalizing deleting
-      by (auto simp: write_slot_exclusion_def executing_deletion_def)
+    show ?thesis
+      by (rule write_slot_exclusion_abort[OF write_slot]) (use delete_snapshots_new_entry in \<open>auto simp: executing_deletion_def\<close>)
+  next
+    case (delete_snapshots_aborted_only targets)
+    show ?thesis
+      by (rule write_slot_exclusion_abort[OF write_slot])(use delete_snapshots_aborted_only in \<open>auto\<close>)
   next
     case (delete_snapshots_covered targets)
     then show ?thesis using assms(1) by (simp add: exclusion_def)
@@ -455,10 +509,16 @@ proof -
       using mark_shard_missing entries_ok deletions_ok by auto
     next
     case (delete_snapshots_add_to_waiting targets before deletion after)
-    then show ?thesis using entries_ok deletions_ok by (auto simp: operations_expect_safe_generation_def)
+    then show ?thesis using entries_ok deletions_ok
+      by (auto simp: operations_expect_safe_generation_def dest: abort_entries_member)
   next
     case (delete_snapshots_new_entry targets)
-    then show ?thesis using entries_ok deletions_ok by (auto simp: operations_expect_safe_generation_def)
+    then show ?thesis using entries_ok deletions_ok
+      by (auto simp: operations_expect_safe_generation_def dest: abort_entries_member)
+  next
+    case (delete_snapshots_aborted_only targets)
+    then show ?thesis using entries_ok deletions_ok
+      by (auto simp: operations_expect_safe_generation_def dest: abort_entries_member)
   next
     case (delete_snapshots_covered targets)
     then show ?thesis using assms(1) by (simp add: exclusion_def)
@@ -707,6 +767,9 @@ proof -
     case (delete_snapshots_new_entry targets)
     then show ?thesis by (simp add: cleanup_excludes_operations_def delete_request_allowed_def)
   next
+    case (delete_snapshots_aborted_only targets)
+    then show ?thesis by (simp add: cleanup_excludes_operations_def delete_request_allowed_def)
+  next
     case (delete_snapshots_covered targets)
     then show ?thesis using assms(1) by (simp add: exclusion_def)
   next
@@ -797,7 +860,7 @@ proof -
       have
         "updated \<in> set before
          \<or> updated \<in> set after
-         \<or> updated = deletion\<lparr>deletion_snapshots := deletion_snapshots deletion \<union> targets\<rparr>" by auto
+         \<or> updated = deletion\<lparr>deletion_snapshots := deletion_snapshots deletion \<union> cleanup_targets targets (entries state)\<rparr>" by auto
       then show "restored \<notin> deletion_snapshots updated"
       proof (elim disjE)
         assume "updated \<in> set before"
@@ -808,14 +871,18 @@ proof -
         with delete_snapshots_add_to_waiting not_deleted[OF in_restores]
         show ?thesis by auto
       next
-        assume "updated = deletion\<lparr>deletion_snapshots := deletion_snapshots deletion \<union> targets\<rparr>"
+        assume "updated = deletion\<lparr>deletion_snapshots := deletion_snapshots deletion \<union> cleanup_targets targets (entries state)\<rparr>"
         with delete_snapshots_add_to_waiting not_deleted[OF in_restores] not_target
-        show ?thesis by auto
+        show ?thesis by (auto simp: cleanup_targets_def)
       qed
     qed
   next
+    case (delete_snapshots_aborted_only targets)
+    then show ?thesis using not_deleted by (auto simp: restores_not_deleted_def)
+  next
     case (delete_snapshots_new_entry targets)
-    then show ?thesis using not_deleted by (auto simp: restores_not_deleted_def delete_request_allowed_def)
+    then show ?thesis using not_deleted
+      by (auto simp: restores_not_deleted_def delete_request_allowed_def cleanup_targets_def)
   next
     case (delete_snapshots_covered targets)
     then show ?thesis using assms(1) by (simp add: exclusion_def)
@@ -1051,6 +1118,21 @@ next
   with mark_shard_missing assms(4) have "entry \<in> set before \<or> entry \<in> set after" by auto
   then have "entry \<in> set (before @ after)" by auto
   with mark_shard_missing show ?thesis by (auto intro: bexI[of _ entry])
+next
+  case (delete_snapshots_add_to_waiting targets before deletion after)
+  have "entry \<in> set (abort_entries targets (entries state))"
+    using abort_entries_completed[OF assms(5) assms(4)] by simp
+  with delete_snapshots_add_to_waiting show ?thesis by (auto intro: bexI[of _ entry])
+next
+  case (delete_snapshots_new_entry targets)
+  have "entry \<in> set (abort_entries targets (entries state))"
+    using abort_entries_completed[OF assms(5) assms(4)] by simp
+  with delete_snapshots_new_entry show ?thesis by (auto intro: bexI[of _ entry])
+next
+  case (delete_snapshots_aborted_only targets)
+  have "entry \<in> set (abort_entries targets (entries state))"
+    using abort_entries_completed[OF assms(5) assms(4)] by simp
+  with delete_snapshots_aborted_only show ?thesis by (auto intro: bexI[of _ entry])
 next
   case (finalize_snapshot_done snapshot_id generation before entry0 after)
   then show ?thesis by blast

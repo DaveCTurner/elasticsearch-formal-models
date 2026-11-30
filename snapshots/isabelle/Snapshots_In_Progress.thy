@@ -640,6 +640,9 @@ next
   ultimately show ?case using Cons by (auto simp: image_iff)
 qed
 
+lemma cleanup_targets_subset: "cleanup_targets targets entry_list \<subseteq> targets"
+  by (auto simp: cleanup_targets_def)
+
 lemma abort_entries_queued:
   assumes "\<forall>entry \<in> set entry_list. \<forall>key status. shards entry key = Some status \<longrightarrow> status = Shard_queued"
   shows "\<forall>entry \<in> set (abort_entries targets entry_list). \<forall>key status. shards entry key = Some status \<longrightarrow> status = Shard_queued"
