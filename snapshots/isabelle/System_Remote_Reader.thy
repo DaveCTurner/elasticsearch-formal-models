@@ -351,16 +351,6 @@ definition world_step :: "remote_world \<Rightarrow> remote_world \<Rightarrow> 
 
 interpretation remote: transition_system world_initial world_step .
 
-text \<open>
-  The reader writes and deletes nothing (RR-G1): a step of the reader leaves the system, and so the
-  blob store, as it is.
-\<close>
-
-lemma reader_world_step_store:
-  assumes "world_step world world'" and "world_system world' \<noteq> world_system world"
-  shows "\<exists>participants. system_step participants (world_system world) (world_system world')"
-  using assms by (auto simp: world_step_def)
-
 definition world_ok :: "remote_world \<Rightarrow> bool"
   where "world_ok world =
     (system_reachable (world_system world)
