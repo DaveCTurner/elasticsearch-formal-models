@@ -96,7 +96,7 @@ proof -
       show ?thesis by (auto simp: root_inject_def root_view_def)
     next
       case (root_fault_alone root_after shared_after)
-      have "root_fault_step (system_root sys) (root_view (system_common sys)) None root_after shared_after"
+      have fs: "root_fault_step (system_root sys) (root_view (system_common sys)) None root_after shared_after"
         using root_fault_alone(2) by (simp add: root_fault_step_def root_fault_alone_step_def)
       from root_fault_step_unresolved[OF this b1' rg, simplified] root_fault_alone b1 b2
       show ?thesis by (auto simp: root_inject_def root_view_def)
@@ -483,7 +483,7 @@ lemma r3_adopt:
   assumes rfg: "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
     and fstep: "root_fault_step (system_root sys) (root_view (system_common sys))
                   (Some (Root_resolved candidate repository_data)) root_after shared_after"
-    and eq: "sys' = sys\<lparr>system_root := root_after, system_common := root_inject shared_after (system_common sys)\<rparr>"
+    and eq: "system_common sys' = root_inject shared_after (system_common sys)"
   shows "unresolved_blobs_adoptable sys'"
   unfolding unresolved_blobs_adoptable_def
 proof (intro allI impI)
@@ -514,6 +514,158 @@ proof (intro allI impI)
   show "adoptable_data sys' data \<or> (root_writing_operation (root_operation (system_root sys'))
         \<and> awaiting_data sys' data)"
     by (auto simp: repository_data_at_def split: if_splits option.splits)
+qed
+
+
+lemma r3_step:
+  assumes guarantee: "system_guarantee sys" and blobs: "unresolved_blobs_adoptable sys"
+    and root_data: "link_root_data sys"
+    and slots: "link_finalize_slot sys" "link_delete_slot sys"
+    and step: "system_step participants sys sys'"
+    and rg': "root_guarantee (system_root sys') (root_view (system_common sys'))"
+  shows "unresolved_blobs_adoptable sys'"
+proof -
+  from guarantee have rfg: "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
+    by (simp add: system_guarantee_def root_fault_guarantee_iff)
+  then have rg: "root_guarantee (system_root sys) (root_view (system_common sys))"
+    by (simp add: root_fault_guarantee_def)
+  show ?thesis
+  proof (cases "Root_component \<in> participants")
+    case False
+    note frame = system_step_frame_locals[OF step]
+    show ?thesis
+    proof (rule r3_generic[OF guarantee blobs root_data step rg'])
+      show "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
+        using system_step_frame_metadata[OF step False] by simp
+      show "system_unresolved sys \<subseteq> system_unresolved sys'"
+        using system_step_unresolved_frame[OF step False] by simp
+      show "root_writing_operation (root_operation (system_root sys))
+            \<longrightarrow> root_writing_operation (root_operation (system_root sys'))"
+        using frame False by simp
+      show "\<And>repository_data. awaiting_data sys repository_data \<Longrightarrow> awaiting_data sys' repository_data"
+        using system_step_await_stays[OF step False] by (auto simp: awaiting_data_def)
+      show "\<And>root_generation operation data.
+               system_store (system_common sys) (Index_generation_blob root_generation) = None
+               \<Longrightarrow> system_store (system_common sys') (Index_generation_blob root_generation) \<noteq> None
+               \<Longrightarrow> root_operation (system_root sys) = Some operation
+               \<Longrightarrow> root_write_data operation = Some data
+               \<Longrightarrow> root_writing_operation (root_operation (system_root sys'))"
+      proof -
+        fix root_generation operation data
+        assume "system_store (system_common sys) (Index_generation_blob root_generation) = None"
+          and "system_store (system_common sys') (Index_generation_blob root_generation) \<noteq> None"
+        from system_step_store(2)[OF guarantee step, rule_format, OF this] False
+        show "root_writing_operation (root_operation (system_root sys'))"
+          by (simp add: new_blob_written_def)
+      qed
+    qed
+  next
+    case True
+    from step show ?thesis
+    proof (cases rule: system_step.cases)
+      case (root_alone root_after shared_after)
+      show ?thesis
+        by (rule r3_alone[OF guarantee blobs root_data step rg rg' root_protocol_fault_step[OF root_alone(2)]
+            root_alone(3)])
+    next
+      case (root_fault_alone root_after shared_after)
+      have fs: "root_fault_step (system_root sys) (root_view (system_common sys)) None root_after shared_after"
+        using root_fault_alone(2) by (simp add: root_fault_step_def root_fault_alone_step_def)
+      show ?thesis
+        by (rule r3_alone[OF guarantee blobs root_data step rg rg' fs root_fault_alone(3)])
+    next
+      case (root_request_finalize request finalize_after root_after)
+      from root_request_operation_none[OF root_request_finalize(3)]
+      have none: "root_operation (system_root sys) = None" by (simp add: root_view_def)
+      show ?thesis
+      proof (rule r3_generic[OF guarantee blobs root_data step rg'])
+        show "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
+          using root_request_finalize(4) by simp
+        show "system_unresolved sys \<subseteq> system_unresolved sys'" using root_request_finalize(4) by simp
+        show "root_writing_operation (root_operation (system_root sys))
+              \<longrightarrow> root_writing_operation (root_operation (system_root sys'))"
+          using none by (simp add: root_writing_operation_def)
+        show "\<And>repository_data. awaiting_data sys repository_data \<Longrightarrow> awaiting_data sys' repository_data"
+        proof -
+          fix repository_data
+          assume "awaiting_data sys repository_data"
+          then show "awaiting_data sys' repository_data"
+            using finalizer_await_leaves[OF root_request_finalize(2)]
+            by (auto simp: awaiting_data_def root_request_finalize(4))
+        qed
+        show "\<And>root_generation operation data.
+               system_store (system_common sys) (Index_generation_blob root_generation) = None
+               \<Longrightarrow> system_store (system_common sys') (Index_generation_blob root_generation) \<noteq> None
+               \<Longrightarrow> root_operation (system_root sys) = Some operation
+               \<Longrightarrow> root_write_data operation = Some data
+               \<Longrightarrow> root_writing_operation (root_operation (system_root sys'))"
+          using root_request_finalize(4) by simp
+      qed
+    next
+      case (root_request_delete request delete_after root_after)
+      from root_request_operation_none[OF root_request_delete(3)]
+      have none: "root_operation (system_root sys) = None" by (simp add: root_view_def)
+      show ?thesis
+      proof (rule r3_generic[OF guarantee blobs root_data step rg'])
+        show "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
+          using root_request_delete(4) by simp
+        show "system_unresolved sys \<subseteq> system_unresolved sys'" using root_request_delete(4) by simp
+        show "root_writing_operation (root_operation (system_root sys))
+              \<longrightarrow> root_writing_operation (root_operation (system_root sys'))"
+          using none by (simp add: root_writing_operation_def)
+        show "\<And>repository_data. awaiting_data sys repository_data \<Longrightarrow> awaiting_data sys' repository_data"
+        proof -
+          fix repository_data
+          assume "awaiting_data sys repository_data"
+          then show "awaiting_data sys' repository_data"
+            using delete_await_leaves[OF root_request_delete(2)]
+            by (auto simp: awaiting_data_def root_request_delete(4))
+        qed
+        show "\<And>root_generation operation data.
+               system_store (system_common sys) (Index_generation_blob root_generation) = None
+               \<Longrightarrow> system_store (system_common sys') (Index_generation_blob root_generation) \<noteq> None
+               \<Longrightarrow> root_operation (system_root sys) = Some operation
+               \<Longrightarrow> root_write_data operation = Some data
+               \<Longrightarrow> root_writing_operation (root_operation (system_root sys'))"
+          using root_request_delete(4) by simp
+      qed
+    next
+      case (root_publish_finalize new_generation root_after shared_after snapshot_id expected existing new_data
+          finalize_after sip_after)
+      from root_published_pending[OF root_publish_finalize(2) rg] root_publish_finalize(6)
+      show ?thesis by (intro r3_vacuous[OF rg']) (simp add: root_inject_def root_view_def)
+    next
+      case (root_publish_delete new_generation root_after shared_after run rewrite_map new_data delete_after sip_after)
+      from root_published_pending[OF root_publish_delete(2) rg] root_publish_delete(6)
+      show ?thesis by (intro r3_vacuous[OF rg']) (simp add: root_inject_def root_view_def)
+    next
+      case (root_fail_answer_finalize root_after snapshot_id expected existing new_data finalize_after sip_after)
+      have common: "system_common sys' = system_common sys" using root_fail_answer_finalize(6) by simp
+      have only: "\<And>repository_data. awaiting_data sys repository_data \<Longrightarrow> repository_data = new_data"
+        using awaiting_exclusive[OF slots] root_fail_answer_finalize(3) by blast
+      have set': "system_unresolved sys' = (if generation (system_metadata (system_common sys))
+                                              < pending_generation (system_metadata (system_common sys))
+                                           then insert new_data (system_unresolved sys)
+                                           else system_unresolved sys)"
+        using root_fail_answer_finalize(6) by simp
+      show ?thesis by (rule r3_answer[OF blobs slots rg' common only set'])
+    next
+      case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
+      have common: "system_common sys' = system_common sys" using root_fail_answer_delete(6) by simp
+      have only: "\<And>repository_data. awaiting_data sys repository_data \<Longrightarrow> repository_data = new_data"
+        using awaiting_exclusive[OF slots] root_fail_answer_delete(3) by blast
+      have set': "system_unresolved sys' = (if generation (system_metadata (system_common sys))
+                                              < pending_generation (system_metadata (system_common sys))
+                                           then insert new_data (system_unresolved sys)
+                                           else system_unresolved sys)"
+        using root_fail_answer_delete(6) by simp
+      show ?thesis by (rule r3_answer[OF blobs slots rg' common only set'])
+    next
+      case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)
+      show ?thesis
+        by (rule r3_adopt[OF rfg root_resolve_adopt(2)]) (use root_resolve_adopt in simp)
+    qed (use True in auto)
+  qed
 qed
 
 end
