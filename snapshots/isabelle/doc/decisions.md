@@ -576,3 +576,8 @@ Entry format:
   - Decision: M7.1's runs ended with 1,400 to 1,900-line patch files re-applied by each successor, which cost each run its first calls and hid the failing sites. A WIP branch (`m7-1-wip`) holds the unfinished change with red-build commits allowed; main stays green; the merge is fast-forward when green (steps/COMMON.md, 'A WIP branch').
   - Why: the work is the same as before; the carrier is better. Successors see the exact failing build. It also keeps the shared-tree principle (D45).
   - Risk and how to reverse: a forgotten checkout of the WIP branch; every hand-back must say which branch is checked out.
+
+- **D89: the handed-copy facts are a live-set link, and a pending cleanup list needs its own 'unused' link (M7.1, seventh run)** (my decision)
+  - Decision: D87 as planned. `link_handed_copy` is the last clause of `live_set_base` (proved in `System_Handed_Copy`), and the finalize and delete consumers take the facts from it together with `link_old_data` and `link_register_safe` (the existing data is the data at the safe generation). The delete case of `link_held_cleanup_step` cannot use 'copy = data generation' any more, so `link_cleanup_unused` (the data at the safe generation holds no generation named by a pending cleanup list) is the last clause of `live_set_held`.
+  - Why: the generations of a used blob are never created by a step (`used_generation_stays`), which makes the extends fact survive every step without a presence side condition.
+  - Risk: none for the Java. Reverse: none cheaper.
