@@ -178,6 +178,64 @@ proof -
   qed
 qed
 
+lemma held_failed:
+  assumes split: "entries state = before @ entry # after"
+    and init: "shards entry position = Some (Shard_Snapshot_Status.Shard_init previous)"
+    and "entries state' = before @ entry\<lparr>shards := (shards entry)(position \<mapsto> Shard_Snapshot_Status.Shard_failed)\<rparr>
+           # hand_over_shard position previous after"
+    and "repository_shard_generations state' = repository_shard_generations state"
+    and "shard_held state' key some_generation"
+  shows "shard_held state key some_generation"
+proof -
+  from assms(5) consider (repository) "repository_shard_generations state key = some_generation"
+    | (held_entry) other where "other \<in> set (entries state')"
+        "shards other key = Some (Shard_Snapshot_Status.Shard_init some_generation)
+         \<or> shards other key = Some (Shard_Snapshot_Status.Shard_success some_generation)"
+    using assms(4) by (auto simp: shard_held_def)
+  then show ?thesis
+  proof cases
+    case repository
+    then show ?thesis by (simp add: shard_held_def)
+  next
+    case (held_entry other)
+    then have held: "other \<in> set (entries state')"
+      and h: "shards other key = Some (Shard_Snapshot_Status.Shard_init some_generation)
+              \<or> shards other key = Some (Shard_Snapshot_Status.Shard_success some_generation)" by simp_all
+    from held assms(3) consider "other \<in> set before"
+      | "other = entry\<lparr>shards := (shards entry)(position \<mapsto> Shard_Snapshot_Status.Shard_failed)\<rparr>"
+      | "other \<in> set (hand_over_shard position previous after)" by auto
+    then show ?thesis
+    proof cases
+      case 1
+      with h split show ?thesis by (auto simp: shard_held_def)
+    next
+      case 2
+      show ?thesis
+      proof (cases "key = position")
+        case True
+        with 2 h show ?thesis by simp
+      next
+        case False
+        with 2 h split show ?thesis by (auto simp: shard_held_def)
+      qed
+    next
+      case 3
+      from hand_over_held[OF this h] consider
+        (later) "\<exists>other \<in> set after. shards other key = Some (Shard_Snapshot_Status.Shard_init some_generation)
+                                     \<or> shards other key = Some (Shard_Snapshot_Status.Shard_success some_generation)"
+        | (same) "key = position \<and> some_generation = previous" by blast
+      then show ?thesis
+      proof cases
+        case later
+        with split show ?thesis by (auto simp: shard_held_def)
+      next
+        case same
+        with init split show ?thesis by (auto simp: shard_held_def)
+      qed
+    qed
+  qed
+qed
+
 lemma held_finalize:
   assumes split: "entries state = before @ finished # after"
     and "entries state' = rebase_entries old new (map (rewrite_generations finished) before @ after)"
@@ -316,7 +374,7 @@ next
     update_shard_snapshot_status show ?thesis by auto
   next
   case (update_shard_snapshot_failed snapshot_id index shard before entry after previous)
-  from held_update[of state before entry after state' "(index, shard)" generation key some_generation] assms(2)
+  from held_failed[of state before entry after "(index, shard)" previous state' key some_generation] assms(2)
     update_shard_snapshot_failed show ?thesis by auto
 next
   case (finalize_snapshot_done snapshot_id generation before entry after)
