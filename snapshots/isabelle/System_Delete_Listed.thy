@@ -542,11 +542,11 @@ lemma rebase_entries_active:
 lemma sip_step_active_stays:
   assumes "sip_step state event state'" and "entry \<in> set (entries state)" and "has_active entry key"
   shows "(\<exists>entry' \<in> set (entries state'). snapshot entry' = snapshot entry \<and> has_active entry' key)
-         \<or> (\<exists>generation. event = Some (Receive_shard_result (Shard_snapshot_result
+         \<or> (\<exists>outcome. event = Some (Receive_shard_result (Shard_snapshot_result
                                                                  (snapshot entry)
                                                                  (fst key)
                                                                  (snd key)
-                                                                 (Shard_snapshot_success generation))))"
+                                                                 outcome)))"
   using assms(1)
 proof (cases rule: sip_step.cases)
   case (update_shard_snapshot_status snapshot_id index shard generation before entry0 after previous)
@@ -578,6 +578,35 @@ proof (cases rule: sip_step.cases)
     show ?thesis by auto
   qed
 next
+  case (update_shard_snapshot_failed snapshot_id index shard before entry0 after previous)
+  from assms(2) update_shard_snapshot_failed have "entry \<in> set before
+                                                   \<or> entry = entry0
+                                                   \<or> entry \<in> set after"
+    by auto
+  then show ?thesis
+  proof (elim disjE)
+    assume "entry \<in> set before"
+    with update_shard_snapshot_failed show ?thesis
+      using assms(3) by (auto intro!: bexI[of _ entry])
+  next
+    assume "entry = entry0"
+    show ?thesis
+    proof (cases "key = (index, shard)")
+      case True
+      with update_shard_snapshot_failed \<open>entry = entry0\<close>
+      show ?thesis by auto
+    next
+      case False
+      with update_shard_snapshot_failed \<open>entry = entry0\<close> assms(3)
+      show ?thesis
+        by (auto simp: has_active_def intro!: bexI[of _ "entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_failed)\<rparr>"])
+    qed
+  next
+    assume "entry \<in> set after"
+    from hand_over_shard_active[OF this assms(3), of "(index, shard)" previous] update_shard_snapshot_failed
+    show ?thesis by auto
+  qed
+next
   case (finalize_snapshot_done snapshot_id generation before entry0 after)
   from assms(2) finalize_snapshot_done have member: "entry \<in> set before
                                                      \<or> entry = entry0
@@ -587,7 +616,7 @@ next
   proof
     assume "entry = entry0"
     from finalize_snapshot_done have comp: "completed entry0" by blast
-    with \<open>entry = entry0\<close> assms(3) show False unfolding completed_def has_active_def by blast
+    with \<open>entry = entry0\<close> assms(3) show False unfolding has_active_def using completed_not_init[OF comp] by blast
   qed
   with member have "entry \<in> set before \<or> entry \<in> set after" by blast
   then have mid: "\<exists>mid \<in> set (map (rewrite_generations entry0) before @ after).
@@ -628,7 +657,7 @@ next
   proof
     assume "entry = entry0"
     from finalize_snapshot_failed have comp: "completed entry0" by blast
-    with \<open>entry = entry0\<close> assms(3) show False unfolding completed_def has_active_def by blast
+    with \<open>entry = entry0\<close> assms(3) show False unfolding has_active_def using completed_not_init[OF comp] by blast
   qed
   with member have "entry \<in> set before \<or> entry \<in> set after" by blast
   then have mid: "\<exists>mid \<in> set (map (rewrite_generations entry0) before @ after).

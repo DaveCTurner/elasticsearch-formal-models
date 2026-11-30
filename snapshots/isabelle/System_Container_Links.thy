@@ -101,18 +101,18 @@ proof (intro allI impI)
                                                              \<and> has_active entry' (index, shard)"
           with named show ?thesis by auto
         next
-          assume "\<exists>generation. event = Some (Receive_shard_result
+          assume "\<exists>outcome. event = Some (Receive_shard_result
                               (Shard_snapshot_result
                                    (snapshot entry)
                                    (fst (index, shard))
                                    (snd (index, shard))
-                                   (Shard_snapshot_success generation)))"
-          then obtain generation where "event = Some (Receive_shard_result
+                                   outcome))"
+          then obtain outcome where "event = Some (Receive_shard_result
                               (Shard_snapshot_result
                                    (snapshot entry)
                                    index
                                    shard
-                                   (Shard_snapshot_success generation)))" by auto
+                                   outcome))" by auto
           from received[rule_format, OF this] obtain shard_after shared_after where
             "shard_snapshotter_step
                  (system_shard sys)
@@ -121,7 +121,7 @@ proof (intro allI impI)
                             (snapshot entry)
                             index
                             shard
-                            (Shard_snapshot_success generation)))
+                            outcome))
                  shard_after
                  shared_after"
             and "system_snapshot_statuses (system_common sys') = shard_snapshot_statuses shared_after" by blast
