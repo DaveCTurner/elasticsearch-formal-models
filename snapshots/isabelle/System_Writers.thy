@@ -135,7 +135,13 @@ next
 next
   case (delete_alone delete_after shared_after)
   then have "delete_writes participants sys sys'"
-    by (auto simp: delete_writes_def intro!: exI[of _ None] exI[of _ shared_after])
+    by (auto simp: delete_writes_def delete_fault_step_def intro!: exI[of _ None] exI[of _ shared_after])
+  then show ?thesis by simp
+next
+  case (delete_write_failed key delete_after shared_after sip_after)
+  then have "delete_writes participants sys sys'"
+    by (auto simp: delete_writes_def delete_fault_step_def
+        intro!: exI[of _ "Some (Delete_reported Delete_failed)"] exI[of _ shared_after] exI[of _ key])
   then show ?thesis by simp
 next
   case (removal_alone removal_after shared_after)
@@ -551,7 +557,9 @@ lemma delete_write_failed_fresh:
     and "chosen_uuids shared \<subseteq> chosen_uuids shared'"
 proof -
   from assms(2) obtain run rewrite_map names entries new_uuid repository_store' where
-    fresh: "new_uuid \<notin> chosen_uuids shared"
+    position: "local = Some (Rewrite_shards run rewrite_map)"
+    and read: "rewrite_map key = Some (Shard_read names entries)"
+    and fresh: "new_uuid \<notin> chosen_uuids shared"
     and written: "(Write_failed, repository_store') \<in>
         write_blob
             False
