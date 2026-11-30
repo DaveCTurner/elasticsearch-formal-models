@@ -907,7 +907,8 @@ lemma fail_shard_snapshot_effect:
          \<and> (shard_store shared' = shard_store shared
             \<or> (\<exists>blob_name content. shard_store shared' = (shard_store shared)(blob_name \<mapsto> content)
                                    \<and> blob_shard blob_name = Some (index, shard)
-                                   \<and> (shard_store shared blob_name \<noteq> None \<longrightarrow> overwrote_blob shared')))"
+                                   \<and> (shard_store shared blob_name \<noteq> None \<longrightarrow> overwrote_blob shared')))
+         \<and> (records (index, shard) = None \<longrightarrow> shard_store shared' = shard_store shared)"
   using assms unfolding fail_shard_snapshot_def
 proof (elim disjE)
   assume "fail_read_history snapshot index shard records shared records' shared'"
@@ -993,7 +994,7 @@ next
                                                                       shard
                                                                       snapshot) \<noteq> None)
                        \<rparr>)"
-    unfolding fail_write_shard_level_snapshot_blob_def abandon_shard_snapshot_def by blast
+    unfolding fail_write_shard_level_snapshot_blob_def by blast
   with failed_write_frame[OF written] show ?thesis unfolding answer_shard_status_def by auto
  next
   assume "abandon_shard_snapshot snapshot index shard records shared records' shared'"

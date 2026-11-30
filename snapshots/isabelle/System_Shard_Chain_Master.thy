@@ -226,6 +226,69 @@ proof -
     show ?thesis unfolding chain_facts_def
       by (rule disjI2, rule conjI[OF h_chain conjI[OF h_origin h_held]])
   next
+    case (mark_shard_missing before entry after index shard)
+    let ?failed = "entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_failed)\<rparr>"
+    have entries_eq: "entries state = before @ entry # after"
+      and init: "shards entry (index, shard) = Some (Shard_Snapshot_Status.Shard_init previous)"
+      and entries': "entries state' = before @ ?failed # hand_over_shard
+                                                             (index, shard)
+                                                             previous
+                                                             after"
+      and copy: "repository_shard_generations state' = repository_shard_generations state"
+      using mark_shard_missing by simp_all
+    have h_chain: "\<forall>key. shard_chain_ok
+                             store
+                             key
+                             (repository_shard_generations state' key)
+                             (entries state')"
+    proof
+      fix key
+      from chain[rule_format, of key] entries_eq have "shard_chain_ok
+                                                           store
+                                                           key
+                                                           (repository_shard_generations state key)
+                                                           (before @ entry # after)"
+        by simp
+      then show "shard_chain_ok store key (repository_shard_generations state' key) (entries state')"
+        using shard_chain_ok_failed[OF init, of store key "repository_shard_generations state key" before after]
+        by (simp add: entries' copy)
+    qed
+    have h_origin: "\<forall>entry' key shard_gen. entry' \<in> set (entries state')
+             \<longrightarrow> shards entry' key = Some (Shard_Snapshot_Status.Shard_success shard_gen)
+             \<longrightarrow> (\<exists>old \<in> set (entries state). snapshot old = snapshot entry'
+                                            \<and> (\<exists>old_gen. shards old key = Some (Shard_Snapshot_Status.Shard_success old_gen)))
+               \<and> shard_held state key shard_gen"
+    proof (intro allI impI)
+      fix entry' key shard_gen
+      assume member: "entry' \<in> set (entries state')"
+        and succ: "shards entry' key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+      from member entries' have "entry' \<in> set before
+                                 \<or> entry' = ?failed
+                                 \<or> entry' \<in> set (hand_over_shard (index, shard) previous after)"
+        by (simp add: entries') blast
+      then obtain old where old: "old \<in> set (entries state)" "snapshot old = snapshot entry'"
+        "shards old key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+      proof (elim disjE)
+        assume "entry' \<in> set before"
+        with succ entries_eq that show ?thesis by auto
+      next
+        assume "entry' = ?failed"
+        with succ entries_eq init that show ?thesis by (auto split: if_splits)
+      next
+        assume "entry' \<in> set (hand_over_shard (index, shard) previous after)"
+        from hand_over_shard_origin[OF this succ] entries_eq that
+        show ?thesis by auto
+      qed
+      then show "(\<exists>old \<in> set (entries state). snapshot old = snapshot entry'
+                                              \<and> (\<exists>old_gen. shards old key = Some (Shard_Snapshot_Status.Shard_success old_gen)))
+                 \<and> shard_held state key shard_gen"
+        unfolding shard_held_def by blast
+    qed
+    have h_held: "\<forall>key. shard_held state key (repository_shard_generations state' key)"
+      using copy by (simp add: shard_held_def)
+    show ?thesis unfolding chain_facts_def
+      by (rule disjI2, rule conjI[OF h_chain conjI[OF h_origin h_held]])
+  next
     case (delete_snapshots_add_to_waiting targets before deletion after)
     then show ?thesis by (intro unchanged) simp_all
   next

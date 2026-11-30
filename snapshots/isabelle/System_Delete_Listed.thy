@@ -607,6 +607,35 @@ next
     show ?thesis by auto
   qed
 next
+  case (mark_shard_missing before entry0 after index shard)
+  from assms(2) mark_shard_missing have "entry \<in> set before
+                                                   \<or> entry = entry0
+                                                   \<or> entry \<in> set after"
+    by auto
+  then show ?thesis
+  proof (elim disjE)
+    assume "entry \<in> set before"
+    with mark_shard_missing show ?thesis
+      using assms(3) by (auto intro!: bexI[of _ entry])
+  next
+    assume "entry = entry0"
+    show ?thesis
+    proof (cases "key = (index, shard)")
+      case True
+      with mark_shard_missing \<open>entry = entry0\<close>
+      show ?thesis by auto
+    next
+      case False
+      with mark_shard_missing \<open>entry = entry0\<close> assms(3)
+      show ?thesis
+        by (auto simp: has_active_def intro!: bexI[of _ "entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_failed)\<rparr>"])
+    qed
+  next
+    assume "entry \<in> set after"
+    from hand_over_shard_active[OF this assms(3), of "(index, shard)" previous] mark_shard_missing
+    show ?thesis by auto
+  qed
+next
   case (finalize_snapshot_done snapshot_id generation before entry0 after)
   from assms(2) finalize_snapshot_done have member: "entry \<in> set before
                                                      \<or> entry = entry0
@@ -768,6 +797,6 @@ lemma shard_result_removes_snapshot_statuses:
                shared'"
   shows "\<And>previous. Init_shard_snapshot_status snapshot_id index shard previous \<notin> shard_snapshot_statuses shared'"
   using assms
-  by (auto simp: shard_snapshotter_step_def report_shard_result_def fail_shard_snapshot_def fail_read_history_def fail_write_generation_def fail_upload_data_def fail_write_shard_level_snapshot_blob_def answer_shard_status_def)
+  by (auto simp: shard_snapshotter_step_def report_shard_result_def fail_shard_snapshot_def fail_read_history_def fail_write_generation_def fail_upload_data_def fail_write_shard_level_snapshot_blob_def abandon_shard_snapshot_def answer_shard_status_def)
 
 end

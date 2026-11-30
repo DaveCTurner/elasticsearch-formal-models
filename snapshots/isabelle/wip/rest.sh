@@ -22,4 +22,4 @@ for f in glob.glob('*.thy'):
 roots='session Snapshots_Rest = Snapshots_Base +\n  options [document = false]\n  theories\n'+''.join('    "%s"\n'%t for t in sys.argv[1:])
 open('wip/rest/ROOT','w').write(roots)
 P
-timeout ${T:-600} isabelle build -b -o threads=8 -o parallel_proofs=1 -o timeout=${T:-600} -o quick_and_dirty=${Q:-true} -d . -d wip/rest Snapshots_Rest 2>&1 | tail -${N:-40}
+timeout ${T:-600} isabelle build -b -o threads=8 -o parallel_proofs=1 -o timeout=${CT:-${T:-600}} -o quick_and_dirty=${Q:-true} -d . -d wip/rest Snapshots_Rest 2>&1 | tail -${N:-40}

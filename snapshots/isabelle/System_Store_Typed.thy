@@ -113,6 +113,9 @@ next
     show ?thesis
       by (insert hyp[unfolded fail_write_shard_level_snapshot_blob_def]; elim exE conjE; simp add: answer_shard_status_def;
           rule store_typed_write[OF assms(2) content_fits_generation(2)]; assumption)
+  next
+    assume "abandon_shard_snapshot snapshot index shard records shared records' shared'"
+    then show ?thesis using assms(2) by (auto simp: abandon_shard_snapshot_def answer_shard_status_def)
   qed
 qed
 

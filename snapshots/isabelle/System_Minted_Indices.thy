@@ -151,11 +151,18 @@ next
 next
   fix snapshot index shard
   assume "fail_shard_snapshot snapshot index shard records shared records' shared'"
-  from fail_shard_snapshot_effect[OF this] obtain operation where current: "records (index, shard) = Some operation"
+  from fail_shard_snapshot_effect[OF this] have none_same: "records (index, shard) = None \<Longrightarrow> shard_store shared' = shard_store shared"
     and store: "shard_store shared' = shard_store shared
                 \<or> (\<exists>written content. shard_store shared' = (shard_store shared)(written \<mapsto> content)
-                                     \<and> blob_shard written = Some (index, shard))" by blast
-  from store assms(2,3) current show ?thesis by (auto split: if_splits)
+                                     \<and> blob_shard written = Some (index, shard))" by blast+
+  show ?thesis
+  proof (cases "records (index, shard)")
+    case None
+    with none_same assms(2,3) show ?thesis by simp
+  next
+    case (Some operation)
+    with store assms(2,3) show ?thesis by (auto split: if_splits)
+  qed
 qed
 
 lemma finalizer_step_new_index_blob:

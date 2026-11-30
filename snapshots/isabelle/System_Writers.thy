@@ -245,7 +245,7 @@ lemma shard_step_chosen:
   unfolding shard_snapshotter_step_def start_shard_snapshot_def read_shard_generation_blob_def
     write_generation_blob_def upload_data_blob_def write_shard_level_snapshot_blob_def
     report_shard_result_def fail_shard_snapshot_def fail_read_history_def fail_write_generation_def
-    fail_upload_data_def fail_write_shard_level_snapshot_blob_def answer_shard_status_def
+    fail_upload_data_def fail_write_shard_level_snapshot_blob_def abandon_shard_snapshot_def answer_shard_status_def
   by auto
 
 lemma delete_step_chosen:

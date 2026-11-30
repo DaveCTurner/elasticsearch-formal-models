@@ -96,7 +96,7 @@ lemma shard_step_flight:
     write_generation_blob_def upload_data_blob_def write_shard_level_snapshot_blob_def
     report_shard_result_def write_blob_Write_succeeded write_blob_atomic_def write_blob_effect_def
     fail_shard_snapshot_def fail_read_history_def fail_write_generation_def fail_upload_data_def
-    fail_write_shard_level_snapshot_blob_def answer_shard_status_def
+    fail_write_shard_level_snapshot_blob_def abandon_shard_snapshot_def answer_shard_status_def
   by (elim disjE exE conjE) (auto split: if_splits option.splits)
 
 definition link_held_pending_blobs :: "system \<Rightarrow> bool"
