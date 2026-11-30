@@ -13,6 +13,25 @@ text \<open>
 \<close>
 
 text \<open>
+  A shard-confined blob that is present (complete) stays present while it stays stored: the
+  environment may remove it but not replace it, so it is never replaced by a partial blob.
+\<close>
+
+lemma present_blob_stays:
+  assumes "\<forall>blob_name. blob_shard blob_name \<noteq> None \<longrightarrow> store blob_name \<noteq> None \<longrightarrow>
+           store' blob_name = store blob_name \<or> store' blob_name = None"
+    and "blob_name \<in> present_blobs store" and "blob_shard blob_name \<noteq> None"
+    and "store' blob_name \<noteq> None"
+  shows "blob_name \<in> present_blobs store'"
+proof -
+  from assms(2) have old: "store blob_name \<noteq> None" "store blob_name \<noteq> Some partial_content"
+    by (simp_all add: present_blobs_def)
+  from assms(1)[rule_format, OF assms(3) old(1)] assms(4) have "store' blob_name = store blob_name"
+    by blast
+  with old show ?thesis by (simp add: present_blobs_def)
+qed
+
+text \<open>
   A shard generation blob that the environment does not remove, and whose data blobs it does not
   remove, is still complete. The environment writes nothing in a shard container, so what stays
   has its content.
@@ -51,9 +70,14 @@ proof -
   proof
     fix blob_name
     assume member: "blob_name \<in> stored_data_blobs index shard (listed_files entries)"
-    with present have "store blob_name \<noteq> None" by (auto simp: present_blobs_def)
-    with member assms(3) children show "blob_name \<in> present_blobs store'"
+    with present have old: "store blob_name \<noteq> None" "store blob_name \<noteq> Some partial_content"
       by (auto simp: present_blobs_def)
+    from member obtain data_uuid where "blob_name = Data_blob index shard data_uuid"
+      by (auto simp: stored_data_blobs_def)
+    with assms(2) old(1) have same: "store' blob_name = store blob_name \<or> store' blob_name = None"
+      by simp
+    from member assms(3) children old(1) have "store' blob_name \<noteq> None" by simp
+    with same old show "blob_name \<in> present_blobs store'" by (auto simp: present_blobs_def)
   qed
   with kept content show ?thesis by (auto simp: shard_generation_blob_ok_def)
 qed
@@ -91,9 +115,14 @@ proof -
   proof
     fix blob_name
     assume member: "blob_name \<in> stored_data_blobs index shard files"
-    with present have "store blob_name \<noteq> None" by (auto simp: present_blobs_def)
-    with member assms(3) children show "blob_name \<in> present_blobs store'"
+    with present have old: "store blob_name \<noteq> None" "store blob_name \<noteq> Some partial_content"
       by (auto simp: present_blobs_def)
+    from member obtain data_uuid where "blob_name = Data_blob index shard data_uuid"
+      by (auto simp: stored_data_blobs_def)
+    with assms(2) old(1) have same: "store' blob_name = store blob_name \<or> store' blob_name = None"
+      by simp
+    from member assms(3) children old(1) have "store' blob_name \<noteq> None" by simp
+    with same old show "blob_name \<in> present_blobs store'" by (auto simp: present_blobs_def)
   qed
   with kept content show ?thesis by (auto simp: shard_snapshot_blob_ok_def)
 qed
@@ -154,7 +183,17 @@ proof -
     from assigned[OF _ pend] Write_generation have "shard_assigned shared' snapshot index shard" by simp
     moreover have "stored_data_blobs index shard (listed_files history)
                      \<subseteq> present_blobs (shard_store shared')"
-      using present stays Write_generation by (auto simp: present_blobs_def)
+    proof
+      fix blob_name
+      assume member: "blob_name \<in> stored_data_blobs index shard (listed_files history)"
+      then obtain data_uuid where "blob_name = Data_blob index shard data_uuid"
+        by (auto simp: stored_data_blobs_def)
+      moreover from member present have old: "blob_name \<in> present_blobs (shard_store shared)" by blast
+      moreover from stays Write_generation member old
+      have "shard_store shared' blob_name \<noteq> None" by (auto simp: present_blobs_def)
+      ultimately show "blob_name \<in> present_blobs (shard_store shared')"
+        by (intro present_blob_stays[OF conf]) simp_all
+    qed
     ultimately show ?thesis using Write_generation by simp
   next
     case (Upload_data snapshot index shard new files outstanding history)
@@ -192,7 +231,17 @@ proof -
         with member covered show ?thesis by (auto simp: present_blobs_def)
       next
         case False
-        with member stays children Upload_data show ?thesis by (auto simp: present_blobs_def)
+        with member covered have "blob_name \<in> present_blobs (shard_store shared)
+            \<or> blob_name \<in> Data_blob index shard ` outstanding" by blast
+        then show ?thesis
+        proof (elim disjE)
+          assume old: "blob_name \<in> present_blobs (shard_store shared)"
+          from member obtain data_uuid where data: "blob_name = Data_blob index shard data_uuid"
+            by (auto simp: stored_data_blobs_def)
+          from stays member children Upload_data old have "shard_store shared' blob_name \<noteq> None"
+            by (auto simp: present_blobs_def)
+          with data present_blob_stays[OF conf old] show ?thesis by simp
+        qed blast
       qed
     qed
     have absent': "\<forall>uuid \<in> outstanding. shard_store shared' (Data_blob index shard uuid) = None"
