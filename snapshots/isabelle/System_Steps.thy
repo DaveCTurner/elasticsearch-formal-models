@@ -414,20 +414,6 @@ lemma init_status_not_clone:
                                                                        shard'"
   by simp
 
-lemma publish_statuses_subset: "statuses \<subseteq> publish_statuses entry index shard previous statuses"
-  by (cases "clone_source entry") (auto simp: publish_statuses_def)
-
-lemma publish_statuses_other:
-  assumes "\<forall>snapshot_id source_id index' shard'. status \<noteq> Clone_shard_status
-                                                              snapshot_id
-                                                              source_id
-                                                              index'
-                                                              shard'"
-  shows "status \<in> publish_statuses entry index shard previous statuses
-         \<longleftrightarrow> status = Init_shard_snapshot_status (snapshot entry) index shard previous
-           \<or> status \<in> statuses"
-  using assms by (cases "clone_source entry") (auto simp: publish_statuses_def)
-
 text \<open>
   The list that a repository cleanup fixes (@{text "BlobStoreRepository.cleanup"}, @{text runCleanup},
   @{text "BlobStoreRepository.java:1274-1297"} and @{text cleanupUnlinkedRootAndIndicesBlobs},
