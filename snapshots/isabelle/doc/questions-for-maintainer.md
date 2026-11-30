@@ -2,6 +2,38 @@
 
 Open questions that the modelling work raised and that only someone who knows the Java's intent can settle. Each says what the model currently assumes, so the work can go on. Answer by editing the entry (status, answer, date) or in the decision log. Newest last.
 
+## Summary for the maintainer (after M7)
+
+Open questions (the entries below give the trace and the detail):
+
+| Id | Question in one line | What the model assumes meanwhile | Settled by |
+| --- | --- | --- | --- |
+| Q1 | After an indeterminate root write failure, does the next waiting write fail once under the JAVA-6 fix (D80)? | Yes: it fails once, the caller retries on the adopted data | M11 (takeover and the new master's write queue), or your answer |
+| Q2 | May a later shard history name a snapshot that is in no root data after a failed finalize hands its generations over? | Yes (superset allowed: histories name snapshots that were created) | M9 (the shard statuses and failures) |
+| Q3 | After an ambiguously failed delete and the resolution, may a later shard history still name the deleted snapshot? | Yes, an accepted leak | M9 |
+| Q4 | Can a restore start while a failed delete's root lies above the safe generation (JAVA-13)? | No: `restore_starts_safe` requires `pending = generation` (A13) | M18 (restores that never fail) |
+| Q5 | Can two snapshots of one name reach the repository data after an ambiguous finalize (JAVA-14)? | No: `create_name_ok` refuses names of unresolved data (A14) | kept as a guard until you answer |
+| Q6 | Is an overwrite with `failIfAlreadyExists = false` atomic on the file-system container (JAVA-5)? | Yes (A9); the model treats every store type as the weakest case only for creates | M12 (store-weakening sweep) |
+
+Candidate Java issues (status in `JAVA_ISSUES.md`; the proofs assume the fixed behaviour where a fix is named):
+
+| Id | One line | What the model assumes meanwhile | Settled by |
+| --- | --- | --- | --- |
+| JAVA-1 | shard generation recorded after a failed shard snapshot | not modelled | M9 |
+| JAVA-2 | late status from a replaced or disconnected data node | not modelled | M9 |
+| JAVA-4 | partial blobs under a final name (file-system container) | partial create allowed, referenced blobs complete by ordering; root blob atomic (A15) | M12 |
+| JAVA-5 | overwrite of a blob named after a snapshot id (Q6) | atomic (A9) | M12 |
+| JAVA-6 | root generation resolved before writes (confirmed upstream) | fixed (the resolution is a system step) | none |
+| JAVA-7 | work lost in a full-cluster restart | not modelled | M16 |
+| JAVA-8 | stale create retry with the request's uuid | fixed: the retry is a second create with a fresh id (A3) | none |
+| JAVA-9 | a restore can fail when a delete races its reads | `restore_starts_safe` | M18 |
+| JAVA-10 | a create can reuse the index id of a container a delete drops | fixed (A11) | M17 |
+| JAVA-12 | create data not checked against the repository metadata | `create_indices_ok` | M17 |
+| JAVA-13 | a restore starts on data an ambiguous delete superseded (Q4) | guard (A13) | M18 |
+| JAVA-14 | the snapshot name is checked at start, not at finalize (Q5) | guard (A14) | your answer |
+
+JAVA-3 and JAVA-11 are recorded as not an issue (their proofs are an obligation: JAVA-3 at M8, JAVA-11 at M11).
+
 ## Q1. After an indeterminate root write failure, does the next waiting write always fail once under the JAVA-6 fix? (raised in M7.1, D80)
 
 The JAVA-6 fix from upstream issue #165731 resolves the root generation before any write when `pending > safe`: it lists the root blobs, takes the greatest generation in `[safe, pending]`, reads it and makes it the safe generation, copying forward
