@@ -4,5 +4,7 @@ lemma link_success_blobs_initial L14-L17
 lemma success_origin L19-L170
 lemma link_success_blobs_step L172-L256
 lemma chain_results_ok L268-L332
-definition live_set L342-L343
-lemma live_set_initial L345-L349
+definition link_unresolved L349-L357
+lemma link_unresolved_initial L359-L365
+definition live_set L367-L371
+lemma live_set_initial L373-L378

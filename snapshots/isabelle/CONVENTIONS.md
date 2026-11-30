@@ -73,6 +73,7 @@ snapshots/isabelle/
   Root_Protocol_Faults.thy   the root protocol under an ambiguous write and the resolution of the root generation (RP-G4, RP-G7), a layered guarantee
   Finalizer_Faults.thy   the finalizer under a failed write (FN-G3), a layered guarantee
   Delete_Snapshots_Faults.thy   the delete under a failed write (DC-G3), a layered guarantee
+  (the failure rules of these three components, the adoption of a resolved root generation and the member clauses `link_unresolved_*` are in the system theories: `System_Steps`, `System_Unresolved_Roots`, `System_Unresolved_Steps`, `System_Sound_History`)
   Root_Protocol_Rely.thy  a step that satisfies the rely keeps the guarantee (the environment obligation)
   Root_Protocol_Steps.thy   one preservation lemma per rule (the local-step obligation)
   Root_Protocol_Guarantees.thy   the three obligations, the guarantee in every reachable state, RP-G1 to RP-G6, RP-G8,

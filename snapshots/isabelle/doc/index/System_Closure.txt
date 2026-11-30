@@ -12,6 +12,6 @@ lemma root_fault_closure L128-L146
 lemma finalize_closure L148-L160
 lemma delete_closure L162-L174
 lemma restore_closure L176-L188
-lemma live_set_base_step L190-L253
-lemma live_set_step L261-L335
-lemma obligation_removal_container_blobs_unprotected L344-L385
+lemma live_set_base_step L190-L257
+lemma live_set_step L265-L348
+lemma obligation_removal_container_blobs_unprotected L357-L398

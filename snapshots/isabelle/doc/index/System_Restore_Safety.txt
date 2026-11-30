@@ -5,9 +5,9 @@ theorem restore_writes_nothing(2) L31-L35
 theorem restore_footprint_present_and_kept(1) L44-L71
 theorem restore_footprint_present_and_kept(2) L44-L71
 theorem restore_reads_present_blobs L78-L94
-theorem restoring_snapshot_not_delete_target(1) L102-L132
-theorem restoring_snapshot_not_delete_target(2) L102-L132
-theorem restoring_snapshot_not_delete_target(3) L102-L132
-theorem restoring_snapshot_not_delete_target(4) L102-L132
-theorem restoring_snapshot_stays(1) L139-L158
-theorem restoring_snapshot_stays(2) L139-L158
+theorem restoring_snapshot_not_delete_target(1) L102-L129
+theorem restoring_snapshot_not_delete_target(2) L102-L129
+theorem restoring_snapshot_not_delete_target(3) L102-L129
+theorem restoring_snapshot_not_delete_started L131-L150
+theorem restoring_snapshot_stays(1) L157-L176
+theorem restoring_snapshot_stays(2) L157-L176

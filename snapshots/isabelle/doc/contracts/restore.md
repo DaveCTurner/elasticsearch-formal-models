@@ -103,3 +103,7 @@ as in the Java.
 ## Assumptions and Java issues this contract depends on (M6-C)
 
 A9 (RS-R4: metadata blobs are replaced atomically by another valid capture, RS-G5), **JAVA-9** (a restore reads the data of the master's safe generation before it sets the in-use marker; encoded as the guard `restore_starts_safe`, which hides the Java's failure outcome; settled in M18), A3 and JAVA-8 (RS-R3 through the delete's protected set). The use-case theorems `restore_reads_present_blobs` and `restore_footprint_present_and_kept` hold for the executions in which the guard holds.
+
+## Faults (M7.1)
+
+A restore starts only when `pending = generation` (A13, `restore_starts_safe`; JAVA-13 candidate, question Q4): an ambiguously failed delete leaves its root blob above the safe generation, and the adoption of that blob would drop an index under a restore that started on the old data. `link_restore_rows` and the restore rows of unresolved data (`link_unresolved_rows`) say that a running restore's snapshot and rows are in every adoptable data.

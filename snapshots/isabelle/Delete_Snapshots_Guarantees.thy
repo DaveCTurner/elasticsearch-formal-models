@@ -510,7 +510,12 @@ qed
 subsection \<open>Nothing leaks, as far as the model can say\<close>
 
 lemma delete_published_to_report:
-  assumes "delete_step local shared (Some (Delete_published (Published new_generation) preserved)) local' shared'"
+  assumes "delete_step
+               local
+               shared
+               (Some (Delete_published (Published new_generation) preserved))
+               local'
+               shared'"
   shows "\<exists>run rewrite_map new_data removals.
            local' = Some (Report_deleted run rewrite_map new_data new_generation removals)"
   using assms by (auto simp: delete_step_def delete_receive_published_def)

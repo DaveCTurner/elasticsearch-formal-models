@@ -5,6 +5,6 @@ lemma delete_step_live L77-L104
 lemma system_step_finalizer L107-L155
 lemma system_step_deleter L157-L195
 lemma live_indices_step L202-L309
-definition container_links L314-L319
-lemma container_links_initial L321-L326
-lemma container_links_step L328-L346
+definition container_links L314-L320
+lemma container_links_initial L322-L327
+lemma container_links_step L329-L348

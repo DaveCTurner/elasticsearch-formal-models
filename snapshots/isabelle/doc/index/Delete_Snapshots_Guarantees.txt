@@ -17,3 +17,5 @@ theorem dc_g6_removals_unreferenced(1) L474-L491
 theorem dc_g6_removals_unreferenced(2) L474-L491
 theorem dc_g6_removals_unreferenced(3) L474-L491
 theorem dc_g1_removals_fixed L498-L508
+lemma delete_published_to_report L512-L521
+lemma delete_step_to_await_map L523-L532

@@ -10,7 +10,7 @@ lemma finalizer_fault_step_store(1) L184-L210
 lemma finalizer_fault_step_store(2) L184-L210
 lemma finalizer_fault_step_chosen L212-L229
 lemma finalizer_fault_step_failure_ends L231-L243
-lemma finalizer_fault_step_publish_failed L247-L256
-lemma finalizer_fault_step_failure_writing L258-L277
-theorem finalizer_fault_step_guarantee L279-L291
-lemma fn_g3_failed_finalize_ends L298-L308
+lemma finalizer_fault_step_publish_failed L247-L257
+lemma finalizer_fault_step_failure_writing L259-L278
+theorem finalizer_fault_step_guarantee L280-L292
+lemma fn_g3_failed_finalize_ends L299-L309

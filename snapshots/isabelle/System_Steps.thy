@@ -226,9 +226,9 @@ definition create_name_ok :: "system \<Rightarrow> sip_event option \<Rightarrow
               repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
                 = Some repository_data
               \<longrightarrow> snapshot_name_of snapshot_id \<notin> snapshot_name_of ` snapshots repository_data)
-       \<and> (\<forall>snapshot_id keys. event = Some (Create_snapshot snapshot_id keys)
-            \<longrightarrow> (\<forall>repository_data \<in> system_unresolved sys.
-                  snapshot_name_of snapshot_id \<notin> snapshot_name_of ` snapshots repository_data)))"
+         \<and> (\<forall>snapshot_id keys. event = Some (Create_snapshot snapshot_id keys)
+              \<longrightarrow> (\<forall>repository_data \<in> system_unresolved sys.
+                    snapshot_name_of snapshot_id \<notin> snapshot_name_of ` snapshots repository_data)))"
 
 text \<open>
   The result that the master records when it accepts a shard's report: the generation the shard
@@ -251,8 +251,8 @@ definition restore_starts_safe :: "system \<Rightarrow> restore_local \<Rightarr
        \<longrightarrow> restore_runs (system_restore sys) key \<noteq> Some run
        \<longrightarrow> repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
              = Some (restore_run_data run)
-           \<and> pending_generation (system_metadata (system_common sys))
-               = generation (system_metadata (system_common sys)))"
+         \<and> pending_generation (system_metadata (system_common sys))
+             = generation (system_metadata (system_common sys)))"
 
 text \<open>
   The blobs that a failed finalize may leave behind: the metadata blobs of the snapshot that it was
@@ -288,8 +288,7 @@ text \<open>
 definition adopted_handed ::
   "sip_state \<Rightarrow> repository_data \<Rightarrow> (shard_key \<times> shard_generation) set"
   where "adopted_handed state repository_data =
-    {(key, repository_shard_generations state key) | key.
-       repository_shard_generations state key \<noteq> delete_done_shard_generations repository_data key}"
+    {(key, repository_shard_generations state key) | key. repository_shard_generations state key \<noteq> delete_done_shard_generations repository_data key}"
 
 text \<open>
   The blobs that a failed delete may leave behind: the shard generation blobs it wrote before the

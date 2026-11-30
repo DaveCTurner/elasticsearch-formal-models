@@ -988,7 +988,8 @@ proof (intro allI impI)
         then have atd: "repository_data_at (system_store (system_common sys))
                           (safe_generation (system_sip sys)) = Some adopted"
           using register[unfolded link_register_safe_def] by (simp add: register_data_def)
-        from unused[unfolded link_cleanup_unused_def, rule_format, OF old member atd] same show ?thesis by simp
+        from unused[unfolded link_cleanup_unused_def, rule_format, OF old member atd] same
+        show ?thesis by simp
       next
         assume "adopted \<in> system_unresolved sys"
         from unresolved_cleanup[unfolded link_unresolved_cleanup_def, rule_format, OF this old member] same

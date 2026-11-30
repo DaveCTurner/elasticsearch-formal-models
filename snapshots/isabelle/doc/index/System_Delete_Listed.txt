@@ -17,6 +17,6 @@ definition has_active L484-L485
 lemma hand_over_shard_active L487-L512
 lemma start_queued_shards_active L514-L534
 lemma rebase_entries_active L536-L540
-lemma sip_step_active_stays L542-L679
-lemma system_snapshot_statuses_new L681-L726
-lemma shard_result_removes_snapshot_statuses L728-L737
+lemma sip_step_active_stays L542-L684
+lemma system_snapshot_statuses_new L686-L731
+lemma shard_result_removes_snapshot_statuses L733-L742

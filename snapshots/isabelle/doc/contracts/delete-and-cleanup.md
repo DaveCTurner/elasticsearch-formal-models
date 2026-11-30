@@ -184,3 +184,7 @@ fixed, and the blobs and containers still to do) and a ghost of the lists receiv
 - The overlap of two cleanup records (the next finalize's list may name blobs of the one still pending) is safe because
   deleting an absent blob is a no-op (BC-G4). The protected set was shown to cover it only for the two kinds.
 - A finalize's cleanup tail abandoned by a master change (MT-G3) leaves obsolete blobs forever. Not a safety matter.
+
+## Faults (M7.1)
+
+The shard generation write may fail (`delete_write_shard_generation_failed`) and the root's answer may be `Publish_failed` (`delete_receive_publish_failed`); the position ends (DC-G3, `dc_g3_failed_delete_ends`) and the written generation blobs are orphans (leaked, D81). A failed publish is the joint `root_fail_answer_delete` (D93): the delete's new data joins `system_unresolved` and the master's `finish_delete_failed` keeps the delete's ids and starts queued shards from the unchanged data. While the delete runs, `link_delete_retained` and `link_delete_unheld` (D101) say that its fresh shard generations are used, hold the retained listing and are named by no entry; if the delete's root blob landed and is adopted (Q3, accepted leak), the data of the delete becomes the data at the safe generation without the delete having reported done.

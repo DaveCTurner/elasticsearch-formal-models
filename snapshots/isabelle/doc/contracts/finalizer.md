@@ -153,3 +153,7 @@ outlives the finalize and overlaps the next snapshot, with one blob deleted per 
 - The cleanup list is computed at the commit step from the data FN read at the start (the Java's local `existingRepositoryData`, which is
   the same immutable value; the Java computes it after `onResponse`, in local computation). Sound only while FN-R4 holds, so a concurrent finalize or a stale master needs this
   revisited (M7).
+
+## Faults (M7.1)
+
+The metadata blob write may fail (`finalize_write_metadata_blob_failed`) and the root's answer may be `Publish_failed` (`finalize_receive_publish_failed`); the position then ends and the finalizer reports `Finalize_failure_reported` (FN-G3, `fn_g3_failed_finalize_ends`). Blobs written so far stay as orphans (leaked, D81). In the system the failed publish is the joint `root_fail_answer_finalize`: the new data goes into the ghost `system_unresolved` while `generation < pending` (the root blob may have landed, so the next write's resolution may adopt it, A9 and JAVA-6), and the master's `finalize_snapshot_failed` hands the failed snapshot's shard generations to the queued entries (`removeFailedSnapshotFromClusterState`).

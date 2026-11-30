@@ -76,12 +76,19 @@ lemma safe_data_step:
                \<and> repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys'))
                    = Some new_data)
          \<or> (\<exists>new_data. new_data \<in> system_unresolved sys
-               \<and> ((\<exists>snapshot_id results metas. snapshot_id \<notin> snapshots data
-                      \<and> new_data = add_snapshot snapshot_id results metas data)
-                  \<or> (\<exists>(run :: delete_run) rewrite_map. data = run_old run
-                         \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) data))
-               \<and> repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys'))
-                   = Some new_data)"
+                       \<and> ((\<exists>snapshot_id results metas. snapshot_id \<notin> snapshots data
+                                                       \<and> new_data = add_snapshot
+                                                                        snapshot_id
+                                                                        results
+                                                                        metas
+                                                                        data)
+                          \<or> (\<exists>(run :: delete_run) rewrite_map. data = run_old run
+                                                               \<and> new_data = remove_snapshots
+                                                                                (run_targets run)
+                                                                                (rewrite_updates rewrite_map)
+                                                                                data))
+                       \<and> repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys'))
+                           = Some new_data)"
 proof -
   from system_guarantee_and_live_set[OF reachable]
   have guarantee: "system_guarantee sys" and live: "live_set sys" by blast+
@@ -346,11 +353,18 @@ proof -
       by (auto simp: finalized_def)
   next
     assume "\<exists>new_data. new_data \<in> system_unresolved sys
-               \<and> ((\<exists>snapshot_id results metas. snapshot_id \<notin> snapshots data
-                      \<and> new_data = add_snapshot snapshot_id results metas data)
-                  \<or> (\<exists>(run :: delete_run) rewrite_map. data = run_old run
-                         \<and> new_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) data))
-               \<and> repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some new_data"
+                       \<and> ((\<exists>snapshot_id results metas. snapshot_id \<notin> snapshots data
+                                                       \<and> new_data = add_snapshot
+                                                                        snapshot_id
+                                                                        results
+                                                                        metas
+                                                                        data)
+                          \<or> (\<exists>(run :: delete_run) rewrite_map. data = run_old run
+                                                               \<and> new_data = remove_snapshots
+                                                                                (run_targets run)
+                                                                                (rewrite_updates rewrite_map)
+                                                                                data))
+                       \<and> repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some new_data"
     then obtain new_data where member_new: "new_data \<in> system_unresolved sys"
       and at': "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some new_data"
       by blast

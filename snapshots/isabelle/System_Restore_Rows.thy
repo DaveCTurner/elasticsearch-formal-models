@@ -450,12 +450,12 @@ proof (intro allI impI)
                   root_after
                   shared_after"
       and eq: "sys' = sys\<lparr>
-                 system_root       := root_after,
-                 system_sip        := sip_after,
-                 system_handed     := system_handed sys \<union> adopted_handed (system_sip sys) repository_data,
-                 system_unresolved := {},
-                 system_common     := root_inject shared_after (system_common sys)
-               \<rparr>" by blast
+        system_root       := root_after,
+        system_sip        := sip_after,
+        system_handed     := system_handed sys \<union> adopted_handed (system_sip sys) repository_data,
+        system_unresolved := {},
+        system_common     := root_inject shared_after (system_common sys)
+      \<rparr>" by blast
     from eq have common: "system_common sys' = root_inject shared_after (system_common sys)"
       and restores: "system_restore sys' = system_restore sys" by simp_all
     from adoption_register[OF assms(1) unresolved rstep common]

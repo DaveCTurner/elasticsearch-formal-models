@@ -13,8 +13,8 @@ lemma delete_emit_position_ok L122-L131
 lemma link_flight_removals_step L133-L363
 lemma generation_blobs_kind L365-L371
 lemma cleanup_pending_disjoint L373-L403
-lemma link_held_pending_blobs_step L405-L514
-lemma link_held_pending_blobs_initial L516-L521
-lemma link_held_pending_split L523-L525
-definition live_set_held L536-L552
-lemma live_set_held_initial L554-L562
+lemma link_held_pending_blobs_step L405-L515
+lemma link_held_pending_blobs_initial L517-L522
+lemma link_held_pending_split L524-L526
+definition live_set_held L537-L553
+lemma live_set_held_initial L555-L563

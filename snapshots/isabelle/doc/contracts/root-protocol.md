@@ -166,3 +166,7 @@ as a written generation: that is the decision the open question below leaves to 
 ## Assumptions and Java issues this contract depends on (M6-C)
 
 A2 (cluster-state updates are linearizable, one master: RP-R1, by construction until M7), A9 (overwrites and reads are atomic, RP-R6 has no user), **JAVA-6** (the root generation is resolved before a write: the model reads `pending` from the cluster state inside the task, RP-G1 and `link_expected_safe`; the resolution rule RP-G7 is built in M7), A10 for RP-G8 (the safe generation is the only readable one until M8). Joint commit (D68): `root_publish_finalize` and `root_publish_delete` make the register and the master's safe generation change in one step.
+
+## Faults (M7.1)
+
+Positions `Fail_publish` (a failed or ambiguous `writeIndexGen`), `Resolve_list`, `Resolve_read`, `Resolve_adopt`, `Resolve_copy`; events `Publish_failed` and `Root_resolved`; the claim requires `pending = generation`. RP-G4: a failed write may leave an orphan root blob. RP-G7 (JAVA-6, assumed as a Java change): before a write when `pending > generation` the master lists the root generations (`list_blobs_by_prefix`, A8), reads the latest and adopts it or copies the safe data above it; `rp_g7_resolution`. `root_guarantee` gains `unresolved_intact` and `written_roots_present` (`root_fault_guarantee`). In the system the failure and resolution steps are `root_fault_alone`, the `Publish_failed` joints and `root_resolve_adopt`, and `root_protects` includes `unresolved_blobs`.

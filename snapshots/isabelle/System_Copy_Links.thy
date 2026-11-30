@@ -637,12 +637,12 @@ definition link_unresolved_cleanup :: "system \<Rightarrow> bool"
     (\<forall>repository_data snapshot_id expected existing new_data published cleanup_list index shard uuid.
        repository_data \<in> system_unresolved sys
        \<longrightarrow> system_finalize sys = Some (Emit_cleanup_list
-                                       snapshot_id
-                                       expected
-                                       existing
-                                       new_data
-                                       published
-                                       cleanup_list)
+                                         snapshot_id
+                                         expected
+                                         existing
+                                         new_data
+                                         published
+                                         cleanup_list)
        \<longrightarrow> Shard_generation_blob index shard uuid \<in> cleanup_list
        \<longrightarrow> shard_generations repository_data index shard \<noteq> Some (Shard_generation uuid))"
 

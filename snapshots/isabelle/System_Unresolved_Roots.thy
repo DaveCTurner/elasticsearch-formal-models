@@ -89,13 +89,13 @@ definition link_unresolved_roots :: "system \<Rightarrow> bool"
      \<and> (system_unresolved sys \<noteq> {}
         \<longrightarrow> generation (system_metadata (system_common sys))
               < pending_generation (system_metadata (system_common sys))
-            \<and> root_quiet_operation (root_operation (system_root sys)))
+          \<and> root_quiet_operation (root_operation (system_root sys)))
      \<and> (\<forall>root_generation repository_data.
           generation (system_metadata (system_common sys)) < root_generation
           \<longrightarrow> repository_data_at (system_store (system_common sys)) root_generation = Some repository_data
           \<longrightarrow> adoptable_data sys repository_data
-              \<or> (root_writing_operation (root_operation (system_root sys))
-                 \<and> awaiting_data sys repository_data))
+            \<or> (root_writing_operation (root_operation (system_root sys))
+               \<and> awaiting_data sys repository_data))
      \<and> (root_failing_operation (root_operation (system_root sys))
         \<longrightarrow> generation (system_metadata (system_common sys))
               < pending_generation (system_metadata (system_common sys))
@@ -120,7 +120,8 @@ lemma root_adopt_candidate:
              (system_root sys)
              (root_view (system_common sys))
              (Some (Root_resolved candidate repository_data))
-             root_after shared_after"
+             root_after
+             shared_after"
   shows "repository_data_at (system_store (system_common sys)) candidate = Some repository_data
          \<and> generation (system_metadata (system_common sys)) \<le> candidate
          \<and> adoptable_data sys repository_data"
@@ -131,8 +132,10 @@ proof -
   from assms(1) have "root_fault_clauses (system_root sys) (root_view (system_common sys))"
     by (simp add: system_guarantee_def)
   from this[unfolded root_fault_clauses_def] op
-  have "root_resolution_ok (root_store (root_view (system_common sys)))
-          (root_metadata (root_view (system_common sys))) (Resolve_adopt latest candidate repository_data)"
+  have "root_resolution_ok
+            (root_store (root_view (system_common sys)))
+            (root_metadata (root_view (system_common sys)))
+            (Resolve_adopt latest candidate repository_data)"
     by blast
   then have ok: "latest \<le> candidate"
     "generation (system_metadata (system_common sys)) \<le> candidate"
@@ -151,7 +154,8 @@ proof -
     with ok(2) have above: "generation (system_metadata (system_common sys)) < candidate" by simp
     from assms(2)[unfolded link_unresolved_roots_def] above at op
     have "adoptable_data sys repository_data
-          \<or> (root_writing_operation (root_operation (system_root sys)) \<and> awaiting_data sys repository_data)"
+          \<or> (root_writing_operation (root_operation (system_root sys))
+             \<and> awaiting_data sys repository_data)"
       by blast
     with op show ?thesis using at ok(2) by (auto simp: root_writing_operation_def)
   qed
@@ -167,9 +171,12 @@ definition link_unresolved_shape :: "system \<Rightarrow> bool"
     (\<forall>repository_data old. repository_data \<in> system_unresolved sys
        \<longrightarrow> register_data sys = Some old
        \<longrightarrow> (\<exists>snapshot_id results metas. snapshot_id \<notin> snapshots old
-                \<and> repository_data = add_snapshot snapshot_id results metas old)
+                                      \<and> repository_data = add_snapshot snapshot_id results metas old)
          \<or> (\<exists>(run :: delete_run) rewrite_map. old = run_old run
-                \<and> repository_data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) old))"
+                                              \<and> repository_data = remove_snapshots
+                                                                      (run_targets run)
+                                                                      (rewrite_updates rewrite_map)
+                                                                      old))"
 
 lemma link_unresolved_shape_initial:
   assumes "system_initial sys"
@@ -184,19 +191,22 @@ text \<open>
 lemma adoption_register:
   assumes "system_guarantee sys" and "link_unresolved_roots sys"
     and rstep: "root_fault_step
-             (system_root sys)
-             (root_view (system_common sys))
-             (Some (Root_resolved candidate repository_data))
-             root_after shared_after"
+                    (system_root sys)
+                    (root_view (system_common sys))
+                    (Some (Root_resolved candidate repository_data))
+                    root_after
+                    shared_after"
     and common: "system_common sys' = root_inject shared_after (system_common sys)"
-  shows "register_data sys' = Some repository_data \<and> adoptable_data sys repository_data
+  shows "register_data sys' = Some repository_data
+         \<and> adoptable_data sys repository_data
          \<and> generation (system_metadata (system_common sys')) = candidate
          \<and> system_store (system_common sys') = system_store (system_common sys)"
 proof -
   from root_adopt_candidate[OF assms(1,2) rstep]
   have at: "repository_data_at (system_store (system_common sys)) candidate = Some repository_data"
     and adopt: "adoptable_data sys repository_data" by simp_all
-  from root_fault_step_resolved[OF rstep, unfolded root_resolve_adopt_def] obtain latest metadata' where
+  from root_fault_step_resolved[OF rstep, unfolded root_resolve_adopt_def]
+  obtain latest metadata' where
     task: "(True, metadata') = resolve_generation_task candidate (root_metadata (root_view (system_common sys)))"
     and sh: "shared_after = (root_view (system_common sys))\<lparr>root_metadata := metadata'\<rparr>"
     by blast

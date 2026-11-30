@@ -2,6 +2,6 @@
 theorem generations_ordered(1) L20-L31
 theorem generations_ordered(2) L20-L31
 theorem safe_generation_never_decreases L37-L52
-theorem finalized_snapshot_shards_immutable L62-L131
-theorem finalized_snapshot_blobs_present L139-L154
-theorem finalized_snapshot_blobs_never_change L163-L177
+theorem finalized_snapshot_shards_immutable L62-L184
+theorem finalized_snapshot_blobs_present L193-L208
+theorem finalized_snapshot_blobs_never_change L217-L231

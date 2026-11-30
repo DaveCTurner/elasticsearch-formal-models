@@ -423,7 +423,12 @@ lemma system_step_sip_generations:
                  \<and> (\<forall>generation new_shard_generations.
                       event = Some (Receive_delete_published generation new_shard_generations)
                       \<longrightarrow> (\<exists>run rewrite_map new_data published removals.
-                             system_delete sys' = Some (Report_deleted run rewrite_map new_data published removals)))"
+                             system_delete sys' = Some (Report_deleted
+                                                            run
+                                                            rewrite_map
+                                                            new_data
+                                                            published
+                                                            removals)))"
   using assms
 proof (cases rule: system_step.cases)
   case (sip_alone event sip_after)
@@ -1002,7 +1007,8 @@ text \<open>
 \<close>
 
 definition unheld_generation :: "sip_state \<Rightarrow> shard_key \<Rightarrow> shard_generation \<Rightarrow> bool"
-  where "unheld_generation sip key shard_gen = (shard_gen = New_shard_generation \<or> \<not> shard_held sip key shard_gen)"
+  where "unheld_generation sip key shard_gen = (shard_gen = New_shard_generation
+                                                \<or> \<not> shard_held sip key shard_gen)"
 
 definition link_handed_copy :: "system \<Rightarrow> bool"
   where "link_handed_copy sys =
@@ -1016,7 +1022,10 @@ definition link_handed_copy :: "system \<Rightarrow> bool"
              key
              (delete_done_shard_generations repository_data key)
              (repository_shard_generations (system_sip sys) key)
-         \<and> unheld_generation (system_sip sys) key (delete_done_shard_generations repository_data key))"
+         \<and> unheld_generation
+               (system_sip sys)
+               key
+               (delete_done_shard_generations repository_data key))"
 
 lemma link_handed_copy_initial:
   assumes "system_initial sys"
@@ -1042,7 +1051,10 @@ definition link_unresolved_copy :: "system \<Rightarrow> bool"
                     key
                     (delete_done_shard_generations repository_data key)
                     (repository_shard_generations (system_sip sys) key)
-                \<and> unheld_generation (system_sip sys) key (delete_done_shard_generations repository_data key)))"
+                \<and> unheld_generation
+                      (system_sip sys)
+                      key
+                      (delete_done_shard_generations repository_data key)))"
 
 lemma link_unresolved_copy_initial:
   assumes "system_initial sys"
@@ -1059,16 +1071,27 @@ text \<open>
 definition link_delete_retained :: "system \<Rightarrow> bool"
   where "link_delete_retained sys =
     (\<forall>run rewrite_map new_data key update retained blobs.
-       system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data)
+       system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                     run
+                                     rewrite_map
+                                     new_data)
        \<longrightarrow> rewrite_map key = Some (Shard_rewritten update retained blobs)
        \<longrightarrow> delete_done_shard_generations (run_old run) key \<in> used_generations sys
-         \<and> (\<forall>listing. generation_entries (system_store (system_common sys)) key
-                            (delete_done_shard_generations (run_old run) key) = Some listing
+         \<and> (\<forall>listing. generation_entries
+                          (system_store (system_common sys))
+                          key
+                          (delete_done_shard_generations (run_old run) key)
+                      =
+                       Some listing
                         \<longrightarrow> retained \<subseteq>\<^sub>m listing)
          \<and> (\<forall>uuid. update = Updated_shard_generation uuid
                 \<longrightarrow> Shard_generation uuid \<in> used_generations sys
-                  \<and> (\<forall>listing. generation_entries (system_store (system_common sys)) key
-                                     (Shard_generation uuid) = Some listing
+                  \<and> (\<forall>listing. generation_entries
+                                   (system_store (system_common sys))
+                                   key
+                                   (Shard_generation uuid)
+                               =
+                                Some listing
                                  \<longrightarrow> listing = retained)))"
 
 lemma link_delete_retained_initial:

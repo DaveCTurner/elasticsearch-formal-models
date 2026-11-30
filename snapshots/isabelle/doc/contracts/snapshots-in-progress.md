@@ -177,3 +177,7 @@ because the monolith is sequential (status.md, last section), not because of the
   changes one shard's status and, in the same step, removes the data node's record. It is SIP's `shard_snapshot_result`
   and SH's completion message, one event seen from both sides. The SIP machine has it as `Receive_shard_result`
   (`update_shard_snapshot_status`), which does SIP's side only; joining the two sides is the system layer's job (M6).
+
+## Faults (M7.1)
+
+New rules: `finalize_snapshot_failed` (event `Receive_finalize_response (Finalize_failed ...)`: the entry is removed, its shard generations are handed to the entries behind it and to the master's copy), `finish_delete_failed` (event `Receive_delete_failed`: the delete entry goes, the ids stay) and `resolve_safe_generation` (event `Receive_root_resolved`: the safe generation becomes the candidate, `rebase_entries` and `rebase_deletions` move the entries and deletions from the old safe generation, the copy is left alone). A write slot may therefore be stale: `write_slot_exclusion` is `generation <= safe_generation`, and `sip_g5_one_root_writer`, `at_most_one_root_writer`, `finalizes_serialised` and `sip_guarantee_write_task` are restated against it (D94). Create refuses the name of unresolved data (A14, JAVA-14 candidate).
