@@ -368,6 +368,36 @@ definition rely_root_references_stay :: "root_local \<Rightarrow> root_shared \<
        \<longrightarrow> (\<forall>blob_name \<in> reachable_blobs (root_store shared) repository_data.
               root_store shared blob_name \<noteq> None \<longrightarrow> root_store shared' blob_name \<noteq> None))"
 
+text \<open>
+  Every root blob above the safe generation and not above the pending one is intact: it holds data
+  whose references are present (RP-G7: the resolution may make it the safe generation).
+\<close>
+
+definition unresolved_intact :: "repository_blob_store \<Rightarrow> repository_metadata \<Rightarrow> bool"
+  where "unresolved_intact repository_store metadata =
+    (\<forall>root_generation. generation metadata < root_generation
+       \<longrightarrow> root_generation \<le> pending_generation metadata
+       \<longrightarrow> repository_store (Index_generation_blob root_generation) \<noteq> None
+       \<longrightarrow> intact repository_store root_generation)"
+
+text \<open>The blobs the data of the unresolved root blobs references (the footprint they need).\<close>
+
+definition unresolved_blobs :: "repository_blob_store \<Rightarrow> repository_metadata \<Rightarrow> blob_name set"
+  where "unresolved_blobs repository_store metadata =
+    (\<Union>root_generation \<in> {root_generation. generation metadata < root_generation
+                         \<and> root_generation \<le> pending_generation metadata}.
+       safe_generation_blobs repository_store root_generation)"
+
+text \<open>
+  The blobs the data of an unresolved root blob references stay present (the resolution may make
+  one of those roots the safe generation). Discharged by the footprint of the root protocol.
+\<close>
+
+definition rely_root_unresolved_stay :: "root_shared \<Rightarrow> root_shared \<Rightarrow> bool"
+  where "rely_root_unresolved_stay shared shared' =
+    (\<forall>blob_name \<in> unresolved_blobs (root_store shared) (root_metadata shared).
+       root_store shared blob_name \<noteq> None \<longrightarrow> root_store shared' blob_name \<noteq> None)"
+
 definition root_rely :: "root_local \<Rightarrow> root_shared \<Rightarrow> root_shared \<Rightarrow> bool"
   where "root_rely local shared shared' =
     (rely_root_register_unchanged shared shared'
@@ -375,7 +405,8 @@ definition root_rely :: "root_local \<Rightarrow> root_shared \<Rightarrow> root
      \<and> rely_root_blobs_write_once shared shared'
      \<and> rely_root_roots_stay shared shared'
      \<and> rely_root_safe_data_stays shared shared'
-     \<and> rely_root_references_stay local shared shared')"
+     \<and> rely_root_references_stay local shared shared'
+     \<and> rely_root_unresolved_stay shared shared')"
 
 interpretation root_protocol:
   labelled_rely_guarantee root_initial root_protocol_step root_rely .

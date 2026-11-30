@@ -85,9 +85,12 @@ lemma root_protects_unmoved:
          = root_protects (system_root sys) (root_view (system_common sys))"
 proof -
   from others_step_intro[OF assms(1,2,3,4)] have "others_step Root_component sys sys'" .
-  from assms(2) have "root_guarantee (system_root sys) (root_view (system_common sys))"
+  from assms(2) have g1: "root_guarantee (system_root sys) (root_view (system_common sys))"
     by (simp add: system_guarantee_def)
-  from root_protects_stable_after_rely[OF root_environment[OF \<open>others_step Root_component sys sys'\<close>] this]
+  from assms(2) have g2: "unresolved_intact (root_store (root_view (system_common sys)))
+                            (root_metadata (root_view (system_common sys)))"
+    by (simp add: system_guarantee_def root_fault_clauses_def)
+  from root_protects_stable_after_rely[OF root_environment[OF \<open>others_step Root_component sys sys'\<close>] g1 g2]
     system_step_frame_locals[OF assms(3)] assms(4)
   show ?thesis by simp
 qed

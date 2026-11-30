@@ -66,6 +66,9 @@ proof -
   moreover from assms(1,2,4)
   have "restore_guarantee (system_restore sys') (restore_view (system_common sys'))"
     by (rule restore_closure)
+  moreover from assms(1,2,4)
+  have "root_fault_clauses (system_root sys') (root_view (system_common sys'))"
+    by (rule root_fault_closure)
   ultimately show ?thesis by (simp add: system_guarantee_def)
 qed
 
@@ -78,6 +81,7 @@ lemma system_guarantee_initial: "system_initial sys \<Longrightarrow> system_gua
     delete_guarantee_initial[unfolded delete.guarantee_initial_def]
     system_removal.removal_guarantee_initial[unfolded system_removal.removal.guarantee_initial_def]
     restore_guarantee_initial[unfolded restore.guarantee_initial_def]
+    root_fault_guarantee_initial[unfolded root_fault_guarantee_iff]
   by blast
 
 text \<open>

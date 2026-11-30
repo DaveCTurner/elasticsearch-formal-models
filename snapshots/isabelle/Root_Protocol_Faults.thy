@@ -1,5 +1,5 @@
 theory Root_Protocol_Faults
-  imports Root_Protocol_Guarantees Repository_Data_Footprints
+  imports Root_Protocol_Guarantees Root_Protocol_Footprint Repository_Data_Footprints
 begin
 
 section \<open>The root protocol under an ambiguous write and the resolution of the root generation\<close>
@@ -30,26 +30,6 @@ text \<open>
 \<close>
 
 subsection \<open>The extra clauses of the guarantee\<close>
-
-text \<open>
-  Every root blob above the safe generation and not above the pending one is intact: it holds data
-  whose references are present (RP-G7: the resolution may make it the safe generation).
-\<close>
-
-definition unresolved_intact :: "repository_blob_store \<Rightarrow> repository_metadata \<Rightarrow> bool"
-  where "unresolved_intact repository_store metadata =
-    (\<forall>root_generation. generation metadata < root_generation
-       \<longrightarrow> root_generation \<le> pending_generation metadata
-       \<longrightarrow> repository_store (Index_generation_blob root_generation) \<noteq> None
-       \<longrightarrow> intact repository_store root_generation)"
-
-text \<open>The blobs the data of the unresolved root blobs references (the footprint they need).\<close>
-
-definition unresolved_blobs :: "repository_blob_store \<Rightarrow> repository_metadata \<Rightarrow> blob_name set"
-  where "unresolved_blobs repository_store metadata =
-    (\<Union>root_generation \<in> {root_generation. generation metadata < root_generation
-                         \<and> root_generation \<le> pending_generation metadata}.
-       safe_generation_blobs repository_store root_generation)"
 
 text \<open>
   A root generation not below the safe generation that a write recorded has its root blob with the
@@ -90,17 +70,26 @@ primrec root_resolution_ok :: "repository_blob_store \<Rightarrow> repository_me
     (latest \<le> candidate
      \<and> generation metadata \<le> candidate
      \<and> candidate \<le> pending_generation metadata
-     \<and> (\<forall>root_generation. latest \<le> root_generation \<longrightarrow> root_generation \<le> candidate
+     \<and> (\<forall>root_generation. latest \<le> root_generation \<longrightarrow> generation metadata \<le> root_generation
+           \<longrightarrow> root_generation \<le> candidate
            \<longrightarrow> repository_data_at repository_store root_generation = Some repository_data)
      \<and> (\<forall>root_generation. candidate < root_generation
            \<longrightarrow> repository_store (Index_generation_blob root_generation) = None))"
   | "root_resolution_ok repository_store metadata (Resolve_copy latest repository_data) =
     (latest \<le> generation metadata
      \<and> generation metadata < pending_generation metadata
-     \<and> (\<forall>root_generation. latest \<le> root_generation \<longrightarrow> root_generation \<le> generation metadata
+     \<and> (\<forall>root_generation. latest \<le> root_generation \<longrightarrow> generation metadata \<le> root_generation
+           \<longrightarrow> root_generation \<le> generation metadata
            \<longrightarrow> repository_data_at repository_store root_generation = Some repository_data)
      \<and> (\<forall>root_generation. generation metadata < root_generation
            \<longrightarrow> repository_store (Index_generation_blob root_generation) = None))"
+
+definition root_fault_clauses :: "root_local \<Rightarrow> root_shared \<Rightarrow> bool"
+  where "root_fault_clauses local shared =
+    (unresolved_intact (root_store shared) (root_metadata shared)
+     \<and> written_roots_present local shared
+     \<and> (\<forall>operation. root_operation local = Some operation
+          \<longrightarrow> root_resolution_ok (root_store shared) (root_metadata shared) operation))"
 
 definition root_fault_guarantee :: "root_local \<Rightarrow> root_shared \<Rightarrow> bool"
   where "root_fault_guarantee local shared =
@@ -109,6 +98,11 @@ definition root_fault_guarantee :: "root_local \<Rightarrow> root_shared \<Right
      \<and> written_roots_present local shared
      \<and> (\<forall>operation. root_operation local = Some operation
           \<longrightarrow> root_resolution_ok (root_store shared) (root_metadata shared) operation))"
+
+lemma root_fault_guarantee_iff:
+  "root_fault_guarantee local shared
+   = (root_guarantee local shared \<and> root_fault_clauses local shared)"
+  by (simp add: root_fault_guarantee_def root_fault_clauses_def)
 
 subsection \<open>The rules\<close>
 
@@ -419,7 +413,9 @@ proof -
     using operation by (auto simp: root_fault_guarantee_def)
   from ok have bounds: "latest \<le> candidate" "generation (root_metadata shared) \<le> candidate"
     "candidate \<le> pending_generation (root_metadata shared)"
-    and data: "\<And>root_generation. latest \<le> root_generation \<Longrightarrow> root_generation \<le> candidate
+    and data: "\<And>root_generation. latest \<le> root_generation
+                \<Longrightarrow> generation (root_metadata shared) \<le> root_generation
+                \<Longrightarrow> root_generation \<le> candidate
                 \<Longrightarrow> repository_data_at (root_store shared) root_generation = Some repository_data"
     and none: "\<And>root_generation. candidate < root_generation
                 \<Longrightarrow> root_store shared (Index_generation_blob root_generation) = None"
@@ -441,7 +437,7 @@ proof -
     with bounds(2) have lt: "generation (root_metadata shared) < candidate" by simp
     from ordered lt have not_empty: "candidate \<noteq> empty_repo_gen"
       by (simp add: generations_ordered_def)
-    from data[of candidate] bounds(1) have "repository_data_at (root_store shared) candidate = Some repository_data"
+    from data[of candidate] bounds(1,2) have "repository_data_at (root_store shared) candidate = Some repository_data"
       by simp
     then have "root_store shared (Index_generation_blob candidate) \<noteq> None"
       using not_empty by (auto simp: repository_data_at_def split: if_splits option.splits)
@@ -731,11 +727,14 @@ proof -
       then show "root_resolution_ok (root_store shared') (root_metadata shared') operation'"
       proof cases
         case adopt
-        have "\<And>root_generation. latest \<le> root_generation \<Longrightarrow> root_generation \<le> ?next
+        have "\<And>root_generation. latest \<le> root_generation
+                \<Longrightarrow> generation (root_metadata shared') \<le> root_generation
+                \<Longrightarrow> root_generation \<le> ?next
                 \<Longrightarrow> repository_data_at (root_store shared') root_generation = Some repository_data"
         proof -
           fix root_generation
           assume lower: "latest \<le> root_generation" and upper: "root_generation \<le> ?next"
+            and safe_lower: "generation (root_metadata shared') \<le> root_generation"
           show "repository_data_at (root_store shared') root_generation = Some repository_data"
           proof (cases "root_generation = ?next")
             case True
@@ -743,7 +742,7 @@ proof -
           next
             case False
             with upper have "root_generation \<le> generation (root_metadata shared)" by simp
-            from ok lower this have old: "repository_data_at (root_store shared) root_generation = Some repository_data"
+            from ok lower safe_lower shared' this have old: "repository_data_at (root_store shared) root_generation = Some repository_data"
               by simp
             from False landed shared' have "root_generation \<noteq> empty_repo_gen \<longrightarrow>
                 root_store shared' (Index_generation_blob root_generation)
@@ -1010,6 +1009,11 @@ qed (auto intro: root_write_index_blob_failed_guarantee[OF assms(1)]
         root_answer_publish_failed_guarantee[OF assms(1)]
         root_resolve_adopt_guarantee[OF assms(1)])
 
+lemma root_fault_step_guarantee_protocol:
+  assumes "root_fault_guarantee local shared" and "root_protocol_step local shared event local' shared'"
+  shows "root_fault_guarantee local' shared'"
+  using assms root_fault_step_guarantee unfolding root_fault_step_def by blast
+
 subsection \<open>RP-G4 and RP-G7\<close>
 
 text \<open>
@@ -1101,9 +1105,7 @@ theorem rp_g7_resolution:
              local'
              shared'"
   shows "generation (root_metadata shared') = pending_generation (root_metadata shared')
-         \<and> (\<forall>root_generation. latest \<le> root_generation
-               \<longrightarrow> root_generation \<le> generation (root_metadata shared')
-               \<longrightarrow> repository_data_at (root_store shared') root_generation = Some repository_data)
+         \<and> repository_data_at (root_store shared') (generation (root_metadata shared')) = Some repository_data
          \<and> root_operation local' = Some Fail_publish"
 proof -
   from assms(3) obtain metadata' where
@@ -1112,12 +1114,136 @@ proof -
     and shared': "shared' = shared\<lparr>root_metadata := metadata'\<rparr>"
     using assms(2) by (auto simp: root_resolve_adopt_def)
   from assms(1,2) have ok: "generation (root_metadata shared) \<le> pending_generation (root_metadata shared)"
-    "\<And>root_generation. latest \<le> root_generation \<Longrightarrow> root_generation \<le> pending_generation (root_metadata shared)
+    "latest \<le> pending_generation (root_metadata shared)"
+    "\<And>root_generation. latest \<le> root_generation
+       \<Longrightarrow> generation (root_metadata shared) \<le> root_generation
+       \<Longrightarrow> root_generation \<le> pending_generation (root_metadata shared)
        \<Longrightarrow> repository_data_at (root_store shared) root_generation = Some repository_data"
     by (auto simp: root_fault_guarantee_def)
   from task ok(1) have "metadata' = (root_metadata shared)\<lparr>generation := pending_generation (root_metadata shared)\<rparr>"
     by (auto simp: resolve_generation_task_def split: if_splits)
-  with shared' ok(2) local' show ?thesis by simp
+  with shared' ok(3)[of "pending_generation (root_metadata shared)"] ok(1,2) local' show ?thesis by simp
+qed
+
+subsection \<open>The environment keeps the guarantee\<close>
+
+text \<open>
+  A step of the environment that satisfies the rely adds no root blob, replaces none, and keeps
+  the roots from the safe generation up and the blobs they reference, so the extra clauses of the
+  guarantee survive it.
+\<close>
+
+lemma root_fault_guarantee_after_rely:
+  assumes "root_fault_guarantee local shared" and "root_rely local shared shared'"
+  shows "root_fault_guarantee local shared'"
+proof -
+  from assms(2) have register: "root_metadata shared' = root_metadata shared"
+    and unwritten: "rely_root_roots_unwritten shared shared'"
+    and write_once: "rely_root_blobs_write_once shared shared'"
+    and roots_stay: "rely_root_roots_stay shared shared'"
+    and unresolved_stay: "rely_root_unresolved_stay shared shared'"
+    by (simp_all add: root_rely_def rely_root_register_unchanged_def)
+  from assms(1) have base: "root_guarantee local shared"
+    and unresolved: "unresolved_intact (root_store shared) (root_metadata shared)"
+    and written: "written_roots_present local shared"
+    and ok: "\<And>operation. root_operation local = Some operation
+               \<Longrightarrow> root_resolution_ok (root_store shared) (root_metadata shared) operation"
+    by (auto simp: root_fault_guarantee_def)
+  have absent: "\<And>root_generation. root_store shared (Index_generation_blob root_generation) = None
+                   \<Longrightarrow> root_store shared' (Index_generation_blob root_generation) = None"
+    using unwritten by (simp add: rely_root_roots_unwritten_def)
+  have kept: "\<And>root_generation. generation (root_metadata shared) \<le> root_generation
+                \<Longrightarrow> root_store shared (Index_generation_blob root_generation) \<noteq> None
+                \<Longrightarrow> root_store shared' (Index_generation_blob root_generation)
+                    = root_store shared (Index_generation_blob root_generation)"
+  proof -
+    fix root_generation
+    assume "generation (root_metadata shared) \<le> root_generation"
+      and present: "root_store shared (Index_generation_blob root_generation) \<noteq> None"
+    with roots_stay have "root_store shared' (Index_generation_blob root_generation) \<noteq> None"
+      by (auto simp: rely_root_roots_stay_def)
+    with write_once present show "root_store shared' (Index_generation_blob root_generation)
+                                  = root_store shared (Index_generation_blob root_generation)"
+      by (auto simp: rely_root_blobs_write_once_def)
+  qed
+  have data_same: "\<And>root_generation. generation (root_metadata shared) \<le> root_generation
+                    \<Longrightarrow> repository_data_at (root_store shared') root_generation
+                        = repository_data_at (root_store shared) root_generation"
+  proof -
+    fix root_generation
+    assume lower: "generation (root_metadata shared) \<le> root_generation"
+    show "repository_data_at (root_store shared') root_generation
+          = repository_data_at (root_store shared) root_generation"
+    proof (cases "root_store shared (Index_generation_blob root_generation) = None")
+      case True
+      with absent show ?thesis by (simp add: repository_data_at_def)
+    next
+      case False
+      from kept[OF lower False] show ?thesis by (simp add: repository_data_at_def)
+    qed
+  qed
+  have intact': "unresolved_intact (root_store shared') (root_metadata shared')"
+    unfolding unresolved_intact_def register
+  proof (intro allI impI)
+    fix root_generation
+    assume above: "generation (root_metadata shared) < root_generation"
+      and below: "root_generation \<le> pending_generation (root_metadata shared)"
+      and present': "root_store shared' (Index_generation_blob root_generation) \<noteq> None"
+    have present: "root_store shared (Index_generation_blob root_generation) \<noteq> None"
+    proof
+      assume "root_store shared (Index_generation_blob root_generation) = None"
+      from absent[OF this] present' show False by simp
+    qed
+    from unresolved[unfolded unresolved_intact_def, rule_format, OF above below present]
+    obtain repository_data where
+      at: "repository_data_at (root_store shared) root_generation = Some repository_data"
+      and refs: "reachable_blobs (root_store shared) repository_data \<subseteq> present_blobs (root_store shared)"
+      by (auto simp: intact_def)
+    from data_same[of root_generation] above at
+    have at': "repository_data_at (root_store shared') root_generation = Some repository_data" by simp
+    from unresolved_generation_blobs_same[OF assms(2) unresolved above below] at at'
+    have same: "reachable_blobs (root_store shared') repository_data
+                  = reachable_blobs (root_store shared) repository_data"
+      by (simp add: safe_generation_blobs_def)
+    have "reachable_blobs (root_store shared) repository_data
+            \<subseteq> present_blobs (root_store shared')"
+    proof
+      fix blob_name
+      assume member: "blob_name \<in> reachable_blobs (root_store shared) repository_data"
+      with refs have "root_store shared blob_name \<noteq> None" by (auto simp: present_blobs_def)
+      moreover from member at above below
+      have "blob_name \<in> unresolved_blobs (root_store shared) (root_metadata shared)"
+        unfolding unresolved_blobs_def by (auto simp: safe_generation_blobs_def)
+      ultimately show "blob_name \<in> present_blobs (root_store shared')"
+        using unresolved_stay by (auto simp: rely_root_unresolved_stay_def present_blobs_def)
+    qed
+    with at' same show "intact (root_store shared') root_generation" by (auto simp: intact_def)
+  qed
+  have written': "written_roots_present local shared'"
+    using written kept register by (auto simp: written_roots_present_def)
+  have resolution: "\<And>operation. root_operation local = Some operation
+      \<Longrightarrow> root_resolution_ok (root_store shared') (root_metadata shared') operation"
+  proof -
+    fix operation
+    assume op: "root_operation local = Some operation"
+    from ok[OF op] have h: "root_resolution_ok (root_store shared) (root_metadata shared) operation" .
+    show "root_resolution_ok (root_store shared') (root_metadata shared') operation"
+    proof (cases operation)
+      case (Resolve_read latest)
+      from h[unfolded Resolve_read root_resolution_ok.simps] show ?thesis
+        unfolding Resolve_read root_resolution_ok.simps register using absent data_same by blast
+    next
+      case (Resolve_adopt latest candidate repository_data)
+      from h[unfolded Resolve_adopt root_resolution_ok.simps] show ?thesis
+        unfolding Resolve_adopt root_resolution_ok.simps register using absent data_same by blast
+    next
+      case (Resolve_copy latest repository_data)
+      from h[unfolded Resolve_copy root_resolution_ok.simps] show ?thesis
+        unfolding Resolve_copy root_resolution_ok.simps register using absent data_same by blast
+    qed (simp_all add: register)
+  qed
+  from root_guarantee_after_rely[OF base assms(2)] intact' written' resolution
+  show ?thesis by (simp add: root_fault_guarantee_def)
 qed
 
 end

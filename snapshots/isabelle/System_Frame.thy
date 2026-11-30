@@ -154,6 +154,14 @@ lemma root_moved:
   by (cases rule: system_step.cases)
      (auto intro: root_step_guarantee)
 
+lemma root_fault_moved:
+  assumes "system_step participants sys sys'" and "Root_component \<in> participants"
+    and "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
+  shows "root_fault_guarantee (system_root sys') (root_view (system_common sys'))"
+  using assms
+  by (cases rule: system_step.cases)
+     (auto intro: root_fault_step_guarantee_protocol)
+
 lemma finalize_moved:
   assumes "system_step participants sys sys'" and "Finalize_component \<in> participants"
     and "finalizer_guarantee (system_finalize sys) (finalize_view (system_common sys))"

@@ -38,6 +38,7 @@ lemma root_environment:
   using obligation_root_register_unchanged[OF assms] obligation_root_roots_unwritten[OF assms]
     obligation_root_blobs_write_once[OF assms] obligation_root_roots_stay[OF assms]
     obligation_root_safe_data_stays[OF assms] obligation_root_references_stay[OF assms]
+    obligation_root_unresolved_stay[OF assms]
   by (simp add: root_rely_def)
 
 lemma finalize_environment:
@@ -120,6 +121,26 @@ next
   from root_guarantee_after_rely[OF _ root_environment[OF this]] assms False
     system_step_frame_locals[OF assms(3)]
   show ?thesis by (auto simp: system_guarantee_def)
+qed
+
+lemma root_fault_closure:
+  assumes "system_reachable sys" and "system_guarantee sys" and "system_step participants sys sys'"
+  shows "root_fault_clauses (system_root sys') (root_view (system_common sys'))"
+proof (cases "Root_component \<in> participants")
+  case True
+  from assms(2) have "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
+    by (simp add: system_guarantee_def root_fault_guarantee_iff)
+  with True assms(3) have "root_fault_guarantee (system_root sys') (root_view (system_common sys'))"
+    by (rule root_fault_moved)
+  then show ?thesis by (simp add: root_fault_guarantee_iff)
+next
+  case False
+  from others_step_intro[OF assms False] have "others_step Root_component sys sys'" .
+  from assms(2) have "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
+    by (simp add: system_guarantee_def root_fault_guarantee_iff)
+  from root_fault_guarantee_after_rely[OF this root_environment[OF \<open>others_step Root_component sys sys'\<close>]]
+    system_step_frame_locals[OF assms(3)] False
+  show ?thesis by (simp add: root_fault_guarantee_iff)
 qed
 
 lemma finalize_closure:

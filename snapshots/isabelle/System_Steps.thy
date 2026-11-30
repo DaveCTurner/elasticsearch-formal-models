@@ -95,7 +95,8 @@ definition system_guarantee :: "system \<Rightarrow> bool"
     \<and> finalizer_guarantee (system_finalize sys) (finalize_view (system_common sys))
     \<and> delete_guarantee (system_delete sys) (delete_view (system_common sys))
     \<and> system_removal.removal_guarantee (system_removal sys) (removal_shared_of sys)
-    \<and> restore_guarantee (system_restore sys) (restore_view (system_common sys))"
+    \<and> restore_guarantee (system_restore sys) (restore_view (system_common sys))
+    \<and> root_fault_clauses (system_root sys) (root_view (system_common sys))"
 
 subsection \<open>Events of the master that no other component takes\<close>
 

@@ -4,6 +4,7 @@ theory System_State
     Shard_Snapshotter_Footprint
     Shard_Snapshotter_Guarantees
     Root_Protocol_Footprint
+    Root_Protocol_Faults
     Root_Protocol_Guarantees
     Finalizer_Footprint
     Finalizer_Guarantees
