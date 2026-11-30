@@ -5,7 +5,7 @@ begin
 section \<open>The footprint of the finalizer\<close>
 
 text \<open>
-  The blobs the finalize in flight currently relies on (D14), as a function of its position. It is
+  The blobs the finalize in flight currently relies on, as a function of its position. It is
   the union of the blobs the three conjuncts of the rely that say that blobs stay keep present:
 
   \<^item> @{const rely_finalize_shard_results_stay}: until the data is built, every blob of the shard
@@ -285,7 +285,7 @@ lemma finalize_protects_emit_cleanup_list:
 subsection \<open>The footprint under the environment\<close>
 
 text \<open>
-  The footprint is stable under any step that satisfies the rely (D14): the same set after the
+  The footprint is stable under any step that satisfies the rely: the same set after the
   step as before it. It needs the guarantee for the facts that make the sets well defined: the
   shard results are complete, the expected generation is intact, the references of the data built
   are present, so that the rely, which keeps present blobs present and replaces none, keeps what

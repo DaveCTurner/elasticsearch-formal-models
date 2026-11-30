@@ -5,7 +5,7 @@ begin
 section \<open>The footprint of the root protocol\<close>
 
 text \<open>
-  The blobs the root protocol currently relies on (D14). The root protocol owns the safe
+  The blobs the root protocol currently relies on. The root protocol owns the safe
   generation, so its footprint has a permanent part and a part that lasts for one write. Each
   part is the blobs one conjunct of the rely keeps present:
 
@@ -369,7 +369,7 @@ qed
 subsection \<open>The footprint under the environment\<close>
 
 text \<open>
-  The footprint is stable under any step that satisfies the rely (D14): the same set after the
+  The footprint is stable under any step that satisfies the rely: the same set after the
   step as before it. It needs the guarantee for the facts that make the sets well defined: the
   data of the safe generation and the data of the write in flight have their references present,
   so that the rely, which keeps present blobs present, keeps what they reach the same.

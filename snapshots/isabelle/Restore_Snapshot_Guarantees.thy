@@ -21,7 +21,7 @@ text \<open>
   \<^item> RS-G5: the metadata blobs of a snapshot may be replaced by another valid capture between two
     restores, and the rely lets a blob that no restore still has to read be replaced by anything.
 
-  The footprint (D14) is stated and proved stable in @{text Restore_Snapshot_Rely}
+  The footprint is stated and proved stable in @{text Restore_Snapshot_Rely}
   (@{text restore_protects_stable_after_rely}) and in @{text Restore_Snapshot_Steps}
   (@{text restore_step_guarantee_and_footprint}: it only shrinks as the restores advance, and a start
   adds the footprint of the new restore). The failure outcome of a restore is not modelled.

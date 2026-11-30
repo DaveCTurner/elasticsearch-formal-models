@@ -113,7 +113,7 @@ proof -
 qed
 
 text \<open>
-  The footprint is stable under any step that satisfies the rely (D14): it is the same set after
+  The footprint is stable under any step that satisfies the rely: it is the same set after
   the step as before it.
 \<close>
 

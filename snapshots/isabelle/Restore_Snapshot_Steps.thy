@@ -8,7 +8,7 @@ text \<open>
   The local-step obligation of the framework, one lemma per rule. Each lemma assumes the guarantee
   before the step and proves it after. A step changes one restore only (the start adds one, the
   finish removes one) and leaves the blob container alone, so a restore's footprint can only shrink
-  as it reads (D14): the blobs it still relies on are among those it relied on before. The start adds
+  as it reads: the blobs it still relies on are among those it relied on before. The start adds
   the footprint of the new restore, which is present because the snapshot is restorable in the data
   the master resolved it in (RS-R1).
 \<close>

@@ -117,8 +117,8 @@ subsection \<open>The view the protected set reads\<close>
 text \<open>
   The removal tails are parameterised by the protected set, a function of the blob store and of a
   view, the rest of the system that the set reads and that the tails never change
-  (@{type removal_shared}). The protected set is the union of the footprints of the other components
-  (D14), and a footprint reads the component's local state, so the view holds the local states of
+  (@{type removal_shared}). The protected set is the union of the footprints of the other components,
+  and a footprint reads the component's local state, so the view holds the local states of
   the components that have a footprint, the register (the root protocol's footprint reads the safe
   generation) and the statuses. It does not hold the blob store, which the tails change, nor the
   tails' own state.

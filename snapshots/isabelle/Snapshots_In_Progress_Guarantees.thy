@@ -12,9 +12,10 @@ text \<open>
   framework are proved below, and @{text sip.guarantee_holds} gives the guarantee in every
   reachable state. Each named guarantee is then stated for a reachable state.
 
-  Not modelled, as they need failures: SIP-G6 (a late or duplicate result), SIP-G8 (failed, aborted
-  or missing shards, node loss) and abort, SIP-G9 (names are unique across the repository data,
-  which needs the blobs, although the entries' own names are distinct here).
+  Not stated as clauses of the machine: SIP-G6 (a late or duplicate result) and SIP-G8 (failed,
+  aborted or missing shards, node loss, abort), whose rules are steps of the machine and whose
+  effects are covered by the queueing and exclusion clauses, and SIP-G9 (names are unique across the
+  repository data, which needs the blobs, although the entries' own names are distinct here).
 
   The machine is its own contract at this layer, so there is no separate contract machine to
   refine: the guarantee is stated on the machine, over the events that cross its boundary.

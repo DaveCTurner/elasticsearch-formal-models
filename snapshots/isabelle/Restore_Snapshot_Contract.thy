@@ -102,7 +102,7 @@ datatype restore_event = Restore_marker_sent restore_marker
 subsection \<open>The footprint: what a restore still relies on\<close>
 
 text \<open>
-  The footprint of the component (D14) is @{text restore_protects}: the blobs the restores in flight
+  The footprint of the component is @{text restore_protects}: the blobs the restores in flight
   have not read yet and still will. Others must not remove them (RS-R3). It shrinks as the restores
   advance and is the component's part of the protected set that the removal tails skip.
 

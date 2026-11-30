@@ -5,7 +5,7 @@ begin
 section \<open>The footprint of the shard snapshotter\<close>
 
 text \<open>
-  The blobs the shard snapshots in flight currently rely on (D14). It is the union over the data
+  The blobs the shard snapshots in flight currently rely on. It is the union over the data
   node's records of the blobs a record relies on (@{const record_relied_blobs}), which are exactly
   the blobs the first conjunct of the rely, @{const rely_shard_history_stays}, keeps present: the
   shard generation blob a record reads and the data blobs it lists, the data blobs of the history
@@ -840,7 +840,7 @@ qed
 subsection \<open>The footprint under the environment\<close>
 
 text \<open>
-  The footprint is stable under any step that satisfies the rely (D14): the same set after the
+  The footprint is stable under any step that satisfies the rely: the same set after the
   step as before it. No fact about the guarantee is needed: the rely keeps the content of every
   blob a record reads, if it was present, and keeps it absent otherwise.
 \<close>

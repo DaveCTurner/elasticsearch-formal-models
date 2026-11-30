@@ -5,7 +5,7 @@ begin
 section \<open>The footprint of the snapshot delete\<close>
 
 text \<open>
-  The blobs the delete in flight currently relies on (D14), as a function of its position. It is
+  The blobs the delete in flight currently relies on, as a function of its position. It is
   the union of the blobs the two conjuncts of the rely that say that blobs stay keep present:
 
   \<^item> @{const rely_delete_expected_stays}: until the request is sent, the root blob of the expected
@@ -467,7 +467,7 @@ lemma delete_protects_emit_removal_list:
 subsection \<open>The footprint under the environment\<close>
 
 text \<open>
-  The footprint is stable under any step that satisfies the rely (D14): the same set after the
+  The footprint is stable under any step that satisfies the rely: the same set after the
   step as before it. It needs the guarantee for the facts that make the sets well defined: the
   expected generation is intact, the references of the data built are present, so that the rely,
   which keeps present blobs present and replaces none, keeps what they reach the same.

@@ -16,7 +16,7 @@ text \<open>
   because at most one side writes it: the shard snapshotter's report writes the markers, the root
   protocol's commit writes the register, and the other side of each joint event leaves the shared
   part as it was. A joint event is generalised to any number of participants by naming them in the
-  set (D8). The framework's @{const joint_event_step} has two sides and fixes the shared part
+  set. The framework's @{const joint_event_step} has two sides and fixes the shared part
   once. Here each side is a labelled step of the component, with the event of the pair.
 
   The joint events, with their participants:
@@ -51,9 +51,10 @@ text \<open>
     the data node sees it as soon as the cluster state reaches it. The model lets the data node
     see it later, which is the asynchrony of cluster-state application.
   \<^item> The repository cleanup (@{text TransportCleanupRepositoryAction}) is not a component of the
-    model: it writes a root generation through the root protocol and nothing here models that.
-    Its end (@{const Cleanup_done}) is a step of the master only when it reports the generation
-    that it expected (the cleanup had nothing to write).
+    model. Its list of stale blobs and containers is fixed by the rule @{text repository_cleanup_list}
+    and removed by the removal tails; its identity rewrite of the root is not a step. Its end
+    (@{const Cleanup_done}) is a step of the master only when it reports the generation that it
+    expected (the root was not rewritten).
   \<^item> The requests that start things (a create, a delete request, a cleanup, a restore) come from
     outside the model. The create, the delete request and the cleanup request are steps of the
     master alone, the restore's start is a step of restore with the master's marker.
@@ -330,7 +331,7 @@ text \<open>
 text \<open>
   The blobs that a finalize whose root write failed leaves behind: the blobs its new data reaches
   that the data it read did not reach (the snapshot's metadata blobs and data blobs). No root names
-  them; they are leaked (D81).
+  them; they are leaked.
 \<close>
 
 definition failed_publish_orphans :: "finalize_local \<Rightarrow> repository_blob_store \<Rightarrow> blob_name set"

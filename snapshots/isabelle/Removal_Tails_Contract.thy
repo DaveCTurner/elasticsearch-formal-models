@@ -209,8 +209,7 @@ text \<open>
   store. A container drop that fails is abandoned without effect here: a drop that failed after it
   removed some blobs is the listing of the container, the removal of those blobs one by one, and
   then this step for the others. The record no longer has the abandoned blobs and containers to
-  remove: the blobs that stayed, and the blobs of an abandoned container, are leaked, orphans
-  (D81). The tasks of one record run apart from each other, so a record can lose some of its work
+  remove: the blobs that stayed, and the blobs of an abandoned container, are leaked, orphans. The tasks of one record run apart from each other, so a record can lose some of its work
   this way and carry on with the rest.
 \<close>
 
