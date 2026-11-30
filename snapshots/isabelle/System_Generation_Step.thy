@@ -175,6 +175,15 @@ proof -
     have R: "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
       using root_fail_answer_delete by simp
     show ?thesis by (rule link_register_safe_transfer[OF assms(2) R]) (use root_fail_answer_delete S in auto)
+  next
+    case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)
+    from assms(1) have fault_g: "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
+      by (simp add: system_guarantee_def root_fault_guarantee_iff)
+    from root_resolve_adopt_data[OF fault_g root_fault_step_resolved[OF root_resolve_adopt(2)]]
+    have "generation (root_metadata shared_after) = candidate" by simp
+    moreover from sip_step_root_resolved[OF root_resolve_adopt(3)] have "safe_generation sip_after = candidate" by simp
+    ultimately show ?thesis
+      using root_resolve_adopt(4) by (simp add: link_register_safe_def root_inject_def)
   qed
 qed
 

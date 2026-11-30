@@ -211,6 +211,18 @@ lemma delete_step_expected:
 
 subsection \<open>What the master's steps do to the safe generation\<close>
 
+text \<open>What the master's task that adopts the resolved root generation does.\<close>
+
+lemma sip_step_root_resolved:
+  assumes "sip_step state (Some (Receive_root_resolved candidate)) state'"
+  shows "safe_generation state \<le> candidate \<and> safe_generation state' = candidate
+         \<and> entries state' = rebase_entries (safe_generation state) candidate (entries state)
+         \<and> deletions state' = rebase_deletions (safe_generation state) candidate (deletions state)
+         \<and> write_task state' = write_task state \<and> cleanup state' = cleanup state
+         \<and> restores state' = restores state
+         \<and> repository_shard_generations state' = repository_shard_generations state"
+  using assms by (cases rule: sip_step.cases) simp_all
+
 lemma sip_step_safe_cases:
   assumes "sip_step state event state'"
   shows "safe_generation state' = safe_generation state

@@ -722,6 +722,10 @@ proof -
     then show ?thesis
       by (intro sip_only[of "Some (Receive_finalize_response (Finalize_failed snapshot_id))" sip_after]) auto
   next
+    case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)
+    then show ?thesis
+      by (intro sip_only[of "Some (Receive_root_resolved candidate)" sip_after]) auto
+  next
     case (delete_request request sip_after delete_after)
     from delete_request have sip_step: "sip_step
                                             (system_sip sys)

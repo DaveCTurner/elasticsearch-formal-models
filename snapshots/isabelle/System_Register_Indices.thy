@@ -157,15 +157,27 @@ next
     from assms(1) have fault_g: "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
       by (simp add: system_guarantee_def root_fault_guarantee_iff)
     from root_resolve_adopt_data[OF fault_g root_fault_step_resolved[OF root_resolve_adopt(2)]]
-    have facts: "generation (root_metadata (root_view (system_common sys))) \<le> candidate"
-      "candidate \<le> pending_generation (root_metadata (root_view (system_common sys)))"
+    have facts: "generation (system_metadata (system_common sys)) \<le> candidate"
+      "candidate \<le> pending_generation (system_metadata (system_common sys))"
       "generation (root_metadata shared_after) = candidate"
-      "repository_data_at (root_store (root_view (system_common sys))) candidate = Some repository_data"
-      "root_store shared_after = root_store (root_view (system_common sys))" by simp_all
-    from facts changed root_resolve_adopt(4)
-    show ?thesis
-      by (auto simp: root_inject_def root_view_def register_indices_def safe_data_indices_def
-          unresolved_data_indices_def)
+      "repository_data_at (system_store (system_common sys)) candidate = Some repository_data"
+      "root_store shared_after = system_store (system_common sys)"
+      by (simp_all add: root_view_def)
+    from facts(3) changed root_resolve_adopt(4)
+    have lt: "generation (system_metadata (system_common sys)) < candidate"
+      using facts(1) by (auto simp: root_inject_def)
+    have regs: "register_indices sys' = data_indices repository_data"
+      using root_resolve_adopt(4) facts(3,4,5)
+      by (simp add: register_indices_def safe_data_indices_def root_inject_def repository_data_at_def)
+    have "data_indices repository_data
+          \<subseteq> unresolved_data_indices (system_store (system_common sys)) (system_metadata (system_common sys))"
+    proof
+      fix x assume "x \<in> data_indices repository_data"
+      with lt facts(2,4) show "x \<in> unresolved_data_indices (system_store (system_common sys))
+                                               (system_metadata (system_common sys))"
+        unfolding unresolved_data_indices_def safe_data_indices_def by auto
+    qed
+    with regs show ?thesis by blast
   qed (auto simp: system_step_frame_metadata)
 qed
 
@@ -314,7 +326,7 @@ proof -
                    shared_after"
       and store: "system_store (system_common sys') = root_store shared_after" by blast
     from step show ?thesis
-    proof
+    proof (elim disjE)
       assume step: "root_protocol_step
                         (system_root sys)
                         (root_view (system_common sys))

@@ -139,6 +139,27 @@ next
                                                data))"
       by simp
   qed
+  next
+    case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)
+    show ?thesis
+      unfolding link_root_data_def
+    proof (intro allI impI)
+      fix op data
+      assume "root_operation (system_root sys') = Some op" and "root_write_data op = Some data"
+      with root_adopt_step_no_data[OF root_fault_step_adopt[OF root_resolve_adopt(2)]] root_resolve_adopt(4)
+      show "(\<exists>snapshot_id expected existing.
+                system_finalize sys' = Some (Finalizer_Contract.Await_publication
+                                                 snapshot_id
+                                                 expected
+                                                 existing
+                                                 data))
+            \<or> (\<exists>run rewrite_map.
+                  system_delete sys' = Some (Delete_Snapshots_Contract.Await_publication
+                                                 run
+                                                 rewrite_map
+                                                 data))"
+        by simp
+    qed
 next
   case (root_alone root_after shared_after)
   show ?thesis
