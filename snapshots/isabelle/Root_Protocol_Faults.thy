@@ -1010,7 +1010,12 @@ qed (auto intro: root_write_index_blob_failed_guarantee[OF assms(1)]
         root_resolve_adopt_guarantee[OF assms(1)])
 
 lemma root_fault_step_guarantee_protocol:
-  assumes "root_fault_guarantee local shared" and "root_protocol_step local shared event local' shared'"
+  assumes "root_fault_guarantee local shared" and "root_protocol_step
+                                                       local
+                                                       shared
+                                                       event
+                                                       local'
+                                                       shared'"
   shows "root_fault_guarantee local' shared'"
   using assms root_fault_step_guarantee unfolding root_fault_step_def by blast
 
@@ -1241,12 +1246,60 @@ proof -
         using h1 h2 h4 data_same[OF h1] by simp
     next
       case (Resolve_adopt latest candidate repository_data)
-      from h[unfolded Resolve_adopt root_resolution_ok.simps] show ?thesis
-        unfolding Resolve_adopt root_resolution_ok.simps register using absent data_same by blast
+      from h[unfolded Resolve_adopt root_resolution_ok.simps]
+      have a1: "latest \<le> candidate" and a2: "generation (root_metadata shared) \<le> candidate"
+        and a3: "candidate \<le> pending_generation (root_metadata shared)"
+        and d: "\<forall>root_generation. latest \<le> root_generation
+                  \<longrightarrow> generation (root_metadata shared) \<le> root_generation
+                  \<longrightarrow> root_generation \<le> candidate
+                  \<longrightarrow> repository_data_at (root_store shared) root_generation = Some repository_data"
+        and n: "\<forall>root_generation. candidate < root_generation
+                  \<longrightarrow> root_store shared (Index_generation_blob root_generation) = None" by blast+
+      have d': "\<forall>root_generation. latest \<le> root_generation
+                  \<longrightarrow> generation (root_metadata shared) \<le> root_generation
+                  \<longrightarrow> root_generation \<le> candidate
+                  \<longrightarrow> repository_data_at (root_store shared') root_generation = Some repository_data"
+      proof (intro allI impI)
+        fix root_generation
+        assume l1: "latest \<le> root_generation" and l2: "generation (root_metadata shared) \<le> root_generation"
+          and l3: "root_generation \<le> candidate"
+        from data_same[OF l2] d[rule_format, OF l1 l2 l3]
+        show "repository_data_at (root_store shared') root_generation = Some repository_data"
+          by simp
+      qed
+      have n': "\<forall>root_generation. candidate < root_generation
+                  \<longrightarrow> root_store shared' (Index_generation_blob root_generation) = None"
+        using n absent by blast
+      show ?thesis
+        unfolding Resolve_adopt root_resolution_ok.simps register using a1 a2 a3 d' n' by blast
     next
       case (Resolve_copy latest repository_data)
-      from h[unfolded Resolve_copy root_resolution_ok.simps] show ?thesis
-        unfolding Resolve_copy root_resolution_ok.simps register using absent data_same by blast
+      from h[unfolded Resolve_copy root_resolution_ok.simps]
+      have c1: "latest \<le> generation (root_metadata shared)"
+        and c2: "generation (root_metadata shared) < pending_generation (root_metadata shared)"
+        and d: "\<forall>root_generation. latest \<le> root_generation
+                  \<longrightarrow> generation (root_metadata shared) \<le> root_generation
+                  \<longrightarrow> root_generation \<le> generation (root_metadata shared)
+                  \<longrightarrow> repository_data_at (root_store shared) root_generation = Some repository_data"
+        and n: "\<forall>root_generation. generation (root_metadata shared) < root_generation
+                  \<longrightarrow> root_store shared (Index_generation_blob root_generation) = None" by blast+
+      have d': "\<forall>root_generation. latest \<le> root_generation
+                  \<longrightarrow> generation (root_metadata shared) \<le> root_generation
+                  \<longrightarrow> root_generation \<le> generation (root_metadata shared)
+                  \<longrightarrow> repository_data_at (root_store shared') root_generation = Some repository_data"
+      proof (intro allI impI)
+        fix root_generation
+        assume l1: "latest \<le> root_generation" and l2: "generation (root_metadata shared) \<le> root_generation"
+          and l3: "root_generation \<le> generation (root_metadata shared)"
+        from data_same[OF l2] d[rule_format, OF l1 l2 l3]
+        show "repository_data_at (root_store shared') root_generation = Some repository_data"
+          by simp
+      qed
+      have n': "\<forall>root_generation. generation (root_metadata shared) < root_generation
+                  \<longrightarrow> root_store shared' (Index_generation_blob root_generation) = None"
+        using n absent by blast
+      show ?thesis
+        unfolding Resolve_copy root_resolution_ok.simps register using c1 c2 d' n' by blast
     qed (simp_all add: register)
   qed
   from root_guarantee_after_rely[OF base assms(2)] intact' written' resolution

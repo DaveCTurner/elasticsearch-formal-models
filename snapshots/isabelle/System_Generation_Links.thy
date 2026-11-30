@@ -259,6 +259,15 @@ lemma root_step_generation_stays:
   shows "generation (root_metadata shared') = generation (root_metadata shared)"
   using root_step_generation_change[OF assms(1,2)] assms(3) by blast
 
+lemma root_step_published_pending:
+  assumes "root_protocol_step local shared (Some (Root_answered (Published new))) local' shared'"
+  shows "pending_generation (root_metadata shared') = new"
+  using assms
+  unfolding root_protocol_step_def root_set_pending_generation_def root_ensure_safe_generation_exists_def
+    root_mark_repo_corrupted_def root_write_index_blob_def root_start_write_index_gen_def
+    root_set_safe_generation_def set_safe_generation_task_def
+  by (elim disjE exE conjE) (auto split: if_splits write_response.splits)
+
 lemma root_step_published:
   assumes "root_protocol_step local shared (Some (Root_answered (Published new))) local' shared'"
   shows "generation (root_metadata shared') = new"

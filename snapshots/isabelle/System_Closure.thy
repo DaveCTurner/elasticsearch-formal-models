@@ -130,7 +130,8 @@ proof (cases "Root_component \<in> participants")
   case True
   from assms(2) have guarantee: "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
     by (simp add: system_guarantee_def root_fault_guarantee_iff)
-  from root_fault_moved[OF assms(3) True guarantee] show ?thesis
+  from root_fault_moved[OF assms(3) True guarantee]
+  show ?thesis
     by (simp add: root_fault_guarantee_iff)
 next
   case False

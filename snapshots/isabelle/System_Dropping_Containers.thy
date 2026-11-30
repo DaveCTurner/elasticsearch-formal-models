@@ -32,6 +32,7 @@ proof -
     using shard sip finalize delete restore store minted
     by (auto simp: live_indices_def entry_indices_def shard_record_indices_def finalize_indices_def
         delete_indices_def restore_indices_def register_indices_def safe_data_indices_def
+        unresolved_data_indices_def
         repository_data_at_def data_indices_def index_snapshots_def empty_repository_data_def
         snapshot_shards_def split: if_splits)
   then show ?thesis by (simp add: live_minted_def)
@@ -1149,6 +1150,10 @@ proof -
   from eq generation store_after gen_ok
   have register': "register_indices sys' = data_indices new_data"
     by (simp add: register_indices_def safe_data_indices_def repository_data_at_def root_inject_def)
+  from root_step_published_pending[OF rstep]
+  have pending: "pending_generation (root_metadata shared_after) = gen" .
+  have unresolved': "unresolved_data_indices (system_store (system_common sys')) (system_metadata (system_common sys')) = {}"
+    using eq generation pending by (auto simp: unresolved_data_indices_def root_inject_def)
   have idle: "finalize_indices (system_finalize sys) = {}"
     by (rule finalize_indices_idle[OF assms(2,3) pos]) simp
   from assms(6) pos have restore_ok: "restore_indices (system_restore sys) \<subseteq> data_indices new_data"
@@ -1172,7 +1177,7 @@ proof -
     show "index \<notin> live_indices sys'"
       using sip' shard' finalize' restore' after pos' register' idle not_data not_entry not_record
         not_restore
-      by (auto simp: live_indices_def delete_indices_def)
+      by (auto simp: live_indices_def delete_indices_def unresolved')
   qed
 qed
 

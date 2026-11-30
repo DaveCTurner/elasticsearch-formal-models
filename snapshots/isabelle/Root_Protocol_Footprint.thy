@@ -266,7 +266,7 @@ proof -
     using op local' reachable_blobs_same_outside_shards[OF outside]
     by (cases response) (auto simp: root_write_references_def)
   have landed: "root_store shared' (Index_generation_blob new) = root_store shared (Index_generation_blob new)
-                 \<or> root_store shared' (Index_generation_blob new) = Some (Repository_data_blob repository_data)"
+                \<or> root_store shared' (Index_generation_blob new) = Some (Repository_data_blob repository_data)"
     using wrote by (auto simp: write_blob_def write_blob_effect_def split: if_splits)
   from expected below assms(2) have not_empty: "new \<noteq> empty_repo_gen"
     by (simp add: root_guarantee_def generations_ordered_def)
