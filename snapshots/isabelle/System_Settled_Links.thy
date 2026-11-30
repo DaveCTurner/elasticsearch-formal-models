@@ -131,6 +131,25 @@ next
       by (auto simp: entry_settled_def shard_settled_def intro!: bexI[of _ entry])
   qed
 next
+  case (update_shard_snapshot_failed snapshot_id index shard before entry after previous)
+  with assms(2) have "entry' \<in> set before
+                      \<or> entry' \<in> set (hand_over_shard (index, shard) previous after)
+                      \<or> entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_failed)\<rparr>"
+    by auto
+  then show ?thesis
+  proof (elim disjE)
+    assume "entry' \<in> set before"
+    with update_shard_snapshot_failed show ?thesis by (auto dest: entry_settled_in)
+  next
+    assume "entry' \<in> set (hand_over_shard (index, shard) previous after)"
+    from hand_over_shard_settled[OF this] update_shard_snapshot_failed
+    show ?thesis by auto
+  next
+    assume "entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_failed)\<rparr>"
+    with update_shard_snapshot_failed show ?thesis
+      by (auto simp: entry_settled_def shard_settled_def intro!: bexI[of _ entry])
+  qed
+next
   case (finalize_snapshot_done snapshot_id generation before entry after)
   with assms(2) have rebased: "entry' \<in> set (rebase_entries
                                                  (safe_generation state)
@@ -331,6 +350,25 @@ next
   next
     assume "entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_success generation)\<rparr>"
     with update_shard_snapshot_status show ?thesis
+      by (auto simp: entry_started_def intro!: bexI[of _ entry])
+  qed
+next
+  case (update_shard_snapshot_failed snapshot_id index shard before entry after previous)
+  with assms(2) have "entry' \<in> set before
+                      \<or> entry' \<in> set (hand_over_shard (index, shard) previous after)
+                      \<or> entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_failed)\<rparr>"
+    by auto
+  then show ?thesis
+  proof (elim disjE)
+    assume "entry' \<in> set before"
+    with update_shard_snapshot_failed show ?thesis by (auto dest: entry_started_in)
+  next
+    assume "entry' \<in> set (hand_over_shard (index, shard) previous after)"
+    from hand_over_shard_started[OF this] update_shard_snapshot_failed
+    show ?thesis by auto
+  next
+    assume "entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_failed)\<rparr>"
+    with update_shard_snapshot_failed show ?thesis
       by (auto simp: entry_started_def intro!: bexI[of _ entry])
   qed
 next

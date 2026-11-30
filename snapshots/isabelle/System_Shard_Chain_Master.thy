@@ -113,6 +113,9 @@ proof -
     case (update_shard_snapshot_status snapshot_id index shard generation before entry after previous)
     with not_result show ?thesis by simp
   next
+    case (update_shard_snapshot_failed snapshot_id index shard before entry after previous)
+    with not_result show ?thesis by simp
+  next
     case (delete_snapshots_add_to_waiting targets before deletion after)
     then show ?thesis by (intro unchanged) simp_all
   next

@@ -263,6 +263,25 @@ next
       by (auto simp: entry_grows_def nonqueued_def intro!: bexI[of _ entry])
   qed
 next
+  case (update_shard_snapshot_failed snapshot_id index shard before entry after previous)
+  with assms(2) have "entry' \<in> set before
+                      \<or> entry' \<in> set (hand_over_shard (index, shard) previous after)
+                      \<or> entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_failed)\<rparr>"
+    by auto
+  then show ?thesis
+  proof (elim disjE)
+    assume "entry' \<in> set before"
+    with update_shard_snapshot_failed show ?thesis by (auto dest: entry_grows_in)
+  next
+    assume "entry' \<in> set (hand_over_shard (index, shard) previous after)"
+    from hand_over_shard_grows[OF this] update_shard_snapshot_failed
+    show ?thesis by auto
+  next
+    assume "entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_failed)\<rparr>"
+    with update_shard_snapshot_failed show ?thesis
+      by (auto simp: entry_grows_def nonqueued_def intro!: bexI[of _ entry])
+  qed
+next
   case (finalize_snapshot_done snapshot_id generation before entry after)
   with assms(2) have rebased: "entry' \<in> set (rebase_entries
                                                  (safe_generation state)

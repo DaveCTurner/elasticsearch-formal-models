@@ -341,18 +341,14 @@ next
                                           (system_shard sys')
                                           shared'"
       and common: "system_common sys' = shard_inject shared' (system_common sys)" by blast
-    then obtain snapshot index shard new where
-      "report_shard_result
-           snapshot
-           index
-           shard
-           new
-           (system_shard sys)
-           (shard_view (system_common sys))
-           (system_shard sys')
-           shared'" by (auto simp: shard_snapshotter_step_def)
-    from shard_protects_report[OF this] have sub: "shard_protects (system_shard sys') shared'
-        \<subseteq> shard_protects (system_shard sys) (shard_view (system_common sys))" .
+    then have "(\<exists>snapshot index shard new. report_shard_result snapshot index shard new (system_shard sys)
+                                               (shard_view (system_common sys)) (system_shard sys') shared')
+             \<or> (\<exists>snapshot index shard. fail_shard_snapshot snapshot index shard (system_shard sys)
+                                               (shard_view (system_common sys)) (system_shard sys') shared')"
+      unfolding shard_snapshotter_step_def by blast
+    then have sub: "shard_protects (system_shard sys') shared'
+        \<subseteq> shard_protects (system_shard sys) (shard_view (system_common sys))"
+      using shard_protects_report shard_protects_fail[OF shard_g] by blast
     have "shard_view (system_common sys') = shared'" by (simp add: common shard_view_inject)
     with member sub show ?thesis by (auto simp: system_protected_views)
   qed
