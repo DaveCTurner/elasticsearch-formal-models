@@ -693,7 +693,7 @@ proof (cases rule: system_step.cases)
       delete_after publish_sip)
   from delete_step_report[OF root_publish_delete(4)] root_publish_delete(6) assms(2)
   show ?thesis using root_publish_delete by auto
-qed (auto dest: delete_step_report delete_write_failed_not_some)
+qed (auto dest: delete_step_report delete_write_failed_not_some delete_fault_step_publish_failed)
 
 lemma link_report_copy_step:
   assumes "system_guarantee sys" and "link_finalize_slot sys" and "link_delete_slot sys"
@@ -788,6 +788,11 @@ next
   from dc_g3_failed_delete_ends[OF delete_write_failed(2)]
   have "delete_after = None" by simp
   with after delete_write_failed(4) show ?thesis by simp
+next
+  case (root_fail_answer_delete root_after run' rewrite_map' new_data' delete_after sip_after)
+  from delete_fault_step_publish_failed[OF root_fail_answer_delete(4)]
+  have "delete_after = None" by simp
+  with after root_fail_answer_delete(6) show ?thesis by simp
 qed (use before after in \<open>simp_all, (auto dest: delete_step_emit)+\<close>)
 
 

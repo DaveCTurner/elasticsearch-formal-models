@@ -68,7 +68,7 @@ proof (cases rule: system_step.cases)
   case (delete_write_failed key delete_after shared_after sip_after)
   from dc_g3_failed_delete_ends[OF delete_write_failed(2)] assms(2) delete_write_failed(4)
   show ?thesis by simp
-qed (auto dest: delete_step_emit)
+qed (auto dest: delete_step_emit delete_fault_step_publish_failed)
 
 lemma record_generation_start [simp]:
   "record_generation (shard_start_position snapshot_id index shard previous) = None"
