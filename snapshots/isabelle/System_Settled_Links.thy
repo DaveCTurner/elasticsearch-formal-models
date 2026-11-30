@@ -12,7 +12,7 @@ text \<open>
 
 definition shard_settled :: "Shard_Snapshot_Status.shard_snapshot_status option \<Rightarrow> bool"
   where "shard_settled status =
-    (case status of None \<Rightarrow> True | Some (Shard_Snapshot_Status.Shard_success _) \<Rightarrow> True | Some _ \<Rightarrow> False)"
+    (case status of None \<Rightarrow> True | Some shard_status \<Rightarrow> terminal_status shard_status)"
 
 definition entry_settled :: "snapshot_entry \<Rightarrow> snapshot_entry \<Rightarrow> bool"
   where "entry_settled entry entry' =
@@ -37,7 +37,7 @@ next
   proof (cases "shards first key = Some Shard_Snapshot_Status.Shard_queued")
     case True
     with Cons.prems show ?thesis
-      by (auto simp: entry_settled_def shard_settled_def split: if_splits)
+      by (auto simp: entry_settled_def shard_settled_def terminal_status_def split: if_splits)
   next
     case False
     with Cons.prems have "entry' = first \<or> entry' \<in> set (hand_over_shard key shard_generation rest)"
@@ -76,7 +76,7 @@ next
                                               \<and> key \<notin> started
                                   then Some (Shard_Snapshot_Status.Shard_init (start_generation key)) else shards first key\<rparr>"
     then show ?thesis
-      by (auto simp: entry_settled_def shard_settled_def intro!: bexI[of _ first])
+      by (auto simp: entry_settled_def shard_settled_def terminal_status_def intro!: bexI[of _ first])
   next
     assume "entry' \<in> set (start_queued_shards
                               start_generation
@@ -95,7 +95,7 @@ lemma rebase_entries_settled:
 lemma rewrite_generations_settled: "entry_settled entry (rewrite_generations finished entry)"
 proof -
   have "\<And>key. shard_settled (shards entry key) \<Longrightarrow> shard_settled (shards (rewrite_generations finished entry) key)"
-    by (auto simp: rewrite_generations_def shard_settled_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+    by (auto simp: rewrite_generations_def shard_settled_def terminal_status_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
   then show ?thesis by (simp add: entry_settled_def rewrite_generations_def)
 qed
 
@@ -128,7 +128,7 @@ next
   next
     assume "entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_success generation)\<rparr>"
     with update_shard_snapshot_status show ?thesis
-      by (auto simp: entry_settled_def shard_settled_def intro!: bexI[of _ entry])
+      by (auto simp: entry_settled_def shard_settled_def terminal_status_def intro!: bexI[of _ entry])
   qed
 next
   case (update_shard_snapshot_failed snapshot_id index shard before entry after previous)
@@ -147,7 +147,7 @@ next
   next
     assume "entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_failed)\<rparr>"
     with update_shard_snapshot_failed show ?thesis
-      by (auto simp: entry_settled_def shard_settled_def intro!: bexI[of _ entry])
+      by (auto simp: entry_settled_def shard_settled_def terminal_status_def intro!: bexI[of _ entry])
   qed
 next
   case (finalize_snapshot_done snapshot_id generation before entry after)
@@ -643,7 +643,31 @@ proof (cases rule: sip_step.cases)
     show ?thesis by (auto simp: entry_settled_def)
   next
     assume "entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_success generation)\<rparr>"
-    then show ?thesis by (simp add: shard_settled_def)
+    then show ?thesis by (simp add: shard_settled_def terminal_status_def)
+  qed
+next
+  case (update_shard_snapshot_failed before entry after previous)
+  from assms(2) update_shard_snapshot_failed
+  have distinct: "distinct (map snapshot (before @ entry # after))"
+    by (simp add: distinct_snapshots_def)
+  from assms(3) update_shard_snapshot_failed
+  have "entry' \<in> set before
+        \<or> entry' \<in> set (hand_over_shard (index, shard) previous after)
+        \<or> entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_failed)\<rparr>"
+    by auto
+  then show ?thesis
+  proof (elim disjE)
+    assume "entry' \<in> set before"
+    with assms(4) update_shard_snapshot_failed show ?thesis by auto
+  next
+    assume "entry' \<in> set (hand_over_shard (index, shard) previous after)"
+    from hand_over_shard_settled[OF this] obtain other where
+      "other \<in> set after" "entry_settled other entry'" by blast
+    with assms(4) distinct update_shard_snapshot_failed
+    show ?thesis by (auto simp: entry_settled_def)
+  next
+    assume "entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_failed)\<rparr>"
+    then show ?thesis by (simp add: shard_settled_def terminal_status_def)
   qed
 qed
 
@@ -651,15 +675,10 @@ lemma system_step_snapshot_status_lost:
   assumes "system_step participants sys sys'" and "system_guarantee sys"
     and "Init_shard_snapshot_status snapshot_id index shard previous \<in> system_snapshot_statuses (system_common sys)"
     and "Init_shard_snapshot_status snapshot_id index shard previous \<notin> system_snapshot_statuses (system_common sys')"
-  shows "\<exists>new. sip_step
+  shows "\<exists>outcome. sip_step
                    (system_sip sys)
-                   (Some (Receive_shard_result (Shard_snapshot_result
-                                                    snapshot_id
-                                                    index
-                                                    shard
-                                                    (Shard_snapshot_success (Shard_generation new)))))
-                   (system_sip sys')
-               \<and> system_store (system_common sys') = system_store (system_common sys)"
+                   (Some (Receive_shard_result (Shard_snapshot_result snapshot_id index shard outcome)))
+                   (system_sip sys')"
 proof (cases "Shard_component \<in> participants")
   case False
   from system_step_snapshot_statuses[OF assms(1) False] assms(3,4) snapshot_status_published_adds(1)
@@ -698,29 +717,44 @@ next
         system_common := shard_inject shared_after (system_common sys)
       \<rparr>"
       by blast+
-    from step obtain snapshot index' shard' new where
-      result: "result = Shard_snapshot_result
-                            snapshot
-                            index'
-                            shard'
-                            (Shard_snapshot_success (Shard_generation new))"
-      and report: "report_shard_result
-                       snapshot
-                       index'
-                       shard'
-                       new
-                       (system_shard sys)
-                       (shard_view (system_common sys))
-                       shard_after
-                       shared_after"
-      by (auto simp: shard_snapshotter_step_def)
-    from report have shared_eq: "shared_after = (shard_view (system_common sys))\<lparr>shard_snapshot_statuses :=
-        {status \<in> shard_snapshot_statuses (shard_view (system_common sys)). snapshot_status_target status \<noteq> (snapshot, index', shard')}\<rparr>"
-      by (simp add: report_shard_result_def)
-    from assms(3,4) eq shared_eq have target: "(snapshot_id, index, shard) = (snapshot, index', shard')"
-      by (auto simp: shard_inject_def shard_view_def)
-    with result sip eq shared_eq show ?thesis
-      by (auto simp: shard_inject_def shard_view_def)
+    from step have "(\<exists>snapshot index' shard' new. result = Shard_snapshot_result snapshot index' shard'
+                                                 (Shard_snapshot_success (Shard_generation new))
+                          \<and> report_shard_result snapshot index' shard' new (system_shard sys)
+                                (shard_view (system_common sys)) shard_after shared_after)
+                   \<or> (\<exists>snapshot index' shard'. result = Shard_snapshot_result snapshot index' shard' Shard_snapshot_failure
+                          \<and> fail_shard_snapshot snapshot index' shard' (system_shard sys)
+                                (shard_view (system_common sys)) shard_after shared_after)"
+      unfolding shard_snapshotter_step_def by blast
+    then show ?thesis
+    proof
+      assume "\<exists>snapshot index' shard' new. result = Shard_snapshot_result snapshot index' shard'
+                                                 (Shard_snapshot_success (Shard_generation new))
+                          \<and> report_shard_result snapshot index' shard' new (system_shard sys)
+                                (shard_view (system_common sys)) shard_after shared_after"
+      then obtain snapshot index' shard' new where result: "result = Shard_snapshot_result snapshot index' shard'
+                                                 (Shard_snapshot_success (Shard_generation new))"
+        and report: "report_shard_result snapshot index' shard' new (system_shard sys)
+                                (shard_view (system_common sys)) shard_after shared_after" by blast
+      from report have shared_eq: "shared_after = (shard_view (system_common sys))\<lparr>shard_snapshot_statuses :=
+          {status \<in> shard_snapshot_statuses (shard_view (system_common sys)). snapshot_status_target status \<noteq> (snapshot, index', shard')}\<rparr>"
+        by (simp add: report_shard_result_def)
+      from assms(3,4) eq shared_eq have target: "(snapshot_id, index, shard) = (snapshot, index', shard')"
+        by (auto simp: shard_inject_def shard_view_def)
+      with result sip eq show ?thesis by blast
+    next
+      assume "\<exists>snapshot index' shard'. result = Shard_snapshot_result snapshot index' shard' Shard_snapshot_failure
+                          \<and> fail_shard_snapshot snapshot index' shard' (system_shard sys)
+                                (shard_view (system_common sys)) shard_after shared_after"
+      then obtain snapshot index' shard' where result: "result = Shard_snapshot_result snapshot index' shard' Shard_snapshot_failure"
+        and failed: "fail_shard_snapshot snapshot index' shard' (system_shard sys)
+                                (shard_view (system_common sys)) shard_after shared_after" by blast
+      from fail_shard_snapshot_effect[OF failed] have statuses: "shard_snapshot_statuses shared_after
+          = {status \<in> shard_snapshot_statuses (shard_view (system_common sys)).
+               snapshot_status_target status \<noteq> (snapshot, index', shard')}" by blast
+      from assms(3,4) eq statuses have target: "(snapshot_id, index, shard) = (snapshot, index', shard')"
+        by (auto simp: shard_inject_def shard_view_def)
+      with result sip eq show ?thesis by blast
+    qed
   qed auto
 qed
 
@@ -752,13 +786,17 @@ proof -
       obtain previous where
         status: "Init_shard_snapshot_status snapshot_id index shard previous \<in> system_snapshot_statuses (system_common sys)"
         by (auto simp: shard_view_def)
-      have "Init_shard_snapshot_status snapshot_id index shard previous \<in> system_snapshot_statuses (system_common sys')"
-      proof (rule ccontr)
-        assume lost: "\<not> ?thesis"
-        from system_step_snapshot_status_lost[OF assms(4,1) status lost] none present'
-        show False by simp
+      show ?thesis
+      proof (cases "Init_shard_snapshot_status snapshot_id index shard previous \<in> system_snapshot_statuses (system_common sys')")
+        case True
+        then show ?thesis by blast
+      next
+        case lost: False
+        from system_step_snapshot_status_lost[OF assms(4,1) status lost]
+        obtain outcome where "sip_step (system_sip sys)
+            (Some (Receive_shard_result (Shard_snapshot_result snapshot_id index shard outcome))) (system_sip sys')" by blast
+        from sip_step_receive_settled[OF this distinct] show ?thesis by blast
       qed
-      then show ?thesis by blast
     next
       case False
       then have store_before: "system_store (system_common sys) (Shard_snapshot_blob
@@ -800,14 +838,10 @@ proof -
       next
         case False
         from system_step_snapshot_status_lost[OF assms(4,1) status False]
-        obtain new where
+        obtain outcome where
           sip: "sip_step
                     (system_sip sys)
-                    (Some (Receive_shard_result (Shard_snapshot_result
-                                                     snapshot_id
-                                                     index
-                                                     shard
-                                                     (Shard_snapshot_success (Shard_generation new)))))
+                    (Some (Receive_shard_result (Shard_snapshot_result snapshot_id index shard outcome)))
                     (system_sip sys')" by blast
         from sip_step_receive_settled[OF sip distinct]
         show ?thesis by blast
@@ -907,7 +941,7 @@ proof (rule ccontr)
   next
     assume "\<forall>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
               \<longrightarrow> shard_settled (shards entry (index, shard))"
-    with entry eqs show False by (auto simp: shard_settled_def)
+    with entry eqs show False by (auto simp: shard_settled_def terminal_status_def)
   qed
 qed
 
