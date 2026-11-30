@@ -978,6 +978,11 @@ proof -
     case (finalize_write_failed failed_id finalize_after shared_after sip_after)
     from finalizer_fault_step_failure_ends[OF finalize_write_failed(2)] finalize_write_failed(4)
     show ?thesis by (simp add: link_finalize_results_def link_finalize_data_def)
+  next
+    case (delete_write_failed key delete_after shared_after sip_after)
+    from delete_write_failed have "system_sip sys' = sip_after" "system_finalize sys' = system_finalize sys"
+      by auto
+    with grows keep[OF delete_write_failed(3)] show ?thesis by blast
   qed
 qed
 
