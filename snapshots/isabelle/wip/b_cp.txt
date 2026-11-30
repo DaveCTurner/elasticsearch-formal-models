@@ -1,0 +1,3 @@
+case (root_fail_answer_finalize root_after snapshot_j expected_j existing_j new_j finalize_after sip_after)
+from root_fail_answer_finalize show ?thesis
+  by (intro disjI2 disjI2 exI[of _ snapshot_j] exI[of _ sip_after]) auto

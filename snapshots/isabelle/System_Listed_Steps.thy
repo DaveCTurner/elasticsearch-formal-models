@@ -126,6 +126,13 @@ lemma system_step_finalize_cases:
                                     shared'
                                 \<and> system_common sys' = finalize_inject shared' (system_common sys)
                                 \<and> Root_component \<notin> participants)
+         \<or> (finalizer_fault_step
+                 (system_finalize sys)
+                 (finalize_view (system_common sys))
+                 (Some (Root_published Publish_failed))
+                 (system_finalize sys')
+                 (finalize_view (system_common sys))
+             \<and> system_common sys' = system_common sys)
          \<or> Removal_component \<in> participants"
   using assms by (cases rule: system_step.cases) auto
 
@@ -628,7 +635,14 @@ next
                                           (system_finalize sys')
                                           shared'
                                       \<and> system_common sys' = finalize_inject shared' (system_common sys)
-                                      \<and> Root_component \<notin> participants)"
+                                      \<and> Root_component \<notin> participants)
+               \<or> (finalizer_fault_step
+                       (system_finalize sys)
+                       (finalize_view (system_common sys))
+                       (Some (Root_published Publish_failed))
+                       (system_finalize sys')
+                       (finalize_view (system_common sys))
+                   \<and> system_common sys' = system_common sys)"
     by blast
   from cases show ?thesis
   proof (elim disjE exE conjE)
@@ -881,6 +895,15 @@ next
                        (system_finalize sys')
                        shared'"
     from finalizer_fault_step_failure_ends[OF fstep] member
+    show ?thesis by (simp add: finalize_protects_def)
+  next
+    assume fstep: "finalizer_fault_step
+                       (system_finalize sys)
+                       (finalize_view (system_common sys))
+                       (Some (Root_published Publish_failed))
+                       (system_finalize sys')
+                       (finalize_view (system_common sys))"
+    from finalizer_fault_step_publish_failed[OF fstep] member
     show ?thesis by (simp add: finalize_protects_def)
   qed
 qed

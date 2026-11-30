@@ -99,6 +99,8 @@ proof -
                    (system_sip sys)
                    (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
                    sip_after
+               \<and> (\<exists>position. system_finalize sys = Some position
+                     \<and> \<not> finalize_position_emitting position)
                \<and> system_sip sys' = sip_after
                \<and> system_handed sys' = system_handed sys \<union> failed_finalize_handed (system_sip sys) snapshot_id"
     then obtain snapshot_id sip_after where

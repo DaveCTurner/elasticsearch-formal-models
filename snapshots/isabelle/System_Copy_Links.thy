@@ -87,6 +87,10 @@ next
   from finalizer_fault_step_failure_ends[OF finalize_write_failed(2)] finalize_write_failed(4)
   show ?thesis by simp
 next
+  case (root_fail_answer_finalize root_after snapshot_j expected_j existing_j new_j finalize_after sip_after)
+  from finalizer_fault_step_publish_failed[OF root_fail_answer_finalize(4)] root_fail_answer_finalize(6)
+  show ?thesis by simp
+next
   case (delete_write_failed key delete_after shared_after sip_after)
   from sip_step_copy_stays[OF delete_write_failed(3)] delete_write_failed(4)
   show ?thesis by auto

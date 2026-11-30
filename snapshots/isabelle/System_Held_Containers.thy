@@ -742,15 +742,9 @@ proof (intro allI impI)
                                             new_data')"
       with before show ?thesis by simp
     next
-      fix snapshot_id sip_after results expected existing metas outstanding
-      assume "system_finalize sys = Some (Write_snapshot_metadata
-                                              snapshot_id
-                                              results
-                                              expected
-                                              existing
-                                              metas
-                                              outstanding)"
-      from slots_exclusive[OF assms(2,3) this _ before]
+      fix snapshot_id sip_after position
+      assume pos: "system_finalize sys = Some position" and noemit: "\<not> finalize_position_emitting position"
+      from slots_exclusive[OF assms(2,3) pos noemit before]
       show ?thesis by simp
     qed
   next
