@@ -312,6 +312,55 @@ next
   with assms(3,4) show ?thesis by (auto simp: shard_inject_def shard_view_def)
 qed auto
 
+lemma delete_fault_step_new_shard_blob:
+  assumes "delete_guarantee local shared" and "delete_fault_step local shared event local' shared'"
+    and "delete_store shared' blob_name \<noteq> delete_store shared blob_name"
+    and "blob_shard blob_name = Some key"
+  shows "fst key \<in> delete_indices local"
+  using assms(2) unfolding delete_fault_step_def
+proof (elim disjE conjE exE)
+  assume "delete_step local shared event local' shared'"
+  then show ?thesis using delete_step_new_shard_blob[OF assms(1) _ assms(3,4)] by blast
+next
+  fix shard_key
+  assume "delete_write_shard_generation_failed shard_key local shared local' shared'"
+  then obtain run rewrite_map names entries new_uuid repository_store' where
+    position: "local = Some (Rewrite_shards run rewrite_map)"
+    and rewrite: "rewrite_map shard_key = Some (Shard_read names entries)"
+    and written: "(Write_failed, repository_store') \<in> write_blob
+                                                             False
+                                                             (Shard_generation_blob
+                                                                  (fst shard_key)
+                                                                  (snd shard_key)
+                                                                  new_uuid)
+                                                             (Shard_generation_content
+                                                                (retain_entries
+                                                                   (surviving_names
+                                                                        (run_old run)
+                                                                        (run_targets run)
+                                                                        (fst shard_key))
+                                                                   entries))
+                                                             (delete_store shared)"
+    and "delete_store shared' = repository_store'"
+    unfolding delete_write_shard_generation_failed_def by auto
+  from assms(1) position have ok: "delete_position_ok shared (Rewrite_shards run rewrite_map)"
+    by (simp add: delete_guarantee_def)
+  then have targets: "run_targets run \<subseteq> snapshots (run_old run)"
+    and all: "\<forall>index shard progress. rewrite_map (index, shard) = Some progress
+                \<longrightarrow> (index, shard) \<in> shards_to_rewrite (run_old run) (run_targets run)"
+    by auto
+  from all rewrite have member: "shard_key \<in> shards_to_rewrite (run_old run) (run_targets run)"
+    by (cases shard_key) auto
+  from shards_to_rewrite_index[OF member targets] have indexed: "fst shard_key \<in> data_indices (run_old run)" .
+  from write_blob_frame[OF written] \<open>delete_store shared' = repository_store'\<close> assms(3,4)
+  have "blob_name = Shard_generation_blob (fst shard_key) (snd shard_key) new_uuid"
+    by (auto split: if_splits)
+  with assms(4) position indexed show ?thesis by (auto simp: delete_indices_def)
+next
+  assume "delete_receive_publish_failed local shared local' shared'"
+  with assms(3) show ?thesis by (auto simp: delete_receive_publish_failed_def)
+qed
+
 lemma finalizer_fault_step_new_index_blob:
   assumes "finalizer_guarantee local shared" and "finalizer_fault_step
                                                       local
@@ -407,7 +456,7 @@ lemma system_step_delete_new_blob:
     and "system_store (system_common sys) blob_name = None"
     and "system_store (system_common sys') blob_name \<noteq> None"
   shows "\<exists>event delete_after shared_after.
-           delete_step
+           delete_fault_step
                (system_delete sys)
                (delete_view (system_common sys))
                event
@@ -418,7 +467,7 @@ lemma system_step_delete_new_blob:
   using assms(1,2)
 proof (cases rule: system_step.cases)
   case (delete_alone delete_after shared_after)
-  with assms(4,5) show ?thesis by (auto simp: delete_inject_def delete_view_def)
+  with assms(4,5) show ?thesis by (auto simp: delete_inject_def delete_view_def delete_fault_step_def)
 next
   case (root_publish_delete publish_generation root_after shared_after publish_run publish_rewrite publish_data delete_after publish_sip)
   from root_publish_delete have step: "root_protocol_step
@@ -504,7 +553,7 @@ proof -
       from delete have "Delete_component \<in> participants" and "blob_shard blob_name \<noteq> None" by simp_all
       from system_step_delete_new_blob[OF assms(2) this assms(3) assms(4)]
       obtain event delete_after shared_after where
-        "delete_step
+        "delete_fault_step
              (system_delete sys)
              (delete_view (system_common sys))
              event
@@ -517,7 +566,7 @@ proof -
                                      (delete_view (system_common sys))"
         by (simp add: system_guarantee_def)
       ultimately have "fst key \<in> delete_indices (system_delete sys)"
-        using delete_step_new_shard_blob key by blast
+        using delete_fault_step_new_shard_blob key by blast
       with \<open>fst key = index\<close> show ?thesis by (simp add: live_indices_def)
     qed
 qed
@@ -759,8 +808,8 @@ proof -
     show ?thesis
       by (auto simp: link_runs_minted_def link_store_minted_def delete_view_def; blast)
   next
-  assume "system_delete sys' = None"
-  then show ?thesis by (simp add: link_runs_minted_def)
+    assume "system_delete sys' = None"
+    then show ?thesis using assms(2) by (simp add: link_runs_minted_def)
   qed
 qed
 
