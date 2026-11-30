@@ -6,7 +6,8 @@ section \<open>Queueing of shard snapshots and the hand-over of generations (SIP
 
 text \<open>
   For each shard, the statuses across the entries in start order (@{text chain}) have the shape
-  @{text "Shard_success* Shard_init? Shard_queued*"}, except that while a delete is executing no
+  @{text "Shard_success* Shard_init? Shard_queued*"} (a failed shard counts as a success and a missing
+  shard is left out, see @{const chain_status}), except that while a delete is executing no
   shard is started, so the shape is @{text "Shard_success* Shard_queued*"}. Three clauses say it.
 
   \<^item> @{text shard_queueing} (SIP-G1): a shard whose status is started or queued is followed only
@@ -26,7 +27,8 @@ text \<open>
 
 definition chain_before :: "Shard_Snapshot_Status.shard_snapshot_status \<Rightarrow> Shard_Snapshot_Status.shard_snapshot_status \<Rightarrow> bool"
   where "chain_before status next_status \<longleftrightarrow>
-    ((status = Shard_queued \<or> (\<exists>generation. status = Shard_init generation)) \<longrightarrow> next_status = Shard_queued)"
+    (chain_status status = Some status
+     \<and> ((status = Shard_queued \<or> (\<exists>generation. status = Shard_init generation)) \<longrightarrow> next_status = Shard_queued))"
 
 definition shard_queueing :: "sip_state \<Rightarrow> bool"
   where "shard_queueing state \<longleftrightarrow> (\<forall>key. sorted_wrt chain_before (chain key (entries state)))"
@@ -51,8 +53,28 @@ subsection \<open>Facts about chains\<close>
 lemma chain_append: "chain key (xs @ ys) = chain key xs @ chain key ys"
   by (induction xs) (auto split: option.splits)
 
-lemma chain_members: "status \<in> set (chain key entry_list) \<longleftrightarrow> (\<exists>entry \<in> set entry_list. shards entry key = Some status)"
+lemma chain_status_queued [simp]: "chain_status status = Some Shard_queued \<longleftrightarrow> status = Shard_queued"
+  by (cases status) auto
+
+lemma chain_status_init [simp]: "chain_status status = Some (Shard_init generation) \<longleftrightarrow> status = Shard_init generation"
+  by (cases status) auto
+
+lemma chain_status_success [simp]:
+  "chain_status status = Some (Shard_success generation)
+    \<longleftrightarrow> status = Shard_success generation \<or> status = Shard_failed generation"
+  by (cases status) auto
+
+lemma chain_members:
+  "status \<in> set (chain key entry_list) \<longleftrightarrow>
+    (\<exists>entry \<in> set entry_list. \<exists>shard_status. shards entry key = Some shard_status
+                                               \<and> chain_status shard_status = Some status)"
   by (induction entry_list) (auto split: option.splits)
+
+lemma chain_status_idem: "chain_status status = Some link \<Longrightarrow> chain_status link = Some link"
+  by (cases status) auto
+
+lemma chain_valid: "link \<in> set (chain key entry_list) \<Longrightarrow> chain_status link = Some link"
+  by (induction entry_list) (auto split: option.splits dest: chain_status_idem)
 
 lemma chain_map_same:
   "(\<forall>entry \<in> set entry_list. shards (transform entry) key = shards entry key) \<longrightarrow>
@@ -60,8 +82,10 @@ lemma chain_map_same:
   by (induction entry_list) (auto split: option.splits)
 
 lemma chain_map_status:
-  "(\<forall>entry \<in> set entry_list. shards (transform entry) key = map_option update_status (shards entry key)) \<longrightarrow>
-    chain key (map transform entry_list) = map update_status (chain key entry_list)"
+  assumes "\<forall>entry \<in> set entry_list. shards (transform entry) key = map_option update_status (shards entry key)"
+    and "\<And>status. chain_status (update_status status) = map_option update_status (chain_status status)"
+  shows "chain key (map transform entry_list) = map update_status (chain key entry_list)"
+  using assms
   by (induction entry_list) (auto split: option.splits)
 
 lemma latest_generation_append:
@@ -222,6 +246,12 @@ next
     from Cons.prems have "sorted_wrt chain_before rest" and "\<And>generation. Shard_init generation \<notin> set rest"
       by auto
     from Cons.IH[OF this] show ?thesis using Shard_success by (simp add: chain_before_def)
+  next
+    case (Shard_failed generation)
+    with Cons.prems(1) show ?thesis by (cases rest) (auto simp: chain_before_def)
+  next
+    case Shard_missing
+    with Cons.prems(1) show ?thesis by (cases rest) (auto simp: chain_before_def)
   qed
 qed
 
@@ -277,11 +307,15 @@ lemma shards_rewrite_generations:
   by (cases "shards entry key")
     (auto simp: rewrite_generations_def rewrite_status_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
 
+lemma chain_status_rewrite:
+  "chain_status (rewrite_status finished key status) = map_option (rewrite_status finished key) (chain_status status)"
+  by (cases status) (auto simp: rewrite_status_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+
 lemma chain_rewrite_generations:
   "chain key (map (rewrite_generations finished) entry_list) =
     map (rewrite_status finished key) (chain key entry_list)"
   using chain_map_status[of entry_list "rewrite_generations finished" key "rewrite_status finished key"]
-    shards_rewrite_generations
+    shards_rewrite_generations chain_status_rewrite
   by blast
 
 lemma executing_start_ready_deletions:
@@ -346,9 +380,15 @@ lemma queueing_append_entry:
 proof -
   note queueing = queueing_sorted[OF assms(1)] and follow = queueing_follow[OF assms(1)]
     and hand_over = queueing_hand_over[OF assms(1)]
+  have initial_link: "\<And>key status. shards new_entry key = Some status \<Longrightarrow> chain_status status = Some status"
+  proof -
+    fix key status assume known: "shards new_entry key = Some status"
+    from assms(2)[OF known] show "chain_status status = Some status"
+      by (simp add: initial_shard_status_def split: if_splits)
+  qed
   have chain_new: "\<And>key. chain key (entries state @ [new_entry]) =
       chain key (entries state) @ (case shards new_entry key of None \<Rightarrow> [] | Some status \<Rightarrow> [status])"
-    by (simp add: chain_append split: option.splits)
+    using initial_link by (auto simp: chain_append split: option.splits)
   show ?thesis
     unfolding queueing_def shard_queueing_def queued_shards_follow_active_def generation_hand_over_def
   proof (intro conjI allI impI)
@@ -364,7 +404,7 @@ proof -
       proof (cases "executing_deletion (deletions state)
                     \<or> (\<exists>entry \<in> set (entries state). \<exists>generation. shards entry key = Some (Shard_init generation))")
         case True
-        with status show ?thesis by (simp add: initial_shard_status_def chain_before_def)
+        with status show ?thesis using chain_valid by (auto simp: initial_shard_status_def chain_before_def)
       next
         case False
         then have not_executing: "\<not> executing_deletion (deletions state)"
@@ -383,7 +423,8 @@ proof -
           qed
           moreover have "\<forall>generation. previous \<noteq> Shard_init generation"
             using previous no_init by (auto simp: chain_members)
-          ultimately show "chain_before previous status" by (auto simp: chain_before_def)
+          ultimately show "chain_before previous status"
+            using chain_valid[OF previous] by (auto simp: chain_before_def)
         qed
       qed
       then show ?thesis using Some queueing[of key] chain_new[of key]
@@ -414,6 +455,12 @@ proof -
         then show ?thesis using Some chain_new by auto
       next
         case (Shard_success generation)
+        with status show ?thesis by (simp add: initial_shard_status_def split: if_splits)
+      next
+        case (Shard_failed generation)
+        with status show ?thesis by (simp add: initial_shard_status_def split: if_splits)
+      next
+        case Shard_missing
         with status show ?thesis by (simp add: initial_shard_status_def split: if_splits)
       qed
     qed
