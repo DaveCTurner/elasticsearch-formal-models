@@ -375,77 +375,138 @@ lemma system_step_inflight:
     and "(root_generation, data) \<in> root_inflight (system_root sys')"
   shows "(root_generation, data) \<in> root_inflight (system_root sys)
          \<or> (\<exists>operation. root_operation (system_root sys) = Some operation
-                         \<and> root_write_data operation = Some data)
+                        \<and> root_write_data operation = Some data)
          \<or> repository_data_at (system_store (system_common sys))
               (generation (system_metadata (system_common sys))) = Some data"
 proof (cases "Root_component \<in> participants")
   case False
-  from system_step_frame_locals[OF assms(2)] False assms(3) show ?thesis by simp
+  from system_step_frame_locals[OF assms(2)] False assms(3)
+  show ?thesis by simp
 next
   case True
   from assms(1) have fault: "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
     by (simp add: system_guarantee_def root_fault_guarantee_iff)
   from system_step_root_cases[OF assms(2) True] show ?thesis
   proof (elim disjE)
-    assume "\<exists>shared'. (root_protocol_step (system_root sys) (root_view (system_common sys)) None
-                (system_root sys') shared'
-             \<or> root_fault_alone_step (system_root sys) (root_view (system_common sys))
-                (system_root sys') shared'
-             \<or> root_adopt_step (system_root sys) (root_view (system_common sys))
-                (system_root sys') shared')
-            \<and> system_common sys' = root_inject shared' (system_common sys)"
-    then obtain shared' where step: "root_protocol_step (system_root sys) (root_view (system_common sys)) None
-                       (system_root sys') shared'
-                     \<or> root_fault_alone_step (system_root sys) (root_view (system_common sys))
-                         (system_root sys') shared'
-                     \<or> root_adopt_step (system_root sys) (root_view (system_common sys))
-                         (system_root sys') shared'" by blast
+    assume "\<exists>shared'. (root_protocol_step
+                           (system_root sys)
+                           (root_view (system_common sys))
+                           None
+                           (system_root sys')
+                           shared'
+                       \<or> root_fault_alone_step
+                             (system_root sys)
+                             (root_view (system_common sys))
+                             (system_root sys')
+                             shared'
+                       \<or> root_adopt_step
+                             (system_root sys)
+                             (root_view (system_common sys))
+                             (system_root sys')
+                             shared')
+                      \<and> system_common sys' = root_inject shared' (system_common sys)"
+    then obtain shared' where step: "root_protocol_step
+                                         (system_root sys)
+                                         (root_view (system_common sys))
+                                         None
+                                         (system_root sys')
+                                         shared'
+                                     \<or> root_fault_alone_step
+                                           (system_root sys)
+                                           (root_view (system_common sys))
+                                           (system_root sys')
+                                           shared'
+                                     \<or> root_adopt_step
+                                           (system_root sys)
+                                           (root_view (system_common sys))
+                                           (system_root sys')
+                                           shared'" by blast
     from step show ?thesis
     proof (elim disjE)
-      assume "root_protocol_step (system_root sys) (root_view (system_common sys)) None
-                (system_root sys') shared'"
-      from root_protocol_step_inflight[OF this] assms(3) show ?thesis by simp
+      assume "root_protocol_step
+                  (system_root sys)
+                  (root_view (system_common sys))
+                  None
+                  (system_root sys')
+                  shared'"
+      from root_protocol_step_inflight[OF this] assms(3)
+      show ?thesis by simp
     next
-      assume alone: "root_fault_alone_step (system_root sys) (root_view (system_common sys))
-                       (system_root sys') shared'"
-      from root_fault_alone_step_inflight[OF fault alone] assms(3) show ?thesis
+      assume alone: "root_fault_alone_step
+                         (system_root sys)
+                         (root_view (system_common sys))
+                         (system_root sys')
+                         shared'"
+      from root_fault_alone_step_inflight[OF fault alone] assms(3)
+      show ?thesis
         by (auto simp: root_view_def)
     next
-      assume "root_adopt_step (system_root sys) (root_view (system_common sys)) (system_root sys') shared'"
-      from root_adopt_step_inflight[OF this] assms(3) show ?thesis by simp
+      assume "root_adopt_step
+                  (system_root sys)
+                  (root_view (system_common sys))
+                  (system_root sys')
+                  shared'"
+      from root_adopt_step_inflight[OF this] assms(3)
+      show ?thesis by simp
     qed
   next
-    assume "\<exists>request. root_protocol_step (system_root sys) (root_view (system_common sys))
-              (Some (Root_requested request)) (system_root sys') (root_view (system_common sys))
-              \<and> system_common sys' = system_common sys
-              \<and> either (finalizer_step
-                            (system_finalize sys)
-                            (finalize_view (system_common sys))
-                            (Some (Root_write_sent request))
-                            (system_finalize sys')
-                            (finalize_view (system_common sys)))
-                 (delete_step
-                      (system_delete sys)
-                      (delete_view (system_common sys))
-                      (Some (Delete_write_sent request))
-                      (system_delete sys')
-                      (delete_view (system_common sys)))"
-    then obtain request where "root_protocol_step (system_root sys) (root_view (system_common sys))
-              (Some (Root_requested request)) (system_root sys') (root_view (system_common sys))" by blast
-    from root_protocol_step_inflight[OF this] assms(3) show ?thesis by simp
+    assume "\<exists>request. root_protocol_step
+                          (system_root sys)
+                          (root_view (system_common sys))
+                          (Some (Root_requested request))
+                          (system_root sys')
+                          (root_view (system_common sys))
+                      \<and> system_common sys' = system_common sys
+                      \<and> either (finalizer_step
+                                    (system_finalize sys)
+                                    (finalize_view (system_common sys))
+                                    (Some (Root_write_sent request))
+                                    (system_finalize sys')
+                                    (finalize_view (system_common sys)))
+                         (delete_step
+                              (system_delete sys)
+                              (delete_view (system_common sys))
+                              (Some (Delete_write_sent request))
+                              (system_delete sys')
+                              (delete_view (system_common sys)))"
+    then obtain request where "root_protocol_step
+                                   (system_root sys)
+                                   (root_view (system_common sys))
+                                   (Some (Root_requested request))
+                                   (system_root sys')
+                                   (root_view (system_common sys))" by blast
+    from root_protocol_step_inflight[OF this] assms(3)
+    show ?thesis by simp
   next
-    assume "\<exists>result shared'. root_protocol_step (system_root sys) (root_view (system_common sys))
-              (Some (Root_answered result)) (system_root sys') shared'
-              \<and> system_common sys' = root_inject shared' (system_common sys)"
-    then obtain result shared' where "root_protocol_step (system_root sys) (root_view (system_common sys))
-              (Some (Root_answered result)) (system_root sys') shared'" by blast
-    from root_protocol_step_inflight[OF this] assms(3) show ?thesis by simp
+    assume "\<exists>result shared'. root_protocol_step
+                                 (system_root sys)
+                                 (root_view (system_common sys))
+                                 (Some (Root_answered result))
+                                 (system_root sys')
+                                 shared'
+                             \<and> system_common sys' = root_inject shared' (system_common sys)"
+    then obtain result shared' where "root_protocol_step
+                                          (system_root sys)
+                                          (root_view (system_common sys))
+                                          (Some (Root_answered result))
+                                          (system_root sys')
+                                          shared'" by blast
+    from root_protocol_step_inflight[OF this] assms(3)
+    show ?thesis by simp
   next
-    assume "root_fault_step (system_root sys) (root_view (system_common sys))
-              (Some (Root_answered Publish_failed)) (system_root sys') (root_view (system_common sys))
+    assume "root_fault_step
+                (system_root sys)
+                (root_view (system_common sys))
+                (Some (Root_answered Publish_failed))
+                (system_root sys')
+                (root_view (system_common sys))
             \<and> system_common sys' = system_common sys"
-    then have "root_fault_step (system_root sys) (root_view (system_common sys))
-              (Some (Root_answered Publish_failed)) (system_root sys') (root_view (system_common sys))" by blast
+    then have "root_fault_step
+                   (system_root sys)
+                   (root_view (system_common sys))
+                   (Some (Root_answered Publish_failed))
+                   (system_root sys')
+                   (root_view (system_common sys))" by blast
     with assms(3) show ?thesis
       by (auto simp: root_fault_step_def root_answer_publish_failed_def
           dest: root_protocol_step_inflight)
@@ -468,8 +529,10 @@ proof (cases "Root_component \<in> participants")
   with assms(3) show ?thesis by (auto simp: inflight_roots_below_def root_view_def)
 next
   case False
-  from system_step_frame_locals[OF assms(2)] False have root: "system_root sys' = system_root sys" by simp
-  from system_step_frame_metadata[OF assms(2) False] have meta: "system_metadata (system_common sys') = system_metadata (system_common sys)" by simp
+  from system_step_frame_locals[OF assms(2)] False
+  have root: "system_root sys' = system_root sys" by simp
+  from system_step_frame_metadata[OF assms(2) False]
+  have meta: "system_metadata (system_common sys') = system_metadata (system_common sys)" by simp
   from assms(1) have "inflight_roots_below (system_root sys) (root_view (system_common sys))"
     by (simp add: system_guarantee_def root_fault_clauses_def root_inflight_ok_def)
   with assms(3) root meta show ?thesis by (auto simp: inflight_roots_below_def root_view_def)

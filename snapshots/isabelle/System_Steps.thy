@@ -201,8 +201,8 @@ definition inflight_data_indices :: "root_local \<Rightarrow> repository_metadat
   where "inflight_data_indices local metadata =
     (\<Union>(root_generation, repository_data) \<in> {(root_generation, repository_data).
          (root_generation, repository_data) \<in> root_inflight local
-         \<and> generation metadata < root_generation
-         \<and> root_generation \<le> pending_generation metadata}.
+                                            \<and> generation metadata < root_generation
+                                            \<and> root_generation \<le> pending_generation metadata}.
        data_indices repository_data)"
 
 text \<open>

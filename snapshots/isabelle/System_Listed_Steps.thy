@@ -106,10 +106,11 @@ proof
       and flight: "(root_generation, data) \<in> root_inflight local'"
       and reach: "blob_name \<in> reachable_blobs (root_store shared') data"
       by (auto simp: inflight_blobs_def)
-    from root_adopt_step_inflight[OF assms] flight have flight0: "(root_generation, data) \<in> root_inflight local"
+    from root_adopt_step_inflight[OF assms] flight
+    have flight0: "(root_generation, data) \<in> root_inflight local"
       by simp
     from range sh meta bounds have "generation (root_metadata shared) < root_generation
-        \<and> root_generation \<le> pending_generation (root_metadata shared)" by auto
+                                    \<and> root_generation \<le> pending_generation (root_metadata shared)" by auto
     with flight0 reach store show "blob_name \<in> root_kept_roots (generation (root_metadata shared))
         \<union> safe_generation_blobs (root_store shared) (generation (root_metadata shared))
         \<union> unresolved_blobs (root_store shared) (root_metadata shared)

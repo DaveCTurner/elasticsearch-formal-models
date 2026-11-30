@@ -404,7 +404,8 @@ proof -
     from alone(2) show ?thesis
     proof (elim disjE)
       assume "root_set_pending_generation local shared local' shared'"
-      from root_protects_claim[OF this guarantee below] show ?thesis by (simp add: alone(1))
+      from root_protects_claim[OF this guarantee below]
+      show ?thesis by (simp add: alone(1))
     next
       assume "root_ensure_safe_generation_exists local shared local' shared'"
       from root_protects_ensure_exists[OF this] show ?thesis by (simp add: alone(1))

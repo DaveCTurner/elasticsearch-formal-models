@@ -31,17 +31,19 @@ lemma root_fault_step_quiet:
     and "root_resolving_operation (root_operation local)"
     and "generation (root_metadata shared) < pending_generation (root_metadata shared)"
     and "\<forall>candidate repository_data. event \<noteq> Some (Root_resolved candidate repository_data)"
-  shows "root_resolving_operation (root_operation local') \<and> root_metadata shared' = root_metadata shared"
+  shows "root_resolving_operation (root_operation local')
+         \<and> root_metadata shared' = root_metadata shared"
 proof -
   note op = assms(2)
   from assms(1) have "root_protocol_step local shared event local' shared'
-      \<or> (event = None \<and> root_write_index_blob_failed local shared local' shared')
-      \<or> (event = None \<and> root_start_resolution local shared local' shared')
-      \<or> (event = None \<and> root_resolve_list local shared local' shared')
-      \<or> (event = None \<and> root_resolve_read local shared local' shared')
-      \<or> (event = None \<and> root_resolve_copy local shared local' shared')
-      \<or> (event = None \<and> root_late_landing local shared local' shared')
-      \<or> (event = Some (Root_answered Publish_failed) \<and> root_answer_publish_failed local shared local' shared')"
+                      \<or> (event = None \<and> root_write_index_blob_failed local shared local' shared')
+                      \<or> (event = None \<and> root_start_resolution local shared local' shared')
+                      \<or> (event = None \<and> root_resolve_list local shared local' shared')
+                      \<or> (event = None \<and> root_resolve_read local shared local' shared')
+                      \<or> (event = None \<and> root_resolve_copy local shared local' shared')
+                      \<or> (event = None \<and> root_late_landing local shared local' shared')
+                      \<or> (event = Some (Root_answered Publish_failed)
+                         \<and> root_answer_publish_failed local shared local' shared')"
     using assms(4) unfolding root_fault_step_def by blast
   then show ?thesis
   proof (elim disjE)
@@ -73,8 +75,10 @@ proof -
     assume "event = None \<and> root_resolve_copy local shared local' shared'"
     then obtain latest repository_data response where
       "root_operation local' = (case response of
-                                  Write_succeeded \<Rightarrow> Some (Resolve_adopt latest (generation (root_metadata shared) + 1)
-                                                             repository_data)
+                                  Write_succeeded \<Rightarrow> Some (Resolve_adopt
+                                                              latest
+                                                              (generation (root_metadata shared) + 1)
+                                                              repository_data)
                                 | Already_exists \<Rightarrow> Some Resolve_list
                                 | Write_failed \<Rightarrow> Some Fail_publish)"
       and "root_metadata shared' = root_metadata shared"
@@ -85,7 +89,8 @@ proof -
     assume "event = None \<and> root_late_landing local shared local' shared'"
     with op show ?thesis by (auto simp: root_late_landing_def)
   next
-    assume "event = Some (Root_answered Publish_failed) \<and> root_answer_publish_failed local shared local' shared'"
+    assume "event = Some (Root_answered Publish_failed)
+            \<and> root_answer_publish_failed local shared local' shared'"
     then show ?thesis
       by (auto simp: root_answer_publish_failed_def root_quiet_operation_def root_resolving_operation_def)
   qed
@@ -204,8 +209,13 @@ proof -
       from guarantee have rfg: "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
         by (simp add: system_guarantee_def root_fault_guarantee_iff)
       from root_fault_step_resolved[OF root_resolve_adopt(2)]
-      have ra: "root_resolve_adopt candidate repository_data (system_root sys) (root_view (system_common sys))
-                  root_after shared_after" .
+      have ra: "root_resolve_adopt
+                    candidate
+                    repository_data
+                    (system_root sys)
+                    (root_view (system_common sys))
+                    root_after
+                    shared_after" .
       from root_resolve_adopt_data[OF rfg ra] root_adopt_step_metadata[OF root_fault_step_adopt[OF root_resolve_adopt(2)]]
         root_fault_step_pending_bound[OF root_resolve_adopt(2) b1' rg] b1 b2 root_resolve_adopt(4)
       show ?thesis
@@ -237,7 +247,8 @@ lemma land_blob_new:
     and "repository_store other = None"
   shows "other = blob_name \<and> stored = content"
 proof -
-  from land_blob_cases[of fail_if_already_exists blob_name content repository_store] show ?thesis
+  from land_blob_cases[of fail_if_already_exists blob_name content repository_store]
+  show ?thesis
   proof
     assume "land_blob fail_if_already_exists blob_name content repository_store = repository_store"
     with assms show ?thesis by simp
@@ -261,7 +272,8 @@ proof -
   then show ?thesis
   proof
     assume "root_protocol_step local shared None local' shared'"
-    from root_protocol_step_inflight[OF this] assms(3,4) show ?thesis by simp
+    from root_protocol_step_inflight[OF this] assms(3,4)
+    show ?thesis by simp
   next
     assume alone: "root_fault_alone_step local shared local' shared'"
     from alone show ?thesis unfolding root_fault_alone_step_def
@@ -293,7 +305,8 @@ lemma root_fault_step_new_blob_writing:
     and "root_operation local = Some operation" and "root_write_data operation = Some data"
     and "root_store shared' (Index_generation_blob root_generation) = Some (Repository_data_blob data)"
     and "root_guarantee local' shared'"
-  shows "root_writing_operation (root_operation local') \<or> (root_generation, data) \<in> root_inflight local"
+  shows "root_writing_operation (root_operation local')
+         \<or> (root_generation, data) \<in> root_inflight local"
   using assms
   unfolding root_fault_step_def root_protocol_step_def root_set_pending_generation_def
     root_ensure_safe_generation_exists_def root_mark_repo_corrupted_def root_write_index_blob_def
@@ -381,7 +394,7 @@ definition unresolved_blobs_adoptable :: "system \<Rightarrow> bool"
     (\<forall>root_generation repository_data.
        generation (system_metadata (system_common sys)) < root_generation
        \<longrightarrow> repository_data_at (system_store (system_common sys)) root_generation = Some repository_data
-           \<or> (root_generation, repository_data) \<in> root_inflight (system_root sys)
+         \<or> (root_generation, repository_data) \<in> root_inflight (system_root sys)
        \<longrightarrow> adoptable_data sys repository_data
          \<or> (root_writing_operation (root_operation (system_root sys))
             \<and> awaiting_data sys repository_data))"
@@ -404,7 +417,7 @@ lemma r3_generic:
                      \<Longrightarrow> system_store (system_common sys') (Index_generation_blob root_generation)
                            = Some (Repository_data_blob data)
                      \<Longrightarrow> root_writing_operation (root_operation (system_root sys'))
-                         \<or> (root_generation, data) \<in> root_inflight (system_root sys)"
+                       \<or> (root_generation, data) \<in> root_inflight (system_root sys)"
     and new_flight: "\<And>root_generation operation data.
                        (root_generation, data) \<in> root_inflight (system_root sys')
                        \<Longrightarrow> (root_generation, data) \<notin> root_inflight (system_root sys)
@@ -457,14 +470,15 @@ proof (intro allI impI)
                      \<and> awaiting_data sys' repository_data)"
   proof
     assume flight': "(root_generation, repository_data) \<in> root_inflight (system_root sys')"
-    from system_step_inflight[OF guarantee step flight'] show ?thesis
+    from system_step_inflight[OF guarantee step flight']
+    show ?thesis
     proof (elim disjE)
       assume flight: "(root_generation, repository_data) \<in> root_inflight (system_root sys)"
       from blobs[unfolded unresolved_blobs_adoptable_def, rule_format, OF gt0] flight
       show ?thesis using transfer by blast
     next
       assume "\<exists>operation. root_operation (system_root sys) = Some operation
-                           \<and> root_write_data operation = Some repository_data"
+                          \<and> root_write_data operation = Some repository_data"
       then obtain operation where op: "root_operation (system_root sys) = Some operation"
         and written: "root_write_data operation = Some repository_data" by blast
       from root_data[unfolded link_root_data_def, rule_format, OF op written]
@@ -520,7 +534,8 @@ proof (intro allI impI)
       then show ?thesis
       proof
         assume "root_writing_operation (root_operation (system_root sys'))"
-        with await_stays[OF \<open>awaiting_data sys repository_data\<close>] show ?thesis by simp
+        with await_stays[OF \<open>awaiting_data sys repository_data\<close>]
+        show ?thesis by simp
       next
         assume flight: "(root_generation, repository_data) \<in> root_inflight (system_root sys)"
         from blobs[unfolded unresolved_blobs_adoptable_def, rule_format, OF gt0 disjI2[OF flight]]
@@ -669,7 +684,7 @@ proof (rule r3_generic[OF guarantee blobs root_data step rg'])
            \<Longrightarrow> system_store (system_common sys') (Index_generation_blob root_generation)
                  = Some (Repository_data_blob data)
            \<Longrightarrow> root_writing_operation (root_operation (system_root sys'))
-               \<or> (root_generation, data) \<in> root_inflight (system_root sys)"
+             \<or> (root_generation, data) \<in> root_inflight (system_root sys)"
   proof -
     fix root_generation operation data
     assume h1: "system_store (system_common sys) (Index_generation_blob root_generation) = None"
@@ -764,7 +779,7 @@ next
     from gt common have gt0: "generation (system_metadata (system_common sys)) < root_generation" by simp
     from at'' common flight_same have at0: "repository_data_at (system_store (system_common sys)) root_generation
                                   = Some repository_data
-                                \<or> (root_generation, repository_data) \<in> root_inflight (system_root sys)" by simp
+                                            \<or> (root_generation, repository_data) \<in> root_inflight (system_root sys)" by simp
     from blobs[unfolded unresolved_blobs_adoptable_def, rule_format, OF gt0 at0]
     show "adoptable_data sys' repository_data
           \<or> (root_writing_operation (root_operation (system_root sys'))
@@ -906,7 +921,7 @@ proof -
                \<Longrightarrow> system_store (system_common sys') (Index_generation_blob root_generation)
                      = Some (Repository_data_blob data)
                \<Longrightarrow> root_writing_operation (root_operation (system_root sys'))
-                   \<or> (root_generation, data) \<in> root_inflight (system_root sys)"
+                 \<or> (root_generation, data) \<in> root_inflight (system_root sys)"
       proof -
         fix root_generation operation data
         assume "system_store (system_common sys) (Index_generation_blob root_generation) = None"
@@ -971,7 +986,7 @@ proof -
                \<Longrightarrow> system_store (system_common sys') (Index_generation_blob root_generation)
                      = Some (Repository_data_blob data)
                \<Longrightarrow> root_writing_operation (root_operation (system_root sys'))
-                   \<or> (root_generation, data) \<in> root_inflight (system_root sys)"
+                 \<or> (root_generation, data) \<in> root_inflight (system_root sys)"
           using root_request_finalize(4) by simp
         show "\<And>root_generation operation data.
                  (root_generation, data) \<in> root_inflight (system_root sys')
@@ -1009,7 +1024,7 @@ proof -
                \<Longrightarrow> system_store (system_common sys') (Index_generation_blob root_generation)
                      = Some (Repository_data_blob data)
                \<Longrightarrow> root_writing_operation (root_operation (system_root sys'))
-                   \<or> (root_generation, data) \<in> root_inflight (system_root sys)"
+                 \<or> (root_generation, data) \<in> root_inflight (system_root sys)"
           using root_request_delete(4) by simp
         show "\<And>root_generation operation data.
                  (root_generation, data) \<in> root_inflight (system_root sys')
@@ -1439,19 +1454,19 @@ proof -
                \<rparr>"
     then obtain candidate repository_data root_after shared_after sip_after where
       fstep: "root_fault_step
-                   (system_root sys)
-                   (root_view (system_common sys))
-                   (Some (Root_resolved candidate repository_data))
-                   root_after
-                   shared_after"
+                  (system_root sys)
+                  (root_view (system_common sys))
+                  (Some (Root_resolved candidate repository_data))
+                  root_after
+                  shared_after"
       and eq: "sys' = sys\<lparr>
-                 system_root       := root_after,
-                 system_sip        := sip_after,
-                 system_handed     := system_handed sys \<union> adopted_handed (system_sip sys) repository_data,
-                 system_unresolved := (if candidate = generation (system_metadata (system_common sys))
-                                 then system_unresolved sys else {}),
-                 system_common     := root_inject shared_after (system_common sys)
-               \<rparr>" by blast
+        system_root       := root_after,
+        system_sip        := sip_after,
+        system_handed     := system_handed sys \<union> adopted_handed (system_sip sys) repository_data,
+        system_unresolved := (if candidate = generation (system_metadata (system_common sys))
+                        then system_unresolved sys else {}),
+        system_common     := root_inject shared_after (system_common sys)
+      \<rparr>" by blast
     from after eq have cand: "candidate = generation (system_metadata (system_common sys))"
       by (auto split: if_splits)
     from guarantee have rfg: "root_fault_guarantee (system_root sys) (root_view (system_common sys))"

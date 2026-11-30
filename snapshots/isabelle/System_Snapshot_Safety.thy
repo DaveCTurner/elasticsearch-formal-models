@@ -405,9 +405,16 @@ proof -
     assume oda: "old_data_awaiting sys" and "awaiting_data sys written"
     then consider
       (finalize) snapshot_id' expected existing where
-        "system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id' expected existing written)"
+        "system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                         snapshot_id'
+                                         expected
+                                         existing
+                                         written)"
       | (delete) run rewrite_map where
-        "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map written)"
+        "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                       run
+                                       rewrite_map
+                                       written)"
       unfolding awaiting_data_def by blast
     then show ?thesis
     proof cases
@@ -437,15 +444,16 @@ proof -
   show ?thesis
   proof (elim disjE)
     assume "\<exists>operation data'. root_operation (system_root sys) = Some operation
-                             \<and> root_write_data operation = Some data'
-                             \<and> Repository_data_blob written = Repository_data_blob data'"
+                              \<and> root_write_data operation = Some data'
+                              \<and> Repository_data_blob written = Repository_data_blob data'"
     then obtain operation where operation: "root_operation (system_root sys) = Some operation"
       and written': "root_write_data operation = Some written" by auto
     from operation written' have settled: "\<not> root_failing_operation (root_operation (system_root sys))"
       by (cases operation) (auto simp: root_failing_operation_def root_failing_write_def)
     from root_data[unfolded link_root_data_def, rule_format, OF operation written']
     have "awaiting_data sys written" by (auto simp: awaiting_data_def)
-    from awaiting_ok[OF link_old_data_awaiting[OF old settled] this] show ?thesis by simp
+    from awaiting_ok[OF link_old_data_awaiting[OF old settled] this]
+    show ?thesis by simp
   next
     assume "\<exists>data'. Repository_data_blob written = Repository_data_blob data'
                     \<and> repository_data_at (system_store (system_common sys))
@@ -486,11 +494,13 @@ proof -
           with assms(4) show ?thesis by (auto simp: delete_started_def)
         qed
       next
-        assume aw: "root_writing_operation (root_operation (system_root sys)) \<and> awaiting_data sys written"
+        assume aw: "root_writing_operation (root_operation (system_root sys))
+                    \<and> awaiting_data sys written"
         have oda: "old_data_awaiting sys"
         proof (cases "root_failing_operation (root_operation (system_root sys))")
           case True
-          from roots[unfolded link_unresolved_roots_def] have r4: "root_failing_operation (root_operation (system_root sys))
+          from roots[unfolded link_unresolved_roots_def]
+          have r4: "root_failing_operation (root_operation (system_root sys))
                 \<longrightarrow> generation (system_metadata (system_common sys))
                       < pending_generation (system_metadata (system_common sys))
                 \<longrightarrow> old_data_awaiting sys" by blast
@@ -503,7 +513,8 @@ proof -
           with r4 True show ?thesis by blast
         next
           case False
-          from link_old_data_awaiting[OF old False] show ?thesis .
+          from link_old_data_awaiting[OF old False]
+          show ?thesis .
         qed
         from awaiting_ok[OF oda] aw show ?thesis by simp
       qed

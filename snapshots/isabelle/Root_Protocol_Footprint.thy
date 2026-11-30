@@ -116,7 +116,7 @@ proof -
       by (auto simp: root_set_pending_generation_def)
     then have "inflight_blobs local' = inflight_blobs local" by (rule inflight_blobs_cong)
     moreover have "inflight_blobs local (root_store shared) (root_metadata shared')
-          = inflight_blobs local (root_store shared) (root_metadata shared)"
+                   = inflight_blobs local (root_store shared) (root_metadata shared)"
       by (rule inflight_blobs_pending) (use register pending' assms(3) in \<open>auto simp: inflight_roots_below_def\<close>)
     ultimately show ?thesis using store by simp
   qed

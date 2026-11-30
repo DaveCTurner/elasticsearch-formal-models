@@ -909,12 +909,12 @@ proof -
       show "references_present (root_store shared') repository_data'" using assms(3) by simp
     next
       from assms(9) show "root_inflight local' = root_inflight local
-          \<or> (\<exists>root_generation repository_data'.
-               root_inflight local' = insert (root_generation, repository_data') (root_inflight local)
-               \<and> root_generation \<le> pending_generation (root_metadata shared)
-               \<and> empty_repo_gen < root_generation
-               \<and> (generation (root_metadata shared) < root_generation
-                   \<longrightarrow> references_present (root_store shared) repository_data'))"
+                          \<or> (\<exists>root_generation repository_data'.
+                               root_inflight local' = insert (root_generation, repository_data') (root_inflight local)
+                               \<and> root_generation \<le> pending_generation (root_metadata shared)
+                               \<and> empty_repo_gen < root_generation
+                               \<and> (generation (root_metadata shared) < root_generation
+                                   \<longrightarrow> references_present (root_store shared) repository_data'))"
       proof (elim disjE)
         assume "root_inflight local' = root_inflight local"
         then show ?thesis by simp
@@ -927,7 +927,8 @@ proof -
       fix operation root_generation repository_data'
       assume "root_operation local' = Some operation" "root_write_in_progress operation"
         "(root_generation, repository_data') \<in> root_inflight local'"
-      from assms(10)[OF this(1,2)] this(3) settled_old show "root_generation \<le> generation (root_metadata shared)"
+      from assms(10)[OF this(1,2)] this(3) settled_old
+      show "root_generation \<le> generation (root_metadata shared)"
         by simp
     qed
   qed
@@ -975,12 +976,12 @@ proof -
   have inflight_ins: "root_inflight local' = insert (new, repository_data) (root_inflight local)"
     by (simp add: local')
   have inflight_new: "root_inflight local' = root_inflight local
-      \<or> (\<exists>root_generation repository_data'.
-           root_inflight local' = insert (root_generation, repository_data') (root_inflight local)
-           \<and> root_generation \<le> pending_generation (root_metadata shared)
-           \<and> empty_repo_gen < root_generation
-           \<and> (generation (root_metadata shared) < root_generation
-               \<longrightarrow> references_present (root_store shared) repository_data'))"
+                      \<or> (\<exists>root_generation repository_data'.
+                           root_inflight local' = insert (root_generation, repository_data') (root_inflight local)
+                           \<and> root_generation \<le> pending_generation (root_metadata shared)
+                           \<and> empty_repo_gen < root_generation
+                           \<and> (generation (root_metadata shared) < root_generation
+                               \<longrightarrow> references_present (root_store shared) repository_data'))"
     using inflight_ins ok new_nonempty by auto
   have settled: "\<And>operation. root_operation local' = Some operation \<Longrightarrow> root_write_in_progress operation
       \<Longrightarrow> False"
@@ -1062,22 +1063,24 @@ proof -
     by (auto simp: root_safe_generation_intact_def intact_def references_present_def)
   from ordered have not_empty: "?next \<noteq> empty_repo_gen" by (simp add: generations_ordered_def)
   from wrote have outcomes:
-    "(response = Write_succeeded \<and> root_store shared (Index_generation_blob ?next) = None
+    "(response = Write_succeeded
+      \<and> root_store shared (Index_generation_blob ?next) = None
       \<and> repository_store' = (root_store shared)(Index_generation_blob ?next \<mapsto> Repository_data_blob repository_data))
      \<or> (response = Write_failed \<and> repository_store' = root_store shared)
-     \<or> (response = Write_failed \<and> root_store shared (Index_generation_blob ?next) = None
+     \<or> (response = Write_failed
+        \<and> root_store shared (Index_generation_blob ?next) = None
         \<and> repository_store' = (root_store shared)(Index_generation_blob ?next \<mapsto> Repository_data_blob repository_data))
      \<or> (response = Already_exists \<and> repository_store' = root_store shared)"
     by (auto simp: write_blob_atomic_def write_blob_effect_def write_blob_response_def split: if_splits)
   from root_inflight_okI[OF assms(1)] have close: "pending_generation (root_metadata shared) \<le> generation (root_metadata shared) + 1"
     by (simp add: root_inflight_ok_def)
   have inflight_copy: "root_inflight local' = root_inflight local
-      \<or> (\<exists>root_generation repository_data'.
-           root_inflight local' = insert (root_generation, repository_data') (root_inflight local)
-           \<and> root_generation \<le> pending_generation (root_metadata shared)
-           \<and> empty_repo_gen < root_generation
-           \<and> (generation (root_metadata shared) < root_generation
-               \<longrightarrow> references_present (root_store shared) repository_data'))"
+                       \<or> (\<exists>root_generation repository_data'.
+                            root_inflight local' = insert (root_generation, repository_data') (root_inflight local)
+                            \<and> root_generation \<le> pending_generation (root_metadata shared)
+                            \<and> empty_repo_gen < root_generation
+                            \<and> (generation (root_metadata shared) < root_generation
+                                \<longrightarrow> references_present (root_store shared) repository_data'))"
   proof (cases "response = Write_failed")
     case True
     then have ins: "root_inflight local' = insert (?next, repository_data) (root_inflight local)"
@@ -1180,12 +1183,12 @@ proof -
         show "references_present (root_store shared') repository_data'" using landed shared' by simp
       next
         show "root_inflight local' = root_inflight local
-          \<or> (\<exists>root_generation repository_data'.
-               root_inflight local' = insert (root_generation, repository_data') (root_inflight local)
-               \<and> root_generation \<le> pending_generation (root_metadata shared)
-               \<and> empty_repo_gen < root_generation
-               \<and> (generation (root_metadata shared) < root_generation
-                   \<longrightarrow> references_present (root_store shared) repository_data'))"
+              \<or> (\<exists>root_generation repository_data'.
+                   root_inflight local' = insert (root_generation, repository_data') (root_inflight local)
+                   \<and> root_generation \<le> pending_generation (root_metadata shared)
+                   \<and> empty_repo_gen < root_generation
+                   \<and> (generation (root_metadata shared) < root_generation
+                       \<longrightarrow> references_present (root_store shared) repository_data'))"
           by (rule inflight_copy)
       next
         fix operation root_generation repository_data'
@@ -1264,12 +1267,12 @@ proof -
       then show "references_present (root_store shared') repository_data'" using same(1) by simp
     next
       show "root_inflight local' = root_inflight local
-          \<or> (\<exists>root_generation repository_data'.
-               root_inflight local' = insert (root_generation, repository_data') (root_inflight local)
-               \<and> root_generation \<le> pending_generation (root_metadata shared)
-               \<and> empty_repo_gen < root_generation
-               \<and> (generation (root_metadata shared) < root_generation
-                   \<longrightarrow> references_present (root_store shared) repository_data'))"
+            \<or> (\<exists>root_generation repository_data'.
+                 root_inflight local' = insert (root_generation, repository_data') (root_inflight local)
+                 \<and> root_generation \<le> pending_generation (root_metadata shared)
+                 \<and> empty_repo_gen < root_generation
+                 \<and> (generation (root_metadata shared) < root_generation
+                     \<longrightarrow> references_present (root_store shared) repository_data'))"
         using same(4) by simp
     next
       fix operation' root_generation repository_data'
@@ -1488,7 +1491,8 @@ proof -
         using below inflight_same shared' metadata' ok by (auto simp: inflight_roots_below_def)
       show "inflight_references_present local' shared'"
       proof -
-        from root_guarantee_operation[OF base operation] have "generation (root_metadata shared) \<le> new"
+        from root_guarantee_operation[OF base operation]
+        have "generation (root_metadata shared) \<le> new"
           by (simp add: root_write_ok.simps)
         then show ?thesis
           using present inflight_same shared' metadata' by (auto simp: inflight_references_present_def)
@@ -1557,7 +1561,10 @@ lemma root_write_ok_landing:
 lemma root_resolution_ok_landing:
   assumes "root_resolution_ok repository_store metadata operation"
     and "repository_store (Index_generation_blob landed) = None" and "empty_repo_gen < landed"
-  shows "root_resolution_ok (repository_store(Index_generation_blob landed \<mapsto> content)) metadata operation"
+  shows "root_resolution_ok
+             (repository_store(Index_generation_blob landed \<mapsto> content))
+             metadata
+             operation"
 proof (cases operation)
   case (Resolve_read latest)
   with assms show ?thesis
@@ -1583,8 +1590,11 @@ proof -
                                then (root_written_data local)(landed \<mapsto> repository_data)
                                else root_written_data local)\<rparr>"
     and shared': "shared' = shared\<lparr>
-         root_store := land_blob True (Index_generation_blob landed) (Repository_data_blob repository_data)
-                         (root_store shared)\<rparr>"
+         root_store := land_blob
+                           True
+                           (Index_generation_blob landed)
+                           (Repository_data_blob repository_data)
+                           (root_store shared)\<rparr>"
     by (auto simp: root_late_landing_def)
   from assms(1) have base: "root_guarantee local shared"
     and unresolved: "unresolved_intact (root_store shared) (root_metadata shared)"
@@ -1633,7 +1643,8 @@ proof -
       assume eq: "landed = generation (root_metadata shared)"
       from intact have "intact (root_store shared) (generation (root_metadata shared))"
         by (simp add: root_safe_generation_intact_def)
-      from intact_root_present[OF this] eq nonempty absent show False by simp
+      from intact_root_present[OF this] eq nonempty absent
+      show False by simp
     qed
     have guarantee: "root_guarantee local' shared'"
       unfolding root_guarantee_def
@@ -1703,12 +1714,12 @@ proof -
       show "references_present (root_store shared') repository_data'" using store' by simp
     next
       show "root_inflight local' = root_inflight local
-          \<or> (\<exists>root_generation repository_data'.
-               root_inflight local' = insert (root_generation, repository_data') (root_inflight local)
-               \<and> root_generation \<le> pending_generation (root_metadata shared)
-               \<and> empty_repo_gen < root_generation
-               \<and> (generation (root_metadata shared) < root_generation
-                   \<longrightarrow> references_present (root_store shared) repository_data'))"
+            \<or> (\<exists>root_generation repository_data'.
+                 root_inflight local' = insert (root_generation, repository_data') (root_inflight local)
+                 \<and> root_generation \<le> pending_generation (root_metadata shared)
+                 \<and> empty_repo_gen < root_generation
+                 \<and> (generation (root_metadata shared) < root_generation
+                     \<longrightarrow> references_present (root_store shared) repository_data'))"
         using local' by simp
     next
       fix operation root_generation repository_data'
@@ -2080,7 +2091,8 @@ proof -
         assume in_reach: "blob_name \<in> reachable_blobs (root_store shared) repository_data"
         with refs have old: "blob_name \<in> present_blobs (root_store shared)" by (auto simp: references_present_def)
         then have stored: "root_store shared blob_name \<noteq> None" by (simp add: present_blobs_def)
-        from stays member above' below' in_reach stored have stored': "root_store shared' blob_name \<noteq> None"
+        from stays member above' below' in_reach stored
+        have stored': "root_store shared' blob_name \<noteq> None"
           by (auto simp: rely_root_inflight_stay_def inflight_blobs_def)
         from kept_content[OF write_once stored stored'] old
         show "blob_name \<in> present_blobs (root_store shared')" by (simp add: present_blobs_def)
@@ -2300,13 +2312,14 @@ proof
   assume "blob_name \<in> inflight_blobs local' repository_store' metadata"
   then obtain root_generation repository_data where
     member: "(root_generation, repository_data) \<in> root_inflight local'"
-    and range: "generation metadata < root_generation \<and> root_generation \<le> pending_generation metadata"
+    and range: "generation metadata < root_generation
+                \<and> root_generation \<le> pending_generation metadata"
     and reach: "blob_name \<in> reachable_blobs repository_store' repository_data"
     by (auto simp: inflight_blobs_def)
   from reach reachable_blobs_same_outside_shards[OF outside]
   have reach_old: "blob_name \<in> reachable_blobs repository_store repository_data" by simp
   from member inflight have "(root_generation, repository_data) = (new_generation, new_data)
-                              \<or> (root_generation, repository_data) \<in> root_inflight local" by auto
+                             \<or> (root_generation, repository_data) \<in> root_inflight local" by auto
   then show "blob_name \<in> inflight_blobs local repository_store metadata
              \<union> reachable_blobs repository_store new_data"
   proof
@@ -2333,8 +2346,11 @@ proof -
          root_written_data := (if root_store shared (Index_generation_blob landed) = None
                                then (root_written_data local)(landed \<mapsto> repository_data)
                                else root_written_data local)\<rparr>"
-    and shared': "shared' = shared\<lparr>root_store := land_blob True (Index_generation_blob landed)
-                              (Repository_data_blob repository_data) (root_store shared)\<rparr>"
+    and shared': "shared' = shared\<lparr>root_store := land_blob
+                                                     True
+                                                     (Index_generation_blob landed)
+                                                     (Repository_data_blob repository_data)
+                                                     (root_store shared)\<rparr>"
     by (auto simp: root_late_landing_def)
   from assms(1) have base: "root_guarantee local shared" and infl_ok: "root_inflight_ok local shared"
     by (simp_all add: root_fault_guarantee_def)
@@ -2359,7 +2375,8 @@ proof -
       assume eq: "landed = generation (root_metadata shared)"
       from intact have "intact (root_store shared) (generation (root_metadata shared))"
         by (simp add: root_safe_generation_intact_def)
-      from intact_root_present[OF this] eq nonempty absent show False by simp
+      from intact_root_present[OF this] eq nonempty absent
+      show False by simp
     qed
     have frame: "\<forall>blob_name. blob_name \<noteq> Index_generation_blob landed
                   \<longrightarrow> root_store shared' blob_name = root_store shared blob_name"
@@ -2434,7 +2451,8 @@ lemma root_protects_fault_alone:
   shows "root_protects local' shared' \<subseteq> root_protects local shared"
 proof (cases "root_late_landing local shared local' shared'")
   case True
-  from root_protects_late_landing[OF assms(1) this] show ?thesis .
+  from root_protects_late_landing[OF assms(1) this]
+  show ?thesis .
 next
   case False
   note not_landing = False
@@ -2662,22 +2680,29 @@ proof (cases "root_late_landing local shared local' shared'")
 next
   case False
   from assms(1) False have old: "root_protocol_step local shared event local' shared'
-      \<or> (event = None
-         \<and> (root_write_index_blob_failed local shared local' shared'
-            \<or> root_start_resolution local shared local' shared'
-            \<or> root_resolve_list local shared local' shared'
-            \<or> root_resolve_read local shared local' shared'
-            \<or> root_resolve_copy local shared local' shared'))
-      \<or> (event = Some (Root_answered Publish_failed)
-         \<and> root_answer_publish_failed local shared local' shared')
-      \<or> (\<exists>candidate repository_data.
-           event = Some (Root_resolved candidate repository_data)
-           \<and> root_resolve_adopt candidate repository_data local shared local' shared')"
+                                 \<or> (event = None
+                                    \<and> (root_write_index_blob_failed local shared local' shared'
+                                       \<or> root_start_resolution local shared local' shared'
+                                       \<or> root_resolve_list local shared local' shared'
+                                       \<or> root_resolve_read local shared local' shared'
+                                       \<or> root_resolve_copy local shared local' shared'))
+                                 \<or> (event = Some (Root_answered Publish_failed)
+                                    \<and> root_answer_publish_failed local shared local' shared')
+                                 \<or> (\<exists>candidate repository_data.
+                                      event = Some (Root_resolved candidate repository_data)
+                                      \<and> root_resolve_adopt
+                                            candidate
+                                            repository_data
+                                            local
+                                            shared
+                                            local'
+                                            shared')"
     unfolding root_fault_step_def by blast
   from old show ?thesis
   proof (elim disjE conjE exE)
     assume "root_protocol_step local shared event local' shared'"
-    from root_protocol_step_not_failing[OF this] assms(2) show ?thesis by simp
+    from root_protocol_step_not_failing[OF this] assms(2)
+    show ?thesis by simp
   next
     assume "event = None" "root_write_index_blob_failed local shared local' shared'"
     then obtain repository_data expected new where
@@ -2695,7 +2720,10 @@ next
     with assms(3) show ?thesis by (auto simp: root_failing_operation_def)
   next
     assume "event = None" "root_resolve_read local shared local' shared'"
-    then have "\<exists>latest repository_data. root_operation local' = Some (Resolve_adopt latest latest repository_data)"
+    then have "\<exists>latest repository_data. root_operation local' = Some (Resolve_adopt
+                                                                          latest
+                                                                          latest
+                                                                          repository_data)"
       by (auto simp: root_resolve_read_def)
     with assms(3) show ?thesis by (auto simp: root_failing_operation_def)
   next
@@ -2705,7 +2733,11 @@ next
         (metis write_response.exhaust)
     with assms(3) show ?thesis by simp
   next
-    assume "event = Some (Root_answered Publish_failed)" "root_answer_publish_failed local shared local' shared'"
+    assume "event = Some (Root_answered Publish_failed)" "root_answer_publish_failed
+                                                              local
+                                                              shared
+                                                              local'
+                                                              shared'"
     then show ?thesis by (auto simp: root_answer_publish_failed_def)
   next
     fix candidate repository_data
@@ -2745,7 +2777,7 @@ lemma root_fault_alone_step_inflight:
          \<or> (\<exists>root_generation repository_data.
               root_inflight local' = insert (root_generation, repository_data) (root_inflight local)
               \<and> ((\<exists>operation. root_operation local = Some operation
-                                  \<and> root_write_data operation = Some repository_data)
+                              \<and> root_write_data operation = Some repository_data)
                  \<or> repository_data_at (root_store shared) (generation (root_metadata shared))
                     = Some repository_data))"
   using assms(2) unfolding root_fault_alone_step_def
@@ -2780,8 +2812,10 @@ next
                                       (root_inflight local)
                                else root_inflight local)"
     unfolding root_resolve_copy_def by auto
-  from assms(1) operation have "root_resolution_ok (root_store shared) (root_metadata shared)
-                                  (Resolve_copy latest repository_data)"
+  from assms(1) operation have "root_resolution_ok
+                                    (root_store shared)
+                                    (root_metadata shared)
+                                    (Resolve_copy latest repository_data)"
     by (simp add: root_fault_guarantee_def)
   then have "repository_data_at (root_store shared) (generation (root_metadata shared)) = Some repository_data"
     by simp

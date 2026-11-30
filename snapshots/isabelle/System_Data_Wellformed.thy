@@ -365,12 +365,12 @@ proof -
           then show ?thesis by (rule first)
         next
           assume "\<exists>data'. Repository_data_blob data = Repository_data_blob data'
-                        \<and> repository_data_at (system_store (system_common sys))
-                            (generation (system_metadata (system_common sys))) = Some data'"
+                          \<and> repository_data_at (system_store (system_common sys))
+                              (generation (system_metadata (system_common sys))) = Some data'"
           then show ?thesis using store_wellformed by auto
         next
           assume "\<exists>data'. Repository_data_blob data = Repository_data_blob data'
-                        \<and> (root_generation, data') \<in> root_inflight (system_root sys)"
+                          \<and> (root_generation, data') \<in> root_inflight (system_root sys)"
           then obtain data' where "data = data'" "(root_generation, data') \<in> root_inflight (system_root sys)"
             by auto
           with flight_wellformed show ?thesis by blast
@@ -391,13 +391,14 @@ proof -
   proof (intro allI impI)
     fix root_generation data
     assume "(root_generation, data) \<in> root_inflight (system_root sys')"
-    from system_step_inflight[OF assms(1) step this] show "data_wellformed data"
+    from system_step_inflight[OF assms(1) step this]
+    show "data_wellformed data"
     proof (elim disjE)
       assume "(root_generation, data) \<in> root_inflight (system_root sys)"
       with flight_wellformed show ?thesis by blast
     next
       assume "\<exists>operation. root_operation (system_root sys) = Some operation
-                           \<and> root_write_data operation = Some data"
+                          \<and> root_write_data operation = Some data"
       then show ?thesis using written_wellformed by blast
     next
       assume "repository_data_at (system_store (system_common sys))

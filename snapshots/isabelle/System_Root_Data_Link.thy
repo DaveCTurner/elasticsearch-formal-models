@@ -126,7 +126,11 @@ next
     fix op data
     assume op': "root_operation (system_root sys') = Some op" and data: "root_write_data op = Some data"
     from root_fault_alone_step_no_data[OF root_fault_alone(2)] root_fault_alone(3) op' data
-    have landing: "root_late_landing (system_root sys) (root_view (system_common sys)) root_after shared_after"
+    have landing: "root_late_landing
+                       (system_root sys)
+                       (root_view (system_common sys))
+                       root_after
+                       shared_after"
       by simp
     then have "root_operation root_after = root_operation (system_root sys)"
       by (auto simp: root_late_landing_def)

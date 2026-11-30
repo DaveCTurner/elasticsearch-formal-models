@@ -105,7 +105,7 @@ definition link_unresolved_roots :: "system \<Rightarrow> bool"
      \<and> (\<forall>root_generation repository_data.
           generation (system_metadata (system_common sys)) < root_generation
           \<longrightarrow> repository_data_at (system_store (system_common sys)) root_generation = Some repository_data
-              \<or> (root_generation, repository_data) \<in> root_inflight (system_root sys)
+            \<or> (root_generation, repository_data) \<in> root_inflight (system_root sys)
           \<longrightarrow> adoptable_data sys repository_data
             \<or> (root_writing_operation (root_operation (system_root sys))
                \<and> awaiting_data sys repository_data))

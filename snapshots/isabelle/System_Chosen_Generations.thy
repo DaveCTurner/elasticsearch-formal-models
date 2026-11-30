@@ -989,15 +989,16 @@ proof -
           then show ?thesis by (rule first)
         next
           assume "\<exists>data'. Repository_data_blob data = Repository_data_blob data'
-                        \<and> repository_data_at (system_store (system_common sys))
-                            (generation (system_metadata (system_common sys))) = Some data'"
+                          \<and> repository_data_at (system_store (system_common sys))
+                              (generation (system_metadata (system_common sys))) = Some data'"
           then show ?thesis using stored' by auto
         next
           assume "\<exists>data'. Repository_data_blob data = Repository_data_blob data'
-                        \<and> (root_generation, data') \<in> root_inflight (system_root sys)"
+                          \<and> (root_generation, data') \<in> root_inflight (system_root sys)"
           then obtain data' where "data = data'" "(root_generation, data') \<in> root_inflight (system_root sys)"
             by auto
-          with flight data_generations_used_mono[OF _ grow] show ?thesis by blast
+          with flight data_generations_used_mono[OF _ grow]
+          show ?thesis by blast
         qed
       next
         case (Some old)
@@ -1015,13 +1016,15 @@ proof -
   proof (intro allI impI)
     fix root_generation data
     assume "(root_generation, data) \<in> root_inflight (system_root sys')"
-    from system_step_inflight[OF guarantee step this] show "data_generations_used (used_generations sys') data"
+    from system_step_inflight[OF guarantee step this]
+    show "data_generations_used (used_generations sys') data"
     proof (elim disjE)
       assume "(root_generation, data) \<in> root_inflight (system_root sys)"
-      with flight data_generations_used_mono[OF _ grow] show ?thesis by blast
+      with flight data_generations_used_mono[OF _ grow]
+      show ?thesis by blast
     next
       assume "\<exists>operation. root_operation (system_root sys) = Some operation
-                           \<and> root_write_data operation = Some data"
+                          \<and> root_write_data operation = Some data"
       then obtain operation where operation: "root_operation (system_root sys) = Some operation"
         and written: "root_write_data operation = Some data" by blast
       from root_data[unfolded link_root_data_def, rule_format, OF operation written]
@@ -1035,7 +1038,8 @@ proof -
                                                   data)"
         with finalize have "data_generations_used (used_generations sys) data"
           by (auto simp: finalize_generations_used_def)
-        from data_generations_used_mono[OF this grow] show ?thesis .
+        from data_generations_used_mono[OF this grow]
+        show ?thesis .
       next
         assume "\<exists>run rewrite_map.
                   system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
@@ -1044,7 +1048,8 @@ proof -
                                                 data)"
         with delete have "data_generations_used (used_generations sys) data"
           by (auto simp: delete_generations_used_def)
-        from data_generations_used_mono[OF this grow] show ?thesis .
+        from data_generations_used_mono[OF this grow]
+        show ?thesis .
       qed
     next
       assume "repository_data_at (system_store (system_common sys))
@@ -1052,7 +1057,8 @@ proof -
       with stored' show ?thesis by blast
     qed
   qed
-  from sip' news(1) store' finalize' delete' flight' show ?thesis by (simp add: link_generations_chosen_def)
+  from sip' news(1) store' finalize' delete' flight'
+  show ?thesis by (simp add: link_generations_chosen_def)
 qed
 
 subsection \<open>The live set\<close>

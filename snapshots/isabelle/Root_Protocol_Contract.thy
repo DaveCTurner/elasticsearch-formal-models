@@ -445,8 +445,8 @@ definition inflight_blobs ::
   where "inflight_blobs local repository_store metadata =
     (\<Union>(root_generation, repository_data) \<in> {(root_generation, repository_data).
          (root_generation, repository_data) \<in> root_inflight local
-         \<and> generation metadata < root_generation
-         \<and> root_generation \<le> pending_generation metadata}.
+                                            \<and> generation metadata < root_generation
+                                            \<and> root_generation \<le> pending_generation metadata}.
        reachable_blobs repository_store repository_data)"
 
 lemma inflight_blobs_cong:
@@ -503,7 +503,8 @@ lemma inflight_blobs_pending:
     and "pending_generation metadata \<le> pending_generation metadata'"
     and "\<And>root_generation repository_data. (root_generation, repository_data) \<in> root_inflight local
            \<Longrightarrow> root_generation \<le> pending_generation metadata"
-  shows "inflight_blobs local repository_store metadata' = inflight_blobs local repository_store metadata"
+  shows "inflight_blobs local repository_store metadata'
+         = inflight_blobs local repository_store metadata"
 proof -
   have "{(root_generation, repository_data).
          (root_generation, repository_data) \<in> root_inflight local
@@ -511,8 +512,8 @@ proof -
          \<and> root_generation \<le> pending_generation metadata'}
         = {(root_generation, repository_data).
          (root_generation, repository_data) \<in> root_inflight local
-         \<and> generation metadata < root_generation
-         \<and> root_generation \<le> pending_generation metadata}"
+           \<and> generation metadata < root_generation
+           \<and> root_generation \<le> pending_generation metadata}"
     using assms by auto (meson order_trans)+
   then show ?thesis by (simp add: inflight_blobs_def)
 qed

@@ -212,7 +212,8 @@ proof -
     by (auto simp: inflight_data_indices_def)
   from system_step_generation_mono[OF assms(1,3)] range
   have above: "generation (system_metadata (system_common sys)) < root_generation" by simp
-  from system_step_inflight[OF assms(1,3) flight'] show ?thesis
+  from system_step_inflight[OF assms(1,3) flight']
+  show ?thesis
   proof (elim disjE)
     assume flight: "(root_generation, data) \<in> root_inflight (system_root sys)"
     from assms(1) have "inflight_roots_below (system_root sys) (root_view (system_common sys))"
@@ -223,7 +224,7 @@ proof -
       by (auto simp: live_indices_def inflight_data_indices_def)
   next
     assume "\<exists>operation. root_operation (system_root sys) = Some operation
-                         \<and> root_write_data operation = Some data"
+                        \<and> root_write_data operation = Some data"
     then obtain operation where operation: "root_operation (system_root sys) = Some operation"
       and written: "root_write_data operation = Some data" by blast
     from assms(2)[unfolded link_root_data_def, rule_format, OF operation written] member
@@ -350,7 +351,8 @@ proof -
     show ?thesis by (auto simp: live_indices_def)
   next
     assume "index \<in> inflight_data_indices (system_root sys') (system_metadata (system_common sys'))"
-    from inflight_data_indices_step[OF assms(1,7,8) this] show ?thesis by simp
+    from inflight_data_indices_step[OF assms(1,7,8) this]
+    show ?thesis by simp
   qed
 qed
 

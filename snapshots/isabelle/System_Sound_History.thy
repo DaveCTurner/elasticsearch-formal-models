@@ -460,18 +460,34 @@ proof -
       and store': "system_store (system_common sys') = root_store shared_after" by blast
     from none have none': "root_store (root_view (system_common sys)) (Index_generation_blob root_generation) = None"
       by (simp add: root_view_def)
-    have landing: "root_late_landing (system_root sys) (root_view (system_common sys)) root_after shared_after
+    have landing: "root_late_landing
+                       (system_root sys)
+                       (root_view (system_common sys))
+                       root_after
+                       shared_after
                    \<Longrightarrow> ?thesis"
     proof -
-      assume "root_late_landing (system_root sys) (root_view (system_common sys)) root_after shared_after"
+      assume "root_late_landing
+                  (system_root sys)
+                  (root_view (system_common sys))
+                  root_after
+                  shared_after"
       then obtain landed data where flight: "(landed, data) \<in> root_inflight (system_root sys)"
-        and sh: "shared_after = (root_view (system_common sys))\<lparr>root_store := land_blob True
-                    (Index_generation_blob landed) (Repository_data_blob data)
-                    (root_store (root_view (system_common sys)))\<rparr>"
+        and sh: "shared_after = (root_view (system_common sys))\<lparr>root_store := land_blob
+                                                                                  True
+                                                                                  (Index_generation_blob landed)
+                                                                                  (Repository_data_blob data)
+                                                                                  (root_store (root_view (system_common sys)))\<rparr>"
         unfolding root_late_landing_def by blast
       from some store' sh obtain content where
-        "land_blob True (Index_generation_blob landed) (Repository_data_blob data)
-           (root_store (root_view (system_common sys))) (Index_generation_blob root_generation) = Some content"
+        "land_blob
+             True
+             (Index_generation_blob landed)
+             (Repository_data_blob data)
+             (root_store (root_view (system_common sys)))
+             (Index_generation_blob root_generation)
+         =
+          Some content"
         by auto
       from land_blob_new[OF this none'] have "Index_generation_blob root_generation = Index_generation_blob landed
                                               \<and> content = Repository_data_blob data" .
@@ -495,7 +511,8 @@ proof -
                      root_after
                      shared_after"
         by (rule root_protocol_fault_step)
-      from landing[OF root_fault_step_quiet_no_blob[OF this quiet none' some']] show ?thesis .
+      from landing[OF root_fault_step_quiet_no_blob[OF this quiet none' some']]
+      show ?thesis .
     next
       assume "root_fault_alone_step
                   (system_root sys)
@@ -509,7 +526,8 @@ proof -
                      root_after
                      shared_after"
         by (simp add: root_fault_step_def root_fault_alone_step_def)
-      from landing[OF root_fault_step_quiet_no_blob[OF this quiet none' some']] show ?thesis .
+      from landing[OF root_fault_step_quiet_no_blob[OF this quiet none' some']]
+      show ?thesis .
     next
       assume "root_adopt_step
                   (system_root sys)
@@ -588,7 +606,11 @@ lemma awaiting_data_sound:
 proof -
   from awaiting consider
     (finalize) snapshot_id expected existing where
-      "system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing data)"
+      "system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                       snapshot_id
+                                       expected
+                                       existing
+                                       data)"
     | (delete) run rewrite_map where
       "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map data)"
     unfolding awaiting_data_def by blast
@@ -609,7 +631,11 @@ proof -
     obtain entry where entry: "entry \<in> set (entries (system_sip sys))" "snapshot entry = snapshot_id"
       and built: "\<exists>metas. data = add_snapshot snapshot_id (entry_shard_results entry) metas existing"
       by (auto simp: finalize_data_from_entry_def)
-    from built obtain metas where md: "data = add_snapshot snapshot_id (entry_shard_results entry) metas existing"
+    from built obtain metas where md: "data = add_snapshot
+                                                  snapshot_id
+                                                  (entry_shard_results entry)
+                                                  metas
+                                                  existing"
       by blast
     from entry have "snapshot_id \<in> entry_snapshots (system_sip sys)" by (auto simp: entry_snapshots_def)
     then have subset: "snapshots data \<union> entry_snapshots (system_sip sys)
@@ -627,7 +653,8 @@ proof -
     from guarantee have dguarantee: "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
       by (simp add: system_guarantee_def)
     from delete_guarantee_position[OF dguarantee delete]
-    have position: "data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)
+    have position: "data
+                    = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)
                     \<and> history_sound (system_store (system_common sys)) data"
       by (auto simp only: delete_position_ok.simps delete_view_def delete_shared.simps)
     then have subset: "snapshots data \<union> entry_snapshots (system_sip sys)
@@ -648,7 +675,8 @@ proof (intro ballI impI)
   fix member_data
   assume member': "member_data \<in> system_unresolved sys'"
     and blob': "\<exists>root_generation. generation (system_metadata (system_common sys')) < root_generation
-                                  \<and> repository_data_at (system_store (system_common sys')) root_generation = Some member_data"
+                                  \<and> (repository_data_at (system_store (system_common sys')) root_generation = Some member_data
+                                     \<or> (root_generation, member_data) \<in> root_inflight (system_root sys'))"
   from system_guarantee_and_live_set[OF reachable]
   have guarantee: "system_guarantee sys" and live: "live_set sys" by blast+
   from system_guarantee_and_live_set[OF reachable']
@@ -715,10 +743,12 @@ proof (intro ballI impI)
         using src0
       proof (elim disjE)
         assume "repository_data_at (system_store (system_common sys)) root_generation = Some member_data"
-        from usound[unfolded link_unresolved_sound_def, rule_format, OF member] gt0 this show ?thesis by blast
+        from usound[unfolded link_unresolved_sound_def, rule_format, OF member] gt0 this
+        show ?thesis by blast
       next
         assume "(root_generation, member_data) \<in> root_inflight (system_root sys)"
-        from usound[unfolded link_unresolved_sound_def, rule_format, OF member] gt0 this show ?thesis by blast
+        from usound[unfolded link_unresolved_sound_def, rule_format, OF member] gt0 this
+        show ?thesis by blast
       next
         assume "register_data sys = Some member_data"
         with register sound show ?thesis by (auto simp: link_history_sound_def link_register_safe_def register_data_def)
@@ -745,10 +775,11 @@ proof (intro ballI impI)
             \<and> inj_on snapshot_name_of (snapshots member_data \<union> entry_snapshots (system_sip sys))"
       proof (elim disjE)
         assume "(root_generation, member_data) \<in> root_inflight (system_root sys)"
-        from usound[unfolded link_unresolved_sound_def, rule_format, OF member] gt0 this show ?thesis by blast
+        from usound[unfolded link_unresolved_sound_def, rule_format, OF member] gt0 this
+        show ?thesis by blast
       next
         assume "\<exists>operation. root_operation (system_root sys) = Some operation
-                             \<and> root_write_data operation = Some member_data"
+                            \<and> root_write_data operation = Some member_data"
         then obtain operation where operation: "root_operation (system_root sys) = Some operation"
           and written: "root_write_data operation = Some member_data" by blast
         from root_data[unfolded link_root_data_def, rule_format, OF operation written]
@@ -766,9 +797,11 @@ proof (intro ballI impI)
           with r4 True show ?thesis by blast
         next
           case False
-          from link_old_data_awaiting[OF old False] show ?thesis .
+          from link_old_data_awaiting[OF old False]
+          show ?thesis .
         qed
-        from awaiting_data_sound[OF guarantee live sound register aw oda] show ?thesis .
+        from awaiting_data_sound[OF guarantee live sound register aw oda]
+        show ?thesis .
       next
         assume "repository_data_at (system_store (system_common sys))
                   (generation (system_metadata (system_common sys))) = Some member_data"
