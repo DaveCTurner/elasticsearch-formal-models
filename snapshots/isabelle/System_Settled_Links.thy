@@ -740,7 +740,9 @@ next
         by (simp add: report_shard_result_def)
       from assms(3,4) eq shared_eq have target: "(snapshot_id, index, shard) = (snapshot, index', shard')"
         by (auto simp: shard_inject_def shard_view_def)
-      with result sip eq show ?thesis by blast
+      from target have ids: "snapshot_id = snapshot" "index = index'" "shard = shard'" by simp_all
+      from result sip show ?thesis
+        by (intro exI[of _ "Shard_snapshot_success (Shard_generation new)"]) (simp add: eq ids)
     next
       assume "\<exists>snapshot index' shard'. result = Shard_snapshot_result snapshot index' shard' Shard_snapshot_failure
                           \<and> fail_shard_snapshot snapshot index' shard' (system_shard sys)
@@ -753,7 +755,9 @@ next
                snapshot_status_target status \<noteq> (snapshot, index', shard')}" by blast
       from assms(3,4) eq statuses have target: "(snapshot_id, index, shard) = (snapshot, index', shard')"
         by (auto simp: shard_inject_def shard_view_def)
-      with result sip eq show ?thesis by blast
+      from target have ids: "snapshot_id = snapshot" "index = index'" "shard = shard'" by simp_all
+      from result sip show ?thesis
+        by (intro exI[of _ Shard_snapshot_failure]) (simp add: eq ids)
     qed
   qed auto
 qed

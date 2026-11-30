@@ -739,6 +739,6 @@ lemma shard_result_removes_snapshot_statuses:
                shared'"
   shows "\<And>previous. Init_shard_snapshot_status snapshot_id index shard previous \<notin> shard_snapshot_statuses shared'"
   using assms
-  by (auto simp: shard_snapshotter_step_def report_shard_result_def)
+  by (auto simp: shard_snapshotter_step_def report_shard_result_def fail_shard_snapshot_def fail_read_history_def fail_write_generation_def fail_upload_data_def fail_write_shard_level_snapshot_blob_def answer_shard_status_def)
 
 end

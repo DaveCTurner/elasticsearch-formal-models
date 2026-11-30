@@ -386,7 +386,7 @@ lemma shard_step_news:
          \<and> (\<forall>key other. records' key \<noteq> records key \<longrightarrow> records' other \<noteq> records other \<longrightarrow> key = other)"
   using assms
   unfolding shard_snapshotter_step_def start_shard_snapshot_def read_shard_generation_blob_def
-    write_generation_blob_def upload_data_blob_def write_shard_level_snapshot_blob_def report_shard_result_def
+    write_generation_blob_def upload_data_blob_def write_shard_level_snapshot_blob_def report_shard_result_def fail_shard_snapshot_def fail_read_history_def fail_write_generation_def fail_upload_data_def fail_write_shard_level_snapshot_blob_def answer_shard_status_def
   by (elim disjE exE conjE) (auto simp: news_of_def shard_record_new_start split: option.splits)
 
 
@@ -453,7 +453,7 @@ next
                             \<and> shard_after = (system_shard sys)((index, shard) := None)
                             \<and> chosen_uuids shared_after = chosen_uuids (system_common sys))"
     using step
-    unfolding shard_snapshotter_step_def report_shard_result_def
+    unfolding shard_snapshotter_step_def report_shard_result_def fail_shard_snapshot_def fail_read_history_def fail_write_generation_def fail_upload_data_def fail_write_shard_level_snapshot_blob_def answer_shard_status_def
     by (auto simp: shard_view_def)
   then show ?thesis using shard_result by (auto simp: shard_inject_def)
 next
