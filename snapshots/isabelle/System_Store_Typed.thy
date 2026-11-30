@@ -84,6 +84,29 @@ next
   fix snapshot index shard new
   assume "report_shard_result snapshot index shard new records shared records' shared'"
   then show ?thesis using assms(2) by (auto simp: report_shard_result_def)
+next
+  fix snapshot index shard
+  assume "fail_shard_snapshot snapshot index shard records shared records' shared'"
+  then show ?thesis unfolding fail_shard_snapshot_def
+  proof (elim disjE)
+    assume "fail_read_history snapshot index shard records shared records' shared'"
+    then show ?thesis using assms(2) by (auto simp: fail_read_history_def answer_shard_status_def)
+  next
+    assume hyp: "fail_write_generation snapshot index shard records shared records' shared'"
+    show ?thesis
+      by (insert hyp[unfolded fail_write_generation_def]; elim exE conjE; simp add: answer_shard_status_def;
+          rule store_typed_write[OF assms(2) content_fits_generation(1)]; assumption)
+  next
+    assume hyp: "fail_upload_data snapshot index shard records shared records' shared'"
+    show ?thesis
+      by (insert hyp[unfolded fail_upload_data_def]; elim exE conjE; simp add: answer_shard_status_def;
+          rule store_typed_write[OF assms(2) content_fits_generation(3)]; assumption)
+  next
+    assume hyp: "fail_write_shard_level_snapshot_blob snapshot index shard records shared records' shared'"
+    show ?thesis
+      by (insert hyp[unfolded fail_write_shard_level_snapshot_blob_def]; elim exE conjE; simp add: answer_shard_status_def;
+          rule store_typed_write[OF assms(2) content_fits_generation(2)]; assumption)
+  qed
 qed
 
 

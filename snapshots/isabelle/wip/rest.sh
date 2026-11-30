@@ -12,8 +12,12 @@ for f in glob.glob('*.thy'):
     if n in base: continue
     s=open(f).read()
     def fix(m):
-        return 'imports '+' '.join(('Snapshots_Base.'+x if x in base else x) for x in m.group(1).split())
-    s=re.sub(r'imports ([^\n]*?)(?=\n\s*(begin|keywords))',lambda m:fix(m),s,count=1,flags=re.S)
+        def q(x):
+            y=x.strip('"')
+            if y.startswith('Snapshots.'): y=y[10:]
+            return 'Snapshots_Base.'+y if y in base else y
+        return 'imports '+' '.join(q(x) for x in m.group(1).split())
+    s=re.sub(r'imports\s+(.*?)(?=\n\s*(begin|keywords))',lambda m:fix(m),s,count=1,flags=re.S)
     open('wip/rest/'+f,'w').write(s)
 roots='session Snapshots_Rest = Snapshots_Base +\n  options [document = false]\n  theories\n'+''.join('    "%s"\n'%t for t in sys.argv[1:])
 open('wip/rest/ROOT','w').write(roots)
