@@ -243,11 +243,39 @@ lemma shards_rewrite_some:
    \<longleftrightarrow> (\<exists>old. shards entry key = Some old \<and> status = rewrite_status finished key old)"
   by (simp add: shards_rewrite_generations) (cases "shards entry key"; auto)
 
+lemma rewrite_status_terminal: "terminal_status (rewrite_status finished key status) \<longleftrightarrow> terminal_status status"
+  by (cases status) (auto simp: rewrite_status_def terminal_status_def
+      split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+
+lemma rewrite_generations_completed: "completed (rewrite_generations finished entry) \<longleftrightarrow> completed entry"
+proof
+  assume all_terminal: "completed (rewrite_generations finished entry)"
+  show "completed entry"
+    unfolding completed_def
+  proof (intro allI impI)
+    fix key status assume shard: "shards entry key = Some status"
+    from shard have "shards (rewrite_generations finished entry) key = Some (rewrite_status finished key status)"
+      using shards_rewrite_some by blast
+    from completed_terminal[OF all_terminal this] show "terminal_status status" by (simp add: rewrite_status_terminal)
+  qed
+next
+  assume all_terminal: "completed entry"
+  show "completed (rewrite_generations finished entry)"
+    unfolding completed_def
+  proof (intro allI impI)
+    fix key status assume "shards (rewrite_generations finished entry) key = Some status"
+    then obtain old where old: "shards entry key = Some old" "status = rewrite_status finished key old"
+      using shards_rewrite_some by blast
+    from completed_terminal[OF all_terminal old(1)] show "terminal_status status"
+      by (simp add: old(2) rewrite_status_terminal)
+  qed
+qed
+
 lemma rewrite_generations_writing:
   "writing_to_repository (rewrite_generations finished entry) \<longleftrightarrow> writing_to_repository entry"
 proof -
   have completed: "completed (rewrite_generations finished entry) \<longleftrightarrow> completed entry"
-    unfolding completed_def shards_rewrite_some using rewrite_status_success by blast
+    by (rule rewrite_generations_completed)
   have init: "has_init (rewrite_generations finished entry) \<longleftrightarrow> has_init entry"
     unfolding has_init_def shards_rewrite_some
   proof
@@ -274,16 +302,17 @@ lemma not_writing_has_queued:
   assumes "\<not> writing_to_repository entry"
   shows "\<exists>key. shards entry key = Some Shard_queued"
 proof -
-  from assms have "\<not> completed entry" "\<not> has_init entry" by (simp_all add: writing_to_repository_def)
-  then obtain key status where "shards entry key = Some status" "\<not> (\<exists>generation. status = Shard_success generation)"
-    by (auto simp: completed_def)
-  moreover have "\<And>generation. status \<noteq> Shard_init generation"
-  proof
-    fix generation assume "status = Shard_init generation"
-    with calculation(1) have "has_init entry" unfolding has_init_def by blast
-    with \<open>\<not> has_init entry\<close> show False by simp
-  qed
-  ultimately show ?thesis by (cases status) blast+
+  from assms have not_completed: "\<not> completed entry" and no_init: "\<not> has_init entry"
+    by (simp_all add: writing_to_repository_def)
+  from not_completed obtain key status where status: "shards entry key = Some status" "\<not> terminal_status status"
+    unfolding completed_def by blast
+  show ?thesis
+  proof (cases status)
+    case Shard_queued with status show ?thesis by blast
+  next
+    case (Shard_init generation)
+    with status no_init show ?thesis unfolding has_init_def by blast
+  qed (use status in \<open>auto simp: terminal_status_def\<close>)
 qed
 
 lemma only_writing_entry_other_empty:
@@ -306,9 +335,7 @@ proof (rule ccontr)
   then show False
   proof
     assume "init_entry = finished"
-    with completed \<open>shards init_entry key = _\<close>
-    have "\<exists>success. Shard_init generation = Shard_success success" unfolding completed_def by blast
-    then show False by simp
+    with completed_not_init[OF completed] \<open>shards init_entry key = _\<close> show False by simp
   next
     assume "init_entry \<in> set (before @ after)"
     with others started_shard_writing[OF \<open>shards init_entry key = _\<close>]
@@ -499,8 +526,22 @@ proof -
       then show ?thesis by (intro exI[of _ "[]"]) (simp add: chain_append)
     next
       case (Some status)
-      with added have "\<forall>generation. status \<noteq> Shard_success generation" by blast
-      then show ?thesis using Some by (intro exI[of _ "[status]"]) (auto simp: chain_append)
+      with added have nonsuccess: "\<forall>generation. status \<noteq> Shard_success generation" by blast
+      show ?thesis
+      proof (cases "chain_status status")
+        case None
+        with Some show ?thesis by (intro exI[of _ "[]"]) (simp add: chain_append)
+      next
+        case (Some link)
+        have "\<forall>generation. link \<noteq> Shard_success generation"
+        proof (intro allI notI)
+          fix generation assume "link = Shard_success generation"
+          with Some have "chain_status status = Some (Shard_success generation)" by simp
+          then show False using nonsuccess by simp
+        qed
+        with Some \<open>shards added key = Some status\<close> show ?thesis
+          by (intro exI[of _ "[link]"]) (simp add: chain_append)
+      qed
     qed
   qed
   show ?thesis
@@ -1029,9 +1070,11 @@ proof -
   proof (intro ballI allI)
     fix key status generation
     assume "status \<in> set (chain key (entries state'))"
-    then obtain entry where "entry \<in> set (entries state')" "shards entry key = Some status"
+    then obtain entry shard_status where "entry \<in> set (entries state')" "shards entry key = Some shard_status"
+      and link: "chain_status shard_status = Some status"
       by (auto simp: chain_members)
-    with assms(1) show "status \<noteq> Shard_success generation" by blast
+    with assms(1) have "\<forall>generation. shard_status \<noteq> Shard_success generation" by blast
+    with link show "status \<noteq> Shard_success generation" by (auto simp: chain_status_success)
   qed
   show ?thesis
     unfolding generations_fresh_def success_chain_ordered_def generations_used_def
