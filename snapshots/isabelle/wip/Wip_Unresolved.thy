@@ -417,4 +417,103 @@ proof (rule r3_generic[OF guarantee blobs root_data step rg'])
   qed
 qed
 
+
+lemma r3_vacuous:
+  assumes rg': "root_guarantee (system_root sys') (root_view (system_common sys'))"
+    and "pending_generation (system_metadata (system_common sys'))
+         \<le> generation (system_metadata (system_common sys'))"
+  shows "unresolved_blobs_adoptable sys'"
+  unfolding unresolved_blobs_adoptable_def
+proof (intro allI impI)
+  fix root_generation repository_data
+  assume gt: "generation (system_metadata (system_common sys')) < root_generation"
+    and at': "repository_data_at (system_store (system_common sys')) root_generation = Some repository_data"
+  from rg' have ordered: "empty_repo_gen \<le> generation (system_metadata (system_common sys'))"
+    and above: "\<forall>root_generation. system_store (system_common sys') (Index_generation_blob root_generation) \<noteq> None
+                  \<longrightarrow> root_generation \<le> pending_generation (system_metadata (system_common sys'))"
+    by (auto simp: root_guarantee_def generations_ordered_def roots_not_above_pending_def root_view_def)
+  with gt have not_empty: "root_generation \<noteq> empty_repo_gen" by simp
+  from at' not_empty have "system_store (system_common sys') (Index_generation_blob root_generation) \<noteq> None"
+    by (auto simp: repository_data_at_def split: option.splits blob_content.splits)
+  from above[rule_format, OF this] assms(2) gt show "adoptable_data sys' repository_data
+        \<or> (root_writing_operation (root_operation (system_root sys')) \<and> awaiting_data sys' repository_data)"
+    by simp
+qed
+
+lemma r3_answer:
+  assumes blobs: "unresolved_blobs_adoptable sys"
+    and slots: "link_finalize_slot sys" "link_delete_slot sys"
+    and rg': "root_guarantee (system_root sys') (root_view (system_common sys'))"
+    and common: "system_common sys' = system_common sys"
+    and only: "\<And>repository_data. awaiting_data sys repository_data \<Longrightarrow> repository_data = new_data"
+    and set': "system_unresolved sys' = (if generation (system_metadata (system_common sys))
+                                          < pending_generation (system_metadata (system_common sys))
+                                       then insert new_data (system_unresolved sys)
+                                       else system_unresolved sys)"
+  shows "unresolved_blobs_adoptable sys'"
+proof (cases "generation (system_metadata (system_common sys))
+              < pending_generation (system_metadata (system_common sys))")
+  case False
+  with common show ?thesis by (intro r3_vacuous[OF rg']) simp
+next
+  case True
+  show ?thesis unfolding unresolved_blobs_adoptable_def
+  proof (intro allI impI)
+    fix root_generation repository_data
+    assume gt: "generation (system_metadata (system_common sys')) < root_generation"
+      and at': "repository_data_at (system_store (system_common sys')) root_generation = Some repository_data"
+    from gt at' common have "generation (system_metadata (system_common sys)) < root_generation"
+      and "repository_data_at (system_store (system_common sys)) root_generation = Some repository_data" by simp_all
+    from blobs[unfolded unresolved_blobs_adoptable_def, rule_format, OF this]
+    show "adoptable_data sys' repository_data
+          \<or> (root_writing_operation (root_operation (system_root sys')) \<and> awaiting_data sys' repository_data)"
+    proof
+      assume "adoptable_data sys repository_data"
+      with common set' True show ?thesis by (auto simp: adoptable_data_def register_data_def)
+    next
+      assume "root_writing_operation (root_operation (system_root sys))
+              \<and> awaiting_data sys repository_data"
+      then have "repository_data = new_data" using only by simp
+      with set' True show ?thesis by (simp add: adoptable_data_def)
+    qed
+  qed
+qed
+
+lemma r3_adopt:
+  assumes rfg: "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
+    and fstep: "root_fault_step (system_root sys) (root_view (system_common sys))
+                  (Some (Root_resolved candidate repository_data)) root_after shared_after"
+    and eq: "sys' = sys\<lparr>system_root := root_after, system_common := root_inject shared_after (system_common sys)\<rparr>"
+  shows "unresolved_blobs_adoptable sys'"
+  unfolding unresolved_blobs_adoptable_def
+proof (intro allI impI)
+  fix root_generation data
+  assume gt: "generation (system_metadata (system_common sys')) < root_generation"
+    and at': "repository_data_at (system_store (system_common sys')) root_generation = Some data"
+  from root_resolve_adopt_data[OF rfg root_fault_step_resolved[OF fstep]] eq
+  have gen': "generation (system_metadata (system_common sys')) = candidate"
+    and store: "system_store (system_common sys') = system_store (system_common sys)"
+    by (simp_all add: root_inject_def root_view_def)
+  from root_fault_step_resolved[OF fstep] obtain latest metadata' where
+    op: "root_operation (system_root sys) = Some (Resolve_adopt latest candidate repository_data)"
+    unfolding root_resolve_adopt_def by blast
+  from rfg op have "root_resolution_ok (system_store (system_common sys)) (system_metadata (system_common sys))
+                      (Resolve_adopt latest candidate repository_data)"
+    by (auto simp: root_fault_guarantee_def root_view_def)
+  then have none: "\<forall>root_generation. candidate < root_generation
+          \<longrightarrow> system_store (system_common sys) (Index_generation_blob root_generation) = None"
+    by simp
+  from rfg have ordered: "empty_repo_gen \<le> generation (system_metadata (system_common sys))"
+    by (auto simp: root_fault_guarantee_def root_guarantee_def generations_ordered_def root_view_def)
+  from root_resolve_adopt_data[OF rfg root_fault_step_resolved[OF fstep]]
+  have "generation (root_metadata (root_view (system_common sys))) \<le> candidate"
+    by simp
+  with ordered gt gen' have gt': "candidate < root_generation" and ne: "root_generation \<noteq> empty_repo_gen"
+    by (simp_all add: root_view_def)
+  from none[rule_format, OF gt'] ne at' store
+  show "adoptable_data sys' data \<or> (root_writing_operation (root_operation (system_root sys'))
+        \<and> awaiting_data sys' data)"
+    by (auto simp: repository_data_at_def split: if_splits option.splits)
+qed
+
 end
