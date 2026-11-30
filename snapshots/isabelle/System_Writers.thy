@@ -231,6 +231,9 @@ next
   case (delete_list request delete_after removal_after)
   then show ?thesis by simp
 next
+  case (repository_cleanup_list old blobs containers removal_after)
+  then show ?thesis by simp
+next
   case (restore_marker marker restore_after sip_after)
   then show ?thesis by simp
 qed

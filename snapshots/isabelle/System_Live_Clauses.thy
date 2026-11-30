@@ -398,4 +398,62 @@ proof -
   from finalize_new delete_new show ?thesis by (auto simp: live_publications_def)
 qed
 
+subsection \<open>The list of a repository cleanup\<close>
+
+text \<open>
+  A blob of the list that a repository cleanup fixes is a root blob that is present, named after a snapshot
+  the data it read does not record, or a root generation below the generation it read: it has no uuid.
+  A container of the list is the container of a present blob and no index of the data it read.
+\<close>
+
+lemma cleanup_list_blobs:
+  assumes "repository_cleanup_removals repository_store old expected = (blobs, containers)"
+    and "blob_name \<in> blobs"
+  shows "repository_store blob_name \<noteq> None"
+    and "blob_uuid blob_name = None"
+    and "\<And>snapshot_id. blob_derived_snapshot blob_name = Some snapshot_id \<Longrightarrow> snapshot_id \<notin> snapshots old"
+    and "\<And>root_generation. blob_name = Index_generation_blob root_generation \<Longrightarrow> root_generation < expected"
+proof -
+  from assms have member:
+    "blob_name \<in> stale_root_blobs old expected
+                      {blob_name. root_container_blob blob_name \<and> repository_store blob_name \<noteq> None}"
+    by (simp add: repository_cleanup_removals_def)
+  then show "repository_store blob_name \<noteq> None"
+    by (simp add: stale_root_blobs_def)
+  from member show "blob_uuid blob_name = None"
+    by (cases blob_name) (auto simp: stale_root_blobs_def)
+  from member show "\<And>snapshot_id. blob_derived_snapshot blob_name = Some snapshot_id \<Longrightarrow> snapshot_id \<notin> snapshots old"
+    by (cases blob_name) (auto simp: stale_root_blobs_def)
+  from member show "\<And>root_generation. blob_name = Index_generation_blob root_generation \<Longrightarrow> root_generation < expected"
+    by (auto simp: stale_root_blobs_def)
+qed
+
+lemma cleanup_list_containers:
+  assumes "repository_cleanup_removals repository_store old expected = (blobs, containers)"
+    and "index \<in> containers"
+  shows "index \<notin> data_indices old"
+    and "\<exists>blob_name. blob_index blob_name = Some index \<and> repository_store blob_name \<noteq> None"
+  using assms by (auto simp: repository_cleanup_removals_def removed_containers_def)
+
+lemma cleanup_ready_entries:
+  assumes "system_guarantee sys" and "repository_cleanup_ready sys old"
+  shows "entries (system_sip sys) = []"
+  using assms
+  by (auto simp: system_guarantee_def repository_cleanup_ready_def sip_guarantee_def exclusion_def
+      cleanup_excludes_operations_def)
+
+lemma cleanup_list_fresh:
+  assumes "system_guarantee sys" and "link_store sys" and "repository_cleanup_ready sys old"
+    and "repository_cleanup_removals (system_store (system_common sys)) old expected = (blobs, containers)"
+    and "blob_name \<in> blobs" and "blob_derived_snapshot blob_name = Some snapshot_id"
+  shows "snapshot_id \<in> system_created sys \<and> snapshot_id \<notin> entry_snapshots (system_sip sys)"
+proof -
+  from cleanup_ready_entries[OF assms(1,3)] have "entry_snapshots (system_sip sys) = {}"
+    by (simp add: entry_snapshots_def)
+  moreover from cleanup_list_blobs(1)[OF assms(4,5)] assms(6) assms(2)
+  have "snapshot_id \<in> system_created sys"
+    by (cases blob_name) (auto simp: link_store_def)
+  ultimately show ?thesis by simp
+qed
+
 end

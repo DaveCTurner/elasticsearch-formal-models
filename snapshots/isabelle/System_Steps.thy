@@ -427,6 +427,44 @@ lemma publish_statuses_other:
            \<or> status \<in> statuses"
   using assms by (cases "clone_source entry") (auto simp: publish_statuses_def)
 
+text \<open>
+  The list that a repository cleanup fixes (@{text "BlobStoreRepository.cleanup"}, @{text runCleanup},
+  @{text "BlobStoreRepository.java:1274-1297"} and @{text cleanupUnlinkedRootAndIndicesBlobs},
+  @{text "1619-1668"}): from the listing of the repository root and of the index containers, the stale root
+  blobs and the stale index containers, relative to the data it read, which is the data at the
+  generation it expected, not a data it wrote. The Java lists first and deletes after its root write; the model fixes the
+  list at the state of the write and the tails delete later, which includes every interleaving that the
+  exclusion of the entry leaves (an earlier operation's tail and a zombie).
+\<close>
+
+definition repository_cleanup_removals ::
+  "repository_blob_store \<Rightarrow> repository_data \<Rightarrow> generation \<Rightarrow> blob_name set \<times> index_id set"
+  where "repository_cleanup_removals repository_store old expected =
+    (stale_root_blobs
+         old
+         expected
+         {blob_name. root_container_blob blob_name \<and> repository_store blob_name \<noteq> None},
+     removed_containers
+         old
+         {index. \<exists>blob_name. blob_index blob_name = Some index \<and> repository_store blob_name \<noteq> None})"
+
+text \<open>
+  The state in which a cleanup's removals are fixed: the entry is open for the safe generation, no root write is in flight
+  and the pending generation is the safe one, so that the cleanup's own write of the data it read
+  succeeds (JAVA-6: a write over a pending generation resolves it first and fails, and then the Java
+  removes nothing), and the data at that generation can be read. The write itself, which writes the same data
+  under the next generation, is not a step of the model: its only effects are the fence, which the
+  exclusion of the entry gives here, and the number of the generation.
+\<close>
+
+definition repository_cleanup_ready :: "system \<Rightarrow> repository_data \<Rightarrow> bool"
+  where "repository_cleanup_ready sys old =
+    (cleanup (system_sip sys) = Some (safe_generation (system_sip sys))
+     \<and> root_operation (system_root sys) = None
+     \<and> pending_generation (system_metadata (system_common sys))
+         = generation (system_metadata (system_common sys))
+     \<and> repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some old)"
+
 inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> system \<Rightarrow> bool"
   where
     sip_alone:
@@ -767,6 +805,17 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
          restore_starts_safe sys restore_after;
          sys' = sys\<lparr>system_sip := sip_after, system_restore := restore_after\<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Restore_component, Sip_component} sys sys'"
+  | repository_cleanup_list:
+      "\<lbrakk> repository_cleanup_ready sys old;
+         repository_cleanup_removals (system_store (system_common sys)) old (safe_generation (system_sip sys))
+           = (blobs, containers);
+         system_removal.removal_step
+             (system_removal sys)
+             (removal_shared_of sys)
+             (Some (Delete_list_received (Delete_cleanup_list blobs containers)))
+             removal_after (removal_shared_of sys);
+         sys' = sys\<lparr>system_removal := removal_after\<rparr> \<rbrakk> \<Longrightarrow>
+       system_step {Removal_component} sys sys'"
 
 subsection \<open>Reachable states and the steps of the others\<close>
 

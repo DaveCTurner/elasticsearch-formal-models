@@ -352,6 +352,43 @@ proof -
           with member named old_ok show ?thesis by blast
         qed
       qed
+    next
+      case (repository_cleanup_list old blobs containers removal_after)
+      from repository_cleanup_list have rstep: "system_removal.removal_step
+                        (system_removal sys)
+                        (removal_shared_of sys)
+                        (Some (Delete_list_received (Delete_cleanup_list blobs containers)))
+                        removal_after
+                        (removal_shared_of sys)"
+        and list: "repository_cleanup_removals (system_store (system_common sys)) old
+                       (safe_generation (system_sip sys)) = (blobs, containers)"
+        and new: "sys' = sys\<lparr>system_removal := removal_after\<rparr>"
+        by blast+
+      from rstep have create: "system_removal.removal_create_record
+                         blobs
+                         containers
+                         (system_removal sys)
+                         (removal_shared_of sys)
+                         removal_after
+                         (removal_shared_of sys)"
+        by (cases rule: system_removal.removal_step_cases) auto
+      show ?thesis
+        unfolding live_used_uuids_def
+      proof (intro ballI allI impI)
+        fix record' blob_name uuid
+        assume in_ran: "record' \<in> ran (removal_records (system_removal sys'))"
+          and member: "blob_name \<in> removal_record_blobs record'"
+          and named: "blob_uuid blob_name = Some uuid"
+        from in_ran new have "record' \<in> ran (removal_records removal_after)" by simp
+        from removal_create_blobs[OF create this] show "uuid \<in> chosen_uuids (system_common sys')"
+        proof
+          assume "removal_record_blobs record' = blobs"
+          with member named cleanup_list_blobs(2)[OF list] show ?thesis by auto
+        next
+          assume "\<exists>record \<in> ran (removal_records (system_removal sys)). record' = record"
+          with member named old_ok new show ?thesis by auto
+        qed
+      qed
     qed auto
   qed
 qed

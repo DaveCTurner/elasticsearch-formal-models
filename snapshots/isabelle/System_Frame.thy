@@ -302,6 +302,13 @@ next
     by (rule removal_guarantee_protected_shrinks[OF guarantee store shrink])
   moreover have "system_removal sys' = removal_after" by (simp add: delete_list(4))
   ultimately show ?thesis by simp
+next
+  case (repository_cleanup_list old blobs containers removal_after)
+  have guarantee: "system_removal.removal_guarantee removal_after (removal_shared_of sys)"
+    by (rule system_removal.removal_step_guarantee[OF assms(3) repository_cleanup_list(4)])
+  have "removal_shared_of sys' = removal_shared_of sys"
+    by (simp add: repository_cleanup_list(5) removal_shared_of_def protection_view_of_def)
+  with guarantee repository_cleanup_list(5) show ?thesis by simp
 qed auto
 
 definition either :: "bool \<Rightarrow> bool \<Rightarrow> bool"

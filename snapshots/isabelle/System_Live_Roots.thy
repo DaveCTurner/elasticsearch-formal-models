@@ -379,6 +379,46 @@ proof -
           then show ?thesis by blast
         qed
       qed
+    next
+      case (repository_cleanup_list old blobs containers removal_after)
+      from repository_cleanup_list have rstep: "system_removal.removal_step
+                        (system_removal sys)
+                        (removal_shared_of sys)
+                        (Some (Delete_list_received (Delete_cleanup_list blobs containers)))
+                        removal_after
+                        (removal_shared_of sys)"
+        and list: "repository_cleanup_removals (system_store (system_common sys)) old
+                       (safe_generation (system_sip sys)) = (blobs, containers)"
+        and new: "sys' = sys\<lparr>system_removal := removal_after\<rparr>"
+        by blast+
+      from rstep have create: "system_removal.removal_create_record
+                         blobs
+                         containers
+                         (system_removal sys)
+                         (removal_shared_of sys)
+                         removal_after
+                         (removal_shared_of sys)"
+        by (cases rule: system_removal.removal_step_cases) auto
+      show ?thesis
+      proof (rule lists_new)
+        fix record'
+        assume "record' \<in> ran (removal_records (system_removal sys'))"
+        with new have "record' \<in> ran (removal_records removal_after)" by simp
+        from removal_create_lists[OF create this] show
+          "(\<exists>record \<in> ran (removal_records (system_removal sys)).
+              removal_list_blobs record' = removal_list_blobs record)
+           \<or> (\<forall>root_generation.
+                Index_generation_blob root_generation \<in> removal_list_blobs record'
+                \<longrightarrow> root_generation < safe_generation (system_sip sys'))"
+        proof
+          assume "removal_list_blobs record' = blobs"
+          then show ?thesis using cleanup_list_blobs(4)[OF list] new by auto
+        next
+          assume "\<exists>record \<in> ran (removal_records (system_removal sys)).
+                    removal_list_blobs record' = removal_list_blobs record"
+          then show ?thesis by blast
+        qed
+      qed
     qed auto
   qed
 qed
