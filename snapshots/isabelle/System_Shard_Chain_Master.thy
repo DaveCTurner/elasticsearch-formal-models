@@ -83,6 +83,49 @@ next
         split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
 qed
 
+lemma chain_facts_abort:
+  assumes entries: "entries state' = abort_entries targets (entries state)"
+    and copy: "repository_shard_generations state' = repository_shard_generations state"
+    and chain: "\<forall>key. shard_chain_ok store key (repository_shard_generations state key) (entries state)"
+  shows "chain_facts store state state'"
+proof -
+  have origin: "\<And>entry' key shard_gen. entry' \<in> set (entries state')
+      \<Longrightarrow> shards entry' key = Some (Shard_Snapshot_Status.Shard_success shard_gen)
+      \<Longrightarrow> \<exists>old \<in> set (entries state). snapshot old = snapshot entry'
+                                    \<and> shards old key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+  proof -
+    fix entry' key shard_gen
+    assume member: "entry' \<in> set (entries state')"
+      and success: "shards entry' key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+    from member entries obtain old where old: "old \<in> set (entries state)"
+      and variant: "entry' = old \<or> entry' = abort_entry old" by (auto dest: abort_entries_member)
+    from variant success abort_entry_shards[of old key] have "shards old key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+      by auto
+    with old variant show "\<exists>old \<in> set (entries state). snapshot old = snapshot entry'
+                                    \<and> shards old key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+      by auto
+  qed
+  show ?thesis unfolding chain_facts_def
+  proof (rule disjI2, intro conjI allI impI)
+    fix key
+    show "shard_chain_ok store key (repository_shard_generations state' key) (entries state')"
+      using chain[rule_format, of key] entries copy by (simp add: shard_chain_ok_abort)
+  next
+    fix entry' key shard_gen
+    assume member: "entry' \<in> set (entries state')"
+      and success: "shards entry' key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+    from origin[OF member success] obtain old where old: "old \<in> set (entries state)"
+      and "snapshot old = snapshot entry'" and "shards old key = Some (Shard_Snapshot_Status.Shard_success shard_gen)" by blast
+    then show "(\<exists>old \<in> set (entries state). snapshot old = snapshot entry'
+                  \<and> (\<exists>old_gen. shards old key = Some (Shard_Snapshot_Status.Shard_success old_gen)))
+               \<and> shard_held state key shard_gen"
+      unfolding shard_held_def by blast
+  next
+    fix key
+    show "shard_held state key (repository_shard_generations state' key)" using copy by (simp add: shard_held_def)
+  qed
+qed
+
 lemma sip_step_chain:
   assumes step: "sip_step state event state'"
     and not_success: "\<forall>snapshot_id index shard generation. event \<noteq> Some (Receive_shard_result
@@ -287,10 +330,13 @@ proof -
       by (rule disjI2, rule conjI[OF h_chain conjI[OF h_origin h_held]])
   next
     case (delete_snapshots_add_to_waiting targets before deletion after)
-    then show ?thesis by (intro unchanged) simp_all
+    show ?thesis by (rule chain_facts_abort[OF _ _ chain]) (use delete_snapshots_add_to_waiting in \<open>simp_all\<close>)
   next
     case (delete_snapshots_new_entry targets)
-    then show ?thesis by (intro unchanged) simp_all
+    show ?thesis by (rule chain_facts_abort[OF _ _ chain]) (use delete_snapshots_new_entry in \<open>simp_all\<close>)
+  next
+    case (delete_snapshots_aborted_only targets)
+    show ?thesis by (rule chain_facts_abort[OF _ _ chain]) (use delete_snapshots_aborted_only in \<open>simp_all\<close>)
   next
     case (delete_snapshots_covered targets)
     then show ?thesis by (intro unchanged) simp_all

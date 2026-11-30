@@ -67,6 +67,47 @@ lemma shard_chain_ok_missing:
           shard_chain_ok store key current (before @ entry # after)"
   by (cases "key = key0") (simp_all add: shard_chain_ok_append queued success_files_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
 
+lemma shard_chain_ok_abort_entry:
+  "shard_chain_ok store key current (abort_entry entry # rest) = shard_chain_ok store key current (entry # rest)"
+  by (cases "shards entry key")
+     (auto simp: abort_entry_def success_files_def split: shard_snapshot_status.splits)
+
+lemma shard_chain_ok_abort:
+  "shard_chain_ok store key current (abort_entries targets entry_list) = shard_chain_ok store key current entry_list"
+proof (induction entry_list arbitrary: current)
+  case Nil
+  then show ?case by (simp add: abort_entries_def)
+next
+  case (Cons head rest)
+  have unfold: "abort_entries targets (head # rest) =
+        (if snapshot head \<in> targets then (if abort_removes head then [] else [abort_entry head]) else [head])
+        @ abort_entries targets rest"
+    by (simp add: abort_entries_def)
+  show ?case
+  proof (cases "snapshot head \<in> targets")
+    case False
+    with unfold Cons show ?thesis by (cases "shards head key") (auto split: shard_snapshot_status.splits)
+  next
+    case True
+    show ?thesis
+    proof (cases "abort_removes head")
+      case True
+      then have "shards head key = None \<or> shards head key = Some Shard_queued"
+        by (cases key) (cases "shards head key", auto simp: abort_removes_def)
+      with True \<open>snapshot head \<in> targets\<close> unfold Cons show ?thesis by auto
+    next
+      case False
+      with \<open>snapshot head \<in> targets\<close> unfold
+      have "abort_entries targets (head # rest) = abort_entry head # abort_entries targets rest" by simp
+      moreover have "shard_chain_ok store key current (abort_entry head # abort_entries targets rest)
+          = shard_chain_ok store key current (head # abort_entries targets rest)"
+        by (rule shard_chain_ok_abort_entry)
+      ultimately show ?thesis using Cons
+        by (cases "shards head key") (auto split: shard_snapshot_status.splits)
+    qed
+  qed
+qed
+
 lemma shard_chain_ok_no_success:
   assumes "\<forall>entry \<in> set entry_list. \<forall>shard_gen. shards entry key \<noteq> Some (Shard_Snapshot_Status.Shard_success shard_gen)"
   shows "shard_chain_ok store key current entry_list"

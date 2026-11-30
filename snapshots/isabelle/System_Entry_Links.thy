@@ -94,6 +94,18 @@ next
 next
   case (resolve_safe_generation generation)
   then show ?thesis by (auto simp: entry_snapshots_map rebase_entries_snapshots)
+next
+  case (delete_snapshots_add_to_waiting targets before deletion after)
+  then show ?thesis using abort_entries_snapshots[of targets "entries state"]
+    by (auto simp: entry_snapshots_map set_map)
+next
+  case (delete_snapshots_new_entry targets)
+  then show ?thesis using abort_entries_snapshots[of targets "entries state"]
+    by (auto simp: entry_snapshots_map set_map)
+next
+  case (delete_snapshots_aborted_only targets)
+  then show ?thesis using abort_entries_snapshots[of targets "entries state"]
+    by (auto simp: entry_snapshots_map set_map)
 qed (auto simp: entry_snapshots_map)
 
 definition live_entries_created :: "system \<Rightarrow> bool"
@@ -152,6 +164,14 @@ lemma entry_grows_refl: "entry_grows entry entry"
 
 lemma entry_grows_in: "entry \<in> set entries_list \<Longrightarrow> \<exists>other \<in> set entries_list. entry_grows other entry"
   by (auto intro: bexI[of _ entry] simp: entry_grows_refl)
+
+lemma abort_entry_grows: "entry_grows entry (abort_entry entry)"
+  unfolding entry_grows_def nonqueued_def abort_entry_def
+  by (auto split: option.splits shard_snapshot_status.splits)
+
+lemma abort_entries_grows:
+  "entry' \<in> set (abort_entries targets entries_list) \<Longrightarrow> \<exists>entry \<in> set entries_list. entry_grows entry entry'"
+  by (auto dest!: abort_entries_member intro: abort_entry_grows entry_grows_refl)
 
 lemma hand_over_shard_grows:
   "entry' \<in> set (hand_over_shard key shard_generation entries_list)
@@ -377,6 +397,18 @@ next
                                         (entries state))"
     by simp
   from rebase_entries_grows[OF this] show ?thesis by blast
+next
+  case (delete_snapshots_add_to_waiting targets before deletion after)
+  with assms(2) have "entry' \<in> set (abort_entries targets (entries state))" by simp
+  from abort_entries_grows[OF this] show ?thesis by blast
+next
+  case (delete_snapshots_new_entry targets)
+  with assms(2) have "entry' \<in> set (abort_entries targets (entries state))" by simp
+  from abort_entries_grows[OF this] show ?thesis by blast
+next
+  case (delete_snapshots_aborted_only targets)
+  with assms(2) have "entry' \<in> set (abort_entries targets (entries state))" by simp
+  from abort_entries_grows[OF this] show ?thesis by blast
 qed (use assms(2) in \<open>auto intro: bexI[of _ entry'] simp: entry_grows_refl\<close>)
 
 end
