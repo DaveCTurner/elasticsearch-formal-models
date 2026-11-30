@@ -55,13 +55,13 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | Shard_Snapshotter_Rely | 414 | 8 |
 | Shard_Snapshotter_Steps | 515 | 8 |
 | Shard_Snapshotter_Writes | 1007 | 10 |
-| Snapshots_In_Progress | 1083 | 132 |
-| Snapshots_In_Progress_Commit | 518 | 14 |
-| Snapshots_In_Progress_Exclusion | 678 | 28 |
+| Snapshots_In_Progress | 1080 | 131 |
+| Snapshots_In_Progress_Commit | 514 | 13 |
+| Snapshots_In_Progress_Exclusion | 673 | 27 |
 | Snapshots_In_Progress_Generations | 1406 | 44 |
 | Snapshots_In_Progress_Guarantees | 926 | 40 |
 | Snapshots_In_Progress_Held | 533 | 14 |
-| Snapshots_In_Progress_Queueing | 1032 | 65 |
+| Snapshots_In_Progress_Queueing | 1027 | 64 |
 | Snapshots_In_Progress_Write_Slot | 1175 | 14 |
 | System_Chosen_Generations | 587 | 14 |
 | System_Chosen_Generations_Flight | 663 | 35 |
@@ -85,7 +85,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Generation_Safety | 234 | 6 |
 | System_Generation_Step | 784 | 16 |
 | System_Handed_Copy | 646 | 8 |
-| System_Headline | 237 | 13 |
+| System_Headline | 238 | 13 |
 | System_Held_Containers | 961 | 40 |
 | System_Held_Generations | 629 | 18 |
 | System_Index_Growth | 240 | 5 |

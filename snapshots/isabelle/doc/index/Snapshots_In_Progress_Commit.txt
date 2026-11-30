@@ -6,10 +6,9 @@ lemma completed_link_rewrite L35-L36
 lemma latest_generation_rewritten L38-L41
 lemma latest_generation_skip_failed L43-L45
 lemma sorted_completed_prefix L47-L50
-lemma latest_generation_all_same L52-L54
-lemma chain_rebase_entries L56-L64
-lemma queueing_resolve L66-L74
-lemma queueing_finalize L76-L325
-lemma queueing_publish_delete L329-L357
-lemma queueing_finish_delete L359-L436
-lemma queueing_fail_delete L438-L515
+lemma chain_rebase_entries L52-L60
+lemma queueing_resolve L62-L70
+lemma queueing_finalize L72-L321
+lemma queueing_publish_delete L325-L353
+lemma queueing_finish_delete L355-L432
+lemma queueing_fail_delete L434-L511
