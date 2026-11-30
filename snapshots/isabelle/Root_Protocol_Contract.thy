@@ -84,7 +84,11 @@ text \<open>
   \<^item> @{text root_written_data}: the data written at each generation, including one written but not
     yet committed (the history behind @{text no_lost_updates});
   \<^item> @{text root_claimed_generations}: every generation any write has claimed;
-  \<^item> @{text root_index_blob_written_twice}: some write found its root blob already present.
+  \<^item> @{text root_index_blob_written_twice}: some write found its root blob already present;
+  \<^item> @{text root_inflight}: the root blob writes that were reported failed and that the object store
+    may still execute (a cloud client that gives up on a request does not stop the request it has
+    sent), each as the generation and the data of the blob. A late landing applies one of them to
+    the store as it is then (@{text root_late_landing}); a request may land more than once.
 \<close>
 
 record root_local =
@@ -92,6 +96,7 @@ record root_local =
   root_written_data :: "generation \<Rightarrow> repository_data option"
   root_claimed_generations :: "generation set"
   root_index_blob_written_twice :: bool
+  root_inflight :: "(generation \<times> repository_data) set"
 
 text \<open>
   The shared state: the blob store and the repository metadata register. The register is a
@@ -311,6 +316,7 @@ definition root_initial :: "root_local \<Rightarrow> root_shared \<Rightarrow> b
      \<and> root_written_data local = Map.empty
      \<and> root_claimed_generations local = {}
      \<and> \<not> root_index_blob_written_twice local
+     \<and> root_inflight local = {}
      \<and> root_store shared = Map.empty
      \<and> root_metadata shared = initial_repository_metadata)"
 
