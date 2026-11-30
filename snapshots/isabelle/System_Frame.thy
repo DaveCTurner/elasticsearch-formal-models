@@ -220,6 +220,10 @@ next
   case (delete_report reported_generation reported_shards delete_after sip_after)
   with assms(3) show ?thesis by (auto intro: delete_step_guarantee)
 next
+  case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
+  with assms(3) show ?thesis
+    using delete_fault_step_guarantee[OF assms(3)] by auto
+next
   case (delete_write_failed key delete_after shared_after sip_after)
   then have "delete_guarantee delete_after shared_after"
     using delete_write_shard_generation_failed_guarantee[OF assms(3)] by blast

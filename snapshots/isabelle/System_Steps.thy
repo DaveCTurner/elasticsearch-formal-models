@@ -297,6 +297,17 @@ definition failed_delete_orphans ::
                                                                                      names)}
      \<union> {blob. after blob \<noteq> None \<and> before blob = None})"
 
+text \<open>
+  The blobs that a delete whose root write failed leaves behind: the shard generation blobs it wrote.
+  No root names them (the old root names the old generations); they are leaked.
+\<close>
+
+definition failed_delete_publish_orphans :: "delete_local \<Rightarrow> blob_name set"
+  where "failed_delete_publish_orphans local =
+    {Shard_generation_blob (fst key) (snd key) uuid | key rewrite_map uuid files names.
+       (\<exists>run new_data. local = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data))
+       \<and> rewrite_map key = Some (Shard_rewritten (Updated_shard_generation uuid) files names)}"
+
 subsection \<open>The step relation\<close>
 
 inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> system \<Rightarrow> bool"
@@ -460,6 +471,29 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
            system_common  := delete_inject shared_after (system_common sys)
          \<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Delete_component, Sip_component} sys sys'"
+  | root_fail_answer_delete:
+      "\<lbrakk> root_fault_step
+             (system_root sys)
+             (root_view (system_common sys))
+             (Some (Root_answered Publish_failed))
+             root_after (root_view (system_common sys));
+         system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                       run
+                                       rewrite_map
+                                       new_data);
+         delete_fault_step
+             (system_delete sys)
+             (delete_view (system_common sys))
+             (Some (Delete_published Publish_failed (entry_indices (system_sip sys))))
+             delete_after (delete_view (system_common sys));
+         sip_step (system_sip sys) (Some Receive_delete_failed) sip_after;
+         sys' = sys\<lparr>
+           system_root    := root_after,
+           system_delete  := delete_after,
+           system_sip     := sip_after,
+           system_orphans := system_orphans sys \<union> failed_delete_publish_orphans (system_delete sys)
+         \<rparr> \<rbrakk> \<Longrightarrow>
+       system_step {Root_component, Delete_component, Sip_component} sys sys'"
   | root_request_finalize:
       "\<lbrakk> finalizer_step
              (system_finalize sys)

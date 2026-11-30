@@ -388,6 +388,10 @@ proof -
         case (delete_write_failed key delete_after shared_after sip_after)
         then have "delete_after = None" using dc_g3_failed_delete_ends by blast
         with delete_write_failed emit show ?thesis by simp
+      next
+        case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
+        then have "delete_after = None" using delete_fault_step_publish_failed by blast
+        with root_fail_answer_delete emit show ?thesis by simp
       qed (auto dest: delete_step_emit)
     qed
   qed

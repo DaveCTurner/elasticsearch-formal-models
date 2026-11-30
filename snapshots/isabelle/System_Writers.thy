@@ -151,6 +151,9 @@ next
     by (auto simp: delete_writes_def delete_fault_step_def intro!: exI[of _ None] exI[of _ shared_after])
   then show ?thesis by simp
 next
+  case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
+  then show ?thesis by simp
+next
   case (delete_write_failed key delete_after shared_after sip_after)
   then have "delete_writes participants sys sys'"
     by (auto simp: delete_writes_def delete_fault_step_def

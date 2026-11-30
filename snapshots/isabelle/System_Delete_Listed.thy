@@ -461,6 +461,11 @@ proof -
         with new have "delete_after = Some position'" by simp
         with dc_g3_failed_delete_ends[OF delete_write_failed(2)]
         show ?thesis by simp
+      next
+        case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
+        with new have "delete_after = Some position'" by simp
+        with delete_fault_step_publish_failed[OF root_fail_answer_delete(4)]
+        show ?thesis by simp
       qed auto
     qed
     from inherit[OF before] show "snapshot_id \<in> system_created sys'

@@ -153,6 +153,19 @@ proof -
   then show ?thesis using write_blob_frame by metis
 qed
 
+text \<open>The answer @{const Publish_failed} ends the delete and changes nothing shared.\<close>
+
+lemma delete_fault_step_publish_failed:
+  assumes "delete_fault_step local shared (Some (Delete_published Publish_failed preserved)) local' shared'"
+  shows "local' = None \<and> shared' = shared
+         \<and> (\<exists>run rewrite_map new_data. local = Some (Await_publication run rewrite_map new_data))"
+  using assms unfolding delete_fault_step_def delete_step_def delete_list_root_blobs_def
+    delete_read_old_data_def delete_list_index_containers_def delete_list_shard_def
+    delete_read_shard_generation_def delete_write_shard_generation_def delete_start_def
+    delete_send_write_index_gen_def delete_receive_publish_failed_def delete_receive_published_def
+    delete_report_done_def delete_emit_removal_list_def delete_write_shard_generation_failed_def
+  by auto
+
 text \<open>The failed delete has no position afterwards.\<close>
 
 lemma delete_write_failed_not_some:
