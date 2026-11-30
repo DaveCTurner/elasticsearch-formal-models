@@ -92,16 +92,26 @@ proof (cases "system_takeover sys sys'")
       assume "\<forall>blob_name \<in> {Snapshot_info_blob snapshot_id, Global_metadata_blob snapshot_id}.
                system_store (system_common sys) blob_name \<noteq> None
                \<longrightarrow> blob_name \<in> system_orphans sys"
-      with same_store same_orphans show "(\<exists>position. system_finalize sys' = Some position
+      then have orphans: "\<And>blob_name. blob_name \<in> {Snapshot_info_blob snapshot_id, Global_metadata_blob snapshot_id}
+          \<Longrightarrow> system_store (system_common sys) blob_name \<noteq> None
+          \<Longrightarrow> blob_name \<in> system_orphans sys" by blast
+      show "(\<exists>position. system_finalize sys' = Some position
                         \<and> finalize_position_snapshot position = snapshot_id)
                      \<or> (\<forall>blob_name \<in> {Snapshot_info_blob snapshot_id, Global_metadata_blob snapshot_id}.
                           system_store (system_common sys') blob_name \<noteq> None
                           \<longrightarrow> blob_name \<in> system_orphans sys')"
-        by blast
+      proof (intro disjI2 ballI impI)
+        fix blob_name
+        assume member: "blob_name \<in> {Snapshot_info_blob snapshot_id, Global_metadata_blob snapshot_id}"
+          and "system_store (system_common sys') blob_name \<noteq> None"
+        with same_store have "system_store (system_common sys) blob_name \<noteq> None" by simp
+        from orphans[OF member this] same_orphans show "blob_name \<in> system_orphans sys'" by blast
+      qed
     qed
   qed
 next
   case False
+  then have not_takeover: "\<not> system_takeover sys sys'" by simp
   show ?thesis
   proof
     assume held: "snapshot_id \<in> entry_snapshots (system_sip sys')"
@@ -119,14 +129,13 @@ next
       from store_new_blob[OF assms(1,5) absent present derived] named
       obtain position where position: "system_finalize sys = Some position"
         and snap: "finalize_position_snapshot position = snapshot_id" by auto
-      from assms(3) have "True" by simp
-      from finalize_holds_after[OF assms(1,3) position _ assms(5) False] assms(6) snap held
+      from finalize_holds_after[OF assms(1,3) position _ assms(5) not_takeover] assms(6) snap held
       show ?thesis unfolding metadata_held_def by auto
     next
       case False
       then have no_new: "\<forall>blob_name \<in> {Snapshot_info_blob snapshot_id, Global_metadata_blob snapshot_id}.
           system_store (system_common sys') blob_name \<noteq> None
-          \<longrightarrow> system_store (system_common sys) blob_name \<noteq> None" by blast
+          \<longrightarrow> system_store (system_common sys) blob_name \<noteq> None" by auto
       with assms(7) have present_old: "system_store (system_common sys) (Snapshot_info_blob snapshot_id) \<noteq> None
           \<or> system_store (system_common sys) (Global_metadata_blob snapshot_id) \<noteq> None" by blast
       from assms(4) present_old in_entries have old: "metadata_held sys snapshot_id"
@@ -137,7 +146,7 @@ next
         fix position
         assume position: "system_finalize sys = Some position"
           and snap: "finalize_position_snapshot position = snapshot_id"
-        from finalize_holds_after[OF assms(1,3) position _ assms(5) False] assms(6) snap held
+        from finalize_holds_after[OF assms(1,3) position _ assms(5) not_takeover] assms(6) snap held
         show "(\<exists>position. system_finalize sys' = Some position
                         \<and> finalize_position_snapshot position = snapshot_id)
                      \<or> (\<forall>blob_name \<in> {Snapshot_info_blob snapshot_id, Global_metadata_blob snapshot_id}.
@@ -192,7 +201,7 @@ proof -
       case False
       then have "system_store (system_common sys) (Snapshot_info_blob snapshot_id) \<noteq> None
           \<or> system_store (system_common sys) (Global_metadata_blob snapshot_id) \<noteq> None"
-        using present by blast
+        using present False by auto
       with assms(6) show ?thesis unfolding link_store_def by blast
     qed
   qed

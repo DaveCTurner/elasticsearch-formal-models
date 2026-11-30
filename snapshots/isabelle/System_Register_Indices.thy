@@ -510,6 +510,11 @@ next
     with assms(3) show ?thesis
       by (auto simp: root_fault_step_def root_answer_publish_failed_def
           dest: root_protocol_step_inflight)
+  next
+    assume "system_takeover sys sys'"
+    with assms(3) show ?thesis
+      by (auto simp: takeover_inflight_def root_write_data_def
+          split: option.splits root_write.splits)
   qed
 qed
 
