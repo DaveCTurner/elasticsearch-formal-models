@@ -24,7 +24,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | Identifiers | 71 | 9 |
 | Rely_Guarantee | 150 | 13 |
 | Remote_Reader_Contract | 144 | 23 |
-| Removal_Tails_Contract | 419 | 60 |
+| Removal_Tails_Contract | 418 | 60 |
 | Removal_Tails_Guarantees | 572 | 29 |
 | Removal_Tails_Rely | 96 | 3 |
 | Removal_Tails_Steps | 448 | 11 |
@@ -59,7 +59,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | Snapshots_In_Progress_Commit | 514 | 13 |
 | Snapshots_In_Progress_Exclusion | 674 | 27 |
 | Snapshots_In_Progress_Generations | 1408 | 44 |
-| Snapshots_In_Progress_Guarantees | 950 | 42 |
+| Snapshots_In_Progress_Guarantees | 951 | 42 |
 | Snapshots_In_Progress_Held | 535 | 14 |
 | Snapshots_In_Progress_Queueing | 1027 | 64 |
 | Snapshots_In_Progress_Write_Slot | 1175 | 14 |
@@ -122,7 +122,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Sound_History_Names | 351 | 7 |
 | System_State | 153 | 61 |
 | System_Step_Writes | 423 | 9 |
-| System_Steps | 867 | 33 |
+| System_Steps | 854 | 31 |
 | System_Store_Links | 280 | 11 |
 | System_Store_Typed | 523 | 19 |
 | System_Success_Blobs | 441 | 9 |
