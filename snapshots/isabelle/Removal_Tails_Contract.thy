@@ -203,11 +203,13 @@ definition removal_list_container ::
 
 text \<open>
   A bulk delete of the tail fails part way (@{text "deleteFromContainer"}, @{text "BlobContainer.delete"}
-  of an index container; the tail catches the exception, logs it and does not retry, @{text
-  "BlobStoreRepository.java:1604-1613"} and @{text "1630-1640"}, @{text "1650-1664"}). The call was
-  given some of the blobs left and some of the containers left. It removed any subset of the blobs
-  and of the present blobs of the containers, and the rest stay in the store. The record no longer
-  has the abandoned blobs and containers to remove: the blobs that stayed are leaked, orphans
+  of an index container; the tail catches the exception, logs it and does not retry,
+  @{text "BlobStoreRepository.java:1604-1613"}, @{text "1630-1640"} and @{text "1650-1664"}). The
+  call was given some of the blobs left. It removed any subset of them and the rest stay in the
+  store. A container drop that fails is abandoned without effect here: a drop that failed after it
+  removed some blobs is the listing of the container, the removal of those blobs one by one, and
+  then this step for the others. The record no longer has the abandoned blobs and containers to
+  remove: the blobs that stayed, and the blobs of an abandoned container, are leaked, orphans
   (D81). The tasks of one record run apart from each other, so a record can lose some of its work
   this way and carry on with the rest.
 \<close>
@@ -221,9 +223,7 @@ definition removal_abandon ::
        \<and> blobs \<subseteq> removal_blobs_left record
        \<and> containers \<subseteq> removal_containers_left record
        \<and> (response, repository_store') \<in>
-           delete_blobs_ignoring_if_not_exists
-               (blobs \<union> container_blobs (removal_store shared) containers)
-               (removal_store shared)
+           delete_blobs_ignoring_if_not_exists blobs (removal_store shared)
        \<and> response = Blob_Container.Delete_failed
        \<and> local' = local\<lparr>
                       removal_records := (removal_records local)

@@ -22,10 +22,10 @@ lemma system_step_store_removed:
   shows "store_extends (system_store (system_common sys)) (system_store (system_common sys'))
          \<or> (\<exists>removed key entry.
                removal_records (system_removal sys) key = Some entry
-               \<and> removed \<in> removal_blobs_left entry
-               \<and> removed \<notin> system_protected (removal_shared_of sys)
+               \<and> removed \<subseteq> removal_blobs_left entry
+               \<and> removed \<inter> system_protected (removal_shared_of sys) = {}
                \<and> system_store (system_common sys')
-                   = (system_store (system_common sys))(removed := None))"
+                   = delete_blobs_effect removed (system_store (system_common sys)))"
 proof -
   from assms(1) have shard_g: "shard_guarantee (system_shard sys) (shard_view (system_common sys))"
     and finalize_g: "finalizer_guarantee (system_finalize sys) (finalize_view (system_common sys))"
@@ -125,35 +125,26 @@ proof -
                   shared_after"
       and "system_common sys' = removal_inject shared_after (system_common sys)"
       by (auto simp: removal_writes_def)
-    from step' show ?thesis
-    proof (cases rule: system_removal.removal_step_cases)
-      case (create blobs containers)
-      then show ?thesis using \<open>system_common sys' = _\<close>
-        by (auto simp: system_removal.removal_create_record_def removal_inject_def
-            removal_shared_of_def store_extends_refl)
-    next
-      case (remove key removed)
-      from remove(2) obtain entry where
-        "removal_records (system_removal sys) key = Some entry"
-        and "removed \<in> removal_blobs_left entry"
-        and "shared_after = (removal_shared_of sys)
-               \<lparr>removal_store := (removal_store (removal_shared_of sys))(removed := None)\<rparr>"
-        by (rule system_removal.removal_remove_blob_effect)
-      with removal_g have "removed \<notin> system_protected (removal_shared_of sys)"
-        by (auto simp: system_removal.removal_guarantee_def system_removal.removal_unprotected_def)
+    from system_removal.removal_step_shared_cases[OF removal_g step'] show ?thesis
+    proof
+      assume "shared_after = removal_shared_of sys"
       with \<open>system_common sys' = _\<close> show ?thesis
-        using \<open>removal_records _ key = _\<close> \<open>removed \<in> _\<close> \<open>shared_after = _\<close>
-        by (auto simp: removal_inject_def removal_shared_of_def)
+        by (auto simp: removal_inject_def removal_shared_of_def store_extends_refl)
     next
-      case (list_container key container)
-      then show ?thesis using \<open>system_common sys' = _\<close>
-        by (auto simp: system_removal.removal_list_container_def removal_inject_def
-            removal_shared_of_def store_extends_refl dest: list_blobs_by_prefix_store)
-    next
-      case (finish key)
-      then show ?thesis using \<open>system_common sys' = _\<close>
-        by (auto simp: system_removal.removal_finish_record_def removal_inject_def
-            removal_shared_of_def store_extends_refl)
+      assume "\<exists>removed key entry. removal_records (system_removal sys) key = Some entry
+                \<and> removed \<subseteq> removal_blobs_left entry
+                \<and> removed \<inter> system_protected (removal_shared_of sys) = {}
+                \<and> shared_after = (removal_shared_of sys)
+                    \<lparr>removal_store := delete_blobs_effect removed (removal_store (removal_shared_of sys))\<rparr>"
+      then obtain removed key entry where "removal_records (system_removal sys) key = Some entry"
+        and "removed \<subseteq> removal_blobs_left entry"
+        and "removed \<inter> system_protected (removal_shared_of sys) = {}"
+        and "shared_after = (removal_shared_of sys)
+               \<lparr>removal_store := delete_blobs_effect removed (removal_store (removal_shared_of sys))\<rparr>"
+        by blast
+      with \<open>system_common sys' = _\<close> show ?thesis
+        by (intro disjI2 exI[of _ removed] exI[of _ key] exI[of _ entry])
+          (auto simp: removal_inject_def removal_shared_of_def)
     qed
   next
     assume "restore_writes participants sys sys'"
@@ -182,26 +173,26 @@ lemma generation_blobs_extends:
 
 lemma generation_ok_removed:
   assumes "shard_generation_blob_ok repository_store index shard uuid"
-    and "removed \<notin> generation_blobs repository_store index shard uuid"
-  shows "shard_generation_blob_ok (repository_store(removed := None)) index shard uuid"
-    and "generation_blobs (repository_store(removed := None)) index shard uuid
+    and "removed \<inter> generation_blobs repository_store index shard uuid = {}"
+  shows "shard_generation_blob_ok (delete_blobs_effect removed repository_store) index shard uuid"
+    and "generation_blobs (delete_blobs_effect removed repository_store) index shard uuid
          = generation_blobs repository_store index shard uuid"
 proof -
   from assms(1) obtain entries where
     content: "repository_store (Shard_generation_blob index shard uuid) = Some (Shard_generation_content entries)"
     and present: "stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs repository_store"
     by (auto simp: shard_generation_blob_ok_def)
-  from assms(2) have other: "removed \<noteq> Shard_generation_blob index shard uuid"
-    by (simp add: generation_blobs_def)
+  from assms(2) have other: "Shard_generation_blob index shard uuid \<notin> removed"
+    by (auto simp: generation_blobs_def)
   have children: "stored_data_blobs index shard (listed_files entries)
         \<subseteq> generation_blobs repository_store index shard uuid"
     using content by (auto simp: generation_blobs_def blob_children_def)
-  show "shard_generation_blob_ok (repository_store(removed := None)) index shard uuid"
+  show "shard_generation_blob_ok (delete_blobs_effect removed repository_store) index shard uuid"
     using content present children assms(2) other
-    by (auto simp: shard_generation_blob_ok_def present_blobs_def)
-  show "generation_blobs (repository_store(removed := None)) index shard uuid
+    by (auto simp: shard_generation_blob_ok_def present_blobs_def delete_blobs_effect_def)
+  show "generation_blobs (delete_blobs_effect removed repository_store) index shard uuid
         = generation_blobs repository_store index shard uuid"
-    using content other by (simp add: generation_blobs_def blob_children_def)
+    using content other by (simp add: generation_blobs_def blob_children_def delete_blobs_effect_def)
 qed
 
 
@@ -373,17 +364,17 @@ proof
 next
   assume "\<exists>removed key entry.
       removal_records (system_removal sys) key = Some entry
-      \<and> removed \<in> removal_blobs_left entry
-      \<and> removed \<notin> system_protected (removal_shared_of sys)
-      \<and> system_store (system_common sys') = (system_store (system_common sys))(removed := None)"
+      \<and> removed \<subseteq> removal_blobs_left entry
+      \<and> removed \<inter> system_protected (removal_shared_of sys) = {}
+      \<and> system_store (system_common sys') = delete_blobs_effect removed (system_store (system_common sys))"
   then obtain removed key entry where
     entry: "removal_records (system_removal sys) key = Some entry"
-    and left: "removed \<in> removal_blobs_left entry"
-    and unprotected: "removed \<notin> system_protected (removal_shared_of sys)"
-    and store: "system_store (system_common sys') = (system_store (system_common sys))(removed := None)"
+    and left: "removed \<subseteq> removal_blobs_left entry"
+    and unprotected: "removed \<inter> system_protected (removal_shared_of sys) = {}"
+    and store: "system_store (system_common sys') = delete_blobs_effect removed (system_store (system_common sys))"
     by blast
   from safe[OF entry] left unprotected
-  have "removed \<notin> generation_blobs (system_store (system_common sys)) index shard uuid" by blast
+  have "removed \<inter> generation_blobs (system_store (system_common sys)) index shard uuid = {}" by blast
   from generation_ok_removed(1)[OF ok this] store show ?thesis by simp
 qed
 
@@ -477,17 +468,17 @@ proof
 next
   assume "\<exists>removed key entry.
       removal_records (system_removal sys) key = Some entry
-      \<and> removed \<in> removal_blobs_left entry
-      \<and> removed \<notin> system_protected (removal_shared_of sys)
-      \<and> system_store (system_common sys') = (system_store (system_common sys))(removed := None)"
+      \<and> removed \<subseteq> removal_blobs_left entry
+      \<and> removed \<inter> system_protected (removal_shared_of sys) = {}
+      \<and> system_store (system_common sys') = delete_blobs_effect removed (system_store (system_common sys))"
   then obtain removed key entry where
     entry: "removal_records (system_removal sys) key = Some entry"
-    and left: "removed \<in> removal_blobs_left entry"
-    and unprotected: "removed \<notin> system_protected (removal_shared_of sys)"
-    and store: "system_store (system_common sys') = (system_store (system_common sys))(removed := None)"
+    and left: "removed \<subseteq> removal_blobs_left entry"
+    and unprotected: "removed \<inter> system_protected (removal_shared_of sys) = {}"
+    and store: "system_store (system_common sys') = delete_blobs_effect removed (system_store (system_common sys))"
     by blast
   from safe[OF entry] left unprotected
-  have "removed \<notin> generation_blobs (system_store (system_common sys)) index shard uuid" by blast
+  have "removed \<inter> generation_blobs (system_store (system_common sys)) index shard uuid = {}" by blast
   from generation_ok_removed(2)[OF ok this] store show ?thesis by simp
 qed
 

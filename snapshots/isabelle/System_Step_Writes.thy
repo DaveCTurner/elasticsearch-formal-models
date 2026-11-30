@@ -361,17 +361,17 @@ proof -
       by (simp add: removal_shared_of_def)
     from removal_step_store[OF removal_g step] store store'
     have shape: "system_store (system_common sys') = system_store (system_common sys)
-                 \<or> (\<exists>removed. system_store (system_common sys') = (system_store (system_common sys))(removed := None)
-                              \<and> removed \<notin> system_protected (removal_shared_of sys))"
+                 \<or> (\<exists>removed. system_store (system_common sys') = delete_blobs_effect removed (system_store (system_common sys))
+                              \<and> removed \<inter> system_protected (removal_shared_of sys) = {})"
       by simp
     have "\<And>blob_name. system_store (system_common sys) blob_name \<noteq> None \<Longrightarrow>
         system_store (system_common sys') blob_name = system_store (system_common sys) blob_name
         \<or> (system_store (system_common sys') blob_name = None
            \<and> blob_name \<notin> system_protected (removal_shared_of sys))"
-      using shape by (auto split: if_splits)
+      using shape by (auto simp: delete_blobs_effect_def split: if_splits)
     moreover have "\<And>blob_name. system_store (system_common sys) blob_name = None \<Longrightarrow>
         system_store (system_common sys') blob_name = None"
-      using shape by (auto split: if_splits)
+      using shape by (auto simp: delete_blobs_effect_def split: if_splits)
     moreover have "\<And>blob_name uuid. system_store (system_common sys') blob_name \<noteq> None \<Longrightarrow>
         blob_uuid blob_name = Some uuid \<Longrightarrow> uuid \<in> chosen_uuids (system_common sys')"
     proof -
@@ -379,7 +379,7 @@ proof -
       assume present: "system_store (system_common sys') blob_name \<noteq> None"
         and named: "blob_uuid blob_name = Some uuid"
       from present shape have "system_store (system_common sys) blob_name \<noteq> None"
-        by (auto split: if_splits)
+        by (auto simp: delete_blobs_effect_def split: if_splits)
       from used_before[OF this named] chosen' show "uuid \<in> chosen_uuids (system_common sys')"
         by simp
     qed

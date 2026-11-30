@@ -860,6 +860,11 @@ next
   then show ?thesis
     by (auto simp: system_removal.removal_list_container_def removal_left_def ran_def split: if_splits; blast)
 next
+  fix key blobs containers
+  assume "system_removal.removal_abandon key blobs containers local shared local' shared'"
+  then show ?thesis
+    by (auto simp: system_removal.removal_abandon_def removal_left_def ran_def split: if_splits; blast)
+next
   fix key
   assume "system_removal.removal_finish_record key local shared local' shared'"
   then show ?thesis

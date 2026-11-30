@@ -113,9 +113,9 @@ proof
   from generation_blobs_extends[OF this assms(3)] show ?thesis by simp
 next
   assume "\<exists>removed key entry. removal_records (system_removal sys) key = Some entry
-                              \<and> removed \<in> removal_blobs_left entry
-                              \<and> removed \<notin> system_protected (removal_shared_of sys)
-                              \<and> system_store (system_common sys') = (system_store (system_common sys))(removed := None)"
+                              \<and> removed \<subseteq> removal_blobs_left entry
+                              \<and> removed \<inter> system_protected (removal_shared_of sys) = {}
+                              \<and> system_store (system_common sys') = delete_blobs_effect removed (system_store (system_common sys))"
   then show ?thesis using generation_blobs_shrink by blast
 qed
 

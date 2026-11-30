@@ -336,17 +336,17 @@ proof
 next
   assume "\<exists>removed key entry.
       removal_records (system_removal sys) key = Some entry
-      \<and> removed \<in> removal_blobs_left entry
-      \<and> removed \<notin> system_protected (removal_shared_of sys)
-      \<and> system_store (system_common sys') = (system_store (system_common sys))(removed := None)"
+      \<and> removed \<subseteq> removal_blobs_left entry
+      \<and> removed \<inter> system_protected (removal_shared_of sys) = {}
+      \<and> system_store (system_common sys') = delete_blobs_effect removed (system_store (system_common sys))"
   then obtain removed key entry where
     entry: "removal_records (system_removal sys) key = Some entry"
-    and left: "removed \<in> removal_blobs_left entry"
-    and store: "system_store (system_common sys') = (system_store (system_common sys))(removed := None)"
+    and left: "removed \<subseteq> removal_blobs_left entry"
+    and store: "system_store (system_common sys') = delete_blobs_effect removed (system_store (system_common sys))"
     by blast
   from unlisted[unfolded link_held_unlisted_def, rule_format, OF entry held] left
-  have "removed \<noteq> Shard_generation_blob index shard uuid" by (auto simp: generation_blobs_def)
-  with store present show ?thesis by simp
+  have "Shard_generation_blob index shard uuid \<notin> removed" by (auto simp: generation_blobs_def)
+  with store present show ?thesis by (simp add: delete_blobs_effect_def)
 qed
 
 text \<open>

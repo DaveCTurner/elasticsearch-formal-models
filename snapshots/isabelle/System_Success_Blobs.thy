@@ -235,23 +235,23 @@ proof (intro ballI allI impI)
   next
     assume "\<exists>removed key removal_entry.
                removal_records (system_removal sys) key = Some removal_entry
-               \<and> removed \<in> removal_blobs_left removal_entry
-               \<and> removed \<notin> system_protected (removal_shared_of sys)
-               \<and> system_store (system_common sys') = (system_store (system_common sys))(removed := None)"
+               \<and> removed \<subseteq> removal_blobs_left removal_entry
+               \<and> removed \<inter> system_protected (removal_shared_of sys) = {}
+               \<and> system_store (system_common sys') = delete_blobs_effect removed (system_store (system_common sys))"
     then obtain removed key removal_entry where in_records: "removal_records (system_removal sys) key = Some removal_entry"
-      and left: "removed \<in> removal_blobs_left removal_entry"
-      and store': "system_store (system_common sys') = (system_store (system_common sys))(removed := None)" by blast
-    have "removed \<noteq> ?name"
+      and left: "removed \<subseteq> removal_blobs_left removal_entry"
+      and store': "system_store (system_common sys') = delete_blobs_effect removed (system_store (system_common sys))" by blast
+    have "?name \<notin> removed"
     proof
-      assume same: "removed = ?name"
+      assume same: "?name \<in> removed"
       from in_records have in_ran: "removal_entry \<in> ran (removal_records (system_removal sys))" by (auto simp: ran_def)
-      from left have "removed \<in> removal_record_blobs removal_entry" by (simp add: removal_record_blobs_def)
+      from left same have "?name \<in> removal_record_blobs removal_entry" by (auto simp: removal_record_blobs_def)
       with fresh[unfolded live_fresh_snapshots_def, rule_format, OF in_ran]
       have "snapshot entry \<notin> entry_snapshots (system_sip sys)"
-        using same named by (auto simp: blob_derived_snapshot_def)
+        using named by (auto simp: blob_derived_snapshot_def)
       with member show False by (auto simp: entry_snapshots_def)
     qed
-    with store' old show ?thesis by simp
+    with store' old show ?thesis by (simp add: delete_blobs_effect_def)
   qed
 qed
 

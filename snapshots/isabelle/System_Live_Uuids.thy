@@ -75,6 +75,23 @@ next
   from removal_update_blobs[OF has_entry _ this, of "present_blobs (removal_store shared)"] show ?thesis
     using \<open>found \<subseteq> _\<close> by (auto simp: removal_record_blobs_def)
 next
+  case (abandon key blobs containers)
+  from system_removal.removal_abandon_effect[OF abandon(2)] obtain entry
+    where has_entry: "removal_records local key = Some entry"
+    and local': "local' = local\<lparr>removal_records := (removal_records local)
+                         (key \<mapsto> entry\<lparr>
+                           removal_blobs_left      := removal_blobs_left entry - blobs,
+                           removal_containers_left := removal_containers_left entry - containers
+                         \<rparr>)\<rparr>"
+    by blast
+  from assms(2) local' have "record' \<in> ran ((removal_records local)
+      (key \<mapsto> entry\<lparr>
+        removal_blobs_left      := removal_blobs_left entry - blobs,
+        removal_containers_left := removal_containers_left entry - containers
+      \<rparr>))" by simp
+  from removal_update_blobs[OF has_entry _ this] show ?thesis
+    by (auto simp: removal_record_blobs_def)
+next
   case (finish key)
   then obtain entry where has_entry: "removal_records local key = Some entry"
     and local': "local' = local\<lparr>removal_records := (removal_records local)(key := None)\<rparr>"

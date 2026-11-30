@@ -74,6 +74,19 @@ proof -
         by (auto simp: system_removal.removal_list_container_def removal_inject_def removal_shared_of_def
             list_blobs_by_prefix_def)
     next
+      case (abandon key blobs containers)
+      from system_removal.removal_abandon_effect[OF abandon(2)] obtain entry removed
+        where has_entry: "removal_records (system_removal sys) key = Some entry"
+        and blobs: "blobs \<subseteq> removal_blobs_left entry"
+        and removed: "removed \<subseteq> blobs"
+        and shared': "shared_after = (removal_shared_of sys)
+                        \<lparr>removal_store := delete_blobs_effect removed (removal_store (removal_shared_of sys))\<rparr>"
+        by blast
+      from assms(3,4) common shared' have "blob_name \<in> removed"
+        by (auto simp: removal_inject_def removal_shared_of_def delete_blobs_effect_def split: if_splits)
+      with has_entry blobs removed show ?thesis
+        by (auto simp: removal_record_blobs_def ran_def intro!: exI[of _ entry])
+    next
       case (finish key)
       with assms(3,4) common show ?thesis
         by (auto simp: system_removal.removal_finish_record_def removal_inject_def removal_shared_of_def)

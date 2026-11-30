@@ -748,37 +748,18 @@ lemma delete_fault_step_store:
   by (auto intro: store_extends_refl store_extends_write split: if_splits)
 
 text \<open>
-  The removal tails remove at most one blob in a step, a blob of a record that is not protected.
-  Every other step of the tails leaves the store alone.
+  The removal tails remove a set of blobs in a step (one blob, or the part of a failed bulk delete
+  that took effect), blobs of a record that are not protected. Every other step of the tails leaves
+  the store alone.
 \<close>
 
 lemma removal_step_store:
   assumes "system_removal.removal_guarantee local shared"
     and "system_removal.removal_step local shared event local' shared'"
   shows "removal_store shared' = removal_store shared
-         \<or> (\<exists>removed. removal_store shared' = (removal_store shared)(removed := None)
-                      \<and> removed \<notin> system_protected shared)"
-  using assms(2)
-proof (cases rule: system_removal.removal_step_cases)
-  case (create blobs containers)
-  then show ?thesis by (auto simp: system_removal.removal_create_record_def)
-next
-  case (remove key removed)
-  from remove(2) obtain entry
-    where has_entry: "removal_records local key = Some entry"
-    and member: "removed \<in> removal_blobs_left entry"
-    and "shared' = shared\<lparr>removal_store := (removal_store shared)(removed := None)\<rparr>"
-    by (rule system_removal.removal_remove_blob_effect)
-  with assms(1) member have "removed \<notin> system_protected shared"
-    by (auto simp: system_removal.removal_guarantee_def system_removal.removal_unprotected_def)
-  with \<open>shared' = _\<close> show ?thesis by auto
-next
-  case (list_container key container)
-  then show ?thesis
-    by (auto simp: system_removal.removal_list_container_def dest: list_blobs_by_prefix_store)
-next
-  case (finish key)
-  then show ?thesis by (auto simp: system_removal.removal_finish_record_def)
-qed
+         \<or> (\<exists>removed. removal_store shared' = delete_blobs_effect removed (removal_store shared)
+                      \<and> removed \<inter> system_protected shared = {})"
+  using system_removal.removal_step_shared_cases[OF assms]
+  by auto
 
 end

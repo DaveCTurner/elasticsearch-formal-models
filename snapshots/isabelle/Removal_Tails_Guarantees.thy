@@ -163,8 +163,7 @@ next
   from removal_abandon_effect[OF abandon(2)] obtain entry removed
     where has_entry: "removal_records local key = Some entry"
     and blobs: "blobs \<subseteq> removal_blobs_left entry"
-    and containers: "containers \<subseteq> removal_containers_left entry"
-    and removed: "removed \<subseteq> blobs \<union> container_blobs (removal_store shared) containers"
+    and removed: "removed \<subseteq> blobs"
     and shared': "shared' = shared\<lparr>removal_store := delete_blobs_effect removed (removal_store shared)\<rparr>"
     by blast
   from assms(3) shared' have in_removed: "blob_name \<in> removed"
@@ -174,14 +173,10 @@ next
   from removal_guarantee_holds[OF assms(1)] has_entry
   have within: "removal_record_within_list entry"
     by (simp add: removal_guarantee_def removal_records_within_lists_def)
-  from in_removed removed
-  have "blob_name \<in> blobs \<or> blob_name \<in> blobs_in_containers containers"
-    by (auto simp: container_blobs_def)
-  moreover from within blobs containers
-  have "blobs \<subseteq> removal_list_blobs entry \<union> blobs_in_containers (removal_list_containers entry)"
-    and "blobs_in_containers containers \<subseteq> blobs_in_containers (removal_list_containers entry)"
-    by (auto simp: removal_record_within_list_def blobs_in_containers_def)
-  ultimately show ?thesis using none has_entry by blast
+  from in_removed removed blobs within have "blob_name \<in> removal_list_blobs entry
+      \<or> blob_name \<in> blobs_in_containers (removal_list_containers entry)"
+    by (auto simp: removal_record_within_list_def)
+  with none has_entry show ?thesis by blast
 next
   case (finish key)
   with assms(3) show ?thesis by (auto simp: removal_finish_record_def)
@@ -225,29 +220,71 @@ proof (rule ccontr)
     from removal_abandon_effect[OF abandon(2)] obtain entry removed
       where has_entry: "removal_records local key = Some entry"
       and blobs: "blobs \<subseteq> removal_blobs_left entry"
-      and containers: "containers \<subseteq> removal_containers_left entry"
-      and removed: "removed \<subseteq> blobs \<union> container_blobs (removal_store shared) containers"
+      and removed: "removed \<subseteq> blobs"
       and shared': "shared' = shared\<lparr>removal_store := delete_blobs_effect removed (removal_store shared)\<rparr>"
       by blast
     from changed shared' have in_removed: "blob_name \<in> removed"
       by (auto simp: delete_blobs_effect_def split: if_splits)
     from removal_guarantee_holds[OF assms(1)] has_entry
     have "removal_blobs_left entry \<inter> protected_blobs shared = {}"
-      and "container_blobs (removal_store shared) (removal_containers_left entry)
-             \<inter> protected_blobs shared = {}"
       by (auto simp: removal_guarantee_def removal_unprotected_def)
-    moreover from in_removed removed blobs
-    have "blob_name \<in> removal_blobs_left entry
-          \<or> blob_name \<in> container_blobs (removal_store shared) containers"
-      by blast
-    moreover have "container_blobs (removal_store shared) containers
-                     \<subseteq> container_blobs (removal_store shared) (removal_containers_left entry)"
-      by (rule container_blobs_mono[OF containers])
-    ultimately show False using assms(3) by blast
+    with in_removed removed blobs assms(3) show False by blast
   next
     case (finish key)
     with changed show False by (auto simp: removal_finish_record_def)
   qed
+qed
+
+text \<open>
+  The shared state after a step is the one before, or the one with a set of blobs of a record's
+  work left removed, none of them protected: a removal of one blob, or the part of a failed bulk
+  delete that took effect.
+\<close>
+
+lemma removal_step_shared_cases:
+  assumes "removal_guarantee local shared" and "removal_step local shared event local' shared'"
+  shows "shared' = shared
+         \<or> (\<exists>removed key entry. removal_records local key = Some entry
+                \<and> removed \<subseteq> removal_blobs_left entry
+                \<and> removed \<inter> protected_blobs shared = {}
+                \<and> shared' = shared\<lparr>removal_store := delete_blobs_effect removed (removal_store shared)\<rparr>)"
+  using assms(2)
+proof (cases rule: removal_step_cases)
+  case (create blobs containers)
+  then show ?thesis by (auto simp: removal_create_record_def)
+next
+  case (remove key removed)
+  from remove(2) obtain entry where
+    has_entry: "removal_records local key = Some entry"
+    and member: "removed \<in> removal_blobs_left entry"
+    and shared': "shared' = shared\<lparr>removal_store := (removal_store shared)(removed := None)\<rparr>"
+    by (rule removal_remove_blob_effect)
+  have "{removed} \<inter> protected_blobs shared = {}"
+    using assms(1) has_entry member
+    by (auto simp: removal_guarantee_def removal_unprotected_def)
+  moreover have "(removal_store shared)(removed := None) = delete_blobs_effect {removed} (removal_store shared)"
+    by (auto simp: delete_blobs_effect_def fun_eq_iff)
+  ultimately show ?thesis using has_entry member shared'
+    by (intro disjI2 exI[of _ "{removed}"] exI[of _ key] exI[of _ entry]) auto
+next
+  case (list_container key container)
+  then show ?thesis
+    by (auto simp: removal_list_container_def dest: list_blobs_by_prefix_store)
+next
+  case (abandon key blobs containers)
+  from removal_abandon_effect[OF abandon(2)] obtain entry removed
+    where has_entry: "removal_records local key = Some entry"
+    and blobs: "blobs \<subseteq> removal_blobs_left entry"
+    and removed: "removed \<subseteq> blobs"
+    and shared': "shared' = shared\<lparr>removal_store := delete_blobs_effect removed (removal_store shared)\<rparr>"
+    by blast
+  have "removal_blobs_left entry \<inter> protected_blobs shared = {}"
+    using assms(1) has_entry by (auto simp: removal_guarantee_def removal_unprotected_def)
+  with removed blobs have "removed \<inter> protected_blobs shared = {}" by blast
+  with has_entry blobs removed shared' show ?thesis by blast
+next
+  case (finish key)
+  then show ?thesis by (auto simp: removal_finish_record_def)
 qed
 
 text \<open>Hence a protected blob that is present is still present after any step.\<close>

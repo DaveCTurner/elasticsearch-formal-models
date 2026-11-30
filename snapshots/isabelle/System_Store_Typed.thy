@@ -284,10 +284,10 @@ proof
   assume "removal_store shared' = removal_store shared"
   then show ?thesis using assms(3) by simp
 next
-  assume "\<exists>removed. removal_store shared' = (removal_store shared)(removed := None)
-                    \<and> removed \<notin> system_protected shared"
-  then obtain removed where "removal_store shared' = (removal_store shared)(removed := None)" by blast
-  with assms(3) show ?thesis by (auto simp: store_typed_def split: if_splits)
+  assume "\<exists>removed. removal_store shared' = delete_blobs_effect removed (removal_store shared)
+                    \<and> removed \<inter> system_protected shared = {}"
+  then obtain removed where "removal_store shared' = delete_blobs_effect removed (removal_store shared)" by blast
+  with assms(3) show ?thesis by (auto simp: store_typed_def delete_blobs_effect_def split: if_splits)
 qed
 
 

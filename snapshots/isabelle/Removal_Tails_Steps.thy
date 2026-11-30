@@ -23,14 +23,14 @@ lemma container_blobs_mono:
 
 text \<open>
   The effect of an abandonment in closed form: the record loses the abandoned blobs and containers
-  and the store loses a subset of the blobs they name (BC-G1 and the partial outcome).
+  and the store loses a subset of the blobs it names (BC-G1 and the partial outcome).
 \<close>
 
 lemma removal_abandon_effect:
   assumes "removal_abandon key blobs containers local shared local' shared'"
   obtains entry removed where "removal_records local key = Some entry"
     and "blobs \<subseteq> removal_blobs_left entry" and "containers \<subseteq> removal_containers_left entry"
-    and "removed \<subseteq> blobs \<union> container_blobs (removal_store shared) containers"
+    and "removed \<subseteq> blobs"
     and "local' = local\<lparr>
                       removal_records := (removal_records local)
                         (key \<mapsto> entry\<lparr>
@@ -45,8 +45,7 @@ proof -
     and "blobs \<subseteq> removal_blobs_left entry" and "containers \<subseteq> removal_containers_left entry"
     and deleted: "(response, repository_store') \<in>
                     delete_blobs_ignoring_if_not_exists
-                        (blobs \<union> container_blobs (removal_store shared) containers)
-                        (removal_store shared)"
+                        blobs (removal_store shared)"
     and "response = Blob_Container.Delete_failed"
     and "local' = local\<lparr>
                       removal_records := (removal_records local)
@@ -58,7 +57,7 @@ proof -
     and "shared' = shared\<lparr>removal_store := repository_store'\<rparr>"
     by (auto simp: removal_abandon_def)
   from deleted \<open>response = Blob_Container.Delete_failed\<close> obtain removed
-    where "removed \<subseteq> blobs \<union> container_blobs (removal_store shared) containers"
+    where "removed \<subseteq> blobs"
     and "repository_store' = delete_blobs_effect removed (removal_store shared)"
     by (auto elim: delete_blobs_cases)
   with that has_entry show ?thesis using \<open>blobs \<subseteq> _\<close> \<open>containers \<subseteq> _\<close> \<open>local' = _\<close> \<open>shared' = _\<close>

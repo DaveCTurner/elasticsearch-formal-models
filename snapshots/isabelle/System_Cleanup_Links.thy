@@ -812,11 +812,11 @@ proof (rule ccontr)
 qed
 
 lemma generation_blobs_shrink:
-  assumes "system_store (system_common sys') = (system_store (system_common sys))(removed := None)"
+  assumes "system_store (system_common sys') = delete_blobs_effect removed (system_store (system_common sys))"
   shows "generation_blobs (system_store (system_common sys')) index shard uuid
          \<subseteq> generation_blobs (system_store (system_common sys)) index shard uuid"
   using assms
-  by (auto simp: generation_blobs_def blob_children_def split: option.splits blob_content.splits if_splits)
+  by (auto simp: generation_blobs_def blob_children_def delete_blobs_effect_def split: option.splits blob_content.splits if_splits)
 
 lemma delete_removals_uuid_chosen:
   assumes "delete_position_ok (delete_view (system_common sys))

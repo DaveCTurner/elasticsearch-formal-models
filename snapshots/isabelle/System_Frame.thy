@@ -66,7 +66,7 @@ lemma removal_step_view:
   using assms
   by (auto simp: system_removal.removal_step_def system_removal.removal_create_record_def
       system_removal.removal_remove_blob_def system_removal.removal_list_container_def
-      system_removal.removal_finish_record_def)
+      system_removal.removal_abandon_def system_removal.removal_finish_record_def)
 
 lemma removal_shared_of_injected:
   assumes "removal_view shared_after = protection_view_of sys"
