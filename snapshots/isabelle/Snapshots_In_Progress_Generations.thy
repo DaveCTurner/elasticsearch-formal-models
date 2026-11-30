@@ -596,7 +596,7 @@ proof -
   have sorted_old: "sorted_wrt chain_before (chain key before @ Shard_init previous # chain key after)"
     using queueing_sorted[OF queueing, of key] chain_key_old by simp
   from chain_around_init[OF sorted_old]
-  have before_success: "\<forall>status \<in> set (chain key before). \<exists>success_generation. status = Shard_success success_generation"
+  have before_completed: "\<forall>status \<in> set (chain key before). completed_link status"
     and after_queued: "set (chain key after) \<subseteq> {Shard_queued}" by blast+
   have rest_nonsuccess: "\<forall>status \<in> set (start_first_queued generation (chain key after)).
                           \<forall>other_generation. status \<noteq> Shard_success other_generation"
@@ -625,7 +625,13 @@ proof -
         fix earlier later
         assume earlier: "earlier \<in> set (chain key before)"
           and later: "later \<in> set (Shard_success generation # start_first_queued generation (chain key after))"
-        from before_success earlier obtain earlier_generation where other_entry: "earlier = Shard_success earlier_generation" by blast
+        show "success_pair (repository_shard_generations state key) earlier later"
+        proof (cases "\<exists>earlier_generation. earlier = Shard_success earlier_generation")
+          case False
+          then show ?thesis by (intro success_pair_left) simp
+        next
+          case True
+          then obtain earlier_generation where other_entry: "earlier = Shard_success earlier_generation" by blast
         from earlier other_entry have "earlier_generation \<in> used"
           using generations_fresh_success_used[OF fresh, of earlier_generation key] chain_key_old by simp
         moreover have "repository_shard_generations state key \<in> used" by (rule generations_fresh_repository_used[OF fresh])
@@ -633,13 +639,14 @@ proof -
           using new by auto
         from later consider (reported) "later = Shard_success generation"
           | (started) "later \<in> set (start_first_queued generation (chain key after))" by auto
-        then show "success_pair (repository_shard_generations state key) earlier later"
+        then show ?thesis
         proof cases
           case reported
           with other_entry differ show ?thesis by (simp add: success_pair_success)
         next
           case started
           with rest_nonsuccess show ?thesis by (intro success_pair_right) blast
+        qed
         qed
       qed
       have tail_sorted: "sorted_wrt (success_pair (repository_shard_generations state key))
