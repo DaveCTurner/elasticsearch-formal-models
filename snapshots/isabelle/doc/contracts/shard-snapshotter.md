@@ -1,6 +1,6 @@
 # Shard snapshotter (SH)
 
-Status: partly modelled (a primary component proves G1, G2, G4; failure outcomes, abort and zombies are not). Subsystem layer. Per-row status: [status.md](status.md).
+Status: partly modelled (a primary component proves G1, G2, G4; M9: the failure outcomes G3 are proved, including the node's departure; the zombie data node's late writes are assumption A19, not a step). Subsystem layer. Per-row status: [status.md](status.md).
 
 ## Java
 
@@ -75,7 +75,8 @@ the new `index-` blob as an orphan.
   status (the system-level lemma `shard_result_accepted` needs this).
 - **SH-G3 (failure).** If it fails, the only blobs it leaves are unreferenced: new data blobs it did not
   delete, a new `index-g'` blob, perhaps `snap-S`. None is in the data of any generation, so none can make
-  the repository corrupt. The failure reports the generation the master gave (`g`), not `g'`.
+  the repository corrupt. The failure reports no generation the master records: the Java's FAILED status carries the generation the INIT held (`g`, never `g'`)
+  and nothing reads it (M9.1, D110, JAVA-1), so the model's failed status carries none (corrected in M9-C: the text said the master was given `g`).
   Modelled (`fail_shard_snapshot`: a failed read of the history, write of `index-g'`, upload, or write of `snap-S`; the record ends with `Shard_snapshot_failure`, no generation recorded, a failed write may leave a complete or a partial blob). The master's `update_shard_snapshot_failed` sets the shard failed and hands the shard on with the generation the INIT held (the Java's FAILED status carries that generation, nothing reads it: D110).
 - **SH-G4 (independence).** Instances for different shards touch disjoint containers. Instances that touch
   the same container (two snapshots of one shard, or a zombie and its replacement) write disjoint fresh

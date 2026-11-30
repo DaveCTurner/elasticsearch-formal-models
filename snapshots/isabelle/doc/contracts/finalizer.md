@@ -78,8 +78,8 @@ unreachable because the start guard needs the snapshot's root blobs absent. The 
   blob `index-g` (`finalize_results_covered`, a predicate; `finalize_start` has no guard for it). *Why it holds:* SH-G1 writes the generation blob and then the shard-level blob from one set of files, and the
   generation blob lists every file of every snapshot it holds, so for the generation the shard itself reported `snap-S` is covered. For a result rewritten by a later snapshot's finalize
   (`rewrite_generations` replaces a `Shard_success` generation by the finished snapshot's `g'`) it holds because `g'` was built on the history that includes `S`'s entry (SIP-G2 hand-over plus SH-G6, the history half of
-  SH-G1, modelled since D71). The proof is `System_Shard_History.chain_covered`, from the shard chain `link_shard_chain` and K1. *It must be replaced* when a fault milestone lets the two blobs
-  differ (M9, a partial write) by a clause that covers the failure; scheduled in `fault-plan.md`. It is used by the finalize half of `obligation_removal_listed_blobs_unprotected` (`System_Listed_Steps`).
+  SH-G1, modelled since D71). The proof is `System_Shard_History.chain_covered`, from the shard chain `link_shard_chain` and K1. *It was expected to need replacing* when a fault milestone lets the two blobs
+  differ (M9, a partial write); **M9-C: it did not.** A partial `snap-S` or `index-g'` belongs to a failed shard, which has no result (`failed_shard_not_claimed`), and a result exists only for a success, reported after both blobs were written, so `chain_covered` is unchanged. It is used by the finalize half of `obligation_removal_listed_blobs_unprotected` (`System_Listed_Steps`).
 - **FN-R2 (publication).** The root protocol's contract holds. In the component this is two things. (a) A *guard on receiving `Published g`* (the event
   `Root_published`): `g` is above the expected generation and above `empty_repo_gen`, and the root blob of `g` holds exactly the data FN sent (RP-G4 and RP-G6,
   restated). (b) The rely conjuncts `rely_finalize_expected_stays` (the root `index-<expected>` and what its data reaches stay until the request is sent) and

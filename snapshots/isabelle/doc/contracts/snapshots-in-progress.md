@@ -1,7 +1,7 @@
 # Snapshots in progress (SIP)
 
-Status: partly modelled: the blob-free machine `Snapshots_In_Progress*.thy` proves SIP-G1 to G5, G7 and G10 on its own and is a component of the system since M5.5; SIP-G6, G8,
-abort and the link to the monolith are not built (M3 review; M5-C). The scheduling layer: **no blobs appear in this document.**
+Status: partly modelled: the blob-free machine `Snapshots_In_Progress*.thy` proves SIP-G1 to G5, G7 and G10 on its own and is a component of the system since M5.5; G6 and G8 are
+stated or partly modelled after M9 (the failed and missing statuses, the node's departure and the abort are built; the contract's ABORTED and PAUSED statuses have no constructor, D120, D122), and the machine's link to the monolith is gone (M5-C; M6.6). The scheduling layer: **no blobs appear in this document.**
 Per-row status: [status.md](status.md).
 
 ## Java
@@ -69,7 +69,7 @@ identifier yet (added when the data node is a separate actor).
   (`SSU.shards`, `readyToExecute = hasExecutingDeletion == false`). A delete request never fails because another delete
   runs: it is merged into the `WAITING` entry, or is made `WAITING` behind a `STARTED` one, or does nothing when a `STARTED`
   delete already covers all its targets. A delete that applies to an in-progress snapshot aborts it in the same task that
-  adds the delete (not modelled).
+  adds the delete (modelled in M9.3: the three delete-request rules apply `abort_entries`, D119; the entry flag `aborted`, active shards stay `Shard_init`, queued shards become `Shard_missing`, D120).
 - **SIP-G4 (repository cleanup excludes everything).** The **repository cleanup operation** (`cleanup`, guarded by
   `RepositoryCleanupInProgress`) is *rejected*, not queued, unless there is no snapshot entry at all and no delete entry at
   all in the repository (`TransportCleanupRepositoryAction.cleanupRepo` checks `hasDeletionsInProgress` and
@@ -90,10 +90,10 @@ identifier yet (added when the data node is a separate actor).
 - **SIP-G6 (stale result rejected).** A `shard_snapshot_result` is accepted only for the node that holds the
   shard's current `INIT` shard snapshot status and only while the shard status is not complete. A late or duplicate result
   from a failed, aborted or replaced node is ignored and does not change the recorded generation (JAVA-2).
-  **As modelled (M9.2, D114):** the Java does not compare the node: `applyShardSnapshotUpdate` drops an update whose status is already
+  **M9-C: the sentence above is not what the Java does**: the Java compares no node. **As modelled (M9.2, D114):** the Java does not compare the node: `applyShardSnapshotUpdate` drops an update whose status is already
   completed, and the update names its snapshot, so a late report never reaches another snapshot's status. In the model a terminal
   status never becomes active again within an entry, so that check is the whole of SIP-G6: a report for a failed or missing shard
-  has no `sip_step` (the zombie's report is a stutter). The node field is not on the status; the pause of a shard for node removal and
+  has no `sip_step`: `sip_rely_input` requires `Shard_init`, so a late report is a violated premise (M9-C: the model never generates one; it does not show the report dropped). The node field is not on the status; the pause of a shard for node removal and
   its resume on a second node are `abandon_shard_snapshot` then the status published again with the same generation (D122); the node
   would matter only for a report the paused node never sends. `mark_shard_missing` is the rule
   that turns a queued shard of a deleted index into `Shard_missing`.
@@ -105,6 +105,7 @@ identifier yet (added when the data node is a separate actor).
 - **SIP-G8 (terminal states).** `FAILED`, `ABORTED` and `MISSING` shard statuses are final. A node leaving
   fails its shard snapshots (`FAILED`, "node left the cluster during snapshot"). A pause for node removal
   followed by an abort resolves to `FAILED`.
+  **As modelled (M9-C):** FAILED and MISSING are final (`entry_started`, `sip_step_entries_started`). ABORTED is the entry flag, the active shard stays `Shard_init` until its report (D120), and PAUSED is `abandon_shard_snapshot` plus republication (D122), so 'ABORTED is final' and 'PAUSED then abort resolves to FAILED' are not statements of the model. A node's departure fails one shard per step (D116).
 - **SIP-G9 (names unique).** A snapshot id and a snapshot name are not reused while an entry for them exists. In the model
   this does not hold in the SIP machine alone (its entries are distinct by snapshot id, `distinct_snapshots`): the
   name checks need the repository data, so they are in the monolith (`start_snapshot`, `repository_data_consistent`).
@@ -148,8 +149,7 @@ method, `sip_rely_input` for SIP-R1 to R3, and the instance `sip` of `labelled_r
 `sip_g4_cleanup_excludes_everything`, `sip_g5_one_root_writer`, `sip_g7_restore_and_delete_disjoint`,
 `sip_g10_finalize_done_removes_entry`). The machine is its own contract at this layer, so there is no separate contract machine
 and no refinement proof. It is **not yet connected to the monolith**: the system layer (M6) must replace the monolith's single
-`in_flight` snapshot by it. Not modelled in it: SIP-G6, SIP-G8, abort of a snapshot by a delete, nodes, shard statuses other than
-`INIT`, `SUCCESS` and `QUEUED`, clones, the concurrency limit, and every check that needs blobs (snapshot names, SIP-G9).
+`in_flight` snapshot by it. Modelled since M9: the statuses `FAILED` and `MISSING`, the abort, the pause as abandon and republication. Not modelled in it: nodes (a shard has no node), the statuses `ABORTED`, `PAUSED_FOR_NODE_REMOVAL` and `WAITING` as constructors, clones, the concurrency limit, and every check that needs blobs (snapshot names, SIP-G9).
 
 **The monolith** (the one-snapshot model of M2, still what the other contracts are proved on): `Cluster_State.thy` (a shard status
 `Shard_init | Shard_success`, `create_snapshot_task`, `report_shard_success_task`, `complete_snapshot_task`),
