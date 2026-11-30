@@ -65,7 +65,7 @@ names and invariants earlier ones chose.
 | M8-R | M8-R.md | Review and refactor M8 | done 6d3fb2c |
 | M8-C | M8-C.md | Contract review of M8 | done 2ac632b |
 
-| M9.1 | [M9-1.md](M9-1.md) | Shard failure: the failed and missing statuses, the data node's failure event, PARTIAL snapshots, JAVA-1, Q2, Q3, `failed_shard_not_claimed` | todo |
+| M9.1 | [M9-1.md](M9-1.md) | Shard failure: the failed and missing statuses, the data node's failure event, PARTIAL snapshots, JAVA-1, Q2, Q3, `failed_shard_not_claimed` | done (HASH; the `Shard_missing` rule moves to M9.2) |
 | M9.2 | M9-2.md | Node failure, disconnects, reassignment, late or duplicate reports from a replaced node (SIP-G6, JAVA-2) | todo |
 | M9.3 | M9-3.md | The abort of an in-progress snapshot by a delete (SIP-G8), `scheduling_exclusion` re-run | todo |
 | M9-R | M9-R.md | Review and refactor M9 | todo |

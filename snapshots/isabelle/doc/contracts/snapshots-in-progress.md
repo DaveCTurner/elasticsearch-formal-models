@@ -176,7 +176,7 @@ because the monolith is sequential (status.md, last section), not because of the
 - **Decided (M2 review, cut point accepted): `report_shard_generation` is the one event SIP and SH share.** It is a task that
   changes one shard's status and, in the same step, removes the data node's record. It is SIP's `shard_snapshot_result`
   and SH's completion message, one event seen from both sides. The SIP machine has it as `Receive_shard_result`
-  (`update_shard_snapshot_status`), which does SIP's side only; joining the two sides is the system layer's job (M6).
+  (`update_shard_snapshot_status`), which does SIP's side only; joining the two sides is the system layer's job (M6). The failure outcome is `Shard_snapshot_failure`, the rule `update_shard_snapshot_failed` (M9.1): the INIT becomes `Shard_failed` and the shard is handed on with the INIT's generation (D110); `completed` means every shard terminal (success, failed or missing).
 
 ## Faults (M7.1)
 

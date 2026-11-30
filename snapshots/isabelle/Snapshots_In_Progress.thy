@@ -598,7 +598,11 @@ inductive sip_step :: "sip_state \<Rightarrow> sip_event option \<Rightarrow> si
          shards entry (index, shard) = Some (Shard_init previous) \<rbrakk> \<Longrightarrow>
        sip_step
            state
-           (Some (Receive_shard_result (Shard_snapshot_result snapshot_id index shard Shard_snapshot_failure)))
+           (Some (Receive_shard_result (Shard_snapshot_result
+                                            snapshot_id
+                                            index
+                                            shard
+                                            Shard_snapshot_failure)))
            (state\<lparr>entries := before
                @ entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_failed)\<rparr>
                  # hand_over_shard (index, shard) previous after\<rparr>)"

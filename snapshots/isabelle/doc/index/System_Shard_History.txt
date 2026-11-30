@@ -2,9 +2,8 @@
 lemma generation_stays_present L11-L32
 lemma chain_transfer L34-L48
 lemma shard_held_present L50-L67
-lemma shard_result_report L69-L82
-lemma hand_over_shard_origin L84-L103
-lemma link_shard_chain_step L105-L431
-lemma link_shard_chain_initial L433-L436
-lemma shard_chain_ok_member L440-L446
-lemma chain_covered L456-L528
+lemma shard_result_report L69-L87
+lemma link_shard_chain_step L89-L447
+lemma link_shard_chain_initial L449-L452
+lemma shard_chain_ok_member L456-L462
+lemma chain_covered L472-L544

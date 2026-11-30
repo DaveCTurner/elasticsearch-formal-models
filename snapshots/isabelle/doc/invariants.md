@@ -282,3 +282,15 @@ A non-atomic write that creates a blob can fail and leave a partial blob (`Parti
 ## 17. The remote reader (RR)
 
 `lives_on sys D S` (`System_Remote_Reader`): S is in the data of a root at or above the safe generation, with the shards and references D gives it. State clause, not part of `live_set`: it is preserved along the world (`world_ok`), whose ghosts are derived from the states. Uses: `root_data_stays` (`system_step_store`, `root_kept_roots`), `system_step_generation_pending` (the safe generation moves at most to the pending one, `link_unresolved_roots`: pending at most safe + 1), `finalized_snapshot_shards_immutable`, `root_at_or_above_safe_intact` (`root_safe_generation_intact`, `unresolved_intact`, `roots_not_above_pending`), `intact_restorable`, `link_store_typed`. Assumption A18 (read finds the listed data) guards `reader_step`. Contract rows: RR-G1 to RR-G4, RR-R3, RR-R4, RP-G8, DC-G7. The state-based `delete_started` is replaced for the reader by the history `world_deleted` (a delete that finished leaves no deletion entry, while the data of an older root still names the snapshot).
+
+## 18. The failure of a shard snapshot (M9.1)
+
+The data node's failure event (`fail_shard_snapshot`, SH-G3) ends the record of a shard with `Shard_snapshot_failure` and the master's `update_shard_snapshot_failed` turns the INIT into `Shard_failed` (no generation, D110) and hands the shard to the next queued entry with the INIT's generation. Restated, with the assumption that broke it (the old statement assumed that a report is a success):
+- `shard_settled` and `link_shard_blobs`: settled means terminal (success, failed, missing). Broke: a `snap-` blob may be written by a shard snapshot that then fails, and the status is answered with no success.
+- `sip_step_active_stays`, `sip_step_init_stays`, `shard_step_report`, `system_step_snapshot_status_lost`: stated for any outcome. Broke: a result report ended the shard only with a success.
+- `sip_step_chain` (the chain facts of a master step): the hypothesis excludes only a success report; the failure is a step with no new success (`shard_chain_ok_failed`).
+- `completed` (every shard terminal) in place of "every shard a success": the finalize, the commit, the exclusion, the write slot, the generations (`generations_fresh_failed`), the held generations (`held_failed`).
+- `chain` and `chain_before`: a failed shard stands where a success does in the order of the chain, a missing shard is left out (D111).
+Unchanged by the failure (same text, re-proved): `link_finalize_results` (no result for a failed shard, `failed_shard_not_claimed`), `link_history_sound`, `link_shard_chain` (a failed shard is skipped), `delete_data_sound`, `link_store_typed`, the held-generation clauses, `live_minted`, `link_snapshot_statuses*`, `link_records_*`, and the start guards (Q2, Q3). The only shard-step lemmas that grew are the footprints (`shard_protects_fail`) and the frame of the store (`fail_shard_snapshot_effect`: at most one blob, in the container of the failed shard).
+Not built: the rule for a missing shard (M9.2).
+

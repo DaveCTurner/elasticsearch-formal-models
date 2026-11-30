@@ -543,10 +543,10 @@ lemma sip_step_active_stays:
   assumes "sip_step state event state'" and "entry \<in> set (entries state)" and "has_active entry key"
   shows "(\<exists>entry' \<in> set (entries state'). snapshot entry' = snapshot entry \<and> has_active entry' key)
          \<or> (\<exists>outcome. event = Some (Receive_shard_result (Shard_snapshot_result
-                                                                 (snapshot entry)
-                                                                 (fst key)
-                                                                 (snd key)
-                                                                 outcome)))"
+                                                              (snapshot entry)
+                                                              (fst key)
+                                                              (snd key)
+                                                              outcome)))"
   using assms(1)
 proof (cases rule: sip_step.cases)
   case (update_shard_snapshot_status snapshot_id index shard generation before entry0 after previous)

@@ -7,7 +7,7 @@ section \<open>The shard snapshotter's guarantees\<close>
 text \<open>
   The three obligations of the framework, the guarantee in every reachable state, and the named
   guarantees SH-G1, SH-G2 and SH-G4 of the contract as consequences of it, with the system-level
-  use of the contract. SH-G3 (failure) is not modelled: no write has a failure outcome. SH-G5
+  use of the contract. SH-G3 (failure) is the guarantee after a failure of the shard snapshot (@{text fail_shard_snapshot_guarantee}, proved in @{text Shard_Snapshotter_Writes}) and the frame of the step (@{text step_frame}). SH-G5
   (reads only @{text "index-<generation>"}) has no lemma: only @{const read_shard_generation_blob}
   reads a blob, which is its definition.
 \<close>
@@ -270,40 +270,83 @@ next
   next
     assume "fail_write_generation snapshot index shard records shared records' shared'"
     then obtain history new_generation reused new_files repository_store' where
-      written: "(Write_failed, repository_store') \<in> write_blob False (Shard_generation_blob index shard new_generation)
-          (Shard_generation_content (with_added_snapshot history (snapshot_name_of snapshot) (reused \<union> new_files)))
-          (shard_store shared)"
+      written: "(Write_failed, repository_store') \<in> write_blob
+                                                        False
+                                                        (Shard_generation_blob
+                                                             index
+                                                             shard
+                                                             new_generation)
+                                                        (Shard_generation_content (with_added_snapshot
+                                                                                       history
+                                                                                       (snapshot_name_of snapshot)
+                                                                                       (reused \<union> new_files)))
+                                                        (shard_store shared)"
       and "records' = records((index, shard) := None)"
-      and "shared' = answer_shard_status snapshot index shard
-                    (shared\<lparr>shard_store := repository_store',
-                       chosen_uuids := chosen_uuids shared \<union> insert new_generation (data_file_uuid ` new_files),
-                       overwrote_blob := (overwrote_blob shared
-                                          \<or> shard_store shared (Shard_generation_blob index shard new_generation) \<noteq> None)\<rparr>)"
+      and "shared' = answer_shard_status
+                         snapshot
+                         index
+                         shard
+                         (shared\<lparr>
+                           shard_store    := repository_store',
+                           chosen_uuids   := chosen_uuids shared \<union> insert new_generation (data_file_uuid ` new_files),
+                           overwrote_blob := (overwrote_blob shared
+                                              \<or> shard_store shared (Shard_generation_blob
+                                                                        index
+                                                                        shard
+                                                                        new_generation) \<noteq> None)
+                         \<rparr>)"
       unfolding fail_write_generation_def by blast
     with failed_write_frame[OF written] show ?thesis unfolding answer_shard_status_def
       by (intro exI[of _ "(index, shard)"]) auto
   next
     assume "fail_upload_data snapshot index shard records shared records' shared'"
     then obtain new_generation files outstanding history uuid repository_store' where
-      written: "(Write_failed, repository_store') \<in> write_blob False (Data_blob index shard uuid) Data_content (shard_store shared)"
+      written: "(Write_failed, repository_store') \<in> write_blob
+                                                        False
+                                                        (Data_blob index shard uuid)
+                                                        Data_content
+                                                        (shard_store shared)"
       and "records' = records((index, shard) := None)"
-      and "shared' = answer_shard_status snapshot index shard
-                    (shared\<lparr>shard_store := repository_store',
-                       overwrote_blob := (overwrote_blob shared
-                                          \<or> shard_store shared (Data_blob index shard uuid) \<noteq> None)\<rparr>)"
+      and "shared' = answer_shard_status
+                         snapshot
+                         index
+                         shard
+                         (shared\<lparr>
+                           shard_store    := repository_store',
+                           overwrote_blob := (overwrote_blob shared
+                                              \<or> shard_store shared (Data_blob index shard uuid) \<noteq> None)
+                         \<rparr>)"
       unfolding fail_upload_data_def by blast
     with failed_write_frame[OF written] show ?thesis unfolding answer_shard_status_def
       by (intro exI[of _ "(index, shard)"]) auto
   next
-    assume "fail_write_shard_level_snapshot_blob snapshot index shard records shared records' shared'"
+    assume "fail_write_shard_level_snapshot_blob
+                snapshot
+                index
+                shard
+                records
+                shared
+                records'
+                shared'"
     then obtain new_generation files history repository_store' where
-      written: "(Write_failed, repository_store') \<in> write_blob False (Shard_snapshot_blob index shard snapshot)
-          (Shard_snapshot_content files) (shard_store shared)"
+      written: "(Write_failed, repository_store') \<in> write_blob
+                                                        False
+                                                        (Shard_snapshot_blob index shard snapshot)
+                                                        (Shard_snapshot_content files)
+                                                        (shard_store shared)"
       and "records' = records((index, shard) := None)"
-      and "shared' = answer_shard_status snapshot index shard
-                    (shared\<lparr>shard_store := repository_store',
-                       overwrote_blob := (overwrote_blob shared
-                                          \<or> shard_store shared (Shard_snapshot_blob index shard snapshot) \<noteq> None)\<rparr>)"
+      and "shared' = answer_shard_status
+                         snapshot
+                         index
+                         shard
+                         (shared\<lparr>
+                           shard_store    := repository_store',
+                           overwrote_blob := (overwrote_blob shared
+                                              \<or> shard_store shared (Shard_snapshot_blob
+                                                                        index
+                                                                        shard
+                                                                        snapshot) \<noteq> None)
+                         \<rparr>)"
       unfolding fail_write_shard_level_snapshot_blob_def by blast
     with failed_write_frame[OF written] show ?thesis unfolding answer_shard_status_def
       by (intro exI[of _ "(index, shard)"]) auto

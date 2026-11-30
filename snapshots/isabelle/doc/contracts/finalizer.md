@@ -20,8 +20,7 @@ published in a committed generation. The master's scheduling layer sees `finaliz
 
 ## Events in
 
-- **`finalize_start(snapshot S, expected generation g, shard results)`**: every shard of `S` has reported
-  success with a generation (SIP). The event **carries** the results: they are the generations of the master's entry for `S` at that step (D53, D54), as in the Java
+- **`finalize_start(snapshot S, expected generation g, shard results)`**: every shard of `S` is terminal (SIP: `completed`): a success with a generation, a failure or a missing shard (M9.1, D112). The results hold the successes only, so a snapshot with a failed shard finalizes as a partial snapshot (`failed_shard_not_claimed`). The event **carries** the results: they are the generations of the master's entry for `S` at that step (D53, D54), as in the Java
   (`SnapshotsService.java:2383`, `buildGenerations`). The finalizer reads them from nowhere else.
 
 ## Events out

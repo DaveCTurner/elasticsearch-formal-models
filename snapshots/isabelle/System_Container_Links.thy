@@ -108,20 +108,12 @@ proof (intro allI impI)
                                    (snd (index, shard))
                                    outcome))"
           then obtain outcome where "event = Some (Receive_shard_result
-                              (Shard_snapshot_result
-                                   (snapshot entry)
-                                   index
-                                   shard
-                                   outcome))" by auto
+                              (Shard_snapshot_result (snapshot entry) index shard outcome))" by auto
           from received[rule_format, OF this] obtain shard_after shared_after where
             "shard_snapshotter_step
                  (system_shard sys)
                  (shard_view (system_common sys))
-                 (Some (Shard_snapshot_result
-                            (snapshot entry)
-                            index
-                            shard
-                            outcome))
+                 (Some (Shard_snapshot_result (snapshot entry) index shard outcome))
                  shard_after
                  shared_after"
             and "system_snapshot_statuses (system_common sys') = shard_snapshot_statuses shared_after" by blast

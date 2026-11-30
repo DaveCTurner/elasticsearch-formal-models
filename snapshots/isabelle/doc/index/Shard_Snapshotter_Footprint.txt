@@ -16,8 +16,9 @@ lemma shard_protects_write_generation L280-L398
 lemma shard_protects_upload_data L402-L508
 lemma shard_protects_write_snapshot_blob L515-L597
 lemma shard_protects_report L601-L610
-lemma shard_protects_stable_after_rely L620-L676
-lemma record_relied_blobs_removed L680-L683
-lemma shard_protects_removed L685-L699
-lemma shard_protects_shrink_on_removal L703-L706
-lemma rely_shard_history_stays_iff_protects L717-L722
+lemma shard_protects_fail L618-L651
+lemma shard_protects_stable_after_rely L661-L717
+lemma record_relied_blobs_removed L721-L724
+lemma shard_protects_removed L726-L740
+lemma shard_protects_shrink_on_removal L744-L747
+lemma rely_shard_history_stays_iff_protects L758-L763

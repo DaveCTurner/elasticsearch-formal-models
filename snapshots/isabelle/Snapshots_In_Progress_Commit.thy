@@ -100,12 +100,16 @@ proof -
     by (auto simp: finalize_snapshot_state_def Let_def)
   note queueing = queueing_sorted[OF assms(1)] and follow = queueing_follow[OF assms(1)]
     and hand_over = queueing_hand_over[OF assms(1)]
-  have terminal_cases: "\<And>key. shards finished key = None \<or> shards finished key = Some Shard_missing
-      \<or> shards finished key = Some Shard_failed \<or> (\<exists>generation. shards finished key = Some (Shard_success generation))"
+  have terminal_cases: "\<And>key. shards finished key = None
+                              \<or> shards finished key = Some Shard_missing
+                              \<or> shards finished key = Some Shard_failed
+                              \<or> (\<exists>generation. shards finished key = Some (Shard_success generation))"
   proof -
     fix key
-    show "shards finished key = None \<or> shards finished key = Some Shard_missing
-      \<or> shards finished key = Some Shard_failed \<or> (\<exists>generation. shards finished key = Some (Shard_success generation))"
+    show "shards finished key = None
+          \<or> shards finished key = Some Shard_missing
+          \<or> shards finished key = Some Shard_failed
+          \<or> (\<exists>generation. shards finished key = Some (Shard_success generation))"
     proof (cases "shards finished key")
       case None
       then show ?thesis by simp
@@ -144,7 +148,8 @@ proof -
     fix key generation assume covered: "shards finished key = Some (Shard_success generation)"
     have "rewrite_status finished key = rewrite_link generation"
       using covered by (intro ext) (auto simp: rewrite_status_def rewrite_link_def split: Shard_Snapshot_Status.shard_snapshot_status.splits)
-    with chain_new[of key] base_new[of key] covered show
+    with chain_new[of key] base_new[of key] covered
+    show
       "chain key (entries ?state) = map (rewrite_link generation) (chain key before) @ chain key after
        \<and> repository_shard_generations ?state key = generation" by simp
   qed
@@ -156,25 +161,30 @@ proof -
     proof (elim disjE)
       assume skipped: "shards finished key = None"
       then have "\<forall>generation. shards finished key \<noteq> Some (Shard_success generation)" by simp
-      from inert_new[OF this] skipped_old[of key] skipped queueing[of key] show ?thesis by simp
+      from inert_new[OF this] skipped_old[of key] skipped queueing[of key]
+      show ?thesis by simp
     next
       assume skipped: "shards finished key = Some Shard_missing"
       then have "\<forall>generation. shards finished key \<noteq> Some (Shard_success generation)" by simp
-      from inert_new[OF this] skipped_old[of key] skipped queueing[of key] show ?thesis by simp
+      from inert_new[OF this] skipped_old[of key] skipped queueing[of key]
+      show ?thesis by simp
     next
       assume failed: "shards finished key = Some Shard_failed"
       then have "\<forall>generation. shards finished key \<noteq> Some (Shard_success generation)" by simp
-      from inert_new[OF this] failed_old[OF failed] queueing[of key] show ?thesis
+      from inert_new[OF this] failed_old[OF failed] queueing[of key]
+      show ?thesis
         by (simp add: sorted_wrt_append)
     next
       assume "\<exists>generation. shards finished key = Some (Shard_success generation)"
       then obtain generation where covered: "shards finished key = Some (Shard_success generation)" by blast
-      from queueing[of key] success_old[OF covered] have before_done: "\<forall>status \<in> set (chain key before). completed_link status"
+      from queueing[of key] success_old[OF covered]
+      have before_done: "\<forall>status \<in> set (chain key before). completed_link status"
         and sorted_after: "sorted_wrt chain_before (chain key after)"
         using chain_around_success by metis+
       then have "\<forall>status \<in> set (map (rewrite_link generation) (chain key before)). completed_link status"
         by (auto simp: completed_link_rewrite)
-      from sorted_completed_prefix[OF this sorted_after] success_new[OF covered] show ?thesis by simp
+      from sorted_completed_prefix[OF this sorted_after] success_new[OF covered]
+      show ?thesis by simp
     qed
   next
     fix key
@@ -209,12 +219,14 @@ proof -
     next
       assume "\<exists>generation. shards finished key = Some (Shard_success generation)"
       then obtain generation where covered: "shards finished key = Some (Shard_success generation)" by blast
-      from queueing[of key] success_old[OF covered] have before_done: "\<forall>status \<in> set (chain key before). completed_link status"
+      from queueing[of key] success_old[OF covered]
+      have before_done: "\<forall>status \<in> set (chain key before). completed_link status"
         using chain_around_success by metis
       then have rewritten_done: "\<forall>status \<in> set (map (rewrite_link generation) (chain key before)). completed_link status"
         by (auto simp: completed_link_rewrite)
       from success_new[OF covered] queued
-      have "Shard_queued \<in> set (map (rewrite_link generation) (chain key before)) \<or> Shard_queued \<in> set (chain key after)"
+      have "Shard_queued \<in> set (map (rewrite_link generation) (chain key before))
+            \<or> Shard_queued \<in> set (chain key after)"
         by simp
       then have "Shard_queued \<in> set (chain key after)"
       proof
@@ -223,9 +235,11 @@ proof -
         then show ?thesis by (simp add: completed_link_def)
       qed
       with success_old[OF covered] have "Shard_queued \<in> set (chain key (entries state))" by simp
-      from follow[OF not_executing_old this] success_old[OF covered] obtain init_generation where
+      from follow[OF not_executing_old this] success_old[OF covered]
+      obtain init_generation where
         init: "Shard_init init_generation \<in> set (chain key before @ Shard_success generation # chain key after)" by auto
-      from init have "Shard_init init_generation \<in> set (chain key before) \<or> Shard_init init_generation \<in> set (chain key after)"
+      from init have "Shard_init init_generation \<in> set (chain key before)
+                      \<or> Shard_init init_generation \<in> set (chain key after)"
         by simp
       then have "Shard_init init_generation \<in> set (chain key after)"
       proof
@@ -260,7 +274,8 @@ proof -
         then have none_success: "\<forall>generation. shards finished key \<noteq> Some (Shard_success generation)" by simp
         from inert_new[OF none_success] eq have split: "chain key before @ chain key after = before_key @ Shard_init generation # after_key"
           by simp
-        from failed_old[OF failed] queueing[of key] have before_before: "\<forall>link \<in> set (chain key before). chain_before link Shard_failed"
+        from failed_old[OF failed] queueing[of key]
+        have before_before: "\<forall>link \<in> set (chain key before). chain_before link Shard_failed"
           by (simp add: sorted_wrt_append)
         have before_done: "\<forall>status \<in> set (chain key before). completed_link status"
         proof
@@ -285,7 +300,8 @@ proof -
           and base: "repository_shard_generations ?state key = finished_generation" by blast+
         let ?rewritten = "map (rewrite_link finished_generation) (chain key before)"
         from eq new have "?rewritten @ chain key after = before_key @ Shard_init generation # after_key" by simp
-        from queueing[of key] success_old[OF covered] have before_done: "\<forall>status \<in> set (chain key before). completed_link status"
+        from queueing[of key] success_old[OF covered]
+        have before_done: "\<forall>status \<in> set (chain key before). completed_link status"
           using chain_around_success by metis
         then have rewritten_done: "\<forall>status \<in> set ?rewritten. completed_link status"
           by (auto simp: completed_link_rewrite)

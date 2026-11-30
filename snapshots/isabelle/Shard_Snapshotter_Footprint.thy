@@ -622,9 +622,9 @@ lemma shard_protects_fail:
 proof -
   from fail_shard_snapshot_effect[OF assms(2)] have update: "records' = records((index, shard) := None)"
     and store: "shard_store shared' = shard_store shared
-        \<or> (\<exists>blob_name content. shard_store shared' = (shard_store shared)(blob_name \<mapsto> content)
-                               \<and> blob_shard blob_name = Some (index, shard)
-                               \<and> (shard_store shared blob_name \<noteq> None \<longrightarrow> overwrote_blob shared'))"
+                \<or> (\<exists>blob_name content. shard_store shared' = (shard_store shared)(blob_name \<mapsto> content)
+                                       \<and> blob_shard blob_name = Some (index, shard)
+                                       \<and> (shard_store shared blob_name \<noteq> None \<longrightarrow> overwrote_blob shared'))"
     by blast+
   show ?thesis
   proof (rule shard_protects_replace_none[where key = "(index, shard)"])
@@ -638,13 +638,14 @@ proof -
       then show ?thesis by simp
     next
       assume "\<exists>blob_name content. shard_store shared' = (shard_store shared)(blob_name \<mapsto> content)
-                              \<and> blob_shard blob_name = Some (index, shard)
-                              \<and> (shard_store shared blob_name \<noteq> None \<longrightarrow> overwrote_blob shared')"
+                                  \<and> blob_shard blob_name = Some (index, shard)
+                                  \<and> (shard_store shared blob_name \<noteq> None \<longrightarrow> overwrote_blob shared')"
       then obtain written content where frame: "shard_store shared' = (shard_store shared)(written \<mapsto> content)"
         and shard: "blob_shard written = Some (index, shard)" by blast
       from frame have same: "\<forall>blob_name. blob_name \<noteq> written
           \<longrightarrow> shard_store shared' blob_name = shard_store shared blob_name" by simp
-      from other_records_read_blobs_same[OF assms(1) same shard other] show ?thesis .
+      from other_records_read_blobs_same[OF assms(1) same shard other]
+      show ?thesis .
     qed
   qed
 qed

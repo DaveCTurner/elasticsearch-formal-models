@@ -69,7 +69,7 @@ lemma chain_status_failed [simp]: "chain_status status = Some Shard_failed \<lon
 lemma chain_members:
   "status \<in> set (chain key entry_list) \<longleftrightarrow>
     (\<exists>entry \<in> set entry_list. \<exists>shard_status. shards entry key = Some shard_status
-                                               \<and> chain_status shard_status = Some status)"
+                                             \<and> chain_status shard_status = Some status)"
   by (induction entry_list) (auto split: option.splits)
 
 lemma chain_status_idem: "chain_status status = Some link \<Longrightarrow> chain_status link = Some link"
@@ -110,7 +110,8 @@ lemma sorted_chain_before_all_queued:
 text \<open>A link of a chain that is behind a started shard: a success or a failure.\<close>
 
 definition completed_link :: "Shard_Snapshot_Status.shard_snapshot_status \<Rightarrow> bool"
-  where "completed_link status \<longleftrightarrow> (\<exists>generation. status = Shard_success generation) \<or> status = Shard_failed"
+  where "completed_link status \<longleftrightarrow> (\<exists>generation. status = Shard_success generation)
+                                 \<or> status = Shard_failed"
 
 text \<open>The shape of a chain around a started shard.\<close>
 
@@ -823,7 +824,8 @@ proof -
         by (rule hand_over[of key "chain key before" previous "chain key after"]) (use chain_key_old in simp)
       from eq True chain_key_new have "chain key before @ Shard_failed # start_first_queued previous (chain key after)
           = before_other @ Shard_init generation_other # after_other" by simp
-      from init_after_failure[OF sorted_old this previous] True show ?thesis
+      from init_after_failure[OF sorted_old this previous] True
+      show ?thesis
         by simp
     next
       case False

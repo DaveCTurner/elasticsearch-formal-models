@@ -324,8 +324,10 @@ text \<open>
 
 definition answer_shard_status :: "snapshot_id \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow> shard_shared \<Rightarrow> shard_shared"
   where "answer_shard_status snapshot index shard shared =
-    shared\<lparr>shard_snapshot_statuses := {status \<in> shard_snapshot_statuses shared.
-                                           snapshot_status_target status \<noteq> (snapshot, index, shard)}\<rparr>"
+    shared\<lparr>shard_snapshot_statuses := {status \<in> shard_snapshot_statuses
+                                                    shared.
+                                                    snapshot_status_target
+                                                    status \<noteq> (snapshot, index, shard)}\<rparr>"
 
 text \<open>
   SH-G3, the failure of a shard snapshot (@{text SnapshotShardsService.snapshot}, the listener's
@@ -366,38 +368,61 @@ definition fail_write_generation ::
                   (with_added_snapshot history (snapshot_name_of snapshot) (reused \<union> new_files)))
                (shard_store shared)
        \<and> records' = records((index, shard) := None)
-       \<and> shared' = answer_shard_status snapshot index shard
-                    (shared\<lparr>
-                       shard_store    := repository_store',
-                       chosen_uuids   := chosen_uuids shared
-                                              \<union> insert new_generation (data_file_uuid ` new_files),
-                       overwrote_blob := (overwrote_blob shared
-                                          \<or> shard_store shared (Shard_generation_blob index shard new_generation) \<noteq> None)
-                     \<rparr>))"
+       \<and> shared' = answer_shard_status
+                       snapshot
+                       index
+                       shard
+                       (shared\<lparr>
+                         shard_store    := repository_store',
+                         chosen_uuids   := chosen_uuids shared
+                                                \<union> insert new_generation (data_file_uuid ` new_files),
+                         overwrote_blob := (overwrote_blob shared
+                                            \<or> shard_store shared (Shard_generation_blob
+                                                                      index
+                                                                      shard
+                                                                      new_generation) \<noteq> None)
+                       \<rparr>))"
 
 definition fail_upload_data ::
   "snapshot_id \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow>
     shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_records \<Rightarrow> shard_shared \<Rightarrow> bool"
   where "fail_upload_data snapshot index shard records shared records' shared' =
     (\<exists>new_generation files outstanding history uuid repository_store'.
-       records (index, shard) = Some (Upload_data snapshot index shard new_generation files outstanding history)
+       records (index, shard) = Some (Upload_data
+                                          snapshot
+                                          index
+                                          shard
+                                          new_generation
+                                          files
+                                          outstanding
+                                          history)
        \<and> uuid \<in> outstanding
        \<and> (Write_failed, repository_store') \<in>
            write_blob False (Data_blob index shard uuid) Data_content (shard_store shared)
        \<and> records' = records((index, shard) := None)
-       \<and> shared' = answer_shard_status snapshot index shard
-                    (shared\<lparr>
-                       shard_store    := repository_store',
-                       overwrote_blob := (overwrote_blob shared
-                                          \<or> shard_store shared (Data_blob index shard uuid) \<noteq> None)
-                     \<rparr>))"
+       \<and> shared' = answer_shard_status
+                       snapshot
+                       index
+                       shard
+                       (shared\<lparr>
+                         shard_store    := repository_store',
+                         overwrote_blob := (overwrote_blob shared
+                                            \<or> shard_store shared (Data_blob index shard uuid) \<noteq> None)
+                       \<rparr>))"
 
 definition fail_write_shard_level_snapshot_blob ::
   "snapshot_id \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow>
     shard_records \<Rightarrow> shard_shared \<Rightarrow> shard_records \<Rightarrow> shard_shared \<Rightarrow> bool"
   where "fail_write_shard_level_snapshot_blob snapshot index shard records shared records' shared' =
     (\<exists>new_generation files history repository_store'.
-       records (index, shard) = Some (Upload_data snapshot index shard new_generation files {} history)
+       records (index, shard) = Some (Upload_data
+                                          snapshot
+                                          index
+                                          shard
+                                          new_generation
+                                          files
+                                          {}
+                                          history)
        \<and> (Write_failed, repository_store') \<in>
            write_blob
                False
@@ -405,12 +430,18 @@ definition fail_write_shard_level_snapshot_blob ::
                (Shard_snapshot_content files)
                (shard_store shared)
        \<and> records' = records((index, shard) := None)
-       \<and> shared' = answer_shard_status snapshot index shard
-                    (shared\<lparr>
-                       shard_store    := repository_store',
-                       overwrote_blob := (overwrote_blob shared
-                                          \<or> shard_store shared (Shard_snapshot_blob index shard snapshot) \<noteq> None)
-                     \<rparr>))"
+       \<and> shared' = answer_shard_status
+                       snapshot
+                       index
+                       shard
+                       (shared\<lparr>
+                         shard_store    := repository_store',
+                         overwrote_blob := (overwrote_blob shared
+                                            \<or> shard_store shared (Shard_snapshot_blob
+                                                                      index
+                                                                      shard
+                                                                      snapshot) \<noteq> None)
+                       \<rparr>))"
 
 definition fail_shard_snapshot ::
   "snapshot_id \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow>

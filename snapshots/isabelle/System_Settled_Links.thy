@@ -676,9 +676,13 @@ lemma system_step_snapshot_status_lost:
     and "Init_shard_snapshot_status snapshot_id index shard previous \<in> system_snapshot_statuses (system_common sys)"
     and "Init_shard_snapshot_status snapshot_id index shard previous \<notin> system_snapshot_statuses (system_common sys')"
   shows "\<exists>outcome. sip_step
-                   (system_sip sys)
-                   (Some (Receive_shard_result (Shard_snapshot_result snapshot_id index shard outcome)))
-                   (system_sip sys')"
+                       (system_sip sys)
+                       (Some (Receive_shard_result (Shard_snapshot_result
+                                                        snapshot_id
+                                                        index
+                                                        shard
+                                                        outcome)))
+                       (system_sip sys')"
 proof (cases "Shard_component \<in> participants")
   case False
   from system_step_snapshot_statuses[OF assms(1) False] assms(3,4) snapshot_status_published_adds(1)
@@ -717,24 +721,64 @@ next
         system_common := shard_inject shared_after (system_common sys)
       \<rparr>"
       by blast+
-    from step have "(\<exists>snapshot index' shard' new. result = Shard_snapshot_result snapshot index' shard'
-                                                 (Shard_snapshot_success (Shard_generation new))
-                          \<and> report_shard_result snapshot index' shard' new (system_shard sys)
-                                (shard_view (system_common sys)) shard_after shared_after)
-                   \<or> (\<exists>snapshot index' shard'. result = Shard_snapshot_result snapshot index' shard' Shard_snapshot_failure
-                          \<and> fail_shard_snapshot snapshot index' shard' (system_shard sys)
-                                (shard_view (system_common sys)) shard_after shared_after)"
+    from step have "(\<exists>snapshot index' shard' new. result = Shard_snapshot_result
+                                                               snapshot
+                                                               index'
+                                                               shard'
+                                                               (Shard_snapshot_success (Shard_generation new))
+                                                  \<and> report_shard_result
+                                                        snapshot
+                                                        index'
+                                                        shard'
+                                                        new
+                                                        (system_shard sys)
+                                                        (shard_view (system_common sys))
+                                                        shard_after
+                                                        shared_after)
+                    \<or> (\<exists>snapshot index' shard'. result = Shard_snapshot_result
+                                                             snapshot
+                                                             index'
+                                                             shard'
+                                                             Shard_snapshot_failure
+                                                \<and> fail_shard_snapshot
+                                                      snapshot
+                                                      index'
+                                                      shard'
+                                                      (system_shard sys)
+                                                      (shard_view (system_common sys))
+                                                      shard_after
+                                                      shared_after)"
       unfolding shard_snapshotter_step_def by blast
     then show ?thesis
     proof
-      assume "\<exists>snapshot index' shard' new. result = Shard_snapshot_result snapshot index' shard'
-                                                 (Shard_snapshot_success (Shard_generation new))
-                          \<and> report_shard_result snapshot index' shard' new (system_shard sys)
-                                (shard_view (system_common sys)) shard_after shared_after"
-      then obtain snapshot index' shard' new where result: "result = Shard_snapshot_result snapshot index' shard'
-                                                 (Shard_snapshot_success (Shard_generation new))"
-        and report: "report_shard_result snapshot index' shard' new (system_shard sys)
-                                (shard_view (system_common sys)) shard_after shared_after" by blast
+      assume "\<exists>snapshot index' shard' new. result = Shard_snapshot_result
+                                                        snapshot
+                                                        index'
+                                                        shard'
+                                                        (Shard_snapshot_success (Shard_generation new))
+                                           \<and> report_shard_result
+                                                 snapshot
+                                                 index'
+                                                 shard'
+                                                 new
+                                                 (system_shard sys)
+                                                 (shard_view (system_common sys))
+                                                 shard_after
+                                                 shared_after"
+      then obtain snapshot index' shard' new where result: "result = Shard_snapshot_result
+                                                                         snapshot
+                                                                         index'
+                                                                         shard'
+                                                                         (Shard_snapshot_success (Shard_generation new))"
+        and report: "report_shard_result
+                         snapshot
+                         index'
+                         shard'
+                         new
+                         (system_shard sys)
+                         (shard_view (system_common sys))
+                         shard_after
+                         shared_after" by blast
       from report have shared_eq: "shared_after = (shard_view (system_common sys))\<lparr>shard_snapshot_statuses :=
           {status \<in> shard_snapshot_statuses (shard_view (system_common sys)). snapshot_status_target status \<noteq> (snapshot, index', shard')}\<rparr>"
         by (simp add: report_shard_result_def)
@@ -744,12 +788,32 @@ next
       from result sip show ?thesis
         by (intro exI[of _ "Shard_snapshot_success (Shard_generation new)"]) (simp add: eq ids)
     next
-      assume "\<exists>snapshot index' shard'. result = Shard_snapshot_result snapshot index' shard' Shard_snapshot_failure
-                          \<and> fail_shard_snapshot snapshot index' shard' (system_shard sys)
-                                (shard_view (system_common sys)) shard_after shared_after"
-      then obtain snapshot index' shard' where result: "result = Shard_snapshot_result snapshot index' shard' Shard_snapshot_failure"
-        and failed: "fail_shard_snapshot snapshot index' shard' (system_shard sys)
-                                (shard_view (system_common sys)) shard_after shared_after" by blast
+      assume "\<exists>snapshot index' shard'. result = Shard_snapshot_result
+                                                    snapshot
+                                                    index'
+                                                    shard'
+                                                    Shard_snapshot_failure
+                                       \<and> fail_shard_snapshot
+                                             snapshot
+                                             index'
+                                             shard'
+                                             (system_shard sys)
+                                             (shard_view (system_common sys))
+                                             shard_after
+                                             shared_after"
+      then obtain snapshot index' shard' where result: "result = Shard_snapshot_result
+                                                                     snapshot
+                                                                     index'
+                                                                     shard'
+                                                                     Shard_snapshot_failure"
+        and failed: "fail_shard_snapshot
+                         snapshot
+                         index'
+                         shard'
+                         (system_shard sys)
+                         (shard_view (system_common sys))
+                         shard_after
+                         shared_after" by blast
       from fail_shard_snapshot_effect[OF failed] have statuses: "shard_snapshot_statuses shared_after
           = {status \<in> shard_snapshot_statuses (shard_view (system_common sys)).
                snapshot_status_target status \<noteq> (snapshot, index', shard')}" by blast
@@ -797,9 +861,16 @@ proof -
       next
         case lost: False
         from system_step_snapshot_status_lost[OF assms(4,1) status lost]
-        obtain outcome where "sip_step (system_sip sys)
-            (Some (Receive_shard_result (Shard_snapshot_result snapshot_id index shard outcome))) (system_sip sys')" by blast
-        from sip_step_receive_settled[OF this distinct] show ?thesis by blast
+        obtain outcome where "sip_step
+                                  (system_sip sys)
+                                  (Some (Receive_shard_result (Shard_snapshot_result
+                                                                   snapshot_id
+                                                                   index
+                                                                   shard
+                                                                   outcome)))
+                                  (system_sip sys')" by blast
+        from sip_step_receive_settled[OF this distinct]
+        show ?thesis by blast
       qed
     next
       case False
@@ -845,7 +916,11 @@ proof -
         obtain outcome where
           sip: "sip_step
                     (system_sip sys)
-                    (Some (Receive_shard_result (Shard_snapshot_result snapshot_id index shard outcome)))
+                    (Some (Receive_shard_result (Shard_snapshot_result
+                                                     snapshot_id
+                                                     index
+                                                     shard
+                                                     outcome)))
                     (system_sip sys')" by blast
         from sip_step_receive_settled[OF sip distinct]
         show ?thesis by blast

@@ -132,7 +132,7 @@ unreferenced until the `snap-` blob names them, and the `snap-` blob is written 
 (conjuncts `rely_shard_history_stays` = SH-R1, `rely_shard_confined`, `rely_shard_snapshot_statuses` = SH-R2 and SH-R3, `rely_shard_fresh` = SH-R5) it proves
 `shard_guarantee` in every reachable state (`shard_guarantee_holds`): SH-G1 as `sh_g1_success_blobs` and `shard_result_accepted`,
 SH-G2 as `sh_g2_confinement`, SH-G4 (different shards) as `sh_g4_independence`; SH-R1 as a fact about the record is `in_flight_history_present`.
-SH-G5 is stated by the rule definitions (one named blob read, `index-<previous>`). SH-G3, the same-container half of SH-G4 and the
+SH-G5 is stated by the rule definitions (one named blob read, `index-<previous>`). SH-G3 is built (`fail_shard_snapshot_guarantee`: the failure keeps `shard_guarantee`, the failed shard's record ends, its status is answered and the blobs it left are unreferenced orphans; `shard_protects_fail`: the footprint shrinks; `fail_shard_snapshot_effect`: the shape of any failure). The same-container half of SH-G4 and the
 zombie cases are not modelled. The report removes the status (the monolith's `Shard_init` to `Shard_success`); SIP's side must show the same
 transition.
 
@@ -145,8 +145,7 @@ snapshot), `Blob_Store_Repository_Snapshot_Shard.thy` (the rules `read_shard_gen
 `System.shard_step_frame`, and the five theories `Shard_Generation_*` (`shard_generation_invariant`, which says the
 generation blob lists the files of every recorded shard snapshot and only present data blobs). SH-G1, SH-G2, the
 different-shard half of SH-G4 and the order of the writes (generation blob, then data blobs, then `snap-`) are
-proved or built into the rules. SH-G3, the same-container half of SH-G4 and every zombie case are not modelled,
-because no write has a failure outcome. The model's generation blob has one entry per snapshot, keyed by name
+proved or built into the rules. SH-G3 is proved (the four failures of the shard snapshot keep the guarantee). The same-container half of SH-G4 and every zombie case are not modelled. The model's generation blob has one entry per snapshot, keyed by name
 (status.md, SH-G1).
 
 ## Open questions
@@ -165,4 +164,4 @@ because no write has a failure outcome. The model's generation blob has one entr
 
 ## Assumptions and Java issues this contract depends on (M6-C)
 
-A3 and **JAVA-8** (fresh snapshot ids and blob UUIDs: SH-R3, SH-R5, `rely_shard_fresh`), A9 (SH-R4), A6 (a shard upload is faithful or fails; SH-G3 is not modelled), **JAVA-10** and A11 through the delete's commit (SH-R1: an index container a delete drops is never written into again), SH-G6 is modelled since D71 (history ghost, duplicate-name abort).
+A3 and **JAVA-8** (fresh snapshot ids and blob UUIDs: SH-R3, SH-R5, `rely_shard_fresh`), A9 (SH-R4), A6 (a shard upload is faithful or fails; the failure is SH-G3, modelled), **JAVA-10** and A11 through the delete's commit (SH-R1: an index container a delete drops is never written into again), SH-G6 is modelled since D71 (history ghost, duplicate-name abort).

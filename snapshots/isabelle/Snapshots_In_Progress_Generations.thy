@@ -254,7 +254,10 @@ proof
     unfolding completed_def
   proof (intro allI impI)
     fix key status assume shard: "shards entry key = Some status"
-    from shard have "shards (rewrite_generations finished entry) key = Some (rewrite_status finished key status)"
+    from shard have "shards (rewrite_generations finished entry) key = Some (rewrite_status
+                                                                                 finished
+                                                                                 key
+                                                                                 status)"
       using shards_rewrite_some by blast
     from completed_terminal[OF all_terminal this] show "terminal_status status" by (simp add: rewrite_status_terminal)
   qed
@@ -264,9 +267,11 @@ next
     unfolding completed_def
   proof (intro allI impI)
     fix key status assume "shards (rewrite_generations finished entry) key = Some status"
-    then obtain old where old: "shards entry key = Some old" "status = rewrite_status finished key old"
+    then obtain old where old: "shards entry key = Some old" "status
+                                                              = rewrite_status finished key old"
       using shards_rewrite_some by blast
-    from completed_terminal[OF all_terminal old(1)] show "terminal_status status"
+    from completed_terminal[OF all_terminal old(1)]
+    show "terminal_status status"
       by (simp add: old(2) rewrite_status_terminal)
   qed
 qed
@@ -335,7 +340,8 @@ proof (rule ccontr)
   then show False
   proof
     assume "init_entry = finished"
-    with completed_not_init[OF completed] \<open>shards init_entry key = _\<close> show False by simp
+    with completed_not_init[OF completed] \<open>shards init_entry key = _\<close>
+    show False by simp
   next
     assume "init_entry \<in> set (before @ after)"
     with others started_shard_writing[OF \<open>shards init_entry key = _\<close>]
@@ -539,7 +545,8 @@ proof -
           with Some have "chain_status status = Some (Shard_success generation)" by simp
           then show False using nonsuccess by simp
         qed
-        with Some \<open>shards added key = Some status\<close> show ?thesis
+        with Some \<open>shards added key = Some status\<close>
+        show ?thesis
           by (intro exI[of _ "[link]"]) (simp add: chain_append)
       qed
     qed
@@ -847,15 +854,15 @@ proof -
            | _ \<Rightarrow> repository_shard_generations state key)"
     by (simp add: finalize_snapshot_state_def Let_def)
   have terminal_cases: "\<And>key. (\<forall>generation. shards finished key \<noteq> Some (Shard_success generation))
-      \<or> (\<exists>generation. shards finished key = Some (Shard_success generation))"
+                              \<or> (\<exists>generation. shards finished key = Some (Shard_success generation))"
     by blast
   have inert_old: "\<And>key. (\<forall>generation. shards finished key \<noteq> Some (Shard_success generation)) \<Longrightarrow>
       \<exists>middle. (middle = [] \<or> middle = [Shard_failed])
-        \<and> chain key (entries state) = chain key before @ middle @ chain key after"
+               \<and> chain key (entries state) = chain key before @ middle @ chain key after"
   proof -
     fix key assume inert: "\<forall>generation. shards finished key \<noteq> Some (Shard_success generation)"
     show "\<exists>middle. (middle = [] \<or> middle = [Shard_failed])
-        \<and> chain key (entries state) = chain key before @ middle @ chain key after"
+                   \<and> chain key (entries state) = chain key before @ middle @ chain key after"
     proof (cases "shards finished key")
       case None
       then show ?thesis using split by (intro exI[of _ "[]"]) (simp add: chain_append)
@@ -868,19 +875,44 @@ proof -
   qed
   have inert_new: "\<And>key. (\<forall>generation. shards finished key \<noteq> Some (Shard_success generation)) \<Longrightarrow>
       chain key (entries (finalize_snapshot_state state before finished after new_generation)) = chain key before @ chain key after
-      \<and> repository_shard_generations (finalize_snapshot_state state before finished after new_generation) key
-          = repository_shard_generations state key"
+      \<and> repository_shard_generations (finalize_snapshot_state
+                                          state
+                                          before
+                                          finished
+                                          after
+                                          new_generation) key
+        =
+         repository_shard_generations state key"
   proof -
     fix key assume inert: "\<forall>generation. shards finished key \<noteq> Some (Shard_success generation)"
     have "\<And>status. rewrite_status finished key status = status"
       using inert by (auto simp: rewrite_status_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
     then have "map (rewrite_status finished key) (chain key before) = chain key before" by (intro map_idI) simp
-    moreover have "repository_shard_generations (finalize_snapshot_state state before finished after new_generation) key
-        = repository_shard_generations state key"
+    moreover have "repository_shard_generations (finalize_snapshot_state
+                                                     state
+                                                     before
+                                                     finished
+                                                     after
+                                                     new_generation) key
+                   =
+                    repository_shard_generations state key"
       using inert by (auto simp: repository_new split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
-    ultimately show "chain key (entries (finalize_snapshot_state state before finished after new_generation)) = chain key before @ chain key after
-      \<and> repository_shard_generations (finalize_snapshot_state state before finished after new_generation) key
-          = repository_shard_generations state key"
+    ultimately show "chain key (entries (finalize_snapshot_state
+                                             state
+                                             before
+                                             finished
+                                             after
+                                             new_generation))
+                     =
+                      chain key before @ chain key after
+                     \<and> repository_shard_generations (finalize_snapshot_state
+                                                         state
+                                                         before
+                                                         finished
+                                                         after
+                                                         new_generation) key
+                       =
+                        repository_shard_generations state key"
       by (simp add: chain_new)
   qed
   show ?thesis
@@ -1037,7 +1069,8 @@ proof -
     proof (cases "\<exists>finished_generation. shards finished key = Some (Shard_success finished_generation)")
       case False
       then have "\<forall>generation. shards finished key \<noteq> Some (Shard_success generation)" by blast
-      from inert_new[OF this] generations_fresh_repository_used[OF fresh, of key] show ?thesis by simp
+      from inert_new[OF this] generations_fresh_repository_used[OF fresh, of key]
+      show ?thesis by simp
     next
       case True
       then obtain finished_generation where success: "shards finished key = Some (Shard_success finished_generation)" by blast

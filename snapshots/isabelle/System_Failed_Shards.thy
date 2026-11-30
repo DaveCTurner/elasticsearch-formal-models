@@ -33,7 +33,8 @@ proof -
     by (simp add: system_guarantee_def sip_guarantee_def)
   from distinct other assms(4,5) have "other = entry"
     unfolding distinct_snapshots_def by (metis distinct_map inj_on_def)
-  with \<open>entry_shard_results other = results\<close> assms(6) show ?thesis
+  with \<open>entry_shard_results other = results\<close> assms(6)
+  show ?thesis
     by (auto simp: entry_shard_results_def)
 qed
 

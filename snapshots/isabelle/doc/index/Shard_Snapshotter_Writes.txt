@@ -2,3 +2,9 @@
 lemma upload_data_blob_guarantee L12-L139
 lemma write_shard_level_snapshot_blob_guarantee L147-L272
 lemma report_shard_result_guarantee L280-L409
+lemma guarantee_after_failure L419-L565
+lemma failed_write_cases L574-L578
+lemma failed_write_frame L580-L584
+lemma failed_write_extends L586-L589
+lemma fail_shard_snapshot_guarantee L592-L835
+lemma fail_shard_snapshot_effect L844-L945

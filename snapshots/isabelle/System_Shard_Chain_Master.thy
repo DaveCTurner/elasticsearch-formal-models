@@ -60,15 +60,19 @@ next
 qed
 
 lemma success_files_update: "success_files store key (entry\<lparr>shards := new_shards\<rparr>) shard_gen
-    = success_files store key entry shard_gen"
+                             = success_files store key entry shard_gen"
   by (simp add: success_files_def)
 
 lemma shard_chain_ok_failed:
   assumes init: "shards entry position = Some (Shard_Snapshot_Status.Shard_init previous)"
-  shows "shard_chain_ok store key current
-           (before @ entry\<lparr>shards := (shards entry)(position \<mapsto> Shard_failed)\<rparr>
-              # hand_over_shard position previous after)
-         = shard_chain_ok store key current (before @ entry # after)"
+  shows "shard_chain_ok
+             store
+             key
+             current
+             (before @ entry\<lparr>shards := (shards entry)(position \<mapsto> Shard_failed)\<rparr>
+                # hand_over_shard position previous after)
+         =
+          shard_chain_ok store key current (before @ entry # after)"
 proof (cases "key = position")
   case True
   with init show ?thesis by (simp add: shard_chain_ok_append shard_chain_ok_hand_over)
@@ -82,7 +86,11 @@ qed
 lemma sip_step_chain:
   assumes step: "sip_step state event state'"
     and not_success: "\<forall>snapshot_id index shard generation. event \<noteq> Some (Receive_shard_result
-                          (Shard_snapshot_result snapshot_id index shard (Shard_snapshot_success generation)))"
+                          (Shard_snapshot_result
+                               snapshot_id
+                               index
+                               shard
+                               (Shard_snapshot_success generation)))"
     and chain: "\<forall>key. shard_chain_ok
                           store
                           key
@@ -159,13 +167,24 @@ proof -
     let ?failed = "entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_failed)\<rparr>"
     have entries_eq: "entries state = before @ entry # after"
       and init: "shards entry (index, shard) = Some (Shard_Snapshot_Status.Shard_init previous)"
-      and entries': "entries state' = before @ ?failed # hand_over_shard (index, shard) previous after"
+      and entries': "entries state' = before @ ?failed # hand_over_shard
+                                                             (index, shard)
+                                                             previous
+                                                             after"
       and copy: "repository_shard_generations state' = repository_shard_generations state"
       using update_shard_snapshot_failed by simp_all
-    have h_chain: "\<forall>key. shard_chain_ok store key (repository_shard_generations state' key) (entries state')"
+    have h_chain: "\<forall>key. shard_chain_ok
+                             store
+                             key
+                             (repository_shard_generations state' key)
+                             (entries state')"
     proof
       fix key
-      from chain[rule_format, of key] entries_eq have "shard_chain_ok store key (repository_shard_generations state key) (before @ entry # after)"
+      from chain[rule_format, of key] entries_eq have "shard_chain_ok
+                                                           store
+                                                           key
+                                                           (repository_shard_generations state key)
+                                                           (before @ entry # after)"
         by simp
       then show "shard_chain_ok store key (repository_shard_generations state' key) (entries state')"
         using shard_chain_ok_failed[OF init, of store key "repository_shard_generations state key" before after]
@@ -180,7 +199,9 @@ proof -
       fix entry' key shard_gen
       assume member: "entry' \<in> set (entries state')"
         and succ: "shards entry' key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
-      from member entries' have "entry' \<in> set before \<or> entry' = ?failed \<or> entry' \<in> set (hand_over_shard (index, shard) previous after)"
+      from member entries' have "entry' \<in> set before
+                                 \<or> entry' = ?failed
+                                 \<or> entry' \<in> set (hand_over_shard (index, shard) previous after)"
         by (simp add: entries') blast
       then obtain old where old: "old \<in> set (entries state)" "snapshot old = snapshot entry'"
         "shards old key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
@@ -192,10 +213,11 @@ proof -
         with succ entries_eq init that show ?thesis by (auto split: if_splits)
       next
         assume "entry' \<in> set (hand_over_shard (index, shard) previous after)"
-        from hand_over_shard_origin[OF this succ] entries_eq that show ?thesis by auto
+        from hand_over_shard_origin[OF this succ] entries_eq that
+        show ?thesis by auto
       qed
       then show "(\<exists>old \<in> set (entries state). snapshot old = snapshot entry'
-                                         \<and> (\<exists>old_gen. shards old key = Some (Shard_Snapshot_Status.Shard_success old_gen)))
+                                              \<and> (\<exists>old_gen. shards old key = Some (Shard_Snapshot_Status.Shard_success old_gen)))
                  \<and> shard_held state key shard_gen"
         unfolding shard_held_def by blast
     qed

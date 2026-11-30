@@ -68,7 +68,11 @@ qed
 
 lemma shard_result_report:
   assumes "shard_snapshotter_step records shared (Some result) records' shared'"
-    and "\<forall>snapshot_id index shard. result \<noteq> Shard_snapshot_result snapshot_id index shard Shard_snapshot_failure"
+    and "\<forall>snapshot_id index shard. result \<noteq> Shard_snapshot_result
+                                                snapshot_id
+                                                index
+                                                shard
+                                                Shard_snapshot_failure"
   shows "\<exists>snapshot_id index shard new history.
            result = Shard_snapshot_result
                         snapshot_id
@@ -269,17 +273,25 @@ proof -
                             (Some (Receive_shard_result result))
                             (system_sip sys')" by blast
       from sstep event have sstep_some: "shard_snapshotter_step
-                                 (system_shard sys)
-                                 (shard_view (system_common sys))
-                                 (Some result)
-                                 shard_after
-                                 shared_after"
+                                             (system_shard sys)
+                                             (shard_view (system_common sys))
+                                             (Some result)
+                                             shard_after
+                                             shared_after"
         by simp
       show ?thesis
-      proof (cases "\<exists>snapshot_id index shard. result = Shard_snapshot_result snapshot_id index shard Shard_snapshot_failure")
+      proof (cases "\<exists>snapshot_id index shard. result = Shard_snapshot_result
+                                                           snapshot_id
+                                                           index
+                                                           shard
+                                                           Shard_snapshot_failure")
       case True
       then obtain failed_snapshot failed_index failed_shard where
-        failure: "result = Shard_snapshot_result failed_snapshot failed_index failed_shard Shard_snapshot_failure" by blast
+        failure: "result = Shard_snapshot_result
+                               failed_snapshot
+                               failed_index
+                               failed_shard
+                               Shard_snapshot_failure" by blast
       have not_success: "\<forall>snapshot_id index shard generation. Some (Receive_shard_result result) \<noteq> Some (Receive_shard_result
           (Shard_snapshot_result snapshot_id index shard (Shard_snapshot_success generation)))"
         using failure by simp
@@ -288,9 +300,14 @@ proof -
       show ?thesis by (rule by_facts[OF facts refl])
       next
       case False
-      then have nonfailure: "\<forall>snapshot_id index shard. result \<noteq> Shard_snapshot_result snapshot_id index shard Shard_snapshot_failure"
+      then have nonfailure: "\<forall>snapshot_id index shard. result \<noteq> Shard_snapshot_result
+                                                                    snapshot_id
+                                                                    index
+                                                                    shard
+                                                                    Shard_snapshot_failure"
         by blast
-      from shard_result_report[OF sstep_some nonfailure] obtain snapshot_id index shard new history where
+      from shard_result_report[OF sstep_some nonfailure]
+      obtain snapshot_id index shard new history where
         result: "result = Shard_snapshot_result
                               snapshot_id
                               index

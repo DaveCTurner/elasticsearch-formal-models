@@ -341,10 +341,23 @@ next
                                           (system_shard sys')
                                           shared'"
       and common: "system_common sys' = shard_inject shared' (system_common sys)" by blast
-    then have "(\<exists>snapshot index shard new. report_shard_result snapshot index shard new (system_shard sys)
-                                               (shard_view (system_common sys)) (system_shard sys') shared')
-             \<or> (\<exists>snapshot index shard. fail_shard_snapshot snapshot index shard (system_shard sys)
-                                               (shard_view (system_common sys)) (system_shard sys') shared')"
+    then have "(\<exists>snapshot index shard new. report_shard_result
+                                               snapshot
+                                               index
+                                               shard
+                                               new
+                                               (system_shard sys)
+                                               (shard_view (system_common sys))
+                                               (system_shard sys')
+                                               shared')
+               \<or> (\<exists>snapshot index shard. fail_shard_snapshot
+                                             snapshot
+                                             index
+                                             shard
+                                             (system_shard sys)
+                                             (shard_view (system_common sys))
+                                             (system_shard sys')
+                                             shared')"
       unfolding shard_snapshotter_step_def by blast
     then have sub: "shard_protects (system_shard sys') shared'
         \<subseteq> shard_protects (system_shard sys) (shard_view (system_common sys))"

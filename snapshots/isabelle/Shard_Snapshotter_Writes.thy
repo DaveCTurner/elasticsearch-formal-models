@@ -421,8 +421,10 @@ lemma guarantee_after_failure:
     and current: "records (index, shard) = Some operation"
     and target: "shard_position_target operation = (snapshot, index, shard)"
     and records': "records' = records((index, shard) := None)"
-    and statuses': "shard_snapshot_statuses shared' = {status \<in> shard_snapshot_statuses shared.
-                                                          snapshot_status_target status \<noteq> (snapshot, index, shard)}"
+    and statuses': "shard_snapshot_statuses shared' = {status \<in> shard_snapshot_statuses
+                                                                    shared.
+                                                                    snapshot_status_target
+                                                                    status \<noteq> (snapshot, index, shard)}"
     and store_ext: "store_extends (shard_store shared) (shard_store shared')"
     and used: "chosen_uuids shared \<subseteq> chosen_uuids shared'"
     and new_names: "\<And>blob_name. shard_store shared blob_name = None \<Longrightarrow> shard_store shared' blob_name \<noteq> None
@@ -499,7 +501,8 @@ proof -
     proof (rule ccontr)
       assume "\<not> ?thesis"
       then have "shard_store shared (Shard_snapshot_blob other_index other_shard other_snapshot) = None" by simp
-      from new_names[OF this present] not_reported show False by blast
+      from new_names[OF this present] not_reported
+      show False by blast
     qed
     from owned[unfolded pending_snapshot_blobs_owned_def, rule_format, OF status present0]
     obtain other_operation where other_operation: "records (other_index, other_shard) = Some other_operation"
@@ -512,9 +515,10 @@ proof -
       with other_target target same have "other_snapshot = snapshot" by simp
       with not_reported same show False by simp
     qed
-    with other_operation other_target written records' show "\<exists>operation. records' (other_index, other_shard) = Some operation
-                                                             \<and> shard_position_target operation = (other_snapshot, other_index, other_shard)
-                                                             \<and> shard_position_written operation" by auto
+    with other_operation other_target written records'
+    show "\<exists>operation. records' (other_index, other_shard) = Some operation
+                      \<and> shard_position_target operation = (other_snapshot, other_index, other_shard)
+                      \<and> shard_position_written operation" by auto
   qed
   have generations': "pending_generations_ok shared'"
     unfolding pending_generations_ok_def
@@ -531,7 +535,11 @@ proof -
                    other_shard
                    (Shard_generation uuid)
                  \<in> shard_snapshot_statuses shared" by (rule snapshot_statuses_subset)
-    with generations show "shard_generation_blob_ok (shard_store shared') other_index other_shard uuid"
+    with generations show "shard_generation_blob_ok
+                               (shard_store shared')
+                               other_index
+                               other_shard
+                               uuid"
       using shard_generation_blob_ok_extends[OF store_ext]
       unfolding pending_generations_ok_def by blast
   qed
@@ -597,33 +605,80 @@ proof -
     | (write_generation) history new_generation reused new_files repository_store' where
       "records (index, shard) = Some (Write_generation snapshot index shard history)"
       "new_generation \<notin> chosen_uuids shared"
-      "(Write_failed, repository_store') \<in> write_blob False (Shard_generation_blob index shard new_generation)
-          (Shard_generation_content (with_added_snapshot history (snapshot_name_of snapshot) (reused \<union> new_files)))
-          (shard_store shared)"
+      "(Write_failed, repository_store') \<in> write_blob
+                                               False
+                                               (Shard_generation_blob index shard new_generation)
+                                               (Shard_generation_content (with_added_snapshot
+                                                                              history
+                                                                              (snapshot_name_of snapshot)
+                                                                              (reused \<union> new_files)))
+                                               (shard_store shared)"
       "records' = records((index, shard) := None)"
-      "shared' = answer_shard_status snapshot index shard
-                    (shared\<lparr>shard_store := repository_store',
-                       chosen_uuids := chosen_uuids shared \<union> insert new_generation (data_file_uuid ` new_files),
+      "shared' = answer_shard_status
+                     snapshot
+                     index
+                     shard
+                     (shared\<lparr>
+                       shard_store    := repository_store',
+                       chosen_uuids   := chosen_uuids shared \<union> insert new_generation (data_file_uuid ` new_files),
                        overwrote_blob := (overwrote_blob shared
-                                          \<or> shard_store shared (Shard_generation_blob index shard new_generation) \<noteq> None)\<rparr>)"
+                                          \<or> shard_store shared (Shard_generation_blob
+                                                                    index
+                                                                    shard
+                                                                    new_generation) \<noteq> None)
+                     \<rparr>)"
     | (upload) new_generation files outstanding history uuid repository_store' where
-      "records (index, shard) = Some (Upload_data snapshot index shard new_generation files outstanding history)"
+      "records (index, shard) = Some (Upload_data
+                                          snapshot
+                                          index
+                                          shard
+                                          new_generation
+                                          files
+                                          outstanding
+                                          history)"
       "uuid \<in> outstanding"
-      "(Write_failed, repository_store') \<in> write_blob False (Data_blob index shard uuid) Data_content (shard_store shared)"
+      "(Write_failed, repository_store') \<in> write_blob
+                                               False
+                                               (Data_blob index shard uuid)
+                                               Data_content
+                                               (shard_store shared)"
       "records' = records((index, shard) := None)"
-      "shared' = answer_shard_status snapshot index shard
-                    (shared\<lparr>shard_store := repository_store',
+      "shared' = answer_shard_status
+                     snapshot
+                     index
+                     shard
+                     (shared\<lparr>
+                       shard_store    := repository_store',
                        overwrote_blob := (overwrote_blob shared
-                                          \<or> shard_store shared (Data_blob index shard uuid) \<noteq> None)\<rparr>)"
+                                          \<or> shard_store shared (Data_blob index shard uuid) \<noteq> None)
+                     \<rparr>)"
     | (snapshot_blob) new_generation files history repository_store' where
-      "records (index, shard) = Some (Upload_data snapshot index shard new_generation files {} history)"
-      "(Write_failed, repository_store') \<in> write_blob False (Shard_snapshot_blob index shard snapshot)
-          (Shard_snapshot_content files) (shard_store shared)"
+      "records (index, shard) = Some (Upload_data
+                                          snapshot
+                                          index
+                                          shard
+                                          new_generation
+                                          files
+                                          {}
+                                          history)"
+      "(Write_failed, repository_store') \<in> write_blob
+                                               False
+                                               (Shard_snapshot_blob index shard snapshot)
+                                               (Shard_snapshot_content files)
+                                               (shard_store shared)"
       "records' = records((index, shard) := None)"
-      "shared' = answer_shard_status snapshot index shard
-                    (shared\<lparr>shard_store := repository_store',
+      "shared' = answer_shard_status
+                     snapshot
+                     index
+                     shard
+                     (shared\<lparr>
+                       shard_store    := repository_store',
                        overwrote_blob := (overwrote_blob shared
-                                          \<or> shard_store shared (Shard_snapshot_blob index shard snapshot) \<noteq> None)\<rparr>)"
+                                          \<or> shard_store shared (Shard_snapshot_blob
+                                                                    index
+                                                                    shard
+                                                                    snapshot) \<noteq> None)
+                     \<rparr>)"
     unfolding fail_shard_snapshot_def fail_read_history_def fail_write_generation_def
       fail_upload_data_def fail_write_shard_level_snapshot_blob_def by blast
   then show ?thesis
@@ -632,8 +687,10 @@ proof -
     show ?thesis
     proof (rule guarantee_after_failure[OF guarantee read(1) _ read(2)])
       show "shard_position_target (Read_history snapshot index shard previous) = (snapshot, index, shard)" by simp
-      show "shard_snapshot_statuses shared' = {status \<in> shard_snapshot_statuses shared.
-              snapshot_status_target status \<noteq> (snapshot, index, shard)}"
+      show "shard_snapshot_statuses shared' = {status \<in> shard_snapshot_statuses
+                                                            shared.
+                                                            snapshot_status_target
+                                                            status \<noteq> (snapshot, index, shard)}"
         using read(3) by (simp add: answer_shard_status_def)
       show "store_extends (shard_store shared) (shard_store shared')"
         using read(3) by (simp add: answer_shard_status_def store_extends_refl)
@@ -657,7 +714,8 @@ proof -
       show False by simp
     qed
     from failed_write_cases[OF write_generation(3) absent]
-    have cases: "repository_store' = shard_store shared \<or> (\<exists>new_content. repository_store' = (shard_store shared)(?name \<mapsto> new_content))" .
+    have cases: "repository_store' = shard_store shared
+                 \<or> (\<exists>new_content. repository_store' = (shard_store shared)(?name \<mapsto> new_content))" .
     from failed_write_extends[OF cases absent] have extends: "store_extends (shard_store shared) repository_store'" .
     have store_eq: "shard_store shared' = repository_store'" using write_generation(5) by (simp add: answer_shard_status_def)
     have chosen_eq: "chosen_uuids shared' = chosen_uuids shared \<union> insert new_generation (data_file_uuid ` new_files)"
@@ -665,8 +723,10 @@ proof -
     show ?thesis
     proof (rule guarantee_after_failure[OF guarantee write_generation(1) _ write_generation(4)])
       show "shard_position_target (Write_generation snapshot index shard history) = (snapshot, index, shard)" by simp
-      show "shard_snapshot_statuses shared' = {status \<in> shard_snapshot_statuses shared.
-              snapshot_status_target status \<noteq> (snapshot, index, shard)}"
+      show "shard_snapshot_statuses shared' = {status \<in> shard_snapshot_statuses
+                                                            shared.
+                                                            snapshot_status_target
+                                                            status \<noteq> (snapshot, index, shard)}"
         using write_generation(5) by (simp add: answer_shard_status_def)
       show "store_extends (shard_store shared) (shard_store shared')" using extends store_eq by simp
       show "chosen_uuids shared \<subseteq> chosen_uuids shared'" using chosen_eq by blast
@@ -675,30 +735,44 @@ proof -
       assume "shard_store shared blob_name = None" "shard_store shared' blob_name \<noteq> None"
       with cases store_eq have "blob_name = ?name" by (auto split: if_splits)
       then show "blob_shard blob_name = Some (index, shard)
-            \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared')
-            \<and> (\<forall>other_snapshot other_index other_shard.
-                 blob_name = Shard_snapshot_blob other_index other_shard other_snapshot
-                 \<longrightarrow> (other_snapshot, other_index, other_shard) = (snapshot, index, shard))"
+                 \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared')
+                 \<and> (\<forall>other_snapshot other_index other_shard.
+                      blob_name = Shard_snapshot_blob other_index other_shard other_snapshot
+                      \<longrightarrow> (other_snapshot, other_index, other_shard) = (snapshot, index, shard))"
         using chosen_eq by simp
     qed
   next
     case upload
     let ?name = "Data_blob index shard uuid"
-    from shard_guarantee_sound[OF guarantee upload(1)] have sound: "shard_record_sound (index, shard)
-        (Upload_data snapshot index shard new_generation files outstanding history) shared" .
+    from shard_guarantee_sound[OF guarantee upload(1)]
+    have sound: "shard_record_sound
+                     (index, shard)
+                     (Upload_data snapshot index shard new_generation files outstanding history)
+                     shared" .
     then have absent: "shard_store shared ?name = None" and chosen: "uuid \<in> chosen_uuids shared"
       using upload(2) by (auto simp: shard_record_sound_def)
     from failed_write_cases[OF upload(3) absent]
-    have cases: "repository_store' = shard_store shared \<or> (\<exists>new_content. repository_store' = (shard_store shared)(?name \<mapsto> new_content))" .
+    have cases: "repository_store' = shard_store shared
+                 \<or> (\<exists>new_content. repository_store' = (shard_store shared)(?name \<mapsto> new_content))" .
     from failed_write_extends[OF cases absent] have extends: "store_extends (shard_store shared) repository_store'" .
     have store_eq: "shard_store shared' = repository_store'" using upload(5) by (simp add: answer_shard_status_def)
     have chosen_eq: "chosen_uuids shared' = chosen_uuids shared" using upload(5) by (simp add: answer_shard_status_def)
     show ?thesis
     proof (rule guarantee_after_failure[OF guarantee upload(1) _ upload(4)])
-      show "shard_position_target (Upload_data snapshot index shard new_generation files outstanding history)
-            = (snapshot, index, shard)" by simp
-      show "shard_snapshot_statuses shared' = {status \<in> shard_snapshot_statuses shared.
-              snapshot_status_target status \<noteq> (snapshot, index, shard)}"
+      show "shard_position_target (Upload_data
+                                       snapshot
+                                       index
+                                       shard
+                                       new_generation
+                                       files
+                                       outstanding
+                                       history)
+            =
+             (snapshot, index, shard)" by simp
+      show "shard_snapshot_statuses shared' = {status \<in> shard_snapshot_statuses
+                                                            shared.
+                                                            snapshot_status_target
+                                                            status \<noteq> (snapshot, index, shard)}"
         using upload(5) by (simp add: answer_shard_status_def)
       show "store_extends (shard_store shared) (shard_store shared')" using extends store_eq by simp
       show "chosen_uuids shared \<subseteq> chosen_uuids shared'" using chosen_eq by simp
@@ -707,17 +781,20 @@ proof -
       assume "shard_store shared blob_name = None" "shard_store shared' blob_name \<noteq> None"
       with cases store_eq have "blob_name = ?name" by (auto split: if_splits)
       then show "blob_shard blob_name = Some (index, shard)
-            \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared')
-            \<and> (\<forall>other_snapshot other_index other_shard.
-                 blob_name = Shard_snapshot_blob other_index other_shard other_snapshot
-                 \<longrightarrow> (other_snapshot, other_index, other_shard) = (snapshot, index, shard))"
+                 \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared')
+                 \<and> (\<forall>other_snapshot other_index other_shard.
+                      blob_name = Shard_snapshot_blob other_index other_shard other_snapshot
+                      \<longrightarrow> (other_snapshot, other_index, other_shard) = (snapshot, index, shard))"
         using chosen_eq chosen by simp
     qed
   next
     case snapshot_blob
     let ?name = "Shard_snapshot_blob index shard snapshot"
-    from shard_guarantee_sound[OF guarantee snapshot_blob(1)] have sound: "shard_record_sound (index, shard)
-        (Upload_data snapshot index shard new_generation files {} history) shared" .
+    from shard_guarantee_sound[OF guarantee snapshot_blob(1)]
+    have sound: "shard_record_sound
+                     (index, shard)
+                     (Upload_data snapshot index shard new_generation files {} history)
+                     shared" .
     then obtain previous where status: "Init_shard_snapshot_status snapshot index shard previous \<in> shard_snapshot_statuses shared"
       by (auto simp: shard_record_sound_def shard_assigned_def)
     have absent: "shard_store shared ?name = None"
@@ -727,7 +804,8 @@ proof -
       show False by auto
     qed
     from failed_write_cases[OF snapshot_blob(2) absent]
-    have cases: "repository_store' = shard_store shared \<or> (\<exists>new_content. repository_store' = (shard_store shared)(?name \<mapsto> new_content))" .
+    have cases: "repository_store' = shard_store shared
+                 \<or> (\<exists>new_content. repository_store' = (shard_store shared)(?name \<mapsto> new_content))" .
     from failed_write_extends[OF cases absent] have extends: "store_extends (shard_store shared) repository_store'" .
     have store_eq: "shard_store shared' = repository_store'" using snapshot_blob(4) by (simp add: answer_shard_status_def)
     have chosen_eq: "chosen_uuids shared' = chosen_uuids shared" using snapshot_blob(4) by (simp add: answer_shard_status_def)
@@ -735,8 +813,10 @@ proof -
     proof (rule guarantee_after_failure[OF guarantee snapshot_blob(1) _ snapshot_blob(3)])
       show "shard_position_target (Upload_data snapshot index shard new_generation files {} history)
             = (snapshot, index, shard)" by simp
-      show "shard_snapshot_statuses shared' = {status \<in> shard_snapshot_statuses shared.
-              snapshot_status_target status \<noteq> (snapshot, index, shard)}"
+      show "shard_snapshot_statuses shared' = {status \<in> shard_snapshot_statuses
+                                                            shared.
+                                                            snapshot_status_target
+                                                            status \<noteq> (snapshot, index, shard)}"
         using snapshot_blob(4) by (simp add: answer_shard_status_def)
       show "store_extends (shard_store shared) (shard_store shared')" using extends store_eq by simp
       show "chosen_uuids shared \<subseteq> chosen_uuids shared'" using chosen_eq by simp
@@ -745,10 +825,10 @@ proof -
       assume "shard_store shared blob_name = None" "shard_store shared' blob_name \<noteq> None"
       with cases store_eq have "blob_name = ?name" by (auto split: if_splits)
       then show "blob_shard blob_name = Some (index, shard)
-            \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared')
-            \<and> (\<forall>other_snapshot other_index other_shard.
-                 blob_name = Shard_snapshot_blob other_index other_shard other_snapshot
-                 \<longrightarrow> (other_snapshot, other_index, other_shard) = (snapshot, index, shard))"
+                 \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared')
+                 \<and> (\<forall>other_snapshot other_index other_shard.
+                      blob_name = Shard_snapshot_blob other_index other_shard other_snapshot
+                      \<longrightarrow> (other_snapshot, other_index, other_shard) = (snapshot, index, shard))"
         by simp
     qed
   qed
@@ -765,14 +845,16 @@ lemma fail_shard_snapshot_effect:
   assumes "fail_shard_snapshot snapshot index shard records shared records' shared'"
   shows "(\<exists>operation. records (index, shard) = Some operation
                       \<and> shard_position_target operation = (snapshot, index, shard))
-    \<and> records' = records((index, shard) := None)
-    \<and> shard_snapshot_statuses shared' = {status \<in> shard_snapshot_statuses shared.
-                                           snapshot_status_target status \<noteq> (snapshot, index, shard)}
-    \<and> chosen_uuids shared \<subseteq> chosen_uuids shared'
-    \<and> (shard_store shared' = shard_store shared
-       \<or> (\<exists>blob_name content. shard_store shared' = (shard_store shared)(blob_name \<mapsto> content)
-                              \<and> blob_shard blob_name = Some (index, shard)
-                              \<and> (shard_store shared blob_name \<noteq> None \<longrightarrow> overwrote_blob shared')))"
+         \<and> records' = records((index, shard) := None)
+         \<and> shard_snapshot_statuses shared' = {status \<in> shard_snapshot_statuses
+                                                           shared.
+                                                           snapshot_status_target
+                                                           status \<noteq> (snapshot, index, shard)}
+         \<and> chosen_uuids shared \<subseteq> chosen_uuids shared'
+         \<and> (shard_store shared' = shard_store shared
+            \<or> (\<exists>blob_name content. shard_store shared' = (shard_store shared)(blob_name \<mapsto> content)
+                                   \<and> blob_shard blob_name = Some (index, shard)
+                                   \<and> (shard_store shared blob_name \<noteq> None \<longrightarrow> overwrote_blob shared')))"
   using assms unfolding fail_shard_snapshot_def
 proof (elim disjE)
   assume "fail_read_history snapshot index shard records shared records' shared'"
@@ -781,37 +863,83 @@ next
   assume "fail_write_generation snapshot index shard records shared records' shared'"
   then obtain history new_generation reused new_files repository_store' where
     "records (index, shard) = Some (Write_generation snapshot index shard history)"
-    and written: "(Write_failed, repository_store') \<in> write_blob False (Shard_generation_blob index shard new_generation)
-          (Shard_generation_content (with_added_snapshot history (snapshot_name_of snapshot) (reused \<union> new_files)))
-          (shard_store shared)"
+    and written: "(Write_failed, repository_store') \<in> write_blob
+                                                          False
+                                                          (Shard_generation_blob
+                                                               index
+                                                               shard
+                                                               new_generation)
+                                                          (Shard_generation_content (with_added_snapshot
+                                                                                         history
+                                                                                         (snapshot_name_of snapshot)
+                                                                                         (reused \<union> new_files)))
+                                                          (shard_store shared)"
     and "records' = records((index, shard) := None)"
-    and "shared' = answer_shard_status snapshot index shard (shared\<lparr>shard_store := repository_store',
-                       chosen_uuids := chosen_uuids shared \<union> insert new_generation (data_file_uuid ` new_files),
-                       overwrote_blob := (overwrote_blob shared
-                                          \<or> shard_store shared (Shard_generation_blob index shard new_generation) \<noteq> None)\<rparr>)"
+    and "shared' = answer_shard_status
+                       snapshot
+                       index
+                       shard
+                       (shared\<lparr>
+                         shard_store    := repository_store',
+                         chosen_uuids   := chosen_uuids shared \<union> insert new_generation (data_file_uuid ` new_files),
+                         overwrote_blob := (overwrote_blob shared
+                                            \<or> shard_store shared (Shard_generation_blob
+                                                                      index
+                                                                      shard
+                                                                      new_generation) \<noteq> None)
+                       \<rparr>)"
     unfolding fail_write_generation_def by blast
   with failed_write_frame[OF written] show ?thesis unfolding answer_shard_status_def by auto
 next
   assume "fail_upload_data snapshot index shard records shared records' shared'"
   then obtain new_generation files outstanding history file_uuid repository_store' where
-    "records (index, shard) = Some (Upload_data snapshot index shard new_generation files outstanding history)"
-    and written: "(Write_failed, repository_store') \<in> write_blob False (Data_blob index shard file_uuid) Data_content (shard_store shared)"
+    "records (index, shard) = Some (Upload_data
+                                        snapshot
+                                        index
+                                        shard
+                                        new_generation
+                                        files
+                                        outstanding
+                                        history)"
+    and written: "(Write_failed, repository_store') \<in> write_blob
+                                                          False
+                                                          (Data_blob index shard file_uuid)
+                                                          Data_content
+                                                          (shard_store shared)"
     and "records' = records((index, shard) := None)"
-    and "shared' = answer_shard_status snapshot index shard (shared\<lparr>shard_store := repository_store',
-                       overwrote_blob := (overwrote_blob shared
-                                          \<or> shard_store shared (Data_blob index shard file_uuid) \<noteq> None)\<rparr>)"
+    and "shared' = answer_shard_status
+                       snapshot
+                       index
+                       shard
+                       (shared\<lparr>
+                         shard_store    := repository_store',
+                         overwrote_blob := (overwrote_blob shared
+                                            \<or> shard_store shared (Data_blob index shard file_uuid) \<noteq> None)
+                       \<rparr>)"
     unfolding fail_upload_data_def by blast
   with failed_write_frame[OF written] show ?thesis unfolding answer_shard_status_def by auto
 next
   assume "fail_write_shard_level_snapshot_blob snapshot index shard records shared records' shared'"
   then obtain new_generation files history repository_store' where
     "records (index, shard) = Some (Upload_data snapshot index shard new_generation files {} history)"
-    and written: "(Write_failed, repository_store') \<in> write_blob False (Shard_snapshot_blob index shard snapshot)
-          (Shard_snapshot_content files) (shard_store shared)"
+    and written: "(Write_failed, repository_store') \<in> write_blob
+                                                          False
+                                                          (Shard_snapshot_blob index shard snapshot)
+                                                          (Shard_snapshot_content files)
+                                                          (shard_store shared)"
     and "records' = records((index, shard) := None)"
-    and "shared' = answer_shard_status snapshot index shard (shared\<lparr>shard_store := repository_store',
-                       overwrote_blob := (overwrote_blob shared
-                                          \<or> shard_store shared (Shard_snapshot_blob index shard snapshot) \<noteq> None)\<rparr>)"
+    and "shared' = answer_shard_status
+                       snapshot
+                       index
+                       shard
+                       (shared\<lparr>
+                         shard_store    := repository_store',
+                         overwrote_blob := (overwrote_blob shared
+                                            \<or> shard_store shared (Shard_snapshot_blob
+                                                                      index
+                                                                      shard
+                                                                      snapshot) \<noteq> None)
+                       \<rparr>)"
     unfolding fail_write_shard_level_snapshot_blob_def by blast
   with failed_write_frame[OF written] show ?thesis unfolding answer_shard_status_def by auto
 qed

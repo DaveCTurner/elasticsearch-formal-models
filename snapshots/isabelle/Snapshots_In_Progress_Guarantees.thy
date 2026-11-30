@@ -514,7 +514,8 @@ proof -
           proof
             assume "init_entry = entry"
             with init_shard have "shards entry key = Some (Shard_init generation)" by simp
-            with completed_not_init[OF finished_completed, of key generation] show False by simp
+            with completed_not_init[OF finished_completed, of key generation]
+            show False by simp
           qed
           with \<open>init_entry \<in> set (entries state)\<close> finalize_snapshot_done
           have "init_entry \<in> set before \<union> set after" by auto
@@ -592,7 +593,8 @@ proof -
           proof
             assume "init_entry = entry"
             with init_shard have "shards entry key = Some (Shard_init init_generation)" by simp
-            with completed_not_init[OF finished_completed, of key init_generation] show False by simp
+            with completed_not_init[OF finished_completed, of key init_generation]
+            show False by simp
           qed
           with \<open>init_entry \<in> set (entries state)\<close> finalize_snapshot_failed
           have "init_entry \<in> set before \<union> set after" by auto
