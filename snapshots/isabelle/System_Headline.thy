@@ -249,16 +249,26 @@ text \<open>
 
 theorem repository_cleanup_list_unreferenced:
   assumes "system_reachable sys" and "repository_cleanup_ready sys old"
-    and "repository_cleanup_removals (system_store (system_common sys)) old (safe_generation (system_sip sys))
-           (held_indices (system_sip sys)) = (blobs, containers)"
+    and "repository_cleanup_removals
+             (system_store (system_common sys))
+             old
+             (safe_generation (system_sip sys))
+             (held_indices (system_sip sys))
+         =
+          (blobs, containers)"
   shows "blobs \<inter> reachable_blobs (system_store (system_common sys)) old = {}"
   using assms(3) stale_root_blobs_unreferenced
   by (auto simp: repository_cleanup_removals_def)
 
 theorem repository_cleanup_containers_unprotected:
   assumes "system_reachable sys" and "repository_cleanup_ready sys old"
-    and "repository_cleanup_removals (system_store (system_common sys)) old (safe_generation (system_sip sys))
-           (held_indices (system_sip sys)) = (blobs, containers)"
+    and "repository_cleanup_removals
+             (system_store (system_common sys))
+             old
+             (safe_generation (system_sip sys))
+             (held_indices (system_sip sys))
+         =
+          (blobs, containers)"
     and "index \<in> containers" and "blob_index blob_name = Some index"
   shows "blob_name \<notin> system_protected (removal_shared_of sys)"
 proof
@@ -269,12 +279,14 @@ proof
   from guarantee have shard_g: "shard_guarantee (system_shard sys) (shard_view (system_common sys))"
     and restore_g: "restore_guarantee (system_restore sys) (restore_view (system_common sys))"
     by (simp_all add: system_guarantee_def)
-  from protected_blob_index_live[OF shard_g restore_g base protected assms(5)] have live_index: "index \<in> live_indices sys" .
+  from protected_blob_index_live[OF shard_g restore_g base protected assms(5)]
+  have live_index: "index \<in> live_indices sys" .
   from base have register: "link_register_safe sys" and records: "link_records_active sys"
     and rows: "link_restore_rows sys" and minted: "link_store_minted sys"
     by (simp_all add: live_set_base_def container_links_def)
   have "index \<in> cleanup_dropped sys" using assms(2,3,4) by (auto simp: cleanup_dropped_def)
-  from cleanup_dropped_ok[OF guarantee register records rows minted this] live_index show False by blast
+  from cleanup_dropped_ok[OF guarantee register records rows minted this] live_index
+  show False by blast
 qed
 
 theorem repository_cleanup_keeps_restorable_blobs:
