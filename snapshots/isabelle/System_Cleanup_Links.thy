@@ -169,7 +169,8 @@ proof (intro allI impI)
       assume fsame: "system_finalize sys' = system_finalize sys"
       from fsame newf have fold: "system_finalize sys = Some fposition'" by simp
       have present: "system_delete sys' \<noteq> None" using newd by simp
-      from system_step_delete_copy[OF step present] show False
+      from system_step_delete_copy[OF step present]
+      show False
       proof (rule disjE)
         assume "system_delete sys' = system_delete sys
                 \<and> (repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)

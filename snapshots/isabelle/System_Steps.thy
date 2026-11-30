@@ -260,9 +260,16 @@ text \<open>
 definition failed_delete_orphans ::
   "delete_local \<Rightarrow> repository_blob_store \<Rightarrow> repository_blob_store \<Rightarrow> blob_name set"
   where "failed_delete_orphans local before after =
-    ({Shard_generation_blob (fst key) (snd key) uuid | key rewrite_map uuid files names.
-        (\<exists>run. local = Some (Rewrite_shards run rewrite_map))
-        \<and> rewrite_map key = Some (Shard_rewritten (Updated_shard_generation uuid) files names)}
+    ({Shard_generation_blob (fst key) (snd key) uuid | key
+                                                           rewrite_map
+                                                           uuid
+                                                           files
+                                                           names.
+                                                           (\<exists>run. local = Some (Rewrite_shards run rewrite_map))
+                                                       \<and> rewrite_map key = Some (Shard_rewritten
+                                                                                     (Updated_shard_generation uuid)
+                                                                                     files
+                                                                                     names)}
      \<union> {blob. after blob \<noteq> None \<and> before blob = None})"
 
 subsection \<open>The step relation\<close>
@@ -376,18 +383,21 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
          \<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Finalize_component, Sip_component} sys sys'"
   | delete_write_failed:
-      "\<lbrakk> delete_write_shard_generation_failed key
+      "\<lbrakk> delete_write_shard_generation_failed
+             key
              (system_delete sys)
              (delete_view (system_common sys))
              delete_after shared_after;
          sip_step (system_sip sys) (Some Receive_delete_failed) sip_after;
          sys' = sys\<lparr>
-           system_delete := delete_after,
-           system_sip    := sip_after,
+           system_delete  := delete_after,
+           system_sip     := sip_after,
            system_orphans := system_orphans sys
-                             \<union> failed_delete_orphans (system_delete sys)
-                                   (delete_store (delete_view (system_common sys))) (delete_store shared_after),
-           system_common := delete_inject shared_after (system_common sys)
+                             \<union> failed_delete_orphans
+                                   (system_delete sys)
+                                   (delete_store (delete_view (system_common sys)))
+                                   (delete_store shared_after),
+           system_common  := delete_inject shared_after (system_common sys)
          \<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Delete_component, Sip_component} sys sys'"
   | root_request_finalize:

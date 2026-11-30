@@ -101,7 +101,8 @@ proof -
                   shared_after"
       and "system_common sys' = delete_inject shared_after (system_common sys)"
       by (auto simp: delete_writes_def)
-    with delete_fault_step_store(1)[OF delete_g step'] show ?thesis
+    with delete_fault_step_store(1)[OF delete_g step']
+    show ?thesis
       by (auto simp: delete_inject_def delete_view_def)
   next
     assume "removal_writes participants sys sys'"

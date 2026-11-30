@@ -172,25 +172,25 @@ lemma system_step_delete_cases:
                        \<and> system_common sys' = system_common sys
                        \<and> Root_component \<notin> participants)
          \<or> (\<exists>key shared'. delete_write_shard_generation_failed
-                                  key
-                                  (system_delete sys)
-                                  (delete_view (system_common sys))
-                                  (system_delete sys')
-                                  shared'
-                              \<and> system_common sys' = delete_inject shared' (system_common sys)
-                              \<and> Root_component \<notin> participants)
+                              key
+                              (system_delete sys)
+                              (delete_view (system_common sys))
+                              (system_delete sys')
+                              shared'
+                          \<and> system_common sys' = delete_inject shared' (system_common sys)
+                          \<and> Root_component \<notin> participants)
          \<or> Removal_component \<in> participants"
   using assms
 proof (cases rule: system_step.cases)
   case (delete_write_failed key delete_after shared_after sip_after)
   have "\<exists>key shared'. delete_write_shard_generation_failed
-                         key
-                         (system_delete sys)
-                         (delete_view (system_common sys))
-                         (system_delete sys')
-                         shared'
-                     \<and> system_common sys' = delete_inject shared' (system_common sys)
-                     \<and> Root_component \<notin> participants"
+                          key
+                          (system_delete sys)
+                          (delete_view (system_common sys))
+                          (system_delete sys')
+                          shared'
+                      \<and> system_common sys' = delete_inject shared' (system_common sys)
+                      \<and> Root_component \<notin> participants"
     using delete_write_failed
     by (intro exI[of _ key] exI[of _ shared_after] conjI) auto
   then show ?thesis by blast

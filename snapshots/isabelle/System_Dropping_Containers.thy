@@ -328,19 +328,19 @@ next
     position: "local = Some (Rewrite_shards run rewrite_map)"
     and rewrite: "rewrite_map shard_key = Some (Shard_read names entries)"
     and written: "(Write_failed, repository_store') \<in> write_blob
-                                                             False
-                                                             (Shard_generation_blob
-                                                                  (fst shard_key)
-                                                                  (snd shard_key)
-                                                                  new_uuid)
-                                                             (Shard_generation_content
-                                                                (retain_entries
-                                                                   (surviving_names
-                                                                        (run_old run)
-                                                                        (run_targets run)
-                                                                        (fst shard_key))
-                                                                   entries))
-                                                             (delete_store shared)"
+                                                          False
+                                                          (Shard_generation_blob
+                                                               (fst shard_key)
+                                                               (snd shard_key)
+                                                               new_uuid)
+                                                          (Shard_generation_content
+                                                             (retain_entries
+                                                                (surviving_names
+                                                                     (run_old run)
+                                                                     (run_targets run)
+                                                                     (fst shard_key))
+                                                                entries))
+                                                          (delete_store shared)"
     and "delete_store shared' = repository_store'"
     unfolding delete_write_shard_generation_failed_def by auto
   from assms(1) position have ok: "delete_position_ok shared (Rewrite_shards run rewrite_map)"
@@ -488,8 +488,12 @@ next
     by (cases blob_name) (auto simp: root_inject_def root_view_def split: if_splits)
 next
   case (delete_write_failed key delete_after shared_after sip_after)
-  have step: "delete_fault_step (system_delete sys) (delete_view (system_common sys))
-      (Some (Delete_reported Delete_failed)) delete_after shared_after"
+  have step: "delete_fault_step
+                  (system_delete sys)
+                  (delete_view (system_common sys))
+                  (Some (Delete_reported Delete_failed))
+                  delete_after
+                  shared_after"
     unfolding delete_fault_step_def using delete_write_failed(2) by blast
   from delete_write_failed(4) assms(4,5)
   have "delete_store shared_after blob_name \<noteq> delete_store (delete_view (system_common sys)) blob_name"

@@ -791,7 +791,8 @@ proof (cases rule: system_step.cases)
   with delete_report(3,4) show ?thesis by simp
 next
   case (delete_write_failed key delete_after shared_after sip_after)
-  from dc_g3_failed_delete_ends[OF delete_write_failed(2)] have "delete_after = None" by simp
+  from dc_g3_failed_delete_ends[OF delete_write_failed(2)]
+  have "delete_after = None" by simp
   with after delete_write_failed(4) show ?thesis by simp
 qed (use before after in \<open>simp_all, (auto dest: delete_step_emit)+\<close>)
 
@@ -881,7 +882,8 @@ proof (intro allI impI)
     next
       case False
       have present: "system_delete sys' \<noteq> None" using after by simp
-      from system_step_delete_move[OF step] False present obtain event shared' where
+      from system_step_delete_move[OF step] False present
+      obtain event shared' where
         dstep: "delete_step
                     (system_delete sys)
                     (delete_view (system_common sys))

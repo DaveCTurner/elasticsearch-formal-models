@@ -216,7 +216,8 @@ proof
 next
   assume "\<exists>index shard uuid content.
       delete_store shared (Shard_generation_blob index shard uuid) = None
-      \<and> uuid \<notin> chosen_uuids shared \<and> uuid \<in> chosen_uuids shared'
+      \<and> uuid \<notin> chosen_uuids shared
+      \<and> uuid \<in> chosen_uuids shared'
       \<and> delete_store shared' = (delete_store shared)(Shard_generation_blob index shard uuid \<mapsto> content)
       \<and> content_fits (Shard_generation_blob index shard uuid) content"
   then obtain index shard uuid content where
@@ -328,7 +329,8 @@ proof -
                   shared_after"
       and "system_common sys' = delete_inject shared_after (system_common sys)"
       by (auto simp: delete_writes_def)
-    with delete_fault_step_typed[OF step' delete_g] store show ?thesis
+    with delete_fault_step_typed[OF step' delete_g] store
+    show ?thesis
       by (auto simp: link_store_typed_def delete_inject_def delete_view_def)
   next
     assume "removal_writes participants sys sys'"

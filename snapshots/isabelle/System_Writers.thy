@@ -585,23 +585,29 @@ proof -
     with fresh show False by blast
   qed
   have effect: "repository_store' = delete_store shared
-      \<or> repository_store' = (delete_store shared)(Shard_generation_blob (fst key) (snd key) new_uuid
-          \<mapsto> Shard_generation_content
-                (retain_entries (surviving_names (run_old run) (run_targets run) (fst key)) entries))"
+                \<or> repository_store' = (delete_store shared)(Shard_generation_blob
+                                                                (fst key)
+                                                                (snd key)
+                                                                new_uuid
+                    \<mapsto> Shard_generation_content
+                          (retain_entries (surviving_names (run_old run) (run_targets run) (fst key)) entries))"
     using write_blob_store_cases[OF written] by (auto simp: write_blob_effect_def)
   show "delete_store shared' = delete_store shared
-         \<or> (\<exists>index shard uuid content.
-               delete_store shared (Shard_generation_blob index shard uuid) = None
-               \<and> uuid \<notin> chosen_uuids shared
-               \<and> uuid \<in> chosen_uuids shared'
-               \<and> delete_store shared'
-                   = (delete_store shared)(Shard_generation_blob index shard uuid \<mapsto> content)
-               \<and> content_fits (Shard_generation_blob index shard uuid) content)"
+        \<or> (\<exists>index shard uuid content.
+              delete_store shared (Shard_generation_blob index shard uuid) = None
+              \<and> uuid \<notin> chosen_uuids shared
+              \<and> uuid \<in> chosen_uuids shared'
+              \<and> delete_store shared'
+                  = (delete_store shared)(Shard_generation_blob index shard uuid \<mapsto> content)
+              \<and> content_fits (Shard_generation_blob index shard uuid) content)"
   proof (rule disjE[OF effect])
     assume "repository_store' = delete_store shared"
     then show ?thesis using shared' by simp
   next
-    assume store: "repository_store' = (delete_store shared)(Shard_generation_blob (fst key) (snd key) new_uuid
+    assume store: "repository_store' = (delete_store shared)(Shard_generation_blob
+                                                                 (fst key)
+                                                                 (snd key)
+                                                                 new_uuid
           \<mapsto> Shard_generation_content
                 (retain_entries (surviving_names (run_old run) (run_targets run) (fst key)) entries))"
     show ?thesis
@@ -648,7 +654,8 @@ proof (elim disjE conjE exE)
     then show ?thesis by simp
   next
     assume "\<exists>index shard uuid content.
-      uuid \<notin> chosen_uuids shared \<and> uuid \<in> chosen_uuids shared'
+      uuid \<notin> chosen_uuids shared
+      \<and> uuid \<in> chosen_uuids shared'
       \<and> delete_store shared' = (delete_store shared)(Shard_generation_blob index shard uuid \<mapsto> content)
       \<and> content_fits (Shard_generation_blob index shard uuid) content"
     then obtain index shard uuid content where

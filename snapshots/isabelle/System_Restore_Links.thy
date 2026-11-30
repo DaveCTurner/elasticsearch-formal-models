@@ -501,7 +501,8 @@ lemma system_step_delete_move:
   using assms
 proof (cases rule: system_step.cases)
   case (delete_write_failed key delete_after shared_after sip_after)
-  from dc_g3_failed_delete_ends[OF delete_write_failed(2)] have "delete_after = None" by simp
+  from dc_g3_failed_delete_ends[OF delete_write_failed(2)]
+  have "delete_after = None" by simp
   with delete_write_failed assms(3) show ?thesis by simp
 qed auto
 
@@ -750,7 +751,8 @@ proof -
     from delete_step_listed_none[OF dstep] eq show ?thesis by (simp add: link_delete_targets_def)
   next
     case (delete_write_failed key delete_after shared_after sip_after)
-    from dc_g3_failed_delete_ends[OF delete_write_failed(2)] have "delete_after = None" by simp
+    from dc_g3_failed_delete_ends[OF delete_write_failed(2)]
+    have "delete_after = None" by simp
   with delete_write_failed show ?thesis by (simp add: link_delete_targets_def)
   qed (use assms(2) in \<open>auto simp: link_delete_targets_def\<close>)
 qed
