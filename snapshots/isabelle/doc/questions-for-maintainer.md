@@ -26,3 +26,7 @@ Status: open. Model assumption: accepted leak (history entries drawn from snapsh
 
 See JAVA-13 in `JAVA_ISSUES.md` for the trace. The model assumes a restore only starts when no root blob lies above the safe generation (A13). Is the real behaviour that a restore reads the safe data while a later `index-N+1` exists? Does the restore's in-use marker protect blobs of snapshots that were deleted by an ambiguous delete? Status: open. Model assumption: A13.
 
+## Q5. After an ambiguous finalize and the JAVA-6 resolution, can two snapshots of the same name reach the repository data? (raised in M7.1; JAVA-14 candidate)
+
+See JAVA-14. The create-time name check is not repeated at finalize and `RepositoryData.addSnapshot` dedups by UUID only. Is it intended that a second create of a name whose first snapshot's root blob landed (ambiguous) can finalize, leaving two snapshots named alike? The model assumes (A14) that a create refuses the name of a snapshot in an unresolved root. Status: open.
+
