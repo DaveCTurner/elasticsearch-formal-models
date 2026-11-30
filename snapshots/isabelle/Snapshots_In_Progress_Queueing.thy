@@ -933,4 +933,92 @@ proof -
 qed
 
 
+
+subsection \<open>The abort drops queued links\<close>
+
+text \<open>
+  The abort of a snapshot removes queued shards from the chains (an entry with only queued shards,
+  and the queued shards of an aborted entry) and changes nothing else. @{const drops_queued} says that
+  one chain is the other with some queued links dropped. The queueing clauses survive that.
+\<close>
+
+lemma drops_queued_subset: "drops_queued xs ys \<Longrightarrow> set ys \<subseteq> set xs"
+  by (induction rule: drops_queued.induct) auto
+
+lemma drops_queued_kept: "drops_queued xs ys \<Longrightarrow> x \<in> set xs \<Longrightarrow> x \<noteq> Shard_queued \<Longrightarrow> x \<in> set ys"
+  by (induction rule: drops_queued.induct) auto
+
+lemma drops_queued_sorted: "drops_queued xs ys \<Longrightarrow> sorted_wrt chain_before xs \<Longrightarrow> sorted_wrt chain_before ys"
+proof (induction rule: drops_queued.induct)
+  case (drops_keep xs ys x)
+  then show ?case using drops_queued_subset[OF drops_keep.hyps(1)] by (auto simp: sorted_wrt.simps)
+next
+  case (drops_drop xs ys)
+  then show ?case by (auto simp: sorted_wrt.simps)
+qed simp
+
+lemma drops_queued_latest:
+  "drops_queued xs ys \<Longrightarrow> latest_generation base xs = latest_generation base ys"
+  by (induction arbitrary: base rule: drops_queued.induct) auto
+
+lemma drops_queued_split:
+  "drops_queued xs ys \<Longrightarrow> ys = before' @ item # after' \<Longrightarrow> item \<noteq> Shard_queued \<Longrightarrow>
+    \<exists>before after. xs = before @ item # after \<and> drops_queued before before' \<and> drops_queued after after'"
+proof (induction arbitrary: before' rule: drops_queued.induct)
+  case drops_nil
+  then show ?case by simp
+next
+  case (drops_keep xs ys x)
+  show ?case
+  proof (cases before')
+    case Nil
+    with drops_keep show ?thesis by (auto intro: drops_queued.intros)
+  next
+    case (Cons first rest)
+    with drops_keep.prems have "ys = rest @ item # after'" "x = first" by simp_all
+    from drops_keep.IH[OF this(1) drops_keep.prems(2)] obtain before after
+      where "xs = before @ item # after" "drops_queued before rest" "drops_queued after after'" by blast
+    with Cons \<open>x = first\<close> show ?thesis
+      by (intro exI[of _ "first # before"] exI[of _ after]) (auto intro: drops_queued.intros)
+  qed
+next
+  case (drops_drop xs ys)
+  from drops_drop.IH[OF drops_drop.prems] obtain before after
+    where "xs = before @ item # after" "drops_queued before before'" "drops_queued after after'" by blast
+  then show ?case
+    by (intro exI[of _ "Shard_queued # before"] exI[of _ after]) (auto intro: drops_queued.intros)
+qed
+
+lemma queueing_drop_queued:
+  assumes queueing: "queueing state"
+    and drops: "\<And>key. drops_queued (chain key (entries state)) (chain key (entries state'))"
+    and generations: "repository_shard_generations state' = repository_shard_generations state"
+    and executing: "\<not> executing_deletion (deletions state') \<Longrightarrow> \<not> executing_deletion (deletions state)"
+  shows "queueing state'"
+  unfolding queueing_def shard_queueing_def queued_shards_follow_active_def generation_hand_over_def
+proof (intro conjI allI impI)
+  fix key
+  from drops_queued_sorted[OF drops[of key] queueing_sorted[OF queueing]] show
+    "sorted_wrt chain_before (chain key (entries state'))" .
+next
+  fix key
+  assume not_executing: "\<not> executing_deletion (deletions state')"
+    and member: "Shard_queued \<in> set (chain key (entries state'))"
+  from member drops_queued_subset[OF drops[of key]] have "Shard_queued \<in> set (chain key (entries state))" by blast
+  from queueing_follow[OF queueing executing[OF not_executing] this] obtain generation
+    where "Shard_init generation \<in> set (chain key (entries state))" by blast
+  from drops_queued_kept[OF drops[of key] this] show "\<exists>generation. Shard_init generation \<in> set (chain key (entries state'))"
+    by blast
+next
+  fix key before' generation after'
+  assume new_chain: "chain key (entries state') = before' @ Shard_init generation # after'"
+  have "Shard_init generation \<noteq> Shard_queued" by simp
+  from drops_queued_split[OF drops[of key] new_chain this] obtain before after
+    where old_chain: "chain key (entries state) = before @ Shard_init generation # after"
+      and before: "drops_queued before before'"
+    by blast
+  from queueing_hand_over[OF queueing old_chain] drops_queued_latest[OF before] generations
+  show "generation = latest_generation (repository_shard_generations state' key) before'" by simp
+qed
+
 end
