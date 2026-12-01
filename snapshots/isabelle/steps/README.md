@@ -133,3 +133,5 @@ M4 is closed and tagged `m4` (after M4-R and M4-C, see [M4-R-report.md](M4-R-rep
 M8.1 is done (the remote reader as a world beside the system; see [M8-1-report.md](M8-1-report.md)); hash in the git log (`M8.1:`).
 
 M10.2 is done (the repository cleanup operation as `repository_cleanup_list`, D126; see [M10-2-report.md](M10-2-report.md)); hash in the git log (`M10.2:`).
+
+M17.1 is done (the repository object's view as a world beside the system, A25; see [M17-1-report.md](M17-1-report.md)); hash in the git log (`M17.1:`).

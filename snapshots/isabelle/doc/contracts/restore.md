@@ -66,6 +66,7 @@ shard-level `snap-S.dat` of its shard and the non-virtual data blobs it names, c
 - **RS-R5 (safe generation read).** The data a restore resolves its snapshot in is the data of the safe generation *at the step that records the restore*. In the component the generation of `restore_start` is a parameter; the system fixes it by the guard `restore_starts_safe`
   (D42; D68 removed its equality conjunct because the register and the safe generation never differ). RP-G8 says only that the master's *read* is of the safe generation; a read that is one commit behind by the time the restore is recorded is JAVA-9 (assumed fixed, as a Java change) and is
   what M18 models. Discharged by: RP-G8 and the guard (assumption JAVA-9).
+  **M17.1:** the restore's read is the repository object's view (`RestoreService.java:402`, `Repository_View.view_reads`). The view's data is the safe data exactly when its generation is the register's (`view_restore_start_safe`, RV-R3), and the Java compares nothing at the marker, so the guard stays assumed; the view shows it is only ever a lower generation, never ahead of the store.
 
 ## Independence
 

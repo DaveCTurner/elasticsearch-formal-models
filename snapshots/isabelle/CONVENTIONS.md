@@ -169,6 +169,8 @@ snapshots/isabelle/
   System_Generation_Safety.thy  the generations are ordered (`generations_ordered`), `safe_generation_never_decreases` over a run, a finalized snapshot's shards and blobs are immutable
   Remote_Reader_Contract.thy  the remote read-only reader: its local state, its steps over a read-only store, the highest root of a listing
   System_Remote_Reader.thy    the reader beside the system: the world with the history of listings and of deletes, `remote_observed_snapshot_restorable`
+  Repository_View.thy       BlobStoreRepository's local view: metadata, tracked generation, cache, uncleanStart, bestEffortConsistency, and the steps that change them
+  System_Repository_View.thy  the view beside the system: the world with the ghost of every root, `view_read_at_register_is_safe_data`, `view_create_indices_ok` (A11 under A25)
   Repositories_Service.thy  several repositories and projects: the key `project_repo`, the product of systems (`repositories_step`, `repositories_joint_step`), the lifting lemma, the physical store and the layout hypothesis `container_paths_disjoint` (A7)
   Repositories_Headline.thy the headline, zombie and remote reader theorems for every repository of a reachable world (`repositories_*`)
   System_Headline.thy     the headline theorems of README.md section 4 at the system layer, with the assumptions stated in prose at its top

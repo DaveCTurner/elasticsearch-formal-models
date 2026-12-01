@@ -70,7 +70,8 @@ text \<open>
   \<^item> Java changes the theorems depend on: JAVA-6 (the root generation is resolved before any write),
     JAVA-8 (a create generates its snapshot UUID afresh in its task), JAVA-9 (a restore starts on the safe
     data, encoded as @{const restore_starts_safe}), JAVA-10 (the delete's commit preserves the index ids of
-    the entries), JAVA-12 (the create's data matches the repository metadata). JAVA-11 (a delete that
+    the entries), JAVA-12 (the create's data matches the repository metadata, A25; with it the guard
+    @{const create_indices_ok} is implied by the repository object's view, @{text System_Repository_View}). JAVA-11 (a delete that
     survives a loss and regain of mastership) is not an issue, and is a proof obligation of the takeover model.
   \<^item> Assumptions found by the model about behaviour the Java may not guarantee, each a candidate Java
     issue recorded in @{text "JAVA_ISSUES.md"} and asked of the maintainer in

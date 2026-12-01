@@ -263,7 +263,7 @@ System-level rows: the section 'System' above (`link_register_safe`, joint commi
 | Guard | Why it stands | Settles |
 | --- | --- | --- |
 | delete `targets <> {}` and `targets <= snapshots old` (`Delete_Snapshots_Contract`) | the master resolves the names against the data and `removeSnapshots` refuses a missing snapshot; the failure outcome is not modelled, so the input is assumed to name snapshots of the data the delete reads | M7 (a delete request that fails, `SnapshotMissingException`); the model could instead resolve the names inside the start rule |
-| `create_indices_ok` (`System_Steps`) | A11, JAVA-10, JAVA-12: a create resolves index names against the safe data current when its task runs; the Java does not guarantee it today | M17 |
+| `create_indices_ok` (`System_Steps`) | A11, JAVA-10, JAVA-12: a create resolves index names against the safe data current when its task runs; the Java does not guarantee it today; M17.1: implied under A25 (`view_create_indices_ok`) | M17.1 |
 | `create_name_ok` (`System_Steps`, D72) | faithful Java check `ensureSnapshotNameAvailableInRepo`, with the entries' own check it gives unique names in the data | kept (faithful); proof of `link_history_sound` uses it |
 | `restore_starts_safe` (`System_Steps`, D42, JAVA-9) | a restore record starts on the safe data; the Java's failure outcome (a read finds a removed blob) is hidden | M18 |
 | `event_snapshots` disjoint from `system_created` (A3) | snapshot ids never repeat | stays (A3 is an assumption) |
@@ -608,3 +608,20 @@ Rows tested against the theories (grep) and `steps/M16-1-java-notes.md` (the Jav
 **Contract text fixed.** `cluster-state.md` (status line, the sentence on sessions and views, the list of collections), `root-protocol.md` (status line), `master-takeover.md` (MT-G6 'not claimed' text, MT-R4), `multi-repository.md` (OPEN-13 now says what stays open), `README.md` of the contracts (the restart is no longer deferred), `steps/README.md` (a stale M16.1 row), `fault-plan.md` ('State at the close of M16').
 
 **Cut-point observations (none applied).** The restart drops the queues of one key as a local step of that key, so no cluster-wide step was needed and the product is the right shape. `restart_copy` (a proof device: moving the copy to the chain's end) is a rule effect with no contract row; it is the reason `link_handed_copy` and `link_shard_copy` hold across the restart, and belongs to SIP and FN together (the master's copy of the shard generations): proposal for the user, a row 'SIP-G: the master's copy of the shard generations is at or beyond every success of its entries' chain, handed over where it is ahead of the data'.
+
+## M17.1: the repository object's local view
+
+| Id | Status | Evidence | Note |
+|---|---|---|---|
+| RV-G1 | proved (world) | `System_Repository_View.view_read_is_root`, `view_world_ok_reachable` | A read of the view returns the data of a root present in some state. |
+| RV-G2 | proved (world) | `view_read_at_register_is_safe_data` (`roots_consistent`, `root_data_stays`, `link_register_safe`) | At the register's generation the view's data is the safe data, from the cache or a load. |
+| RV-G3 | proved under A25 | `view_create_indices_ok`, `create_task_checks` | A11 for the create; JAVA-12 case (a) is the case without the generation check. |
+| RV-G4 | proved (world) | `view_finalize_guard_implied` | A finalize whose commit can succeed read the safe data; the delete's data is the same read. |
+| RV-G5 | proved (world) | `view_world_ok_step` (the step `view_restart`) | The restart is a step of the world, not of the system. |
+| RV-R1 | discharged | `link_register_safe`, `root_data_stays` | |
+| RV-R2 | assumed (A25) | JAVA-12 | |
+| RV-R3 | assumed (A13) | `view_restore_start_safe` | No comparison at the restore's marker in the Java. |
+| RV-R4 | assumed (A18) | | The reader's read-only repository has no cache; its hint is a root it listed before. |
+| RP-G1, RP-G8 | restated | root-protocol.md | The Java's first write reads the view's pending generation; the model's resolution reads the register. |
+| RS-R5 | restated | restore.md | |
+| M16-C watch (1) to (5) | answered | repository-view.md | (1) `view_restart`, a world step. (2) the first load after a restart is `view_load` in best-effort mode (listing, any present root). (3) the view reads the store, not the entries, so the restart's empty entries do not matter. (4) A21 is unaffected: the finalize reads the safe data or its commit fails. (5) A11's preserved set is vacuous after a restart as before. |

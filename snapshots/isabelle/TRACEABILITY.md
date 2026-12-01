@@ -162,6 +162,18 @@ Rules of `system_step` and of the fault theories (`Root_Protocol_Fault_*`, `Fina
 
 The Java keys entries, deletions, cleanups and metadata by `ProjectRepo(projectId, name)` (`repositories/ProjectRepo.java`, `SnapshotsInProgress.java:135, 163, 203`). The model keys the world by `project_repo` and keeps one system per key. `RepositoriesService.ensureRepositoryNotInUse` (`RepositoriesService.java:1214-1237`) refuses an unregister while the key has an entry, a deletion, a cleanup or a restore; registration is not a step of the model (an unregistered key is idle).
 
+## The repository object's view (`Repository_View`, `System_Repository_View`)
+
+The view is a world beside `system` (its steps change no shared state).
+
+| Rule | Java | Atomicity | Abstraction | Name |
+| --- | --- | --- | --- | --- |
+| `view_apply_metadata` | `BlobStoreRepository.updateState` 802-811 | the assignment of `metadata` and `uncleanStart`, `bestEffortConsistency` derived | `bestEffortConsistency` is a function of the other fields | `Repository_View.view_apply_metadata` |
+| `view_apply_generation` | `updateState` 812-835 | the assignment of `latestKnownRepoGen`, apart from the first half (JAVA-12 case (a)) | the generations the operations name are any hint | `view_apply_generation` |
+| `view_load` | `getRepositoryData` 2557-2600, `doGetRepositoryData` 2740-2842, `cacheRepositoryData` 2845-2870, `writeIndexGen` 3269 | one read of the cache or of `index-<generation>`, and the cache update | the master's own write is the same step (the data is the root blob) | `view_load`, `view_reads` |
+| `view_reset_after_failed_load` | `getRepositoryData(long)` 2968-2975 | the compare-and-set to the empty generation | | `view_reset_after_failed_load` |
+| `view_restart` | `RepositoriesService.createRepository` 1110-1126, `doStart` 605-607 | a new object | any time, per node, not a participant of the system's restart | `view_restart`, `view_start` |
+
 ## The remote reader (`Remote_Reader_Contract`, `System_Remote_Reader`)
 
 The reader is a world beside `system` (not a participant of `system_step`): its steps change no shared state.
