@@ -278,7 +278,7 @@ proof (intro allI impI)
                                 then system_unresolved sys \<union> takeover_failed_data sys
                                 else system_unresolved sys)"
         and register': "register_data sys' = register_data sys"
-        by (simp_all add: system_takeover_def register_data_def)
+        by (simp_all add: system_restart_def register_data_def)
       from member' True eq have lt: "generation (system_metadata (system_common sys))
             < pending_generation (system_metadata (system_common sys))"
         and failed: "repository_data \<in> takeover_failed_data sys" by (auto split: if_splits)
@@ -463,7 +463,7 @@ next
                                 else system_unresolved sys)"
     and tail: "same_except_slot (system_sip sys) (system_sip sys')" "system_common sys' = system_common sys"
       "system_restore sys' = system_restore sys" "system_finalize sys' = None" "system_delete sys' = None"
-    by (simp_all add: system_takeover_def same_except_slot_def)
+    by (simp_all add: system_restart_def same_except_slot_def)
   from member new eq have lt: "generation (system_metadata (system_common sys))
         < pending_generation (system_metadata (system_common sys))"
     and failed: "member_data \<in> takeover_failed_data sys" by (auto split: if_splits)

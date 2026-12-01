@@ -16,10 +16,10 @@ for st,en in ranges:
         m=re.match(r'^(\s*)case master_takeover\b',body[i])
         if not m: out.append(body[i]); i+=1; continue
         ind=len(m.group(1)); j=i+1
-        while j<len(body) and not re.match(r'^(\s*)(next|qed)\b',body[j]) : j+=1
+        while j<len(body) and not (re.match(r'^(\s*)(next|qed)\b',body[j]) and len(re.match(r'^(\s*)',body[j]).group(1))<=ind): j+=1
         # block is body[i:j]; separator at body[j] (next or qed at same-or-lower indent)
         blk=body[i:j]
-        txt='\n'.join(blk).replace('master_takeover','full_cluster_restart')
+        txt='\n'.join(blk).replace('master_takeover','full_cluster_restart').replace('system_takeover_def','system_restart_def')
         sepline=body[j] if j<len(body) else None
         if sepline is not None and re.match(r'^\s*next\b',sepline):
             out+=blk; out.append(sepline); out+=txt.split('\n')
