@@ -378,22 +378,16 @@ lemma reachable_published_configurations_handed_over:
   using assms
 proof (induction rule: dynamic_reachable_induct_steps)
   case (publish old_state new_state leader version new_config voters new_publication_history)
+  have edge: "edge_hands_over_configuration
+                  (publications_committed new_state)
+                  (publications_accepted old_state leader)
+                  (hd new_publication_history)"
+    unfolding edge_hands_over_configuration_def using publish
+    by (fastforce simp: single_state.committed_configuration_effective_def dest: reachable_committed_configuration_effective)
   show ?case unfolding single_state.published_configurations_handed_over_def
-  proof (rule published_edges_insert[where new_request = "hd new_publication_history"
-                                       and new_parent = "publications_accepted old_state leader"])
-    show "\<forall>parent request. request # parent \<in> publications_sent old_state \<longrightarrow>
-        edge_hands_over_configuration (publications_committed new_state) parent request"
-      using publish publish.IH unfolding single_state.published_configurations_handed_over_def by simp
-    show "publications_sent new_state =
-        insert (hd new_publication_history # publications_accepted old_state leader) (publications_sent old_state)"
-      using publish by simp
-    show "edge_hands_over_configuration
-              (publications_committed new_state)
-              (publications_accepted old_state leader)
-              (hd new_publication_history)"
-      unfolding edge_hands_over_configuration_def using publish
-      by (fastforce simp: single_state.committed_configuration_effective_def dest: reachable_committed_configuration_effective)
-  qed
+    by (rule published_edges_insert[where new_request = "hd new_publication_history"
+                                      and new_parent = "publications_accepted old_state leader"])
+       (use publish publish.IH edge in \<open>simp_all add: single_state.published_configurations_handed_over_def\<close>)
 next
   case commit
   thus ?case unfolding single_state.published_configurations_handed_over_def
