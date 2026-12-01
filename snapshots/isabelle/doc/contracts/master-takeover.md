@@ -69,7 +69,7 @@ The other half of a failover. A zombie master (the old session) is the old maste
 - **MT-R2 (resolution).** The root generation is resolved before any write. Discharged by: RP-G7.
 - **MT-R3 (entries are the truth).** The entries in cluster state describe the operations in progress.
   Discharged by: SIP, CS-G1.
-- **MT-R4 (listing).** The listing used for an unknown generation is consistent. Discharged by: A8.
+- **MT-R4 (listing).** The listing used for an unknown generation is consistent. Discharged by: A8 (the recovery of an unknown generation is not modelled; the resolution of the takeover needs no consistent listing, M12.2).
 
 ## Independence
 

@@ -193,10 +193,12 @@ definition root_start_resolution ::
        \<and> shared' = shared)"
 
 text \<open>
-  The listing of the root blobs (@{const list_blobs_by_prefix_consistent}, consistent in the recovery path,
-  A8) and the choice of the greatest generation found, which must lie between the safe and the
-  pending generation. A listing with no root blob (the empty repository) gives the safe
-  generation.
+  The listing of the root blobs (@{const list_blobs_by_prefix}, which may miss blobs) and the choice
+  of the greatest generation found, which must lie between the safe and the pending generation. A
+  listing with no root blob (the empty repository) gives the safe generation. A listing that misses
+  the highest root gives a lower generation: the resolution then copies the data forward with
+  create-if-absent writes, a copy that meets an existing root restarts the resolution, and
+  nothing in the clauses of the positions needs the root found to be the greatest.
 \<close>
 
 definition root_resolve_list ::
@@ -205,7 +207,7 @@ definition root_resolve_list ::
     (\<exists>listed latest repository_store'.
        root_operation local = Some Resolve_list
        \<and> (listed, repository_store') \<in>
-           list_blobs_by_prefix_consistent
+           list_blobs_by_prefix
                (\<lambda>blob_name prefix. \<exists>root_generation. blob_name = Index_generation_blob root_generation)
                ()
                (root_store shared)
@@ -629,7 +631,7 @@ proof -
   from assms(2) obtain listed latest repository_store' where
     operation: "root_operation local = Some Resolve_list"
     and listing: "(listed, repository_store') \<in>
-        list_blobs_by_prefix_consistent
+        list_blobs_by_prefix
             (\<lambda>blob_name prefix. \<exists>root_generation. blob_name = Index_generation_blob root_generation)
             ()
             (root_store shared)"
@@ -643,18 +645,15 @@ proof -
     and shared': "shared' = shared\<lparr>root_store := repository_store'\<rparr>"
     by (auto simp: root_resolve_list_def)
   from listing have store: "repository_store' = root_store shared"
-    and listed: "listed = {blob_name. root_store shared blob_name \<noteq> None
+    and listed: "listed \<subseteq> {blob_name. root_store shared blob_name \<noteq> None
                            \<and> (\<exists>root_generation. blob_name = Index_generation_blob root_generation)}"
-    by (auto simp: list_blobs_by_prefix_consistent_def)
+    by (auto simp: list_blobs_by_prefix_def)
   from assms(1) have base: "root_guarantee local shared"
     and unresolved: "unresolved_intact (root_store shared) (root_metadata shared)"
     by (simp_all add: root_fault_guarantee_def)
   from base have written: "roots_are_written_data local shared"
     and intact: "root_safe_generation_intact shared"
     by (simp_all add: root_guarantee_def)
-  have above: "\<forall>root_generation. latest < root_generation
-                 \<longrightarrow> root_store shared (Index_generation_blob root_generation) = None"
-    using choice listed by auto
   have data: "repository_data_at (root_store shared) latest \<noteq> None"
   proof (rule disjE[OF choice])
     assume "Index_generation_blob latest \<in> listed
@@ -674,7 +673,7 @@ proof -
   qed
   show ?thesis
     unfolding shared' local' store
-    using assms(1) lower upper above data operation
+    using assms(1) lower upper data operation
     by (intro fault_guarantee_position[OF assms(1)]) (auto simp: shared' local' store)
 qed
 

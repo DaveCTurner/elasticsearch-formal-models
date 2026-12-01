@@ -104,7 +104,7 @@ model, which reads the cluster state, is stronger than the Java in RP-G1.
 - **RP-R4 (the expected root is present).** `index-g` is present when step 2 checks. Discharged by: DC-G2
   (the finalize cleanup removes only roots below the safe generation, after the commit).
 - **RP-R5 (one writer).** No other operation writes a root concurrently. Discharged by: SIP-G5.
-- **RP-R6 (listing for resolution).** The listing used by RP-G7 is consistent. Discharged by: A8.
+- **RP-R6 (listing for resolution).** The listing used by RP-G7 may miss blobs (M12.2); the resolution needs no more: the generation found is checked to lie in `[generation, pending]` and the pending generation is at most one above the safe one, so there are two candidates, and the copy-forward write is create-if-absent. Discharged without an assumption: `root_resolve_list_guarantee` (no use of the listing beyond membership), `rp_g7_latest_is_greatest` (from `roots_not_above_pending`).
 - **RP-R7 (ambiguity ends the session).** An ambiguous failure of a cluster-state task ends the master's
   session. Discharged by: CS-G3.
 

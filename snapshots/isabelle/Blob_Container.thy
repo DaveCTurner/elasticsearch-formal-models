@@ -146,28 +146,16 @@ lemma read_blob_failed_store:
   by (simp add: read_blob_failed_def)
 
 text \<open>
-  @{text list_blobs_by_prefix_consistent} (@{text BlobContainer.listBlobsByPrefix} on the recovery path,
-  A8): the result is exactly the set of present names that have the prefix. Prefixes are a parameter,
-  @{text has_prefix}, because the blob names of the model are structured and are given their string
-  form only in @{text Repository_Data}.
-\<close>
-
-definition list_blobs_by_prefix_consistent ::
-  "('name \<Rightarrow> 'prefix \<Rightarrow> bool) \<Rightarrow> 'prefix \<Rightarrow> ('name, 'content) blob_store
-    \<Rightarrow> ('name set \<times> ('name, 'content) blob_store) set"
-  where "list_blobs_by_prefix_consistent has_prefix prefix repository_store =
-    {({blob_name. repository_store blob_name \<noteq> None \<and> has_prefix blob_name prefix}, repository_store)}"
-
-text \<open>
-  @{text list_blobs_by_prefix} (@{text BlobContainer.listBlobsByPrefix} elsewhere, BC-G5, A10): the
-  result is any subset of the present names that have the prefix. A listing may miss a blob that was
-  written recently (the Java's stores list eventually, and the file store lists a directory that is
-  changing), so a caller may not assume that a blob it knows to be present is listed. The other
-  direction of staleness, a listing that still shows a blob deleted a moment ago, is not modelled: it
-  needs the history of the store, and every caller removes what it finds with a delete that ignores an
-  absent blob (@{text delete_blobs_ignoring_if_not_exists}), so the extra name only makes an
-  absent blob the target of a removal. The caller that needs the exact set (the resolution of the root
-  generation, A8) uses @{const list_blobs_by_prefix_consistent}.
+  @{text list_blobs_by_prefix} (@{text BlobContainer.listBlobsByPrefix}, BC-G5): the result is any
+  subset of the present names that have the prefix. Prefixes are a parameter, @{text has_prefix},
+  because the blob names of the model are structured and are given their string form only in
+  @{text Repository_Data}. A listing may miss a blob (the Java's stores list eventually, and the file
+  store lists a directory that is changing), so a caller may not assume that a blob it knows to be
+  present is listed. The other direction of staleness, a listing that still shows a blob deleted a
+  moment ago, is not modelled: it needs the history of the store, and the callers that delete what they
+  list use a delete that ignores an absent blob (@{text delete_blobs_ignoring_if_not_exists}), so the extra
+  name only makes an absent blob the target of a removal. The remote reader's listing is the highest
+  root of the store at some earlier instant (@{text System_Remote_Reader.world_history}).
 \<close>
 
 definition list_blobs_by_prefix ::
@@ -612,11 +600,6 @@ lemma list_blobs_by_prefix_store:
     \<Longrightarrow> repository_store' = repository_store"
   by (simp add: list_blobs_by_prefix_def)
 
-lemma list_blobs_by_prefix_consistent_store:
-  "(response, repository_store') \<in> list_blobs_by_prefix_consistent has_prefix prefix repository_store
-    \<Longrightarrow> repository_store' = repository_store"
-  by (simp add: list_blobs_by_prefix_consistent_def)
-
 text \<open>A read directly after a write that reported success returns the written content.\<close>
 
 lemma read_blob_after_write_blob_atomic:
@@ -635,13 +618,6 @@ lemma read_blob_response:
   shows "(response = Blob_content content) = (repository_store blob_name = Some content)"
     and "(response = No_such_blob) = (repository_store blob_name = None)"
   using assms by (auto simp: read_blob_def split: option.splits)
-
-text \<open>A consistent listing returns exactly the present blobs whose names have the prefix.\<close>
-
-lemma list_blobs_by_prefix_consistent_response:
-  assumes "(names, repository_store') \<in> list_blobs_by_prefix_consistent has_prefix prefix repository_store"
-  shows "(blob_name \<in> names) = (repository_store blob_name \<noteq> None \<and> has_prefix blob_name prefix)"
-  using assms by (simp add: list_blobs_by_prefix_consistent_def)
 
 text \<open>Every name a listing returns is a present blob that has the prefix.\<close>
 

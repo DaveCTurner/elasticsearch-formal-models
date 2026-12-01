@@ -639,7 +639,7 @@ next
   then show ?thesis by (auto simp: root_start_resolution_def)
 next
   assume "root_resolve_list local shared local' shared'"
-  then show ?thesis by (auto simp: root_resolve_list_def list_blobs_by_prefix_consistent_def)
+  then show ?thesis by (auto simp: root_resolve_list_def list_blobs_by_prefix_def)
 next
   assume "root_resolve_read local shared local' shared'"
   then show ?thesis
@@ -703,7 +703,7 @@ next
   with assms(3,4) show ?thesis by (auto simp: root_start_resolution_def)
 next
   assume "root_resolve_list local shared local' shared'"
-  with assms(3,4) show ?thesis by (auto simp: root_resolve_list_def list_blobs_by_prefix_consistent_def)
+  with assms(3,4) show ?thesis by (auto simp: root_resolve_list_def list_blobs_by_prefix_def)
 next
   assume "root_resolve_read local shared local' shared'"
   with assms(3,4) show ?thesis by (auto simp: root_resolve_read_def read_blob_def split: if_splits)

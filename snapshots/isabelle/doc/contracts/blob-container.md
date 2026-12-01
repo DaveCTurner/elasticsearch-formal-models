@@ -36,7 +36,7 @@ None. It is a passive object.
   change it, whatever the outcome and whether the existing blob is complete or partial (`write_blob_create_if_absent_exists`).
 - **BC-G6 (a partial blob is only a failed create).** A write that leaves a partial blob reports failure and found no blob under the name (`write_blob_store_cases`, `write_blob_failed`); it never changes an existing blob (an overwrite is atomic, A9). Hence no step turns a complete blob into a partial one (`complete_blobs_stay`), and a blob is referenced only after its writer was told success (`written_before_referenced`).
 - **BC-G4 (deletion is idempotent).** Deleting an absent blob is not an error and changes nothing, for every outcome. A failed bulk delete has removed some subset of the blobs it was given and no other blob (BC-G1 for every outcome: `delete_blobs_frame`, `delete_blobs_cases`, `delete_blobs_named`, `delete_blobs_only_removes`); only a success guarantees that every named blob is absent (`delete_blobs_absent`).
-- **BC-G5 (listing).** In the recovery path the listing is consistent (A8). Elsewhere a listing may be
+- **BC-G5 (listing).** A listing returns a subset of the present names with the prefix (`list_blobs_by_prefix`, `list_blobs_by_prefix_response`: it may miss blobs, M12.2; it is never asked to be consistent, A8 is released for the model). A listing that still shows a blob deleted a moment ago is not modelled (it needs the store's history; every caller that deletes what it lists ignores an absent blob). The text below is the earlier statement. Elsewhere a listing may be
   any set between the set before and the set after.
 
 ## Rely conditions

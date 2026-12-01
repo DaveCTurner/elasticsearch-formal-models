@@ -236,7 +236,7 @@ next
   then show ?thesis using assms(2) by (auto simp: root_start_resolution_def)
 next
   assume "root_resolve_list local shared local' shared'"
-  then show ?thesis using assms(2) by (auto simp: root_resolve_list_def list_blobs_by_prefix_consistent_def)
+  then show ?thesis using assms(2) by (auto simp: root_resolve_list_def list_blobs_by_prefix_def)
 next
   assume "root_resolve_read local shared local' shared'"
   then show ?thesis using assms(2)

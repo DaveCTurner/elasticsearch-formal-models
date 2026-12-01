@@ -276,7 +276,7 @@ next
     assume step: "root_resolve_list local shared local' shared'"
     then have "root_inflight local' = root_inflight local" "root_store shared' = root_store shared"
       "root_metadata shared' = root_metadata shared"
-      by (auto simp: root_resolve_list_def list_blobs_by_prefix_consistent_def)
+      by (auto simp: root_resolve_list_def list_blobs_by_prefix_def)
     then show ?thesis
       using refs' inflight_blobs_cong[of local' local] by (auto simp: root_protects_def)
   next
