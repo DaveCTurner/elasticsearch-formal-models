@@ -88,7 +88,7 @@ unreachable because the start guard needs the snapshot's root blobs absent. The 
   while this finalize runs, so `meta-S` and `snap-S` are written only by this finalize and the shard snapshots
   of `S`. A duplicate or retried create with the same id after `S` was created and deleted is the retry hazard
   of #167743. Discharged by: SIP-G9 for the current session. **Not discharged across sessions** when an
-  ambiguous task ends one session and a retry runs in the next: open obligation.
+  ambiguous task ends one session and a retry runs in the next: open obligation. **M11-C:** the finalize of the same entry by the new master (and the zombie's) also writes `meta-S` and `snap-S`, with the same content; 'written only by this finalize' means 'with the entry's content' since M11.2.
 - **FN-R4 (serial).** No other finalize, delete or cleanup runs on the repository while it publishes.
   Discharged by: SIP-G3, SIP-G4, SIP-G5.
 - **FN-R5 (atomic overwrite).** A9, for the derived-name blobs. **Model (M11-C):** restated: the finalizer's `snap-` and `meta-` blobs are a function of their name, so a re-run after a takeover rewrites the same content; the clause is that no write changes a blob's content (`metadata_overwritten`, `blobs_never_overwritten`).
