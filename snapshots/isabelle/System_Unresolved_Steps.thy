@@ -664,8 +664,8 @@ proof (intro allI impI)
           with c3 e3 show ?thesis by (simp add: copy_related_def)
         next
           case False
-          have ns: "\<And>x. (case shards entry key of
-               Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success | _ \<Rightarrow> (x :: shard_generation)) = x"
+          have ns: "\<And>fallback. (case shards entry key of
+               Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success | _ \<Rightarrow> (fallback :: shard_generation)) = fallback"
             using False by (auto split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
           from c3 ns have k1: "repository_shard_generations (system_sip sys') key
               = repository_shard_generations (system_sip sys) key" by metis
@@ -803,8 +803,8 @@ proof (intro allI impI)
           with success e4 show ?thesis by (simp add: copy_related_def)
         next
           case False
-          have ns: "\<And>x. (case shards entry0 key of
-               Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success | _ \<Rightarrow> (x :: shard_generation)) = x"
+          have ns: "\<And>fallback. (case shards entry0 key of
+               Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success | _ \<Rightarrow> (fallback :: shard_generation)) = fallback"
             using False by (auto split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
           from e4 ns have k2: "delete_done_shard_generations member_data key = delete_done_shard_generations existing key"
             by metis
@@ -921,8 +921,8 @@ proof (intro allI impI)
           qed
         next
           case False
-          have ns: "\<And>x. (case shards entry0 key of
-               Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success | _ \<Rightarrow> (x :: shard_generation)) = x"
+          have ns: "\<And>fallback. (case shards entry0 key of
+               Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success | _ \<Rightarrow> (fallback :: shard_generation)) = fallback"
             using False by (auto split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
           from e4 ns have k2: "delete_done_shard_generations member_data key = delete_done_shard_generations existing key"
             by metis

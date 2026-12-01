@@ -145,8 +145,8 @@ proof -
       from extends' unheld' show ?thesis by blast
     next
       case False
-      have notsucc: "\<And>x. (case shards entry key of
-           Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success | _ \<Rightarrow> (x :: shard_generation)) = x"
+      have notsucc: "\<And>fallback. (case shards entry key of
+           Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success | _ \<Rightarrow> (fallback :: shard_generation)) = fallback"
         using False by (auto split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
       from c3 notsucc have "repository_shard_generations (system_sip sys') key
           = repository_shard_generations (system_sip sys) key" by metis

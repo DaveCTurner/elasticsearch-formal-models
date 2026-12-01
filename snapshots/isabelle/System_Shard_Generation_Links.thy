@@ -651,7 +651,7 @@ proof -
           case False
           have notsucc: "(case shards entry (index, shard) of
                Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
-             | _ \<Rightarrow> (x :: shard_generation)) = x" for x
+             | _ \<Rightarrow> (fallback :: shard_generation)) = fallback" for fallback
             using False by (auto split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
           from c3 notsucc have k1: "repository_shard_generations (system_sip sys') (index, shard)
               = repository_shard_generations (system_sip sys) (index, shard)" by metis
@@ -758,7 +758,7 @@ proof -
         case False
         have notsucc: "(case shards entry (index, shard) of
                Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
-             | _ \<Rightarrow> (x :: shard_generation)) = x" for x
+             | _ \<Rightarrow> (fallback :: shard_generation)) = fallback" for fallback
           using False by (auto split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
         from copy' sipeq notsucc have k1: "repository_shard_generations (system_sip sys') (index, shard)
               = repository_shard_generations (system_sip sys) (index, shard)" by metis
