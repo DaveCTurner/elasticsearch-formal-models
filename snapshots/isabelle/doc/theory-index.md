@@ -72,6 +72,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Container_Links | 394 | 14 |
 | System_Copy_Links | 1243 | 28 |
 | System_Create_Safety | 121 | 6 |
+| System_Data_Agreement | 2314 | 90 |
 | System_Data_Wellformed | 469 | 18 |
 | System_Delete_Listed | 839 | 22 |
 | System_Delete_Safety | 316 | 11 |
