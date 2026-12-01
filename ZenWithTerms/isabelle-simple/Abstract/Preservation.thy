@@ -11,17 +11,18 @@ text \<open>
   \<^item> \<open>dynamic_reachable_induct_steps\<close> is the induction principle for \<open>dynamic_reachable\<close>. It splits a reachable state into
     the base case and one case for each kind of transition, and each step case states the guard and the update of the
     transition in full, so a proof does not do a case analysis of \<open>transition\<close>.
-  \<^item> Many clauses are preserved by every step with no more than the guard and the update, so they are proved by the
-    induction principle alone, as a one-line induction that closes each case by unfolding the clause. These come first,
-    and need none of the machinery below.
-  \<^item> The remaining clauses need an argument for the steps that change what they mention. Those arguments are lemmas
-    in locales, one for each kind of transition (\<open>start_join_step\<close> and the others). A locale fixes the state before the
-    transition (\<open>old_state\<close>), the state after it (\<open>new_state\<close>) and the arguments of the transition, and assumes the guard
-    and the update. The clauses of the two states come from two instances of \<open>single_state\<close>, named \<open>old\<close> and \<open>new\<close>,
-    so \<open>old.accepted_term_current\<close> is the clause for \<open>old_state\<close> and \<open>new.accepted_term_current\<close> is the clause for
-    \<open>new_state\<close>. A proof of a step case interprets the locale of the step from the premises of the case, and then uses
-    its lemmas. The clauses that need each other (\<open>published_chain\<close> and \<open>published_after_election\<close>) are proved
-    together, and \<open>election_history_older\<close> uses a fact derived from several other clauses.
+  \<^item> Nearly all clauses are preserved by every step with no more than the guard and the update, so they are proved by the
+    induction principle alone, without the machinery below. The cases that change what a clause mentions are written out
+    and closed by automation, and a clause that needs another clause takes it from that clause's lemma, which comes
+    earlier. Two clauses that need each other, \<open>published_after_election\<close> and \<open>published_chain\<close>, are proved together
+    by one induction. These come first.
+  \<^item> \<open>election_history_older\<close> is the exception. It needs an argument for the step that wins an election, which is a lemma in
+    a locale. There is one locale for each kind of transition (\<open>start_join_step\<close> and the others). A locale fixes the state
+    before the transition (\<open>old_state\<close>), the state after it (\<open>new_state\<close>) and the arguments of the transition, and
+    assumes the guard and the update. The clauses of the two states come from two instances of \<open>single_state\<close>, named \<open>old\<close>
+    and \<open>new\<close>, so \<open>old.accepted_term_current\<close> is the clause for \<open>old_state\<close> and \<open>new.accepted_term_current\<close> is the clause
+    for \<open>new_state\<close>. A proof of a step case interprets the locale of the step from the premises of the case, and then
+    uses its lemmas.
   \<^item> \<open>dynamic_invariants\<close> collects the clauses into the three invariants.
 \<close>
 
@@ -156,9 +157,10 @@ subsection \<open>Clauses that need no locale machinery\<close>
 
 text \<open>
   These clauses are preserved by every step with no more than the guard and the update that the induction principle
-  provides, so the induction needs no step locales. Almost all of the cases close by unfolding the clause. The
-  exception is the \<open>start_join\<close> case of \<open>join_term_current\<close>, which is written out, because it needs \<open>fastforce\<close> and a hint. None of these clauses needs another
-  clause.
+  provides, so the induction needs no step locales. Most of the cases close by unfolding the clause and automation. The
+  cases that need an argument are written out. A clause that needs another clause takes it from the \<open>reachable_clause\<close>
+  lemma of that clause, which comes earlier, and the pair \<open>published_after_election\<close> and \<open>published_chain\<close> is proved
+  by one induction because each needs the other.
 \<close>
 
 lemma reachable_accepted_history_published:
@@ -398,6 +400,55 @@ next
   thus ?case unfolding single_state.join_position_covers_responses_def
     by (fastforce simp: single_state.join_term_current_def dest: reachable_join_term_current)
 qed (auto simp: single_state.join_position_covers_responses_def)
+
+lemma reachable_published_after_election_and_published_chain:
+  assumes "dynamic_reachable state"
+  shows reachable_published_after_election: "single_state.published_after_election state"
+    and reachable_published_chain: "single_state.published_chain state"
+proof -
+  have "single_state.published_after_election state \<and> single_state.published_chain state"
+    using assms
+  proof (induction rule: dynamic_reachable_induct_steps)
+    case win_election
+    thus ?case unfolding single_state.published_after_election_def single_state.published_chain_def
+      by (fastforce split: if_splits)
+  next
+    case (publish old_state new_state leader version new_config voters new_publication_history)
+    have finite: "single_state.finite_publications old_state"
+      using publish by (blast dest: reachable_finite_publications)
+    have elected: "single_state.published_after_election old_state" and chain: "single_state.published_chain old_state"
+      using publish.IH by blast+
+    have tip: "last_published_history_of old_state (leader, current_term_of old_state leader) = publications_accepted old_state leader"
+      using publish by blast
+    have owner: "owner_of_tip_of new_publication_history = leader"
+      and new_term: "term_of_tip_of new_publication_history = current_term_of old_state leader"
+      and sent: "publications_sent new_state = insert new_publication_history (publications_sent old_state)"
+      and elections: "elections_won new_state = elections_won old_state"
+      and extends: "\<And>history. ancestor_of history (publications_accepted old_state leader) \<Longrightarrow>
+        ancestor_of history new_publication_history"
+      using publish by (simp_all add: suffix_Cons)
+    obtain election where election: "elections_won old_state (leader, current_term_of old_state leader) = Some election"
+      using publish unfolding active_leader_def by auto
+    have base: "ancestor_of (election_last_accepted_history election) new_publication_history"
+      using single_state.election_ancestor_of_last_published[OF finite chain elected election] tip extends by simp
+    have newest: "\<And>other. other \<in> publications_sent old_state \<Longrightarrow> owner_of_tip_of other = leader \<Longrightarrow>
+        term_of_tip_of other = current_term_of old_state leader \<Longrightarrow> ancestor_of other new_publication_history"
+    proof -
+      fix other
+      assume "other \<in> publications_sent old_state" "owner_of_tip_of other = leader"
+        "term_of_tip_of other = current_term_of old_state leader"
+      then have "other \<in> published_by old_state leader (current_term_of old_state leader)"
+        unfolding published_by_def by simp
+      then have "ancestor_of other (last_published_history_of old_state (leader, current_term_of old_state leader))"
+        by (rule single_state.last_published_history_publication(2)[OF finite chain elected])
+      then show "ancestor_of other new_publication_history" using tip extends by metis
+    qed
+    show ?case unfolding single_state.published_after_election_def single_state.published_chain_def
+      using elected chain election base newest
+      by (auto simp: owner new_term sent elections single_state.published_after_election_def single_state.published_chain_def)
+  qed (auto simp: single_state.published_after_election_def single_state.published_chain_def)
+  then show "single_state.published_after_election state" "single_state.published_chain state" by blast+
+qed
 
 end
 
@@ -1238,60 +1289,6 @@ context abstract_model
 begin
 
 subsection \<open>Clauses that need the step locales\<close>
-
-lemma reachable_published_after_election_and_published_chain:
-  assumes "dynamic_reachable state"
-  shows "single_state.published_after_election state \<and> single_state.published_chain state"
-  using assms
-proof (induction rule: dynamic_reachable_induct_steps)
-  case win_election
-  thus ?case unfolding single_state.published_after_election_def single_state.published_chain_def
-    by (fastforce split: if_splits)
-next
-  case (publish old_state new_state leader version new_config voters new_publication_history)
-  have finite: "single_state.finite_publications old_state"
-    using publish by (blast dest: reachable_finite_publications)
-  have elected: "single_state.published_after_election old_state" and chain: "single_state.published_chain old_state"
-    using publish.IH by blast+
-  have tip: "last_published_history_of old_state (leader, current_term_of old_state leader) = publications_accepted old_state leader"
-    using publish by blast
-  have owner: "owner_of_tip_of new_publication_history = leader"
-    and new_term: "term_of_tip_of new_publication_history = current_term_of old_state leader"
-    and sent: "publications_sent new_state = insert new_publication_history (publications_sent old_state)"
-    and elections: "elections_won new_state = elections_won old_state"
-    and extends: "\<And>history. ancestor_of history (publications_accepted old_state leader) \<Longrightarrow>
-      ancestor_of history new_publication_history"
-    using publish by (simp_all add: suffix_Cons)
-  obtain election where election: "elections_won old_state (leader, current_term_of old_state leader) = Some election"
-    using publish unfolding active_leader_def by auto
-  have base: "ancestor_of (election_last_accepted_history election) new_publication_history"
-    using single_state.election_ancestor_of_last_published[OF finite chain elected election] tip extends by simp
-  have newest: "\<And>other. other \<in> publications_sent old_state \<Longrightarrow> owner_of_tip_of other = leader \<Longrightarrow>
-      term_of_tip_of other = current_term_of old_state leader \<Longrightarrow> ancestor_of other new_publication_history"
-  proof -
-    fix other
-    assume "other \<in> publications_sent old_state" "owner_of_tip_of other = leader"
-      "term_of_tip_of other = current_term_of old_state leader"
-    then have "other \<in> published_by old_state leader (current_term_of old_state leader)"
-      unfolding published_by_def by simp
-    then have "ancestor_of other (last_published_history_of old_state (leader, current_term_of old_state leader))"
-      by (rule single_state.last_published_history_publication(2)[OF finite chain elected])
-    then show "ancestor_of other new_publication_history" using tip extends by metis
-  qed
-  show ?case unfolding single_state.published_after_election_def single_state.published_chain_def
-    using elected chain election base newest
-    by (auto simp: owner new_term sent elections single_state.published_after_election_def single_state.published_chain_def)
-qed (auto simp: single_state.published_after_election_def single_state.published_chain_def)
-
-lemma reachable_published_after_election:
-  assumes "dynamic_reachable state"
-  shows "single_state.published_after_election state"
-  using conjunct1[OF reachable_published_after_election_and_published_chain[OF assms]] .
-
-lemma reachable_published_chain:
-  assumes "dynamic_reachable state"
-  shows "single_state.published_chain state"
-  using conjunct2[OF reachable_published_after_election_and_published_chain[OF assms]] .
 
 lemma reachable_election_history_older:
   assumes "dynamic_reachable state"
