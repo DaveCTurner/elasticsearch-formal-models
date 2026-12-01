@@ -398,6 +398,15 @@ proof -
     have "system_common sys' = system_common sys"
       by (simp add: restore_inject_def restore_view_def)
     then show ?thesis by (rule unchanged)
+  next
+    assume "system_restart sys sys'"
+    then have common: "system_common sys' = (system_common sys)\<lparr>system_snapshot_statuses := {}\<rparr>"
+      by simp
+    have "system_store (system_common sys') = system_store (system_common sys)"
+      "chosen_uuids (system_common sys') = chosen_uuids (system_common sys)"
+      "overwrote_blob (system_common sys') = overwrote_blob (system_common sys)"
+      using common by simp_all
+    with used_before no_overwrite show ?thesis by simp
   qed
   show "\<forall>blob_name. system_store (system_common sys) blob_name \<noteq> None
            \<longrightarrow> system_store (system_common sys') blob_name = system_store (system_common sys) blob_name
