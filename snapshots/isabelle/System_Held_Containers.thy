@@ -877,6 +877,9 @@ proof (intro allI impI)
       assume "sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after"
         "system_sip sys' = sip_after"
       with sip_step_root_resolved copy show ?thesis by simp
+    next
+      assume "restarted sys sys'"
+      with after show ?thesis by (simp add: restarted_def)
     qed
   next
     assume "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
