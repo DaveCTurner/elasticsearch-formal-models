@@ -9,6 +9,6 @@ definition adoptable_data L93-L95
 definition link_unresolved_roots L97-L115
 lemma link_unresolved_roots_initial L117-L123
 lemma root_adopt_candidate L130-L175
-definition link_unresolved_shape L182-L192
-lemma link_unresolved_shape_initial L194-L197
-lemma adoption_register L204-L230
+definition link_unresolved_shape L183-L193
+lemma link_unresolved_shape_initial L195-L198
+lemma adoption_register L205-L231

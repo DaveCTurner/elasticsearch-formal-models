@@ -15,7 +15,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | Delete_Snapshots_Rely | 716 | 17 |
 | Delete_Snapshots_Steps | 371 | 9 |
 | Delete_Snapshots_Writes | 734 | 8 |
-| Finalizer_Contract | 652 | 63 |
+| Finalizer_Contract | 665 | 64 |
 | Finalizer_Faults | 325 | 15 |
 | Finalizer_Footprint | 548 | 20 |
 | Finalizer_Guarantees | 318 | 12 |
@@ -74,7 +74,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Create_Safety | 121 | 6 |
 | System_Data_Wellformed | 469 | 18 |
 | System_Delete_Listed | 839 | 22 |
-| System_Delete_Safety | 315 | 11 |
+| System_Delete_Safety | 316 | 11 |
 | System_Discharge | 582 | 39 |
 | System_Dropping_Containers | 797 | 23 |
 | System_Entry_Links | 425 | 24 |
@@ -82,10 +82,10 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Flight_Removals | 787 | 23 |
 | System_Frame | 447 | 29 |
 | System_Generation_Links | 328 | 23 |
-| System_Generation_Safety | 234 | 6 |
+| System_Generation_Safety | 251 | 6 |
 | System_Generation_Step | 798 | 16 |
 | System_Handed_Copy | 1146 | 14 |
-| System_Headline | 331 | 18 |
+| System_Headline | 335 | 18 |
 | System_Held_Containers | 1067 | 40 |
 | System_Held_Generations | 629 | 18 |
 | System_Index_Growth | 240 | 5 |
@@ -97,6 +97,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Live_Roots | 432 | 6 |
 | System_Live_Set | 381 | 5 |
 | System_Live_Uuids | 403 | 6 |
+| System_Metadata_Whole | 282 | 3 |
 | System_Minted_Indices | 687 | 17 |
 | System_Obligations | 203 | 4 |
 | System_Record_Links | 219 | 7 |
@@ -112,14 +113,14 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Settled_Links | 1132 | 33 |
 | System_Shard_Chain | 779 | 29 |
 | System_Shard_Chain_Master | 684 | 8 |
-| System_Shard_Copy | 608 | 31 |
-| System_Shard_Generation_Links | 812 | 3 |
+| System_Shard_Copy | 615 | 32 |
+| System_Shard_Generation_Links | 831 | 3 |
 | System_Shard_History | 550 | 8 |
-| System_Snapshot_Safety | 560 | 8 |
+| System_Snapshot_Safety | 558 | 8 |
 | System_Snapshot_Status_Links | 716 | 13 |
 | System_Snapshot_Status_Records | 924 | 20 |
-| System_Sound_History | 1061 | 15 |
-| System_Sound_History_Names | 394 | 7 |
+| System_Sound_History | 1074 | 15 |
+| System_Sound_History_Names | 403 | 7 |
 | System_State | 153 | 61 |
 | System_Step_Writes | 423 | 9 |
 | System_Steps | 1018 | 40 |
@@ -130,7 +131,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Unresolved_Answers | 723 | 14 |
 | System_Unresolved_Copy | 580 | 7 |
 | System_Unresolved_Frame | 749 | 22 |
-| System_Unresolved_Roots | 233 | 13 |
+| System_Unresolved_Roots | 234 | 13 |
 | System_Unresolved_Shape | 912 | 9 |
 | System_Unresolved_Steps | 866 | 9 |
 | System_Views | 454 | 118 |

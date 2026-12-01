@@ -8,9 +8,9 @@ lemma system_quiet_no_new_blob L74-L207
 lemma resolving_new_blob L209-L241
 definition link_unresolved_sound L243-L250
 lemma link_unresolved_sound_initial L252-L255
-lemma awaiting_data_sound L263-L329
-lemma link_unresolved_sound_step L331-L662
-lemma link_history_sound_step L664-L999
-theorem history_sound_invariants L1001-L1020
-theorem history_sound_at_safe_generation L1022-L1025
-theorem delete_start_guards_implied L1042-L1058
+lemma awaiting_data_sound L263-L333
+lemma link_unresolved_sound_step L335-L674
+lemma link_history_sound_step L676-L1012
+theorem history_sound_invariants L1014-L1033
+theorem history_sound_at_safe_generation L1035-L1038
+theorem delete_start_guards_implied L1055-L1071

@@ -4,6 +4,6 @@ definition delete_started L22-L26
 theorem created_snapshot_restorable L34-L51
 lemma safe_data_step L55-L285
 lemma delete_await_not_started L287-L302
-theorem finalized_stays L309-L374
-theorem no_lost_updates L383-L523
-theorem finalize_start_blobs_absent L540-L557
+theorem finalized_stays L309-L373
+theorem no_lost_updates L382-L522
+theorem finalize_start_blobs_absent L538-L555
