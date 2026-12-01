@@ -692,6 +692,82 @@ lemma old_at_safe:
   using link_old_data_awaiting[OF assms(1,3)] assms(2,4)
   by (simp add: old_data_awaiting_def link_register_safe_def register_data_def)
 
+text \<open>
+  A completed holder of a generation that is not the master's copy is rewritten by the commit of a
+  finalized snapshot that names another generation of the shard: after the commit nothing holds it.
+\<close>
+
+lemma holder_commit_not_held:
+  assumes queueing: "queueing state" and ordered: "success_chain_ordered state"
+    and distinct: "distinct_snapshots state"
+    and step: "sip_step
+                   state
+                   (Some (Receive_finalize_response (Finalize_done snapshot_id published)))
+                   state'"
+    and member: "entry0 \<in> set (entries state)" and snap: "snapshot entry0 = snapshot_id"
+    and success: "shards entry0 key = Some (Shard_Snapshot_Status.Shard_success success)"
+    and differs: "success \<noteq> shard_gen"
+    and holder: "completed_holder state key shard_gen"
+    and not_copy: "shard_gen \<noteq> repository_shard_generations state key"
+  shows "\<not> shard_held state' key shard_gen"
+  using step
+proof (cases rule: sip_step.cases)
+  case (finalize_snapshot_done before entry after)
+  have split: "entries state = before @ entry # after" and entry_snap: "snapshot entry = snapshot_id"
+    and state'_eq: "state' = finalize_snapshot_state state before entry after published"
+    using finalize_snapshot_done by blast+
+  from distinct split have dist: "distinct (map snapshot before @ snapshot entry # map snapshot after)"
+    by (simp add: distinct_snapshots_def)
+  from member split snap entry_snap dist have same: "entry0 = entry"
+    by (auto simp: distinct_append)
+  with success have success': "shards entry key = Some (Shard_Snapshot_Status.Shard_success success)" by simp
+  from holder obtain earlier_entries holder_entry later_entries
+    where split_holder: "entries state = earlier_entries @ holder_entry # later_entries"
+      and holder_success: "shards holder_entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+      and none: "no_success key earlier_entries"
+    unfolding completed_holder_def by blast
+  from split split_holder have "earlier_entries @ holder_entry # later_entries = before @ entry # after" by simp
+  from split_two[OF this] have in_before: "holder_entry \<in> set before"
+  proof (elim disjE exE conjE)
+    fix middle
+    assume "before = earlier_entries @ holder_entry # middle"
+    then show ?thesis by simp
+  next
+    assume "holder_entry = entry"
+    with holder_success success' differs show ?thesis by simp
+  next
+    fix middle
+    assume "earlier_entries = before @ entry # middle"
+    with none success' show ?thesis by (auto simp: no_success_def)
+  qed
+  show ?thesis
+  proof
+    assume "shard_held state' key shard_gen"
+    then consider (repository) "repository_shard_generations state' key = shard_gen"
+      | (held_entry) other where "other \<in> set (entries state')"
+          "shards other key = Some (Shard_Snapshot_Status.Shard_init shard_gen)
+           \<or> shards other key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+      by (auto simp: shard_held_def)
+    then show False
+    proof cases
+      case repository
+      with state'_eq success' differs show False by (simp add: finalize_snapshot_state_def Let_def)
+    next
+      case held_entry
+      from held_entry(1) state'_eq have "other \<in> set (rebase_entries (safe_generation state) published
+                                                          (map (rewrite_generations entry) before @ after))"
+        by (simp add: finalize_snapshot_state_def Let_def)
+      from rebase_entries_held[OF this] obtain mid where
+        mid: "mid \<in> set (map (rewrite_generations entry) before @ after)" and eq: "shards mid = shards other" by blast
+      from held_entry(2) eq have held: "shards mid key = Some (Shard_Snapshot_Status.Shard_init shard_gen)
+                                  \<or> shards mid key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+        by metis
+      from commit_leaves_no_rewritten_generation[OF queueing ordered split success' in_before holder_success not_copy mid held]
+      show False by simp
+    qed
+  qed
+qed
+
 lemma link_held_cleanup_report:
   assumes guarantee: "system_guarantee sys" and fc: "link_finalize_copy sys" and data: "link_finalize_data sys"
     and fresh: "link_generations_chosen sys" and old_data: "link_old_data sys"
@@ -733,37 +809,56 @@ proof -
   have at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some existing" .
   have dgen: "delete_done_shard_generations existing (index, shard) = Shard_generation uuid"
     using old_gen by (simp add: delete_done_shard_generations_def)
+  from data before have "finalize_data_from_entry (system_sip sys) snapshot_id existing new_data"
+    by (auto simp: link_finalize_data_def)
+  then obtain entry0 where member0: "entry0 \<in> set (entries (system_sip sys))" and snap: "snapshot entry0 = snapshot_id"
+    and gens: "\<And>key. delete_done_shard_generations new_data key
+         = (case shards entry0 key of Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
+            | _ \<Rightarrow> delete_done_shard_generations existing key)"
+    by (auto simp: finalize_data_from_entry_def)
+  from gens[of "(index, shard)"] new_gen have updated_eq: "updated = (case shards entry0 (index, shard) of
+        Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
+        | _ \<Rightarrow> delete_done_shard_generations existing (index, shard))"
+    by (simp add: delete_done_shard_generations_def)
+  then obtain success where success: "shards entry0 (index, shard) = Some (Shard_Snapshot_Status.Shard_success success)"
+    and updated_success: "updated = success"
+    using differs dgen by (auto split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
   show ?thesis
   proof (cases "repository_shard_generations (system_sip sys) (index, shard) = Shard_generation uuid")
     case False
     from handed[unfolded link_handed_copy_def, rule_format, OF at, of "(index, shard)"] False dgen
-    have unheld: "\<not> shard_held (system_sip sys) (index, shard) (Shard_generation uuid)"
-      by (simp add: unheld_generation_def)
+    have related: "copy_related sys (index, shard) (Shard_generation uuid)" by simp
+    from related False have cases: "(generation_extends (system_store (system_common sys)) (index, shard) (Shard_generation uuid)
+              (repository_shard_generations (system_sip sys) (index, shard))
+          \<and> unheld_generation (system_sip sys) (index, shard) (Shard_generation uuid))
+         \<or> completed_holder (system_sip sys) (index, shard) (Shard_generation uuid)"
+      by (auto simp: copy_related_def)
     show ?thesis
     proof
       assume "held_generation sys' index shard uuid"
-      then have "shard_held (system_sip sys') (index, shard) (Shard_generation uuid)" by (simp add: held_generation_def)
-      from sip_step_held[OF sstep this] unheld show False by simp
+      then have held: "shard_held (system_sip sys') (index, shard) (Shard_generation uuid)" by (simp add: held_generation_def)
+      from cases show False
+      proof
+        assume "generation_extends (system_store (system_common sys)) (index, shard) (Shard_generation uuid)
+              (repository_shard_generations (system_sip sys) (index, shard))
+          \<and> unheld_generation (system_sip sys) (index, shard) (Shard_generation uuid)"
+        then have unheld: "\<not> shard_held (system_sip sys) (index, shard) (Shard_generation uuid)"
+          by (simp add: unheld_generation_def)
+        from sip_step_held[OF sstep held] unheld show False by simp
+      next
+        assume holder: "completed_holder (system_sip sys) (index, shard) (Shard_generation uuid)"
+        from guarantee have distinct_sip: "distinct_snapshots (system_sip sys)" by (simp add: system_guarantee_def sip_guarantee_def)
+        from differs updated_success have diff_success: "success \<noteq> Shard_generation uuid" by simp
+        from holder_commit_not_held[OF sip(1) ordered distinct_sip sstep member0 snap success diff_success holder False[symmetric]] held
+        show False by simp
+      qed
     qed
   next
     case True
     note old = True
-    from data before have "finalize_data_from_entry (system_sip sys) snapshot_id existing new_data"
-      by (auto simp: link_finalize_data_def)
-    then obtain entry0 where member0: "entry0 \<in> set (entries (system_sip sys))" and snap: "snapshot entry0 = snapshot_id"
-      and gens: "\<And>key. delete_done_shard_generations new_data key
-           = (case shards entry0 key of Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
-              | _ \<Rightarrow> delete_done_shard_generations existing key)"
-      by (auto simp: finalize_data_from_entry_def)
-    from gens[of "(index, shard)"] new_gen have updated_eq: "updated = (case shards entry0 (index, shard) of
-          Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
-          | _ \<Rightarrow> delete_done_shard_generations existing (index, shard))"
-      by (simp add: delete_done_shard_generations_def)
-    then obtain success where success: "shards entry0 (index, shard) = Some (Shard_Snapshot_Status.Shard_success success)"
-      and "updated = success"
-      using differs old dgen by (auto split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
-    with differs old have "success \<noteq> repository_shard_generations (system_sip sys) (index, shard)" by simp
-    from sip_commit_no_old_generation[OF sip(1) ordered sip(2) sstep member0 snap success this]
+    from differs old updated_success have diff_success: "success \<noteq> repository_shard_generations (system_sip sys) (index, shard)"
+      by simp
+    from sip_commit_no_old_generation[OF sip(1) ordered sip(2) sstep member0 snap success diff_success]
     show ?thesis using old by (simp add: held_generation_def)
   qed
 qed

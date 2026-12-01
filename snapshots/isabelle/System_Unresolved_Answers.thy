@@ -169,8 +169,8 @@ proof -
   proof -
     fix data
     assume "root_writing_operation (root_operation (system_root sys))" "awaiting_data sys data"
-    then obtain write where op: "root_operation (system_root sys) = Some write"
-      and writes: "root_writing_write write" by (auto simp: root_writing_operation_def split: option.splits)
+    then obtain root_op where op: "root_operation (system_root sys) = Some root_op"
+      and writes: "root_writing_write root_op" by (auto simp: root_writing_operation_def split: option.splits)
     from \<open>awaiting_data sys data\<close> have awaited: "(\<exists>snapshot_id expected existing.
         system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing data))
         \<or> (\<exists>run rewrite_map. system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
@@ -181,7 +181,7 @@ proof -
         | Some Fail_publish \<Rightarrow> UNIV
         | Some (Mark_root_corrupted corrupted) \<Rightarrow> UNIV
         | Some operation \<Rightarrow> if root_write_in_progress operation then UNIV else {})"
-      by (cases write) simp_all
+      by (cases root_op) simp_all
     with awaited show "data \<in> takeover_failed_data sys" by (auto simp: takeover_failed_data_def)
   qed
   have flight_failed: "\<And>root_generation data. (root_generation, data) \<in> takeover_inflight (system_root sys)
@@ -189,11 +189,11 @@ proof -
   proof -
     fix root_generation data
     assume member: "(root_generation, data) \<in> takeover_inflight (system_root sys)"
-    then obtain write expected where op: "root_operation (system_root sys) = Some write"
-      and shape: "write = Write_root_blob data expected root_generation
-                  \<or> write = Commit_root data expected root_generation"
+    then obtain root_op expected where op: "root_operation (system_root sys) = Some root_op"
+      and shape: "root_op = Write_root_blob data expected root_generation
+                  \<or> root_op = Commit_root data expected root_generation"
       by (auto simp: takeover_inflight_def split: option.splits root_write.splits)
-    from shape have written: "root_write_data write = Some data" by auto
+    from shape have written: "root_write_data root_op = Some data" by auto
     from root_data[unfolded link_root_data_def, rule_format, OF op written]
     have "awaiting_data sys data" by (auto simp: awaiting_data_def)
     moreover from shape have "root_writing_operation (root_operation (system_root sys))"

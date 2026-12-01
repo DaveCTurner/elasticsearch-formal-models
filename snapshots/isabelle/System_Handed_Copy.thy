@@ -242,7 +242,7 @@ proof -
                        (before_earlier @ [earlier_entry]) = shard_gen"
     using success by (simp add: shard_chain_end_snoc)
   from ok have ok_rest: "shard_chain_ok ?store key shard_gen (before_later @ finished # after)"
-    by (simp only: shard_chain_ok_append end_earlier) blast
+    by (simp only: shard_chain_ok_append end_earlier)
   then have ok_later: "shard_chain_ok ?store key shard_gen before_later"
     and ok_finished: "shard_chain_ok ?store key (shard_chain_end key shard_gen before_later) (finished # after)"
     by (simp_all add: shard_chain_ok_append)
@@ -307,9 +307,6 @@ next
   case False
   from system_step_sip_generations[OF step False] obtain event where sstep: "sip_step (system_sip sys) event (system_sip sys')"
     by blast
-  from holder obtain entry where member: "entry \<in> set (entries (system_sip sys))" and completed: "completed entry"
-    and success: "shards entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
-    unfolding completed_holder_def by blast
   show ?thesis
   proof (cases "\<exists>snapshot_id reported. event = Some (Receive_finalize_response (Finalize_done snapshot_id reported))")
     case True
@@ -331,7 +328,8 @@ next
         show ?thesis by (auto simp: system_guarantee_def sip_guarantee_def)
       next
         case no_publish: False
-        from sip_step_completed_holder[OF sstep member completed success] no_done no_failed no_publish
+        from guarantee have q: "queueing (system_sip sys)" by (simp add: system_guarantee_def sip_guarantee_def)
+        from sip_step_completed_holder[OF sstep q holder] no_done no_failed no_publish
         show ?thesis by blast
       qed
     qed
@@ -353,38 +351,33 @@ lemma holder_finalize_response:
     and not_copy: "repository_shard_generations (system_sip sys) key \<noteq> shard_gen"
   shows "copy_related sys' key shard_gen"
 proof -
-  from holder obtain entry where member: "entry \<in> set (entries (system_sip sys))" and completed: "completed entry"
-    and success: "shards entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
-    unfolding completed_holder_def by blast
   from sip_step_finalize_response_state[OF sip] obtain before finished after new_gen where
     split: "entries (system_sip sys) = before @ finished # after"
     and state': "system_sip sys' = finalize_snapshot_state (system_sip sys) before finished after new_gen" by blast
-  from finalize_state_holder[OF split member completed success, of new_gen] state'
-  have cases: "entry = finished
-      \<or> (entry \<in> set after \<and> completed_holder (system_sip sys') key shard_gen)
-      \<or> (entry \<in> set before \<and> (\<forall>new. shards finished key \<noteq> Some (Shard_Snapshot_Status.Shard_success new))
-          \<and> completed_holder (system_sip sys') key shard_gen)
-      \<or> (entry \<in> set before \<and> (\<exists>new. shards finished key = Some (Shard_Snapshot_Status.Shard_success new)
-                                      \<and> completed_holder (system_sip sys') key new))" by simp
+  from finalize_state_holder[OF split holder, of new_gen] state'
+  have cases: "shards finished key = Some (Shard_Snapshot_Status.Shard_success shard_gen)
+      \<or> completed_holder (system_sip sys') key shard_gen
+      \<or> (\<exists>new entry. entry \<in> set before
+              \<and> shards entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)
+              \<and> shards finished key = Some (Shard_Snapshot_Status.Shard_success new)
+              \<and> completed_holder (system_sip sys') key new)" by simp
   have rsg': "repository_shard_generations (system_sip sys') key
       = (case shards finished key of Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
          | _ \<Rightarrow> repository_shard_generations (system_sip sys) key)"
     using state' by (simp add: finalize_snapshot_state_def Let_def)
   from cases show ?thesis
-  proof (elim disjE conjE)
-    assume "entry = finished"
-    with success rsg' show ?thesis by (simp add: copy_related_def)
+  proof (elim disjE exE conjE)
+    assume "shards finished key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+    with rsg' show ?thesis by (simp add: copy_related_def)
   next
     assume "completed_holder (system_sip sys') key shard_gen"
     then show ?thesis by (simp add: copy_related_def)
   next
-    assume "completed_holder (system_sip sys') key shard_gen"
-    then show ?thesis by (simp add: copy_related_def)
-  next
+    fix new entry
     assume in_before: "entry \<in> set before"
-      and "\<exists>new. shards finished key = Some (Shard_Snapshot_Status.Shard_success new)
-                   \<and> completed_holder (system_sip sys') key new"
-    then obtain new where finished: "shards finished key = Some (Shard_Snapshot_Status.Shard_success new)" by blast
+      and success: "shards entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+      and finished: "shards finished key = Some (Shard_Snapshot_Status.Shard_success new)"
+      and "completed_holder (system_sip sys') key new"
     show ?thesis
     proof (cases "new = shard_gen")
       case True
@@ -395,31 +388,9 @@ proof -
       from guarantee have queueing: "queueing (system_sip sys)" by (simp add: system_guarantee_def sip_guarantee_def)
       from chosen have ordered: "success_chain_ordered (system_sip sys)"
         by (simp add: link_generations_chosen_def generations_fresh_def)
-      note no_old = commit_leaves_no_rewritten_generation[OF queueing ordered split finished in_before success not_copy]
       have unheld: "\<not> shard_held (system_sip sys') key shard_gen"
-      proof
-        assume "shard_held (system_sip sys') key shard_gen"
-        then show False
-        proof (unfold shard_held_def, elim disjE bexE)
-          assume "repository_shard_generations (system_sip sys') key = shard_gen"
-          with new_copy False show False by simp
-        next
-          fix entry'
-          assume in': "entry' \<in> set (entries (system_sip sys'))"
-            and held': "shards entry' key = Some (Shard_Snapshot_Status.Shard_init shard_gen)
-                        \<or> shards entry' key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
-          from in' state' have "entry' \<in> set (rebase_entries (safe_generation (system_sip sys)) new_gen
-                                              (map (rewrite_generations finished) before @ after))"
-            by (simp add: finalize_snapshot_state_def Let_def)
-          from rebase_entries_shards[OF this] obtain original where
-            original: "original \<in> set (map (rewrite_generations finished) before @ after)"
-            "shards entry' = shards original" by blast
-          from held' original(2) have "shards original key = Some (Shard_Snapshot_Status.Shard_init shard_gen)
-                                       \<or> shards original key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
-            by simp
-          from no_old[OF original(1) this] show False by simp
-        qed
-      qed
+        using finalize_state_not_held[OF queueing ordered split finished in_before success not_copy[symmetric], of new_gen]
+          state' by simp
       from chain_earlier_extends[OF chain held_ok split in_before success finished]
       have extends: "generation_extends (system_store (system_common sys)) key shard_gen new"
         and present_gen: "generation_entries (system_store (system_common sys)) key shard_gen \<noteq> None" by simp_all
