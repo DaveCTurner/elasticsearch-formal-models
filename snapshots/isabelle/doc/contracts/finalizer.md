@@ -91,7 +91,7 @@ unreachable because the start guard needs the snapshot's root blobs absent. The 
   ambiguous task ends one session and a retry runs in the next: open obligation. **M11-C:** the finalize of the same entry by the new master (and the zombie's) also writes `meta-S` and `snap-S`, with the same content; 'written only by this finalize' means 'with the entry's content' since M11.2.
 - **FN-R4 (serial).** No other finalize, delete or cleanup runs on the repository while it publishes.
   Discharged by: SIP-G3, SIP-G4, SIP-G5.
-- **FN-R5 (atomic overwrite).** A9, for the derived-name blobs. **Model (M11-C):** restated: the finalizer's `snap-` and `meta-` blobs are a function of their name, so a re-run after a takeover rewrites the same content; the clause is that no write changes a blob's content (`metadata_overwritten`, `blobs_never_overwritten`).
+- **FN-R5 (overwrite of the derived-name blobs).** A9 (restated in M12.2) and **A23**, for the derived-name blobs. The Java writes `snap-S`, `meta-S` and index metadata with `failIfAlreadyExists=false` and `atomic=false`, and does so before it reads whether S is already in the data (`finalizeSnapshot` 1974-2100), so the re-run after a takeover overwrites blobs of a snapshot that may already be listed and restorable. On the file store the overwrite is delete then write (`FsBlobContainer.writeToPath` 289-308): a restore's read in the window fails cleanly (allowed, BC-G2), and a write that fails after the delete destroys the listed snapshot's blob for good. A23 assumes the Java does not do that (JAVA-17 candidate, Q9): `finalize_write_metadata_blob_failed` accepts, for a blob that exists, only the outcomes that leave it present with its content (`write_blob_overwriting_keeps_old`, `finalize_write_metadata_blob_failed_store`). Without A23 `finalizer_fault_step_store` is false, then `references_present` and RS-G2. **Model (M11-C):** restated: the finalizer's `snap-` and `meta-` blobs are a function of their name, so a re-run after a takeover rewrites the same content; the clause is that no write changes a blob's content (`metadata_overwritten`, `blobs_never_overwritten`).
 
 ## Protected blobs it adds (DC-G2)
 
@@ -107,12 +107,12 @@ next operation, which is why DC-G1 and DC-G3 matter.
 ## Faults and zombies
 
 A zombie finalizer (old master) writes the metadata blobs with names derived from `S` and may overwrite them
-with a valid capture (A9). Its root protocol step fails (CS-G2), so no generation contains its data unless the
+with a valid capture (A9, A22: the same content as the new master's; A23 for the failed overwrite). Its root protocol step fails (CS-G2), so no generation contains its data unless the
 claim and write had already happened (RP). A finalize that reports failure may have written the root.
 
 ## Assumptions and Java issues this contract depends on (M5-C)
 
-A3 (fresh UUIDs; FN-R3, `rely_finalize_fresh`), **JAVA-8** (the snapshot id is generated afresh when the create task runs; FN-R3, a Java change, `JAVA-ISSUES.md`), A9 (FN-R5, JAVA-5: any version of a snapshot's metadata is valid),
+A3 (fresh UUIDs; FN-R3, `rely_finalize_fresh`), **JAVA-8** (the snapshot id is generated afresh when the create task runs; FN-R3, a Java change, `JAVA-ISSUES.md`), A9 (FN-R5, JAVA-5: any version of a snapshot's metadata is valid), **A22** (a dropped finalize's unissued writes are the same-content rewrites or fresh orphans), **A23** (a failed overwrite leaves the old blob; JAVA-17 candidate, Q9), **A21** (FN-G4 after a takeover: `finalize_guard_implied` needs it),
 **JAVA-6** (the root generation is resolved before a write, so the finalize's expected generation is the safe generation: `link_expected_safe`, FN-R2), and the start guard `finalize_results_ok` (proved implied, D74; FN-R1 (c) is a theorem, D73).
 Across a session boundary FN-R3 is carried by A3 and JAVA-8 only (M11-C); the takeover's re-run is not a stale create, it rewrites the entry's own names.
 
@@ -146,7 +146,7 @@ outlives the finalize and overlaps the next snapshot, with one blob deleted per 
 - The finalize of a snapshot already in the data it reads (FN-G4 after a takeover) is followed by the system when the data lists the entry's shard generations (`results_listed`, D136); the guard always holds in a reachable state (`System_Data_Agreement.finalize_guard_implied`), so it excludes no execution (OPEN-4 closed).
 - `maxSnapshotCount` and the missing-snapshot-details reads are not modelled.
 - Answered by M4.3: index metadata deduplication is modelled (above); a delete must not remove an index metadata blob that a remaining snapshot
-  shares (DC-G6), which M5 must now handle. `add_snapshot` of an id already present is idempotent and unreachable.
+  shares (DC-G6), which M5 must now handle. `add_snapshot` of an id already present is idempotent; since M12.1 it is reachable at the system layer (a takeover re-run that reads data already listing the snapshot: `finalize_add_snapshot`, `link_finalize_data`).
 - The Java's `buildUniqueIdentifier` is not modelled: the free choice (reuse or fresh) over-approximates it. Whether the reuse is only of a blob some
   snapshot of the existing data maps for that index is the property the delete relies on (DC-G6).
 - The finalize context's obsolete shard generations (from clones and replaced statuses) are empty in the model, so the

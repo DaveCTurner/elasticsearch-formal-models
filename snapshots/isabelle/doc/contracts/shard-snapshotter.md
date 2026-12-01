@@ -114,7 +114,7 @@ snapshot of the same shard through the one record slot. SH-G1 to SH-G5 and SH-R1
   inside a shard container and never overwrites a blob there; it may remove blobs. The one thing it may add is a shard generation blob with a
   fresh (used) UUID that no running shard snapshot reads: the delete writes one when it rewrites a shard. The earlier text
   forbade any new blob in a shard container, which the delete falsifies. System: `obligation_shard_confined`.
-- **SH-R4 (atomic reads).** A9. Discharged by: BC-G2.
+- **SH-R4 (whole contents or a clean failure).** Was A9 (atomic reads), restated in M12.2. The shard snapshotter reads blobs it never overwrites (the shard generation blob, a clone's source shard `snap-`); a failed read leaves the shard record where it is. Discharged by: BC-G2 (argument, no theorem).
 - **SH-R5 (UUID freshness).** A3.
 
 ## Protected blobs it adds (DC-G2)

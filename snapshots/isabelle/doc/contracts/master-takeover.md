@@ -1,6 +1,6 @@
 # Master takeover (MT)
 
-Status: modelled, with four abstractions left to M12 (status.md OPEN-4 to OPEN-7) (M11.2: the new master takes office at any point, with the old master's finalize, delete and root write possibly in flight; A21 excludes one interleaving). Subsystem layer. Per-row status: [status.md](status.md). Java notes: `steps/M11-1-java-notes.md`.
+Status: modelled; the four abstractions are closed (OPEN-4 and OPEN-5 by theorems, OPEN-6 and OPEN-7 by assumption A22; M12.1) (M11.2: the new master takes office at any point, with the old master's finalize, delete and root write possibly in flight; A21 excludes one interleaving). Subsystem layer. Per-row status: [status.md](status.md). Java notes: `steps/M11-1-java-notes.md`.
 
 ## Java
 
