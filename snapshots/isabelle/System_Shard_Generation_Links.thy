@@ -239,10 +239,7 @@ proof -
       then obtain snapshot_id results expected where
         pos: "system_finalize sys = Some (Read_existing_data snapshot_id results expected)"
         unfolding finalize_read_existing_data_def by blast
-      from fin_g pos have ok: "finalize_position_ok (finalize_view (system_common sys))
-                                  (Read_existing_data snapshot_id results expected)"
-        by (simp add: finalizer_guarantee_def)
-      from finalize_read_existing_not_member[OF read pos ok]
+      from finalize_read_existing_not_member[OF read pos]
       obtain existing metas outstanding where
         new: "finalize_after = Some (Write_snapshot_metadata
                                          snapshot_id

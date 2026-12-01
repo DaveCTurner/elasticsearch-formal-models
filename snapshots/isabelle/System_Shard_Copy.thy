@@ -579,7 +579,6 @@ lemma link_finalize_data_copy:
 lemma finalize_read_existing_not_member:
   assumes "finalize_read_existing_data local shared local' shared'"
     and "local = Some (Read_existing_data snapshot_id results expected)"
-    and "finalize_position_ok shared (Read_existing_data snapshot_id results expected)"
   shows "\<exists>existing metas outstanding.
            local' = Some (Write_snapshot_metadata
                               snapshot_id
@@ -592,10 +591,7 @@ lemma finalize_read_existing_not_member:
 proof -
   from assms(1) obtain snapshot0 results0 expected0 existing metas repository_store' where
     pos: "local = Some (Read_existing_data snapshot0 results0 expected0)"
-    and gen: "(if expected0 = empty_repo_gen
-                then existing = empty_repository_data \<and> repository_store' = finalize_store shared
-                else (Blob_content (Repository_data_blob existing), repository_store')
-                       \<in> read_blob (Index_generation_blob expected0) (finalize_store shared))"
+    and fresh: "snapshot0 \<notin> snapshots existing"
     and local': "local' = Some (Write_snapshot_metadata
                                     snapshot0
                                     results0
@@ -605,25 +601,7 @@ proof -
                                     (new_metadata_blobs snapshot0 existing metas))"
     unfolding finalize_read_existing_data_def by blast
   from pos assms(2) have eqs: "snapshot0 = snapshot_id" "results0 = results" "expected0 = expected" by simp_all
-  have intact: "intact (finalize_store shared) expected" using assms(3) by simp
-  have absent: "finalize_store shared (Snapshot_info_blob snapshot_id) = None" using assms(3) by simp
-  have "snapshot_id \<notin> snapshots existing"
-  proof (cases "expected = empty_repo_gen")
-    case True
-    with gen eqs show ?thesis by (simp add: empty_repository_data_def)
-  next
-    case False
-    from intact obtain data where data: "repository_data_at (finalize_store shared) expected = Some data"
-      by (auto simp: intact_def)
-    from gen False eqs have blob: "finalize_store shared (Index_generation_blob expected)
-                                      = Some (Repository_data_blob existing)"
-      by (auto simp: read_blob_def split: option.splits)
-    with data False have "data = existing" by (auto simp: repository_data_at_def)
-    with data have "repository_data_at (finalize_store shared) expected = Some existing" by simp
-    from intact_snapshot_blob_absent[OF intact this absent]
-    show ?thesis .
-  qed
-  with local' eqs show ?thesis by blast
+  with local' fresh show ?thesis by blast
 qed
 
 end

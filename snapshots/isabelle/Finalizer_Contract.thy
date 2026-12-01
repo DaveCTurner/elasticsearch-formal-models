@@ -237,6 +237,12 @@ text \<open>
   @{text "lines 2070-2072"}), or its UUID is fresh and a blob is written. The choice is free
   for each index (see @{const reuses_index_metadata}). The fresh UUIDs go into the used set in the
   same step, because the choice is local and the supply is a ghost of the model.
+
+  The model does not follow a finalize whose snapshot is already in the data it reads (the Java then
+  returns the data unchanged, @{const finalize_add_snapshot}): the step requires the snapshot to be
+  absent from the data. This is the case after a change of master when the old master's write of the
+  data for the same snapshot has been adopted; the executions that continue from there are not
+  modelled.
 \<close>
 
 definition finalize_read_existing_data ::
@@ -248,6 +254,7 @@ definition finalize_read_existing_data ::
           then existing = empty_repository_data \<and> repository_store' = finalize_store shared
           else (Blob_content (Repository_data_blob existing), repository_store') \<in>
                  read_blob (Index_generation_blob expected) (finalize_store shared))
+       \<and> snapshot \<notin> snapshots existing
        \<and> (\<forall>index. (metas index \<noteq> None) = (\<exists>shard. results (index, shard) \<noteq> None))
        \<and> (\<forall>index uuid. (index, uuid) \<in> fresh_index_metadata existing metas
              \<longrightarrow> uuid \<notin> chosen_uuids shared)

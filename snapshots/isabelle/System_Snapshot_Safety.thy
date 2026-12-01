@@ -523,14 +523,18 @@ proof -
 qed
 
 
-section \<open>The root blobs of a snapshot are absent when its finalize starts\<close>
+section \<open>The root blobs of a snapshot are absent when its finalize starts, unless a dropped finalize wrote them\<close>
 
 text \<open>
-  The last guard of @{const finalize_start} that the state implies (FN-R3, the id is fresh): when the
-  finalizer is idle and the master offers the finalize of a snapshot it has an entry for, no root
-  @{text "snap-"} or @{text "meta-"} blob of the snapshot is present, because
-  @{const link_store} says that such a blob of a snapshot with an entry belongs to a finalize that
-  holds the snapshot.
+  The last guard of @{const finalize_start} that the state implies (FN-R3, the id is fresh) is that the root
+  @{text "snap-"} and @{text "meta-"} blobs of the snapshot are clear (@{const metadata_clear}: absent, or
+  holding the content the finalizer writes). When the finalizer is idle and the master offers the finalize of a
+  snapshot it has an entry for, each such blob is absent, or it is an orphan of a finalize that a change of
+  master dropped (@{const link_store}: such a blob of a snapshot with an entry belongs to a finalize that holds
+  the snapshot or to an orphan). That an orphan holds the complete content, not a partial blob, is the
+  reason for the guard of the finalize start in the step rule (a failed write reports its failure and removes
+  the entry in the same step, so a snapshot with an entry has no partial metadata blob); the model takes it as
+  the guard, it does not prove it from the state.
 \<close>
 
 theorem finalize_start_blobs_absent:
@@ -539,8 +543,8 @@ theorem finalize_start_blobs_absent:
              (system_sip sys)
              (Some (Send_finalize_request (Finalize_start snapshot_id expected request_results)))
              sip_after"
-  shows "system_store (system_common sys) (Snapshot_info_blob snapshot_id) = None
-         \<and> system_store (system_common sys) (Global_metadata_blob snapshot_id) = None"
+  shows "\<forall>blob_name \<in> {Snapshot_info_blob snapshot_id, Global_metadata_blob snapshot_id}.
+           system_store (system_common sys) blob_name = None \<or> blob_name \<in> system_orphans sys"
 proof -
   from system_guarantee_and_live_set[OF reachable]
   have live: "live_set sys" by blast
@@ -549,7 +553,7 @@ proof -
   from sip_step_send_finalize_entry[OF assms(3)] obtain entry where
     "entry \<in> set (entries (system_sip sys))" "snapshot entry = snapshot_id" by blast
   then have "snapshot_id \<in> entry_snapshots (system_sip sys)" by (auto simp: entry_snapshots_def)
-  with store idle show ?thesis by (auto simp: link_store_def)
+  with store idle show ?thesis by (auto simp: link_store_def metadata_held_def orphans_held_def)
 qed
 
 end
