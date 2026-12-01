@@ -4,7 +4,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 
 | Theory | Lines | Entities |
 | --- | ---: | ---: |
-| Blob_Container | 755 | 73 |
+| Blob_Container | 750 | 72 |
 | Boundary_Events | 171 | 36 |
 | Cluster_State | 159 | 25 |
 | Contract_Events | 190 | 11 |
