@@ -111,7 +111,8 @@ Every clause or link is a `system => bool` definition `C`, with `C_initial` (for
 ## Soundness of the history and the create use case (after `System_Create_Safety`)
 - `System_Sound_History`: `link_history_sound` (not in `live_set`: proved by induction over `system_reachable`, `history_sound_at_safe_generation`, D75), `history_sound_finalize`, `names_step`, `delete_start_guards_implied`.
 - `System_Snapshot_Safety`: `finalized`, `delete_started`, `safe_data_step` (what a step does to the data at the safe generation: kept, finalize commit, delete commit), `created_snapshot_restorable`, `finalized_stays`, `no_lost_updates`, `finalize_start_blobs_absent`.
-- `finalize_data_from_entry` (System_Shard_Generation_Links) now has the argument `existing` and says the snapshot is new and `new_data = add_snapshot snapshot (entry_shard_results entry) metas existing`.
+- `finalize_data_from_entry` (System_Shard_Copy) has the argument `existing` and says `new_data = finalize_add_snapshot snapshot (entry_shard_results entry) metas existing`, with `results_listed existing (entry_shard_results entry)` when the snapshot is in `existing` (D136).
+- `System_Metadata_Whole` (after `System_Snapshot_Safety`): `finalizer_fault_step_new_partial`, `snapshot_metadata_whole` (a snapshot with an entry has no partial `snap-` or `meta-` blob), `finalize_start_metadata_clear` (D137).
 
 ## Delete, concurrent, scheduling and restore use cases (no new links)
 - `System_Delete_Safety` (after `System_Snapshot_Safety`): `delete_is_all_or_nothing`, `snapshot_leaves_only_by_delete`, `delete_leaves_others`, `delete_publishes_removed_data`, `removal_removes_only_unprotected`, `protected_set_covers_safe_data`, `protected_set_covers_root_write`, `removal_keeps_safe_data_blobs`.

@@ -318,3 +318,8 @@ One rule, `repository_cleanup_list` (participant Removal), no store write and no
 ### M11.2: the takeover with an operation in flight
 
 `link_handed_copy` and `link_unresolved_copy` say `copy_related` (equal to the master's copy, or the copy extends it and no entry holds it, or a completed entry holds `Shard_success g` with no earlier entry having a success at the key). `link_finalize_data` is unchanged: the finalize read step requires the snapshot absent from the data. A21 (`takeover_allowed`) is used by `link_unresolved_copy_step` (the takeover with a finalize in flight: the finalized entry is the holder). Assumption table: README section 3, A21.
+
+
+## M12.1 (D136, D137)
+
+`link_finalize_data` (System_Shard_Copy): at `Write_snapshot_metadata` a snapshot already in `existing` has `results_listed existing results`; at `Await_publication` `finalize_data_from_entry` says `new_data = finalize_add_snapshot ...`, with the same guard. `link_unresolved_shape`: the data of a failed write is `finalize_add_snapshot` of some snapshot on the data at the safe generation, or a delete's removal. `System_Metadata_Whole.snapshot_metadata_whole` is a theorem over `system_reachable`, not a link.
