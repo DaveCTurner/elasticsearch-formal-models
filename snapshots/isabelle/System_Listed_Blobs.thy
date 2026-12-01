@@ -343,38 +343,40 @@ next
     from rstep show ?thesis
     proof (cases rule: restore_step_cases)
       case (marker key run_key run)
-      from marker(3) obtain run0 where
+      from marker(1,3) have
         none: "restore_runs (system_restore sys) run_key = None"
         and restorable: "restorable_data
                              (restore_store (restore_view (system_common sys)))
-                             (restore_run_data run0)
-                             (restore_run_snapshot run0)"
-        and local': "system_restore sys' = (system_restore sys)\<lparr>restore_runs := (restore_runs (system_restore sys))
-             (run_key \<mapsto> restore_marked_run run0)\<rparr>"
+                             (restore_run_data run)
+                             (restore_run_snapshot run)"
+        and local': "system_restore sys' = (system_restore sys)\<lparr>
+          restore_reads := (restore_reads (system_restore sys))(key := None),
+          restore_runs  := (restore_runs (system_restore sys))(run_key \<mapsto> restore_marked_run run)
+        \<rparr>"
         by (auto simp: restore_start_shards_def)
-      from restore_protects_insert[OF none, of "system_restore sys'" "restore_marked_run run0"
+      from restore_protects_insert[OF none, of "system_restore sys'" "restore_marked_run run"
           "restore_view (system_common sys)"] local'
       have "restore_protects (system_restore sys') (restore_view (system_common sys))
             \<subseteq> restore_protects (system_restore sys) (restore_view (system_common sys))
               \<union> restore_run_protects (restore_store (restore_view (system_common sys)))
-                   (restore_marked_run run0)" by simp
+                   (restore_marked_run run)" by simp
       moreover have "restore_view (system_common sys') = restore_view (system_common sys)" by (simp add: common)
       ultimately have "blob_name \<in> restore_protects (system_restore sys) (restore_view (system_common sys))
-                       \<or> blob_name \<in> reachable_blobs (system_store (system_common sys)) (restore_run_data run0)"
+                       \<or> blob_name \<in> reachable_blobs (system_store (system_common sys)) (restore_run_data run)"
         using member restore_marked_run_reachable[OF restorable] by (auto simp: restore_view_def)
       then show ?thesis
       proof
         assume "blob_name \<in> restore_protects (system_restore sys) (restore_view (system_common sys))"
         then show ?thesis by (simp add: system_protected_views)
       next
-        assume reach: "blob_name \<in> reachable_blobs (system_store (system_common sys)) (restore_run_data run0)"
-        have new_run: "restore_runs (system_restore sys') run_key = Some (restore_marked_run run0)"
+        assume reach: "blob_name \<in> reachable_blobs (system_store (system_common sys)) (restore_run_data run)"
+        have new_run: "restore_runs (system_restore sys') run_key = Some (restore_marked_run run)"
           using local' by simp
         from live have register: "link_register_safe sys"
           by (simp add: live_set_def live_set_held_def live_set_base_def container_links_def)
         from safe[unfolded restore_starts_safe_def, rule_format, OF new_run] none
         have "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
-                = Some (restore_run_data run0)" "generation (system_metadata (system_common sys)) = safe_generation (system_sip sys)"
+                = Some (restore_run_data run)" "generation (system_metadata (system_common sys)) = safe_generation (system_sip sys)"
           using register by (auto simp: restore_marked_run_def link_register_safe_def)
         with reach have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))"
           by (auto simp: root_protects_def safe_generation_blobs_def root_view_def)
