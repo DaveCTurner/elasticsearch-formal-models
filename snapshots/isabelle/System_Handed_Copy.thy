@@ -715,6 +715,58 @@ proof -
   ultimately show ?thesis by simp
 qed
 
+text \<open>
+  A restart keeps the relation of a data generation to the master's copy: the copy after the restart
+  is the last success of the entries' chain, which extends the copy before and every success of the
+  chain, and no entry holds anything.
+\<close>
+
+lemma copy_related_restart:
+  assumes chain: "link_shard_chain sys" and held_ok: "link_held_ok sys" and rs: "restarted sys sys'"
+    and old: "copy_related sys key shard_gen"
+  shows "copy_related sys' key shard_gen"
+proof -
+  note eff = restarted_effects[OF rs]
+  note extends_copy = restart_copy_extends[OF chain held_ok, of key]
+  note gens = chain_gens_present[OF held_ok, of key]
+  have copy': "repository_shard_generations (system_sip sys') key = restart_copy (system_sip sys) key"
+    using eff(4) by simp
+  have store': "system_store (system_common sys') = system_store (system_common sys)" using eff(2) .
+  show ?thesis
+  proof (cases "restart_copy (system_sip sys) key = shard_gen")
+    case True
+    with copy' show ?thesis by (simp add: copy_related_def)
+  next
+    case differs: False
+    have unheld': "unheld_generation (system_sip sys') key shard_gen"
+      using differs copy' eff(5) by (simp add: unheld_generation_def shard_held_def)
+    from old[unfolded copy_related_def] show ?thesis
+    proof (elim disjE conjE)
+      assume copy_eq: "repository_shard_generations (system_sip sys) key = shard_gen"
+      from extends_copy(1) copy_eq have "generation_extends (system_store (system_common sys)) key shard_gen
+                                           (restart_copy (system_sip sys) key)" by simp
+      with unheld' copy' store' show ?thesis by (auto simp: copy_related_def)
+    next
+      assume ext: "generation_extends (system_store (system_common sys)) key shard_gen
+                     (repository_shard_generations (system_sip sys) key)"
+        and unheld: "unheld_generation (system_sip sys) key shard_gen"
+      from gens have present: "generation_entries (system_store (system_common sys)) key
+                                 (repository_shard_generations (system_sip sys) key) \<noteq> None"
+        unfolding gens_present_def by blast
+      from generation_extends_trans[OF ext extends_copy(1) present]
+      have "generation_extends (system_store (system_common sys)) key shard_gen
+              (restart_copy (system_sip sys) key)" .
+      with unheld' copy' store' show ?thesis by (auto simp: copy_related_def)
+    next
+      assume holder: "completed_holder (system_sip sys) key shard_gen"
+      from restart_copy_extends_holder[OF chain held_ok holder]
+      have "generation_extends (system_store (system_common sys)) key shard_gen
+              (restart_copy (system_sip sys) key)" .
+      with unheld' copy' store' show ?thesis by (auto simp: copy_related_def)
+    qed
+  qed
+qed
+
 lemma link_handed_copy_step:
   assumes guarantee: "system_guarantee sys" and roots: "live_root_blobs sys"
     and handed: "link_handed_copy sys" and copy: "link_shard_copy sys"
@@ -741,6 +793,16 @@ proof (intro allI impI)
   from chosen have ordered: "success_chain_ordered (system_sip sys)"
     by (simp add: link_generations_chosen_def generations_fresh_def)
   show "copy_related sys' key (delete_done_shard_generations data' key)"
+  proof (cases "restarted sys sys'")
+    case True
+    note eff = restarted_effects[OF True]
+    from at' eff(1,2) at have "data' = data_before"
+      using safe_data_same[OF guarantee roots step at eff(1)] by simp
+    with copy_related_restart[OF chain held_ok True hand] show ?thesis by simp
+  next
+    case False
+    then have not_restart: "\<not> restarted sys sys'" by simp
+  show ?thesis
   proof (cases "repository_shard_generations (system_sip sys') key = delete_done_shard_generations data' key")
     case True
     then show ?thesis by (simp add: copy_related_def)
@@ -761,7 +823,7 @@ proof (intro allI impI)
                              (delete_done_shard_generations data_before key)"
         and not_copy: "repository_shard_generations (system_sip sys) key \<noteq> delete_done_shard_generations data_before key"
         by simp_all
-      from system_step_copy_cases[OF step] show ?thesis
+      from system_step_copy_cases_other[OF step not_restart] show ?thesis
       proof (elim disjE)
         assume same: "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
                       \<and> safe_generation (system_sip sys') = safe_generation (system_sip sys)"
@@ -791,6 +853,9 @@ proof (intro allI impI)
                       (system_sip sys')"
           from holder_finalize_response[OF guarantee chain held_ok chosen step this holder used_old not_copy] data_eq
           show ?thesis by simp
+        next
+          assume "restarted sys sys'"
+          with not_restart show ?thesis by blast
         qed
       next
         assume "\<exists>snapshot_id reported expected existing new_data finalize_after sip_after.
@@ -977,7 +1042,7 @@ proof (intro allI impI)
                          (delete_done_shard_generations data' key))
                   \<or> copy_related sys' key (delete_done_shard_generations data' key)"
       proof -
-      from system_step_copy_cases[OF step] show ?thesis
+      from system_step_copy_cases_other[OF step not_restart] show ?thesis
   proof (elim disjE)
     assume same: "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
                   \<and> safe_generation (system_sip sys') = safe_generation (system_sip sys)"
@@ -1293,6 +1358,7 @@ proof (intro allI impI)
       qed
       then show ?thesis by (auto simp: copy_related_def)
     qed
+  qed
   qed
 qed
 
