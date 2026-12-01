@@ -59,3 +59,25 @@ register alone. That is JAVA-6 (the resolution): the model assumes it fixed (`ro
    entry without changing the safe generation, which covers it (over-approximation: any time, not at the takeover).
 5. Open Java questions: none that threatens safety found. The assertion in `beginDeleteSnapshots` is the Java's own statement of the fence for
    JAVA-11; the model has no counterpart because a delete reads at its entry's expected generation.
+
+## Re-verification: takeover with a finalize in flight and an earlier entry (Java at 305a80f; `snapshots/` and `RepositoryData.java` unchanged since)
+
+Read in `SnapshotsService.java`, `SnapshotsServiceUtils.java`, `RepositoryData.java`:
+
+- `SnapshotsService.runNextRepositoryDataWriteTask` (2783-2820): after the deletion check, the loop `for (entry : SnapshotsInProgress.get(clusterState).forRepo(...))`
+  finalizes the FIRST entry in list order with `entry.state().completed()` (2810-2815).
+- `finalizeSnapshotEntry` (about 2384): `UpdatedShardGenerations updatedShardGenerations = SnapshotsServiceUtils.buildGenerations(entry, metadata)`
+  (`SnapshotsServiceUtils.java:284-310`) is built from the finalized entry's OWN `shardSnapshotStatusByRepoShardId` only.
+- `RepositoryData.addSnapshot` (358-399): returns `this` when the id is present (366-371); otherwise the new data has
+  `ShardGenerations.builder().putAll(this.shardGenerations).update(updatedShardGenerations).build()` (about 396), so each shard of the finalized
+  snapshot is overwritten by that snapshot's generation, whatever generation `this` holds.
+- The equivalent of the model's `rewrite_generations` is `SnapshotsServiceUtils.stateWithoutSnapshot` (693-810), run only by the cluster-state update
+  after the root write (`clusterStateProcessed` / `removeFailedSnapshotFromClusterState`, `SnapshotsService.java` about 2685-2745): for the entries
+  BEFORE the removed one (`for (int i = 0; i < indexOfEntry; i++)`, 716-) every shard that is SUCCESS in the removed entry replaces the previous
+  entry's status (`maybeAddUpdatedAssignment`, 748-753, 786-795). It exists only in that cluster-state update.
+
+CONFIRMED. Sequence: entries E0 < E, E0 has SUCCESS s0 at a shard, E has SUCCESS u at it (built on s0). E completes first and is finalized; its root
+write (data now holds u) lands, then the master is lost before `stateWithoutSnapshot` is published. The new master's cluster state has E0 (s0) and E (u).
+E0 completes; the new master picks the first completed entry E0 (it precedes E), loads the data (E listed, shard generation u), and finalizes E0
+with `buildGenerations(E0)` = s0: `addSnapshot` sets the shard to s0, the generation u becomes obsolete (cleanup list), and E's re-finalization is a no-op
+(`addSnapshot` returns `this`). No guard prevents it (the generations of E0 were never rewritten). Model: guard A21 on `master_takeover`.
