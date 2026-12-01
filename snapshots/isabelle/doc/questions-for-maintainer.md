@@ -19,6 +19,23 @@ Open questions (the entries below give the trace and the detail):
 | Q9 | Can a failed rewrite of `snap-S` or `meta-S` by a re-run finalize leave a listed snapshot without its blob on the file store (JAVA-17)? | No: a failed overwrite of an existing blob leaves the old blob (A23, the guard of `finalize_write_metadata_blob_failed`) | your answer |
 | Q10 | Can a create or clone that is accepted while a delete is writing finalize after the delete at the older repository format, so that the root omits shard generations or the metadata lookup (JAVA-18)? | No: A24 (the system theorems cover the one format at which writes are lossless) | your answer |
 
+Which issues each question relates to, and which assumptions depend on the answer (if the answer is 'the Java already does what the model assumes', the assumption is environment behaviour and needs no fix; the settling milestones in the table above are all closed, so every open question waits for you):
+
+| Q | Java issue | Assumptions that depend on it | Theorems that carry the assumption |
+| --- | --- | --- | --- |
+| Q1 | JAVA-6 | none (the model assumes the next write fails once, D80) | all (the resolution is a system step) |
+| Q2 | none (JAVA-1 area) | none (superset allowed) | none |
+| Q3 | JAVA-6, JAVA-13 | none (accepted leak) | none |
+| Q4 | JAVA-13 | A13 (inside A26) | `restore_started_no_missing_object`, `created_snapshot_restorable` with a restore |
+| Q5 | JAVA-14 | A14 | unique names, `delete_data_sound` |
+| Q6 | JAVA-5 | A9 (A23 for the file store) | restorability, remote reader |
+| Q7 | JAVA-15 | A18 | `remote_observed_snapshot_restorable` |
+| Q8 | JAVA-16 | A21 | every headline theorem, across a takeover |
+| Q9 | JAVA-17 | A23 (with A22) | restorability on the file store |
+| Q10 | JAVA-18 | A24 | the root is faithful to what snapshots wrote |
+
+JAVA-8 (A3), JAVA-9 (A26), JAVA-10 (A11 delete half) and JAVA-12 (A25) are confirmed or reported upstream and have no question.
+
 Candidate Java issues (status in `JAVA_ISSUES.md`; the proofs assume the fixed behaviour where a fix is named):
 
 | Id | One line | What the model assumes meanwhile | Settled by |
