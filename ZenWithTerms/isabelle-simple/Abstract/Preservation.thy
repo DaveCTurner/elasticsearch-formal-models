@@ -267,13 +267,13 @@ proof (induction rule: dynamic_reachable_induct_steps)
   thus ?case unfolding single_state.published_voted_quorum_def by (fastforce intro: voted_mono)
 next
   case (publish old_state new_state leader version new_config voters new_publication_history)
-  hence facts: "owner_of_tip_of new_publication_history = leader"
+  hence "owner_of_tip_of new_publication_history = leader"
     "term_of_tip_of new_publication_history = current_term_of old_state leader"
     "config_of_tip_of new_publication_history = new_config"
     "publications_sent new_state = insert new_publication_history (publications_sent old_state)"
     "joins_sent old_state \<subseteq> joins_sent new_state"
     by simp_all
-  show ?case using publish facts by (metis published_voted_quorum_insert[where voters = voters] voted_mono fresh_votes_voted)
+  with publish published_voted_quorum_insert[where voters = voters] voted_mono fresh_votes_voted show ?case by metis
 qed (auto simp: single_state.published_voted_quorum_def voted_def)
 
 lemma reachable_election_term_positive:
