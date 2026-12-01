@@ -27,6 +27,8 @@ text \<open>
     generation blob create) remain allowed: they are the zombie's late writes. The steps that need a
     cluster-state task (a commit, a claim, a publish, a status report) are not allowed: the task fails
     and has no effect.
+  \<^item> A full-cluster restart (@{const system_restart}) ends the tenure too: every node is down, the old master's
+    operations are gone with their processes, and the cluster comes back with a master in office.
   \<^item> The new master takes office at any time while the old master is deposed (@{const system_takeover}, guarded by
     assumption A21, @{const takeover_allowed}). It starts with an empty write slot and no operation of its own
     in flight, and re-runs the ready entries by the same rules as a fresh operation
@@ -73,6 +75,11 @@ inductive zombie_step :: "zombie_world \<Rightarrow> zombie_world \<Rightarrow> 
          system_step participants (world_system world) sys';
          world' = world\<lparr>world_system := sys'\<rparr> \<rbrakk> \<Longrightarrow>
        zombie_step world world'"
+  | master_restarts:
+      "\<lbrakk> world_tenure world = Master_deposed;
+         restarted (world_system world) sys';
+         world' = world\<lparr>world_system := sys', world_tenure := Master_in_office\<rparr> \<rbrakk> \<Longrightarrow>
+       zombie_step world world'"
   | zombie_write:
       "\<lbrakk> world_tenure world = Master_deposed;
          system_step participants (world_system world) sys';
@@ -94,12 +101,17 @@ lemma zombie_takeover_step:
                                                                         sys'"
   by (blast intro: system_step.master_takeover)
 
+lemma zombie_restart_step:
+  "restarted sys sys' \<Longrightarrow> \<exists>participants. system_step participants sys sys'"
+  unfolding restarted_def by (blast intro: system_step.full_cluster_restart)
+
 lemma zombie_step_system:
   assumes "zombie_step world world'"
   shows "world_system world' = world_system world
          \<or> system_any_step (world_system world) (world_system world')"
   using assms unfolding system_any_step_def
-  by (cases rule: zombie_step.cases) (auto intro: zombie_takeover_step)
+  by (cases rule: zombie_step.cases)
+     (auto intro: zombie_takeover_step zombie_restart_step)
 
 text \<open>
   The projection of a reachable world is a reachable system state: the zombie adds no behaviour that
@@ -299,5 +311,77 @@ next
   from System_Create_Safety.blobs_immutable[OF zombie_reachable_projects[OF assms(1)] this assms(3)]
   show ?thesis .
 qed
+
+subsection \<open>The full-cluster restart\<close>
+
+text \<open>
+  Every node goes down and the cluster comes back with its persistent state only (the repository
+  metadata register). The step @{const system_restart} drops the four queues, the published statuses,
+  the restores and the master's finalize, delete and root write, and keeps the register and the store.
+  It is a step of the system, so every theorem about the reachable states holds across it. These
+  theorems say what it does to the repository: nothing is written or removed, the safe and the
+  pending generation are kept, and so no published snapshot becomes unrestorable and no generation
+  is lost. The blobs that the dropped operations wrote stay in the repository as orphans (a delete
+  whose root was committed but whose cleanup was pending leaks, as the Java does); the root write
+  that was in flight may still land, and the next write resolves it (RP-G7).
+\<close>
+
+theorem restart_reachable:
+  assumes "system_reachable sys" and "restarted sys sys'"
+  shows "system_reachable sys'"
+proof -
+  from zombie_restart_step[OF assms(2)] obtain participants where
+    "system_step participants sys sys'" by blast
+  then have "system_any_step sys sys'" unfolding system_any_step_def by blast
+  from system.reachable_step[OF assms(1) this] show ?thesis .
+qed
+
+theorem restart_keeps_repository:
+  assumes "restarted sys sys'"
+  shows "system_store (system_common sys') = system_store (system_common sys)"
+    and "system_metadata (system_common sys') = system_metadata (system_common sys)"
+    and "safe_generation (system_sip sys') = safe_generation (system_sip sys)"
+  using assms by (simp_all add: restarted_def)
+
+theorem restart_drops_queues:
+  assumes "restarted sys sys'"
+  shows "entries (system_sip sys') = []" and "deletions (system_sip sys') = []"
+    and "cleanup (system_sip sys') = None" and "restores (system_sip sys') = []"
+    and "\<forall>key. restore_runs (system_restore sys') key = None"
+    and "system_finalize sys' = None" and "system_delete sys' = None"
+    and "root_operation (system_root sys') = None"
+    and "system_snapshot_statuses (system_common sys') = {}"
+  using assms by (simp_all add: restarted_def)
+
+theorem restart_repository_never_corrupted:
+  assumes "system_reachable sys" and "restarted sys sys'"
+  shows "intact (system_store (system_common sys')) (safe_generation (system_sip sys'))"
+  using System_Headline.repository_never_corrupted[OF restart_reachable[OF assms]] .
+
+theorem restart_no_published_snapshot_lost:
+  assumes "restarted sys sys'"
+    and "restorable (system_store (system_common sys)) (safe_generation (system_sip sys)) snapshot_id"
+  shows "restorable (system_store (system_common sys')) (safe_generation (system_sip sys')) snapshot_id"
+  using assms(2) restarted_effects(1,2)[OF assms(1)] by simp
+
+theorem restart_no_generation_lost:
+  assumes "restarted sys sys'"
+  shows "safe_generation (system_sip sys') = safe_generation (system_sip sys)"
+    and "generation (system_metadata (system_common sys')) = generation (system_metadata (system_common sys))"
+    and "pending_generation (system_metadata (system_common sys'))
+           = pending_generation (system_metadata (system_common sys))"
+  using assms by (simp_all add: restarted_def)
+
+text \<open>
+  The restart never removes a blob: a blob present before is present after, with the same content.
+  Nothing a restore or a delete protects is removed by it, so the protection that safety needs (the
+  protected set of the removal tails) is not relied on across it.
+\<close>
+
+theorem restart_removes_nothing:
+  assumes "restarted sys sys'"
+    and "system_store (system_common sys) blob_name = Some content"
+  shows "system_store (system_common sys') blob_name = Some content"
+  using assms(2) restarted_effects(2)[OF assms(1)] by simp
 
 end
