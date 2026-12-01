@@ -235,29 +235,8 @@ lemma reachable_published_voted_quorum:
   shows "single_state.published_voted_quorum initial_configuration state"
   using assms
 proof (induction rule: dynamic_reachable_induct_steps)
-  case (start_join old_state new_state node candidate vote_term)
-  have joins: "joins_sent old_state \<subseteq> joins_sent new_state" and sent: "publications_sent new_state = publications_sent old_state"
-    using start_join.hyps(3) by auto
-  show ?case unfolding single_state.published_voted_quorum_def
-  proof
-    fix publication_history
-    assume "publication_history \<in> publications_sent new_state"
-    then have "publication_history \<in> publications_sent old_state" using sent by simp
-    from start_join.IH[unfolded single_state.published_voted_quorum_def, rule_format, OF this]
-    obtain voters where "quorum (config_of_tip_of publication_history) voters"
-      "voted
-           old_state
-           (owner_of_tip_of publication_history)
-           (term_of_tip_of publication_history)
-           voters" by blast
-    then show "\<exists>voters. quorum (config_of_tip_of publication_history) voters
-                        \<and> voted
-                              new_state
-                              (owner_of_tip_of publication_history)
-                              (term_of_tip_of publication_history)
-                              voters"
-      using voted_mono[OF joins] by blast
-  qed
+  case start_join
+  thus ?case unfolding single_state.published_voted_quorum_def by (fastforce intro: voted_mono)
 next
   case (publish old_state new_state leader version new_config voters new_publication_history)
   have sent: "publications_sent new_state = insert new_publication_history (publications_sent old_state)"
