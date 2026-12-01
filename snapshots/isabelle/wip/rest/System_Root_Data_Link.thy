@@ -1,5 +1,5 @@
 theory System_Root_Data_Link
-  imports "System_Index_Growth"
+  imports Snapshots_Base.System_Index_Growth
 begin
 
 section \<open>The data of the root operation in flight is the data an operation awaits\<close>
@@ -403,6 +403,9 @@ next
   qed
 next
   case master_takeover
+  then show ?thesis by (auto simp: link_root_data_def system_takeover_def)
+  next
+  case full_cluster_restart
   then show ?thesis by (auto simp: link_root_data_def system_takeover_def)
 qed
 

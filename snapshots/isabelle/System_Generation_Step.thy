@@ -192,6 +192,9 @@ proof -
   next
     case master_takeover
     then show ?thesis using assms(2) by (auto simp: link_register_safe_def system_takeover_def)
+    next
+    case full_cluster_restart
+    then show ?thesis using assms(2) by (auto simp: link_register_safe_def system_takeover_def)
   qed
 qed
 
@@ -778,6 +781,9 @@ next
   qed
 next
   case master_takeover
+  then show ?thesis using assms(3) by (auto simp: link_expected_safe_def system_takeover_def)
+  next
+  case full_cluster_restart
   then show ?thesis using assms(3) by (auto simp: link_expected_safe_def system_takeover_def)
 qed
 

@@ -572,7 +572,7 @@ proof -
         assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
         with member named init show ?thesis by auto
       next
-        assume "system_takeover sys sys'
+        assume "(system_takeover sys sys' \<or> system_restart sys sys')
                 \<and> system_created sys' = system_created sys
                 \<and> Finalize_component \<in> participants
                 \<and> Delete_component \<in> participants"
@@ -1024,11 +1024,11 @@ proof -
         assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
         with settled show ?thesis by simp
       next
-        assume "system_takeover sys sys'
+        assume "(system_takeover sys sys' \<or> system_restart sys sys')
                 \<and> system_created sys' = system_created sys
                 \<and> Finalize_component \<in> participants
                 \<and> Delete_component \<in> participants"
-        with settled show ?thesis by simp
+        with settled show ?thesis by (auto simp: entry_snapshots_def)
       next
         assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                         \<and> system_created sys' = system_created sys \<union> event_snapshots event

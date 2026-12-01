@@ -1,5 +1,5 @@
 theory System_Store_Typed
-  imports "System_Writers"
+  imports Snapshots_Base.System_Writers
 begin
 
 section \<open>Every blob of the store has the kind of content its name says\<close>

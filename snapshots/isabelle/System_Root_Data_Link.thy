@@ -404,6 +404,9 @@ next
 next
   case master_takeover
   then show ?thesis by (auto simp: link_root_data_def system_takeover_def)
+  next
+  case full_cluster_restart
+  then show ?thesis by (auto simp: link_root_data_def system_takeover_def)
 qed
 
 end

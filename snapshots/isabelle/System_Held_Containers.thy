@@ -927,6 +927,9 @@ next
 next
   case master_takeover
   with after show ?thesis by (auto simp: system_takeover_def)
+  next
+  case full_cluster_restart
+  with after show ?thesis by (auto simp: system_takeover_def)
 qed (use before after in \<open>simp_all, (auto dest: delete_step_emit)+\<close>)
 
 
