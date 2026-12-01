@@ -84,7 +84,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Generation_Links | 328 | 23 |
 | System_Generation_Safety | 234 | 6 |
 | System_Generation_Step | 798 | 16 |
-| System_Handed_Copy | 1151 | 15 |
+| System_Handed_Copy | 1146 | 14 |
 | System_Headline | 307 | 16 |
 | System_Held_Containers | 1067 | 40 |
 | System_Held_Generations | 629 | 18 |
@@ -122,7 +122,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Sound_History_Names | 394 | 7 |
 | System_State | 153 | 61 |
 | System_Step_Writes | 423 | 9 |
-| System_Steps | 1023 | 41 |
+| System_Steps | 1018 | 40 |
 | System_Store_Links | 630 | 18 |
 | System_Store_Typed | 524 | 19 |
 | System_Success_Blobs | 441 | 9 |
