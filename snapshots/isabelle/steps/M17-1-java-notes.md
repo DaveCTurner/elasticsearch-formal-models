@@ -58,10 +58,10 @@ Pinned commit `305a80f1d28`. Checked: `SnapshotsService`, `SnapshotsServiceUtils
   compare, 783 retry).
 - Finalize/delete: `SS:2783-2820` `runNextRepositoryDataWriteTask` (on the master-service thread, 2785 assert) takes
   `lastKnownRepositoryData` only if `getSafeRepositoryData` (2822-2838) finds it at `generation == pending` of the
-  current state; otherwise null and `beginFinalizeSnapshot` (2841-2863) / `beginDeleteSnapshots` (2866-2892) call
+  current state; otherwise null and `beginFinalizeSnapshot` (2840-2863) / `beginDeleteSnapshots` (2868-2892) call
   `getRepositoryData` (the view). The delete only asserts `getGenId() == deleteEntry.repositoryStateId()` (2878).
-  `writeIndexGen` (BSR 3060-3260): its first task does not check `expectedGen` (assert only, 3086); the commit task
-  (3203-3222) throws if `meta.generation() != expectedGen` or `meta.pending != newGen`. So a finalize or delete that
+  `writeIndexGen` (BSR 3060-3275): its first task does not check `expectedGen` (assert only, 3082); the commit task
+  (3228-3236) throws if `meta.generation() != expectedGen` or `meta.pending != newGen`. So a finalize or delete that
   read data of a generation other than the register's safe generation fails at the commit, after writing
   `index-(pending+1)` (the written-but-failed shape the resolution handles), it never commits stale data.
   BSR 3093 `nextPendingGen = metadata.pendingGeneration() + 1` reads the LOCAL metadata (JAVA-6).
