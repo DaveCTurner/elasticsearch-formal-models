@@ -28,6 +28,8 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | Removal_Tails_Guarantees | 572 | 29 |
 | Removal_Tails_Rely | 96 | 3 |
 | Removal_Tails_Steps | 448 | 11 |
+| Repositories_Headline | 265 | 34 |
+| Repositories_Service | 248 | 18 |
 | Repository_Data | 789 | 91 |
 | Repository_Data_Cleanup | 329 | 25 |
 | Repository_Data_Footprints | 261 | 21 |
