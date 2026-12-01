@@ -502,8 +502,7 @@ milestones teach us more. Every milestone ends with a code review (M<n>-R) and a
   needs, and a restore that cannot be served fails **before** any shard is created (no shards whose recoveries then fail, no `red` cluster health; JAVA-9). It
   strengthens RS-G2 from "the snapshot stays readable while in use" to "a restore that has started never fails on a missing object", which includes the
   window between the restore's reads and its in-use marker. Safety of the repository is unaffected; this is a property of the cluster's behaviour. It needs the
-  restore's read of the data and its marker to be modelled as separate steps (the model sets the marker at the start, as the contract says), and the fixed
-  behaviour of JAVA-9 as the assumption it replaces (A26, `restore_task_checks`, the task's check; built in M18.1: the restore has two phases, the master's reads in `restore_reads` without marker, then the marker task that creates the shards).
+  restore's read of the data and its marker to be separate steps, and the fixed behaviour of JAVA-9 as an assumption (A26, `restore_task_checks`, the task's check). Built in M18.1: the restore has two phases, the master's reads in `restore_reads` without marker, then the marker task that creates the shards and sets the marker in one step.
 
 Liveness is not planned. The modelling effort is for safety.
 
