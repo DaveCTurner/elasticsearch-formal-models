@@ -77,7 +77,8 @@ lemma system_step_shard_sip:
                              \<and> sip_step
                                    (system_sip sys)
                                    (Some (Receive_shard_result result))
-                                   (system_sip sys'))))"
+                                   (system_sip sys'))))
+         \<or> (system_restart sys sys' \<and> system_shard sys' = system_shard sys)"
   using assms
   by (cases rule: system_step.cases) (auto simp: sip_local_event_def same_except_slot_def)
 
@@ -94,6 +95,9 @@ proof (intro allI impI)
   from system_step_shard_sip[OF assms(3)] show "\<exists>entry \<in> set (entries (system_sip sys')).
               snapshot entry = fst (shard_position_target shard_record') \<and> has_active entry key"
   proof (elim disjE)
+    assume "system_restart sys sys' \<and> system_shard sys' = system_shard sys"
+    with present show ?thesis by (cases key) auto
+  next
     assume branch: "system_shard sys' = system_shard sys
                     \<and> (same_except_slot (system_sip sys) (system_sip sys')
                        \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
