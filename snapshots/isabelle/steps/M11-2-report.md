@@ -35,21 +35,27 @@ Earlier: System_Steps, Frame, Writers, Held_Containers, Entry_Links, Write_Slot_
   `system_step_not_both` has a third disjunct (Cleanup_Links). Explicit `master_takeover` cases: Generation_Step (two),
   Root_Data_Link, Shard_Generation_Links, Register_Restore_Data, Unresolved_Frame/Answers; `wip/inscase.py` inserts one.
 
-## GENUINE BLOCKER (design decision needed): `link_unresolved_copy` after a takeover
+## BLOCKER, re-analysed (D130 as stated is far more expensive than assumed)
 
-`link_unresolved_copy` (System_Chosen_Generations) says: for D in `system_unresolved`, for every key, `repository_shard_generations`
-(rsg) equals D's generation or D's generation is OLDER than rsg (`generation_extends ... D rsg`) and unheld. The failed finalize
-keeps this by copying the entry's successes into rsg (`finalize_snapshot_state ... (safe_generation state)`, which also removes
-the entry). A takeover leaves rsg alone and the entry in place, so for the awaited D (now unresolved) with a success `s` of the
-entry, rsg < s and `s` is held by the entry: false. Real fix needed on the ADOPTION side: the Java new master reads
-RepositoryData afresh, so adopting a landed D must refresh rsg from D (model: `resolve_safe_generation` copies D's shard
-generations, a base `sip_step` change with the data as parameter), or take over with a preload of rsg (breaks
-`success_chain_ordered`?). Decide, then finish `System_Unresolved_Steps` (`new_member_cases` callers there, in
-Sound_History (done, untested), Unresolved_Shape rows/shape users (line ~441, 651)).
+`link_unresolved_copy` fails at the takeover itself (D joins `system_unresolved`, rsg < s, entry S holds s), so D130 needs (a) the
+invariant weakened AND (b) a refresh. Tried (b) in the base (event `Receive_root_resolved generation shard_gens`; rely: gens key = rsg key
+or the FIRST success of the chain; `queueing_resolve`, `generations_fresh_resolve`, `success_chain_first`, Held case all proved; reverted,
+see git history if wanted: it was uncommitted). It is not enough, and neither is the preload fallback: a finalize commit also REWRITES
+the successes of the entries before the finalized one (`rewrite_generations`: an earlier incomplete entry E0 holding g0 at a shard that
+S built on). Setting rsg := s while E0 keeps g0 breaks `success_chain_ordered` (pair (g0, s): s = rsg needs g0 = rsg), and S's success is
+not the first success of its chain. A faithful adoption refresh is therefore a finalize-commit-sized base step (rsg := S's successes, earlier
+entries rewritten, S kept): redo the 8 commit lemmas (queueing_finalize, generations_fresh_commit, held, write slot, exclusion...) for it.
+Cheaper alternative B (needs the coordinator's OK, my recommendation): keep rsg stale (it is the ordinary in-flight state, S still holds s)
+and WEAKEN `link_unresolved_copy` and `link_handed_copy` to: rsg = D key, or (generation_extends and unheld), or a COMPLETED entry holds
+Shard_success (D key). Work: generalise `copy_relation_step` (System_Unresolved_Copy) to the disjunction; a base lemma that a completed entry's
+shards persist through every sip_step except finalize response / delete published; for a finalize of another entry rewriting the holder the
+pairwise `shard_chain_ok` gives `generation_extends`; consumers that need `extends` (delete retained, Handed_Copy 613) get False from the
+holder because a delete executes only with all entries queued (`executing_queued`). Takeover cases of the copy step: the key where D key is the
+entry's success is the new disjunct (link_finalize_data_await), other keys as the failed-finalize case.
 
 ## Next, in order
 
-1. Decide the blocker; implement; finish the four `new_member_cases` callers (System_Sound_History edited, untested).
+1. Decide the blocker (alternative B above or finalize-sized adoption); implement; `new_member_cases` callers: Unresolved_Shape rows and cleanup DONE (untested), System_Unresolved_Steps:257 and System_Sound_History:505 need the two takeover disjuncts (copy needs the decision).
 2. `wip/go.sh` repeatedly (about 1 minute each now; failing places, then `sh wip/err.sh Theory line`). Last run failed at
    System_Unresolved_Shape:375 (fixed by new_member_cases, unbuilt) and System_Listed_Steps:559 (needs a takeover case:
    goal `blob_name in system_protected (removal_shared_of sys) or newly_ok sys sys' blob_name` after takeover); about 15 further
