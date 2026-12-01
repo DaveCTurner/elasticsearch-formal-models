@@ -42,6 +42,9 @@ proof -
     by (rule shard_held_present[OF held_ok])
   from system_step_shard_sip[OF step] show ?thesis
   proof (elim disjE)
+    assume "system_restart sys sys' \<and> system_shard sys' = system_shard sys"
+    with member' show ?thesis by simp
+  next
     assume "system_shard sys' = system_shard sys
             \<and> (same_except_slot (system_sip sys) (system_sip sys')
                \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
