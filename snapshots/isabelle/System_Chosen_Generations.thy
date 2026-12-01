@@ -428,6 +428,215 @@ definition unheld_generation :: "sip_state \<Rightarrow> shard_key \<Rightarrow>
   where "unheld_generation sip key shard_gen = (shard_gen = New_shard_generation
                                                 \<or> \<not> shard_held sip key shard_gen)"
 
+text \<open>
+  A completed entry (every shard reported) that holds a shard's success: the generation it names is
+  the one the repository data of its finalization names for the shard, so while the entry exists the
+  data's generation need not be the master's copy.
+\<close>
+
+definition completed_holder :: "sip_state \<Rightarrow> shard_key \<Rightarrow> shard_generation \<Rightarrow> bool"
+  where "completed_holder sip key shard_gen =
+    (\<exists>entry \<in> set (entries sip). completed entry
+       \<and> shards entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen))"
+
+text \<open>
+  The relation a generation of the repository data has to the master's copy of the shard's generation:
+  they are equal, or the copy extends the generation and no entry names it, or a completed entry
+  holds it.
+\<close>
+
+definition copy_related :: "system \<Rightarrow> shard_key \<Rightarrow> shard_generation \<Rightarrow> bool"
+  where "copy_related sys key shard_gen =
+    (repository_shard_generations (system_sip sys) key = shard_gen
+     \<or> (generation_extends (system_store (system_common sys)) key shard_gen
+           (repository_shard_generations (system_sip sys) key)
+        \<and> unheld_generation (system_sip sys) key shard_gen)
+     \<or> completed_holder (system_sip sys) key shard_gen)"
+
+lemma hand_over_shard_keeps:
+  "entry \<in> set entry_list \<Longrightarrow> \<forall>key. shards entry key \<noteq> Some Shard_Snapshot_Status.Shard_queued
+   \<Longrightarrow> entry \<in> set (hand_over_shard other shard_gen entry_list)"
+proof (induction entry_list)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons head rest)
+  from Cons.prems(2) have "shards entry other \<noteq> Some Shard_Snapshot_Status.Shard_queued" by blast
+  with Cons show ?case by (auto simp: hand_over_shard_def)
+qed
+
+lemma rebase_entries_keeps:
+  assumes "entry \<in> set entry_list"
+  shows "\<exists>kept \<in> set (rebase_entries old_gen new_gen entry_list). shards kept = shards entry"
+proof (cases "repository_state_id entry = old_gen")
+  case True
+  then show ?thesis
+    using assms by (auto simp: rebase_entries_def image_iff intro!: bexI[of _ "entry\<lparr>repository_state_id := new_gen\<rparr>"])
+next
+  case False
+  then show ?thesis
+    using assms by (auto simp: rebase_entries_def image_iff intro!: bexI[of _ entry])
+qed
+
+lemma abort_entries_keeps_completed:
+  assumes "entry \<in> set entry_list" and "completed entry"
+  shows "entry \<in> set (abort_entries targets entry_list)"
+  using assms
+  by (induction entry_list) (auto simp: abort_entries_def abort_removes_def abort_entry_def)
+
+lemma start_queued_shards_keeps:
+  assumes "entry \<in> set entry_list" and "completed entry"
+  shows "\<exists>kept \<in> set (start_queued_shards start_gen started entry_list). shards kept = shards entry"
+  using assms
+proof (induction entry_list arbitrary: started)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons head rest)
+  from Cons.prems(1) have "entry = head \<or> entry \<in> set rest" by simp
+  then show ?case
+  proof
+    assume "entry = head"
+    with Cons.prems(2) have "\<forall>key. shards head key \<noteq> Some Shard_Snapshot_Status.Shard_queued"
+      using completed_terminal by (fastforce simp: terminal_status_def)
+    then have "{key. shards head key = Some Shard_Snapshot_Status.Shard_queued \<and> key \<notin> started} = {}" by blast
+    with \<open>entry = head\<close> show ?thesis by (auto simp: Let_def)
+  next
+    assume "entry \<in> set rest"
+    from Cons.IH[OF this Cons.prems(2)] show ?thesis by (auto simp: Let_def)
+  qed
+qed
+
+text \<open>
+  A completed entry's success of a shard survives every SIP step except the finalize response (which
+  removes the entry or rewrites it) and the publication of a delete (which executes only while every
+  entry is queued).
+\<close>
+
+lemma sip_step_completed_holder:
+  assumes step: "sip_step state event state'"
+    and member: "entry \<in> set (entries state)" and completed: "completed entry"
+    and success: "shards entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+    and no_finalize: "\<forall>snapshot_id reported. event \<noteq> Some (Receive_finalize_response (Finalize_done snapshot_id reported))"
+    and no_failed: "\<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id))"
+    and no_publish: "\<forall>reported shards. event \<noteq> Some (Receive_delete_published reported shards)"
+  shows "completed_holder state' key shard_gen"
+  using step
+proof (cases rule: sip_step.cases)
+  case (update_shard_snapshot_status snapshot_id index shard generation before entry0 after previous)
+  from member update_shard_snapshot_status have "entry \<in> set before \<or> entry = entry0 \<or> entry \<in> set after"
+    by auto
+  then show ?thesis
+  proof (elim disjE)
+    assume "entry \<in> set before"
+    with update_shard_snapshot_status completed success show ?thesis
+      unfolding completed_holder_def by (intro bexI[of _ entry]) auto
+  next
+    assume "entry = entry0"
+    with completed update_shard_snapshot_status show ?thesis
+      using completed_not_init[of entry0 "(index, shard)" previous] by auto
+  next
+    assume "entry \<in> set after"
+    from hand_over_shard_keeps[OF this, of "(index, shard)" generation] completed
+    have "entry \<in> set (hand_over_shard (index, shard) generation after)"
+      using completed_terminal by (fastforce simp: terminal_status_def)
+    with update_shard_snapshot_status completed success show ?thesis
+      unfolding completed_holder_def by (intro bexI[of _ entry]) auto
+  qed
+next
+  case (update_shard_snapshot_failed snapshot_id index shard before entry0 after previous)
+  from member update_shard_snapshot_failed have "entry \<in> set before \<or> entry = entry0 \<or> entry \<in> set after"
+    by auto
+  then show ?thesis
+  proof (elim disjE)
+    assume "entry \<in> set before"
+    with update_shard_snapshot_failed completed success show ?thesis
+      unfolding completed_holder_def by (intro bexI[of _ entry]) auto
+  next
+    assume "entry = entry0"
+    with completed update_shard_snapshot_failed show ?thesis
+      using completed_not_init[of entry0 "(index, shard)" previous] by auto
+  next
+    assume "entry \<in> set after"
+    from hand_over_shard_keeps[OF this, of "(index, shard)" previous] completed
+    have "entry \<in> set (hand_over_shard (index, shard) previous after)"
+      using completed_terminal by (fastforce simp: terminal_status_def)
+    with update_shard_snapshot_failed completed success show ?thesis
+      unfolding completed_holder_def by (intro bexI[of _ entry]) auto
+  qed
+next
+  case (mark_shard_missing before entry0 after index shard)
+  from member mark_shard_missing have "entry \<in> set before \<or> entry = entry0 \<or> entry \<in> set after"
+    by auto
+  then show ?thesis
+  proof (elim disjE)
+    assume "entry \<in> set before"
+    with mark_shard_missing completed success show ?thesis
+      unfolding completed_holder_def by (intro bexI[of _ entry]) auto
+  next
+    assume "entry = entry0"
+    with completed mark_shard_missing show ?thesis
+      using completed_terminal[of entry0 "(index, shard)" Shard_queued] by (auto simp: terminal_status_def)
+  next
+    assume "entry \<in> set after"
+    with mark_shard_missing completed success show ?thesis
+      unfolding completed_holder_def by (intro bexI[of _ entry]) auto
+  qed
+next
+  case (delete_snapshots_add_to_waiting targets before deletion after)
+  from abort_entries_keeps_completed[OF member completed, of targets] completed success
+  show ?thesis using delete_snapshots_add_to_waiting unfolding completed_holder_def by (auto intro!: bexI[of _ entry])
+next
+  case (delete_snapshots_new_entry targets)
+  from abort_entries_keeps_completed[OF member completed, of targets] completed success
+  show ?thesis using delete_snapshots_new_entry unfolding completed_holder_def by (auto intro!: bexI[of _ entry])
+next
+  case (delete_snapshots_aborted_only targets)
+  from abort_entries_keeps_completed[OF member completed, of targets] completed success
+  show ?thesis using delete_snapshots_aborted_only unfolding completed_holder_def by (auto intro!: bexI[of _ entry])
+next
+  case (finalize_snapshot_done snapshot_id generation before entry0 after)
+  with no_finalize show ?thesis by blast
+next
+  case (publish_delete_snapshots generation new_shard_generations)
+  with no_publish show ?thesis by blast
+next
+  case (finalize_snapshot_failed snapshot_id expected before entry0 after)
+  with no_failed show ?thesis by blast
+next
+  case (finish_delete_snapshots generation before deletion after)
+  from start_queued_shards_keeps[OF member completed, of "inflight_generation (repository_shard_generations state)
+                                                           (entries state)" "{}"]
+  obtain kept where kept: "kept \<in> set (start_queued_shards
+                                 (inflight_generation (repository_shard_generations state) (entries state))
+                                 {} (entries state))"
+    "shards kept = shards entry" by blast
+  from kept(2) completed success have "completed kept" "shards kept key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+    by (simp_all add: completed_def)
+  with kept(1) show ?thesis using finish_delete_snapshots
+    unfolding completed_holder_def finish_delete_state_def Let_def by auto
+next
+  case (finish_delete_failed expected before deletion after)
+  from start_queued_shards_keeps[OF member completed, of "inflight_generation (repository_shard_generations state)
+                                                           (entries state)" "{}"]
+  obtain kept where kept: "kept \<in> set (start_queued_shards
+                                 (inflight_generation (repository_shard_generations state) (entries state))
+                                 {} (entries state))"
+    "shards kept = shards entry" by blast
+  from kept(2) completed success have "completed kept" "shards kept key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+    by (simp_all add: completed_def)
+  with kept(1) show ?thesis using finish_delete_failed
+    unfolding completed_holder_def fail_delete_state_def Let_def by auto
+next
+  case (resolve_safe_generation generation)
+  from rebase_entries_keeps[OF member, of "safe_generation state" generation]
+  obtain kept where kept: "kept \<in> set (rebase_entries (safe_generation state) generation (entries state))"
+    "shards kept = shards entry" by blast
+  from kept(2) completed success have "completed kept" "shards kept key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+    by (simp_all add: completed_def)
+  with kept(1) show ?thesis using resolve_safe_generation unfolding completed_holder_def by auto
+qed (use member completed success in \<open>auto simp: completed_holder_def\<close>)
+
 definition link_handed_copy :: "system \<Rightarrow> bool"
   where "link_handed_copy sys =
     (\<forall>repository_data key.
