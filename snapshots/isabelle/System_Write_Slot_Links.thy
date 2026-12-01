@@ -611,7 +611,7 @@ lemma link_slots_initial:
 lemma system_step_sip_events:
   assumes "system_step participants sys sys'"
   shows "(system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys)
-         \<or> (system_takeover sys sys'
+         \<or> ((system_takeover sys sys' \<or> system_restart sys sys')
             \<and> system_created sys' = system_created sys
             \<and> Finalize_component \<in> participants
             \<and> Delete_component \<in> participants)
@@ -678,7 +678,7 @@ proof (cases "Finalize_component \<in> participants")
       assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
       with slot show ?thesis by simp
     next
-      assume "system_takeover sys sys'
+      assume "(system_takeover sys sys' \<or> system_restart sys sys')
               \<and> system_created sys' = system_created sys
               \<and> Finalize_component \<in> participants
               \<and> Delete_component \<in> participants"
@@ -875,7 +875,7 @@ proof (cases "Delete_component \<in> participants")
       assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
       with wt show ?thesis by simp
     next
-      assume "system_takeover sys sys'
+      assume "(system_takeover sys sys' \<or> system_restart sys sys')
               \<and> system_created sys' = system_created sys
               \<and> Finalize_component \<in> participants
               \<and> Delete_component \<in> participants"

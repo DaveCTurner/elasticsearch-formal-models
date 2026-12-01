@@ -1505,7 +1505,7 @@ proof -
           assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
           with entry' old show ?thesis by (auto intro: entry_follows_refl)
         next
-          assume "system_takeover sys sys'
+          assume "(system_takeover sys sys' \<or> system_restart sys sys')
                   \<and> system_created sys' = system_created sys
                   \<and> Finalize_component \<in> participants
                   \<and> Delete_component \<in> participants"
@@ -2231,7 +2231,7 @@ proof -
       assume "snapshot entry \<in> ?P"
       then show ?thesis by simp
     next
-      assume "system_takeover sys sys'
+      assume "(system_takeover sys sys' \<or> system_restart sys sys')
               \<and> takeover_allowed sys
               \<and> snapshot entry \<in> awaiting_snapshots sys"
       then have takeover: "system_takeover sys sys'" and allowed: "takeover_allowed sys"

@@ -155,7 +155,7 @@ proof -
       assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
       with created started show ?thesis by simp
     next
-      assume "system_takeover sys sys'
+      assume "(system_takeover sys sys' \<or> system_restart sys sys')
               \<and> system_created sys' = system_created sys
               \<and> Finalize_component \<in> participants
               \<and> Delete_component \<in> participants"
@@ -328,7 +328,7 @@ proof -
     assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
     with assms(1,2) show ?thesis by simp
   next
-    assume "system_takeover sys sys'
+    assume "(system_takeover sys sys' \<or> system_restart sys sys')
             \<and> system_created sys' = system_created sys
             \<and> Finalize_component \<in> participants
             \<and> Delete_component \<in> participants"
@@ -399,7 +399,7 @@ proof (elim disjE)
   assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
   with assms(2) show ?thesis by simp
 next
-  assume "system_takeover sys sys'
+  assume "(system_takeover sys sys' \<or> system_restart sys sys')
           \<and> system_created sys' = system_created sys
           \<and> Finalize_component \<in> participants
           \<and> Delete_component \<in> participants"
