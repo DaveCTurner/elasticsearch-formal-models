@@ -24,10 +24,12 @@ text \<open>
     clone positions, and the source is not deleted while an entry names it); the pause of a
     shard for node removal and its resume on a second node are the node's abandoning of the shard
     followed by the publication of its status. The takeover of an older session's snapshots
-    and deletions is modelled only at a rest point of the old master (A16): the theorems say nothing about executions in which the
-    old master's finalize, delete, root write or clone is in flight when the new master takes office. The zombie master (a deposed master whose operations
+    and deletions is modelled with the old master's finalize, delete and root write in flight: the new master starts with a free
+    write slot and re-runs the entries, and the old operation's blob writes continue as a zombie. A21 excludes one interleaving (the
+    takeover while a finalize is in flight and an earlier entry has a success where the finalized snapshot has one: JAVA-16), and the data
+    nodes' shard snapshots and the old master's clones are not dropped (they report to the master of the day). The zombie master (a deposed master whose operations
     still write, and whose cluster-state tasks fail) is in @{text System_Zombies}, where every theorem is
-    restated; a new master takes office only when the old master has nothing in flight (A16), with the cluster state as the old master left it.
+    restated; a new master takes office at any point (A21 aside), with the cluster state as the old master left it.
     One cluster writes the repository (A4), and cluster-state updates are linearizable
     compare-and-set (A2), so one task is one step and the write slot has one holder.
   \<^item> A9 and JAVA-4: a write that creates a blob on a store that is not atomic may fail and leave a partial

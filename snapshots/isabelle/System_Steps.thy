@@ -493,6 +493,25 @@ definition system_takeover :: "system \<Rightarrow> system \<Rightarrow> bool"
 declare system_takeover_def [simp]
 
 text \<open>
+  The takeover the model allows. The new master finalizes the first completed entry (@{text runNextRepositoryDataWriteTask}) from
+  the repository data it reads, and @{text RepositoryData.addSnapshot} sets each shard of that snapshot to the generation the
+  snapshot names. When the old master's finalize of a snapshot is in flight and its root write lands before the takeover, the
+  cluster state still holds the earlier entries with their old shard generations (the rewrite after the finalize never ran):
+  if an earlier entry has a success at a shard where the finalized snapshot has one, the new master's finalize of that earlier
+  entry sets the shard back to the earlier generation, which does not list the later snapshot's files. The model assumes this
+  interleaving does not occur (A21: the Java is assumed fixed).
+\<close>
+
+definition takeover_allowed :: "system \<Rightarrow> bool"
+  where "takeover_allowed sys \<longleftrightarrow>
+    (\<forall>snapshot_id expected existing new_data before entry after.
+       system_finalize sys = Some (Await_publication snapshot_id expected existing new_data)
+       \<and> entries (system_sip sys) = before @ entry # after \<and> snapshot entry = snapshot_id
+       \<longrightarrow> (\<forall>earlier \<in> set before. \<forall>key shard_gen earlier_gen.
+              shards entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)
+              \<longrightarrow> shards earlier key \<noteq> Some (Shard_Snapshot_Status.Shard_success earlier_gen)))"
+
+text \<open>
   Two states of the master that differ at most in the slot of the write tasks: the entries, the
   deletions, the cleanup, the restores, the safe generation and the copy of the shard generations
   are the same.
@@ -964,7 +983,7 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
          sys' = sys\<lparr>system_removal := removal_after\<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Removal_component} sys sys'"
   | master_takeover:
-      "system_takeover sys sys' \<Longrightarrow>
+      "system_takeover sys sys' \<Longrightarrow> takeover_allowed sys \<Longrightarrow>
        system_step {Sip_component, Root_component, Finalize_component, Delete_component} sys sys'"
 
 subsection \<open>Reachable states and the steps of the others\<close>
