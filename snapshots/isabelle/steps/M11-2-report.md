@@ -16,8 +16,7 @@ root writes in flight land late. Both lose executions, not safety (M12 store-wea
 
 ## Theories repaired on `m11-2-wip`
 
-Built earlier: System_Steps, System_Frame, System_Writers, System_Held_Containers, System_Entry_Links, System_Write_Slot_Links,
-System_Snapshot_Status_Links, System_Store_Links, System_Register_Indices (see below for the rule changes). This run:
+Earlier: System_Steps, Frame, Writers, Held_Containers, Entry_Links, Write_Slot_Links, Snapshot_Status_Links, Register_Indices. Now:
 
 - `System_Store_Links`: `metadata_held` is `position OR orphans_held`; `orphans_held` (new) is "present metadata blobs are
   in `system_orphans`" AND `pending_entry (system_sip sys) S` (new SIP-level definition: an entry of S is completed and no
@@ -76,11 +75,7 @@ Split ROOT (never commit; `git checkout ROOT` restores): keep ROOT lines 0-2 ren
 "HOL-Library" theories` plus the quoted lines before `"System_Steps"`; `isabelle build -b -o threads=8 -o parallel_proofs=1
 -o timeout=300 -o quick_and_dirty=false -d . Snapshots_Base`; then `sh wip/go.sh` (about 1 min), `sh wip/err.sh Theory line`.
 
-## Java issues
-
-None found. The blocker is a model question (the Java reads RepositoryData afresh). Abstractions 1 and 2 need the
+Java issues: none found. The blocker is a model question (the Java reads RepositoryData afresh). Abstractions 1 and 2 need the
 coordinator's acceptance or a further step.
 
-## Build
-
-Not green. Last green: main branch, `Finished Snapshots (134 theories)`.
+Build: not green (last green: main, `Finished Snapshots (134 theories)`).
