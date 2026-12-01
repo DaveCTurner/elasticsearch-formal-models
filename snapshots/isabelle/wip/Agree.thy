@@ -292,4 +292,116 @@ proof -
   qed (use keep in auto)
 qed
 
+
+section \<open>The data in play\<close>
+
+definition finalize_position_data :: "finalize_position \<Rightarrow> repository_data set"
+  where "finalize_position_data position =
+    (case position of
+       Read_existing_data snapshot_id results expected \<Rightarrow> {}
+     | Write_snapshot_metadata snapshot_id results expected existing metas outstanding \<Rightarrow> {existing}
+     | Finalizer_Contract.Await_publication snapshot_id expected existing new_data \<Rightarrow> {existing, new_data}
+     | Emit_cleanup_list snapshot_id expected existing new_data published cleanup_list \<Rightarrow> {})"
+
+definition delete_position_data :: "delete_position \<Rightarrow> repository_data set"
+  where "delete_position_data position =
+    (case position of
+       List_root_blobs targets expected \<Rightarrow> {}
+     | Read_old_data targets expected root_blobs \<Rightarrow> {}
+     | List_index_containers targets expected root_blobs old \<Rightarrow> {old}
+     | Rewrite_shards run rewrite_map \<Rightarrow> {run_old run}
+     | Delete_Snapshots_Contract.Await_publication run rewrite_map new_data \<Rightarrow> {run_old run, new_data}
+     | Report_deleted run rewrite_map new_data published removals \<Rightarrow> {}
+     | Emit_removal_list run rewrite_map new_data published removals \<Rightarrow> {})"
+
+definition data_play :: "system \<Rightarrow> repository_data set"
+  where "data_play sys =
+    {data. \<exists>root_generation. repository_data_at (system_store (system_common sys)) root_generation = Some data}
+    \<union> {data. \<exists>root_generation. (root_generation, data) \<in> root_inflight (system_root sys)}
+    \<union> (case system_finalize sys of None \<Rightarrow> {} | Some position \<Rightarrow> finalize_position_data position)
+    \<union> (case system_delete sys of None \<Rightarrow> {} | Some position \<Rightarrow> delete_position_data position)"
+
+definition listed_snapshots :: "system \<Rightarrow> snapshot_id set"
+  where "listed_snapshots sys = (\<Union>data \<in> data_play sys. snapshots data)"
+
+lemma landed_data_old:
+  assumes "system_guarantee sys" and "link_root_data sys" and "system_step participants sys sys'"
+    and "data \<in> data_play sys'"
+    and "data \<notin> (case system_finalize sys' of None \<Rightarrow> {} | Some position \<Rightarrow> finalize_position_data position)
+                \<union> (case system_delete sys' of None \<Rightarrow> {} | Some position \<Rightarrow> delete_position_data position)"
+  shows "data \<in> data_play sys"
+proof -
+  from assms(4,5) have "(\<exists>root_generation. repository_data_at (system_store (system_common sys')) root_generation = Some data)
+                       \<or> (\<exists>root_generation. (root_generation, data) \<in> root_inflight (system_root sys'))"
+    by (auto simp: data_play_def)
+  then show ?thesis
+  proof
+    assume "\<exists>root_generation. repository_data_at (system_store (system_common sys')) root_generation = Some data"
+    then obtain root_generation where at: "repository_data_at (system_store (system_common sys')) root_generation = Some data" by blast
+    show ?thesis
+    proof (cases "root_generation = empty_repo_gen")
+      case True
+      with at have "repository_data_at (system_store (system_common sys)) root_generation = Some data"
+        by (simp add: repository_data_at_def)
+      then show ?thesis by (auto simp: data_play_def)
+    next
+      case False
+      with at obtain blob_data where blob': "system_store (system_common sys') (Index_generation_blob root_generation)
+                                               = Some (Repository_data_blob blob_data)" and same: "data = blob_data"
+        by (auto simp: repository_data_at_def split: option.splits blob_content.splits)
+      show ?thesis
+      proof (cases "system_store (system_common sys) (Index_generation_blob root_generation)")
+        case (Some content)
+        from system_step_store(1)[OF assms(1,3)] Some blob'
+        have "system_store (system_common sys) (Index_generation_blob root_generation)
+              = Some (Repository_data_blob blob_data)" by auto
+        with False same show ?thesis
+          by (auto simp: data_play_def repository_data_at_def)
+      next
+        case None
+        from system_step_root_blob_written[OF assms(1,3) None blob']
+        show ?thesis
+        proof (elim disjE)
+          assume "\<exists>operation data'. root_operation (system_root sys) = Some operation
+                               \<and> root_write_data operation = Some data'
+                               \<and> Repository_data_blob blob_data = Repository_data_blob data'"
+          then obtain operation data' where operation: "root_operation (system_root sys) = Some operation"
+            and written: "root_write_data operation = Some data'" and "blob_data = data'" by auto
+          from assms(2)[unfolded link_root_data_def, rule_format, OF operation written] same \<open>blob_data = data'\<close>
+          show ?thesis by (auto simp: data_play_def finalize_position_data_def delete_position_data_def)
+        next
+          assume "\<exists>data'. Repository_data_blob blob_data = Repository_data_blob data'
+                        \<and> repository_data_at (system_store (system_common sys))
+                             (generation (system_metadata (system_common sys))) = Some data'"
+          with same show ?thesis by (auto simp: data_play_def)
+        next
+          assume "\<exists>data'. Repository_data_blob blob_data = Repository_data_blob data'
+                        \<and> (root_generation, data') \<in> root_inflight (system_root sys)"
+          with same show ?thesis by (auto simp: data_play_def)
+        qed
+      qed
+    qed
+  next
+    assume "\<exists>root_generation. (root_generation, data) \<in> root_inflight (system_root sys')"
+    then obtain root_generation where flight': "(root_generation, data) \<in> root_inflight (system_root sys')" by blast
+    from system_step_inflight[OF assms(1,3) flight']
+    show ?thesis
+    proof (elim disjE)
+      assume "(root_generation, data) \<in> root_inflight (system_root sys)"
+      then show ?thesis by (auto simp: data_play_def)
+    next
+      assume "\<exists>operation. root_operation (system_root sys) = Some operation
+                        \<and> root_write_data operation = Some data"
+      then obtain operation where operation: "root_operation (system_root sys) = Some operation"
+        and written: "root_write_data operation = Some data" by blast
+      from assms(2)[unfolded link_root_data_def, rule_format, OF operation written]
+      show ?thesis by (auto simp: data_play_def finalize_position_data_def delete_position_data_def)
+    next
+      assume "repository_data_at (system_store (system_common sys))
+                 (generation (system_metadata (system_common sys))) = Some data"
+      then show ?thesis by (auto simp: data_play_def)
+    qed
+  qed
+qed
+
 end
