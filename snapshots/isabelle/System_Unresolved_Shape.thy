@@ -265,7 +265,7 @@ proof (intro allI impI)
       from member' True eq have lt: "generation (system_metadata (system_common sys))
             < pending_generation (system_metadata (system_common sys))"
         and failed: "repository_data \<in> takeover_failed_data sys" by (auto split: if_splits)
-      from failed obtain write where op: "root_operation (system_root sys) = Some write"
+      from failed obtain root_op where op: "root_operation (system_root sys) = Some root_op"
         by (auto simp: takeover_failed_data_def split: option.splits)
       have oda: "old_data_awaiting sys"
       proof (cases "root_failing_operation (root_operation (system_root sys))")
@@ -394,10 +394,16 @@ next
         < pending_generation (system_metadata (system_common sys))" and eq: "member_data = new_data"
     by (auto split: if_splits)
   from delete_fault_step_publish_failed[OF root_fail_answer_delete(4)]
-  have "delete_after = None" by simp
-  with root_fail_answer_delete(6) show ?thesis
-    using op lt eq root_fail_answer_delete(3,5) by (rule disjI2, rule disjI1, intro exI[of _ run] exI[of _ rewrite_map]
-        exI[of _ sip_after]) simp
+  have delete_none: "delete_after = None" by simp
+  show ?thesis
+    apply (rule disjI2)
+    apply (rule disjI1)
+    apply (rule exI[of _ run])
+    apply (rule exI[of _ rewrite_map])
+    apply (rule exI[of _ sip_after])
+    apply (intro conjI)
+    using op lt eq delete_none root_fail_answer_delete(3,5,6) apply simp_all
+    done
 next
   case master_takeover
   from master_takeover(2) have eq: "system_unresolved sys' = (if generation (system_metadata (system_common sys))
