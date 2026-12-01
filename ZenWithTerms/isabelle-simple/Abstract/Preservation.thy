@@ -365,13 +365,6 @@ next
     by (fastforce intro: effective_config_insert)
 qed (auto simp: single_state.election_committed_configuration_effective_def)
 
-lemma published_edges_insert:
-  assumes "\<forall>parent request. request # parent \<in> published \<longrightarrow> edge parent request"
-  assumes "published' = insert (new_request # new_parent) published"
-  assumes "edge new_parent new_request"
-  shows "\<forall>parent request. request # parent \<in> published' \<longrightarrow> edge parent request"
-  using assms by auto
-
 lemma reachable_published_configurations_handed_over:
   assumes "dynamic_reachable state"
   shows "single_state.published_configurations_handed_over initial_configuration state"
@@ -385,9 +378,7 @@ proof (induction rule: dynamic_reachable_induct_steps)
     unfolding edge_hands_over_configuration_def using publish
     by (fastforce simp: single_state.committed_configuration_effective_def dest: reachable_committed_configuration_effective)
   show ?case unfolding single_state.published_configurations_handed_over_def
-    by (rule published_edges_insert[where new_request = "hd new_publication_history"
-                                      and new_parent = "publications_accepted old_state leader"])
-       (use publish publish.IH edge in \<open>simp_all add: single_state.published_configurations_handed_over_def\<close>)
+    using publish publish.IH edge by (auto simp: single_state.published_configurations_handed_over_def)
 next
   case commit
   thus ?case unfolding single_state.published_configurations_handed_over_def
