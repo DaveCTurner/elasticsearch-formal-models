@@ -79,6 +79,9 @@ next
     with run_after have "restore_runs (system_restore sys) key = Some run" by (auto split: if_splits)
     with assms(3) show ?thesis by blast
   qed
+next
+  assume "restores (system_sip sys') = []" and none: "\<forall>key. restore_runs (system_restore sys') key = None"
+  with assms(2) show ?thesis by simp
 qed
 
 lemma restore_run_source:
@@ -158,6 +161,9 @@ next
     with run_after have "restore_runs (system_restore sys) key = Some run" by (auto split: if_splits)
     then show ?thesis by blast
   qed
+next
+  assume "restores (system_sip sys') = []" and none: "\<forall>key. restore_runs (system_restore sys') key = None"
+  with assms(2) show ?thesis by simp
 qed
 
 definition link_restore_rows :: "system \<Rightarrow> bool"
