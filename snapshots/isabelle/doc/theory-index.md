@@ -39,6 +39,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | Repository_Data_Remove_History | 495 | 7 |
 | Repository_Format | 248 | 32 |
 | Repository_Ghosts | 27 | 12 |
+| Repository_View | 195 | 26 |
 | Restore_Snapshot_Contract | 564 | 86 |
 | Restore_Snapshot_Guarantees | 504 | 26 |
 | Restore_Snapshot_Rely | 181 | 7 |
@@ -90,7 +91,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Generation_Safety | 251 | 6 |
 | System_Generation_Step | 804 | 16 |
 | System_Handed_Copy | 1443 | 24 |
-| System_Headline | 342 | 18 |
+| System_Headline | 343 | 18 |
 | System_Held_Containers | 1073 | 40 |
 | System_Held_Generations | 661 | 18 |
 | System_Index_Growth | 240 | 5 |
@@ -110,6 +111,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Register_Restore_Data | 774 | 12 |
 | System_Remote_Reader | 662 | 38 |
 | System_Removal_Obligations | 75 | 2 |
+| System_Repository_View | 446 | 30 |
 | System_Restore_Links | 794 | 37 |
 | System_Restore_Rows | 550 | 9 |
 | System_Restore_Safety | 261 | 15 |
