@@ -117,7 +117,8 @@ lemma system_step_writer:
          \<or> finalize_writes participants sys sys'
          \<or> delete_writes participants sys sys'
          \<or> removal_writes participants sys sys'
-         \<or> restore_writes participants sys sys'"
+         \<or> restore_writes participants sys sys'
+         \<or> system_restart sys sys'"
   using assms
 proof (cases rule: system_step.cases)
   case (sip_alone event sip_after)
@@ -239,6 +240,9 @@ next
 next
   case master_takeover
   then show ?thesis by (simp add: system_takeover_def)
+next
+  case full_cluster_restart
+  then show ?thesis by simp
 qed
 
 subsection \<open>What each writer does to the store and the ghosts\<close>
