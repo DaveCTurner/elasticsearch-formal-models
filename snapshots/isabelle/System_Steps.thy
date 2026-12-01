@@ -57,7 +57,8 @@ text \<open>
     expected (the root was not rewritten).
   \<^item> The requests that start things (a create, a delete request, a cleanup, a restore) come from
     outside the model. The create, the delete request and the cleanup request are steps of the
-    master alone, the restore's start is a step of restore with the master's marker.
+    master alone. A restore's request and the master's reads are steps of restore alone (read
+    records, no marker); the marker task is a step of restore with the master's marker.
 \<close>
 
 subsection \<open>The initial state and the guarantee\<close>
@@ -531,7 +532,7 @@ text \<open>
   and @{text RestoreInProgress} are @{text ClusterState.Custom}s outside the metadata. No process of the
   former life survives: the data nodes' shard snapshots and clones end (the step
   @{const abandon_shard_snapshot} ends a record at any time, so the restart takes place once every record
-  has ended), the restores end (a restored shard recovers from its store, not from the snapshot,
+  has ended), the restores end, and so do the master's reads of a restore that has no marker (a restored shard recovers from its store, not from the snapshot,
   @{text RoutingTable.addAsRecovery}), and the finalize, the delete and the root write in flight of the
   master are dropped as in a change of master. The root write may still land (a request already issued),
   and the blobs that the dropped operations wrote are orphans. The removal tails of the former life stay:

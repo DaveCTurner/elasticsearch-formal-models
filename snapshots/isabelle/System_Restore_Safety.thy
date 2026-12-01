@@ -9,8 +9,8 @@ text \<open>
   deleted. It is safe because the master does not delete a snapshot that has a restore in progress
   (SIP-G7), because the blobs a restore may still read are in the protected set that no removal
   touches (RS-G2, the in-use marker and the restore footprint), and because a restore reads
-  the store and writes nothing (RS-G1). The restore starts from the data at the safe generation
-  (the guard of the restore start, JAVA-9).
+  the store and writes nothing (RS-G1). A restore whose marker is set started from the data at the
+  safe generation (the marker task's check, A26, JAVA-9).
 \<close>
 
 text \<open>A restore never writes or removes a blob and never uses a UUID: the step leaves the store as it was.\<close>
@@ -184,7 +184,7 @@ subsection \<open>A running restore's snapshot is in the data at the safe genera
 
 text \<open>
   Every running restore of a snapshot has the snapshot in the repository data at the safe generation.
-  A restore starts from that data (the guard of its start), the data only gains snapshots (a finalize)
+  A restore's marker task checks that the data it read is that data (A26), the data only gains snapshots (a finalize)
   or loses ones that no restore reads (a delete, SIP-G7), and the other rules leave the safe data alone.
   The cleanup's list of stale root blobs names only snapshots absent from that data, so it never names
   the @{text "snap-"} or @{text "meta-"} blob of a restore's snapshot.
