@@ -4,5 +4,5 @@ lemma link_records_active_initial L21-L25
 lemma shard_start_position_target L27-L29
 lemma shard_step_targets L31-L47
 lemma shard_step_report L49-L59
-lemma system_step_shard_sip L61-L82
-lemma link_records_active_step L84-L216
+lemma system_step_shard_sip L61-L83
+lemma link_records_active_step L85-L220

@@ -33,8 +33,8 @@ lemma obligation_delete_expected_stays L422-L428
 lemma obligation_delete_references_stay L430-L436
 lemma obligation_restore_protected_present L446-L465
 lemma obligation_restore_shard_snapshots_unchanged L467-L494
-lemma system_step_snapshot_statuses L503-L511
-lemma snapshot_status_published_adds(1) L513-L517
-lemma snapshot_status_published_adds(2) L513-L517
-lemma snapshot_status_generation_stays L524-L564
-theorem system_dc_g2 L574-L579
+lemma system_step_snapshot_statuses L504-L513
+lemma snapshot_status_published_adds(1) L515-L519
+lemma snapshot_status_published_adds(2) L515-L519
+lemma snapshot_status_generation_stays L526-L566
+theorem system_dc_g2 L576-L581

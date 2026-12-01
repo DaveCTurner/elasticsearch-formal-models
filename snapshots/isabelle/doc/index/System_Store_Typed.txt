@@ -18,4 +18,4 @@ lemma delete_fault_step_typed L399-L419
 lemma removal_step_typed L421-L435
 definition link_store_typed L443-L444
 lemma link_store_typed_initial L446-L453
-lemma link_store_typed_step L455-L566
+lemma link_store_typed_step L455-L569

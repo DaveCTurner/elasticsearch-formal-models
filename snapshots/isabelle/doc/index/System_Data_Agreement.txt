@@ -83,9 +83,9 @@ lemma protected_step L1840-L1938
 lemma finalizing_completed(1) L1941-L1960
 lemma finalizing_completed(2) L1941-L1960
 lemma finalizing_new L1962-L1984
-lemma system_step_sip_cases L1987-L1992
-lemma distinct_entries_snapshot L1994-L2002
-lemma decomposition_unique L2004-L2040
-lemma agree_ordered_step L2042-L2262
-theorem data_agreement_reachable L2267-L2284
-theorem finalize_guard_implied L2291-L2311
+lemma system_step_sip_cases L1987-L1993
+lemma distinct_entries_snapshot L1995-L2003
+lemma decomposition_unique L2005-L2041
+lemma agree_ordered_step L2043-L2270
+theorem data_agreement_reachable L2275-L2292
+theorem finalize_guard_implied L2299-L2319

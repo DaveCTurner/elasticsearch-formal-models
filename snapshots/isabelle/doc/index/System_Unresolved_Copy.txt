@@ -2,7 +2,7 @@
 lemma copy_relation_step L10-L156
 lemma progress_retained L158-L242
 lemma link_delete_retained_step L245-L415
-lemma copy_moves_only_by_failed_finalize L417-L492
-lemma shard_held_chosen L494-L504
-lemma delete_step_rewrite_origin L506-L547
-lemma delete_rewrite_used L549-L577
+lemma copy_moves_only_by_failed_finalize L417-L493
+lemma shard_held_chosen L495-L505
+lemma delete_step_rewrite_origin L507-L548
+lemma delete_rewrite_used L550-L578

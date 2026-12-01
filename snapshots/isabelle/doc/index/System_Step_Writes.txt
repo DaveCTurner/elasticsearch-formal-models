@@ -3,8 +3,8 @@ definition new_blob_written L24-L36
 lemma uuids_used_after L38-L60
 lemma system_guarantee_uuids_used L62-L68
 lemma system_guarantee_no_overwrite L70-L71
-lemma system_step_store(1) L73-L420
-lemma system_step_store(2) L73-L420
-lemma system_step_store(3) L73-L420
-lemma system_step_store(4) L73-L420
-lemma system_step_store(5) L73-L420
+lemma system_step_store(1) L73-L429
+lemma system_step_store(2) L73-L429
+lemma system_step_store(3) L73-L429
+lemma system_step_store(4) L73-L429
+lemma system_step_store(5) L73-L429

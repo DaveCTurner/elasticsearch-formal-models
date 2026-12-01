@@ -18,5 +18,5 @@ lemma link_held_pending_delete_report L748-L788
 lemma delete_no_records L793-L816
 lemma generation_blobs_shrink L818-L823
 lemma delete_removals_uuid_chosen L825-L841
-lemma link_cleanup_unused_step L843-L1052
-lemma link_held_cleanup_initial L1054-L1057
+lemma link_cleanup_unused_step L843-L1062
+lemma link_held_cleanup_initial L1064-L1067
