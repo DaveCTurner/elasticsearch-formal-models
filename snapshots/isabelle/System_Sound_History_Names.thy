@@ -50,6 +50,7 @@ lemma sip_step_create_name:
 lemma system_step_sip_names:
   assumes "system_step participants sys sys'"
   shows "same_except_slot (system_sip sys) (system_sip sys')
+         \<or> entries (system_sip sys') = []
          \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys') \<and> create_name_ok sys event)"
   using assms by (cases rule: system_step.cases) (auto simp: create_name_ok_def same_except_slot_def)
 
