@@ -6,6 +6,8 @@ session Snapshots = HOL +
     "Rely_Guarantee"
     "Contract_Events"
     "Blob_Container"
+    "Blob_Container_Store_Types"
+    "Repository_Format"
     "Repository_Data"
     "Shard_Snapshot_Status"
     "Boundary_Events"
