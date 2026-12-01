@@ -23,6 +23,39 @@ text \<open>
   the copy).
 \<close>
 
+text \<open>
+  A generation that no entry held and that is not the master's copy before a restart is not the copy
+  after it (the copy after the restart is the copy before or a success of an entry).
+\<close>
+
+lemma restart_not_held:
+  assumes "restarted sys sys'" and "\<not> shard_held (system_sip sys) key shard_gen"
+  shows "\<not> shard_held (system_sip sys') key shard_gen"
+proof
+  assume held: "shard_held (system_sip sys') key shard_gen"
+  note eff = restarted_effects[OF assms(1)]
+  from held eff(4,5) have copy': "restart_copy (system_sip sys) key = shard_gen"
+    by (simp add: shard_held_def)
+  have "restart_copy (system_sip sys) key = repository_shard_generations (system_sip sys) key
+        \<or> (\<exists>generation. Shard_Snapshot_Status.Shard_success generation \<in> set (chain key (entries (system_sip sys)))
+                        \<and> restart_copy (system_sip sys) key = generation)"
+    using latest_generation_cases[of "repository_shard_generations (system_sip sys) key"
+        "chain key (entries (system_sip sys))"]
+    by (simp add: restart_copy_def inflight_generation_def)
+  then show False
+  proof (elim disjE exE conjE)
+    assume "restart_copy (system_sip sys) key = repository_shard_generations (system_sip sys) key"
+    with copy' assms(2) show False by (simp add: shard_held_def)
+  next
+    fix generation
+    assume "Shard_Snapshot_Status.Shard_success generation \<in> set (chain key (entries (system_sip sys)))"
+      and "restart_copy (system_sip sys) key = generation"
+    with copy' have "Shard_Snapshot_Status.Shard_success shard_gen \<in> set (chain key (entries (system_sip sys)))"
+      by simp
+    from chain_success_member[OF this] assms(2) show False by (auto simp: shard_held_def)
+  qed
+qed
+
 lemma unheld_step_general:
   assumes guarantee: "system_guarantee sys" and step: "system_step participants sys sys'"
     and unheld: "\<not> shard_held (system_sip sys) key shard_gen"
@@ -36,12 +69,19 @@ lemma unheld_step_general:
                                                        published
                                                        removals))"
   shows "\<not> shard_held (system_sip sys') key shard_gen"
-proof (cases "same_except_slot (system_sip sys) (system_sip sys')")
+proof (cases "restarted sys sys'")
+  case True
+  from restart_not_held[OF True unheld] show ?thesis .
+next
+  case False
+  then have not_restart: "\<not> restarted sys sys'" by simp
+  show ?thesis
+  proof (cases "same_except_slot (system_sip sys) (system_sip sys')")
   case True
   with unheld show ?thesis by (simp add: shard_held_def same_except_slot_def)
 next
   case False
-  from system_step_sip_generations[OF step False] obtain event where
+  from system_step_sip_generations[OF step False not_restart] obtain event where
     sstep: "sip_step (system_sip sys) event (system_sip sys')"
     and reported: "\<forall>snapshot_id index shard generation.
           event = Some (Receive_shard_result
@@ -116,6 +156,7 @@ next
         with left event show False by blast
       qed
     qed
+  qed
   qed
 qed
 
@@ -309,13 +350,21 @@ lemma system_step_holder_cases:
               sip_step
                   (system_sip sys)
                   (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
-                  (system_sip sys'))"
-proof (cases "same_except_slot (system_sip sys) (system_sip sys')")
+                  (system_sip sys'))
+         \<or> restarted sys sys'"
+proof (cases "restarted sys sys'")
+  case True
+  then show ?thesis by blast
+next
+  case False
+  then have not_restart: "\<not> restarted sys sys'" by simp
+  show ?thesis
+  proof (cases "same_except_slot (system_sip sys) (system_sip sys')")
   case True
   with holder show ?thesis by (auto simp: same_except_slot_def completed_holder_def)
 next
   case False
-  from system_step_sip_generations[OF step False] obtain event where sstep: "sip_step
+  from system_step_sip_generations[OF step False not_restart] obtain event where sstep: "sip_step
                                                                                  (system_sip sys)
                                                                                  event
                                                                                  (system_sip sys')"
@@ -346,6 +395,7 @@ next
         show ?thesis by blast
       qed
     qed
+  qed
   qed
 qed
 
@@ -559,6 +609,110 @@ proof -
       by simp
     with same show ?thesis by (simp add: copy_related_def)
   qed
+qed
+
+lemma shard_chain_end_append:
+  "shard_chain_end key current (xs @ ys) = shard_chain_end key (shard_chain_end key current xs) ys"
+  by (induction xs arbitrary: current) simp_all
+
+lemma shard_chain_end_no_success:
+  "no_success key xs \<Longrightarrow> shard_chain_end key current xs = current"
+  by (induction xs arbitrary: current) (auto split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+
+lemma restart_copy_end:
+  "restart_copy sip key = shard_chain_end key (repository_shard_generations sip key) (entries sip)"
+  by (simp add: restart_copy_def inflight_generation_def shard_chain_end_latest)
+
+text \<open>
+  The generations of the chain are present in the store: the master's copy, and every success.
+\<close>
+
+lemma chain_gens_present:
+  assumes held_ok: "link_held_ok sys"
+  shows "gens_present (system_store (system_common sys)) key (repository_shard_generations (system_sip sys) key)
+           (entries (system_sip sys))"
+  unfolding gens_present_def
+proof (intro conjI ballI allI impI)
+  have "shard_held (system_sip sys) key (repository_shard_generations (system_sip sys) key)"
+    by (simp add: shard_held_def)
+  from shard_held_present[OF held_ok this]
+  show "generation_entries (system_store (system_common sys)) key
+          (repository_shard_generations (system_sip sys) key) \<noteq> None" .
+next
+  fix entry other_gen
+  assume in_list: "entry \<in> set (entries (system_sip sys))"
+    and other: "shards entry key = Some (Shard_Snapshot_Status.Shard_success other_gen)"
+  then have "shard_held (system_sip sys) key other_gen"
+    unfolding shard_held_def by (intro disjI2 bexI[of _ entry]) simp_all
+  from shard_held_present[OF held_ok this]
+  show "generation_entries (system_store (system_common sys)) key other_gen \<noteq> None" .
+qed
+
+text \<open>
+  The copy after a restart extends the copy before, and is in the store.
+\<close>
+
+lemma restart_copy_extends:
+  assumes chain: "link_shard_chain sys" and held_ok: "link_held_ok sys"
+  shows "generation_extends (system_store (system_common sys)) key
+           (repository_shard_generations (system_sip sys) key) (restart_copy (system_sip sys) key)"
+    and "generation_entries (system_store (system_common sys)) key (restart_copy (system_sip sys) key) \<noteq> None"
+proof -
+  let ?store = "system_store (system_common sys)"
+  from chain have ok: "shard_chain_ok ?store key (repository_shard_generations (system_sip sys) key)
+                         (entries (system_sip sys))"
+    unfolding link_shard_chain_def by metis
+  note gens = chain_gens_present[OF held_ok, of key]
+  have end_eq: "restart_copy (system_sip sys) key
+        = shard_chain_end key (repository_shard_generations (system_sip sys) key) (entries (system_sip sys))"
+    by (rule restart_copy_end)
+  from shard_chain_ok_extends_end[OF ok gens] end_eq
+  show "generation_extends ?store key (repository_shard_generations (system_sip sys) key)
+          (restart_copy (system_sip sys) key)" by simp
+  from shard_chain_end_present[OF gens] end_eq
+  show "generation_entries ?store key (restart_copy (system_sip sys) key) \<noteq> None" by simp
+qed
+
+text \<open>
+  The copy after a restart, when a completed entry holds the repository data's generation: the data's
+  generation is extended by it.
+\<close>
+
+lemma restart_copy_extends_holder:
+  assumes chain: "link_shard_chain sys" and held_ok: "link_held_ok sys"
+    and holder: "completed_holder (system_sip sys) key shard_gen"
+  shows "generation_extends (system_store (system_common sys)) key shard_gen (restart_copy (system_sip sys) key)"
+proof -
+  let ?store = "system_store (system_common sys)"
+  from holder obtain earlier_entries holder_entry later_entries where
+    split: "entries (system_sip sys) = earlier_entries @ holder_entry # later_entries"
+    and success: "shards holder_entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+    and none_before: "no_success key earlier_entries"
+    by (auto simp: completed_holder_def)
+  from chain have ok0: "shard_chain_ok ?store key (repository_shard_generations (system_sip sys) key)
+                         (entries (system_sip sys))"
+    unfolding link_shard_chain_def by metis
+  with split have ok: "shard_chain_ok ?store key (repository_shard_generations (system_sip sys) key)
+                         (earlier_entries @ holder_entry # later_entries)" by simp
+  from shard_chain_end_no_success[OF none_before, of "repository_shard_generations (system_sip sys) key"]
+  have at_holder: "shard_chain_end key (repository_shard_generations (system_sip sys) key) earlier_entries
+                     = repository_shard_generations (system_sip sys) key" .
+  from ok at_holder success have ok_rest: "shard_chain_ok ?store key shard_gen later_entries"
+    by (simp add: shard_chain_ok_append)
+  note gens = chain_gens_present[OF held_ok, of key]
+  then have gens_later: "gens_present ?store key shard_gen later_entries"
+    unfolding gens_present_def using split success
+    by (auto simp: shard_held_def)
+  have "generation_entries ?store key shard_gen \<noteq> None"
+    using gens split success unfolding gens_present_def by auto
+  with gens_later have gens_later': "gens_present ?store key shard_gen later_entries"
+    unfolding gens_present_def by blast
+  from shard_chain_ok_extends_end[OF ok_rest gens_later']
+  have "generation_extends ?store key shard_gen (shard_chain_end key shard_gen later_entries)" .
+  moreover have "restart_copy (system_sip sys) key = shard_chain_end key shard_gen later_entries"
+    using success at_holder
+    by (simp add: restart_copy_end split shard_chain_end_append)
+  ultimately show ?thesis by simp
 qed
 
 lemma link_handed_copy_step:

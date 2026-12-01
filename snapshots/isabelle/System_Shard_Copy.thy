@@ -415,6 +415,70 @@ lemma system_step_handed_grows:
   shows "system_handed sys \<subseteq> system_handed sys'"
   using assms by (cases rule: system_step.cases) auto
 
+text \<open>The same, for a step that is not a restart.\<close>
+
+lemma system_step_copy_cases_other:
+  assumes "system_step participants sys sys'" and "\<not> restarted sys sys'"
+  shows "(repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
+          \<and> safe_generation (system_sip sys') = safe_generation (system_sip sys))
+         \<or> (\<exists>snapshot_id reported expected existing new_data finalize_after sip_after.
+               sip_step
+                   (system_sip sys)
+                   (Some (Receive_finalize_response (Finalize_done snapshot_id reported)))
+                   sip_after
+               \<and> system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                                 snapshot_id
+                                                 expected
+                                                 existing
+                                                 new_data)
+               \<and> \<not> root_failing_operation (root_operation (system_root sys))
+               \<and> finalizer_step
+                     (system_finalize sys)
+                     (finalize_view (system_common sys))
+                     (Some (Root_published (Published reported)))
+                     finalize_after
+                     (finalize_view (system_common sys))
+               \<and> system_store (system_common sys') = system_store (system_common sys)
+               \<and> system_sip sys' = sip_after)
+         \<or> (\<exists>reported run rewrite_map new_data sip_after.
+               sip_step
+                   (system_sip sys)
+                   (Some (Receive_delete_published reported (delete_done_shard_generations new_data)))
+                   sip_after
+               \<and> system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                               run
+                                               rewrite_map
+                                               new_data)
+               \<and> \<not> root_failing_operation (root_operation (system_root sys))
+               \<and> empty_repo_gen < reported
+               \<and> system_store (system_common sys) (Index_generation_blob reported)
+                   = Some (Repository_data_blob new_data)
+               \<and> system_store (system_common sys') = system_store (system_common sys)
+               \<and> system_sip sys' = sip_after)
+         \<or> (\<exists>snapshot_id sip_after.
+               sip_step
+                   (system_sip sys)
+                   (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+                   sip_after
+               \<and> (\<exists>position. system_finalize sys = Some position
+                             \<and> \<not> finalize_position_emitting position)
+               \<and> system_sip sys' = sip_after
+               \<and> system_handed sys' = system_handed sys \<union> failed_finalize_handed (system_sip sys) snapshot_id)
+         \<or> (\<exists>candidate repository_data root_after shared_after sip_after.
+               root_fault_step
+                   (system_root sys)
+                   (root_view (system_common sys))
+                   (Some (Root_resolved candidate repository_data))
+                   root_after
+                   shared_after
+               \<and> sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after
+               \<and> system_sip sys' = sip_after
+               \<and> system_root sys' = root_after
+               \<and> system_common sys' = root_inject shared_after (system_common sys)
+               \<and> system_store (system_common sys') = system_store (system_common sys)
+               \<and> system_handed sys' = system_handed sys \<union> adopted_handed (system_sip sys) repository_data)"
+  using system_step_copy_cases[OF assms(1)] assms(2) by blast
+
 subsection \<open>The shard generations of the data a finalize builds\<close>
 
 text \<open>
