@@ -265,7 +265,14 @@ lemma link_store_metadata_step:
     and "system_store (system_common sys') (Snapshot_info_blob snapshot_id) \<noteq> None
          \<or> system_store (system_common sys') (Global_metadata_blob snapshot_id) \<noteq> None"
   shows "snapshot_id \<in> entry_snapshots (system_sip sys') \<longrightarrow> metadata_held sys' snapshot_id"
-proof (cases "system_takeover sys sys'")
+proof (cases "system_restart sys sys'")
+  case True
+  then show ?thesis by (simp add: entry_snapshots_def)
+next
+  case False
+  then have not_restart: "\<not> system_restart sys sys'" by simp
+  show ?thesis
+  proof (cases "system_takeover sys sys'")
   case True
   show ?thesis
   proof
@@ -388,7 +395,7 @@ next
         have events: "system_sip sys' = system_sip sys
                       \<or> system_takeover sys sys'
                       \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys'))"
-          using system_step_sip_events[OF assms(5)] by (elim disjE) auto
+          using system_step_sip_events[OF assms(5)] not_restart by (elim disjE) blast+
         have pending_after: "pending_entry (system_sip sys') snapshot_id"
           using events
         proof (elim disjE)
@@ -413,6 +420,7 @@ next
           by (auto simp: orphans_held_def)
       qed
     qed
+  qed
   qed
 qed
 
@@ -567,7 +575,7 @@ lemma system_step_minted:
   shows "(system_sip sys' = system_sip sys \<and> system_minted_indices sys' = system_minted_indices sys)
          \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                     \<and> system_minted_indices sys' = system_minted_indices sys \<union> event_indices event)
-         \<or> (system_takeover sys sys' \<and> system_minted_indices sys' = system_minted_indices sys)"
+         \<or> ((system_takeover sys sys' \<or> system_restart sys sys') \<and> system_minted_indices sys' = system_minted_indices sys)"
   using assms
   by (cases rule: system_step.cases) (auto simp: event_indices_def)
 
@@ -587,8 +595,17 @@ next
   show ?thesis
     by (auto simp: link_entries_minted_def)
 next
-  assume "system_takeover sys sys' \<and> system_minted_indices sys' = system_minted_indices sys"
-  with assms(1) show ?thesis by (simp add: link_entries_minted_def entry_indices_def)
+  assume "(system_takeover sys sys' \<or> system_restart sys sys') \<and> system_minted_indices sys' = system_minted_indices sys"
+  then have kept: "system_minted_indices sys' = system_minted_indices sys"
+    and either_change: "system_takeover sys sys' \<or> system_restart sys sys'" by blast+
+  from either_change show ?thesis
+  proof
+    assume "system_takeover sys sys'"
+    with assms(1) kept show ?thesis by (simp add: link_entries_minted_def entry_indices_def)
+  next
+    assume "system_restart sys sys'"
+    then show ?thesis by (simp add: link_entries_minted_def entry_indices_def)
+  qed
 qed
 
 subsection \<open>The links together\<close>
