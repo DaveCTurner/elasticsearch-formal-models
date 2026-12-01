@@ -176,6 +176,8 @@ snapshots/isabelle/
   Map_Utilities.thy       map restriction, update and domain lemmas (only if shared by several theories)
 
   Blob_Container.thy      BlobContainer: blobs, operations and their outcomes
+  Blob_Container_Store_Types.thy  the overwrite and the root write by store type (cloud, file)
+  Repository_Format.thy   repository format versions: flags, minimum compatible version, lossless write
   Repository_Data.thy     RepositoryData, ShardGenerations, IndexMetaDataGenerations, SnapshotInfo,
                           blob layout, reference graph, intact and restorable
   Repository_Data_Cleanup.thy   the kinds of blob a restore reads and a cleanup removes, the cleanup

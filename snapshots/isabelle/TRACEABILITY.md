@@ -214,3 +214,10 @@ The reader is a world beside `system` (not a participant of `system_step`): its 
 
 - `maybeWriteIndexLatest` (BSR 3301-3322): the best-effort overwrite of `index.latest` after the write of `index-<generation>`. A stuck master can overwrite `index.latest` with an older number, so it is not a sound way for a reader to find the root (assumption A10). Remote readers find the root by listing. The model has no rule, blob name or blob content for it.
 - SIP machine: SIP-G6 (late or duplicate results) and SIP-G8 is covered by the section on shard failure; `META_DATA` does not exist at the pinned commit; the shard statuses `WAITING`, `ABORTED` and `PAUSED_FOR_NODE_REMOVAL` have no constructor (an aborted shard is an entry flag, a paused one is an abandoned one); the removal of an aborted snapshot from the delete entries (`removeFailedSnapshotFromClusterState`); the concurrency limit; a master failover that removes a cleanup entry; the cleanup tail after a commit; the second cluster-state task of a clone's start (merged with the first) and the source's metadata reads.
+
+| Java | Model |
+| --- | --- |
+| `SnapshotsServiceUtils.minCompatibleVersion` (910-933), `useShardGenerations` and the other flags (232-258) | `Repository_Format.min_compatible_version`, `use_shard_generations`, `use_index_generations`, `includes_uuids` |
+| `RepositoryData.snapshotsToXContent` (635-788) | `Repository_Format.written_features`, `lossless_write` |
+| `FsBlobContainer.writeToPath` (289-308), cloud overwrite | `Blob_Container_Store_Types.write_blob_replacing` (`Delete_then_write`, `Atomic_replace`) |
+| `writeIndexGen` atomic write | `Blob_Container_Store_Types.write_root_blob` (`Atomic_root`, `Direct_root`) |
