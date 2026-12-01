@@ -131,6 +131,7 @@ qed
 
 lemma system_step_finalize_cases:
   assumes "system_step participants sys sys'" and "Finalize_component \<in> participants"
+    and "\<not> restarted sys sys'"
   shows "(\<exists>shared'. finalizer_step
                         (system_finalize sys)
                         (finalize_view (system_common sys))
@@ -189,10 +190,11 @@ lemma system_step_finalize_cases:
             \<and> system_common sys' = system_common sys)
          \<or> system_takeover sys sys'
          \<or> Removal_component \<in> participants"
-  using assms by (cases rule: system_step.cases) auto
+  using assms by (cases rule: system_step.cases) (auto simp: restarted_def)
 
 lemma system_step_delete_cases:
   assumes "system_step participants sys sys'" and "Delete_component \<in> participants"
+    and "\<not> restarted sys sys'"
   shows "(\<exists>shared'. delete_step
                         (system_delete sys)
                         (delete_view (system_common sys))
@@ -269,10 +271,11 @@ proof (cases rule: system_step.cases)
     using delete_write_failed
     by (intro exI[of _ key] exI[of _ shared_after] conjI) auto
   then show ?thesis by blast
-qed auto
+qed (auto simp: restarted_def)
 
 lemma system_step_restore_cases':
   assumes "system_step participants sys sys'" and "Restore_component \<in> participants"
+    and "\<not> restarted sys sys'"
   shows "(\<exists>shared'. restore_step
                         (system_restore sys)
                         (restore_view (system_common sys))
@@ -289,7 +292,7 @@ lemma system_step_restore_cases':
                      \<and> restore_starts_safe sys (system_restore sys')
                      \<and> Root_component \<notin> participants
                      \<and> system_common sys' = system_common sys)"
-  using assms by (cases rule: system_step.cases) auto
+  using assms by (cases rule: system_step.cases) (auto simp: restarted_def)
 
 
 subsection \<open>Each footprint after a step\<close>
@@ -584,6 +587,22 @@ next
     from subsetD[OF root_protects_takeover this]
     have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))" .
     then show ?thesis by (simp add: system_protected_views)
+  next
+    assume rs: "system_restart sys sys'"
+    then have root: "system_root sys' = (system_root sys)\<lparr>
+        root_operation := None,
+        root_inflight  := root_inflight (system_root sys) \<union> takeover_inflight (system_root sys)
+      \<rparr>"
+      and view: "root_view (system_common sys') = root_view (system_common sys)"
+      by simp_all
+    from member have "blob_name \<in> root_protects ((system_root sys)\<lparr>
+      root_operation := None,
+      root_inflight  := root_inflight (system_root sys) \<union> takeover_inflight (system_root sys)
+    \<rparr>)
+                    (root_view (system_common sys))" by (simp add: root view)
+    from subsetD[OF root_protects_takeover this]
+    have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))" .
+    then show ?thesis by (simp add: system_protected_views)
   qed
 qed
 
@@ -700,6 +719,13 @@ proof (cases "Finalize_component \<in> participants")
 next
   case True
   show ?thesis
+  proof (cases "restarted sys sys'")
+    case True
+    with member show ?thesis by (simp add: restarted_def finalize_protects_def)
+  next
+    case False
+  then have not_restart: "\<not> restarted sys sys'" by simp
+  show ?thesis
   proof (cases "system_takeover sys sys'")
     case takeover: True
     from takeover member show ?thesis by (simp add: system_takeover_def finalize_protects_def)
@@ -719,7 +745,7 @@ next
   have in_finalize: "blob_name \<in> finalize_protects (system_finalize sys) (finalize_view (system_common sys))
                      \<Longrightarrow> blob_name \<in> system_protected (removal_shared_of sys)"
     by (simp add: system_protected_views)
-  from system_step_finalize_cases[OF step True] not_removal not_takeover
+  from system_step_finalize_cases[OF step True not_restart] not_removal not_takeover
   have cases: "(\<exists>shared'. finalizer_step
                               (system_finalize sys)
                               (finalize_view (system_common sys))
@@ -1038,6 +1064,7 @@ next
                        (finalize_view (system_common sys))"
     from finalizer_fault_step_publish_failed[OF fstep] member
     show ?thesis by (simp add: finalize_protects_def)
+  qed
   qed
   qed
 qed
