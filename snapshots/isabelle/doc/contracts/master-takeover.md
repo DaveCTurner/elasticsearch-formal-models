@@ -1,6 +1,6 @@
 # Master takeover (MT)
 
-Status: modelled (M11.2: the new master takes office at any point, with the old master's finalize, delete and root write possibly in flight; A21 excludes one interleaving). Subsystem layer. Per-row status: [status.md](status.md). Java notes: `steps/M11-1-java-notes.md`.
+Status: modelled, with four abstractions left to M12 (status.md OPEN-4 to OPEN-7) (M11.2: the new master takes office at any point, with the old master's finalize, delete and root write possibly in flight; A21 excludes one interleaving). Subsystem layer. Per-row status: [status.md](status.md). Java notes: `steps/M11-1-java-notes.md`.
 
 ## Java
 
@@ -34,14 +34,21 @@ The other half of a failover. A zombie master (the old session) is the old maste
 ## Guarantees
 
 - **MT-G1 (no duplicate snapshot).** Re-finalizing a snapshot whose root blob the old master already wrote does
-  not add it twice: `add_snapshot` of an existing id returns the data unchanged (FN-G4).
+  not add it twice: `add_snapshot` of an existing id returns the data unchanged (FN-G4). **Model (M11-C):** the re-run that
+  rewrites the same `snap-` and `meta-` blobs is modelled (`metadata_clear`); the re-run that finds the snapshot already in
+  the data it reads is not (`finalize_read_existing_data` requires it absent; open row OPEN-4).
 - **MT-G2 (any prefix is safe).** Resuming an operation from any prefix of the old master's effects is safe. A
   finalize may already have written the root blob while its entry is still present. A delete may have written the
   new root and removed some blobs. The new master resolves the root generation first (RP-G7), then re-runs, and
-  the result keeps every earlier snapshot and removes no blob a remaining snapshot references.
+  the result keeps every earlier snapshot and removes no blob a remaining snapshot references. **Model (M11-C):** proved
+  given A21 (`takeover_allowed`): the one interleaving of JAVA-16 (the new master finalizes an earlier entry on data that
+  already lists a later snapshot) is excluded by assumption, because in the Java the sentence 'keeps every earlier snapshot'
+  is false for it.
 - **MT-G3 (abandoned tails).** The old master's finalize cleanup tail and a delete's removals that were not
   done are abandoned. They leave unreferenced blobs, which is a space matter and not a safety one. No claim is
-  made that they are ever removed.
+  made that they are ever removed. **Model (M11-C):** the tails are not abandoned but over-approximated: they stay as removal
+  records and may run, under the protected set (`zombie_removal_removes_only_unprotected`); a dropped finalize's or delete's
+  blobs are orphans (`takeover_orphans`). The cleanup entry is ended by `Cleanup_done`.
 - **MT-G4 (no stale create).** A create request that was retried across the session boundary does not recreate a
   snapshot that was created and deleted meanwhile. **This is the #167743 hazard and is not guaranteed today.**
 - **MT-G6 (restart, deferred and not asserted).** After a full-cluster restart the lost queues must not leave
@@ -75,11 +82,16 @@ Everything the zombie does after the takeover is covered by the guarantees of th
 
 ## Existing model
 
-None.
+`System_Steps` (`master_takeover`, `system_takeover`, `takeover_allowed`, `takeover_inflight`, `takeover_orphans`, `same_except_slot`), `System_Zombies.master_takes_office`,
+`Finalizer_Contract` (`metadata_clear`, `metadata_overwritten`), `System_Chosen_Generations` (`copy_related`), `System_Listed_Steps` (`root_protects_takeover`), `System_Unresolved_Steps`
+(`link_unresolved_copy_step`), `System_Store_Links` (`link_store_metadata_step`). Details in the sections M11.1 and M11.2 below and in `steps/M11-2-report.md`. The guard A21 is a rely of MT-G2 that
+this document did not list: it is README A21, JAVA-16 candidate. Not modelled: the master's clone records and the data nodes' shard snapshots are kept (the Java removes a clone entry with no
+shard statuses), and the old cleanup entry is ended by a local master step at any time.
 
 ## Open questions
 
-- The exact takeover paths. To be read at the milestone that builds it.
+- (Answered by M11.1: `steps/M11-1-java-notes.md` lists what a new master re-runs; the model's takeover resets exactly that.)
+- Four abstractions of the model (OPEN-4 to OPEN-7 in status.md): the idempotent re-run, the no-partial-metadata invariant, the clone records and shard snapshots at the takeover, the unissued writes of a dropped operation.
 - Whether stranded entries are always resumed (a liveness matter, out of scope).
 - MT-G4: what in the Java rules out a stale create retry, and what the model must add to express it.
 - MT-G6 and the full-cluster restart: deferred until much later, on purpose (JAVA-7).
@@ -94,14 +106,15 @@ cluster-state update that starts it, and creates need that thread to compute the
 2. The deposed master's delete can keep running as a zombie, and its tail can keep dropping containers while the new master accepts creates. The A11 guard reads the delete entries of the cluster
    state, which cannot see that tail. Needs the fencing question answered (what stops a deposed master's tail?) or an assumption.
 
-Not modelled before the takeover milestone. Cross-reference: `JAVA_ISSUES.md` JAVA-10, README A11.
+Answered by M11 (M11-C): (1) the new master restarts a delete by the ordinary delete start (the A11 guard reads the entries, so a later create sees the delete), (2) the old delete's removal tail
+stays as a removal record under the protected set (`zombie_removal_removes_only_unprotected`), so a deposed tail cannot drop a container that an entry or a restore needs. Cross-reference: `JAVA_ISSUES.md` JAVA-10, README A11.
 
 ## Delete carrying on through an ABA failover (maintainer: intentional, not an issue; JAVA-11)
 
 A delete can start on master A, A can lose and regain mastership while the delete computes, and the delete's `writeIndexGen` then succeeds. This is intended (JAVA-11 in `JAVA_ISSUES.md`,
 status not an issue). For the takeover milestone (M11) it is a **proof obligation**, not a defect: show that the delete's guarantees (DC-G4, DC-G5) hold for a delete whose master identity changed and
-returned during its run, with its entry in the cluster state as the only link. The argument to formalise: while the entry exists, the other master's creates behave as in the single-master case
-(shards queued while a delete executes, the A11 guard reads the cluster state), and the expected-generation check covers the other operations. Not modelled before M11.
+returned during its run, with its entry in the cluster state as the only link. **Discharged by M11 (M11-C):** the model has no master identity: the same node regaining mastership is an ordinary run, a different node is `master_takeover` plus a fresh start from the entry; DC-G4 and DC-G5 hold in every reachable state. Caveat: a second run after the first run's publication is not followed (status.md, 'M11-C'). The argument to formalise: while the entry exists, the other master's creates behave as in the single-master case
+(shards queued while a delete executes, the A11 guard reads the cluster state), and the expected-generation check covers the other operations. Discharged as above.
 
 ## Best-effort data after a master change is JAVA-6 (maintainer, M5.6)
 

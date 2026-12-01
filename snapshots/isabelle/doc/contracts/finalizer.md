@@ -91,7 +91,7 @@ unreachable because the start guard needs the snapshot's root blobs absent. The 
   ambiguous task ends one session and a retry runs in the next: open obligation.
 - **FN-R4 (serial).** No other finalize, delete or cleanup runs on the repository while it publishes.
   Discharged by: SIP-G3, SIP-G4, SIP-G5.
-- **FN-R5 (atomic overwrite).** A9, for the derived-name blobs.
+- **FN-R5 (atomic overwrite).** A9, for the derived-name blobs. **Model (M11-C):** restated: the finalizer's `snap-` and `meta-` blobs are a function of their name, so a re-run after a takeover rewrites the same content; the clause is that no write changes a blob's content (`metadata_overwritten`, `blobs_never_overwritten`).
 
 ## Protected blobs it adds (DC-G2)
 
@@ -114,7 +114,7 @@ claim and write had already happened (RP). A finalize that reports failure may h
 
 A3 (fresh UUIDs; FN-R3, `rely_finalize_fresh`), **JAVA-8** (the snapshot id is generated afresh when the create task runs; FN-R3, a Java change, `JAVA-ISSUES.md`), A9 (FN-R5, JAVA-5: any version of a snapshot's metadata is valid),
 **JAVA-6** (the root generation is resolved before a write, so the finalize's expected generation is the safe generation: `link_expected_safe`, FN-R2), and the start guard `finalize_results_ok` (proved implied, D74; FN-R1 (c) is a theorem, D73).
-Across a session boundary FN-R3 is open (M7).
+Across a session boundary FN-R3 is carried by A3 and JAVA-8 only (M11-C); the takeover's re-run is not a stale create, it rewrites the entry's own names.
 
 ## Existing model
 
@@ -142,7 +142,8 @@ outlives the finalize and overlaps the next snapshot, with one blob deleted per 
 
 ## Open questions
 
-- FN-R3 across sessions (above): who rules out a stale create retry? This is the #167743 shape.
+- FN-R3 across sessions (above): who rules out a stale create retry? This is the #167743 shape. Still no discharger in the Java (JAVA-8); the model assumes A3. M11 made the guard 'meta-S and snap-S are absent' into `metadata_clear` (absent or holding the content).
+- The finalize of a snapshot already in the data it reads (FN-G4 after a takeover) is not followed by the system (OPEN-4, M12).
 - `maxSnapshotCount` and the missing-snapshot-details reads are not modelled.
 - Answered by M4.3: index metadata deduplication is modelled (above); a delete must not remove an index metadata blob that a remaining snapshot
   shares (DC-G6), which M5 must now handle. `add_snapshot` of an id already present is idempotent and unreachable.
