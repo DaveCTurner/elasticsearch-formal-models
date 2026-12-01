@@ -192,7 +192,7 @@ The reviewer's reading from the 'Needed by' lines and the status table, not mech
 | `link_snapshot_statuses*`, `link_shard_blobs`, `link_records_*` | SH-R1, SH-R2, SH-R3, SIP-G1, SIP-G2 |
 | K1, K2, K2c, K3a, K3, K3c, `link_flight_removals`, `link_shard_copy`, `link_finalize_copy`, `link_delete_copy`, `link_report_copy` | DC-G2, DC-G5, DC-G6, FN-G5, SH-R1, DC-R4 |
 | L4 `live_root_blobs`, `live_publications` | DC-G1, RP-G5, RS-R3 |
-| `link_store_typed` | BC-G2 (A9), FN-R5, RS-G5, DC-G2 |
+| `link_store_typed` | BC-G2 (A9; restated, a removed or short blob is typed: `store_typed_write_overwriting`), FN-R5, RS-G5, DC-G2 |
 
 **Not tied to any contract row (proof devices):** `link_data_wellformed` (lemma P, D58), `link_finalize_created`, and `container_links` with the live-index set (`live_indices`; it serves L3 only). They are consequences of the model's rules, not promises of a boundary. If a later review moves cut points, these are the clauses that may belong to a contract of their own (a candidate: a "repository data wellformedness" guarantee of FN and DC).
 

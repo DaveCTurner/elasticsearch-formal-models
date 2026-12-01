@@ -86,3 +86,5 @@ writing cluster is covered by RP.
   much later because a stuck master can overwrite it with an older number (A10). Whether a read of an absent root
   is always a clean failure on every repository type.
 - The best-effort listing on a store with a weaker listing guarantee than A8.
+
+**M12.2.** The reader's restore may also fail while a finalize is rewriting the metadata of the snapshot (the file store's delete-then-write overwrite, or a resumed cloud read that finds another version): `reader_step` has a fourth disjunct, the world keeps the ghost `world_rewritten` (the snapshots a finalize has been at `Write_snapshot_metadata` for in some state), and `remote_restore_fails_only_after_delete_or_rewrite` replaces `remote_restore_fails_only_after_delete`. The theorem `remote_observed_snapshot_restorable` (the data the reader read is restorable in the store, no delete ever started) is unchanged: the store holds whole contents (A23).

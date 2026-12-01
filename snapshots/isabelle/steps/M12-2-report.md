@@ -22,3 +22,14 @@ A weaker `write_blob` for every caller was tried first and dropped (D141): every
 ## Part 2: A10 and listing (DONE, merged)
 
 `list_blobs_by_prefix` is now any subset of the present names with the prefix (it may miss blobs). Everything built unchanged but `delete_listing_ok`, `removal_list_container_guarantee` (inclusion only) and `root_resolve_list_guarantee` (no longer derives 'no root above `latest`'; `rp_g7_latest_is_greatest` follows from `roots_not_above_pending`). So no statement used 'the listing is complete': A8 is released for the model (RP-R6 discharged, MT-R4 only for the unmodelled recovery of an unknown generation), A10 is restated as the root blobs at some instant (the existing `world_history`), D142. The extra-name direction (a deleted blob still shown) is not modelled: it needs the store's history, and the listers delete with ignore-if-absent. No Java issue.
+
+## Parts 3 and 4: evidence per row, read-after-write and deletion visibility (DONE, merged)
+
+- Part 3: the evidence table is in `status.md` ('M12.2'): BC-G2, BC-G5, SH-R4, FN-R5, RS-R4, RR-R5, `link_store_typed` (`store_typed_write_overwriting`).
+- Part 4: with a read that may fail, the remote reader's restore has a second cause of failure, so the theorem is restated (D143): `remote_restore_fails_only_after_delete_or_rewrite` (`reader_step` gains the set `rewritten`, the world the ghost `world_rewritten`, `state_rewritten` = finalize at `Write_snapshot_metadata`). `remote_observed_snapshot_restorable` is unchanged. A restore read cut by a cleanup is `Read_failed`; the cleanup's protection is of the blobs still to be read (`system_dc_g2`, `restore_next_reads_protected`), so the safe-data clauses did not change. Read-after-write: `read_blob_after_write_blob` stands (S3, GCS and Azure list and read strongly consistently; an eventually consistent store would be a failed read, which ends a run).
+
+## Summary
+
+Headline theorems and `system_guarantee_holds_unconditional` are unchanged (`System_Unconditional` not edited; `System_Headline` prose only). Statements restated: `finalize_write_metadata_blob_failed` (guard A23), `list_blobs_by_prefix_response` (one direction), `reader_step` and `remote_restore_fails_only_after_delete` (to `_or_rewrite`), `restore_finish` (a failed read ends a run). New: A23 (JAVA-17 candidate, not in `JAVA_ISSUES.md`), D141 to D143. Released: A8 (model), the atomic read of A9.
+Not covered: the stale listing that shows a deleted blob (needs the store's history); zombie late rewrites as steps (A22).
+Build: `isabelle build -b -o threads=8 -o parallel_proofs=1 -o timeout=300 -o quick_and_dirty=false -D .` ends `Finished Snapshots`.
