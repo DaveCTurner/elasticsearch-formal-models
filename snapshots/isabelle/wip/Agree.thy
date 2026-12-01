@@ -890,4 +890,71 @@ proof -
         entries_ordered_def initial_sip_state_def empty_repository_data_def)
 qed
 
+
+section \<open>Facts of the reachable states\<close>
+
+lemma agree_facts:
+  assumes "system_reachable sys"
+  shows "system_guarantee sys" and "link_root_data sys" and "link_finalize_slot sys" and "link_delete_slot sys"
+    and "link_finalize_data sys" and "link_finalize_results sys" and "live_entries_created sys"
+    and "link_finalize_created sys"
+    and "queueing (system_sip sys)" and "exclusion (system_sip sys)" and "executing_queued (system_sip sys)"
+    and "distinct_snapshots (system_sip sys)"
+proof -
+  from system_guarantee_and_live_set[OF assms] have live: "live_set sys" by blast
+  from system_guarantee_holds_unconditional[OF assms] show "system_guarantee sys" .
+  from system_guarantee_holds_unconditional[OF assms]
+  show "queueing (system_sip sys)" and "exclusion (system_sip sys)" and "executing_queued (system_sip sys)"
+    and "distinct_snapshots (system_sip sys)"
+    by (simp_all add: system_guarantee_def sip_guarantee_def)
+  from live show "link_root_data sys" and "link_finalize_slot sys" and "link_delete_slot sys"
+    and "link_finalize_data sys" and "link_finalize_results sys" and "live_entries_created sys"
+    and "link_finalize_created sys"
+    by (simp_all add: live_set_def live_set_held_def live_set_base_def snapshot_links_def container_links_def)
+qed
+
+lemma ordered_pairs:
+  assumes "distinct xs" and "sorted_wrt order xs" and "first \<in> set xs" and "second \<in> set xs"
+    and "first \<noteq> second"
+  shows "order first second \<or> order second first"
+  using assms
+proof (induction xs)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons head rest)
+  from Cons.prems have rest_sorted: "sorted_wrt order rest" and head_order: "\<forall>later \<in> set rest. order head later"
+    and "head \<notin> set rest" and "distinct rest" by simp_all
+  from Cons.prems(3,4) have members: "(first = head \<or> first \<in> set rest) \<and> (second = head \<or> second \<in> set rest)" by auto
+  show ?case
+  proof (cases "first = head")
+    case True
+    with members Cons.prems(5) head_order show ?thesis by auto
+  next
+    case False
+    show ?thesis
+    proof (cases "second = head")
+      case True
+      with members False head_order show ?thesis by auto
+    next
+      case False': False
+      with members False Cons.IH[OF \<open>distinct rest\<close> rest_sorted _ _ Cons.prems(5)] show ?thesis by auto
+    qed
+  qed
+qed
+
+lemma entries_ordered_pairs:
+  assumes "entries_ordered protected finalizing listed state" and "distinct_snapshots state"
+    and "first \<in> set (entries state)" and "second \<in> set (entries state)" and "first \<noteq> second"
+  shows "signature_order protected finalizing listed (entry_signature first) (entry_signature second)
+         \<or> signature_order protected finalizing listed (entry_signature second) (entry_signature first)"
+proof -
+  from assms(2) have "distinct (map snapshot (entries state))" by (simp add: distinct_snapshots_def)
+  then have distinct: "distinct (entries state)" by (simp add: distinct_map)
+  from assms(1) have "sorted_wrt (\<lambda>earlier later. signature_order protected finalizing listed
+                                        (entry_signature earlier) (entry_signature later)) (entries state)"
+    by (simp add: entries_ordered_def sorted_wrt_map)
+  from ordered_pairs[OF distinct this assms(3,4,5)] show ?thesis .
+qed
+
 end
