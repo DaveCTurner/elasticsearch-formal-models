@@ -252,14 +252,10 @@ next
                          (term_of_tip_of publication_history)
                          voters"
     proof (cases "publication_history = new_publication_history")
-      case True
-      show ?thesis
-        unfolding True
-        by (rule exI[of _ voters]) (use publish.hyps(6,7,8,9) in \<open>auto intro: voted_mono fresh_votes_voted\<close>)
+      case True with publish show ?thesis by (intro exI[of _ voters], auto intro: voted_mono fresh_votes_voted)
     next
-      case False
-      then have "publication_history \<in> publications_sent old_state"
-        using sent publish.hyps(9) by auto
+      case False with publish sent
+      have "publication_history \<in> publications_sent old_state" by auto
       then show ?thesis
         using publish.IH[unfolded single_state.published_voted_quorum_def] by (fastforce intro: voted_mono[OF joins])
     qed
