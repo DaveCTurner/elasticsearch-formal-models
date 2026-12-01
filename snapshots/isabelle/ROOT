@@ -139,5 +139,7 @@ session Snapshots = HOL +
     "System_Zombies"
     "Remote_Reader_Contract"
     "System_Remote_Reader"
+    "Repository_View"
+    "System_Repository_View"
     "Repositories_Service"
     "Repositories_Headline"
