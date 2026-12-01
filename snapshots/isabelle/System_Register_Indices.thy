@@ -515,6 +515,11 @@ next
     with assms(3) show ?thesis
       by (auto simp: takeover_inflight_def root_write_data_def
           split: option.splits root_write.splits)
+  next
+    assume "system_restart sys sys'"
+    with assms(3) show ?thesis
+      by (auto simp: takeover_inflight_def root_write_data_def
+          split: option.splits root_write.splits)
   qed
 qed
 

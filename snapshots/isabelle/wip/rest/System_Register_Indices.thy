@@ -1,5 +1,5 @@
 theory System_Register_Indices
-  imports "System_Root_Data_Link"
+  imports Snapshots_Base.System_Root_Data_Link
 begin
 
 section \<open>The data of the register grows only by the data an operation awaits\<close>
@@ -512,6 +512,11 @@ next
           dest: root_protocol_step_inflight)
   next
     assume "system_takeover sys sys'"
+    with assms(3) show ?thesis
+      by (auto simp: takeover_inflight_def root_write_data_def
+          split: option.splits root_write.splits)
+  next
+    assume "system_restart sys sys'"
     with assms(3) show ?thesis
       by (auto simp: takeover_inflight_def root_write_data_def
           split: option.splits root_write.splits)

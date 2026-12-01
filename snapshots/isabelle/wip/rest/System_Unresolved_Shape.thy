@@ -272,6 +272,23 @@ proof (intro allI impI)
         case True
         with r4 lt show ?thesis by simp
       next
+      case full_cluster_restart
+      from full_cluster_restart(2) have eq: "system_unresolved sys' = (if generation (system_metadata (system_common sys))
+                                   < pending_generation (system_metadata (system_common sys))
+                                then system_unresolved sys \<union> takeover_failed_data sys
+                                else system_unresolved sys)"
+        and register': "register_data sys' = register_data sys"
+        by (simp_all add: system_takeover_def register_data_def)
+      from member' True eq have lt: "generation (system_metadata (system_common sys))
+            < pending_generation (system_metadata (system_common sys))"
+        and failed: "repository_data \<in> takeover_failed_data sys" by (auto split: if_splits)
+      from failed obtain root_op where op: "root_operation (system_root sys) = Some root_op"
+        by (auto simp: takeover_failed_data_def split: option.splits)
+      have oda: "old_data_awaiting sys"
+      proof (cases "root_failing_operation (root_operation (system_root sys))")
+        case True
+        with r4 lt show ?thesis by simp
+      next
         case False
         from link_old_data_awaiting[OF old_data False]
         show ?thesis .
@@ -425,6 +442,22 @@ next
 next
   case master_takeover
   from master_takeover(2) have eq: "system_unresolved sys' = (if generation (system_metadata (system_common sys))
+                                   < pending_generation (system_metadata (system_common sys))
+                                then system_unresolved sys \<union> takeover_failed_data sys
+                                else system_unresolved sys)"
+    and tail: "same_except_slot (system_sip sys) (system_sip sys')" "system_common sys' = system_common sys"
+      "system_restore sys' = system_restore sys" "system_finalize sys' = None" "system_delete sys' = None"
+    by (simp_all add: system_takeover_def same_except_slot_def)
+  from member new eq have lt: "generation (system_metadata (system_common sys))
+        < pending_generation (system_metadata (system_common sys))"
+    and failed: "member_data \<in> takeover_failed_data sys" by (auto split: if_splits)
+  have oda: "old_data_awaiting sys"
+  proof (cases "root_failing_operation (root_operation (system_root sys))")
+    case True
+    with roots lt show ?thesis by (simp add: link_unresolved_roots_def)
+  next
+  case full_cluster_restart
+  from full_cluster_restart(2) have eq: "system_unresolved sys' = (if generation (system_metadata (system_common sys))
                                    < pending_generation (system_metadata (system_common sys))
                                 then system_unresolved sys \<union> takeover_failed_data sys
                                 else system_unresolved sys)"

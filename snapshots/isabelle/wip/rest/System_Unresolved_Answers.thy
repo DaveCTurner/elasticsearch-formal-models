@@ -489,6 +489,10 @@ proof -
       case master_takeover
       from r3_takeover[OF guarantee blobs root_data master_takeover(2)]
       show ?thesis .
+      next
+      case full_cluster_restart
+      from r3_takeover[OF guarantee blobs root_data full_cluster_restart(2)]
+      show ?thesis .
     qed (use True in auto)
   qed
 qed
