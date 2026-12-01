@@ -147,32 +147,26 @@ proof (induction rule: dynamic_reachable.induct)
   show ?case by (rule on_boot[OF boot dynamic_reachable.boot[OF boot]])
 next
   case (advance old_state new_state)
-  have new_reachable: "dynamic_reachable new_state" by (rule dynamic_reachable.advance[OF advance.hyps(1) advance.hyps(2)])
+  have new_reachable: "dynamic_reachable new_state" using advance by (blast intro: dynamic_reachable.advance)
   from advance.hyps(2) show ?case
   proof (cases rule: transition.cases)
-    case (start_join voter new_term candidate)
-    show ?thesis by (rule on_start_join[OF advance.hyps(1) new_reachable advance.IH start_join(2) start_join(1)])
+    case start_join
+    thus ?thesis using advance.hyps(1) new_reachable advance.IH on_start_join by blast
   next
-    case (win_election candidate voters)
-    show ?thesis
-      by (rule on_win_election[OF advance.hyps(1) new_reachable advance.IH win_election(2) win_election(3) win_election(4)
-            win_election(5) win_election(6) win_election(1)])
+    case win_election
+    thus ?thesis using advance.hyps(1) new_reachable advance.IH on_win_election by blast
   next
-    case (publish leader version new_config voters new_publication_history)
-    show ?thesis
-      by (rule on_publish[OF advance.hyps(1) new_reachable advance.IH publish(2) publish(3) publish(4) publish(5) publish(6)
-            publish(7) publish(8) publish(1)])
+    case publish
+    thus ?thesis using advance.hyps(1) new_reachable advance.IH on_publish by blast
   next
-    case (accept publication_history node)
-    show ?thesis by (rule on_accept[OF advance.hyps(1) new_reachable advance.IH accept(2) accept(3) accept(4) accept(1)])
+    case accept
+    thus ?thesis using advance.hyps(1) new_reachable advance.IH on_accept by blast
   next
-    case (commit leader publication_history)
-    show ?thesis
-      by (rule on_commit[OF advance.hyps(1) new_reachable advance.IH commit(2) commit(3) commit(4) commit(5) commit(6) commit(7)
-            commit(1)])
+    case commit
+    thus ?thesis using advance.hyps(1) new_reachable advance.IH on_commit by blast
   next
-    case (apply_commit node)
-    show ?thesis by (rule on_apply_commit[OF advance.hyps(1) new_reachable advance.IH apply_commit(2) apply_commit(3) apply_commit(1)])
+    case apply_commit
+    thus ?thesis using advance.hyps(1) new_reachable advance.IH on_apply_commit by blast
   qed
 qed
 
