@@ -230,6 +230,34 @@ proof (induction rule: dynamic_reachable_induct_steps)
   thus ?case unfolding single_state.election_votes_fresh_def fresh_votes_def voted_def by (fastforce intro: order_trans less_imp_le)
 qed (auto simp: single_state.election_votes_fresh_def fresh_votes_def voted_def)
 
+lemma published_voted_quorum_insert:
+  assumes ok: "single_state.published_voted_quorum initial_configuration old_state"
+  assumes sent: "publications_sent new_state = insert new_history (publications_sent old_state)"
+  assumes joins: "joins_sent old_state \<subseteq> joins_sent new_state"
+  assumes quorum: "quorum (config_of_tip_of new_history) voters"
+  assumes voted: "voted new_state (owner_of_tip_of new_history) (term_of_tip_of new_history) voters"
+  shows "single_state.published_voted_quorum initial_configuration new_state"
+  unfolding single_state.published_voted_quorum_def
+proof (intro ballI)
+  fix publication_history
+  assume published: "publication_history \<in> publications_sent new_state"
+  show "\<exists>voters. quorum (config_of_tip_of publication_history) voters
+                 \<and> voted
+                       new_state
+                       (owner_of_tip_of publication_history)
+                       (term_of_tip_of publication_history)
+                       voters"
+  proof (cases "publication_history = new_history")
+    case True
+    with quorum voted show ?thesis by blast
+  next
+    case False
+    with sent published have "publication_history \<in> publications_sent old_state" by simp
+    then show ?thesis
+      using ok[unfolded single_state.published_voted_quorum_def] by (fastforce intro: voted_mono[OF joins])
+  qed
+qed
+
 lemma reachable_published_voted_quorum:
   assumes "dynamic_reachable state"
   shows "single_state.published_voted_quorum initial_configuration state"
@@ -239,27 +267,16 @@ proof (induction rule: dynamic_reachable_induct_steps)
   thus ?case unfolding single_state.published_voted_quorum_def by (fastforce intro: voted_mono)
 next
   case (publish old_state new_state leader version new_config voters new_publication_history)
-  have joins: "joins_sent old_state \<subseteq> joins_sent new_state"
-    using publish.hyps(9) by simp
-  show ?case unfolding single_state.published_voted_quorum_def
-  proof (intro ballI)
-    fix publication_history
-    assume sent: "publication_history \<in> publications_sent new_state"
-    show "\<exists>voters. quorum (config_of_tip_of publication_history) voters
-                   \<and> voted
-                         new_state
-                         (owner_of_tip_of publication_history)
-                         (term_of_tip_of publication_history)
-                         voters"
-    proof (cases "publication_history = new_publication_history")
-      case True with publish show ?thesis by (intro exI[of _ voters], auto intro: voted_mono fresh_votes_voted)
-    next
-      case False with publish sent
-      have "publication_history \<in> publications_sent old_state" by auto
-      then show ?thesis
-        using publish.IH[unfolded single_state.published_voted_quorum_def] by (fastforce intro: voted_mono[OF joins])
-    qed
-  qed
+  have new_history: "owner_of_tip_of new_publication_history = leader"
+    "term_of_tip_of new_publication_history = current_term_of old_state leader"
+    "config_of_tip_of new_publication_history = new_config"
+    using publish.hyps(8) by simp_all
+  have sent: "publications_sent new_state = insert new_publication_history (publications_sent old_state)"
+    and joins: "joins_sent old_state \<subseteq> joins_sent new_state"
+    using publish.hyps(9) by simp_all
+  show ?case
+    by (rule published_voted_quorum_insert[where voters = voters, OF publish.IH sent joins])
+       (simp_all add: new_history publish.hyps(6) voted_mono[OF joins fresh_votes_voted[OF publish.hyps(7)]])
 qed (auto simp: single_state.published_voted_quorum_def voted_def)
 
 lemma reachable_election_term_positive:
