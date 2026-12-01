@@ -333,7 +333,7 @@ M8.1 built `Remote_Reader_Contract` and `System_Remote_Reader` (a world beside `
 | M10 clone and cleanup | SIP-G4, SIP-G7, DC-G1, DC-G2 (the protected set gains the clone sources) | clone and the repository cleanup operation are not modelled |
 | M11 takeover | MT-G1 to MT-G5, MT-R1 to MT-R3 (not modelled), MT-R4 (assumed, A8); FN-R3, DC-R4, SH-R3 across sessions; A16; JAVA-11; Q1 | the new master's resolution of an old session's entries, a second instance of the master-side components |
 | M12 store weakening | BC-G2, SH-R4, FN-R5, RS-R4, RR-R5 (assumed, A9); A15, A17; A18 (JAVA-15, Q7: a store whose client completes a request after reporting failure); Q6; JAVA-4, JAVA-5 | atomic overwrites and reads; the file-system overwrite; late landing of other blobs; the stale root re-created below the safe generation |
-| M13 multiple repositories | A7 (disjoint repositories) | one repository only |
+| M13 multiple repositories | MR-R1 (A7, now a hypothesis on the layout); OPEN-13 | registration and re-registration of a container are not modelled |
 | M14 format versions | none open as a row; the model fixes one repository format | rolling upgrade |
 | M16 | CS-G5, MT-G6; JAVA-7 | loss of the in-progress queues |
 | M17 | `create_indices_ok` (A11, JAVA-10, JAVA-12); RP-G1 (the cached `pending`) | the repository object's local view |
@@ -499,6 +499,7 @@ M12.1 closed the four takeover abstractions of M11 (OPEN-4 to OPEN-7) and OPEN-1
 | OPEN-10 | open | A23 (JAVA-17 candidate, Q9): a failed overwrite on the file store destroys the listed snapshot's blob. The Java check 'is S already in the data' comes after the writes (`finalizeSnapshot` 1974-2100). A Java fix (read first, or write temp-then-move) removes A23; otherwise the destructive outcome is not modelled for the finalize. | Java; M14 if stores are typed |
 | OPEN-11 | open | `metadata_clear` makes the finalize start refuse a partial `snap-` blob that the Java would overwrite (the format writes use `failIfAlreadyExists=false`). A lost execution, not a safety gap (M12.1). | M14 |
 | OPEN-12 | open | Whole contents of metadata blobs: the model has no torn content, only absent or short (`Partial_blob_content`) and a failed read. The checksum rejection is assumed to be total (the footer checksum, `ChecksumBlobStoreFormat.read` 125-190). | none |
+| OPEN-13 | open | Re-registering a container with its existing blobs and a fresh cluster state (unknown generation) is not a start of the model (`system_initial` has an empty store); unregistered keys are idle (the Java's `ensureRepositoryNotInUse` leaves no operation). | M16 |
 
 **Contract text that was wrong or missing (fixed).** `blob-container.md`: BC-G6 ('an overwrite is atomic, A9' contradicted `write_blob_overwriting`), BC-G5 (a stale sentence 'the text below is the earlier statement'), the operation table's listing row (A8), 'Existing model' ('no rule calls `list_blobs_by_prefix`'), the open question on overwrite (partly answered), the overwrite window of the derived names. `restore.md`: Status ('not modelled: a failed read'), RS-G2, RS-R4 and RS-G5 (atomic reads). `remote-reader.md`: RR-G2 ('can restore at any later time' ignores the window), RR-G3 and RR-R5 (A9 atomic reads), observe (A8 'applies only to...'). `finalizer.md`: FN-R5 (no mention of A23 or the re-run's write-before-read order), the zombie paragraph, the dependency list (A21 to A23), 'add_snapshot of an id already present is ... unreachable'. `master-takeover.md`: Status line ('four abstractions left to M12'). `shard-snapshotter.md`: SH-R4. Missing from the contracts and still so: A21 to A23 as rely rows (see the proposals in `steps/M12-C-report.md`).
 
@@ -507,3 +508,13 @@ M12.1 closed the four takeover abstractions of M11 (OPEN-4 to OPEN-7) and OPEN-1
 **Rely conditions still undischarged.** FN-R3 across sessions and MT-G4 (A3, JAVA-8: no discharger in the Java); RS-R2 and RS-R5 (M18, JAVA-9, JAVA-13); RP-G1 and RP-R5 cache views (M17); CS-G4, CS-G5, MT-G6 (M16 or never); MT-R4 for the unknown-generation recovery (A8, M16); A21 to A23 belong to no contract row (proposals below).
 
 **Cut points.** No change made. Observations. (1) The `data_agreement` invariant spans SIP (entries, order), FN (the data the finalize holds), DC (the data the delete holds) and RP (index blobs and the root writes in flight): it is a clause of no contract, the same observation as `copy_related` (M11-C); the contract that owns it should be `framework.md` (the system clause list) or `root-protocol.md` (data in play). (2) `entries_ordered` is a SIP invariant (a sorted list of entry signatures, kept by every SIP rule) that exists for the finalizer's benefit: SIP-G has no row for it. (3) The overwrite window is a fact of the container but the only consumers are the restore (a failed read) and the finalizer (A23): BC-G2 is the right owner, but the restore's end-on-failure is in `restore_finish`, which RS-G2 does not mention (text fixed in `restore.md`). (4) A23 is a guard inside `finalize_write_metadata_blob_failed` (a finalizer rule) about a container outcome: the proof that the store loses no listed blob needed a fact about FN's rule in BC's terms.
+
+## Multi-repository rows (multi-repository.md)
+
+| Row | Status | Evidence |
+| --- | --- | --- |
+| MR-G1 | proved | `repositories_step_frame`, `repositories_isolation` |
+| MR-G2 | proved | `repositories_reachable_local`, `repositories_guarantee_holds`, `repositories_*` |
+| MR-G3 | proved | `joint_reachable_independent` |
+| MR-R1 | assumed (hypothesis `container_paths_disjoint`, A7) | `physical_address_injective` |
+| MR-R2 | assumed (A4) | none |

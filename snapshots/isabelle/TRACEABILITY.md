@@ -157,6 +157,10 @@ Rules of `system_step` and of the fault theories (`Root_Protocol_Fault_*`, `Fina
 | ambiguous cluster-state task | `SnapshotsService.handleFinalizationFailure` (2651), `UpdateNodeIdsForRemovalTask.onFailure` (1397) | the task's step followed by `master_deposed` | no rule of its own | |
 | the retried create | `SnapshotsService.createSnapshot` with the request's uuid (JAVA-8, assumed fixed) | a second `Create_snapshot` step | a fresh snapshot id (A3) | |
 
+## Several repositories (`Repositories_Service`, `Repositories_Headline`)
+
+The Java keys entries, deletions, cleanups and metadata by `ProjectRepo(projectId, name)` (`repositories/ProjectRepo.java`, `SnapshotsInProgress.java:135, 163, 203`). The model keys the world by `project_repo` and keeps one system per key. `RepositoriesService.ensureRepositoryNotInUse` (`RepositoriesService.java:1214-1237`) refuses an unregister while the key has an entry, a deletion, a cleanup or a restore; registration is not a step of the model (an unregistered key is idle).
+
 ## The remote reader (`Remote_Reader_Contract`, `System_Remote_Reader`)
 
 The reader is a world beside `system` (not a participant of `system_step`): its steps change no shared state.

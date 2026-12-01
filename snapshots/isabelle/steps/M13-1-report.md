@@ -16,3 +16,14 @@ Java read (pinned commit 305a80f; `RepositoriesService`, `SnapshotsInProgress` u
 2. **One shared blob store keyed by (key, blob name) inside a joint state**: forces every rule to read and write through a projection (a rewrite of `System_Views`), and the per-repository invariants are then proved again.
 3. **A joint master change only** (no independent step): needs a new rule over all keys; the independent product is a safe over-approximation and the joint step is derived (`joint_step_rtranclp`).
 4. **A generic locale with `sublocale` per instance**: no gain over plain definitions; the instances differ only in `initial` and `step`.
+
+## What was built
+- `Repositories_Service.thy`: `project_repo`; generic `repositories_initial`, `repositories_step`, `repositories_reachable`; `repositories_step_frame`; the lifting lemma `repositories_reachable_local`; `repositories_joint_step`, `joint_step_rtranclp`, `joint_reachable_independent`; `physical_blob`, `repositories_step_physical_other`; `container_paths_disjoint`, `physical_address_injective`.
+- `Repositories_Headline.thy`: `repositories_isolation`, `repositories_guarantee_holds`, `repositories_*` for each headline theorem (never_corrupted, written_before_referenced, complete_blobs_stay, created_snapshot_restorable, index_blobs_write_once, delete_is_all_or_nothing, no_lost_updates, generation_monotonic, scheduling_exclusion, the four cleanup theorems), `repositories_zombie_*` (five) and `repositories_remote_*` (two), `repositories_joint_never_corrupted`.
+- Docs: `doc/contracts/multi-repository.md` (MR-G1..3, MR-R1..2), status, fault-plan, invariants, digest, README (A5, A7, headline prose), CONVENTIONS, TRACEABILITY, D144, steps/README.
+
+## Notes
+- The theorems are easy by design (a generic lifting; the single-repository proofs are reused). The physical layout predicate is a hypothesis, not used inside a proof other than `physical_address_injective`.
+- A zombie or remote product has one tenure or reader per repository (an over-approximation of a cluster-wide tenure).
+- Open: OPEN-13 (re-registration with existing blobs). No `JAVA_ISSUES.md` change.
+- Build: `isabelle build -b -o threads=8 -o parallel_proofs=1 -o timeout=300 -o quick_and_dirty=false -D .` finished `Finished Snapshots (0:01:10 elapsed time ...)`.
