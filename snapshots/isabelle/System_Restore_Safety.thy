@@ -17,7 +17,7 @@ text \<open>A restore never writes or removes a blob and never uses a UUID: the 
 
 lemma restore_step_common:
   assumes "system_step participants sys sys'" and "Restore_component \<in> participants"
-  shows "system_common sys' = system_common sys"
+  shows "system_common sys' = system_common sys \<or> restarted sys sys'"
   using assms
 proof (cases rule: system_step.cases)
   case (restore_alone restore_after shared_after)
@@ -26,13 +26,17 @@ proof (cases rule: system_step.cases)
 next
   case (restore_marker marker restore_after sip_after)
   then show ?thesis by simp
+next
+  case full_cluster_restart
+  then show ?thesis by (simp add: restarted_def)
 qed (use assms in simp_all)
 
 theorem restore_writes_nothing:
   assumes "system_step participants sys sys'" and "Restore_component \<in> participants"
   shows "system_store (system_common sys') = system_store (system_common sys)"
     and "chosen_uuids (system_common sys') = chosen_uuids (system_common sys)"
-  using restore_step_common[OF assms] by simp_all
+  using restore_step_common[OF assms]
+  by (auto simp: restarted_def)
 
 text \<open>
   The in-use rule. While a restore runs, every blob it may still read (the blobs of its footprint:
@@ -215,6 +219,9 @@ proof -
     case (restore_marker marker restore_after sip_after)
     from sip_step_marker_safe[OF restore_marker(3)] restore_marker
     show ?thesis by simp
+  next
+    case full_cluster_restart
+    with assms(3) show ?thesis by simp
   qed simp_all
 qed
 

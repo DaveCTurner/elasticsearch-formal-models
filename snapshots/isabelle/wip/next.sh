@@ -16,5 +16,5 @@ P
 )
   [ -z "$nxt" ] && { echo ALLDONE; break; }
   out=$(N=70 CT=45 T=400 sh wip/pt.sh $nxt 2>&1 | cut -c1-220 | grep -v "^\*\*\*   *\(system\|sys\|⦇\|root\|takeover\|then\|else\|if\|generation\|pending\)")
-  if echo "$out" | grep -q "^Finished Draft"; then echo "ok $nxt"; if grep -q "imports.*Snapshots\." $nxt.thy; then echo "$nxt" >> wip/nogrow.txt; else sh wip/grow.sh $nxt >/dev/null 2>&1; fi; else echo "FAIL $nxt"; echo "$out" | head -45; break; fi
+  if echo "$out" | grep -q "^Finished Draft"; then echo "ok $nxt"; if true; then echo "$nxt" >> wip/nogrow.txt; else sh wip/grow.sh $nxt >/dev/null 2>&1; fi; else echo "FAIL $nxt"; echo "$out" | head -45; break; fi
 done
