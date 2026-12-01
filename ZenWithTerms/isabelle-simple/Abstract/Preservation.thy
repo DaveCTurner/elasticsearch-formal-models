@@ -1244,46 +1244,44 @@ lemma reachable_published_after_election_and_published_chain:
   shows "single_state.published_after_election state \<and> single_state.published_chain state"
   using assms
 proof (induction rule: dynamic_reachable_induct_steps)
-  case boot
-  interpret now: single_state initial_configuration bootstrapped .
-  show ?case unfolding now.published_after_election_def now.published_chain_def by simp
-next
-  case (start_join old_state new_state node candidate vote_term)
-  interpret step: start_join_step initial_configuration old_state new_state node candidate vote_term
-    by unfold_locales (use start_join.hyps in auto)
-  show ?case using start_join.IH unfolding step.old.published_after_election_def step.new.published_after_election_def step.old.published_chain_def step.new.published_chain_def
-    by (auto simp: step.new_state_def )
-next
-  case (win_election old_state new_state candidate voters)
-  interpret step: win_election_step initial_configuration old_state new_state candidate voters
-    by unfold_locales (use win_election.hyps in auto)
-  show ?case using win_election.IH step.published_after_election_win[OF conjunct1[OF win_election.IH]]
-    unfolding step.old.published_chain_def step.new.published_chain_def by (auto simp: step.new_state_def)
+  case win_election
+  thus ?case unfolding single_state.published_after_election_def single_state.published_chain_def
+    by (fastforce split: if_splits)
 next
   case (publish old_state new_state leader version new_config voters new_publication_history)
-  interpret step: publish_step initial_configuration old_state new_state leader version new_config voters "hd new_publication_history" new_publication_history
-    by unfold_locales (use publish.hyps in auto)
-  show ?case using step.published_after_election_publish[OF reachable_finite_publications[OF publish.hyps(1)] conjunct2[OF publish.IH] conjunct1[OF publish.IH]]
-    step.published_chain_publish[OF reachable_finite_publications[OF publish.hyps(1)] conjunct2[OF publish.IH] conjunct1[OF publish.IH]] by blast
-next
-  case (accept old_state new_state node publication_history)
-  interpret step: accept_step initial_configuration old_state new_state node publication_history
-    by unfold_locales (use accept.hyps in auto)
-  show ?case using accept.IH unfolding step.old.published_after_election_def step.new.published_after_election_def step.old.published_chain_def step.new.published_chain_def
-    by (auto simp: step.new_state_def )
-next
-  case (commit old_state new_state leader publication_history)
-  interpret step: commit_step initial_configuration old_state new_state publication_history
-    by unfold_locales (use commit.hyps in auto)
-  show ?case using commit.IH unfolding step.old.published_after_election_def step.new.published_after_election_def step.old.published_chain_def step.new.published_chain_def
-    by (auto simp: step.new_state_def )
-next
-  case (apply_commit old_state new_state node)
-  interpret step: apply_commit_step initial_configuration old_state new_state node
-    by unfold_locales (use apply_commit.hyps in auto)
-  show ?case using apply_commit.IH unfolding step.old.published_after_election_def step.new.published_after_election_def step.old.published_chain_def step.new.published_chain_def
-    by (auto simp: step.new_state_def )
-qed
+  have finite: "single_state.finite_publications old_state"
+    using publish by (blast dest: reachable_finite_publications)
+  have elected: "single_state.published_after_election old_state" and chain: "single_state.published_chain old_state"
+    using publish.IH by blast+
+  have tip: "last_published_history_of old_state (leader, current_term_of old_state leader) = publications_accepted old_state leader"
+    using publish by blast
+  have owner: "owner_of_tip_of new_publication_history = leader"
+    and new_term: "term_of_tip_of new_publication_history = current_term_of old_state leader"
+    and sent: "publications_sent new_state = insert new_publication_history (publications_sent old_state)"
+    and elections: "elections_won new_state = elections_won old_state"
+    and extends: "\<And>history. ancestor_of history (publications_accepted old_state leader) \<Longrightarrow>
+      ancestor_of history new_publication_history"
+    using publish by (simp_all add: suffix_Cons)
+  obtain election where election: "elections_won old_state (leader, current_term_of old_state leader) = Some election"
+    using publish unfolding active_leader_def by auto
+  have base: "ancestor_of (election_last_accepted_history election) new_publication_history"
+    using single_state.election_ancestor_of_last_published[OF finite chain elected election] tip extends by simp
+  have newest: "\<And>other. other \<in> publications_sent old_state \<Longrightarrow> owner_of_tip_of other = leader \<Longrightarrow>
+      term_of_tip_of other = current_term_of old_state leader \<Longrightarrow> ancestor_of other new_publication_history"
+  proof -
+    fix other
+    assume "other \<in> publications_sent old_state" "owner_of_tip_of other = leader"
+      "term_of_tip_of other = current_term_of old_state leader"
+    then have "other \<in> published_by old_state leader (current_term_of old_state leader)"
+      unfolding published_by_def by simp
+    then have "ancestor_of other (last_published_history_of old_state (leader, current_term_of old_state leader))"
+      by (rule single_state.last_published_history_publication(2)[OF finite chain elected])
+    then show "ancestor_of other new_publication_history" using tip extends by metis
+  qed
+  show ?case unfolding single_state.published_after_election_def single_state.published_chain_def
+    using elected chain election base newest
+    by (auto simp: owner new_term sent elections single_state.published_after_election_def single_state.published_chain_def)
+qed (auto simp: single_state.published_after_election_def single_state.published_chain_def)
 
 lemma reachable_published_after_election:
   assumes "dynamic_reachable state"
