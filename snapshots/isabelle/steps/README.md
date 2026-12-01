@@ -89,7 +89,7 @@ names and invariants earlier ones chose.
 | M16-C | (orchestrator prompt) | Contract review of M16 | done 4a3d31e, see `M16-C-report.md` |
 | M17.1 | [M17-1.md](M17-1.md) | The repository object's local view of the repository data (JAVA-12, JAVA-6, A11, A13, A18) | done, see [M17-1-report.md](M17-1-report.md) |
 | M17-R | (orchestrator prompt) | Review and refactor M17 | done c9a1e56, see `M17-R-report.md` |
-| M17-C | (orchestrator prompt) | Contract review of M17 | todo |
+| M17-C | (orchestrator prompt) | Contract review of M17 | done 80e9398, see `M17-C-report.md` |
 | M14-R | (orchestrator prompt) | Review and refactor M14 | done a5bfc69, see `M14-R-report.md` |
 | M14-C | (orchestrator prompt) | Contract review of M14 | done, see `M14-C-report.md` |
 | M15 | - | Two-cluster misuse (A4), overlapping namespaces (A7) | skipped (D145) |
