@@ -22,6 +22,12 @@ proof (cases "Delete_component \<in> participants")
   then show ?thesis by (simp add: system_protected_views)
 next
   case True
+  show ?thesis
+  proof (cases "system_takeover sys sys'")
+    case takeover: True
+    from takeover member show ?thesis by (simp add: system_takeover_def delete_protects_def)
+  next
+    case not_takeover: False
   from guarantee have below: "inflight_roots_below (system_root sys) (root_view (system_common sys))"
     by (simp add: system_guarantee_def root_fault_clauses_def root_inflight_ok_def)
   from guarantee have root_g: "root_guarantee (system_root sys) (root_view (system_common sys))"
@@ -33,7 +39,7 @@ next
   have in_delete: "blob_name \<in> delete_protects (system_delete sys) (delete_view (system_common sys))
                      \<Longrightarrow> blob_name \<in> system_protected (removal_shared_of sys)"
     by (simp add: system_protected_views)
-  from system_step_delete_cases[OF step True] not_removal
+  from system_step_delete_cases[OF step True] not_removal not_takeover
   have cases: "(\<exists>shared'. delete_step
                               (system_delete sys)
                               (delete_view (system_common sys))
@@ -257,6 +263,7 @@ next
                        (delete_view (system_common sys))"
     from delete_fault_step_publish_failed[OF fstep] member
     show ?thesis by (simp add: delete_protects_def)
+  qed
   qed
 qed
 
