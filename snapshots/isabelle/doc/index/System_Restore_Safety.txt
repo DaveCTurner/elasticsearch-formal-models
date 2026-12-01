@@ -14,3 +14,6 @@ theorem restoring_snapshot_stays(2) L161-L180
 lemma sip_step_marker_safe L193-L196
 lemma new_run_frame L198-L226
 theorem link_restore_snapshot_in_data L228-L258
+theorem restore_task_check_restorable L269-L278
+theorem restore_shards_only_after_task_check L287-L296
+theorem restore_started_no_missing_object L307-L311

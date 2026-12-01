@@ -29,7 +29,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | Removal_Tails_Guarantees | 572 | 29 |
 | Removal_Tails_Rely | 96 | 3 |
 | Removal_Tails_Steps | 448 | 11 |
-| Repositories_Headline | 343 | 44 |
+| Repositories_Headline | 369 | 47 |
 | Repositories_Service | 248 | 18 |
 | Repository_Data | 789 | 91 |
 | Repository_Data_Cleanup | 329 | 25 |
@@ -40,10 +40,10 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | Repository_Format | 248 | 32 |
 | Repository_Ghosts | 27 | 12 |
 | Repository_View | 195 | 26 |
-| Restore_Snapshot_Contract | 564 | 86 |
-| Restore_Snapshot_Guarantees | 504 | 26 |
+| Restore_Snapshot_Contract | 618 | 89 |
+| Restore_Snapshot_Guarantees | 503 | 26 |
 | Restore_Snapshot_Rely | 181 | 7 |
-| Restore_Snapshot_Steps | 907 | 31 |
+| Restore_Snapshot_Steps | 744 | 28 |
 | Root_Protocol_Contract | 638 | 93 |
 | Root_Protocol_Fault_Guarantees | 739 | 17 |
 | Root_Protocol_Fault_Resolution | 531 | 8 |
@@ -74,7 +74,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Closure | 401 | 16 |
 | System_Concurrent_Safety | 225 | 12 |
 | System_Confinement | 486 | 9 |
-| System_Container_Links | 410 | 14 |
+| System_Container_Links | 399 | 14 |
 | System_Copy_Links | 1243 | 28 |
 | System_Create_Safety | 121 | 6 |
 | System_Data_Agreement | 2322 | 90 |
@@ -95,8 +95,8 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Held_Containers | 1073 | 40 |
 | System_Held_Generations | 661 | 18 |
 | System_Index_Growth | 240 | 5 |
-| System_Listed_Blobs | 527 | 4 |
-| System_Listed_Footprints | 945 | 15 |
+| System_Listed_Blobs | 521 | 4 |
+| System_Listed_Footprints | 963 | 16 |
 | System_Listed_Steps | 1075 | 15 |
 | System_Live_Clauses | 462 | 26 |
 | System_Live_Indices | 399 | 10 |
@@ -111,10 +111,10 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Register_Restore_Data | 774 | 12 |
 | System_Remote_Reader | 662 | 38 |
 | System_Removal_Obligations | 75 | 2 |
-| System_Repository_View | 446 | 30 |
-| System_Restore_Links | 794 | 37 |
+| System_Repository_View | 447 | 30 |
+| System_Restore_Links | 796 | 37 |
 | System_Restore_Rows | 550 | 9 |
-| System_Restore_Safety | 261 | 15 |
+| System_Restore_Safety | 315 | 18 |
 | System_Root_Data_Link | 413 | 10 |
 | System_Scheduling_Safety | 382 | 26 |
 | System_Settled_Links | 1147 | 34 |
@@ -130,7 +130,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Sound_History_Names | 404 | 7 |
 | System_State | 153 | 61 |
 | System_Step_Writes | 432 | 9 |
-| System_Steps | 1109 | 48 |
+| System_Steps | 1116 | 48 |
 | System_Store_Links | 649 | 18 |
 | System_Store_Typed | 572 | 20 |
 | System_Success_Blobs | 444 | 9 |

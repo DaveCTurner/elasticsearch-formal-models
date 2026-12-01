@@ -14,3 +14,4 @@ lemma expected_in_root L814-L854
 lemma finalize_expected_in_root L856-L873
 lemma delete_expected_in_root L875-L892
 lemma restore_new_run_reachable L896-L941
+lemma restore_marked_run_reachable L944-L959

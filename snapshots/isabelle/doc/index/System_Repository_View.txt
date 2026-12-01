@@ -28,4 +28,4 @@ theorem view_read_at_register_is_safe_data L301-L325
 definition create_task_checks L338-L341
 theorem view_create_indices_ok L349-L370
 theorem view_finalize_guard_implied L384-L419
-theorem view_restore_start_safe L429-L443
+theorem view_restore_start_safe L430-L444
