@@ -37,7 +37,7 @@ by exactly one subsystem (see the table) but lives here.
   the submitting master's session ends, a new election follows, and a retry runs in a later session.
 - **`master_changed`, `new_master_elected`**: observed by every node and by the winner
   (`localNodeIsNewMaster`).
-- **`full_cluster_restart`** (deferred, see CS-G5): the cluster comes back with its persistent state only.
+- **`full_cluster_restart`** (modelled, M16.1, see CS-G5): the cluster comes back with its persistent state only.
 
 **Alphabet** (`Boundary_Events.thy`). Out: `task_result` (`Task_applied` | `Task_failed` | `Task_ambiguous`), shared
 by SIP, RP and MT. `Task_failed` and `Task_ambiguous` are in the type and are not taken in the happy path;
@@ -54,7 +54,7 @@ no type here.
   If it is "failed" but the task later takes effect, a master change occurs, and the old session ends.
 - **CS-G4 (views are past states).** A node's view is some earlier state of the sequence, and views only
   advance.
-- **CS-G5 (full-cluster restart, deferred).** After a full-cluster restart the cluster state keeps
+- **CS-G5 (full-cluster restart, proved at the system layer, M16.1: `system_restart`).** After a full-cluster restart the cluster state keeps
   `RepositoryMetadata` (`generation`, `pending_generation`, the repository UUID) but **loses the ephemeral
   in-progress work queues**: `SnapshotsInProgress`, `SnapshotDeletionsInProgress`,
   `RepositoryCleanupInProgress` and `RestoreInProgress`. This can only happen when a new master is elected,
@@ -91,7 +91,7 @@ views (M7, M9) are not modelled: the data node reads the state directly (M9-C: C
 
 ## Open questions
 
-- CS-G5: what a restart leaves behind in each state (see master-takeover.md and JAVA-7). Not modelled.
+- CS-G5: what a restart leaves behind in each state: modelled (status.md 'M16.1').
 - Whether `RepositoryMetadata` and the in-progress collections are updated in the same task in every
   case (the final step of the root protocol also applies the finalize state filter and re-bases the
   expected generation of other operations, see RP-G4).

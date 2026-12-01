@@ -28,7 +28,7 @@ text \<open>
     write slot and re-runs the entries, and the old operation's blob writes continue as a zombie. A21 excludes one interleaving (the
     takeover while a finalize is in flight and an earlier entry has a success where the finalized snapshot has one: JAVA-16), and the data
     nodes' shard snapshots and the old master's clones are not dropped (they report to the master of the day), the
-    writes of a dropped finalize, delete or clone that were not yet issued are idempotent rewrites or fresh-named orphans (A22, not steps). A finalize whose snapshot is
+    writes of a dropped finalize, delete or clone that were not yet issued are idempotent rewrites or fresh-named orphans (A22, not steps). The full-cluster restart (@{const system_restart}, the rule @{text full_cluster_restart}) loses the queues, the statuses and the restores, keeps the register and the store, and is a step of the system, so every theorem here holds across it (@{text restart_reachable}, and the restart theorems of @{text System_Zombies}); it needs no assumption beyond those of the takeover. A finalize whose snapshot is
     already in the data it reads goes on and publishes the data unchanged (@{const finalize_add_snapshot}) when the data lists the
     shard generations that the entry names (@{const results_listed}, a guard of @{const finalize_read_existing_data}; the
     delete of another snapshot does not start while an entry waits for its finalization, so the data cannot have moved on);

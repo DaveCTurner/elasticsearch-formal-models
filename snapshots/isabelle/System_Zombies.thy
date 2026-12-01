@@ -360,8 +360,14 @@ theorem restart_repository_never_corrupted:
 
 theorem restart_no_published_snapshot_lost:
   assumes "restarted sys sys'"
-    and "restorable (system_store (system_common sys)) (safe_generation (system_sip sys)) snapshot_id"
-  shows "restorable (system_store (system_common sys')) (safe_generation (system_sip sys')) snapshot_id"
+    and "restorable
+             (system_store (system_common sys))
+             (safe_generation (system_sip sys))
+             snapshot_id"
+  shows "restorable
+             (system_store (system_common sys'))
+             (safe_generation (system_sip sys'))
+             snapshot_id"
   using assms(2) restarted_effects(1,2)[OF assms(1)] by simp
 
 theorem restart_no_generation_lost:

@@ -22,7 +22,7 @@ The other half of a failover. A zombie master (the old session) is the old maste
 ## Events in
 
 - **`new_master_elected`** on the winning node (`localNodeIsNewMaster`).
-- **`full_cluster_restart`** (deferred, CS-G5): a new master is elected in a cluster whose in-progress queues
+- **`full_cluster_restart`** (modelled, CS-G5, M16.1): a new master is elected in a cluster whose in-progress queues
   are empty but whose `RepositoryMetadata` and blobs are as the previous incarnation left them.
 - The entries in cluster state, and the repository's blobs, as the old master left them.
 
@@ -52,7 +52,7 @@ The other half of a failover. A zombie master (the old session) is the old maste
   blobs are orphans (`takeover_orphans`). The cleanup entry is ended by `Cleanup_done`.
 - **MT-G4 (no stale create).** A create request that was retried across the session boundary does not recreate a
   snapshot that was created and deleted meanwhile. **This is the #167743 hazard and is not guaranteed today.**
-- **MT-G6 (restart, deferred and not asserted).** After a full-cluster restart the lost queues must not leave
+- **MT-G6 (restart, proved at the system layer, M16.1: `restart_repository_never_corrupted`, `restart_no_published_snapshot_lost`, `restart_no_generation_lost`).** After a full-cluster restart the lost queues must not leave
   the repository corrupt or a published snapshot unrestorable: whatever was in flight is abandoned, the blobs it
   wrote are unreferenced orphans or already referenced and complete, and `pending_generation > generation` is
   resolved before the next write (RP-G7). **This guarantee is not claimed.** It is listed so that the case is not
@@ -95,7 +95,7 @@ shard statuses), and the old cleanup entry is ended by a local master step at an
 - Abstractions (status.md): OPEN-4 is closed (`finalize_guard_implied`: the guard `results_listed` of the idempotent re-run always holds), OPEN-5 is closed (`snapshot_metadata_whole`), OPEN-6 (clone records and shard snapshots at the takeover) and OPEN-7 (unissued writes of a dropped operation) are closed by assumption A22 with the Java reading of `steps/M12-1-report.md` (the new master re-runs the `INIT` clone shards; the dropped operations' late writes are idempotent rewrites or fresh-named orphans; a partial `snap-` blob is overwritten by the re-run, which the model refuses to start over).
 - Whether stranded entries are always resumed (a liveness matter, out of scope).
 - MT-G4: what in the Java rules out a stale create retry, and what the model must add to express it.
-- MT-G6 and the full-cluster restart: deferred until much later, on purpose (JAVA-7).
+- MT-G6 and the full-cluster restart: modelled in M16.1 (JAVA-7).
 
 ## Open question for the takeover milestone: JAVA-10 across a master change (user, M5.6)
 
