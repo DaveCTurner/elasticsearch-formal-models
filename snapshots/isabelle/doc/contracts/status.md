@@ -256,7 +256,7 @@ System-level rows: the section 'System' above (`link_register_safe`, joint commi
 | M9 (shard and node failure) | SIP-G6, SIP-G8 (not modelled; includes the abort of an in-progress snapshot by a delete), SH-G5 (stated), CS-G4; SIP-G9 names (stated, `create_name_ok` stays); the clause replacing the covered-results argument of FN-R1 (c) (A12) |
 | M11 (takeover) | MT-G1 to MT-G5, MT-R1 to MT-R3 (not modelled), MT-R4 (assumed); JAVA-11 as a proof obligation for DC-G4, DC-G5 |
 | M16 | CS-G5, MT-G6 |
-| M17, M18 | `create_indices_ok` (M17: a theorem about the local view), `restore_starts_safe` (M18) |
+| M17, M18 | `create_indices_ok` (M17.1: implied under A25), `restore_starts_safe` (M18) |
 
 **Assumptions in guard form** (they restrict the executions the theorems cover; `doc/invariants.md` section 8 has the reasons in full):
 
@@ -311,7 +311,7 @@ This section supersedes the 'Rows not proved or discharged' table of M6-C. The e
 | M11 takeover | MT-G1 to MT-G5, MT-R1 to MT-R3 (not modelled), MT-R4 (assumed, A8); FN-R3, DC-R4, SH-R3 across sessions; A16 (guard `takeover_free`); JAVA-11 for DC-G4 | the new master's resolution of an old session's entry, idempotent shard reports, a second instance of the master-side components, `root_inflight` at a takeover |
 | M12 | BC-G2, SH-R4, FN-R5, RS-R4, RR-R5 (assumed, A9); A15 (the root generation blob is written atomically); A17 (only the root blob lands late) | atomic overwrites and reads; the file-system overwrite (Q6); late landing of other blobs |
 | M16 | CS-G5, MT-G6 | loss of the in-progress queues (JAVA-7) |
-| M17 | `create_indices_ok` (guard; A11, JAVA-10, JAVA-12); RP-G1 (the cached `pending`) | the repository object's local view |
+| M17 (built, M17.1) | `create_indices_ok` (guard; A11, JAVA-10, JAVA-12: a theorem under A25); RP-G1 (the cached `pending`: the Java differs, see M17-C) | the repository object's local view |
 | M18 | `restore_starts_safe` (guard; JAVA-9, A13, JAVA-13): RS-R5, RR-R2 and SIP-G7 hold only for restores started on resolved data | a restore that never fails for a missing object |
 | none (kept) | CS-G1 (stated: atomicity is how the rules are written); RP-R6 (assumed, A8, used by `root_resolve_list`); BC-R1 (A1); A14 `create_name_ok` (faithful Java check plus the model's own refusal of unresolved names, JAVA-14, Q5) | |
 
@@ -336,7 +336,7 @@ M8.1 built `Remote_Reader_Contract` and `System_Remote_Reader` (a world beside `
 | M13 multiple repositories | MR-R1 (A7, now a hypothesis on the layout); OPEN-13 | registration and re-registration of a container are not modelled |
 | M14 format versions | OPEN-14 (one format in the system; JAVA-18 and A24 for the stale entry version) | rolling upgrade (vacuous at this commit) |
 | M16 | CS-G5, MT-G6; JAVA-7 | loss of the in-progress queues |
-| M17 | `create_indices_ok` (A11, JAVA-10, JAVA-12); RP-G1 (the cached `pending`) | the repository object's local view |
+| M17 (built, M17.1) | `create_indices_ok` (A11, JAVA-10, JAVA-12; A25); RP-G1 (the cached `pending`) | the repository object's local view, built as a world |
 | M18 | `restore_starts_safe` (A13, JAVA-9, JAVA-13, Q4): RS-R5, RR-R2, SIP-G7; the restores that outlive a delete | a restore that never fails for a missing object |
 | none (kept) | CS-G1; RP-R6 (A8); BC-R1 (A1); A14 `create_name_ok` (JAVA-14, Q5); A10 (the reader lists, `index.latest` excluded) | |
 
@@ -616,7 +616,7 @@ Rows tested against the theories (grep) and `steps/M16-1-java-notes.md` (the Jav
 | RV-G1 | proved (world) | `System_Repository_View.view_read_is_root`, `view_world_ok_reachable` | A read of the view returns the data of a root present in some state. |
 | RV-G2 | proved (world) | `view_read_at_register_is_safe_data` (`roots_consistent`, `root_data_stays`, `link_register_safe`) | At the register's generation the view's data is the safe data, from the cache or a load. |
 | RV-G3 | proved under A25 | `view_create_indices_ok`, `create_task_checks` | A11 for the create; JAVA-12 case (a) is the case without the generation check. |
-| RV-G4 | proved (world) | `view_finalize_guard_implied` | A finalize whose commit can succeed read the safe data; the delete's data is the same read. |
+| RV-G4 | proved (world) | `view_finalize_guard_implied` | A finalize whose commit can succeed read the safe data. The delete has no theorem of its own (M17-C: RV-G2 covers its read). |
 | RV-G5 | proved (world) | `view_world_ok_step` (the step `view_restart`) | The restart is a step of the world, not of the system. |
 | RV-R1 | discharged | `link_register_safe`, `root_data_stays` | |
 | RV-R2 | assumed (A25) | JAVA-12 | |
@@ -625,3 +625,36 @@ Rows tested against the theories (grep) and `steps/M16-1-java-notes.md` (the Jav
 | RP-G1, RP-G8 | restated | root-protocol.md | The Java's first write reads the view's pending generation; the model's resolution reads the register. |
 | RS-R5 | restated | restore.md | |
 | M16-C watch (1) to (5) | answered | repository-view.md | (1) `view_restart`, a world step. (2) the first load after a restart is `view_load` in best-effort mode (listing, any present root). (3) the view reads the store, not the entries, so the restart's empty entries do not matter. (4) A21 is unaffected: the finalize reads the safe data or its commit fails. (5) A11's preserved set is vacuous after a restart as before. |
+
+## M17-C: contract review of M17.1 (the repository object's local view)
+
+Documents only; no theory changed. RV is a world contract, so a row 'proved (world)' holds for every reachable world of `System_Repository_View` (`view_world_ok_reachable`), not as a clause of `system_guarantee`.
+
+| Id | Status | Evidence | Note |
+|---|---|---|---|
+| RP-G1 | proved at the system layer (unchanged); the Java differs, stated | `rp_g1_unique_claims`, `generation_monotonic` (the register's `pending`). The view: `Repository_View.view_apply_metadata` copies the register, `view_best_effort` and `view_start` give the object's `uncleanStart` | The Java's first write reads `metadata.pendingGeneration()` of the object (`BlobStoreRepository.java:3093`), a past value of the register. The model keeps reading the register. A repeated claim is refused by the write-once root blob and handled by the resolution (JAVA-6), so the model is not weaker for it, but no theorem says 'the view's pending is at most the register's': the model's `view_apply_metadata` takes the current register, and a past one is only reached by the register moving on afterwards. Text of the contract kept; the difference is text, not a theorem. |
+| RP-G8 | proved (restated, unchanged) | `root_at_or_above_safe_intact`, `highest_root_intact`; new: `view_read_is_root` | The view adds that every read of a view (cache, load, best-effort listing) is of a root that was present in some state; it does not add intactness. The intact roots are the ones at or above the safe generation (`roots_consistent` keeps their data). |
+| RS-R5 | discharged by a guard, assumed (A13), unchanged | `restore_starts_safe`; new: `view_restore_start_safe` | The theorem splits the guard: the view's data is the safe data exactly when its generation is the register's (not compared in the Java at `RestoreService.java:402`, nor at the marker), and `pending = generation` is the register itself (not read by the restore). Both halves stay assumed. A view below the register's generation holds an older root, which may name blobs a delete or a cleanup has removed: this is the shape of the failure M18 is to exclude. |
+| RV-G1 | proved (world) | `view_read_is_root`, `view_world_ok_reachable` | Holds in normal and best-effort mode. |
+| RV-G2 | proved (world) | `view_read_at_register_is_safe_data` | Uses `roots_consistent` (from `root_data_stays` and `system_step_safe_generation`) and `link_register_safe`. |
+| RV-G3 | proved under A25 | `view_create_indices_ok`, `create_task_checks` | The theorem takes the create's index resolution as a premise (`resolved`), because the create event is not read from the view in `system_step`: it says that a create resolved against the view's data satisfies the guard, not that every create of the model was. Without the data's generation check the premise `read_generation = generation register` fails (JAVA-12 case (a)). |
+| RV-G4 | proved for the finalize; the delete by RV-G2 | `view_finalize_guard_implied` (finalize); delete: `view_read_at_register_is_safe_data` | Text fixed: the contract and the M17.1 row said the delete had its own theorem. It has none: its commit also fails unless the generation read is the register's (`BlobStoreRepository.java:3228`), so a delete that goes on read the safe data (RV-G2), which is what `delete_data_sound` needs. |
+| RV-G5 | proved (world) | `view_world_ok_step` | |
+| RV-R1 | discharged | `link_register_safe`, `root_data_stays` | |
+| RV-R2 | assumed (A25) | JAVA-12 | The Java fix is a comparison in the create's task; not at the pinned commit. |
+| RV-R3 | assumed (A13) | `view_restore_start_safe` | |
+| RV-R4 | assumed (A18) | `view_reads` (best-effort branch) | Unchanged: the reader's read at a listed generation returns the listed data unless the root was removed and re-created (JAVA-15). |
+| A11 | assumed in part; the create side is a theorem under A25 | `view_create_indices_ok`; the delete side (JAVA-10): the delete's `preserved = entry_indices` | A11 has two halves. The create's resolution against the data current when its task runs is now derived from A25. The delete's preservation of the entries' index ids (JAVA-10) is still an assumed Java fix and is what makes a dropped container dead. The guard `create_indices_ok` stays in the rule. |
+| A13 | assumed, unchanged | `view_restore_start_safe` | Why still assumed: the Java reads the view at `RestoreService.java:402` and nothing compares its generation with the register at the marker, and the restore does not look at `pending`; JAVA-13's mechanism (a root above the safe generation is adopted by the next write's resolution) is independent of the view. |
+| A18 | assumed, unchanged | RV-R4 | |
+| A10 | assumed, unchanged | `view_reads` | The view's best-effort listing is the same weak listing (any present root, or none) and RV-G1 holds with it, so the master's first load after a restart or registration (`doGetRepositoryData` 2748-2760) needs nothing stronger than A10. The hint named by an operation is an unconstrained number; a load of an absent root fails and `view_reset_after_failed_load` resets. |
+| A21 | assumed, unchanged | RV-G4 | The finalize reads the safe data or its commit fails; the view does not make the excluded takeover interleaving reachable differently. |
+| A25 | assumed (new) | `create_task_checks` | A Java change (the maintainer's fix of JAVA-12). Evidence of need: `BlobStoreRepository.updateState` 802 and 830, `SnapshotsService.java` 363, 379, 2075. |
+
+**Counts (RV, 9 rows).** proved (world) 4 (G1, G2, G4, G5), proved under A25 1 (G3), discharged 1 (R1), assumed 3 (R2, R3, R4). Other rows: RP-G1 proved (Java differs), RP-G8 proved, RS-R5 discharged by an assumed guard. CS-G4's view, RP-R5's cache and the M16-C watch items are closed by the above.
+
+**Rely conditions still undischarged.** FN-R3 across sessions and MT-G4 (A3, JAVA-8); RS-R2 and RS-R5 (M18: A13, JAVA-9, JAVA-13); RV-R2 (A25), RV-R3 (A13), RV-R4 (A18) are assumptions of Java behaviour, not model gaps. RP-G1 and CS-G4's view are no longer open.
+
+**Contract text fixed.** `repository-view.md` (RV-G4 says the delete is covered by RV-G2; Existing model and Open questions sections added; status line), this file (RV-G4 above; the M17 rows of the 'later milestone' tables), `fault-plan.md` ('State at the close of M17' and the assumption list), steps `README.md`.
+
+**Cut-point observations (none applied).** (1) The view is a world and not a participant of `system_step`, so the create, the finalize, the delete and the restore of the system never actually read it: the theorems say what a read of the view implies for each guard. That is the right shape for A25 (a guard stays, justified by a theorem) but means no theorem says 'every create step of the model resolved against its view'. Proposal for the user: leave it; if wanted, M18 can add `view_restore_start_safe` as a world step for the restore the same way. (2) `view_apply_metadata` copies the current register, so a view with a past metadata is reached only by the register moving on; the Java's object may apply states a step behind. The model's two halves of `updateState` give the interleaving that matters (JAVA-12), and a lagging metadata only makes the view lower: no proposal.
