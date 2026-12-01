@@ -1,5 +1,5 @@
 theory System_Live_Clauses
-  imports System_Delete_Listed
+  imports "System_Delete_Listed"
 begin
 
 section \<open>The live set: what a removal list or a dropped container holds is unreachable\<close>

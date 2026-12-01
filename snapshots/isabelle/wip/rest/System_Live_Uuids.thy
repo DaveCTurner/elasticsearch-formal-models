@@ -1,5 +1,5 @@
 theory System_Live_Uuids
-  imports System_Live_Roots
+  imports "System_Live_Roots"
 begin
 
 section \<open>The UUIDs of the lists are used\<close>

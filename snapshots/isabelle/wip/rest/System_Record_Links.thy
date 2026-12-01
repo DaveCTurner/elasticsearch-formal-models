@@ -1,5 +1,5 @@
 theory System_Record_Links
-  imports System_Live_Indices
+  imports "System_Live_Indices"
 begin
 
 section \<open>A shard snapshot in flight has an active shard in an entry of its snapshot\<close>

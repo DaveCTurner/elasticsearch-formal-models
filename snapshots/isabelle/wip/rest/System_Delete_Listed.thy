@@ -1,5 +1,5 @@
 theory System_Delete_Listed
-  imports System_Store_Links
+  imports "System_Store_Links"
 begin
 
 section \<open>The blobs a delete has listed\<close>
@@ -309,7 +309,8 @@ proof -
     next
       assume member: "snapshot_id \<in> entry_snapshots (system_sip sys)"
       with link have "metadata_held sys snapshot_id" by blast
-      from metadata_held_not_deleting[OF assms(1) finalize_slot assms(3) this member] show False .
+      from metadata_held_not_deleting[OF assms(1) finalize_slot assms(3) this member]
+      show False .
     qed
   next
     case (Global_metadata_blob other)
@@ -324,7 +325,8 @@ proof -
     next
       assume member: "snapshot_id \<in> entry_snapshots (system_sip sys)"
       with link have "metadata_held sys snapshot_id" by blast
-      from metadata_held_not_deleting[OF assms(1) finalize_slot assms(3) this member] show False .
+      from metadata_held_not_deleting[OF assms(1) finalize_slot assms(3) this member]
+      show False .
     qed
   next
     case (Shard_snapshot_blob index shard other)

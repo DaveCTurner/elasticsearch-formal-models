@@ -1,5 +1,5 @@
 theory System_Obligations
-  imports System_Discharge System_Removal_Obligations
+  imports "System_Discharge" "System_Removal_Obligations"
 begin
 
 section \<open>The obligations: the rely conjuncts that cross components\<close>

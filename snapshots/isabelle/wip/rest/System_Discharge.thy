@@ -1,5 +1,5 @@
 theory System_Discharge
-  imports System_Step_Writes
+  imports "System_Step_Writes"
 begin
 
 section \<open>Discharging the obligations that follow from what the writers do to the store\<close>

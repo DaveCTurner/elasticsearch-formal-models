@@ -1,5 +1,5 @@
 theory System_Success_Blobs
-  imports System_Shard_History
+  imports "System_Shard_History"
 begin
 
 section \<open>The shard-level blob of a reported shard snapshot is present while the master holds the entry\<close>

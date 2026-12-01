@@ -1,5 +1,5 @@
 theory System_Live_Indices
-  imports System_Generation_Step
+  imports "System_Generation_Step"
 begin
 
 section \<open>The indices a finalize or a delete names are live indices\<close>

@@ -1,5 +1,5 @@
 theory System_Listed_Steps
-  imports System_Listed_Footprints
+  imports "System_Listed_Footprints"
 begin
 
 section \<open>The footprints after a step, per component\<close>
@@ -399,7 +399,10 @@ proof -
 qed
 
 lemma root_protects_takeover:
-  "root_protects (local\<lparr>root_operation := None, root_inflight := root_inflight local \<union> takeover_inflight local\<rparr>) shared
+  "root_protects (local\<lparr>
+    root_operation := None,
+    root_inflight  := root_inflight local \<union> takeover_inflight local
+  \<rparr>) shared
    \<subseteq> root_protects local shared"
   by (cases "root_operation local")
      (auto simp: root_protects_def inflight_blobs_def root_write_references_def takeover_inflight_def
@@ -568,11 +571,15 @@ next
   next
     assume tk: "system_takeover sys sys'"
     then have common: "system_common sys' = system_common sys"
-      and root: "system_root sys' = (system_root sys)\<lparr>root_operation := None,
-                    root_inflight := root_inflight (system_root sys) \<union> takeover_inflight (system_root sys)\<rparr>"
+      and root: "system_root sys' = (system_root sys)\<lparr>
+        root_operation := None,
+        root_inflight  := root_inflight (system_root sys) \<union> takeover_inflight (system_root sys)
+      \<rparr>"
       by (simp_all add: system_takeover_def)
-    from member have "blob_name \<in> root_protects ((system_root sys)\<lparr>root_operation := None,
-                    root_inflight := root_inflight (system_root sys) \<union> takeover_inflight (system_root sys)\<rparr>)
+    from member have "blob_name \<in> root_protects ((system_root sys)\<lparr>
+      root_operation := None,
+      root_inflight  := root_inflight (system_root sys) \<union> takeover_inflight (system_root sys)
+    \<rparr>)
                     (root_view (system_common sys))" by (simp add: root common)
     from subsetD[OF root_protects_takeover this]
     have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))" .

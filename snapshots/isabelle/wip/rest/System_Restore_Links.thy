@@ -1,5 +1,5 @@
 theory System_Restore_Links
-  imports System_Record_Links
+  imports "System_Record_Links"
 begin
 
 section \<open>A running restore reads data that no running delete drops\<close>

@@ -520,6 +520,84 @@ definition takeover_allowed :: "system \<Rightarrow> bool"
               \<longrightarrow> shards earlier key \<noteq> Some (Shard_Snapshot_Status.Shard_success earlier_gen)))"
 
 text \<open>
+  The full-cluster restart: every node goes down and the cluster comes back with its persistent
+  cluster state only (@{text "GatewayMetaState.java:186-196"}). The repository metadata register
+  (@{text RepositoriesMetadata}, @{text API_AND_GATEWAY}) is persistent. The four queues are not:
+  @{text SnapshotsInProgress}, @{text SnapshotDeletionsInProgress}, @{text RepositoryCleanupInProgress}
+  and @{text RestoreInProgress} are @{text ClusterState.Custom}s outside the metadata. No process of the
+  former life survives: the data nodes' shard snapshots and clones end (the step
+  @{const abandon_shard_snapshot} ends a record at any time, so the restart takes place once every record
+  has ended), the restores end (a restored shard recovers from its store, not from the snapshot,
+  @{text RoutingTable.addAsRecovery}), and the finalize, the delete and the root write in flight of the
+  master are dropped as in a change of master. The root write may still land (a request already issued),
+  and the blobs that the dropped operations wrote are orphans. The removal tails of the former life stay:
+  they may run, under the protected set, or be abandoned at any time.
+
+  The new master reads the shard generations from the repository data it loads. The model keeps the
+  copy of the shard generations at the generation a create would have started from just before the
+  restart (the latest success of the entries' chain), recorded as handed over, as a failed finalize
+  hands over the generations of its entry: a root that the restart leaves in flight, with the snapshot
+  those generations belong to, may be adopted by the resolution of the next write, and a shard
+  snapshot started from an older generation would drop that snapshot's files from the shard
+  generation.
+\<close>
+
+definition restart_copy :: "sip_state \<Rightarrow> shard_key \<Rightarrow> shard_generation"
+  where "restart_copy state key =
+    inflight_generation (repository_shard_generations state) (entries state) key"
+
+definition restart_handed :: "sip_state \<Rightarrow> (shard_key \<times> shard_generation) set"
+  where "restart_handed state =
+    {(key, restart_copy state key) | key.
+       restart_copy state key \<noteq> repository_shard_generations state key}"
+
+definition system_restart :: "system \<Rightarrow> system \<Rightarrow> bool"
+  where "system_restart sys sys' \<longleftrightarrow>
+    (\<forall>key. system_shard sys key = None)
+    \<and> sys' = sys\<lparr>
+      system_sip        := \<lparr>
+        entries                      = [],
+        deletions                    = [],
+        cleanup                      = None,
+        restores                     = [],
+        write_task                   = Write_idle,
+        safe_generation              = safe_generation (system_sip sys),
+        repository_shard_generations = restart_copy (system_sip sys)
+      \<rparr>,
+      system_root       := (system_root sys)\<lparr>
+        root_operation := None,
+        root_inflight  := root_inflight (system_root sys)
+                          \<union> takeover_inflight (system_root sys)
+      \<rparr>,
+      system_finalize   := None,
+      system_delete     := None,
+      system_restore    := (system_restore sys)\<lparr>restore_runs := (\<lambda>_. None)\<rparr>,
+      system_orphans    := system_orphans sys
+                           \<union> takeover_orphans
+                                 (system_finalize sys)
+                                 (system_delete sys)
+                                 (system_store (system_common sys)),
+      system_unresolved := (if generation (system_metadata (system_common sys))
+                            < pending_generation (system_metadata (system_common sys))
+                         then system_unresolved sys
+                              \<union> takeover_failed_data sys
+                         else system_unresolved sys),
+      system_handed     := system_handed sys \<union> restart_handed (system_sip sys),
+      system_common     := (system_common sys)\<lparr>system_snapshot_statuses := {}\<rparr>
+    \<rparr>"
+
+declare system_restart_def [simp]
+
+text \<open>The published statuses are in the view of the shard snapshotter only.\<close>
+
+lemma views_statuses [simp]:
+  "root_view (shared\<lparr>system_snapshot_statuses := statuses\<rparr>) = root_view shared"
+  "finalize_view (shared\<lparr>system_snapshot_statuses := statuses\<rparr>) = finalize_view shared"
+  "delete_view (shared\<lparr>system_snapshot_statuses := statuses\<rparr>) = delete_view shared"
+  "restore_view (shared\<lparr>system_snapshot_statuses := statuses\<rparr>) = restore_view shared"
+  by (simp_all add: root_view_def finalize_view_def delete_view_def restore_view_def)
+
+text \<open>
   Two states of the master that differ at most in the slot of the write tasks: the entries, the
   deletions, the cleanup, the restores, the safe generation and the copy of the shard generations
   are the same.
@@ -990,6 +1068,12 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
   | master_takeover:
       "system_takeover sys sys' \<Longrightarrow> takeover_allowed sys \<Longrightarrow>
        system_step {Sip_component, Root_component, Finalize_component, Delete_component} sys sys'"
+  | full_cluster_restart:
+      "system_restart sys sys' \<Longrightarrow>
+       system_step
+           {Sip_component, Root_component, Finalize_component, Delete_component, Restore_component}
+           sys
+           sys'"
 
 subsection \<open>Reachable states and the steps of the others\<close>
 

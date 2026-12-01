@@ -1,5 +1,5 @@
 theory System_Live_Set
-  imports System_Live_Uuids
+  imports "System_Live_Uuids"
 begin
 
 section \<open>The snapshot ids of the lists are minted and have no entry\<close>

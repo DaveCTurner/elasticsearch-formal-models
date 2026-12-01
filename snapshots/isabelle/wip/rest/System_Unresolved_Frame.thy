@@ -1,5 +1,5 @@
 theory System_Unresolved_Frame
-  imports System_Handed_Copy System_Obligations
+  imports "System_Handed_Copy" "System_Obligations"
 begin
 
 section \<open>The clauses about the data of a failed write keep holding\<close>

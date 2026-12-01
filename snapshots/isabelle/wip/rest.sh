@@ -15,11 +15,11 @@ for f in glob.glob('*.thy'):
         def q(x):
             y=x.strip('"')
             if y.startswith('Snapshots.'): y=y[10:]
-            return 'Snapshots_Base.'+y if y in base else y
+            return 'Snapshots_Base.'+y if y in base else '"%s"'%y
         return 'imports '+' '.join(q(x) for x in m.group(1).split())
     s=re.sub(r'imports\s+(.*?)(?=\n\s*(begin|keywords))',lambda m:fix(m),s,count=1,flags=re.S)
     open('wip/rest/'+f,'w').write(s)
-roots='session Snapshots_Rest = Snapshots_Base +\n  options [document = false]\n  theories\n'+''.join('    "%s"\n'%t for t in sys.argv[1:])
+roots='session Snapshots_Rest = Snapshots_Base +\n  options [document = false]\n  sessions "HOL-Library"\n  theories\n'+''.join('    "%s"\n'%t for t in sys.argv[1:])
 open('wip/rest/ROOT','w').write(roots)
 P
 timeout ${T:-600} isabelle build -b -o threads=8 -o parallel_proofs=1 -o timeout=${CT:-${T:-600}} -o quick_and_dirty=${Q:-true} -d . -d wip/rest Snapshots_Rest 2>&1 | tail -${N:-40}

@@ -1,5 +1,5 @@
 theory System_Generation_Safety
-  imports System_Restore_Safety
+  imports "System_Restore_Safety"
 begin
 
 section \<open>The generations are ordered, the safe generation never decreases, and a finalized snapshot is immutable\<close>
@@ -89,20 +89,29 @@ proof -
                                                expected
                                                data
                                                new_data)
-               \<and> new_data = add_snapshot snapshot_id (entry_shard_results entry) metas data
+               \<and> new_data = finalize_add_snapshot snapshot_id (entry_shard_results entry) metas data
                \<and> repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some new_data"
     then obtain other expected new_data metas entry where pos: "system_finalize sys = Some (Finalizer_Contract.Await_publication
                                                                                                 other
                                                                                                 expected
                                                                                                 data
                                                                                                 new_data)"
-      and built: "new_data = add_snapshot other (entry_shard_results entry) metas data"
+      and built: "new_data = finalize_add_snapshot other (entry_shard_results entry) metas data"
       and at': "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some new_data"
       by blast
-    from link_finalize_data_await[OF data_link pos] member
-    have different: "other \<noteq> snapshot_id" by (auto simp: finalize_data_from_entry_def)
-    with at at' built member show ?thesis
-      by (auto simp: add_snapshot_def snapshot_references_def)
+    show ?thesis
+    proof (cases "other \<in> snapshots data")
+      case True
+      with built have "new_data = data" by (simp add: finalize_add_snapshot_def)
+      with at at' member show ?thesis by auto
+    next
+      case False
+      with built have built': "new_data = add_snapshot other (entry_shard_results entry) metas data"
+        by (simp add: finalize_add_snapshot_def)
+      from False member have different: "other \<noteq> snapshot_id" by blast
+      with at at' built' member show ?thesis
+        by (auto simp: add_snapshot_def snapshot_references_def)
+    qed
   next
     assume "\<exists>run rewrite_map new_data.
                system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
@@ -129,12 +138,11 @@ proof -
     show ?thesis by simp
   next
     assume "\<exists>new_data. new_data \<in> system_unresolved sys
-                       \<and> ((\<exists>snapshot_id results metas. snapshot_id \<notin> snapshots data
-                                                       \<and> new_data = add_snapshot
-                                                                        snapshot_id
-                                                                        results
-                                                                        metas
-                                                                        data)
+                       \<and> ((\<exists>snapshot_id results metas. new_data = finalize_add_snapshot
+                                                                      snapshot_id
+                                                                      results
+                                                                      metas
+                                                                      data)
                           \<or> (\<exists>(run :: delete_run) rewrite_map. data = run_old run
                                                                \<and> new_data = remove_snapshots
                                                                                 (run_targets run)
@@ -142,8 +150,7 @@ proof -
                                                                                 data))
                        \<and> repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some new_data"
     then obtain new_data where member_new: "new_data \<in> system_unresolved sys"
-      and shape: "(\<exists>other results metas. other \<notin> snapshots data
-                                         \<and> new_data = add_snapshot other results metas data)
+      and shape: "(\<exists>other results metas. new_data = finalize_add_snapshot other results metas data)
                   \<or> (\<exists>(run :: delete_run) rewrite_map. data = run_old run
                                                        \<and> new_data = remove_snapshots
                                                                         (run_targets run)
@@ -154,13 +161,23 @@ proof -
     from assms(5) member_new have kept_member: "snapshot_id \<in> snapshots new_data" by (auto simp: delete_started_def)
     from shape show ?thesis
     proof
-      assume "\<exists>other results metas. other \<notin> snapshots data
-                                    \<and> new_data = add_snapshot other results metas data"
-      then obtain other results metas where fresh: "other \<notin> snapshots data"
-        and built: "new_data = add_snapshot other results metas data" by blast
-      from fresh member have different: "other \<noteq> snapshot_id" by blast
-      with at at' built member show ?thesis
-        by (auto simp: add_snapshot_def snapshot_references_def)
+      assume "\<exists>other results metas. new_data = finalize_add_snapshot other results metas data"
+      then obtain other results metas where built: "new_data
+                                                    = finalize_add_snapshot other results metas data"
+        by blast
+      show ?thesis
+      proof (cases "other \<in> snapshots data")
+        case True
+        with built have "new_data = data" by (simp add: finalize_add_snapshot_def)
+        with at at' member show ?thesis by auto
+      next
+        case False
+        with built have built': "new_data = add_snapshot other results metas data"
+          by (simp add: finalize_add_snapshot_def)
+        from False member have different: "other \<noteq> snapshot_id" by blast
+        with at at' built' member show ?thesis
+          by (auto simp: add_snapshot_def snapshot_references_def)
+      qed
     next
       assume "\<exists>(run :: delete_run) rewrite_map. data = run_old run
                                                 \<and> new_data = remove_snapshots

@@ -1,5 +1,5 @@
 theory System_Held_Containers
-  imports System_Held_Generations
+  imports "System_Held_Generations"
 begin
 
 text \<open>

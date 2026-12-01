@@ -1,5 +1,5 @@
 theory System_Register_Indices
-  imports System_Root_Data_Link
+  imports "System_Root_Data_Link"
 begin
 
 section \<open>The data of the register grows only by the data an operation awaits\<close>

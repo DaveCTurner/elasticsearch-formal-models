@@ -1,5 +1,5 @@
 theory System_Held_Generations
-  imports System_Chosen_Generations Snapshots_Base.Snapshots_In_Progress_Held
+  imports "System_Chosen_Generations" Snapshots_Base.Snapshots_In_Progress_Held
 begin
 
 text \<open>

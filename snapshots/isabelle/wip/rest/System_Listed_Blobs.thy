@@ -1,5 +1,5 @@
 theory System_Listed_Blobs
-  imports System_Listed_Steps
+  imports "System_Listed_Steps"
 begin
 
 section \<open>The listed blobs of a removal tail are not protected by a step of the others\<close>

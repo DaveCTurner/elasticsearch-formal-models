@@ -1,5 +1,5 @@
 theory System_Store_Links
-  imports System_Snapshot_Status_Links
+  imports "System_Snapshot_Status_Links"
 begin
 
 section \<open>The blobs named after a snapshot belong to a minted snapshot\<close>
@@ -28,7 +28,12 @@ lemma pending_entry_finalize_state:
   assumes "distinct (map snapshot (before @ finished # after))"
     and "entry \<in> set (before @ finished # after)" and "snapshot entry = snapshot_id"
     and "completed entry" and "\<not> executing_deletion (deletions state)"
-    and "snapshot_id \<in> snapshot ` set (entries (finalize_snapshot_state state before finished after new_generation))"
+    and "snapshot_id \<in> snapshot ` set (entries (finalize_snapshot_state
+                                                    state
+                                                    before
+                                                    finished
+                                                    after
+                                                    new_generation))"
   shows "pending_entry (finalize_snapshot_state state before finished after new_generation) snapshot_id"
 proof -
   let ?remaining = "map (rewrite_generations finished) before @ after"
@@ -36,8 +41,12 @@ proof -
     by (simp add: rewrite_generations_def)
   have snapshots: "snapshot ` set ?remaining = snapshot ` set (before @ after)"
     by (simp add: image_Un image_image snapshot_same)
-  have rebase_snapshots: "\<And>entry_list. snapshot ` set (rebase_entries (safe_generation state) new_generation entry_list)
-      = snapshot ` set entry_list"
+  have rebase_snapshots: "\<And>entry_list. snapshot ` set (rebase_entries
+                                                           (safe_generation state)
+                                                           new_generation
+                                                           entry_list)
+                                       =
+                                        snapshot ` set entry_list"
     using map_snapshot_rebase_entries[of "safe_generation state" new_generation] by (metis list.set_map)
   from assms(6) have "snapshot_id \<in> snapshot ` set ?remaining"
     by (simp add: finalize_snapshot_state_def Let_def rebase_snapshots)
@@ -63,7 +72,8 @@ proof -
     where "rebased \<in> set (rebase_entries (safe_generation state) new_generation ?remaining)"
       "snapshot rebased = snapshot kept" "shards rebased = shards kept" by blast
   with kept_named kept_done have rebased: "rebased \<in> set (rebase_entries (safe_generation state) new_generation ?remaining)
-      \<and> snapshot rebased = snapshot_id \<and> completed rebased"
+                                           \<and> snapshot rebased = snapshot_id
+                                           \<and> completed rebased"
     by (auto simp: completed_def)
   have writing: "writing_to_repository kept" using kept_done by (simp add: writing_to_repository_def)
   have "\<not> executing_deletion (start_ready_deletions ?remaining (deletions state))"
@@ -99,7 +109,8 @@ proof -
     with member update_shard_snapshot_status have "entry \<in> set before \<or> entry \<in> set after" by auto
     then have "entry \<in> set (entries state')"
       using update_shard_snapshot_status hand_over_keeps_completed entry_done by auto
-    with named entry_done idle update_shard_snapshot_status show ?thesis by (auto simp: pending_entry_def)
+    with named entry_done idle update_shard_snapshot_status
+    show ?thesis by (auto simp: pending_entry_def)
   next
     case (update_shard_snapshot_failed new_snapshot index shard before entry' after previous)
     have "entry \<noteq> entry'"
@@ -107,7 +118,8 @@ proof -
     with member update_shard_snapshot_failed have "entry \<in> set before \<or> entry \<in> set after" by auto
     then have "entry \<in> set (entries state')"
       using update_shard_snapshot_failed hand_over_keeps_completed entry_done by auto
-    with named entry_done idle update_shard_snapshot_failed show ?thesis by (auto simp: pending_entry_def)
+    with named entry_done idle update_shard_snapshot_failed
+    show ?thesis by (auto simp: pending_entry_def)
   next
     case (mark_shard_missing before entry' after index shard)
     have "entry \<noteq> entry'" using mark_shard_missing entry_done completed_not_queued by blast
@@ -115,7 +127,8 @@ proof -
     with named entry_done idle mark_shard_missing show ?thesis by (auto simp: pending_entry_def)
   next
     case (delete_snapshots_add_to_waiting targets before deletion after)
-    from abort_entries_completed[OF entry_done member] have "entry \<in> set (abort_entries targets (entries state))" .
+    from abort_entries_completed[OF entry_done member]
+    have "entry \<in> set (abort_entries targets (entries state))" .
     moreover from delete_snapshots_add_to_waiting idle
     have "\<not> executing_deletion (deletions state')"
       by (auto simp: executing_deletion_def)
@@ -123,15 +136,19 @@ proof -
       by (auto simp: pending_entry_def)
   next
     case (delete_snapshots_new_entry targets)
-    from abort_entries_completed[OF entry_done member] have kept: "entry \<in> set (abort_entries targets (entries state))" .
+    from abort_entries_completed[OF entry_done member]
+    have kept: "entry \<in> set (abort_entries targets (entries state))" .
     with writing have "\<not> (\<forall>other \<in> set (abort_entries targets (entries state)). \<not> writing_to_repository other)"
       by blast
-    with delete_snapshots_new_entry idle kept named entry_done show ?thesis
+    with delete_snapshots_new_entry idle kept named entry_done
+    show ?thesis
       by (auto simp: pending_entry_def executing_deletion_def)
   next
     case (delete_snapshots_aborted_only targets)
-    from abort_entries_completed[OF entry_done member] have "entry \<in> set (abort_entries targets (entries state))" .
-    with delete_snapshots_aborted_only idle named entry_done show ?thesis by (auto simp: pending_entry_def)
+    from abort_entries_completed[OF entry_done member]
+    have "entry \<in> set (abort_entries targets (entries state))" .
+    with delete_snapshots_aborted_only idle named entry_done
+    show ?thesis by (auto simp: pending_entry_def)
   next
     case (delete_snapshots_covered targets)
     with assms(2) show ?thesis by simp
@@ -178,7 +195,8 @@ proof -
     from rebase_entries_member[OF member, of "safe_generation state" generation] obtain rebased
       where "rebased \<in> set (rebase_entries (safe_generation state) generation (entries state))"
         "snapshot rebased = snapshot entry" "shards rebased = shards entry" by blast
-    with named entry_done idle resolve_safe_generation show ?thesis
+    with named entry_done idle resolve_safe_generation
+    show ?thesis
       by (auto simp: pending_entry_def completed_def executing_rebase_deletions)
   next
     case start_repository_cleanup
@@ -293,8 +311,8 @@ proof (cases "system_takeover sys sys'")
         unfolding pending_entry_def by blast
       then have "pending_entry (system_sip sys') snapshot_id" by (simp add: pending_same)
       with orphaned show "(\<exists>position. system_finalize sys' = Some position
-                        \<and> finalize_position_snapshot position = snapshot_id)
-                     \<or> orphans_held sys' snapshot_id"
+                                      \<and> finalize_position_snapshot position = snapshot_id)
+                          \<or> orphans_held sys' snapshot_id"
         by (auto simp: orphans_held_def)
     next
       assume "orphans_held sys snapshot_id"
@@ -315,7 +333,7 @@ proof (cases "system_takeover sys sys'")
       with pending pending_same
       show "(\<exists>position. system_finalize sys' = Some position
                         \<and> finalize_position_snapshot position = snapshot_id)
-                     \<or> orphans_held sys' snapshot_id"
+            \<or> orphans_held sys' snapshot_id"
         by (auto simp: orphans_held_def)
     qed
   qed
@@ -347,7 +365,7 @@ next
           system_store (system_common sys') blob_name \<noteq> None
           \<longrightarrow> system_store (system_common sys) blob_name \<noteq> None" by auto
       with assms(7) have present_old: "system_store (system_common sys) (Snapshot_info_blob snapshot_id) \<noteq> None
-          \<or> system_store (system_common sys) (Global_metadata_blob snapshot_id) \<noteq> None" by blast
+                                       \<or> system_store (system_common sys) (Global_metadata_blob snapshot_id) \<noteq> None" by blast
       from assms(4) present_old in_entries have old: "metadata_held sys snapshot_id"
         unfolding link_store_def by blast
       from system_step_orphans_grow[OF assms(5)] have grow: "system_orphans sys \<subseteq> system_orphans sys'" .
@@ -358,8 +376,8 @@ next
           and snap: "finalize_position_snapshot position = snapshot_id"
         from finalize_holds_after[OF assms(1,3) position _ assms(5) not_takeover] assms(6) snap held
         show "(\<exists>position. system_finalize sys' = Some position
-                        \<and> finalize_position_snapshot position = snapshot_id)
-                     \<or> orphans_held sys' snapshot_id"
+                          \<and> finalize_position_snapshot position = snapshot_id)
+              \<or> orphans_held sys' snapshot_id"
           by auto
       next
         assume orphans: "orphans_held sys snapshot_id"
@@ -367,8 +385,9 @@ next
                system_store (system_common sys) blob_name \<noteq> None
                \<longrightarrow> blob_name \<in> system_orphans sys"
           and pending: "pending_entry (system_sip sys) snapshot_id" by (auto simp: orphans_held_def)
-        have events: "system_sip sys' = system_sip sys \<or> system_takeover sys sys'
-            \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys'))"
+        have events: "system_sip sys' = system_sip sys
+                      \<or> system_takeover sys sys'
+                      \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys'))"
           using system_step_sip_events[OF assms(5)] by (elim disjE) auto
         have pending_after: "pending_entry (system_sip sys') snapshot_id"
           using events
@@ -389,8 +408,8 @@ next
           show "pending_entry (system_sip sys') snapshot_id" .
         qed
         with orphans_old no_new grow show "(\<exists>position. system_finalize sys' = Some position
-                        \<and> finalize_position_snapshot position = snapshot_id)
-                     \<or> orphans_held sys' snapshot_id"
+                                                       \<and> finalize_position_snapshot position = snapshot_id)
+                                           \<or> orphans_held sys' snapshot_id"
           by (auto simp: orphans_held_def)
       qed
     qed
@@ -412,7 +431,7 @@ proof -
   proof -
     fix snapshot_id
     assume present: "system_store (system_common sys') (Snapshot_info_blob snapshot_id) \<noteq> None
-      \<or> system_store (system_common sys') (Global_metadata_blob snapshot_id) \<noteq> None"
+                     \<or> system_store (system_common sys') (Global_metadata_blob snapshot_id) \<noteq> None"
     show "snapshot_id \<in> system_created sys"
     proof (cases "\<exists>blob_name \<in> {Snapshot_info_blob snapshot_id, Global_metadata_blob snapshot_id}.
         system_store (system_common sys) blob_name = None
@@ -429,7 +448,7 @@ proof -
     next
       case False
       then have "system_store (system_common sys) (Snapshot_info_blob snapshot_id) \<noteq> None
-          \<or> system_store (system_common sys) (Global_metadata_blob snapshot_id) \<noteq> None"
+                 \<or> system_store (system_common sys) (Global_metadata_blob snapshot_id) \<noteq> None"
         using present False by auto
       with assms(6) show ?thesis unfolding link_store_def by blast
     qed
@@ -445,12 +464,12 @@ proof -
     proof (intro allI impI)
       fix snapshot_id
       assume present: "system_store (system_common sys') (Snapshot_info_blob snapshot_id) \<noteq> None
-            \<or> system_store (system_common sys') (Global_metadata_blob snapshot_id) \<noteq> None"
+                       \<or> system_store (system_common sys') (Global_metadata_blob snapshot_id) \<noteq> None"
       from created_old[OF present] grows have "snapshot_id \<in> system_created sys'" by blast
       moreover from link_store_metadata_step[OF assms(1,3,4,6,7) created_old[OF present] present]
       have "snapshot_id \<in> entry_snapshots (system_sip sys') \<longrightarrow> metadata_held sys' snapshot_id" .
       ultimately show "snapshot_id \<in> system_created sys'
-          \<and> (snapshot_id \<in> entry_snapshots (system_sip sys') \<longrightarrow> metadata_held sys' snapshot_id)" by blast
+                       \<and> (snapshot_id \<in> entry_snapshots (system_sip sys') \<longrightarrow> metadata_held sys' snapshot_id)" by blast
     qed
   next
     show "\<forall>index shard snapshot_id.

@@ -1,5 +1,5 @@
 theory System_Cleanup_Links
-  imports System_Copy_Links
+  imports "System_Copy_Links"
 begin
 
 text \<open>
@@ -56,7 +56,8 @@ lemma delete_step_rewrites:
 
 lemma system_step_not_both:
   assumes "system_step participants sys sys'"
-  shows "system_finalize sys' = system_finalize sys \<or> system_delete sys' = system_delete sys
+  shows "system_finalize sys' = system_finalize sys
+         \<or> system_delete sys' = system_delete sys
          \<or> (system_finalize sys' = None \<and> system_delete sys' = None)"
   using assms by (cases rule: system_step.cases) auto
 

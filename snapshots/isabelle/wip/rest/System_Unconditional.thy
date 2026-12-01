@@ -1,5 +1,5 @@
 theory System_Unconditional
-  imports System_Listed_Blobs
+  imports "System_Listed_Blobs"
 begin
 
 section \<open>The closure theorem, unconditionally\<close>

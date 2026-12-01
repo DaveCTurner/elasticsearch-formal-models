@@ -1,5 +1,5 @@
 theory System_Shard_Chain
-  imports System_Flight_Removals
+  imports "System_Flight_Removals"
 begin
 
 section \<open>The history of the shard generations along the master's chain of listing (SH-G6 at the system layer)\<close>

@@ -1,5 +1,5 @@
 theory System_Root_Data_Link
-  imports System_Index_Growth
+  imports "System_Index_Growth"
 begin
 
 section \<open>The data of the root operation in flight is the data an operation awaits\<close>

@@ -1,5 +1,5 @@
 theory System_Dropping_Containers
-  imports System_Minted_Indices
+  imports "System_Minted_Indices"
 begin
 
 section \<open>The containers a removal has still to drop\<close>

@@ -1,5 +1,5 @@
 theory System_Shard_Copy
-  imports System_Data_Wellformed
+  imports "System_Data_Wellformed"
 begin
 
 section \<open>The master's copy of the shard generations is the data's at the safe generation\<close>
@@ -427,8 +427,15 @@ definition finalize_data_from_entry ::
               (case shards entry key of
                  Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
                | _ \<Rightarrow> delete_done_shard_generations existing key))
-       \<and> snapshot_id \<notin> snapshots existing
-       \<and> (\<exists>metas. new_data = add_snapshot snapshot_id (entry_shard_results entry) metas existing))"
+       \<and> (snapshot_id \<in> snapshots existing \<longrightarrow> results_listed existing (entry_shard_results entry))
+       \<and> (\<exists>metas. new_data
+                  = finalize_add_snapshot snapshot_id (entry_shard_results entry) metas existing))"
+
+lemma results_listed_delete_done:
+  "results_listed existing results =
+     (\<forall>key shard_gen. results key = Some shard_gen
+        \<longrightarrow> delete_done_shard_generations existing key = shard_gen)"
+  by (simp add: results_listed_def delete_done_shard_generations_def)
 
 text \<open>
   The listing of a shard shard_gen blob, as the shard_gen the master holds names it: the empty
@@ -486,7 +493,7 @@ definition link_finalize_data :: "system \<Rightarrow> bool"
                                         existing
                                         metas
                                         outstanding)
-        \<longrightarrow> snapshot_id \<notin> snapshots existing)
+        \<longrightarrow> snapshot_id \<in> snapshots existing \<longrightarrow> results_listed existing results)
      \<and> (\<forall>snapshot_id expected existing new_data.
           system_finalize sys = Some (Finalizer_Contract.Await_publication
                                           snapshot_id
@@ -553,7 +560,7 @@ lemma link_finalize_data_write:
                                          existing
                                          metas
                                          outstanding)"
-  shows "snapshot_id \<notin> snapshots existing"
+  shows "snapshot_id \<in> snapshots existing \<longrightarrow> results_listed existing results"
   using assms unfolding link_finalize_data_def by blast
 
 lemma link_finalize_data_await:
@@ -576,7 +583,7 @@ lemma link_finalize_data_copy:
   shows "finalize_copy_agrees sys existing"
   using assms unfolding link_finalize_data_def by blast
 
-lemma finalize_read_existing_not_member:
+lemma finalize_read_existing_listed:
   assumes "finalize_read_existing_data local shared local' shared'"
     and "local = Some (Read_existing_data snapshot_id results expected)"
   shows "\<exists>existing metas outstanding.
@@ -587,11 +594,11 @@ lemma finalize_read_existing_not_member:
                               existing
                               metas
                               outstanding)
-           \<and> snapshot_id \<notin> snapshots existing"
+           \<and> (snapshot_id \<in> snapshots existing \<longrightarrow> results_listed existing results)"
 proof -
   from assms(1) obtain snapshot0 results0 expected0 existing metas repository_store' where
     pos: "local = Some (Read_existing_data snapshot0 results0 expected0)"
-    and fresh: "snapshot0 \<notin> snapshots existing"
+    and listed: "snapshot0 \<in> snapshots existing \<longrightarrow> results_listed existing results0"
     and local': "local' = Some (Write_snapshot_metadata
                                     snapshot0
                                     results0
@@ -601,7 +608,7 @@ proof -
                                     (new_metadata_blobs snapshot0 existing metas))"
     unfolding finalize_read_existing_data_def by blast
   from pos assms(2) have eqs: "snapshot0 = snapshot_id" "results0 = results" "expected0 = expected" by simp_all
-  with local' fresh show ?thesis by blast
+  with local' listed show ?thesis by blast
 qed
 
 end

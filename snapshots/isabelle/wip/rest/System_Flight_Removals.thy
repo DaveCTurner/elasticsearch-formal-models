@@ -1,5 +1,5 @@
 theory System_Flight_Removals
-  imports System_Snapshot_Status_Records
+  imports "System_Snapshot_Status_Records"
 begin
 
 text \<open>

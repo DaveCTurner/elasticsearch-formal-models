@@ -15,7 +15,7 @@ for f in glob.glob('*.thy'):
         def q(x):
             y=x.strip('"')
             if y.startswith('Snapshots.'): y=y[10:]
-            return 'Snapshots_Base.'+y if y in base else y
+            return 'Snapshots_Base.'+y if y in base else '"%s"'%y
         return 'imports '+' '.join(q(x) for x in m.group(1).split())
     s=re.sub(r'imports\s+(.*?)(?=\n\s*(begin|keywords))',lambda m:fix(m),s,count=1,flags=re.S)
     open('wip/rest/'+f,'w').write(s)

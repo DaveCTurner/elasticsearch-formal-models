@@ -1,5 +1,5 @@
 theory System_Failed_Shards
-  imports System_Headline
+  imports "System_Headline"
 begin
 
 section \<open>A failed or missing shard is never claimed\<close>

@@ -1,5 +1,5 @@
 theory System_Register_Restore_Data
-  imports System_Restore_Links
+  imports "System_Restore_Links"
 begin
 
 section \<open>The step that changes the generation of the register\<close>

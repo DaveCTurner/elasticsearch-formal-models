@@ -1,5 +1,5 @@
 theory System_Confinement
-  imports System_Chosen_Generations
+  imports "System_Chosen_Generations"
 begin
 
 section \<open>A protected blob lies in the container of a live index\<close>

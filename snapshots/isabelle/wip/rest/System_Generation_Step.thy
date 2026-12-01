@@ -1,5 +1,5 @@
 theory System_Generation_Step
-  imports System_Generation_Links
+  imports "System_Generation_Links"
 begin
 
 section \<open>The register's generation under every step\<close>

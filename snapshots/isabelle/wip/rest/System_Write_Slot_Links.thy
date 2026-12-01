@@ -1,5 +1,5 @@
 theory System_Write_Slot_Links
-  imports System_Entry_Links
+  imports "System_Entry_Links"
 begin
 
 section \<open>The blobs a shard snapshot writes after the snapshot id\<close>
@@ -611,8 +611,10 @@ lemma link_slots_initial:
 lemma system_step_sip_events:
   assumes "system_step participants sys sys'"
   shows "(system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys)
-         \<or> (system_takeover sys sys' \<and> system_created sys' = system_created sys
-             \<and> Finalize_component \<in> participants \<and> Delete_component \<in> participants)
+         \<or> (system_takeover sys sys'
+            \<and> system_created sys' = system_created sys
+            \<and> Finalize_component \<in> participants
+            \<and> Delete_component \<in> participants)
          \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                     \<and> system_created sys' = system_created sys \<union> event_snapshots event
                     \<and> event_snapshots event \<inter> system_created sys = {}
@@ -676,8 +678,10 @@ proof (cases "Finalize_component \<in> participants")
       assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
       with slot show ?thesis by simp
     next
-      assume "system_takeover sys sys' \<and> system_created sys' = system_created sys
-              \<and> Finalize_component \<in> participants \<and> Delete_component \<in> participants"
+      assume "system_takeover sys sys'
+              \<and> system_created sys' = system_created sys
+              \<and> Finalize_component \<in> participants
+              \<and> Delete_component \<in> participants"
       with False show ?thesis by simp
     next
       assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
@@ -871,8 +875,10 @@ proof (cases "Delete_component \<in> participants")
       assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
       with wt show ?thesis by simp
     next
-      assume "system_takeover sys sys' \<and> system_created sys' = system_created sys
-              \<and> Finalize_component \<in> participants \<and> Delete_component \<in> participants"
+      assume "system_takeover sys sys'
+              \<and> system_created sys' = system_created sys
+              \<and> Finalize_component \<in> participants
+              \<and> Delete_component \<in> participants"
       with False show ?thesis by simp
     next
       assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')

@@ -1,5 +1,5 @@
 theory System_Restore_Rows
-  imports System_Unresolved_Roots
+  imports "System_Unresolved_Roots"
 begin
 
 section \<open>The rows of the running restores are in the data of the register\<close>

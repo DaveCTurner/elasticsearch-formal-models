@@ -1,5 +1,5 @@
 theory System_Concurrent_Safety
-  imports System_Delete_Safety
+  imports "System_Delete_Safety"
 begin
 
 section \<open>Concurrent snapshots at the system layer: queueing, hand-over, serialised finalizes\<close>

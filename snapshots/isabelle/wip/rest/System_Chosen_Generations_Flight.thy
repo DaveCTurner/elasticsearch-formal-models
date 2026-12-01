@@ -1,5 +1,5 @@
 theory System_Chosen_Generations_Flight
-  imports System_Shard_Generation_Links Snapshots_Base.Snapshots_In_Progress_Held System_Store_Typed
+  imports "System_Shard_Generation_Links" Snapshots_Base.Snapshots_In_Progress_Held "System_Store_Typed"
 begin
 
 section \<open>The generations of the data, the finalize and the delete have chosen uuids\<close>

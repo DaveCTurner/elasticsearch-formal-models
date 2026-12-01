@@ -1,5 +1,5 @@
 theory System_Store_Typed
-  imports System_Writers
+  imports "System_Writers"
 begin
 
 section \<open>Every blob of the store has the kind of content its name says\<close>
@@ -39,6 +39,47 @@ proof -
     assume "repository_store blob_name = None
             \<and> repository_store' = repository_store(blob_name \<mapsto> partial_content)"
     with assms(1) show ?thesis by (auto simp: store_typed_def content_fits_def)
+  qed
+qed
+
+text \<open>
+  The same for the overwrite that can destroy the old blob: the blob is then absent or partial, and
+  both leave the store typed.
+\<close>
+
+lemma store_typed_write_overwriting:
+  assumes "store_typed repository_store" and "content_fits blob_name content"
+    and "(response, repository_store') \<in> write_blob_overwriting
+                                             fail
+                                             blob_name
+                                             content
+                                             repository_store"
+  shows "store_typed repository_store'"
+proof -
+  from write_blob_overwriting_cases[OF assms(3)] show ?thesis
+  proof (elim disjE)
+    assume "repository_store' = repository_store"
+    with assms(1) show ?thesis by simp
+  next
+    assume "repository_store' = write_blob_effect fail blob_name content repository_store"
+    with assms(1,2) show ?thesis by (auto simp: store_typed_def write_blob_effect_def split: if_splits)
+  next
+    assume "repository_store blob_name = None
+            \<and> repository_store' = repository_store(blob_name \<mapsto> partial_content)"
+    with assms(1) show ?thesis by (auto simp: store_typed_def content_fits_def)
+  next
+    assume "repository_store blob_name \<noteq> None
+            \<and> \<not> fail
+            \<and> (repository_store' = repository_store(blob_name := None)
+               \<or> repository_store' = repository_store(blob_name \<mapsto> partial_content))"
+    then show ?thesis
+    proof (elim conjE disjE)
+      assume "repository_store' = repository_store(blob_name := None)"
+      with assms(1) show ?thesis by (auto simp: store_typed_def split: if_splits)
+    next
+      assume "repository_store' = repository_store(blob_name \<mapsto> partial_content)"
+      with assms(1) show ?thesis by (auto simp: store_typed_def content_fits_def split: if_splits)
+    qed
   qed
 qed
 
@@ -313,17 +354,22 @@ next
                                  outstanding)"
     and member: "blob_name \<in> outstanding"
     and written: "(Write_failed, repository_store') \<in>
-        write_blob False blob_name (metadata_blob_content blob_name) (finalize_store shared)"
+        write_blob_overwriting
+            False
+            blob_name
+            (metadata_blob_content blob_name)
+            (finalize_store shared)"
     and shared': "shared' = shared\<lparr>
       finalize_store := repository_store',
-      overwrote_blob := (overwrote_blob shared \<or> metadata_overwritten (finalize_store shared) blob_name)
+      overwrote_blob := (overwrote_blob shared
+                         \<or> metadata_overwritten (finalize_store shared) blob_name)
     \<rparr>"
     by (auto simp: finalize_write_metadata_blob_failed_def)
   from assms(2) position have "outstanding \<subseteq> snapshot_metadata_blobs snapshot metas"
     by (auto simp: finalizer_guarantee_def)
   with member have "content_fits blob_name (metadata_blob_content blob_name)"
     by (auto intro: metadata_blob_content_fits)
-  from store_typed_write[OF assms(3) this written] shared'
+  from store_typed_write_overwriting[OF assms(3) this written] shared'
   show ?thesis by simp
 next
   assume "finalize_receive_publish_failed local shared local' shared'"

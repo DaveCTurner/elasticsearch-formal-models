@@ -1,5 +1,5 @@
 theory System_Closure
-  imports System_Obligations System_Handed_Copy System_Unresolved_Steps
+  imports "System_Obligations" "System_Handed_Copy" "System_Unresolved_Steps"
 begin
 
 section \<open>The closure theorem\<close>

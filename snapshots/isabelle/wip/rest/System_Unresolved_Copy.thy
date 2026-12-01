@@ -1,5 +1,5 @@
 theory System_Unresolved_Copy
-  imports System_Unresolved_Shape
+  imports "System_Unresolved_Shape"
 begin
 
 section \<open>The copy and the retained data of the unresolved writes\<close>

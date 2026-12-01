@@ -1,5 +1,5 @@
 theory System_Listed_Footprints
-  imports System_Closure
+  imports "System_Closure"
 begin
 
 section \<open>The blobs a step of the others may newly protect\<close>

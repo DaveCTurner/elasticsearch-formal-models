@@ -1,5 +1,5 @@
 theory System_Entry_Links
-  imports System_Discharge
+  imports "System_Discharge"
 begin
 
 section \<open>The links from the master's entries to the store\<close>

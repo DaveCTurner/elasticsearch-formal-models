@@ -149,6 +149,21 @@ lemma sip_guarantee_write_idle:
       operations_expect_safe_generation_def cleanup_excludes_operations_def restores_not_deleted_def
       no_active_shard_while_executing_def)
 
+text \<open>
+  The master after a full-cluster restart has no entry, no deletion, no cleanup and no restore: every
+  clause of the guarantee is about them.
+\<close>
+
+lemma sip_guarantee_restart:
+  "sip_guarantee
+     \<lparr>entries = [], deletions = [], cleanup = None, restores = [], write_task = Write_idle,
+        safe_generation = safe_generation_value, repository_shard_generations = copy\<rparr> ()"
+  by (simp add: sip_guarantee_def queueing_def shard_queueing_def queued_shards_follow_active_def
+      generation_hand_over_def distinct_snapshots_def executing_queued_def exclusion_def
+      deletion_queue_shape_def delete_excludes_work_def write_slot_exclusion_def
+      operations_expect_safe_generation_def cleanup_excludes_operations_def restores_not_deleted_def
+      no_active_shard_while_executing_def executing_deletion_def)
+
 lemma takeover_inflight_ok:
   assumes "root_fault_guarantee local shared"
     and "(root_generation, repository_data) \<in> takeover_inflight local"
@@ -199,7 +214,8 @@ lemma sip_moved:
   shows "sip_guarantee (system_sip sys') ()"
   using assms
   by (cases rule: system_step.cases)
-     (auto intro: sip_step_guarantee sip_guarantee_write_idle simp: system_takeover_def)
+     (auto intro: sip_step_guarantee sip_guarantee_write_idle sip_guarantee_restart
+      simp: system_takeover_def)
 
 lemma shard_moved:
   assumes "system_step participants sys sys'" and "Shard_component \<in> participants"
@@ -258,6 +274,9 @@ next
 next
   case master_takeover
   with assms(3) show ?thesis by (auto simp: system_takeover_def finalizer_guarantee_def)
+next
+  case full_cluster_restart
+  with assms(3) show ?thesis by (auto simp: finalizer_guarantee_def)
 qed auto
 
 lemma delete_moved:
@@ -298,13 +317,22 @@ next
 next
   case master_takeover
   with assms(3) show ?thesis by (auto simp: system_takeover_def delete_guarantee_def)
+next
+  case full_cluster_restart
+  with assms(3) show ?thesis by (auto simp: delete_guarantee_def)
 qed auto
 
 lemma restore_moved:
   assumes "system_step participants sys sys'" and "Restore_component \<in> participants"
     and "restore_guarantee (system_restore sys) (restore_view (system_common sys))"
   shows "restore_guarantee (system_restore sys') (restore_view (system_common sys'))"
-  using assms by (cases rule: system_step.cases) (auto intro: restore_step_guarantee)
+  using assms
+proof (cases rule: system_step.cases)
+  case full_cluster_restart
+  then show ?thesis
+    by (auto simp: restore_guarantee_def restore_runs_wellformed_def restore_protects_present_def
+        restore_protects_def)
+qed (auto intro: restore_step_guarantee)
 
 text \<open>
   The tails' side of a step. When the tails move alone, the shared state afterwards is the tails'
@@ -433,7 +461,8 @@ lemma system_step_root_cases:
                 (system_root sys')
                 (root_view (system_common sys))
             \<and> system_common sys' = system_common sys)
-         \<or> system_takeover sys sys'"
+         \<or> system_takeover sys sys'
+         \<or> system_restart sys sys'"
   using assms
 proof (cases rule: system_step.cases)
   case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)

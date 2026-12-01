@@ -1,5 +1,5 @@
 theory System_Sound_History_Names
-  imports System_Create_Safety
+  imports "System_Create_Safety"
 begin
 
 section \<open>The data at the safe generation is sound for a delete (the sound shard history, system level)\<close>
@@ -14,7 +14,7 @@ text \<open>
   builds the data it publishes from the data at the safe generation by adding the snapshot with the
   generation of its own result, and the chain of shard generations (@{const link_shard_chain})
   shows that the generation of the result lists every snapshot that the older generation lists.
-  This is the link the delete's start guard needs (DC-R7, D12): it is proved over the reachable
+  This is the link the delete's start guard needs (DC-R7): it is proved over the reachable
   states after the live set, because its step needs the guarantees of the state after the step.
 
   The adoption of a root blob (after an ambiguous write) makes the data of that blob the data at the
@@ -154,16 +154,26 @@ proof -
   from clinks have register: "link_register_safe sys" by (simp add: container_links_def)
   from link_finalize_data_await[OF data pos]
   obtain entry where member: "entry \<in> set (entries (system_sip sys))" and named: "snapshot entry = snapshot_id"
-    and fresh: "snapshot_id \<notin> snapshots existing"
     and built: "\<exists>metas. new_data
-                        = add_snapshot snapshot_id (entry_shard_results entry) metas existing"
+                        = finalize_add_snapshot
+                              snapshot_id
+                              (entry_shard_results entry)
+                              metas
+                              existing"
     by (auto simp: finalize_data_from_entry_def)
-  from built obtain metas where new_data: "new_data = add_snapshot
-                                                          snapshot_id
-                                                          (entry_shard_results entry)
-                                                          metas
-                                                          existing"
-    by blast
+  show ?thesis
+  proof (cases "snapshot_id \<in> snapshots existing")
+    case True
+    with built have "new_data = existing" by (auto simp: finalize_add_snapshot_def)
+    with sound show ?thesis by simp
+  next
+    case fresh: False
+  from built fresh obtain metas where new_data: "new_data = add_snapshot
+                                                                snapshot_id
+                                                                (entry_shard_results entry)
+                                                                metas
+                                                                existing"
+    by (auto simp: finalize_add_snapshot_def)
   from member obtain before after where entries: "entries (system_sip sys) = before @ entry # after"
     by (auto simp: in_set_conv_decomp)
   from chain_results_ok[OF chain held_ok success_blobs member] named
@@ -310,8 +320,14 @@ proof -
           have rel: "copy_related sys (index, shard) (Shard_generation uuid)" by simp
           from rel False have rel_cases: "(generation_extends ?store (index, shard) (Shard_generation uuid)
                   (repository_shard_generations (system_sip sys) (index, shard))
-                  \<and> unheld_generation (system_sip sys) (index, shard) (Shard_generation uuid))
-              \<or> completed_holder (system_sip sys) (index, shard) (Shard_generation uuid)"
+                                           \<and> unheld_generation
+                                                 (system_sip sys)
+                                                 (index, shard)
+                                                 (Shard_generation uuid))
+                                          \<or> completed_holder
+                                                (system_sip sys)
+                                                (index, shard)
+                                                (Shard_generation uuid)"
             by (auto simp: copy_related_def)
           from rel_cases show ?thesis
           proof
@@ -360,9 +376,8 @@ proof -
       qed
     qed
   qed
+  qed
 qed
-
-
 
 lemma history_sound_finalize:
   assumes live: "live_set sys"

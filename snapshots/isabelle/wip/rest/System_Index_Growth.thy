@@ -1,5 +1,5 @@
 theory System_Index_Growth
-  imports System_Container_Links
+  imports "System_Container_Links"
 begin
 
 section \<open>The indices a finalize or a delete names grow only from the data it reads\<close>

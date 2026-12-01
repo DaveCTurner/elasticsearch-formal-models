@@ -1,5 +1,5 @@
 theory System_Writers
-  imports System_Frame
+  imports "System_Frame"
 begin
 
 section \<open>Who writes the shared part in a step\<close>

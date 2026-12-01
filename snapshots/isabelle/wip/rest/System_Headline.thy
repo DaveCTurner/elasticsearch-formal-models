@@ -1,5 +1,5 @@
 theory System_Headline
-  imports System_Generation_Safety
+  imports "System_Data_Agreement"
 begin
 
 section \<open>The headline theorems of the snapshot model\<close>
@@ -27,25 +27,40 @@ text \<open>
     and deletions is modelled with the old master's finalize, delete and root write in flight: the new master starts with a free
     write slot and re-runs the entries, and the old operation's blob writes continue as a zombie. A21 excludes one interleaving (the
     takeover while a finalize is in flight and an earlier entry has a success where the finalized snapshot has one: JAVA-16), and the data
-    nodes' shard snapshots and the old master's clones are not dropped (they report to the master of the day). The zombie master (a deposed master whose operations
+    nodes' shard snapshots and the old master's clones are not dropped (they report to the master of the day), the
+    writes of a dropped finalize, delete or clone that were not yet issued are idempotent rewrites or fresh-named orphans (A22, not steps). A finalize whose snapshot is
+    already in the data it reads goes on and publishes the data unchanged (@{const finalize_add_snapshot}) when the data lists the
+    shard generations that the entry names (@{const results_listed}, a guard of @{const finalize_read_existing_data}; the
+    delete of another snapshot does not start while an entry waits for its finalization, so the data cannot have moved on);
+    the guard always holds in a reachable state (@{text finalize_guard_implied}), so it excludes no execution. A snapshot with an entry has no partial @{text "snap-"} or @{text "meta-"} blob
+    (@{text snapshot_metadata_whole}). The finalize of the same snapshot run again writes the same metadata blobs
+    with the same content (a metadata blob is a function of its name), so the ghost @{text overwrote_blob} records a
+    write that changed the content of a blob. The zombie master (a deposed master whose operations
     still write, and whose cluster-state tasks fail) is in @{text System_Zombies}, where every theorem is
     restated; a new master takes office at any point (A21 aside), with the cluster state as the old master left it.
     One cluster writes the repository (A4), and cluster-state updates are linearizable
     compare-and-set (A2), so one task is one step and the write slot has one holder.
   \<^item> A9 and JAVA-4: a write that creates a blob on a store that is not atomic may fail and leave a partial
-    blob, and the overwrite of an existing blob is atomic. The root generation blob is written atomically.
+    blob, and the rewrite of an existing metadata blob never loses the old one (A23: the file store's overwrite
+    deletes and writes again, and a read that overlaps it fails cleanly). The root generation blob is written atomically.
+    A24: every write of the repository data is at the one format at which it loses nothing (the model has no format version;
+    @{text Repository_Format} and @{text Blob_Container_Store_Types} state the format arithmetic and the store types at the data level and
+    no system theorem imports them).
     A blob is referenced only after its writer was told success (@{text written_before_referenced}).
-  \<^item> A1: nobody outside Elasticsearch changes a blob, and a successful write stays durable. A5, A6, A7
-    keep the model keyed by snapshot and index ids, make a shard upload faithful or failed, and keep
-    repositories disjoint.
+  \<^item> A1: nobody outside Elasticsearch changes a blob, and a successful write stays durable. A5 and A6
+    keep the model keyed by snapshot and index ids and make a shard upload faithful or failed. A7 is
+    not an assumption of this theory, which is about one repository: the theories
+    @{text Repositories_Service} and @{text Repositories_Headline} restate every theorem below for
+    each repository of a world of repositories, under the hypothesis that the container paths of
+    distinct repositories are disjoint.
   \<^item> A3 and A11, as the freshness of names and the rules that encode them: a snapshot id, a blob UUID and a
     shard generation never repeat (the ghosts @{text system_created}, @{text system_minted_indices} and the
     clauses L1a, L1b); an index id is fresh when the index first enters the data or the entries, and a
     delete preserves every index id an entry names (the event carries @{text "preserved = entry_indices"}).
     The create's guard @{const create_indices_ok} says that it resolves index names against the safe data
     current when its task runs, and @{text create_name_ok} that it refuses a name already in the data.
-  \<^item> A9: an overwriting write of a metadata blob and every read is atomic, and any version of a
-    snapshot's metadata is valid. A10: a remote reader finds a root by listing and takes the
+  \<^item> A9: the store holds whole contents at every step, a read returns one of them or fails (a failed read
+    ends a restore and writes nothing), and any version of a snapshot's metadata is valid. A10: a remote reader finds a root by listing and takes the
     highest root blob; the headline theorems of this theory are about the safe generation, and the
     theorem about what a remote reader observed (@{text remote_observed_snapshot_restorable}, with
     the reader as a world beside the system, A18: the read finds the data that the listing showed) is
@@ -290,6 +305,30 @@ proof
   have "index \<in> cleanup_dropped sys" using assms(2,3,4) by (auto simp: cleanup_dropped_def)
   from cleanup_dropped_ok[OF guarantee register records rows minted this] live_index
   show False by blast
+qed
+
+theorem repository_cleanup_list_keeps_restore_snapshot_blobs:
+  assumes "system_reachable sys" and "repository_cleanup_ready sys old"
+    and "repository_cleanup_removals
+             (system_store (system_common sys))
+             old
+             (safe_generation (system_sip sys))
+             (held_indices (system_sip sys))
+         =
+          (blobs, containers)"
+    and "restore_runs (system_restore sys) key = Some run"
+  shows "Snapshot_info_blob (restore_run_snapshot run) \<notin> blobs"
+    and "Global_metadata_blob (restore_run_snapshot run) \<notin> blobs"
+proof -
+  from link_restore_snapshot_in_data[OF assms(1,4)]
+  obtain data
+    where "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some data"
+      and member: "restore_run_snapshot run \<in> snapshots data"
+    by (auto simp: finalized_def)
+  with assms(2) have "old = data" by (simp add: repository_cleanup_ready_def)
+  with member assms(3) show "Snapshot_info_blob (restore_run_snapshot run) \<notin> blobs"
+    and "Global_metadata_blob (restore_run_snapshot run) \<notin> blobs"
+    by (auto simp: repository_cleanup_removals_def stale_root_blobs_def)
 qed
 
 theorem repository_cleanup_keeps_restorable_blobs:

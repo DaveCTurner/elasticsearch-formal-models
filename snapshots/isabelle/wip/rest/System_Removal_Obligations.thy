@@ -1,5 +1,5 @@
 theory System_Removal_Obligations
-  imports System_Confinement System_Success_Blobs
+  imports "System_Confinement" "System_Success_Blobs"
 begin
 
 section \<open>The rely obligations of the removal tails that follow from the live set\<close>

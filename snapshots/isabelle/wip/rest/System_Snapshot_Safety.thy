@@ -1,5 +1,5 @@
 theory System_Snapshot_Safety
-  imports System_Sound_History
+  imports "System_Sound_History"
 begin
 
 section \<open>The create use case at the system layer: a finalized snapshot is restorable and is never lost\<close>
@@ -63,7 +63,7 @@ lemma safe_data_step:
                                                expected
                                                data
                                                new_data)
-               \<and> new_data = add_snapshot snapshot_id (entry_shard_results entry) metas data
+               \<and> new_data = finalize_add_snapshot snapshot_id (entry_shard_results entry) metas data
                \<and> repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys'))
                    = Some new_data)
          \<or> (\<exists>run rewrite_map new_data.
@@ -76,12 +76,11 @@ lemma safe_data_step:
                \<and> repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys'))
                    = Some new_data)
          \<or> (\<exists>new_data. new_data \<in> system_unresolved sys
-                       \<and> ((\<exists>snapshot_id results metas. snapshot_id \<notin> snapshots data
-                                                       \<and> new_data = add_snapshot
-                                                                        snapshot_id
-                                                                        results
-                                                                        metas
-                                                                        data)
+                       \<and> ((\<exists>snapshot_id results metas. new_data = finalize_add_snapshot
+                                                                      snapshot_id
+                                                                      results
+                                                                      metas
+                                                                      data)
                           \<or> (\<exists>(run :: delete_run) rewrite_map. data = run_old run
                                                                \<and> new_data = remove_snapshots
                                                                                 (run_targets run)
@@ -185,7 +184,8 @@ proof -
     with at have existing: "existing = data" by simp
     from link_finalize_data_await[OF data_link pos]
     obtain entry metas where
-      new_data: "new_data = add_snapshot snapshot_id (entry_shard_results entry) metas existing"
+      new_data: "new_data
+                 = finalize_add_snapshot snapshot_id (entry_shard_results entry) metas existing"
       by (auto simp: finalize_data_from_entry_def)
     from store sipeq safe rec have "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys'))
                                      = Some new_data" by (simp add: repository_data_at_def)
@@ -326,12 +326,12 @@ proof -
                                                expected
                                                data
                                                new_data)
-               \<and> new_data = add_snapshot snapshot_id (entry_shard_results entry) metas data
+               \<and> new_data = finalize_add_snapshot snapshot_id (entry_shard_results entry) metas data
                \<and> repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some new_data"
     then obtain other expected new_data metas entry where
-      "new_data = add_snapshot other (entry_shard_results entry) metas data"
+      "new_data = finalize_add_snapshot other (entry_shard_results entry) metas data"
       "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some new_data" by blast
-    with member show ?thesis by (auto simp: finalized_def add_snapshot_def)
+    with member show ?thesis by (auto simp: finalized_def finalize_add_snapshot_def add_snapshot_def)
   next
     assume "\<exists>run rewrite_map new_data.
                system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
@@ -353,12 +353,11 @@ proof -
       by (auto simp: finalized_def)
   next
     assume "\<exists>new_data. new_data \<in> system_unresolved sys
-                       \<and> ((\<exists>snapshot_id results metas. snapshot_id \<notin> snapshots data
-                                                       \<and> new_data = add_snapshot
-                                                                        snapshot_id
-                                                                        results
-                                                                        metas
-                                                                        data)
+                       \<and> ((\<exists>snapshot_id results metas. new_data = finalize_add_snapshot
+                                                                      snapshot_id
+                                                                      results
+                                                                      metas
+                                                                      data)
                           \<or> (\<exists>(run :: delete_run) rewrite_map. data = run_old run
                                                                \<and> new_data = remove_snapshots
                                                                                 (run_targets run)
@@ -531,10 +530,9 @@ text \<open>
   holding the content the finalizer writes). When the finalizer is idle and the master offers the finalize of a
   snapshot it has an entry for, each such blob is absent, or it is an orphan of a finalize that a change of
   master dropped (@{const link_store}: such a blob of a snapshot with an entry belongs to a finalize that holds
-  the snapshot or to an orphan). That an orphan holds the complete content, not a partial blob, is the
-  reason for the guard of the finalize start in the step rule (a failed write reports its failure and removes
-  the entry in the same step, so a snapshot with an entry has no partial metadata blob); the model takes it as
-  the guard, it does not prove it from the state.
+  the snapshot or to an orphan). That the blob is not partial is the theorem @{text snapshot_metadata_whole}
+  of @{text System_Metadata_Whole}, which also shows the guard @{const metadata_clear} itself
+  (@{text finalize_start_metadata_clear}).
 \<close>
 
 theorem finalize_start_blobs_absent:

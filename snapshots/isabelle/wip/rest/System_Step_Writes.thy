@@ -1,5 +1,5 @@
 theory System_Step_Writes
-  imports System_Writers
+  imports "System_Writers"
 begin
 
 section \<open>The store, the used UUIDs and the overwrite flag in a system step\<close>

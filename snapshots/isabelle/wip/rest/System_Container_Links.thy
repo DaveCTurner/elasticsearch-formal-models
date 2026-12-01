@@ -1,5 +1,5 @@
 theory System_Container_Links
-  imports System_Live_Set
+  imports "System_Live_Set"
 begin
 
 section \<open>The links from the components' index ids to the entries and the data\<close>

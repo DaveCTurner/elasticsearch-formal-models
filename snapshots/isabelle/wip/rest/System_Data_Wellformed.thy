@@ -1,5 +1,5 @@
 theory System_Data_Wellformed
-  imports System_Settled_Links
+  imports "System_Settled_Links"
 begin
 
 section \<open>Every repository data names shard generations only for the indices that have a snapshot_id\<close>

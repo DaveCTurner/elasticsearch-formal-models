@@ -1,5 +1,5 @@
 theory System_Snapshot_Status_Records
-  imports System_Cleanup_Links
+  imports "System_Cleanup_Links"
 begin
 
 text \<open>

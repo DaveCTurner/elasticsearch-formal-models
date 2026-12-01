@@ -1,5 +1,5 @@
 theory System_Live_Roots
-  imports System_Live_Clauses
+  imports "System_Live_Clauses"
 begin
 
 section \<open>The lists of the records\<close>

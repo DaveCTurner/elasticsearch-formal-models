@@ -1,5 +1,5 @@
 theory System_Scheduling_Safety
-  imports System_Concurrent_Safety
+  imports "System_Concurrent_Safety"
 begin
 
 section \<open>A snapshot and a delete together: scheduling exclusion\<close>

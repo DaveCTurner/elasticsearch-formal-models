@@ -1,5 +1,5 @@
 theory System_Shard_History
-  imports System_Shard_Chain_Master
+  imports "System_Shard_Chain_Master"
 begin
 
 section \<open>The chain across a step of the system\<close>
