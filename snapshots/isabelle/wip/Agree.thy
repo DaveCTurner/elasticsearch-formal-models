@@ -1148,4 +1148,25 @@ proof -
   qed
 qed
 
+
+lemma formation_delete_sip:
+  assumes "system_step participants sys sys'"
+    and "system_delete sys = Some (Rewrite_shards run rewrite_map)"
+    and "system_delete sys' = Some (Delete_Snapshots_Contract.Await_publication run' rewrite_map' new_data)"
+  shows "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
+  using assms
+  by (cases rule: system_step.cases)
+     (auto dest: delete_step_shape delete_fault_step_publish_failed dc_g3_failed_delete_ends)
+
+lemma entries_ordered_before:
+  assumes "entries_ordered protected finalizing listed state"
+    and "entries state = before @ finished # after" and "entry \<in> set before"
+  shows "signature_order protected finalizing listed (entry_signature entry) (entry_signature finished)"
+  using assms by (auto simp: entries_ordered_def sorted_wrt_append)
+
+lemma entry_follows_completed:
+  assumes "entry_follows entry entry'" and "completed entry"
+  shows "completed entry'" and "entry_shard_results entry' = entry_shard_results entry"
+  using assms by (auto simp: entry_follows_def completed_def entry_shard_results_def)
+
 end
