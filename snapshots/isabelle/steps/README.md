@@ -85,6 +85,8 @@ names and invariants earlier ones chose.
 | M13-R | (orchestrator prompt) | Review and refactor M13 | done f0b3ae4, see `M13-R-report.md` |
 | M13-C | (orchestrator prompt) | Contract review of M13 | done, see `M13-C-report.md` |
 | M16.1 | [M16-1.md](M16-1.md) | The full-cluster restart (JAVA-7, CS-G5, MT-G6); M15 skipped (D145) | done, see [M16-1-report.md](M16-1-report.md) |
+| M16-R | (orchestrator prompt) | Review and refactor M16 | done 92d61ab, see `M16-R-report.md` |
+| M16-C | (orchestrator prompt) | Contract review of M16 | done 4a3d31e, see `M16-C-report.md` |
 | M14-R | (orchestrator prompt) | Review and refactor M14 | done a5bfc69, see `M14-R-report.md` |
 | M14-C | (orchestrator prompt) | Contract review of M14 | done, see `M14-C-report.md` |
 | M15 | - | Two-cluster misuse (A4), overlapping namespaces (A7) | skipped (D145) |
