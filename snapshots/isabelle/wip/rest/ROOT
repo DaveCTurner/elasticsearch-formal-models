@@ -1,0 +1,5 @@
+session Snapshots_Rest = Snapshots_Base +
+  options [document = false]
+  theories
+    "System_Remote_Reader"
+    "System_Zombies"

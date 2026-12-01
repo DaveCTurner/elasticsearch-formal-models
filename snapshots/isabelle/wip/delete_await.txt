@@ -1,0 +1,231 @@
+text \<open>
+  The data a delete would publish, once its rewrite is done, has the relation to the master's copy of each shard's generation that the old data has, while the delete executes (no completed entry holds a success) and the master's copy does not move.
+\<close>
+
+lemma delete_await_copy:
+  assumes guarantee: "system_guarantee sys" and chain: "link_shard_chain sys" and held_ok: "link_held_ok sys"
+    and chosen: "link_generations_chosen sys" and typed: "link_store_typed sys"
+    and retained: "link_delete_retained sys" and unheld: "link_delete_unheld sys"
+    and register: "link_register_safe sys" and handed: "link_handed_copy sys"
+    and executing: "executing_deletion (deletions (system_sip sys))"
+    and step: "system_step participants sys sys'"
+    and pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map member_data)"
+    and old: "register_data sys = Some (run_old run)"
+    and common: "system_common sys' = system_common sys"
+    and copy_same: "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)"
+  shows "\<forall>key. repository_shard_generations (system_sip sys') key \<noteq> delete_done_shard_generations member_data key
+           \<longrightarrow> generation_extends (system_store (system_common sys')) key
+                 (delete_done_shard_generations member_data key) (repository_shard_generations (system_sip sys') key)
+               \<and> unheld_generation (system_sip sys') key (delete_done_shard_generations member_data key)"
+proof -
+  from old have at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+                       = Some (run_old run)"
+    using register by (simp add: register_data_def link_register_safe_def)
+      from guarantee have intact: "intact (system_store (system_common sys)) (generation (system_metadata (system_common sys)))"
+        by (simp add: system_guarantee_def root_guarantee_def root_safe_generation_intact_def root_view_def)
+      from intact register at obtain data0 where
+        at0: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some data0"
+        and reach0: "reachable_blobs (system_store (system_common sys)) data0
+                       \<subseteq> present_blobs (system_store (system_common sys))"
+        by (auto simp: intact_def link_register_safe_def)
+      from at at0 have data0: "data0 = run_old run" by simp
+      from typed have store_typed: "store_typed (system_store (system_common sys))" by (simp add: link_store_typed_def)
+      note old_present = data_generation_present[OF store_typed reach0[unfolded data0]]
+      from chosen pos have used: "data_generations_used (used_generations sys) member_data"
+        by (simp_all add: link_generations_chosen_def delete_generations_used_def)
+      from chosen at have old_used: "data_generations_used (used_generations sys) (run_old run)"
+        by (auto simp: link_generations_chosen_def)
+      from guarantee have dguarantee: "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
+        by (simp add: system_guarantee_def)
+      from delete_guarantee_position[OF dguarantee pos]
+      have position: "member_data = remove_snapshots
+                                        (run_targets run)
+                                        (rewrite_updates rewrite_map)
+                                        (run_old run)"
+        by (auto simp only: delete_position_ok.simps delete_view_def delete_shared.simps)
+  show ?thesis
+      show ?thesis
+      proof (intro allI impI)
+        fix key
+        assume differs': "repository_shard_generations (system_sip sys') key
+                            \<noteq> delete_done_shard_generations member_data key"
+        with copy_same have differs: "repository_shard_generations (system_sip sys) key
+                            \<noteq> delete_done_shard_generations member_data key" by simp
+        have no_report: "repository_shard_generations (system_sip sys') key = repository_shard_generations (system_sip sys) key"
+          using copy_same by simp
+        have hand_old: "repository_shard_generations (system_sip sys) key \<noteq> delete_done_shard_generations (run_old run) key
+                    \<longrightarrow> generation_extends
+                          (system_store (system_common sys))
+                          key
+                          (delete_done_shard_generations (run_old run) key)
+                          (repository_shard_generations (system_sip sys) key)
+                      \<and> unheld_generation
+                            (system_sip sys)
+                            key
+                            (delete_done_shard_generations (run_old run) key)"
+          using copy_related_executing[OF guarantee executing handed[unfolded link_handed_copy_def, rule_format, OF at, of key]]
+          by blast
+        have cases: "repository_shard_generations (system_sip sys') key = repository_shard_generations (system_sip sys) key
+                     \<or> (\<exists>snapshot_id sip_after.
+                           sip_step
+                               (system_sip sys)
+                               (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+                               sip_after
+                           \<and> system_sip sys' = sip_after)" using no_report by blast
+        obtain index shard where key_def: "key = (index, shard)" by (cases key)
+        show "generation_extends
+                  (system_store (system_common sys'))
+                  key
+                  (delete_done_shard_generations member_data key)
+                  (repository_shard_generations (system_sip sys') key)
+              \<and> unheld_generation
+                    (system_sip sys')
+                    key
+                    (delete_done_shard_generations member_data key)"
+        proof (cases "delete_done_shard_generations member_data key = New_shard_generation")
+          case True
+          then show ?thesis
+            by (simp add: generation_extends_def generation_entries_def unheld_generation_def common)
+        next
+          case False
+          show ?thesis
+          proof (cases "index_snapshots (run_old run) index - run_targets run = {}")
+            case True
+            with position key_def False show ?thesis
+              by (simp add: delete_done_shard_generations_def remove_snapshots_def)
+          next
+            case no_drop: False
+            show ?thesis
+            proof (cases "rewrite_updates rewrite_map key")
+              case None
+              with position no_drop key_def have gen_eq: "delete_done_shard_generations member_data key
+                                                          = delete_done_shard_generations (run_old run) key"
+                by (simp add: delete_done_shard_generations_def remove_snapshots_def)
+              from differs' gen_eq have differs_old: "repository_shard_generations (system_sip sys') key
+                                                        \<noteq> delete_done_shard_generations (run_old run) key" by simp
+              from copy_relation_step[OF guarantee chain held_ok chosen step data_used_generation[OF old_used, of key]
+                  hand_old cases differs_old]
+              show ?thesis using gen_eq common by simp
+            next
+              case (Some update)
+              show ?thesis
+              proof (cases update)
+                case Deleted_shard_generation
+                with position no_drop key_def Some False
+                show ?thesis
+                  by (simp add: delete_done_shard_generations_def remove_snapshots_def)
+              next
+                case (Updated_shard_generation uuid)
+                with Some have updates: "rewrite_updates rewrite_map key = Some (Updated_shard_generation uuid)" by simp
+                from updates obtain retained_files blobs where entry: "rewrite_map key
+                       = Some (Shard_rewritten (Updated_shard_generation uuid) retained_files blobs)"
+                  by (cases "rewrite_map key") (auto simp: rewrite_updates_def split: shard_progress.splits)
+                from position no_drop key_def updates
+                have gen_eq: "delete_done_shard_generations member_data key
+                                                                    = Shard_generation uuid"
+                  by (simp add: delete_done_shard_generations_def remove_snapshots_def)
+                from old_present[of key] have old_present_key:
+                  "generation_entries
+                       (system_store (system_common sys))
+                       key
+                       (delete_done_shard_generations (run_old run) key) \<noteq> None" .
+                from retained[unfolded link_delete_retained_def, rule_format, OF pos entry]
+                have old_used_key: "delete_done_shard_generations (run_old run) key \<in> used_generations sys"
+                  and subset: "\<forall>listing. generation_entries
+                                             (system_store (system_common sys))
+                                             key
+                                             (delete_done_shard_generations (run_old run) key)
+                                         =
+                                          Some listing
+                                  \<longrightarrow> retained_files \<subseteq>\<^sub>m listing"
+                  and new_part: "\<forall>uuid'. Updated_shard_generation uuid = Updated_shard_generation uuid'
+                                    \<longrightarrow> Shard_generation uuid' \<in> used_generations sys
+                                      \<and> (\<forall>listing. generation_entries
+                                                       (system_store (system_common sys))
+                                                       key
+                                                       (Shard_generation uuid')
+                                                   =
+                                                    Some listing
+                                                      \<longrightarrow> listing = retained_files)"
+                  by blast+
+                from new_part have new_used: "Shard_generation uuid \<in> used_generations sys"
+                  and new_listing: "\<forall>listing. generation_entries
+                                                  (system_store (system_common sys))
+                                                  key
+                                                  (Shard_generation uuid)
+                                              =
+                                               Some listing
+                                                      \<longrightarrow> listing = retained_files" by blast+
+                have pos_disj: "system_delete sys = Some (Rewrite_shards run rewrite_map)
+                                \<or> (\<exists>new_data. system_delete sys
+                                       = Some (Delete_Snapshots_Contract.Await_publication
+                                                   run
+                                                   rewrite_map
+                                                   new_data))" using pos by blast
+                from unheld[unfolded link_delete_unheld_def, rule_format, OF pos_disj entry]
+                have u0: "\<not> shard_held (system_sip sys) key (Shard_generation uuid)" .
+                have u: "unheld_generation (system_sip sys) key (Shard_generation uuid)"
+                  using u0 by (simp add: unheld_generation_def)
+                from differs' gen_eq have d: "repository_shard_generations (system_sip sys') key \<noteq> Shard_generation uuid"
+                  by simp
+                from unheld_generation_step[OF guarantee step u disjI2[OF new_used] d] gen_eq
+                have unheld': "unheld_generation
+                                   (system_sip sys')
+                                   key
+                                   (delete_done_shard_generations member_data key)"
+                  by simp
+                have extends: "generation_extends
+                                   (system_store (system_common sys'))
+                                   key
+                                   (delete_done_shard_generations member_data key)
+                                   (repository_shard_generations (system_sip sys') key)"
+                  unfolding generation_extends_def
+                proof (intro allI impI)
+                  fix listing_new listing_copy
+                  assume ln: "generation_entries
+                                  (system_store (system_common sys'))
+                                  key
+                                  (delete_done_shard_generations member_data key)
+                              =
+                               Some listing_new"
+                    and lc: "generation_entries
+                                 (system_store (system_common sys'))
+                                 key
+                                 (repository_shard_generations (system_sip sys') key)
+                             =
+                              Some listing_copy"
+                  from ln gen_eq common new_listing
+                  have lnr: "listing_new = retained_files" by simp
+                  from old_present_key obtain listing_old where lo: "generation_entries
+                                                                         (system_store (system_common sys))
+                                                                         key
+                                                                         (delete_done_shard_generations (run_old run) key)
+                                                                     =
+                                                                      Some listing_old" by blast
+                  from subset lo have ret_old: "retained_files \<subseteq>\<^sub>m listing_old" by blast
+                  have old_copy: "listing_old \<subseteq>\<^sub>m listing_copy"
+                  proof (cases "repository_shard_generations (system_sip sys) key
+                                  = delete_done_shard_generations (run_old run) key")
+                    case True
+                    with lc lo common copy_same have "listing_copy = listing_old" by simp
+                    then show ?thesis by (simp add: map_le_def)
+                  next
+                    case False
+                    from hand_old False have "generation_extends
+                                                  (system_store (system_common sys))
+                                                  key
+                                                  (delete_done_shard_generations (run_old run) key)
+                                                  (repository_shard_generations (system_sip sys) key)"
+                      by simp
+                    with lo lc common copy_same show ?thesis by (simp add: generation_extends_def)
+                  qed
+                  from map_le_trans[OF ret_old old_copy] lnr
+                  show "listing_new \<subseteq>\<^sub>m listing_copy" by simp
+                qed
+                from extends unheld' show ?thesis by blast
+              qed
+            qed
+          qed
+        qed
+      qed
+qed

@@ -153,7 +153,7 @@ snapshots/isabelle/
                           the register's generation is the master's safe generation under every step, and the master's copy of the shard generations
   System_Listed_Footprints.thy, System_Listed_Steps.thy, System_Listed_Blobs.thy, System_Removal_Obligations.thy
                           the blobs a removal has listed are not protected by a step of the others (the last rely obligations)
-  System_Zombies.thy      the zombie world: master tenure, the deposed master, `zombie_step`, and the headline theorems for every execution of it
+  System_Zombies.thy      the zombie world: master tenure, the deposed master, the takeover by a new master, `zombie_step`, and the headline theorems for every execution of it
   System_Unconditional.thy  the closure theorem and the system guarantee without any locale hypothesis
   System_Obligations.thy  the obligations of the components' rely conditions, all proved (no locale hypothesis remains), and the marker conjuncts derived from the publication fact
   System_Closure.thy      the closure theorem: every step preserves every component's guarantee given the live set, and guarantee and live set hold together in every reachable state
