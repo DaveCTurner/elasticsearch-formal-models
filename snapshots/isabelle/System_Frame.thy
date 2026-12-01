@@ -172,15 +172,17 @@ qed
 lemma takeover_root_fault_guarantee:
   assumes "root_fault_guarantee local shared"
   shows "root_fault_guarantee
-           (local\<lparr>root_operation := None,
-                  root_inflight := root_inflight local \<union> takeover_inflight local\<rparr>)
+           (local\<lparr>
+             root_operation := None,
+             root_inflight  := root_inflight local \<union> takeover_inflight local
+           \<rparr>)
            shared"
 proof -
   have members: "\<And>root_generation repository_data.
       (root_generation, repository_data) \<in> takeover_inflight local
       \<Longrightarrow> root_generation \<le> pending_generation (root_metadata shared)
-          \<and> empty_repo_gen < root_generation
-          \<and> references_present (root_store shared) repository_data"
+        \<and> empty_repo_gen < root_generation
+        \<and> references_present (root_store shared) repository_data"
     using takeover_inflight_ok[OF assms] by blast
   from assms show ?thesis
     unfolding root_fault_guarantee_def root_guarantee_def roots_not_above_pending_def

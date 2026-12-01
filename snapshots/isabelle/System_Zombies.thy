@@ -88,7 +88,10 @@ definition zombie_initial :: "zombie_world \<Rightarrow> bool"
 interpretation zombie: transition_system zombie_initial zombie_step .
 
 lemma zombie_takeover_step:
-  "system_takeover sys sys' \<Longrightarrow> takeover_allowed sys \<Longrightarrow> \<exists>participants. system_step participants sys sys'"
+  "system_takeover sys sys' \<Longrightarrow> takeover_allowed sys \<Longrightarrow> \<exists>participants. system_step
+                                                                        participants
+                                                                        sys
+                                                                        sys'"
   by (blast intro: system_step.master_takeover)
 
 lemma zombie_step_system:

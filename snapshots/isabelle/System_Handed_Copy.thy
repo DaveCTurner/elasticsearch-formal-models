@@ -238,8 +238,12 @@ proof -
   have ok: "shard_chain_ok ?store key (repository_shard_generations (system_sip sys) key)
               ((before_earlier @ [earlier_entry]) @ before_later @ finished # after)"
     using chain[unfolded link_shard_chain_def, rule_format, of key] split before by simp
-  have end_earlier: "shard_chain_end key (repository_shard_generations (system_sip sys) key)
-                       (before_earlier @ [earlier_entry]) = shard_gen"
+  have end_earlier: "shard_chain_end
+                         key
+                         (repository_shard_generations (system_sip sys) key)
+                         (before_earlier @ [earlier_entry])
+                     =
+                      shard_gen"
     using success by (simp add: shard_chain_end_snoc)
   from ok have ok_rest: "shard_chain_ok ?store key shard_gen (before_later @ finished # after)"
     by (simp only: shard_chain_ok_append end_earlier)
@@ -271,13 +275,20 @@ proof -
   from shard_chain_ok_extends_end[OF ok_later gens] shard_chain_end_present[OF gens]
   have "generation_extends ?store key shard_gen (shard_chain_end key shard_gen before_later)"
     and "generation_entries ?store key (shard_chain_end key shard_gen before_later) \<noteq> None" by simp_all
-  from generation_extends_trans[OF this(1) extends_last this(2)] present_gen show ?thesis by blast
+  from generation_extends_trans[OF this(1) extends_last this(2)] present_gen
+  show ?thesis by blast
 qed
 
 lemma sip_step_finalize_response_state:
   assumes "sip_step state (Some (Receive_finalize_response response)) state'"
-  shows "\<exists>before finished after new_gen. entries state = before @ finished # after \<and> completed finished
-           \<and> state' = finalize_snapshot_state state before finished after new_gen"
+  shows "\<exists>before finished after new_gen. entries state = before @ finished # after
+                                         \<and> completed finished
+                                         \<and> state' = finalize_snapshot_state
+                                                        state
+                                                        before
+                                                        finished
+                                                        after
+                                                        new_gen"
   using assms by (cases rule: sip_step.cases) auto
 
 lemma rebase_entries_shards:
@@ -295,17 +306,24 @@ lemma system_step_holder_cases:
     and holder: "completed_holder (system_sip sys) key shard_gen"
   shows "completed_holder (system_sip sys') key shard_gen
          \<or> (\<exists>snapshot_id reported.
-              sip_step (system_sip sys)
-                (Some (Receive_finalize_response (Finalize_done snapshot_id reported))) (system_sip sys'))
+              sip_step
+                  (system_sip sys)
+                  (Some (Receive_finalize_response (Finalize_done snapshot_id reported)))
+                  (system_sip sys'))
          \<or> (\<exists>snapshot_id.
-              sip_step (system_sip sys)
-                (Some (Receive_finalize_response (Finalize_failed snapshot_id))) (system_sip sys'))"
+              sip_step
+                  (system_sip sys)
+                  (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+                  (system_sip sys'))"
 proof (cases "same_except_slot (system_sip sys) (system_sip sys')")
   case True
   with holder show ?thesis by (auto simp: same_except_slot_def completed_holder_def)
 next
   case False
-  from system_step_sip_generations[OF step False] obtain event where sstep: "sip_step (system_sip sys) event (system_sip sys')"
+  from system_step_sip_generations[OF step False] obtain event where sstep: "sip_step
+                                                                                 (system_sip sys)
+                                                                                 event
+                                                                                 (system_sip sys')"
     by blast
   show ?thesis
   proof (cases "\<exists>snapshot_id reported. event = Some (Receive_finalize_response (Finalize_done snapshot_id reported))")
@@ -345,7 +363,10 @@ lemma holder_finalize_response:
   assumes guarantee: "system_guarantee sys" and chain: "link_shard_chain sys" and held_ok: "link_held_ok sys"
     and chosen: "link_generations_chosen sys"
     and step: "system_step participants sys sys'"
-    and sip: "sip_step (system_sip sys) (Some (Receive_finalize_response response)) (system_sip sys')"
+    and sip: "sip_step
+                  (system_sip sys)
+                  (Some (Receive_finalize_response response))
+                  (system_sip sys')"
     and holder: "completed_holder (system_sip sys) key shard_gen"
     and used: "shard_gen \<in> used_generations sys"
     and not_copy: "repository_shard_generations (system_sip sys) key \<noteq> shard_gen"
@@ -353,14 +374,15 @@ lemma holder_finalize_response:
 proof -
   from sip_step_finalize_response_state[OF sip] obtain before finished after new_gen where
     split: "entries (system_sip sys) = before @ finished # after"
-    and state': "system_sip sys' = finalize_snapshot_state (system_sip sys) before finished after new_gen" by blast
+    and state': "system_sip sys'
+                 = finalize_snapshot_state (system_sip sys) before finished after new_gen" by blast
   from finalize_state_holder[OF split holder, of new_gen] state'
   have cases: "shards finished key = Some (Shard_Snapshot_Status.Shard_success shard_gen)
-      \<or> completed_holder (system_sip sys') key shard_gen
-      \<or> (\<exists>new entry. entry \<in> set before
-              \<and> shards entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)
-              \<and> shards finished key = Some (Shard_Snapshot_Status.Shard_success new)
-              \<and> completed_holder (system_sip sys') key new)" by simp
+               \<or> completed_holder (system_sip sys') key shard_gen
+               \<or> (\<exists>new entry. entry \<in> set before
+                              \<and> shards entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)
+                              \<and> shards finished key = Some (Shard_Snapshot_Status.Shard_success new)
+                              \<and> completed_holder (system_sip sys') key new)" by simp
   have rsg': "repository_shard_generations (system_sip sys') key
       = (case shards finished key of Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
          | _ \<Rightarrow> repository_shard_generations (system_sip sys) key)"
@@ -443,8 +465,12 @@ lemma handed_resolve_case:
     and step: "system_step participants sys sys'"
     and at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some data_before"
     and at': "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some data'"
-    and rstep: "root_fault_step (system_root sys) (root_view (system_common sys))
-                  (Some (Root_resolved candidate adopted)) root_after shared_after"
+    and rstep: "root_fault_step
+                    (system_root sys)
+                    (root_view (system_common sys))
+                    (Some (Root_resolved candidate adopted))
+                    root_after
+                    shared_after"
     and sip: "sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) (system_sip sys')"
     and common: "system_common sys' = root_inject shared_after (system_common sys)"
   shows "copy_related sys' key (delete_done_shard_generations data' key)"
@@ -483,18 +509,30 @@ proof -
   note stays_copy = used_generation_stays[OF guarantee step used_copy, of key]
   from guarantee have queueing: "queueing (system_sip sys)" by (simp add: system_guarantee_def sip_guarantee_def)
   from related have cases: "repository_shard_generations (system_sip sys) key = delete_done_shard_generations adopted key
-      \<or> (generation_extends (system_store (system_common sys)) key (delete_done_shard_generations adopted key)
-              (repository_shard_generations (system_sip sys) key)
-          \<and> unheld_generation (system_sip sys) key (delete_done_shard_generations adopted key))
-      \<or> completed_holder (system_sip sys) key (delete_done_shard_generations adopted key)"
+                            \<or> (generation_extends
+                                   (system_store (system_common sys))
+                                   key
+                                   (delete_done_shard_generations adopted key)
+                                   (repository_shard_generations (system_sip sys) key)
+                               \<and> unheld_generation
+                                     (system_sip sys)
+                                     key
+                                     (delete_done_shard_generations adopted key))
+                            \<or> completed_holder
+                                  (system_sip sys)
+                                  key
+                                  (delete_done_shard_generations adopted key)"
     by (simp add: copy_related_def)
   from cases show ?thesis
   proof (elim disjE conjE)
     assume "repository_shard_generations (system_sip sys) key = delete_done_shard_generations adopted key"
     with copy' same show ?thesis by (simp add: copy_related_def)
   next
-    assume e: "generation_extends (system_store (system_common sys)) key (delete_done_shard_generations adopted key)
-                  (repository_shard_generations (system_sip sys) key)"
+    assume e: "generation_extends
+                   (system_store (system_common sys))
+                   key
+                   (delete_done_shard_generations adopted key)
+                   (repository_shard_generations (system_sip sys) key)"
       and u: "unheld_generation (system_sip sys) key (delete_done_shard_generations adopted key)"
     show ?thesis
     proof (cases "repository_shard_generations (system_sip sys) key = delete_done_shard_generations adopted key")
@@ -504,17 +542,25 @@ proof -
       case False
       then have differs: "repository_shard_generations (system_sip sys') key \<noteq> delete_done_shard_generations adopted key"
         using copy' by simp
-      from extends_transfer[OF e stays_old stays_copy] have extends':
-        "generation_extends (system_store (system_common sys')) key (delete_done_shard_generations adopted key)
-           (repository_shard_generations (system_sip sys) key)" .
+      from extends_transfer[OF e stays_old stays_copy]
+      have extends':
+        "generation_extends
+             (system_store (system_common sys'))
+             key
+             (delete_done_shard_generations adopted key)
+             (repository_shard_generations (system_sip sys) key)" .
       from unheld_generation_step[OF guarantee step u disjI2[OF used]] differs
-      have unheld': "unheld_generation (system_sip sys') key (delete_done_shard_generations adopted key)" by simp
+      have unheld': "unheld_generation
+                         (system_sip sys')
+                         key
+                         (delete_done_shard_generations adopted key)" by simp
       from extends' unheld' show ?thesis unfolding copy_related_def using copy' same
         by (intro disjI2 disjI1 conjI) simp_all
     qed
   next
     assume "completed_holder (system_sip sys) key (delete_done_shard_generations adopted key)"
-    from sip_step_completed_holder[OF sip queueing this] have "completed_holder (system_sip sys') key (delete_done_shard_generations adopted key)"
+    from sip_step_completed_holder[OF sip queueing this]
+    have "completed_holder (system_sip sys') key (delete_done_shard_generations adopted key)"
       by simp
     with same show ?thesis by (simp add: copy_related_def)
   qed
@@ -554,10 +600,16 @@ proof (intro allI impI)
     then have differs': "repository_shard_generations (system_sip sys') key
                            \<noteq> delete_done_shard_generations data' key" by simp
     show ?thesis
-    proof (cases "completed_holder (system_sip sys) key (delete_done_shard_generations data_before key)
+    proof (cases "completed_holder
+                      (system_sip sys)
+                      key
+                      (delete_done_shard_generations data_before key)
                   \<and> repository_shard_generations (system_sip sys) key \<noteq> delete_done_shard_generations data_before key")
       case holder_case: True
-      then have holder: "completed_holder (system_sip sys) key (delete_done_shard_generations data_before key)"
+      then have holder: "completed_holder
+                             (system_sip sys)
+                             key
+                             (delete_done_shard_generations data_before key)"
         and not_copy: "repository_shard_generations (system_sip sys) key \<noteq> delete_done_shard_generations data_before key"
         by simp_all
       from system_step_copy_cases[OF step] show ?thesis
@@ -566,18 +618,28 @@ proof (intro allI impI)
                       \<and> safe_generation (system_sip sys') = safe_generation (system_sip sys)"
         from safe_data_same[OF guarantee roots step at conjunct2[OF same]] at'
         have data_eq: "data' = data_before" by simp
-        from system_step_holder_cases[OF guarantee step holder] show ?thesis
+        from system_step_holder_cases[OF guarantee step holder]
+        show ?thesis
         proof (elim disjE exE)
-          assume "completed_holder (system_sip sys') key (delete_done_shard_generations data_before key)"
+          assume "completed_holder
+                      (system_sip sys')
+                      key
+                      (delete_done_shard_generations data_before key)"
           with data_eq show ?thesis by (simp add: copy_related_def)
         next
           fix snapshot_id reported
-          assume "sip_step (system_sip sys) (Some (Receive_finalize_response (Finalize_done snapshot_id reported))) (system_sip sys')"
+          assume "sip_step
+                      (system_sip sys)
+                      (Some (Receive_finalize_response (Finalize_done snapshot_id reported)))
+                      (system_sip sys')"
           from holder_finalize_response[OF guarantee chain held_ok chosen step this holder used_old not_copy] data_eq
           show ?thesis by simp
         next
           fix snapshot_id
-          assume "sip_step (system_sip sys) (Some (Receive_finalize_response (Finalize_failed snapshot_id))) (system_sip sys')"
+          assume "sip_step
+                      (system_sip sys)
+                      (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+                      (system_sip sys')"
           from holder_finalize_response[OF guarantee chain held_ok chosen step this holder used_old not_copy] data_eq
           show ?thesis by simp
         qed
@@ -602,10 +664,21 @@ proof (intro allI impI)
                    \<and> system_store (system_common sys') = system_store (system_common sys)
                    \<and> system_sip sys' = sip_after"
         then obtain snapshot_id reported expected existing new_data finalize_after sip_after where
-          sip: "sip_step (system_sip sys) (Some (Receive_finalize_response (Finalize_done snapshot_id reported))) sip_after"
-          and pos: "system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)"
-          and fin: "finalizer_step (system_finalize sys) (finalize_view (system_common sys))
-                      (Some (Root_published (Published reported))) finalize_after (finalize_view (system_common sys))"
+          sip: "sip_step
+                    (system_sip sys)
+                    (Some (Receive_finalize_response (Finalize_done snapshot_id reported)))
+                    sip_after"
+          and pos: "system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                                    snapshot_id
+                                                    expected
+                                                    existing
+                                                    new_data)"
+          and fin: "finalizer_step
+                        (system_finalize sys)
+                        (finalize_view (system_common sys))
+                        (Some (Root_published (Published reported)))
+                        finalize_after
+                        (finalize_view (system_common sys))"
           and settled: "\<not> root_failing_operation (root_operation (system_root sys))"
           and store: "system_store (system_common sys') = system_store (system_common sys)"
           and sipeq: "system_sip sys' = sip_after" by blast
@@ -620,8 +693,10 @@ proof (intro allI impI)
              (\<lambda>key. case shards entry key of
                       Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
                     | _ \<Rightarrow> repository_shard_generations (system_sip sys) key)" by blast
-        from existing_at_safe[OF old_data register settled pos] at have existing_eq: "existing = data_before" by simp
-        from link_finalize_data_await[OF data pos] have "finalize_data_from_entry (system_sip sys) snapshot_id existing new_data" .
+        from existing_at_safe[OF old_data register settled pos] at
+        have existing_eq: "existing = data_before" by simp
+        from link_finalize_data_await[OF data pos]
+        have "finalize_data_from_entry (system_sip sys) snapshot_id existing new_data" .
         then obtain entry0 where entry0: "entry0 \<in> set (entries (system_sip sys))" "snapshot entry0 = snapshot_id"
           "\<forall>key. delete_done_shard_generations new_data key =
              (case shards entry0 key of
@@ -658,15 +733,20 @@ proof (intro allI impI)
                        (system_sip sys)
                        (Some (Receive_delete_published reported (delete_done_shard_generations new_data)))
                        sip_after
-                   \<and> system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map new_data)
+                   \<and> system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                                   run
+                                                   rewrite_map
+                                                   new_data)
                    \<and> \<not> root_failing_operation (root_operation (system_root sys))
                    \<and> empty_repo_gen < reported
                    \<and> system_store (system_common sys) (Index_generation_blob reported) = Some (Repository_data_blob new_data)
                    \<and> system_store (system_common sys') = system_store (system_common sys)
                    \<and> system_sip sys' = sip_after"
         then obtain reported run rewrite_map new_data sip_after where
-          sip: "sip_step (system_sip sys)
-                  (Some (Receive_delete_published reported (delete_done_shard_generations new_data))) sip_after"
+          sip: "sip_step
+                    (system_sip sys)
+                    (Some (Receive_delete_published reported (delete_done_shard_generations new_data)))
+                    sip_after"
           and above: "empty_repo_gen < reported"
           and blob: "system_store (system_common sys) (Index_generation_blob reported) = Some (Repository_data_blob new_data)"
           and store: "system_store (system_common sys') = system_store (system_common sys)"
@@ -687,11 +767,16 @@ proof (intro allI impI)
                    \<and> system_sip sys' = sip_after
                    \<and> system_handed sys' = system_handed sys \<union> failed_finalize_handed (system_sip sys) snapshot_id"
         then obtain snapshot_id sip_after where
-          sip: "sip_step (system_sip sys) (Some (Receive_finalize_response (Finalize_failed snapshot_id))) sip_after"
+          sip: "sip_step
+                    (system_sip sys)
+                    (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+                    sip_after"
           and sipeq: "system_sip sys' = sip_after" by blast
-        from sip_step_finalize_failed_copy[OF sip] have safe: "safe_generation sip_after = safe_generation (system_sip sys)"
+        from sip_step_finalize_failed_copy[OF sip]
+        have safe: "safe_generation sip_after = safe_generation (system_sip sys)"
           by blast
-        from safe_data_same[OF guarantee roots step at] safe sipeq at' have data_eq: "data' = data_before" by simp
+        from safe_data_same[OF guarantee roots step at] safe sipeq at'
+        have data_eq: "data' = data_before" by simp
         from holder_finalize_response[OF guarantee chain held_ok chosen step _ holder used_old not_copy] sip sipeq data_eq
         show ?thesis by simp
 
@@ -710,8 +795,12 @@ proof (intro allI impI)
                  \<and> system_store (system_common sys') = system_store (system_common sys)
                  \<and> system_handed sys' = system_handed sys \<union> adopted_handed (system_sip sys) repository_data"
       then obtain candidate adopted root_after shared_after sip_after where
-        rstep: "root_fault_step (system_root sys) (root_view (system_common sys))
-                    (Some (Root_resolved candidate adopted)) root_after shared_after"
+        rstep: "root_fault_step
+                    (system_root sys)
+                    (root_view (system_common sys))
+                    (Some (Root_resolved candidate adopted))
+                    root_after
+                    shared_after"
         and sip: "sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after"
         and sipeq: "system_sip sys' = sip_after"
         and common: "system_common sys' = root_inject shared_after (system_common sys)" by blast
@@ -721,13 +810,22 @@ proof (intro allI impI)
     next
       case plain: False
       have hand_key: "repository_shard_generations (system_sip sys) key \<noteq> delete_done_shard_generations data_before key
-          \<Longrightarrow> generation_extends (system_store (system_common sys)) key
-                (delete_done_shard_generations data_before key) (repository_shard_generations (system_sip sys) key)
-              \<and> unheld_generation (system_sip sys) key (delete_done_shard_generations data_before key)"
+          \<Longrightarrow> generation_extends
+                (system_store (system_common sys))
+                key
+                (delete_done_shard_generations data_before key)
+                (repository_shard_generations (system_sip sys) key)
+            \<and> unheld_generation (system_sip sys) key (delete_done_shard_generations data_before key)"
         using hand[of key] plain by (auto simp: copy_related_def)
-      have goal: "(generation_extends (system_store (system_common sys')) key
-                    (delete_done_shard_generations data' key) (repository_shard_generations (system_sip sys') key)
-                  \<and> unheld_generation (system_sip sys') key (delete_done_shard_generations data' key))
+      have goal: "(generation_extends
+                       (system_store (system_common sys'))
+                       key
+                       (delete_done_shard_generations data' key)
+                       (repository_shard_generations (system_sip sys') key)
+                   \<and> unheld_generation
+                         (system_sip sys')
+                         key
+                         (delete_done_shard_generations data' key))
                   \<or> copy_related sys' key (delete_done_shard_generations data' key)"
       proof -
       from system_step_copy_cases[OF step] show ?thesis
@@ -739,10 +837,10 @@ proof (intro allI impI)
     from differs' same data_eq have differs: "repository_shard_generations (system_sip sys) key
                                                 \<noteq> delete_done_shard_generations data_before key" by simp
     from hand_key differs have e: "generation_extends
-                                           (system_store (system_common sys))
-                                           key
-                                           (delete_done_shard_generations data_before key)
-                                           (repository_shard_generations (system_sip sys) key)"
+                                       (system_store (system_common sys))
+                                       key
+                                       (delete_done_shard_generations data_before key)
+                                       (repository_shard_generations (system_sip sys) key)"
       and u: "unheld_generation (system_sip sys) key (delete_done_shard_generations data_before key)" by simp_all
     from extends_transfer[OF e stays_old stays_copy] same data_eq
     have "generation_extends
@@ -842,10 +940,10 @@ proof (intro allI impI)
       from differs' k1 k2 data_eq have differs: "repository_shard_generations (system_sip sys) key
                                                    \<noteq> delete_done_shard_generations data_before key" by simp
       from hand_key differs have e: "generation_extends
-                                             (system_store (system_common sys))
-                                             key
-                                             (delete_done_shard_generations data_before key)
-                                             (repository_shard_generations (system_sip sys) key)"
+                                         (system_store (system_common sys))
+                                         key
+                                         (delete_done_shard_generations data_before key)
+                                         (repository_shard_generations (system_sip sys) key)"
         and u: "unheld_generation
                     (system_sip sys)
                     key
@@ -953,10 +1051,10 @@ proof (intro allI impI)
       next
         case False
         from hand_key False have "generation_extends
-                                          (system_store (system_common sys))
-                                          key
-                                          (delete_done_shard_generations data_before key)
-                                          (repository_shard_generations (system_sip sys) key)"
+                                      (system_store (system_common sys))
+                                      key
+                                      (delete_done_shard_generations data_before key)
+                                      (repository_shard_generations (system_sip sys) key)"
           by simp
         from generation_extends_trans[OF this e_copy present_copy]
         show ?thesis .
@@ -980,9 +1078,9 @@ proof (intro allI impI)
       next
         case False
         from hand_key False have u: "unheld_generation
-                                             (system_sip sys)
-                                             key
-                                             (delete_done_shard_generations data_before key)"
+                                         (system_sip sys)
+                                         key
+                                         (delete_done_shard_generations data_before key)"
           by simp
         from unheld_generation_step[OF guarantee step u disjI2[OF used_old]] differs' data_eq
         show ?thesis by simp
@@ -998,10 +1096,10 @@ proof (intro allI impI)
       from differs' k1 data_eq have differs: "repository_shard_generations (system_sip sys) key
                                                 \<noteq> delete_done_shard_generations data_before key" by simp
       from hand_key differs have e: "generation_extends
-                                             (system_store (system_common sys))
-                                             key
-                                             (delete_done_shard_generations data_before key)
-                                             (repository_shard_generations (system_sip sys) key)"
+                                         (system_store (system_common sys))
+                                         key
+                                         (delete_done_shard_generations data_before key)
+                                         (repository_shard_generations (system_sip sys) key)"
         and u: "unheld_generation
                     (system_sip sys)
                     key
@@ -1031,8 +1129,12 @@ proof (intro allI impI)
                \<and> system_store (system_common sys') = system_store (system_common sys)
                \<and> system_handed sys' = system_handed sys \<union> adopted_handed (system_sip sys) repository_data"
     then obtain candidate adopted root_after shared_after sip_after where
-      rstep: "root_fault_step (system_root sys) (root_view (system_common sys))
-                  (Some (Root_resolved candidate adopted)) root_after shared_after"
+      rstep: "root_fault_step
+                  (system_root sys)
+                  (root_view (system_common sys))
+                  (Some (Root_resolved candidate adopted))
+                  root_after
+                  shared_after"
       and sip: "sip_step (system_sip sys) (Some (Receive_root_resolved candidate)) sip_after"
       and sipeq: "system_sip sys' = sip_after"
       and common: "system_common sys' = root_inject shared_after (system_common sys)" by blast

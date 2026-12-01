@@ -155,8 +155,10 @@ proof -
       assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
       with created started show ?thesis by simp
     next
-      assume "system_takeover sys sys' \<and> system_created sys' = system_created sys
-              \<and> Finalize_component \<in> participants \<and> Delete_component \<in> participants"
+      assume "system_takeover sys sys'
+              \<and> system_created sys' = system_created sys
+              \<and> Finalize_component \<in> participants
+              \<and> Delete_component \<in> participants"
       with created started show ?thesis by simp
     next
       assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
@@ -326,8 +328,10 @@ proof -
     assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
     with assms(1,2) show ?thesis by simp
   next
-    assume "system_takeover sys sys' \<and> system_created sys' = system_created sys
-            \<and> Finalize_component \<in> participants \<and> Delete_component \<in> participants"
+    assume "system_takeover sys sys'
+            \<and> system_created sys' = system_created sys
+            \<and> Finalize_component \<in> participants
+            \<and> Delete_component \<in> participants"
     with assms(1,2) show ?thesis by simp
   next
     assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
@@ -395,8 +399,10 @@ proof (elim disjE)
   assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
   with assms(2) show ?thesis by simp
 next
-  assume "system_takeover sys sys' \<and> system_created sys' = system_created sys
-          \<and> Finalize_component \<in> participants \<and> Delete_component \<in> participants"
+  assume "system_takeover sys sys'
+          \<and> system_created sys' = system_created sys
+          \<and> Finalize_component \<in> participants
+          \<and> Delete_component \<in> participants"
   with assms(2) show ?thesis by simp
 next
   assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
@@ -551,7 +557,8 @@ next
                                                          (finalize_store shared)"
     and shared': "shared' = shared\<lparr>
       finalize_store := repository_store',
-      overwrote_blob := (overwrote_blob shared \<or> metadata_overwritten (finalize_store shared) written)
+      overwrote_blob := (overwrote_blob shared
+                         \<or> metadata_overwritten (finalize_store shared) written)
     \<rparr>"
     unfolding finalize_write_metadata_blob_failed_def by blast
   from assms(1) position have "outstanding \<subseteq> snapshot_metadata_blobs snapshot metas"

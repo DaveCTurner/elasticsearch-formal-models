@@ -273,19 +273,34 @@ proof (intro allI impI)
         with r4 lt show ?thesis by simp
       next
         case False
-        from link_old_data_awaiting[OF old_data False] show ?thesis .
+        from link_old_data_awaiting[OF old_data False]
+        show ?thesis .
       qed
       from failed have awaited: "(\<exists>snapshot_id expected existing.
-          system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing repository_data))
-          \<or> (\<exists>run rewrite_map. system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
-                                                                run rewrite_map repository_data))"
+          system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                          snapshot_id
+                                          expected
+                                          existing
+                                          repository_data))
+                                 \<or> (\<exists>run rewrite_map. system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                                                                    run
+                                                                                    rewrite_map
+                                                                                    repository_data))"
         by (auto simp: takeover_failed_data_def)
       from awaited show ?thesis
       proof
         assume "\<exists>snapshot_id expected existing.
-          system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing repository_data)"
+          system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                          snapshot_id
+                                          expected
+                                          existing
+                                          repository_data)"
         then obtain snapshot_id expected existing where position: "system_finalize sys
-            = Some (Finalizer_Contract.Await_publication snapshot_id expected existing repository_data)" by blast
+            = Some (Finalizer_Contract.Await_publication
+                        snapshot_id
+                        expected
+                        existing
+                        repository_data)" by blast
         from oda position have "register_data sys = Some existing" by (auto simp: old_data_awaiting_def)
         with reg' register' have old: "old = existing" by simp
         from finalize_data[unfolded link_finalize_data_def] position old
@@ -297,8 +312,10 @@ proof (intro allI impI)
             = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map repository_data)" by blast
         from oda position have "register_data sys = Some (run_old run)" by (auto simp: old_data_awaiting_def)
         with reg' register' have old: "old = run_old run" by simp
-        from dg position have "repository_data = remove_snapshots (run_targets run)
-                                                   (rewrite_updates rewrite_map) (run_old run)"
+        from dg position have "repository_data = remove_snapshots
+                                                     (run_targets run)
+                                                     (rewrite_updates rewrite_map)
+                                                     (run_old run)"
           by (simp add: delete_guarantee_def delete_view_def)
         with old show ?thesis by blast
       qed
@@ -426,9 +443,15 @@ next
     from link_old_data_awaiting[OF old False] show ?thesis .
   qed
   from failed have "(\<exists>snapshot_id expected existing.
-          system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing member_data))
-          \<or> (\<exists>run rewrite_map. system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
-                                                                run rewrite_map member_data))"
+          system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                          snapshot_id
+                                          expected
+                                          existing
+                                          member_data))
+                    \<or> (\<exists>run rewrite_map. system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                                                       run
+                                                                       rewrite_map
+                                                                       member_data))"
     by (auto simp: takeover_failed_data_def)
   with oda lt tail master_takeover(3) show ?thesis by blast
 qed (auto split: if_splits)
@@ -497,7 +520,8 @@ proof (intro allI impI)
     qed
   next
     case True
-    from new_member_cases[OF True member' roots old step] show ?thesis
+    from new_member_cases[OF True member' roots old step]
+    show ?thesis
     proof (elim disjE)
       assume "\<exists>snapshot_id expected existing sip_after.
                 system_finalize sys = Some (Finalizer_Contract.Await_publication
@@ -819,7 +843,8 @@ proof (intro allI impI)
     show ?thesis by simp
   next
     case True
-    from new_member_cases[OF True member' roots old step] show ?thesis
+    from new_member_cases[OF True member' roots old step]
+    show ?thesis
     proof (elim disjE)
       assume "\<exists>snapshot_id expected existing sip_after.
                 system_finalize sys = Some (Finalizer_Contract.Await_publication

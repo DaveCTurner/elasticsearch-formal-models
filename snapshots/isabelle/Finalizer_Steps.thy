@@ -244,7 +244,8 @@ proof -
                                     (outstanding - {blob_name}))"
     and shared': "shared' = shared\<lparr>
       finalize_store := repository_store',
-      overwrote_blob := (overwrote_blob shared \<or> metadata_overwritten (finalize_store shared) blob_name)
+      overwrote_blob := (overwrote_blob shared
+                         \<or> metadata_overwritten (finalize_store shared) blob_name)
     \<rparr>"
     by (auto simp: finalize_write_metadata_blob_def)
   from write_blob_overwrite[OF written]

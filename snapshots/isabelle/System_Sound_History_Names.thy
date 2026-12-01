@@ -310,8 +310,14 @@ proof -
           have rel: "copy_related sys (index, shard) (Shard_generation uuid)" by simp
           from rel False have rel_cases: "(generation_extends ?store (index, shard) (Shard_generation uuid)
                   (repository_shard_generations (system_sip sys) (index, shard))
-                  \<and> unheld_generation (system_sip sys) (index, shard) (Shard_generation uuid))
-              \<or> completed_holder (system_sip sys) (index, shard) (Shard_generation uuid)"
+                                           \<and> unheld_generation
+                                                 (system_sip sys)
+                                                 (index, shard)
+                                                 (Shard_generation uuid))
+                                          \<or> completed_holder
+                                                (system_sip sys)
+                                                (index, shard)
+                                                (Shard_generation uuid)"
             by (auto simp: copy_related_def)
           from rel_cases show ?thesis
           proof

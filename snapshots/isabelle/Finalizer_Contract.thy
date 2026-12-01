@@ -189,7 +189,8 @@ text \<open>
 
 definition metadata_clear :: "repository_blob_store \<Rightarrow> blob_name \<Rightarrow> bool"
   where "metadata_clear repository_store blob_name =
-    (repository_store blob_name = None \<or> repository_store blob_name = Some (metadata_blob_content blob_name))"
+    (repository_store blob_name = None
+     \<or> repository_store blob_name = Some (metadata_blob_content blob_name))"
 
 definition metadata_overwritten :: "repository_blob_store \<Rightarrow> blob_name \<Rightarrow> bool"
   where "metadata_overwritten repository_store blob_name = (\<not> metadata_clear repository_store blob_name)"
@@ -297,7 +298,8 @@ definition finalize_write_metadata_blob ::
                             (outstanding - {blob_name}))
        \<and> shared' = shared\<lparr>
          finalize_store := repository_store',
-         overwrote_blob := (overwrote_blob shared \<or> metadata_overwritten (finalize_store shared) blob_name)
+         overwrote_blob := (overwrote_blob shared
+                            \<or> metadata_overwritten (finalize_store shared) blob_name)
        \<rparr>)"
 
 text \<open>

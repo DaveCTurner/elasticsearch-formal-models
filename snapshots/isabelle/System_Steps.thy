@@ -449,10 +449,12 @@ definition takeover_failed_data :: "system \<Rightarrow> repository_data set"
   where "takeover_failed_data sys =
     {data. (\<exists>snapshot_id expected existing.
               system_finalize sys = Some (Finalizer_Contract.Await_publication
-                                              snapshot_id expected existing data))
-           \<or> (\<exists>run rewrite_map.
-                system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
-                                              run rewrite_map data))}
+                                              snapshot_id
+                                              expected
+                                              existing
+                                              data))
+     \<or> (\<exists>run rewrite_map.
+          system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map data))}
     \<inter> (case root_operation (system_root sys) of
           None \<Rightarrow> {}
         | Some Fail_publish \<Rightarrow> UNIV
@@ -471,24 +473,25 @@ text \<open>
 definition system_takeover :: "system \<Rightarrow> system \<Rightarrow> bool"
   where "system_takeover sys sys' \<longleftrightarrow>
     sys' = sys\<lparr>
-             system_sip        := (system_sip sys)\<lparr>write_task := Write_idle\<rparr>,
-             system_root       := (system_root sys)\<lparr>
-                                    root_operation := None,
-                                    root_inflight := root_inflight (system_root sys)
-                                                     \<union> takeover_inflight (system_root sys)\<rparr>,
-             system_finalize   := None,
-             system_delete     := None,
-             system_orphans    := system_orphans sys
-                                  \<union> takeover_orphans
-                                        (system_finalize sys)
-                                        (system_delete sys)
-                                        (system_store (system_common sys)),
-             system_unresolved := (if generation (system_metadata (system_common sys))
-                                   < pending_generation (system_metadata (system_common sys))
-                                then system_unresolved sys
-                                     \<union> takeover_failed_data sys
-                                else system_unresolved sys)
-           \<rparr>"
+      system_sip        := (system_sip sys)\<lparr>write_task := Write_idle\<rparr>,
+      system_root       := (system_root sys)\<lparr>
+        root_operation := None,
+        root_inflight  := root_inflight (system_root sys)
+                          \<union> takeover_inflight (system_root sys)
+      \<rparr>,
+      system_finalize   := None,
+      system_delete     := None,
+      system_orphans    := system_orphans sys
+                           \<union> takeover_orphans
+                                 (system_finalize sys)
+                                 (system_delete sys)
+                                 (system_store (system_common sys)),
+      system_unresolved := (if generation (system_metadata (system_common sys))
+                            < pending_generation (system_metadata (system_common sys))
+                         then system_unresolved sys
+                              \<union> takeover_failed_data sys
+                         else system_unresolved sys)
+    \<rparr>"
 
 declare system_takeover_def [simp]
 
@@ -505,8 +508,13 @@ text \<open>
 definition takeover_allowed :: "system \<Rightarrow> bool"
   where "takeover_allowed sys \<longleftrightarrow>
     (\<forall>snapshot_id expected existing new_data before entry after.
-       system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)
-       \<and> entries (system_sip sys) = before @ entry # after \<and> snapshot entry = snapshot_id
+       system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                       snapshot_id
+                                       expected
+                                       existing
+                                       new_data)
+       \<and> entries (system_sip sys) = before @ entry # after
+       \<and> snapshot entry = snapshot_id
        \<longrightarrow> (\<forall>earlier \<in> set before. \<forall>key shard_gen earlier_gen.
               shards entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)
               \<longrightarrow> shards earlier key \<noteq> Some (Shard_Snapshot_Status.Shard_success earlier_gen)))"
@@ -519,8 +527,10 @@ text \<open>
 
 definition same_except_slot :: "sip_state \<Rightarrow> sip_state \<Rightarrow> bool"
   where "same_except_slot state state' \<longleftrightarrow>
-    entries state' = entries state \<and> deletions state' = deletions state
-    \<and> cleanup state' = cleanup state \<and> restores state' = restores state
+    entries state' = entries state
+    \<and> deletions state' = deletions state
+    \<and> cleanup state' = cleanup state
+    \<and> restores state' = restores state
     \<and> safe_generation state' = safe_generation state
     \<and> repository_shard_generations state' = repository_shard_generations state"
 

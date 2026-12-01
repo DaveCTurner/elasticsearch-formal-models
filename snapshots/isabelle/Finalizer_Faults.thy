@@ -88,7 +88,8 @@ proof -
     and local': "local' = None"
     and shared': "shared' = shared\<lparr>
       finalize_store := repository_store',
-      overwrote_blob := (overwrote_blob shared \<or> metadata_overwritten (finalize_store shared) blob_name)
+      overwrote_blob := (overwrote_blob shared
+                         \<or> metadata_overwritten (finalize_store shared) blob_name)
     \<rparr>"
     by (auto simp: finalize_write_metadata_blob_failed_def)
   from finalizer_guarantee_position[OF assms(1) position]
@@ -161,7 +162,8 @@ proof -
         write_blob False blob_name (metadata_blob_content blob_name) (finalize_store shared)"
     and shared': "shared' = shared\<lparr>
       finalize_store := repository_store',
-      overwrote_blob := (overwrote_blob shared \<or> metadata_overwritten (finalize_store shared) blob_name)
+      overwrote_blob := (overwrote_blob shared
+                         \<or> metadata_overwritten (finalize_store shared) blob_name)
     \<rparr>"
     by (auto simp: finalize_write_metadata_blob_failed_def)
   from assms(1) position have "outstanding \<subseteq> snapshot_metadata_blobs snapshot metas"
@@ -172,14 +174,14 @@ proof -
   from metadata have kind: "is_metadata_blob blob_name" by (auto simp: snapshot_metadata_blobs_def)
   from write_blob_store_cases[OF written]
   have cases: "repository_store' = finalize_store shared
-        \<or> repository_store' = (finalize_store shared)(blob_name \<mapsto> metadata_blob_content blob_name)
-        \<or> (finalize_store shared blob_name = None
-            \<and> repository_store' = (finalize_store shared)(blob_name \<mapsto> Partial_blob_content))"
+               \<or> repository_store' = (finalize_store shared)(blob_name \<mapsto> metadata_blob_content blob_name)
+               \<or> (finalize_store shared blob_name = None
+                  \<and> repository_store' = (finalize_store shared)(blob_name \<mapsto> Partial_blob_content))"
     by (auto simp: write_blob_effect_def)
   show "finalize_store shared' = finalize_store shared
-             \<or> (\<exists>blob_name content. finalize_store shared blob_name = None
-                                    \<and> is_metadata_blob blob_name
-                                    \<and> finalize_store shared' = (finalize_store shared)(blob_name \<mapsto> content))"
+        \<or> (\<exists>blob_name content. finalize_store shared blob_name = None
+                               \<and> is_metadata_blob blob_name
+                               \<and> finalize_store shared' = (finalize_store shared)(blob_name \<mapsto> content))"
   proof (cases "finalize_store shared blob_name")
     case None
     with cases shared' kind show ?thesis by auto

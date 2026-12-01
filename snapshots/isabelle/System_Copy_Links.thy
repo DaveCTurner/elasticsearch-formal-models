@@ -754,13 +754,15 @@ proof (cases rule: sip_step.cases)
       with state'_eq success' differs show False by (simp add: finalize_snapshot_state_def Let_def)
     next
       case held_entry
-      from held_entry(1) state'_eq have "other \<in> set (rebase_entries (safe_generation state) published
+      from held_entry(1) state'_eq have "other \<in> set (rebase_entries
+                                                          (safe_generation state)
+                                                          published
                                                           (map (rewrite_generations entry) before @ after))"
         by (simp add: finalize_snapshot_state_def Let_def)
       from rebase_entries_held[OF this] obtain mid where
         mid: "mid \<in> set (map (rewrite_generations entry) before @ after)" and eq: "shards mid = shards other" by blast
       from held_entry(2) eq have held: "shards mid key = Some (Shard_Snapshot_Status.Shard_init shard_gen)
-                                  \<or> shards mid key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+                                        \<or> shards mid key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
         by metis
       from commit_leaves_no_rewritten_generation[OF queueing ordered split success' in_before holder_success not_copy mid held]
       show False by simp
@@ -828,10 +830,19 @@ proof -
     case False
     from handed[unfolded link_handed_copy_def, rule_format, OF at, of "(index, shard)"] False dgen
     have related: "copy_related sys (index, shard) (Shard_generation uuid)" by simp
-    from related False have cases: "(generation_extends (system_store (system_common sys)) (index, shard) (Shard_generation uuid)
-              (repository_shard_generations (system_sip sys) (index, shard))
-          \<and> unheld_generation (system_sip sys) (index, shard) (Shard_generation uuid))
-         \<or> completed_holder (system_sip sys) (index, shard) (Shard_generation uuid)"
+    from related False have cases: "(generation_extends
+                                         (system_store (system_common sys))
+                                         (index, shard)
+                                         (Shard_generation uuid)
+                                         (repository_shard_generations (system_sip sys) (index, shard))
+                                     \<and> unheld_generation
+                                           (system_sip sys)
+                                           (index, shard)
+                                           (Shard_generation uuid))
+                                    \<or> completed_holder
+                                          (system_sip sys)
+                                          (index, shard)
+                                          (Shard_generation uuid)"
       by (auto simp: copy_related_def)
     show ?thesis
     proof
@@ -839,9 +850,12 @@ proof -
       then have held: "shard_held (system_sip sys') (index, shard) (Shard_generation uuid)" by (simp add: held_generation_def)
       from cases show False
       proof
-        assume "generation_extends (system_store (system_common sys)) (index, shard) (Shard_generation uuid)
-              (repository_shard_generations (system_sip sys) (index, shard))
-          \<and> unheld_generation (system_sip sys) (index, shard) (Shard_generation uuid)"
+        assume "generation_extends
+                    (system_store (system_common sys))
+                    (index, shard)
+                    (Shard_generation uuid)
+                    (repository_shard_generations (system_sip sys) (index, shard))
+                \<and> unheld_generation (system_sip sys) (index, shard) (Shard_generation uuid)"
         then have unheld: "\<not> shard_held (system_sip sys) (index, shard) (Shard_generation uuid)"
           by (simp add: unheld_generation_def)
         from sip_step_held[OF sstep held] unheld show False by simp

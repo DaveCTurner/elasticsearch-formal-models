@@ -181,14 +181,23 @@ lemma delete_await_copy:
     and register: "link_register_safe sys" and handed: "link_handed_copy sys"
     and executing: "executing_deletion (deletions (system_sip sys))"
     and step: "system_step participants sys sys'"
-    and pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map member_data)"
+    and pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                            run
+                                            rewrite_map
+                                            member_data)"
     and old: "register_data sys = Some (run_old run)"
     and common: "system_common sys' = system_common sys"
     and copy_same: "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)"
   shows "\<forall>key. repository_shard_generations (system_sip sys') key \<noteq> delete_done_shard_generations member_data key
-           \<longrightarrow> generation_extends (system_store (system_common sys')) key
-                 (delete_done_shard_generations member_data key) (repository_shard_generations (system_sip sys') key)
-               \<and> unheld_generation (system_sip sys') key (delete_done_shard_generations member_data key)"
+           \<longrightarrow> generation_extends
+                 (system_store (system_common sys'))
+                 key
+                 (delete_done_shard_generations member_data key)
+                 (repository_shard_generations (system_sip sys') key)
+             \<and> unheld_generation
+                   (system_sip sys')
+                   key
+                   (delete_done_shard_generations member_data key)"
 proof -
   from old have at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
                        = Some (run_old run)"
@@ -403,9 +412,12 @@ qed
 
 lemma copy_related_plain:
   assumes "repository_shard_generations (system_sip sys) key \<noteq> shard_gen
-           \<longrightarrow> generation_extends (system_store (system_common sys)) key shard_gen
+           \<longrightarrow> generation_extends
+                 (system_store (system_common sys))
+                 key
+                 shard_gen
                  (repository_shard_generations (system_sip sys) key)
-               \<and> unheld_generation (system_sip sys) key shard_gen"
+             \<and> unheld_generation (system_sip sys) key shard_gen"
   shows "copy_related sys key shard_gen"
   using assms by (cases "repository_shard_generations (system_sip sys) key = shard_gen") (auto simp: copy_related_def)
 
@@ -428,7 +440,10 @@ lemma copy_related_keep:
     and related: "copy_related sys key shard_gen"
     and cases: "repository_shard_generations (system_sip sys') key = repository_shard_generations (system_sip sys) key
                 \<or> (\<exists>snapshot_id sip_after.
-                      sip_step (system_sip sys) (Some (Receive_finalize_response (Finalize_failed snapshot_id))) sip_after
+                      sip_step
+                          (system_sip sys)
+                          (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+                          sip_after
                       \<and> system_sip sys' = sip_after)"
   shows "copy_related sys' key shard_gen"
 proof (cases "completed_holder (system_sip sys) key shard_gen
@@ -436,25 +451,37 @@ proof (cases "completed_holder (system_sip sys) key shard_gen
   case True
   then have holder: "completed_holder (system_sip sys) key shard_gen"
     and not_copy: "repository_shard_generations (system_sip sys) key \<noteq> shard_gen" by simp_all
-  from system_step_holder_cases[OF guarantee step holder] show ?thesis
+  from system_step_holder_cases[OF guarantee step holder]
+  show ?thesis
   proof (elim disjE exE)
     assume "completed_holder (system_sip sys') key shard_gen"
     then show ?thesis by (simp add: copy_related_def)
   next
     fix snapshot_id reported
-    assume "sip_step (system_sip sys) (Some (Receive_finalize_response (Finalize_done snapshot_id reported))) (system_sip sys')"
-    from holder_finalize_response[OF guarantee chain held_ok chosen step this holder used not_copy] show ?thesis .
+    assume "sip_step
+                (system_sip sys)
+                (Some (Receive_finalize_response (Finalize_done snapshot_id reported)))
+                (system_sip sys')"
+    from holder_finalize_response[OF guarantee chain held_ok chosen step this holder used not_copy]
+    show ?thesis .
   next
     fix snapshot_id
-    assume "sip_step (system_sip sys) (Some (Receive_finalize_response (Finalize_failed snapshot_id))) (system_sip sys')"
-    from holder_finalize_response[OF guarantee chain held_ok chosen step this holder used not_copy] show ?thesis .
+    assume "sip_step
+                (system_sip sys)
+                (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+                (system_sip sys')"
+    from holder_finalize_response[OF guarantee chain held_ok chosen step this holder used not_copy]
+    show ?thesis .
   qed
 next
   case False
   have hand: "repository_shard_generations (system_sip sys) key \<noteq> shard_gen
-              \<longrightarrow> generation_extends (system_store (system_common sys)) key shard_gen
+              \<longrightarrow> generation_extends
+                    (system_store (system_common sys))
+                    key
+                    shard_gen
                     (repository_shard_generations (system_sip sys) key)
-                  \<and> unheld_generation (system_sip sys) key shard_gen"
+                \<and> unheld_generation (system_sip sys) key shard_gen"
     using related False by (auto simp: copy_related_def)
   show ?thesis
   proof (cases "repository_shard_generations (system_sip sys') key = shard_gen")
@@ -522,7 +549,8 @@ proof (intro allI impI)
     qed
   next
     case True
-    from new_member_cases[OF True member' roots old step] show ?thesis
+    from new_member_cases[OF True member' roots old step]
+    show ?thesis
     proof (elim disjE)
       assume "\<exists>snapshot_id expected existing sip_after.
                 system_finalize sys = Some (Finalizer_Contract.Await_publication
@@ -543,11 +571,18 @@ proof (intro allI impI)
                 \<and> system_finalize sys' = None
                 \<and> system_delete sys' = system_delete sys"
       then obtain snapshot_id expected existing sip_after where
-        pos: "system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing member_data)"
+        pos: "system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                              snapshot_id
+                                              expected
+                                              existing
+                                              member_data)"
         and op: "root_operation (system_root sys) = Some Fail_publish"
         and lt: "generation (system_metadata (system_common sys))
                  < pending_generation (system_metadata (system_common sys))"
-        and sip: "sip_step (system_sip sys) (Some (Receive_finalize_response (Finalize_failed snapshot_id))) sip_after"
+        and sip: "sip_step
+                      (system_sip sys)
+                      (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+                      sip_after"
         and sipeq: "system_sip sys' = sip_after" and common: "system_common sys' = system_common sys" by blast
       from establish_old_data[OF roots op lt, unfolded old_data_awaiting_def] pos
       have "register_data sys = Some existing" by blast
@@ -604,8 +639,10 @@ proof (intro allI impI)
             by metis
           have cases: "repository_shard_generations (system_sip sys') key = repository_shard_generations (system_sip sys) key
                        \<or> (\<exists>snapshot_id sip_after.
-                             sip_step (system_sip sys)
-                                 (Some (Receive_finalize_response (Finalize_failed snapshot_id))) sip_after
+                             sip_step
+                                 (system_sip sys)
+                                 (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+                                 sip_after
                              \<and> system_sip sys' = sip_after)" using k1 by blast
           from copy_related_keep[OF guarantee chain held_ok chosen step data_used_generation[OF conjunct1[OF used], of key]
               handed[unfolded link_handed_copy_def, rule_format, OF at, of key] cases]
@@ -628,7 +665,10 @@ proof (intro allI impI)
                 \<and> system_delete sys' = None
                 \<and> system_finalize sys' = system_finalize sys"
       then obtain run rewrite_map sip_after where
-        pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map member_data)"
+        pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                            run
+                                            rewrite_map
+                                            member_data)"
         and op: "root_operation (system_root sys) = Some Fail_publish"
         and lt: "generation (system_metadata (system_common sys))
                  < pending_generation (system_metadata (system_common sys))"
@@ -675,7 +715,11 @@ proof (intro allI impI)
                 \<and> system_delete sys' = None
                 \<and> takeover_allowed sys"
       then obtain snapshot_id expected existing where
-        pos: "system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing member_data)"
+        pos: "system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                              snapshot_id
+                                              expected
+                                              existing
+                                              member_data)"
         and oda: "old_data_awaiting sys"
         and same: "same_except_slot (system_sip sys) (system_sip sys')"
         and common: "system_common sys' = system_common sys"
@@ -749,7 +793,10 @@ proof (intro allI impI)
                 \<and> system_finalize sys' = None
                 \<and> system_delete sys' = None"
       then obtain run rewrite_map where
-        pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map member_data)"
+        pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                            run
+                                            rewrite_map
+                                            member_data)"
         and oda: "old_data_awaiting sys"
         and same: "same_except_slot (system_sip sys) (system_sip sys')"
         and common: "system_common sys' = system_common sys" by blast

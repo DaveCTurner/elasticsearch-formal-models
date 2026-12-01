@@ -156,8 +156,10 @@ proof -
   from rfg have below: "inflight_roots_below (system_root sys) (root_view (system_common sys))"
     by (auto simp: root_fault_guarantee_def root_fault_clauses_def root_inflight_ok_def)
   from takeover have same_common: "system_common sys' = system_common sys"
-    and root': "system_root sys' = (system_root sys)\<lparr>root_operation := None,
-                    root_inflight := root_inflight (system_root sys) \<union> takeover_inflight (system_root sys)\<rparr>"
+    and root': "system_root sys' = (system_root sys)\<lparr>
+      root_operation := None,
+      root_inflight  := root_inflight (system_root sys) \<union> takeover_inflight (system_root sys)
+    \<rparr>"
     and unresolved': "system_unresolved sys' = (if generation (system_metadata (system_common sys))
                                    < pending_generation (system_metadata (system_common sys))
                                 then system_unresolved sys \<union> takeover_failed_data sys
@@ -172,9 +174,15 @@ proof -
     then obtain root_op where op: "root_operation (system_root sys) = Some root_op"
       and writes: "root_writing_write root_op" by (auto simp: root_writing_operation_def split: option.splits)
     from \<open>awaiting_data sys data\<close> have awaited: "(\<exists>snapshot_id expected existing.
-        system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing data))
-        \<or> (\<exists>run rewrite_map. system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
-                                                              run rewrite_map data))"
+        system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                        snapshot_id
+                                        expected
+                                        existing
+                                        data))
+                                                 \<or> (\<exists>run rewrite_map. system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                                                                                    run
+                                                                                                    rewrite_map
+                                                                                                    data))"
       by (simp add: awaiting_data_def)
     from writes op have "data \<in> (case root_operation (system_root sys) of
           None \<Rightarrow> {}
@@ -223,8 +231,8 @@ proof -
       with unresolved' have set': "system_unresolved sys' = system_unresolved sys \<union> takeover_failed_data sys"
         by simp
       have old_or_new: "repository_data_at (system_store (system_common sys)) root_generation = Some repository_data
-                         \<or> (root_generation, repository_data) \<in> root_inflight (system_root sys)
-                         \<or> (root_generation, repository_data) \<in> takeover_inflight (system_root sys)"
+                        \<or> (root_generation, repository_data) \<in> root_inflight (system_root sys)
+                        \<or> (root_generation, repository_data) \<in> takeover_inflight (system_root sys)"
         using present same_common root' by auto
       show ?thesis
       proof (cases "(root_generation, repository_data) \<in> takeover_inflight (system_root sys)")
@@ -233,7 +241,7 @@ proof -
       next
         case False
         with old_or_new have old: "repository_data_at (system_store (system_common sys)) root_generation = Some repository_data
-                         \<or> (root_generation, repository_data) \<in> root_inflight (system_root sys)" by blast
+                                   \<or> (root_generation, repository_data) \<in> root_inflight (system_root sys)" by blast
         from blobs[unfolded unresolved_blobs_adoptable_def, rule_format, OF gt_old old]
         show ?thesis
         proof
@@ -259,12 +267,13 @@ proof -
         with \<open>repository_data_at (system_store (system_common sys')) root_generation = Some repository_data\<close>
         have "system_store (system_common sys) (Index_generation_blob root_generation) \<noteq> None"
           by (auto simp: repository_data_at_def same_common split: option.splits blob_content.splits)
-        with not_above gt_old False ordered_metadata show ?thesis
+        with not_above gt_old False ordered_metadata
+        show ?thesis
           by (auto simp: roots_not_above_pending_def root_view_def)
       next
         assume "(root_generation, repository_data) \<in> root_inflight (system_root sys')"
         then have "(root_generation, repository_data) \<in> root_inflight (system_root sys)
-            \<or> (root_generation, repository_data) \<in> takeover_inflight (system_root sys)" using root' by simp
+                   \<or> (root_generation, repository_data) \<in> takeover_inflight (system_root sys)" using root' by simp
         then have "root_generation \<le> pending_generation (system_metadata (system_common sys))"
         proof
           assume "(root_generation, repository_data) \<in> root_inflight (system_root sys)"
@@ -478,7 +487,8 @@ proof -
            (use root_resolve_adopt flight_same in simp_all)
     next
       case master_takeover
-      from r3_takeover[OF guarantee blobs root_data master_takeover(2)] show ?thesis .
+      from r3_takeover[OF guarantee blobs root_data master_takeover(2)]
+      show ?thesis .
     qed (use True in auto)
   qed
 qed

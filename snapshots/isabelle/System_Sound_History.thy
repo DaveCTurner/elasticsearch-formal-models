@@ -506,7 +506,8 @@ proof (intro ballI impI)
     then have register: "link_register_safe sys" by (simp add: container_links_def)
     from live have old_data: "link_old_data sys"
       by (simp add: live_set_def live_set_held_def live_set_base_def container_links_def)
-    from new_member_cases[OF True member' roots old_data step] show ?thesis
+    from new_member_cases[OF True member' roots old_data step]
+    show ?thesis
     proof (elim disjE exE conjE)
       fix snapshot_id expected existing sip_after
       assume pos: "system_finalize sys = Some (Finalizer_Contract.Await_publication
@@ -623,7 +624,8 @@ proof (intro ballI impI)
       have subset: "snapshots member_data \<union> entry_snapshots (system_sip sys')
                     \<subseteq> snapshots existing \<union> entry_snapshots (system_sip sys)"
         using md entries_eq \<open>snapshot_id \<in> entry_snapshots (system_sip sys)\<close> by (auto simp: add_snapshot_def)
-      from inj_on_subset[OF inj0 subset] hs common show ?thesis by simp
+      from inj_on_subset[OF inj0 subset] hs common
+      show ?thesis by simp
     next
       fix run rewrite_map
       assume pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
