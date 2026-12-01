@@ -12,6 +12,162 @@ Entry format:
   - Why:
   - Risk and how to reverse:
 
+## Index
+
+<!-- index:start -->
+| D | Title | Milestone |
+| --- | --- | --- |
+| D1 | No monolith in the final model; ... | M4.1 |
+| D2 | Components are built clean-sheet and coexist ... | M6.6 |
+| D3 | Added step M5.4, the system composition | M5.4 |
+| D4 | The session build timeout is 1000 ... | M4.1 |
+| D5 | Framework changes are deferred to M5.4 | M4.1 |
+| D6 | The finalize cleanup list is a ... | M4.3 |
+| D7 | The history half of SH-G1 becomes ... | M4 |
+| D8 | Composition needs n-ary joint events and ... | M4 |
+| D9 | Shared ghosts move into a basics ... | M4 |
+| D10 | Components do not prove a refinement ... | M4 |
+| D11 | The delete is split in two ... | M5.1 |
+| D12 | The delete's soundness hypothesis becomes a ... | M5.1 |
+| D13 | Index ids are generated fresh, as ... | M5.1 |
+| D14 | Each component publishes a protects footprint, ... | M5.1 |
+| D15 | A fixed-but-unemitted removal list is a ... | M5.2 |
+| D16 | The composition is three steps: footprints, ... | M5.3 |
+| D17 | A restore can fail when a ... | M5.3 |
+| D18 | M5.4 findings are carried to M5.5 ... | M5.4 |
+| D19 | The SH confinement rely is weakened ... | M5.5 |
+| D20 | The SH confinement rely, as weakened, ... | M5.6 |
+| D21 | A step M5.7 proves the live-set ... | M5.6 |
+| D22 | M5.7 encodes A3 for snapshot ids, ... | M5.7 |
+| D23 | The live-set invariant is split into ... | M5.7 |
+| D24 | A11 is a guard of the ... | M5.8 |
+| D25 | JAVA-10's fix is on the create ... | (see entry) |
+| D26 | L4 is proved with a link ... | M5.9 |
+| D27 | L1 is split into L1a (used ... | M5.9 |
+| D28 | Unfinished steps are continued, not split ... | (see entry) |
+| D29 | The identifier supplies are not split ... | M5.9 |
+| D30 | "Large" is not a reason to ... | (see entry) |
+| D31 | The SIP guarantee gains executing_queued: while ... | M5.6 |
+| D32 | The links between entries, markers, the ... | M5.6 |
+| D33 | L1b is proved from the links, ... | M5.6 |
+| D34 | A finalize or delete that has ... | M5.6 |
+| D35 | The A11 guard covers the interval ... | M5.6 |
+| D36 | The start of a delete and ... | (see entry) |
+| D37 | JAVA-10's alternative fix (delete-side, at the ... | (see entry) |
+| D38 | The model assumes the delete-side fix ... | (see entry) |
+| D39 | The create-side A11 guard is removed; ... | (see entry) |
+| D40 | A create does not run between ... | (see entry) |
+| D41 | The repository's local view of the ... | M17 |
+| D42 | A restore that starts resolves its ... | M5.6 |
+| D43 | L3 is proved from the monotonicity ... | M5.6 |
+| D44 | Restores that never fail for missing ... | M18 |
+| D45 | Agents work in the shared tree ... | (see entry) |
+| D46 | The M5 reorganisation runs early, between ... | M5 |
+| D47 | A generated theory index from Isabelle's ... | (see entry) |
+| D48 | The growth lemmas live in a ... | M5.6 |
+| D49 | The growth theory is merged into ... | M5-R |
+| D50 | The register's generation and the operations' ... | M5.6 |
+| D51 | link_restore_data is a lemma from four ... | M5.6 |
+| D52 | part 1 of obligation_marker_published is a ... | M5.6 |
+| D53 | The finalizer takes its shard generations ... | (see entry) |
+| D54 | D53 implemented: Finalize_start carries the entry's ... | M5.6 |
+| D55 | A plain-language invariants document is part ... | M5 |
+| D56 | The held-generations invariant is one mutual ... | (see entry) |
+| D57 | wellformed is spelled out, never wf | (see entry) |
+| D58 | Lemma P is proved from link_data_wellformed; ... | M5.6 |
+| D59 | the two emission obligations are removed ... | M5.6 |
+| D60 | Making the SIP commit atomic with ... | M5.6 |
+| D61 | Faster builds: threads=8 -o parallel_proofs=1 and ... | (see entry) |
+| D62 | process_theories uses one thread; the build ... | (see entry) |
+| D63 | The order after M5.6 is M5-AC, ... | M5.6 |
+| D64 | Markers are renamed to the shard ... | M5-R |
+| D65 | finalize_start has a guard finalize_results_covered: the ... | M5.6 |
+| D66 | M5.6 is finished; the final clause ... | M5.6 |
+| D67 | D65 (the guard finalize_results_covered) is accepted ... | M5.6 |
+| D68 | the commits of a finalize and ... | M5 |
+| D69 | M5-R is closed with the remaining ... | M5-R |
+| D70 | system_guarantee_holds_unconditional is qualified by three start ... | M5-C |
+| D71 | SH-G6 is a history ghost in ... | M6.1 |
+| D72 | the shard chain is a clause ... | M6.1 |
+| D73 | the guard finalize_results_covered is removed; the ... | M6.1 |
+| D74 | A start guard that is proved ... | M6.1 |
+| D75 | link_history_sound is proved over the reachable ... | M6.1 |
+| D76 | M6.2 to M6.5 are run as ... | M6.2 |
+| D77 | the scheduling predicates and the delete's ... | M6.2 |
+| D78 | the monolith is deleted; the shard-soundness ... | M6.6 |
+| D79 | the ambiguous write is a response ... | M7.1 |
+| D80 | RP-G7 as built: after a failed ... | M7.1 |
+| D81 | orphans are leaked, and the Java's ... | M7.1 |
+| D82 | FN-G3 and DC-G3 as built: the ... | M7.1 |
+| D83 | the failed finalize needs an orphan ... | M7.1 |
+| D84 | D83's ghost system_orphans is accepted; the ... | M7.1 |
+| D85 | after a failed finalize the master's ... | M7.1 |
+| D86 | the handed copy needs two more ... | M7.1 |
+| D87 | the handed-copy facts cannot live inside ... | M7.1 |
+| D88 | Changes that cannot be built in ... | M7.1 |
+| D89 | the handed-copy facts are a live-set ... | M7.1 |
+| D90 | the failed delete is a system ... | M7.1 |
+| D91 | the unresolved roots are part of ... | M7.1 |
+| D92 | the root's own fault steps are ... | M7.1 |
+| D93 | the Publish_failed answers are joints; two ... | M7.1 |
+| D94 | the adoption of a resolved root ... | M7.1 |
+| D95 | JAVA-13 is recorded as a candidate; ... | M7.1 |
+| D96 | the adoption's candidates are tracked by ... | M7.1 |
+| D97 | the answer joints insert only while ... | M7.1 |
+| D98 | the weakening of the name-injectivity conjunct ... | M7.1 |
+| D99 | A14 is adopted (D98 accepted): create_name_ok ... | (see entry) |
+| D100 | the master's copy may differ from ... | M7.1 |
+| D101 | the delete's fresh generation is kept ... | M7.1 |
+| D102 | the partial bulk delete is removal_abandon, ... | M7.2 |
+| D103 | a partial new blob is Partial_blob_content, ... | M7.3 |
+| D104 | the zombie master is a tenure ... | M7.4 |
+| D105 | the late landing of a reported-failed ... | M7.4 |
+| D106 | M7.5 adds no rule: an ambiguous ... | M7.5 |
+| D107 | the remote reader is a world ... | M8.1 |
+| D108 | A18, the reader's read finds the ... | M8.1 |
+| D109 | A18 is kept; JAVA-15 is recorded ... | M8.1 |
+| D110 | a failed shard status carries no ... | M9.1 |
+| D111 | failed and missing shards in the ... | M9.1 |
+| D112 | partial is not modelled; an entry ... | M9.1 |
+| D113 | the failure of a shard snapshot ... | M9.1 |
+| D114 | the node is not on the ... | M9.2 |
+| D115 | mark_shard_missing | M9.2 |
+| D116 | the departure of a data node ... | M9.2 |
+| D117 | the zombie data node's late writes ... | M9.2 |
+| D118 | M9.3 is the abort and the ... | M9.3 |
+| D119 | the abort of an in-progress snapshot ... | M9.3 |
+| D120 | the aborted shard is Shard_init with ... | M9.3 |
+| D121 | JAVA-2 as written: the pause and ... | M9.3 |
+| D122 | the pause and the resume are ... | M9.3 |
+| D123 | no mechanism to make a system_step ... | M10.0 |
+| D124 | the shard clone is an extension ... | M10.1 |
+| D125 | a clone is create_snapshot with a ... | M10.1 |
+| D126 | the repository cleanup is a list-fixing ... | M10.2 |
+| D127 | the takeover is modelled at a ... | M11.1 |
+| D128 | M11.1 stopped early; the takeover with ... | M11.1 |
+| D129 | M11.2 keeps the old master's clone ... | M11.2 |
+| D130 | the adoption of a landed root ... | M11.2 |
+| D131 | alternative B for the takeover with ... | M11.2 |
+| D132 | a guard on the takeover during ... | M11.2 |
+| D133 | the finalizer's metadata writes are idempotent ... | M11.2 |
+| D134 | link_unresolved_copy_step by copy_related_keep | M11.2 |
+| D135 | OPEN-1 is stated stronger than proposed | M12.1 |
+| D136 | the finalize of a snapshot already ... | M12.1 |
+| D137 | OPEN-5 closed by a theorem outside ... | M12.1 |
+| D138 | OPEN-6 and OPEN-7 not built in ... | M12.1 |
+| D139 | the guard results_listed is a theorem | M12.1 |
+| D140 | OPEN-6 and OPEN-7 closed by assumption ... | M12.1 |
+| D141 | the overwrite window is a failed ... | M12.2 |
+| D142 | the listing may miss blobs; A8 ... | M12.2 |
+| D143 | remote_restore_fails_only_after_delete restated with the rewrite window | M12.2 |
+| D144 | several repositories are the independent product ... | M13.1 |
+| D146 | format versions and store types at ... | M14.1 |
+| D145 | M15 is skipped | M14-C |
+| D147 | the full-cluster restart is a system_step ... | M16.1 |
+| D148 | the repository object's view is a ... | M17.1 |
+| D149 | the restore start is two phases; ... | M18.1 |
+<!-- index:end -->
+
 ## Entries
 
 - **D1: No monolith in the final model; no decision gate** (user direction, M4.1)
