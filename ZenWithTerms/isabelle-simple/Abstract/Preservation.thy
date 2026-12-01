@@ -230,6 +230,76 @@ proof (induction rule: dynamic_reachable_induct_steps)
   thus ?case unfolding single_state.election_votes_fresh_def fresh_votes_def voted_def by (fastforce intro: order_trans less_imp_le)
 qed (auto simp: single_state.election_votes_fresh_def fresh_votes_def voted_def)
 
+lemma reachable_published_voted_quorum:
+  assumes "dynamic_reachable state"
+  shows "single_state.published_voted_quorum initial_configuration state"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case (start_join old_state new_state node candidate vote_term)
+  have joins: "joins_sent old_state \<subseteq> joins_sent new_state" and sent: "publications_sent new_state = publications_sent old_state"
+    using start_join.hyps(3) by auto
+  show ?case unfolding single_state.published_voted_quorum_def
+  proof
+    fix publication_history
+    assume "publication_history \<in> publications_sent new_state"
+    then have "publication_history \<in> publications_sent old_state" using sent by simp
+    from start_join.IH[unfolded single_state.published_voted_quorum_def, rule_format, OF this]
+    obtain voters where "quorum (config_of_tip_of publication_history) voters"
+      "voted
+           old_state
+           (owner_of_tip_of publication_history)
+           (term_of_tip_of publication_history)
+           voters" by blast
+    then show "\<exists>voters. quorum (config_of_tip_of publication_history) voters
+                        \<and> voted
+                              new_state
+                              (owner_of_tip_of publication_history)
+                              (term_of_tip_of publication_history)
+                              voters"
+      using joins unfolding voted_def by blast
+  qed
+next
+  case (publish old_state new_state leader version new_config voters new_publication_history)
+  have sent: "publications_sent new_state = insert new_publication_history (publications_sent old_state)"
+    and joins: "joins_sent new_state = joins_sent old_state"
+    using publish.hyps(9) by simp_all
+  have new_history: "owner_of_tip_of new_publication_history = leader"
+    "term_of_tip_of new_publication_history = current_term_of old_state leader"
+    "config_of_tip_of new_publication_history = new_config"
+    using publish.hyps(8) by simp_all
+  have new_voted: "voted new_state leader (current_term_of old_state leader) voters"
+    using fresh_votes_voted[OF publish.hyps(7)] joins unfolding voted_def by simp
+  show ?case unfolding single_state.published_voted_quorum_def
+  proof
+    fix publication_history
+    assume "publication_history \<in> publications_sent new_state"
+    then consider (new) "publication_history = new_publication_history" | (old) "publication_history \<in> publications_sent old_state"
+      using sent by auto
+    then show "\<exists>voters. quorum (config_of_tip_of publication_history) voters
+                        \<and> voted
+                              new_state
+                              (owner_of_tip_of publication_history)
+                              (term_of_tip_of publication_history)
+                              voters"
+    proof cases
+      case new
+      show ?thesis
+        unfolding new new_history
+        by (rule exI[of _ voters], rule conjI, rule publish.hyps(6), rule new_voted)
+    next
+      case old
+      from publish.IH[unfolded single_state.published_voted_quorum_def, rule_format, OF old]
+      obtain other_voters where "quorum (config_of_tip_of publication_history) other_voters"
+        "voted
+             old_state
+             (owner_of_tip_of publication_history)
+             (term_of_tip_of publication_history)
+             other_voters" by blast
+      then show ?thesis using joins unfolding voted_def by blast
+    qed
+  qed
+qed (auto simp: single_state.published_voted_quorum_def voted_def)
+
 lemma reachable_election_term_positive:
   assumes "dynamic_reachable state"
   shows "single_state.election_term_positive state"
@@ -1105,50 +1175,6 @@ context abstract_model
 begin
 
 subsection \<open>Clauses that need the step locales\<close>
-
-lemma reachable_published_voted_quorum:
-  assumes "dynamic_reachable state"
-  shows "single_state.published_voted_quorum initial_configuration state"
-  using assms
-proof (induction rule: dynamic_reachable_induct_steps)
-  case boot
-  interpret now: single_state initial_configuration bootstrapped .
-  show ?case unfolding now.published_voted_quorum_def by (simp add: voted_def)
-next
-  case (start_join old_state new_state node candidate vote_term)
-  interpret step: start_join_step initial_configuration old_state new_state node candidate vote_term
-    by unfold_locales (use start_join.hyps in auto)
-  show ?case by (rule step.published_voted_quorum_start_join[OF start_join.IH])
-next
-  case (win_election old_state new_state candidate voters)
-  interpret step: win_election_step initial_configuration old_state new_state candidate voters
-    by unfold_locales (use win_election.hyps in auto)
-  show ?case using win_election.IH unfolding step.old.published_voted_quorum_def step.new.published_voted_quorum_def
-    by (auto simp: step.new_state_def voted_def)
-next
-  case (publish old_state new_state leader version new_config voters new_publication_history)
-  interpret step: publish_step initial_configuration old_state new_state leader version new_config voters "hd new_publication_history" new_publication_history
-    by unfold_locales (use publish.hyps in auto)
-  show ?case by (rule step.published_voted_quorum_publish[OF publish.IH])
-next
-  case (accept old_state new_state node publication_history)
-  interpret step: accept_step initial_configuration old_state new_state node publication_history
-    by unfold_locales (use accept.hyps in auto)
-  show ?case using accept.IH unfolding step.old.published_voted_quorum_def step.new.published_voted_quorum_def
-    by (auto simp: step.new_state_def voted_def)
-next
-  case (commit old_state new_state leader publication_history)
-  interpret step: commit_step initial_configuration old_state new_state publication_history
-    by unfold_locales (use commit.hyps in auto)
-  show ?case using commit.IH unfolding step.old.published_voted_quorum_def step.new.published_voted_quorum_def
-    by (auto simp: step.new_state_def voted_def)
-next
-  case (apply_commit old_state new_state node)
-  interpret step: apply_commit_step initial_configuration old_state new_state node
-    by unfold_locales (use apply_commit.hyps in auto)
-  show ?case using apply_commit.IH unfolding step.old.published_voted_quorum_def step.new.published_voted_quorum_def
-    by (auto simp: step.new_state_def voted_def)
-qed
 
 lemma reachable_join_position_covers_responses:
   assumes "dynamic_reachable state"
