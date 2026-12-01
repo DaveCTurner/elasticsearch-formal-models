@@ -33,9 +33,13 @@ text \<open>
 
 datatype write_response = Write_succeeded | Already_exists | Write_failed
 
-text \<open>The response of a read: the content, or the Java @{text NoSuchFileException}.\<close>
+text \<open>
+  The response of a read: the content, the Java @{text NoSuchFileException}, or a read that fails
+  part-way (@{text Read_failed}: the Java @{text BlobVersionMismatchException} of a resumed read that
+  finds another version, or a torn or short blob that the checksum of the format rejects).
+\<close>
 
-datatype 'content read_response = Blob_content 'content | No_such_blob
+datatype 'content read_response = Blob_content 'content | No_such_blob | Read_failed
 
 text \<open>
   The response of a delete. The Java @{text deleteBlobsIgnoringIfNotExists} returns nothing and
@@ -119,6 +123,27 @@ text \<open>@{text blob_exists} (@{text BlobContainer.blobExists}).\<close>
 definition blob_exists ::
   "'name \<Rightarrow> ('name, 'content) blob_store \<Rightarrow> (bool \<times> ('name, 'content) blob_store) set"
   where "blob_exists blob_name repository_store = {(repository_store blob_name \<noteq> None, repository_store)}"
+
+text \<open>
+  A read that fails (A9 weakened). The store the model keeps for a name holds one complete content
+  at every step. The file store overwrites a blob by deleting it and writing it again under the same
+  name (@{text FsBlobContainer.writeToPath}), so a read that overlaps the overwrite finds the blob
+  missing or short, and the cloud stores' retrying streams raise @{text BlobVersionMismatchException}
+  when the version changes under a resumed read. Such a read fails cleanly: it returns no content and
+  changes nothing. The model lets a read of any blob fail so (an over-approximation of the blobs that
+  are ever overwritten): the content a successful @{const read_blob} returns is still the one
+  content the store holds, and a failed read is a different outcome that a reader must handle.
+\<close>
+
+definition read_blob_failed ::
+  "'name \<Rightarrow> ('name, 'content) blob_store
+    \<Rightarrow> ('content read_response \<times> ('name, 'content) blob_store) set"
+  where "read_blob_failed blob_name repository_store = {(Read_failed, repository_store)}"
+
+lemma read_blob_failed_store:
+  "(response, repository_store') \<in> read_blob_failed blob_name repository_store
+    \<Longrightarrow> response = Read_failed \<and> repository_store' = repository_store"
+  by (simp add: read_blob_failed_def)
 
 text \<open>
   @{text list_blobs_by_prefix} (@{text BlobContainer.listBlobsByPrefix}). The result is the set

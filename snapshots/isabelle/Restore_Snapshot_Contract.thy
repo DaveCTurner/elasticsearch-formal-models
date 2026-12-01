@@ -406,8 +406,22 @@ definition restore_read_data_blob ::
          \<rparr>)"
 
 text \<open>
+  A read that fails (@{const read_blob_failed}): the next read of the run is of a blob that the
+  store cannot return whole at that moment (an overwrite in progress, a version that changed under a
+  resumed read, a blob that is missing). The Java fails the restore (@{text SnapshotMissingException}
+  or @{text SnapshotException}) and nothing is written.
+\<close>
+
+definition restore_read_fails :: "restore_run \<Rightarrow> restore_shared \<Rightarrow> bool"
+  where "restore_read_fails run shared =
+    (\<exists>blob_name \<in> restore_run_next_reads run.
+       (Read_failed, restore_store shared) \<in> read_blob_failed blob_name (restore_store shared))"
+
+text \<open>
   The restore ends when the master is done and every shard has read all its blobs (the listeners of
-  @{text restoreShard} have completed). The record goes and the marker is cleared.
+  @{text restoreShard} have completed), or when a read fails (@{const restore_read_fails}): the run
+  stops where it is. The record goes and the marker is cleared; nothing else changes, so a failed
+  restore only shrinks the footprint.
 \<close>
 
 definition restore_finish ::
@@ -415,9 +429,10 @@ definition restore_finish ::
   where "restore_finish key local shared local' shared' =
     (\<exists>run.
        restore_runs local key = Some run
-       \<and> restore_run_master run = Restoring_shards
-       \<and> (\<forall>shard_key. restore_run_shards run shard_key = None
-                      \<or> restore_run_shards run shard_key = Some (Restore_files {}))
+       \<and> ((restore_run_master run = Restoring_shards
+           \<and> (\<forall>shard_key. restore_run_shards run shard_key = None
+                          \<or> restore_run_shards run shard_key = Some (Restore_files {})))
+          \<or> restore_read_fails run shared)
        \<and> local' = local\<lparr>restore_runs := (restore_runs local)(key := None)\<rparr>
        \<and> shared' = shared)"
 
