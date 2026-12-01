@@ -78,6 +78,8 @@ names and invariants earlier ones chose.
 | M11.2 | [M11-2.md](M11-2.md) | The takeover with an operation in flight (resets slot, finalize, delete, root; zombie in-flight writes) | done (rule `master_takeover`, A21, JAVA-16 candidate, D128 to D133; commit 1c2d9e6) |
 | M11-R | (orchestrator prompt) | Review and refactor M11 | done ebd2519 |
 | M11-C | (orchestrator prompt) | Contract review of M11 | done 3629e43 |
+| M12.1 | [M12-1.md](M12-1.md) | Close the takeover abstractions and OPEN-1 (idempotent finalize, no partial metadata, clone records, unissued writes) | todo |
+| M12.2 | [M12-2.md](M12-2.md) | The store-weakening sweep (A9, A10, BC-G2, SH-R4, FN-R5, RS-R4, RR-R5) | todo |
 | M11.2 | (see `M11-1-report.md`) | Takeover while the old master's finalize, delete, root write or clone is in flight: a `system_step` rule that resets the master-local positions | todo |
 
 Status values: todo, running, done (with commit hash), blocked (see `<id>-notes.md`).
