@@ -1,0 +1,30 @@
+# M12.2 Java notes (pinned commit `305a80f1d289`; the checkout `0fe71f7576f3` has the files unchanged)
+
+## Order of effects in `BlobStoreRepository.finalizeSnapshot` (1942-2140)
+
+1. `getRepositoryData(executor, ...)` (1974): the data of `latestKnownRepoGen`. Normal mode: the generation tracked from the cluster state (`doGetRepositoryData` 2778, no listing). `bestEffortConsistency` (set when `uncleanStart`, read-only, or generation unknown; 810-816) lists `index-N` (`latestIndexBlobId`, 3442-3485) and takes the maximum with the tracked one. A new master starts unclean (JAVA-6), so after a takeover the data it reads can be a generation above the safe one.
+2. The metadata writes (1990-2100), in parallel and unordered, **unconditionally**, whatever the data read says: `GLOBAL_METADATA_FORMAT.write` (`meta-<snapshot uuid>.dat`), `INDEX_METADATA_FORMAT.write` for each index whose identifier is not already in the data, `SNAPSHOT_FORMAT.write` (`snap-<snapshot uuid>.dat`). The comment at 1991-1994 says an existing blob is tolerated ("any updated version ... is compatible").
+3. `writeIndexGen` (2100): reserve pending generation in the cluster state, `writeAtomic` `index-<newGen>` (create-if-absent), `index.latest` best effort, set the safe generation.
+4. `cleanupOldMetadata` (2129).
+There is no check "the snapshot is already in the data" before step 2; `RepositoryData.addSnapshot` returns the data unchanged for a known snapshot (step 3) only after the writes.
+
+## Overwrite semantics (`ChecksumBlobStoreFormat.write` 356-366: `failIfAlreadyExists=false`, `atomic=false`)
+
+- File store: `FsBlobContainer.writeToPath` (289-308) opens the final path with `CREATE_NEW` (`blobOutputStream` 495-497). On `FileAlreadyExistsException` with `failIfAlreadyExists=false` it deletes the blob and opens it again, writing straight to the final name. So an overwrite is DELETE then WRITE, in two steps with no temporary file: a reader in between finds the blob absent (`NoSuchFileException`), later a short blob (checksum failure), then the new content. A write that fails after the delete leaves the blob absent or partial for good (the old content is gone). `writeBlobAtomic` / `atomic=true` use a temporary file and `moveBlobAtomic` (no window, but `failIfAlreadyExists=false` is not used for these names).
+- S3: `writeBlob` with `ConditionalOperation.NONE` (146-150): an object PUT replaces the old object, visible when the upload completes; multipart upload likewise. GCS: `OVERWRITE_NO_MD5`/`OVERWRITE_CHECK_MD5` (`GoogleCloudStorageBlobStore` 463, 576-579). Azure: overwrite of a block blob. On the cloud stores an overwrite is atomic for new readers; a reader that already holds a stream is protected by the version check below.
+- Reads: `S3RetryingInputStream` (also the GCS and Azure `*RetryingInputStream`) throws `BlobVersionMismatchException` (`common/blobstore`, 10-25: "contents were modified or the blob was deleted while being read") when a retry after a mid-stream failure finds a different version. `ChecksumBlobStoreFormat.read/deserialize` (125-190) verifies the footer checksum; a short or torn blob raises `CorruptIndexException` (caught at 184 and rethrown as an I/O exception). Both are clean failures of a read: the caller (`getSnapshotInfo` 2328-2345, restore) fails with `SnapshotException`/`SnapshotMissingException`, nothing is written.
+
+## Which blobs are overwritten, and who reads them
+
+Overwritten (format writes with `failIfAlreadyExists=false`): root `snap-<S>.dat`, `meta-<S>.dat`, index metadata `meta-<uuid>.dat` of a changed identifier (fresh uuid, so written once unless the same uuid is re-run), shard-level `snap-<S>.dat` (`doSnapshotShard` 3799; also `cloneShardSnapshot` 738). Not overwritten: `index-<gen>` (create-if-absent), the shard generation blob `index-<uuid>`, data blobs, `index.latest` (excluded, A10).
+Readers: restore (`snap-`, `meta-`, index metadata, shard-level `snap-`), `getSnapshotInfo` (get snapshots, the remote reader), the finalize and delete only read `index-<gen>` and shard generation blobs, clone reads the source's shard `snap-`.
+A second writer of the root `snap-<S>`/`meta-<S>` exists only for a snapshot whose finalize is run twice: the new master's re-run after a takeover (same content, A22), and a zombie old master's late writes.
+
+## Listing
+
+Listing is used only by `latestIndexBlobId` (bestEffort: unclean start, read-only repositories, a remote reader), shard-level recovery (`buildBlobStoreIndexShardSnapshots` fallback 4232, 4310), `listBlobs` of the root at the start of a delete (1060) for cleanup (`SnapshotsDeletion` takes the listing of the root as `originalRootBlobs`), and `children` of `indices/`. The master in normal mode never lists to find the root. S3, GCS and Azure listings are strongly consistent today; the file store lists a directory that may change concurrently. The delete's listing only decides which blobs the cleanup may remove (stale-blob cleanup `cleanupStaleBlobs`): a stale listing that misses a recent blob only leaves it as garbage; one that shows a deleted blob makes the cleanup issue a delete of an absent blob (ignored).
+
+## What this implies for the model
+
+- On the file store a rewrite of `snap-S`/`meta-S` has a window in which the blob is absent or torn; a reader fails cleanly (`NoSuchFileException`, `CorruptIndexException`); the version check gives the same on the cloud stores.
+- The re-run after a takeover runs the writes of step 2 before it knows whether the data it read already lists S. After a takeover with a root write that landed late (data at a generation above the safe one) the data lists S, the resolution (JAVA-6 as modelled) adopts it, and S is restorable for clients while the new master rewrites `snap-S`/`meta-S`: a restore or a remote read of an intact listed snapshot can fail in the window. A write that fails after the delete destroys the listed snapshot's blob for good (the file store has no temporary file). On S3/GCS/Azure the failed overwrite leaves the old object (atomic replace).
