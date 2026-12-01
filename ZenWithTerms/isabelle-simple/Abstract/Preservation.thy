@@ -413,6 +413,20 @@ next
     by (fastforce intro: edge_hands_over_configuration_insert)
 qed (auto simp: single_state.published_configurations_handed_over_def edge_hands_over_configuration_def)
 
+lemma reachable_join_position_covers_responses:
+  assumes "dynamic_reachable state"
+  shows "single_state.join_position_covers_responses state"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case start_join
+  thus ?case unfolding single_state.join_position_covers_responses_def
+    by (fastforce simp: single_state.response_position_accepted_def dest: reachable_response_position_accepted)
+next
+  case accept
+  thus ?case unfolding single_state.join_position_covers_responses_def
+    by (fastforce simp: single_state.join_term_current_def dest: reachable_join_term_current)
+qed (auto simp: single_state.join_position_covers_responses_def)
+
 end
 
 locale transition_step = abstract_model +
@@ -1252,50 +1266,6 @@ context abstract_model
 begin
 
 subsection \<open>Clauses that need the step locales\<close>
-
-lemma reachable_join_position_covers_responses:
-  assumes "dynamic_reachable state"
-  shows "single_state.join_position_covers_responses state"
-  using assms
-proof (induction rule: dynamic_reachable_induct_steps)
-  case boot
-  interpret now: single_state initial_configuration bootstrapped .
-  show ?case unfolding now.join_position_covers_responses_def by (simp)
-next
-  case (start_join old_state new_state node candidate vote_term)
-  interpret step: start_join_step initial_configuration old_state new_state node candidate vote_term
-    by unfold_locales (use start_join.hyps in auto)
-  show ?case by (rule step.join_position_covers_responses_start_join[OF start_join.IH reachable_response_position_accepted[OF start_join.hyps(1)]])
-next
-  case (win_election old_state new_state candidate voters)
-  interpret step: win_election_step initial_configuration old_state new_state candidate voters
-    by unfold_locales (use win_election.hyps in auto)
-  show ?case using win_election.IH unfolding step.old.join_position_covers_responses_def step.new.join_position_covers_responses_def
-    by (auto simp: step.new_state_def )
-next
-  case (publish old_state new_state leader version new_config voters new_publication_history)
-  interpret step: publish_step initial_configuration old_state new_state leader version new_config voters "hd new_publication_history" new_publication_history
-    by unfold_locales (use publish.hyps in auto)
-  show ?case using publish.IH unfolding step.old.join_position_covers_responses_def step.new.join_position_covers_responses_def
-    by (auto simp: step.new_state_def )
-next
-  case (accept old_state new_state node publication_history)
-  interpret step: accept_step initial_configuration old_state new_state node publication_history
-    by unfold_locales (use accept.hyps in auto)
-  show ?case by (rule step.join_position_covers_responses_accept[OF accept.IH reachable_join_term_current[OF accept.hyps(1)]])
-next
-  case (commit old_state new_state leader publication_history)
-  interpret step: commit_step initial_configuration old_state new_state publication_history
-    by unfold_locales (use commit.hyps in auto)
-  show ?case using commit.IH unfolding step.old.join_position_covers_responses_def step.new.join_position_covers_responses_def
-    by (auto simp: step.new_state_def )
-next
-  case (apply_commit old_state new_state node)
-  interpret step: apply_commit_step initial_configuration old_state new_state node
-    by unfold_locales (use apply_commit.hyps in auto)
-  show ?case using apply_commit.IH unfolding step.old.join_position_covers_responses_def step.new.join_position_covers_responses_def
-    by (auto simp: step.new_state_def )
-qed
 
 lemma reachable_published_after_election_and_published_chain:
   assumes "dynamic_reachable state"
