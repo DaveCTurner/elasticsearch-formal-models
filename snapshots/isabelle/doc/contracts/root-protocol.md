@@ -123,6 +123,8 @@ must decide whether a rejected write counts as a written generation (the M2.5 re
 
 ## Existing model
 
+`Blob_Container_Store_Types.write_root_blob` states the root write by store type: `Atomic_root` is `write_blob_atomic` (A15, `write_root_blob_atomic`), `Direct_root` admits a partial `index-N` (`direct_root_may_leave_partial`). The root's format (`Repository_Format`) does not touch RP-G7: the resolution copies the bytes of a root forward whatever its version. No system theorem imports either theory.
+
 **The component** (`Root_Protocol_Contract`, `_Rely`, `_Steps`, `_Guarantees`; imports `Contract_Events`, `Boundary_Events`, `Cluster_State`,
 `Repository_Data`, `Repository_Data_References`). Positions `Claim_generation`, `Ensure_root_exists`, `Mark_root_corrupted`, `Write_root_blob`,
 `Commit_root`; the rules are `root_start_write_index_gen` to `root_set_safe_generation` and the reader `root_get_repository_data` (a relation, not a step).

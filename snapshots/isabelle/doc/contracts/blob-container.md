@@ -84,7 +84,7 @@ operations late, and the container does not distinguish it from any other.
 
 ## Open questions
 
-- Which repository types give atomic overwrite and conditional create (A9, RP-R2). Partly answered (M12.2, `steps/M12-2-java-notes.md`): the cloud stores replace the object atomically and protect a resumed read with `BlobVersionMismatchException`; the file store deletes then writes. Still open: whether the file store's failed overwrite should be fixed in the Java (A23, JAVA-17 candidate, Q9).
+- Which repository types give atomic overwrite and conditional create (A9, RP-R2). Partly answered (M12.2, `steps/M12-2-java-notes.md`): the cloud stores replace the object atomically and protect a resumed read with `BlobVersionMismatchException`; the file store deletes then writes. Still open: whether the file store's failed overwrite should be fixed in the Java (A23, JAVA-17 candidate, Q9). Modelled at the data level by `Blob_Container_Store_Types` (`write_blob_replacing`: `Atomic_replace` gives A23 as the theorem `atomic_replace_guard`, `Delete_then_write` is `write_blob_overwriting`; `write_root_blob`: `Atomic_root` is A15); no system rule is parameterized by it.
 - A listing that shows a deleted blob (the extra-name direction of A8/A10) is not modelled; the Java's callers ignore an absent blob on delete, and the strongly consistent stores do not show one.
 
 ## Which stores can leave a partial blob (M7.3, Java at the pinned commit)

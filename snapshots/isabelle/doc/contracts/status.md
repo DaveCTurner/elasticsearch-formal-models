@@ -334,7 +334,7 @@ M8.1 built `Remote_Reader_Contract` and `System_Remote_Reader` (a world beside `
 | M11 takeover | MT-G1 to MT-G5, MT-R1 to MT-R3 (not modelled), MT-R4 (assumed, A8); FN-R3, DC-R4, SH-R3 across sessions; A16; JAVA-11; Q1 | the new master's resolution of an old session's entries, a second instance of the master-side components |
 | M12 store weakening | BC-G2, SH-R4, FN-R5, RS-R4, RR-R5 (assumed, A9); A15, A17; A18 (JAVA-15, Q7: a store whose client completes a request after reporting failure); Q6; JAVA-4, JAVA-5 | atomic overwrites and reads; the file-system overwrite; late landing of other blobs; the stale root re-created below the safe generation |
 | M13 multiple repositories | MR-R1 (A7, now a hypothesis on the layout); OPEN-13 | registration and re-registration of a container are not modelled |
-| M14 format versions | none open as a row; the model fixes one repository format | rolling upgrade |
+| M14 format versions | OPEN-14 (one format in the system; JAVA-18 and A24 for the stale entry version) | rolling upgrade (vacuous at this commit) |
 | M16 | CS-G5, MT-G6; JAVA-7 | loss of the in-progress queues |
 | M17 | `create_indices_ok` (A11, JAVA-10, JAVA-12); RP-G1 (the cached `pending`) | the repository object's local view |
 | M18 | `restore_starts_safe` (A13, JAVA-9, JAVA-13, Q4): RS-R5, RR-R2, SIP-G7; the restores that outlive a delete | a restore that never fails for a missing object |
@@ -495,9 +495,9 @@ M12.1 closed the four takeover abstractions of M11 (OPEN-4 to OPEN-7) and OPEN-1
 | Id | Status | What | Milestone |
 | --- | --- | --- | --- |
 | OPEN-8 | open | The late writes of a dropped operation and of a departed node (A22, A19, A17 for non-root blobs) are assumptions, not steps. A zombie finalize or delete slot in `system_step` (about 30 theories, D123, reversal in D140) would discharge A22 and A19 together and let `remote_restore_fails_only_after_delete_or_rewrite` count zombie rewrites. | own step, or with M16 |
-| OPEN-9 | open | The extra-name direction of a listing (a blob deleted a moment ago still shown) is not modelled. Callers that delete what they list ignore an absent blob; the strongly consistent stores do not show one. Needs the store's history. | M14 (store types) or never |
-| OPEN-10 | open | A23 (JAVA-17 candidate, Q9): a failed overwrite on the file store destroys the listed snapshot's blob. The Java check 'is S already in the data' comes after the writes (`finalizeSnapshot` 1974-2100). A Java fix (read first, or write temp-then-move) removes A23; otherwise the destructive outcome is not modelled for the finalize. | Java; M14 if stores are typed |
-| OPEN-11 | open | `metadata_clear` makes the finalize start refuse a partial `snap-` blob that the Java would overwrite (the format writes use `failIfAlreadyExists=false`). A lost execution, not a safety gap (M12.1). | M14 |
+| OPEN-9 | open | The extra-name direction of a listing (a blob deleted a moment ago still shown) is not modelled. Callers that delete what they list ignore an absent blob; the strongly consistent stores do not show one. Needs the store's history. M14 typed the overwrite and the root write only: the typed store has no history, so this is unchanged. | never (the cloud stores list strongly; the file store misses only entries changing during the iteration) |
+| OPEN-10 | open | A23 (JAVA-17 candidate, Q9): a failed overwrite on the file store destroys the listed snapshot's blob. The Java check 'is S already in the data' comes after the writes (`finalizeSnapshot` 1974-2100). A Java fix (read first, or write temp-then-move) removes A23; otherwise the destructive outcome is not modelled for the finalize. | Java (a fix removes A23 for the file store); the typed theorem `atomic_replace_guard` covers the cloud stores at the data level only (M14) |
+| OPEN-11 | open | `metadata_clear` makes the finalize start refuse a partial `snap-` blob that the Java would overwrite (the format writes use `failIfAlreadyExists=false`). A lost execution, not a safety gap (M12.1). M14 did not change it: the typed store has no create path for the finalize. | none |
 | OPEN-12 | open | Whole contents of metadata blobs: the model has no torn content, only absent or short (`Partial_blob_content`) and a failed read. The checksum rejection is assumed to be total (the footer checksum, `ChecksumBlobStoreFormat.read` 125-190). | none |
 | OPEN-13 | open | Re-registering a container with its existing blobs and a fresh cluster state (unknown generation) is not a start of the model (`system_initial` has an empty store); unregistered keys are idle (the Java's `ensureRepositoryNotInUse` leaves no operation). | M16 |
 | OPEN-14 | open | The repository format version is not a field of the system state: the model has the single format at which every root write is lossless. `Repository_Format` states the version arithmetic and the loss of a stale entry (A24, JAVA-18, Q10); a version in the entries and in the data needs the ~30 theories of `system_step` (D123). OPEN-10 is a theorem for `Atomic_replace` (`atomic_replace_guard`) and stays A23 for `Delete_then_write`; the finalize rule is not parameterized by the store type. | M16 or never |
@@ -551,3 +551,33 @@ M13.1 built `Repositories_Service` and `Repositories_Headline` (D144). No existi
 3. The zombie and remote products give each key its own tenure or reader. A cluster-wide deposed master is a restriction of this, so the safety lifts stand; a theorem of the restriction is not needed unless a liveness-like statement (never in scope) is wanted.
 
 **For M14 to M18.** M14: a typed store or a format version per key is a field of the local system, so the world product and every lift are unchanged; a cross-repository statement would be new. M15: `physical_blob` is a function of the key and the name, so an overlapping layout cannot be expressed in it; the world has to become one shared store (a different state), which is the rewrite that D144 declined. M16: needs the start with unknown generation (OPEN-13 a), then JAVA-7 queue loss as a joint step. M17, M18: local, per key. No Java issue candidates.
+
+## M14-C: format versions and store types as evidence, and the open rows after M14
+
+M14.1 built `Repository_Format` and `Blob_Container_Store_Types` (data level; no theory imports them; M14-R changed no theory). The system theorems are unchanged.
+
+**Rows touched.**
+
+| Row | Status | Evidence | Note |
+| --- | --- | --- | --- |
+| BC-G2 (overwrite type) | proved for `Atomic_replace`; assumed (A23) for `Delete_then_write` | `Blob_Container_Store_Types`: `atomic_replace_old_blob_survives`, `atomic_replace_guard`, `delete_then_write_may_destroy`, `delete_then_write_not_survives`, `write_blob_overwriting_is_delete_then_write` | `atomic_replace_guard` needs the old blob to hold the name's content (a hypothesis) and is a statement about the typed store, not about the system rule: `finalize_write_metadata_blob_failed` keeps the A23 guard whatever the store. The theorem is nearly a case analysis of `write_blob_store_cases`. |
+| BC-G6 / A15 (root write type) | proved (typed) / assumed (system) | `write_root_blob_atomic`, `atomic_root_no_partial`, `direct_root_may_leave_partial` | `Direct_root` is never used by a rule; A15 is still the system's assumption. |
+| RP-G7 | proved (system, unchanged) | as before | The resolution copies a root forward byte for byte, so it is independent of the format. The M14 theories add nothing to it. |
+| Format rows (no contract id) | stated, data level | `Repository_Format`: `min_compatible_version_readable`, `min_compatible_version_covers_snapshot`, `format_independent_of_nodes`, `delete_advances_format`, `entry_version_lossless_after_delete` | Arithmetic over thresholds, easy by design. Verified against the Java: `min_compatible_version` matches `minCompatibleVersion` (unknown version gives 7.5, the node term is lowered by each snapshot). `format_independent_of_nodes` is about the written features, not the version number. |
+| FN-R5 | discharged (restated), unchanged | A9, A23 | Text now cites `atomic_replace_guard`; the system discharger is still the guard of the rule. |
+| A15, A23 | assumed | README rows updated | A23 is a theorem only for atomic stores and only at the data level. |
+| A24 | assumed | README; `entry_version_lossless_after_delete` states the gap | New. JAVA-18, Q10. Rare: needs snapshots older than 7.12 in the repository; practically unreachable on a repository created at 7.12 or later. |
+| OPEN-9 | open, now 'never' | see table above | The typed store has no history. |
+| OPEN-10 | open | see table above | Java fix, or the typed theorem for cloud stores. |
+| OPEN-11, OPEN-12 | open, unchanged | | OPEN-11 re-assigned from M14 to none. |
+| OPEN-14 | open | see table above | One format in the system state; the finalize rule is not parameterized by the store type. |
+
+**Counts.** No contract row changed status; the BC and RP tables keep their counts. New rows: A24 (assumed), the format rows (stated at the data level). Contradictions: none.
+
+**Rely conditions still undischarged.** As after M13-C. A23 and A24 belong to no contract row (proposal below).
+
+**Contract text fixed.** `blob-container.md` (open question and existing model), `finalizer.md` FN-R5, `root-protocol.md` Existing model, `fault-plan.md` (M14 row, state at close of M14).
+
+**Cut-point proposals (for the user; none applied).** (1) Add a guarantee 'FN-G: the root is written at a format that loses nothing the data holds' to `finalizer.md`, with A24 as its assumption, so the format has a contract row; today it is in none. (2) A23 and A24 are rely conditions of the finalizer on the store and on the delete: give them rows FN-R6 and FN-R7 rather than leaving them as free-standing assumptions. (3) M14's typed store is a parallel definition: if M15 to M18 need a store type in a system theorem, the finalize rule must be parameterised (about 30 theories).
+
+**For M15 to M18.** See `fault-plan.md`, 'State at the close of M14'.
