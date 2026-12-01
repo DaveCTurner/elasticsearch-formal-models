@@ -1080,4 +1080,72 @@ proof -
   qed
 qed
 
+
+lemma completed_while_executing:
+  assumes "executing_queued state" and "executing_deletion (deletions state)"
+    and "entry \<in> set (entries state)" and "completed entry"
+  shows "entry_shard_results entry = Map.empty"
+proof (rule ext)
+  fix key
+  show "entry_shard_results entry key = None"
+  proof (cases "shards entry key")
+    case None
+    then show ?thesis by (simp add: entry_shard_results_def)
+  next
+    case (Some status)
+    from assms(1)[unfolded executing_queued_def, rule_format, OF assms(2)] assms(3) Some
+    have "status = Shard_Snapshot_Status.Shard_queued" by blast
+    with Some assms(4) show ?thesis by (auto dest: completed_not_queued)
+  qed
+qed
+
+lemma delete_formation_ok:
+  assumes reachable: "system_reachable sys"
+    and agreement: "data_agreement sys"
+    and position: "system_delete sys = Some (Rewrite_shards run rewrite_map)"
+    and same: "system_sip sys' = system_sip sys" "system_created sys' = system_created sys"
+  shows "snapshots (remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run))
+           \<subseteq> system_created sys'"
+    and "\<forall>entry \<in> set (entries (system_sip sys')).
+           snapshot entry \<in> snapshots (remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run))
+           \<longrightarrow> completed entry
+               \<and> results_listed (remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run))
+                                (entry_shard_results entry)"
+proof -
+  note facts = agree_facts[OF reachable]
+  from agreement have created: "agree_created sys" and completed: "agree_completed sys"
+    by (simp_all add: data_agreement_def)
+  have old_play: "run_old run \<in> data_play sys"
+    using position by (auto simp: data_play_def delete_position_data_def)
+  from created old_play have "snapshots (run_old run) \<subseteq> system_created sys" by (simp add: agree_created_def)
+  then show "snapshots (remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run))
+               \<subseteq> system_created sys'"
+    using same by auto
+  from facts(4)[unfolded link_delete_slot_def, rule_format, OF position]
+  have "\<exists>expected. write_task (system_sip sys) = Write_deleting expected"
+    by (simp add: delete_position_emitting_def)
+  then obtain expected where "write_task (system_sip sys) = Write_deleting expected" by blast
+  with facts(10) have executing: "executing_deletion (deletions (system_sip sys))"
+    by (auto simp: exclusion_def write_slot_exclusion_def)
+  show "\<forall>entry \<in> set (entries (system_sip sys')).
+           snapshot entry \<in> snapshots (remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run))
+           \<longrightarrow> completed entry
+               \<and> results_listed (remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run))
+                                (entry_shard_results entry)"
+  proof (intro ballI impI)
+    fix entry
+    assume entry: "entry \<in> set (entries (system_sip sys'))"
+      and member: "snapshot entry \<in> snapshots (remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run))"
+    from member have "snapshot entry \<in> snapshots (run_old run)" by auto
+    with completed old_play entry same(1) have entry_completed: "completed entry"
+      by (auto simp: agree_completed_def)
+    from completed_while_executing[OF facts(11) executing _ entry_completed] entry same(1)
+    have "entry_shard_results entry = Map.empty" by simp
+    with entry_completed show "completed entry
+               \<and> results_listed (remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run))
+                                (entry_shard_results entry)"
+      by (simp add: results_listed_def)
+  qed
+qed
+
 end
