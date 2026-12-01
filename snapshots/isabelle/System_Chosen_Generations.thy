@@ -54,8 +54,8 @@ proof -
     and successes: "\<And>generation. Shard_Snapshot_Status.Shard_success generation \<in> set (chain key (entries state)) \<Longrightarrow> generation \<in> used"
     by blast+
   have "restart_copy state key = repository_shard_generations state key
-         \<or> (\<exists>generation. Shard_Snapshot_Status.Shard_success generation \<in> set (chain key (entries state))
-                         \<and> restart_copy state key = generation)"
+        \<or> (\<exists>generation. Shard_Snapshot_Status.Shard_success generation \<in> set (chain key (entries state))
+                        \<and> restart_copy state key = generation)"
     using latest_generation_cases[of "repository_shard_generations state key" "chain key (entries state)"]
     by (simp add: restart_copy_def inflight_generation_def)
   then show ?thesis

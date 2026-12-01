@@ -305,21 +305,23 @@ lemma restart_twin:
 proof -
   from assms have rs: "system_restart sys sys'" by (simp add: restarted_def)
   let ?twin = "sys\<lparr>
-      system_sip        := (system_sip sys)\<lparr>write_task := Write_idle\<rparr>,
-      system_root       := (system_root sys)\<lparr>
-        root_operation := None,
-        root_inflight  := root_inflight (system_root sys) \<union> takeover_inflight (system_root sys)
-      \<rparr>,
-      system_finalize   := None,
-      system_delete     := None,
-      system_orphans    := system_orphans sys
-                           \<union> takeover_orphans (system_finalize sys) (system_delete sys)
-                                 (system_store (system_common sys)),
-      system_unresolved := (if generation (system_metadata (system_common sys))
-                            < pending_generation (system_metadata (system_common sys))
-                         then system_unresolved sys \<union> takeover_failed_data sys
-                         else system_unresolved sys)
-    \<rparr>"
+    system_sip        := (system_sip sys)\<lparr>write_task := Write_idle\<rparr>,
+    system_root       := (system_root sys)\<lparr>
+      root_operation := None,
+      root_inflight  := root_inflight (system_root sys) \<union> takeover_inflight (system_root sys)
+    \<rparr>,
+    system_finalize   := None,
+    system_delete     := None,
+    system_orphans    := system_orphans sys
+                         \<union> takeover_orphans
+                               (system_finalize sys)
+                               (system_delete sys)
+                               (system_store (system_common sys)),
+    system_unresolved := (if generation (system_metadata (system_common sys))
+                          < pending_generation (system_metadata (system_common sys))
+                       then system_unresolved sys \<union> takeover_failed_data sys
+                       else system_unresolved sys)
+  \<rparr>"
   have "system_takeover sys ?twin" by simp
   moreover from rs have "system_root ?twin = system_root sys'" "system_finalize ?twin = system_finalize sys'"
     "system_delete ?twin = system_delete sys'" "system_unresolved ?twin = system_unresolved sys'"

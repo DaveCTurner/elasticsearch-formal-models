@@ -125,7 +125,8 @@ lemma live_entries_created_initial:
 lemma system_step_sip_created:
   assumes "system_step participants sys sys'"
   shows "(system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys)
-         \<or> ((system_takeover sys sys' \<or> system_restart sys sys') \<and> system_created sys' = system_created sys)
+         \<or> ((system_takeover sys sys' \<or> system_restart sys sys')
+            \<and> system_created sys' = system_created sys)
          \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                     \<and> system_created sys' = system_created sys \<union> event_snapshots event)"
   using assms
@@ -139,7 +140,8 @@ proof (elim disjE)
   assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
   with assms(1) show ?thesis by (simp add: live_entries_created_def)
 next
-  assume "(system_takeover sys sys' \<or> system_restart sys sys') \<and> system_created sys' = system_created sys"
+  assume "(system_takeover sys sys' \<or> system_restart sys sys')
+          \<and> system_created sys' = system_created sys"
   with assms(1) show ?thesis
     by (auto simp: live_entries_created_def entry_snapshots_def system_takeover_def)
 next

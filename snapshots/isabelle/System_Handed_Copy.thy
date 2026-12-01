@@ -81,7 +81,8 @@ next
   with unheld show ?thesis by (simp add: shard_held_def same_except_slot_def)
 next
   case False
-  from system_step_sip_generations[OF step False not_restart] obtain event where
+  from system_step_sip_generations[OF step False not_restart]
+  obtain event where
     sstep: "sip_step (system_sip sys) event (system_sip sys')"
     and reported: "\<forall>snapshot_id index shard generation.
           event = Some (Receive_shard_result
@@ -364,10 +365,8 @@ next
   with holder show ?thesis by (auto simp: same_except_slot_def completed_holder_def)
 next
   case False
-  from system_step_sip_generations[OF step False not_restart] obtain event where sstep: "sip_step
-                                                                                 (system_sip sys)
-                                                                                 event
-                                                                                 (system_sip sys')"
+  from system_step_sip_generations[OF step False not_restart]
+  obtain event where sstep: "sip_step (system_sip sys) event (system_sip sys')"
     by blast
   show ?thesis
   proof (cases "\<exists>snapshot_id reported. event = Some (Receive_finalize_response (Finalize_done snapshot_id reported))")
@@ -629,15 +628,20 @@ text \<open>
 
 lemma chain_gens_present:
   assumes held_ok: "link_held_ok sys"
-  shows "gens_present (system_store (system_common sys)) key (repository_shard_generations (system_sip sys) key)
-           (entries (system_sip sys))"
+  shows "gens_present
+             (system_store (system_common sys))
+             key
+             (repository_shard_generations (system_sip sys) key)
+             (entries (system_sip sys))"
   unfolding gens_present_def
 proof (intro conjI ballI allI impI)
   have "shard_held (system_sip sys) key (repository_shard_generations (system_sip sys) key)"
     by (simp add: shard_held_def)
   from shard_held_present[OF held_ok this]
-  show "generation_entries (system_store (system_common sys)) key
-          (repository_shard_generations (system_sip sys) key) \<noteq> None" .
+  show "generation_entries
+            (system_store (system_common sys))
+            key
+            (repository_shard_generations (system_sip sys) key) \<noteq> None" .
 next
   fix entry other_gen
   assume in_list: "entry \<in> set (entries (system_sip sys))"
@@ -654,9 +658,15 @@ text \<open>
 
 lemma restart_copy_extends:
   assumes chain: "link_shard_chain sys" and held_ok: "link_held_ok sys"
-  shows "generation_extends (system_store (system_common sys)) key
-           (repository_shard_generations (system_sip sys) key) (restart_copy (system_sip sys) key)"
-    and "generation_entries (system_store (system_common sys)) key (restart_copy (system_sip sys) key) \<noteq> None"
+  shows "generation_extends
+             (system_store (system_common sys))
+             key
+             (repository_shard_generations (system_sip sys) key)
+             (restart_copy (system_sip sys) key)"
+    and "generation_entries
+             (system_store (system_common sys))
+             key
+             (restart_copy (system_sip sys) key) \<noteq> None"
 proof -
   let ?store = "system_store (system_common sys)"
   from chain have ok: "shard_chain_ok ?store key (repository_shard_generations (system_sip sys) key)
@@ -664,7 +674,10 @@ proof -
     unfolding link_shard_chain_def by metis
   note gens = chain_gens_present[OF held_ok, of key]
   have end_eq: "restart_copy (system_sip sys) key
-        = shard_chain_end key (repository_shard_generations (system_sip sys) key) (entries (system_sip sys))"
+        = shard_chain_end
+              key
+              (repository_shard_generations (system_sip sys) key)
+              (entries (system_sip sys))"
     by (rule restart_copy_end)
   from shard_chain_ok_extends_end[OF ok gens] end_eq
   show "generation_extends ?store key (repository_shard_generations (system_sip sys) key)
@@ -681,7 +694,11 @@ text \<open>
 lemma restart_copy_extends_holder:
   assumes chain: "link_shard_chain sys" and held_ok: "link_held_ok sys"
     and holder: "completed_holder (system_sip sys) key shard_gen"
-  shows "generation_extends (system_store (system_common sys)) key shard_gen (restart_copy (system_sip sys) key)"
+  shows "generation_extends
+             (system_store (system_common sys))
+             key
+             shard_gen
+             (restart_copy (system_sip sys) key)"
 proof -
   let ?store = "system_store (system_common sys)"
   from holder obtain earlier_entries holder_entry later_entries where
@@ -695,8 +712,12 @@ proof -
   with split have ok: "shard_chain_ok ?store key (repository_shard_generations (system_sip sys) key)
                          (earlier_entries @ holder_entry # later_entries)" by simp
   from shard_chain_end_no_success[OF none_before, of "repository_shard_generations (system_sip sys) key"]
-  have at_holder: "shard_chain_end key (repository_shard_generations (system_sip sys) key) earlier_entries
-                     = repository_shard_generations (system_sip sys) key" .
+  have at_holder: "shard_chain_end
+                       key
+                       (repository_shard_generations (system_sip sys) key)
+                       earlier_entries
+                   =
+                    repository_shard_generations (system_sip sys) key" .
   from ok at_holder success have ok_rest: "shard_chain_ok ?store key shard_gen later_entries"
     by (simp add: shard_chain_ok_append)
   note gens = chain_gens_present[OF held_ok, of key]
@@ -723,7 +744,11 @@ lemma restart_copy_extends_success:
   assumes chain: "link_shard_chain sys" and held_ok: "link_held_ok sys"
     and member: "entry \<in> set (entries (system_sip sys))"
     and success: "shards entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
-  shows "generation_extends (system_store (system_common sys)) key shard_gen (restart_copy (system_sip sys) key)"
+  shows "generation_extends
+             (system_store (system_common sys))
+             key
+             shard_gen
+             (restart_copy (system_sip sys) key)"
 proof -
   let ?store = "system_store (system_common sys)"
   from member obtain before after where split: "entries (system_sip sys) = before @ entry # after"
@@ -778,25 +803,39 @@ proof -
     from old[unfolded copy_related_def] show ?thesis
     proof (elim disjE conjE)
       assume copy_eq: "repository_shard_generations (system_sip sys) key = shard_gen"
-      from extends_copy(1) copy_eq have "generation_extends (system_store (system_common sys)) key shard_gen
-                                           (restart_copy (system_sip sys) key)" by simp
+      from extends_copy(1) copy_eq have "generation_extends
+                                             (system_store (system_common sys))
+                                             key
+                                             shard_gen
+                                             (restart_copy (system_sip sys) key)" by simp
       with unheld' copy' store' show ?thesis by (auto simp: copy_related_def)
     next
-      assume ext: "generation_extends (system_store (system_common sys)) key shard_gen
-                     (repository_shard_generations (system_sip sys) key)"
+      assume ext: "generation_extends
+                       (system_store (system_common sys))
+                       key
+                       shard_gen
+                       (repository_shard_generations (system_sip sys) key)"
         and unheld: "unheld_generation (system_sip sys) key shard_gen"
-      from gens have present: "generation_entries (system_store (system_common sys)) key
-                                 (repository_shard_generations (system_sip sys) key) \<noteq> None"
+      from gens have present: "generation_entries
+                                   (system_store (system_common sys))
+                                   key
+                                   (repository_shard_generations (system_sip sys) key) \<noteq> None"
         unfolding gens_present_def by blast
       from generation_extends_trans[OF ext extends_copy(1) present]
-      have "generation_extends (system_store (system_common sys)) key shard_gen
-              (restart_copy (system_sip sys) key)" .
+      have "generation_extends
+                (system_store (system_common sys))
+                key
+                shard_gen
+                (restart_copy (system_sip sys) key)" .
       with unheld' copy' store' show ?thesis by (auto simp: copy_related_def)
     next
       assume holder: "completed_holder (system_sip sys) key shard_gen"
       from restart_copy_extends_holder[OF chain held_ok holder]
-      have "generation_extends (system_store (system_common sys)) key shard_gen
-              (restart_copy (system_sip sys) key)" .
+      have "generation_extends
+                (system_store (system_common sys))
+                key
+                shard_gen
+                (restart_copy (system_sip sys) key)" .
       with unheld' copy' store' show ?thesis by (auto simp: copy_related_def)
     qed
   qed
@@ -833,7 +872,8 @@ proof (intro allI impI)
     note eff = restarted_effects[OF True]
     from at' eff(1,2) at have "data' = data_before"
       using safe_data_same[OF guarantee roots step at eff(1)] by simp
-    with copy_related_restart[OF chain held_ok True hand] show ?thesis by simp
+    with copy_related_restart[OF chain held_ok True hand]
+    show ?thesis by simp
   next
     case False
     then have not_restart: "\<not> restarted sys sys'" by simp
@@ -858,7 +898,8 @@ proof (intro allI impI)
                              (delete_done_shard_generations data_before key)"
         and not_copy: "repository_shard_generations (system_sip sys) key \<noteq> delete_done_shard_generations data_before key"
         by simp_all
-      from system_step_copy_cases_other[OF step not_restart] show ?thesis
+      from system_step_copy_cases_other[OF step not_restart]
+      show ?thesis
       proof (elim disjE)
         assume same: "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
                       \<and> safe_generation (system_sip sys') = safe_generation (system_sip sys)"
@@ -1077,7 +1118,8 @@ proof (intro allI impI)
                          (delete_done_shard_generations data' key))
                   \<or> copy_related sys' key (delete_done_shard_generations data' key)"
       proof -
-      from system_step_copy_cases_other[OF step not_restart] show ?thesis
+      from system_step_copy_cases_other[OF step not_restart]
+      show ?thesis
   proof (elim disjE)
     assume same: "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
                   \<and> safe_generation (system_sip sys') = safe_generation (system_sip sys)"

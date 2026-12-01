@@ -590,9 +590,9 @@ next
   next
     assume rs: "system_restart sys sys'"
     then have root: "system_root sys' = (system_root sys)\<lparr>
-        root_operation := None,
-        root_inflight  := root_inflight (system_root sys) \<union> takeover_inflight (system_root sys)
-      \<rparr>"
+      root_operation := None,
+      root_inflight  := root_inflight (system_root sys) \<union> takeover_inflight (system_root sys)
+    \<rparr>"
       and view: "root_view (system_common sys') = root_view (system_common sys)"
       by simp_all
     from member have "blob_name \<in> root_protects ((system_root sys)\<lparr>

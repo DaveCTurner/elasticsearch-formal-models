@@ -1105,7 +1105,7 @@ proof -
         by (auto simp: link_history_sound_def)
       have "entry_snapshots (system_sip sys') = {}" using eff(5) by (simp add: entry_snapshots_def)
       with sound0 inj0 eff(2) show "history_sound (system_store (system_common sys')) data
-            \<and> inj_on snapshot_name_of (snapshots data \<union> entry_snapshots (system_sip sys'))"
+                                    \<and> inj_on snapshot_name_of (snapshots data \<union> entry_snapshots (system_sip sys'))"
         by (auto intro: inj_on_subset[OF inj0])
     qed
   qed

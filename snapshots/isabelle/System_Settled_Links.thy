@@ -1090,7 +1090,8 @@ proof (cases "system_restart sys sys'")
   then show ?thesis by (simp add: link_shard_blobs_def)
 next
   case False
-  from link_shard_blobs_step_not_restart[OF assms False] show ?thesis .
+  from link_shard_blobs_step_not_restart[OF assms False]
+  show ?thesis .
 qed
 
 

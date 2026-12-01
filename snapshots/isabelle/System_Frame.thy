@@ -156,8 +156,15 @@ text \<open>
 
 lemma sip_guarantee_restart:
   "sip_guarantee
-     \<lparr>entries = [], deletions = [], cleanup = None, restores = [], write_task = Write_idle,
-        safe_generation = safe_generation_value, repository_shard_generations = copy\<rparr> ()"
+     \<lparr>
+       entries                      = [],
+       deletions                    = [],
+       cleanup                      = None,
+       restores                     = [],
+       write_task                   = Write_idle,
+       safe_generation              = safe_generation_value,
+       repository_shard_generations = copy
+     \<rparr> ()"
   by (simp add: sip_guarantee_def queueing_def shard_queueing_def queued_shards_follow_active_def
       generation_hand_over_def distinct_snapshots_def executing_queued_def exclusion_def
       deletion_queue_shape_def delete_excludes_work_def write_slot_exclusion_def

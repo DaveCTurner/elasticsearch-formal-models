@@ -5,3 +5,11 @@ System_Metadata_Whole
 System_Delete_Safety
 System_Concurrent_Safety
 System_Scheduling_Safety
+System_Restore_Safety
+System_Generation_Safety
+System_Data_Agreement
+System_Headline
+System_Failed_Shards
+System_Zombies
+Remote_Reader_Contract
+System_Remote_Reader

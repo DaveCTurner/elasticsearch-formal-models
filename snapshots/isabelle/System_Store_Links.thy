@@ -575,7 +575,8 @@ lemma system_step_minted:
   shows "(system_sip sys' = system_sip sys \<and> system_minted_indices sys' = system_minted_indices sys)
          \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                     \<and> system_minted_indices sys' = system_minted_indices sys \<union> event_indices event)
-         \<or> ((system_takeover sys sys' \<or> system_restart sys sys') \<and> system_minted_indices sys' = system_minted_indices sys)"
+         \<or> ((system_takeover sys sys' \<or> system_restart sys sys')
+            \<and> system_minted_indices sys' = system_minted_indices sys)"
   using assms
   by (cases rule: system_step.cases) (auto simp: event_indices_def)
 
@@ -595,7 +596,8 @@ next
   show ?thesis
     by (auto simp: link_entries_minted_def)
 next
-  assume "(system_takeover sys sys' \<or> system_restart sys sys') \<and> system_minted_indices sys' = system_minted_indices sys"
+  assume "(system_takeover sys sys' \<or> system_restart sys sys')
+          \<and> system_minted_indices sys' = system_minted_indices sys"
   then have kept: "system_minted_indices sys' = system_minted_indices sys"
     and either_change: "system_takeover sys sys' \<or> system_restart sys sys'" by blast+
   from either_change show ?thesis

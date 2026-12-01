@@ -297,7 +297,8 @@ next
   next
     case False
     then have not_restart: "\<not> restarted sys sys'" by simp
-  from system_step_restore_cases'[OF step True not_restart] show ?thesis
+  from system_step_restore_cases'[OF step True not_restart]
+  show ?thesis
   proof
     assume "\<exists>shared'. restore_step
                           (system_restore sys)

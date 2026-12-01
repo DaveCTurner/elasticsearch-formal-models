@@ -448,13 +448,14 @@ lemma copy_related_keep:
   shows "copy_related sys' key shard_gen"
 proof (cases "restarted sys sys'")
   case True
-  from copy_related_restart[OF chain held_ok True related] show ?thesis .
+  from copy_related_restart[OF chain held_ok True related]
+  show ?thesis .
 next
   case False
   then have not_restart: "\<not> restarted sys sys'" by simp
   show ?thesis
   proof (cases "completed_holder (system_sip sys) key shard_gen
-              \<and> repository_shard_generations (system_sip sys) key \<noteq> shard_gen")
+                \<and> repository_shard_generations (system_sip sys) key \<noteq> shard_gen")
   case True
   then have holder: "completed_holder (system_sip sys) key shard_gen"
     and not_copy: "repository_shard_generations (system_sip sys) key \<noteq> shard_gen" by simp_all
@@ -563,16 +564,17 @@ proof (intro allI impI)
       show "copy_related sys' key (delete_done_shard_generations member_data key)"
       proof (cases "restarted sys sys'")
         case True
-        from copy_related_restart[OF chain held_ok True rest[rule_format, of key]] show ?thesis .
+        from copy_related_restart[OF chain held_ok True rest[rule_format, of key]]
+        show ?thesis .
       next
         case False
         from moves False have cases: "repository_shard_generations (system_sip sys') key = repository_shard_generations (system_sip sys) key
-                              \<or> (\<exists>snapshot_id sip_after.
-                                    sip_step
-                                        (system_sip sys)
-                                        (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
-                                        sip_after
-                                    \<and> system_sip sys' = sip_after)"
+                                      \<or> (\<exists>snapshot_id sip_after.
+                                            sip_step
+                                                (system_sip sys)
+                                                (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+                                                sip_after
+                                            \<and> system_sip sys' = sip_after)"
           by auto
         from copy_related_keep[OF guarantee chain held_ok chosen step data_used_generation[OF used, of key]
             rest[rule_format, of key] cases]

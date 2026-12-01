@@ -543,13 +543,12 @@ text \<open>
 \<close>
 
 definition restart_copy :: "sip_state \<Rightarrow> shard_key \<Rightarrow> shard_generation"
-  where "restart_copy state key =
-    inflight_generation (repository_shard_generations state) (entries state) key"
+  where "restart_copy state key
+         = inflight_generation (repository_shard_generations state) (entries state) key"
 
 definition restart_handed :: "sip_state \<Rightarrow> (shard_key \<times> shard_generation) set"
   where "restart_handed state =
-    {(key, restart_copy state key) | key.
-       restart_copy state key \<noteq> repository_shard_generations state key}"
+    {(key, restart_copy state key) | key. restart_copy state key \<noteq> repository_shard_generations state key}"
 
 definition system_restart :: "system \<Rightarrow> system \<Rightarrow> bool"
   where "system_restart sys sys' \<longleftrightarrow>
