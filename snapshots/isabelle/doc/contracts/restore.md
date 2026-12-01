@@ -1,6 +1,6 @@
 # Restore (RS)
 
-Status: modelled for the happy path (M6: `System_Restore_Safety`) as a primary component (`Restore_Snapshot_*`, `Restore_Service`) composed in the system, where RS-R2 to RS-R5 are discharged; not modelled: a failed read, the in-use marker as a cluster-state field (it is the event `Restore_marker_sent`, joint with SIP's `RestoreInProgress`), searchable snapshots. Subsystem layer. A read-only subsystem.
+Status: modelled for the happy path (M6: `System_Restore_Safety`) as a primary component (`Restore_Snapshot_*`, `Restore_Service`) composed in the system, where RS-R2 to RS-R5 are discharged; a read may fail cleanly and ends the run (M12.2: `Read_failed`, `restore_read_fails`); not modelled: the in-use marker as a cluster-state field (it is the event `Restore_marker_sent`, joint with SIP's `RestoreInProgress`), searchable snapshots. Subsystem layer. A read-only subsystem.
 Per-row status: [status.md](status.md).
 
 ## Java
@@ -43,14 +43,14 @@ shard-level `snap-S.dat` of its shard and the non-virtual data blobs it names, c
 - **RS-G1 (read-only).** It writes and deletes nothing, and changes no cluster-state field except its own in-use
   marker.
 - **RS-G2 (reads succeed).** If `S` is restorable in the data of the safe generation when the restore starts,
-  and `S` is not deleted while the restore is in progress, every read the restore performs finds its blob.
+  and `S` is not deleted while the restore is in progress, every read the restore performs finds its blob, or fails cleanly while a finalize rewrites the metadata of `S` (the file store's overwrite window, `BlobVersionMismatchException`; M12.2). A failed read ends the run (`restore_read_fails`, `restore_finish_guarantee`); the guarantee proved is that the next read's blob is present (`rs_g2_read_finds_blob`), not that the read returns.
 - **RS-G3 (read kinds).** The blobs it reads are the derived-name blobs of `S`, the index metadata blobs of `S`'s
   indices, and the data blobs named by `S`'s shard-level `snap-` blobs. These kinds are disjoint from the kinds the
   finalize cleanup removes (root generation blobs and shard generation blobs).
 - **RS-G4 (any number).** Any number of restores may be in progress at once, with each other and with snapshot
   operations, since none writes.
 - **RS-G5 (metadata may change).** The metadata blobs of `S` may be replaced by another valid capture between two
-  restores of `S` (A9, JAVA-5). That is accepted: it is not a violation.
+  restores of `S` (A9, JAVA-5). That is accepted: it is not a violation. In the model a replacement is a rewrite of the same content (A22, `metadata_clear`), and the window makes a read fail (BC-G2).
 
 ## Rely conditions
 
@@ -62,7 +62,7 @@ shard-level `snap-S.dat` of its shard and the non-virtual data blobs it names, c
   **Java gap (JAVA-9, D17):** the Java's master reads the data before the task that sets the marker; the model's guard `restore_starts_safe` hides the failure.
 - **RS-R3 (no removal of read kinds).** No removal task deletes a blob of the kinds a restore reads while the
   snapshot is in use. Discharged by: DC-G2, DC-G6.
-- **RS-R4 (atomic reads).** A9. Discharged by: BC-G2.
+- **RS-R4 (whole contents or a clean failure).** A read returns the content of one version of the blob or fails; it never returns a mixture. Was A9 (atomic reads), restated in M12.2. Discharged by: BC-G2 (`restore_read_iff`, `restore_read_fails`).
 - **RS-R5 (safe generation read).** The data a restore resolves its snapshot in is the data of the safe generation *at the step that records the restore*. In the component the generation of `restore_start` is a parameter; the system fixes it by the guard `restore_starts_safe`
   (D42; D68 removed its equality conjunct because the register and the safe generation never differ). RP-G8 says only that the master's *read* is of the safe generation; a read that is one commit behind by the time the restore is recorded is JAVA-9 (assumed fixed, as a Java change) and is
   what M18 models. Discharged by: RP-G8 and the guard (assumption JAVA-9).
@@ -102,7 +102,7 @@ as in the Java.
 
 ## Assumptions and Java issues this contract depends on (M6-C)
 
-A9 (RS-R4: metadata blobs are replaced atomically by another valid capture, RS-G5), **JAVA-9** (a restore reads the data of the master's safe generation before it sets the in-use marker; encoded as the guard `restore_starts_safe`, which hides the Java's failure outcome; settled in M18), A3 and JAVA-8 (RS-R3 through the delete's protected set). The use-case theorems `restore_reads_present_blobs` and `restore_footprint_present_and_kept` hold for the executions in which the guard holds.
+A9 (RS-R4, RS-G5: metadata blobs are replaced by another valid capture; since M12.2 a read that overlaps the replacement may fail, and A23 keeps a failed overwrite from destroying the blob), **JAVA-9** (a restore reads the data of the master's safe generation before it sets the in-use marker; encoded as the guard `restore_starts_safe`, which hides the Java's failure outcome; settled in M18), A3 and JAVA-8 (RS-R3 through the delete's protected set). The use-case theorems `restore_reads_present_blobs` and `restore_footprint_present_and_kept` hold for the executions in which the guard holds.
 
 ## Faults (M7.1)
 

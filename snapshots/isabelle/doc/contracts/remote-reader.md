@@ -23,8 +23,7 @@ may much later read the blobs of a snapshot in it.
 ## Events in
 
 - **`observe`**: find a generation `g` **by listing the repository root** and taking the highest
-  `index-<generation>` in the listing. A stale listing is allowed (A8 applies only to the writing cluster's
-  recovery), so `g` is a generation that was written and was present at some time, not necessarily the latest and
+  `index-<generation>` in the listing. A stale listing is allowed (the listing is the root blobs of the store at some instant, A10 as restated in M12.2: `world_history`; A8 is released for the model and never applied to the reader), so `g` is a generation that was written and was present at some time, not necessarily the latest and
   possibly written but not committed. Under A10 this finds a *valid* root: reading it either fails cleanly (the
   blob has been removed since) or returns data that is intact (RP-G8). `index.latest` is excluded from the model
   until much later.
@@ -39,10 +38,10 @@ may much later read the blobs of a snapshot in it.
 
 - **RR-G1 (read-only).** It writes and deletes nothing.
 - **RR-G2 (observed snapshots stay restorable).** If it has read a generation `g` whose data contains `S`, then it
-  can restore `S` at any later time, as long as no delete of `S` has started.
+  can restore `S` at any later time, as long as no delete of `S` has started **and no finalize is rewriting the metadata of `S`** (M12.2, D143: the restore's read may fail in the overwrite window; `remote_restore_fails_only_after_delete_or_rewrite`). The data read stays restorable in the store (`remote_observed_snapshot_restorable`).
 - **RR-G3 (clean failure).** After a delete of `S` has started, a read of one of `S`'s blobs, or of a removed root
   blob, either fails (a blob is missing) or returns correct content. It never returns the content of a different
-  blob. This follows from write-once names, atomic reads (A9), and content identity.
+  blob. This follows from write-once names, whole contents or a failed read (A9 restated, BC-G2), and content identity.
 - **RR-G4 (any stale view).** RR-G2 holds for any generation that was ever written, not only the safe one,
   including a generation that was written but not committed.
 
@@ -56,7 +55,7 @@ may much later read the blobs of a snapshot in it.
   without that snapshot is committed. Discharged by: DC-G4, DC-G1, DC-G6.
 - **RR-R4 (no retention window needed).** The remote does not need old root generations to stay: its read of a
   removed root fails cleanly (RR-G3). Discharged by: DC-G7.
-- **RR-R5 (atomic reads).** A9. Discharged by: BC-G2.
+- **RR-R5 (whole contents or a clean failure).** Was A9 (atomic reads), restated in M12.2. The reader reads `index-<generation>`, which is create-if-absent and never overwritten (A15, A18). Discharged by: BC-G2.
 - **RR-R6 (blobs of observed snapshots stay).** The blobs of a snapshot not being deleted are present. Discharged
   by: FN-G1, DC-G2.
 
@@ -85,6 +84,6 @@ writing cluster is covered by RP.
 - `index.latest` (the Java fallback when listing is unsupported, for example a URL repository) is excluded until
   much later because a stuck master can overwrite it with an older number (A10). Whether a read of an absent root
   is always a clean failure on every repository type.
-- The best-effort listing on a store with a weaker listing guarantee than A8.
+- The best-effort listing on a store with a weaker listing guarantee than A8: answered for the model (M12.2): the reader uses the highest root of some instant, and a listing that misses roots is within it; a listing that shows a root removed long ago is the one hazard A18 guards.
 
 **M12.2.** The reader's restore may also fail while a finalize is rewriting the metadata of the snapshot (the file store's delete-then-write overwrite, or a resumed cloud read that finds another version): `reader_step` has a fourth disjunct, the world keeps the ghost `world_rewritten` (the snapshots a finalize has been at `Write_snapshot_metadata` for in some state), and `remote_restore_fails_only_after_delete_or_rewrite` replaces `remote_restore_fails_only_after_delete`. The theorem `remote_observed_snapshot_restorable` (the data the reader read is restorable in the store, no delete ever started) is unchanged: the store holds whole contents (A23).
