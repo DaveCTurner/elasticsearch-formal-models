@@ -159,7 +159,7 @@ proof -
               \<and> system_created sys' = system_created sys
               \<and> Finalize_component \<in> participants
               \<and> Delete_component \<in> participants"
-      with created started show ?thesis by simp
+      with created started show ?thesis by auto
     next
       assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                       \<and> system_created sys' = system_created sys \<union> event_snapshots event
@@ -306,7 +306,7 @@ next
     from fstep assms(2) eq show ?thesis
       by (cases request)
          (auto simp: finalizer_step_def finalize_emit_cleanup_list_def split: finalize_position.splits)
-  qed auto
+  qed (auto simp: entry_snapshots_def)
 qed
 
 text \<open>
@@ -332,7 +332,7 @@ proof -
             \<and> system_created sys' = system_created sys
             \<and> Finalize_component \<in> participants
             \<and> Delete_component \<in> participants"
-    with assms(1,2) show ?thesis by simp
+    with assms(1,2) show ?thesis by auto
   next
     assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                     \<and> system_created sys' = system_created sys \<union> event_snapshots event
@@ -403,7 +403,7 @@ next
           \<and> system_created sys' = system_created sys
           \<and> Finalize_component \<in> participants
           \<and> Delete_component \<in> participants"
-  with assms(2) show ?thesis by simp
+  with assms(2) show ?thesis by (auto simp: entry_snapshots_def)
 next
   assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                   \<and> system_created sys' = system_created sys \<union> event_snapshots event

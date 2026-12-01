@@ -682,7 +682,7 @@ proof (cases "Finalize_component \<in> participants")
               \<and> system_created sys' = system_created sys
               \<and> Finalize_component \<in> participants
               \<and> Delete_component \<in> participants"
-      with False show ?thesis by simp
+      with False show ?thesis by (auto simp: entry_snapshots_def)
     next
       assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                       \<and> system_created sys' = system_created sys \<union> event_snapshots event
@@ -879,7 +879,7 @@ proof (cases "Delete_component \<in> participants")
               \<and> system_created sys' = system_created sys
               \<and> Finalize_component \<in> participants
               \<and> Delete_component \<in> participants"
-      with False show ?thesis by simp
+      with False show ?thesis by (auto simp: entry_snapshots_def)
     next
       assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                       \<and> system_created sys' = system_created sys \<union> event_snapshots event

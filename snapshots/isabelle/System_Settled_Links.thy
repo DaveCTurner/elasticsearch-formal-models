@@ -1028,7 +1028,7 @@ proof -
                 \<and> system_created sys' = system_created sys
                 \<and> Finalize_component \<in> participants
                 \<and> Delete_component \<in> participants"
-        with settled show ?thesis by simp
+        with settled show ?thesis by (auto simp: entry_snapshots_def)
       next
         assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                         \<and> system_created sys' = system_created sys \<union> event_snapshots event
