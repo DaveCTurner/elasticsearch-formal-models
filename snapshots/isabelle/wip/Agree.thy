@@ -957,4 +957,127 @@ proof -
   from ordered_pairs[OF distinct this assms(3,4,5)] show ?thesis .
 qed
 
+
+lemma snapshots_finalize_add_snapshot:
+  "snapshots (finalize_add_snapshot snapshot_id results metas existing) \<subseteq> insert snapshot_id (snapshots existing)"
+  by (auto simp: finalize_add_snapshot_def add_snapshot_def)
+
+lemma finalize_formation_ok:
+  assumes reachable: "system_reachable sys" "system_reachable sys'"
+    and agreement: "data_agreement sys"
+    and position: "system_finalize sys = Some (Write_snapshot_metadata snapshot_id results expected existing metas {})"
+    and position': "system_finalize sys' = Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)"
+    and same: "system_sip sys' = system_sip sys" "system_created sys' = system_created sys"
+  shows "snapshots new_data \<subseteq> system_created sys'"
+    and "\<forall>entry \<in> set (entries (system_sip sys')). snapshot entry \<in> snapshots new_data
+            \<longrightarrow> completed entry \<and> results_listed new_data (entry_shard_results entry)"
+proof -
+  note facts = agree_facts[OF reachable(1)] and facts' = agree_facts[OF reachable(2)]
+  from agreement have created: "agree_created sys" and completed: "agree_completed sys"
+    and listed: "agree_listed sys" and ordered: "agree_ordered sys" by (simp_all add: data_agreement_def)
+  have existing_play: "existing \<in> data_play sys"
+    using position by (auto simp: data_play_def finalize_position_data_def)
+  from facts'(5)[unfolded link_finalize_data_def, THEN conjunct2, rule_format, OF position']
+  have from_entry: "finalize_data_from_entry (system_sip sys') snapshot_id existing new_data" by blast
+  from from_entry[unfolded finalize_data_from_entry_def] obtain finalized where
+    finalized: "finalized \<in> set (entries (system_sip sys'))" "snapshot finalized = snapshot_id" "completed finalized"
+    and gens: "\<forall>key. delete_done_shard_generations new_data key =
+                 (case shards finalized key of
+                    Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
+                  | _ \<Rightarrow> delete_done_shard_generations existing key)"
+    and new_eq: "\<exists>new_metas. new_data = finalize_add_snapshot snapshot_id (entry_shard_results finalized) new_metas existing"
+    by blast
+  from new_eq obtain new_metas where new_eq: "new_data = finalize_add_snapshot snapshot_id (entry_shard_results finalized) new_metas existing" by blast
+  have subset: "snapshots new_data \<subseteq> insert snapshot_id (snapshots existing)"
+    using snapshots_finalize_add_snapshot new_eq by blast
+  have snapshot_created: "snapshot_id \<in> system_created sys"
+    using facts(8)[unfolded link_finalize_created_def, rule_format, OF position] by simp
+  from created existing_play have "snapshots existing \<subseteq> system_created sys" by (simp add: agree_created_def)
+  with subset snapshot_created same show "snapshots new_data \<subseteq> system_created sys'" by auto
+  show "\<forall>entry \<in> set (entries (system_sip sys')). snapshot entry \<in> snapshots new_data
+            \<longrightarrow> completed entry \<and> results_listed new_data (entry_shard_results entry)"
+  proof (intro ballI impI)
+    fix entry
+    assume entry: "entry \<in> set (entries (system_sip sys'))" and member: "snapshot entry \<in> snapshots new_data"
+    from subset member have "snapshot entry = snapshot_id \<or> snapshot entry \<in> snapshots existing" by auto
+    then show "completed entry \<and> results_listed new_data (entry_shard_results entry)"
+    proof
+      assume "snapshot entry = snapshot_id"
+      with entry finalized have entry_is: "entry = finalized"
+        using facts'(12) by (auto simp: distinct_snapshots_def dest: distinct_map[THEN iffD1, THEN conjunct2, THEN inj_onD])
+      have "results_listed new_data (entry_shard_results finalized)"
+        unfolding results_listed_delete_done
+      proof (intro allI impI)
+        fix key shard_gen
+        assume "entry_shard_results finalized key = Some shard_gen"
+        then have "shards finalized key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+          by (auto simp: entry_shard_results_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+        with gens[rule_format, of key] show "delete_done_shard_generations new_data key = shard_gen" by simp
+      qed
+      with entry_is finalized(3) show ?thesis by simp
+    next
+      assume in_existing: "snapshot entry \<in> snapshots existing"
+      with completed existing_play entry same(1) have entry_completed: "completed entry"
+        by (auto simp: agree_completed_def)
+      from listed existing_play entry same(1) in_existing
+      have entry_listed: "results_listed existing (entry_shard_results entry)" by (auto simp: agree_listed_def)
+      show ?thesis
+      proof (cases "entry = finalized")
+        case True
+        with in_existing finalized(2) new_eq have "new_data = existing"
+          by (simp add: finalize_add_snapshot_def)
+        with entry_listed entry_completed show ?thesis by simp
+      next
+        case False
+        have slot: "snapshot_id \<in> finalizing_snapshots sys"
+          using facts(3)[unfolded link_finalize_slot_def, rule_format, OF position]
+          by (auto simp: finalizing_snapshots_def finalize_position_emitting_def finalize_position_snapshot_def)
+        have no_await: "awaiting_snapshots sys = {}" using position by (auto simp: awaiting_snapshots_def)
+        have in_listed: "snapshot entry \<in> listed_snapshots sys"
+          using in_existing existing_play by (auto simp: listed_snapshots_def)
+        from entry same(1) have entry_old: "entry \<in> set (entries (system_sip sys))" by simp
+        from finalized(1) same(1) have finalized_old: "finalized \<in> set (entries (system_sip sys))" by simp
+        from entries_ordered_pairs[OF ordered[unfolded agree_ordered_def] facts(12) entry_old finalized_old False]
+        have "signature_order (protected_snapshots sys) (finalizing_snapshots sys) (listed_snapshots sys)
+                (entry_signature entry) (entry_signature finalized)
+              \<or> signature_order (protected_snapshots sys) (finalizing_snapshots sys) (listed_snapshots sys)
+                (entry_signature finalized) (entry_signature entry)" .
+        then show ?thesis
+        proof
+          assume "signature_order (protected_snapshots sys) (finalizing_snapshots sys) (listed_snapshots sys)
+                    (entry_signature entry) (entry_signature finalized)"
+          with slot finalized(2) in_listed have False by (auto simp: signature_order_def entry_signature_def)
+          then show ?thesis by simp
+        next
+          assume order: "signature_order (protected_snapshots sys) (finalizing_snapshots sys) (listed_snapshots sys)
+                           (entry_signature finalized) (entry_signature entry)"
+          from in_listed no_await have "snapshot entry \<in> protected_snapshots sys"
+            by (simp add: protected_snapshots_def)
+          with order have disjoint: "success_keys finalized \<inter> success_keys entry = {}"
+            by (simp add: signature_order_def entry_signature_def)
+          have "results_listed new_data (entry_shard_results entry)"
+            unfolding results_listed_delete_done
+          proof (intro allI impI)
+            fix key shard_gen
+            assume results: "entry_shard_results entry key = Some shard_gen"
+            then have "key \<in> success_keys entry"
+              by (auto simp: entry_shard_results_def success_keys_def split: option.splits
+                  Shard_Snapshot_Status.shard_snapshot_status.splits)
+            with disjoint have "key \<notin> success_keys finalized" by blast
+            then have "\<forall>reported. shards finalized key \<noteq> Some (Shard_Snapshot_Status.Shard_success reported)"
+              by (auto simp: success_keys_def)
+            then have "delete_done_shard_generations new_data key = delete_done_shard_generations existing key"
+              using gens[rule_format, of key] by (cases "shards finalized key")
+                (auto split: Shard_Snapshot_Status.shard_snapshot_status.splits)
+            moreover from entry_listed[unfolded results_listed_delete_done] results
+            have "delete_done_shard_generations existing key = shard_gen" by blast
+            ultimately show "delete_done_shard_generations new_data key = shard_gen" by simp
+          qed
+          with entry_completed show ?thesis by simp
+        qed
+      qed
+    qed
+  qed
+qed
+
 end
