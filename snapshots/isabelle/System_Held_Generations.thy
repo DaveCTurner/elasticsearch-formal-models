@@ -161,6 +161,9 @@ proof -
     from restore_step_shared[OF step'] have "shared_after = restore_view (system_common sys)" by simp
     with \<open>system_common sys' = _\<close> show ?thesis
       by (auto simp: restore_inject_def restore_view_def store_extends_refl)
+  next
+    assume "system_restart sys sys'"
+    then show ?thesis by (simp add: store_extends_refl)
   qed
 qed
 
@@ -249,12 +252,40 @@ lemma held_step:
                                              new_data)
                \<and> shard_generations new_data index shard = Some (Shard_generation uuid)
                \<and> \<not> root_failing_operation (root_operation (system_root sys)))"
-proof (cases "same_except_slot (system_sip sys) (system_sip sys')")
+proof (cases "restarted sys sys'")
+  case True
+  note eff = restarted_effects[OF True]
+  from assms(2) eff(4,5) have copy': "restart_copy (system_sip sys) (index, shard) = Shard_generation uuid"
+    by (simp add: held_generation_def shard_held_def)
+  have "restart_copy (system_sip sys) (index, shard) = repository_shard_generations (system_sip sys) (index, shard)
+        \<or> (\<exists>generation. Shard_Snapshot_Status.Shard_success generation \<in> set (chain (index, shard) (entries (system_sip sys)))
+                        \<and> restart_copy (system_sip sys) (index, shard) = generation)"
+    using latest_generation_cases[of "repository_shard_generations (system_sip sys) (index, shard)"
+        "chain (index, shard) (entries (system_sip sys))"]
+    by (simp add: restart_copy_def inflight_generation_def)
+  then have "shard_held (system_sip sys) (index, shard) (Shard_generation uuid)"
+  proof (elim disjE exE conjE)
+    assume "restart_copy (system_sip sys) (index, shard) = repository_shard_generations (system_sip sys) (index, shard)"
+    with copy' show ?thesis by (simp add: shard_held_def)
+  next
+    fix generation
+    assume "Shard_Snapshot_Status.Shard_success generation \<in> set (chain (index, shard) (entries (system_sip sys)))"
+      and "restart_copy (system_sip sys) (index, shard) = generation"
+    with copy' have "Shard_Snapshot_Status.Shard_success (Shard_generation uuid)
+                     \<in> set (chain (index, shard) (entries (system_sip sys)))" by simp
+    from chain_success_member[OF this] show ?thesis by (auto simp: shard_held_def)
+  qed
+  then show ?thesis by (simp add: held_generation_def)
+next
+  case False
+  then have not_restart: "\<not> restarted sys sys'" by simp
+  show ?thesis
+  proof (cases "same_except_slot (system_sip sys) (system_sip sys')")
   case True
   with assms(2) show ?thesis by (simp add: held_generation_def shard_held_def same_except_slot_def)
 next
   case False
-  from system_step_sip_generations[OF assms(1) False]
+  from system_step_sip_generations[OF assms(1) False not_restart]
   obtain event where
     step: "sip_step (system_sip sys) event (system_sip sys')"
     and report: "\<forall>snapshot_id index shard generation.
@@ -324,6 +355,7 @@ next
       and "\<not> root_failing_operation (root_operation (system_root sys))" by blast
     with held show ?thesis
       by (auto simp: delete_done_shard_generations_def split: option.splits)
+  qed
   qed
 qed
 
