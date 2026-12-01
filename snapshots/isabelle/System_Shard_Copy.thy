@@ -242,6 +242,17 @@ lemma delete_step_published_data:
     delete_receive_published_def delete_report_done_def delete_emit_removal_list_def
   by (elim disjE exE conjE) auto
 
+text \<open>What the restart does to the copy, the safe generation, the store and the handed-over generations.\<close>
+
+lemma restarted_effects:
+  assumes "restarted sys sys'"
+  shows "safe_generation (system_sip sys') = safe_generation (system_sip sys)"
+    and "system_store (system_common sys') = system_store (system_common sys)"
+    and "system_handed sys' = system_handed sys \<union> restart_handed (system_sip sys)"
+    and "repository_shard_generations (system_sip sys') = restart_copy (system_sip sys)"
+    and "entries (system_sip sys') = []"
+  using assms by (simp_all add: restarted_def)
+
 lemma system_step_copy_cases:
   assumes "system_step participants sys sys'"
   shows "(repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)
@@ -302,11 +313,7 @@ lemma system_step_copy_cases:
                \<and> system_common sys' = root_inject shared_after (system_common sys)
                \<and> system_store (system_common sys') = system_store (system_common sys)
                \<and> system_handed sys' = system_handed sys \<union> adopted_handed (system_sip sys) repository_data)
-         \<or> (restarted sys sys'
-            \<and> safe_generation (system_sip sys') = safe_generation (system_sip sys)
-            \<and> system_store (system_common sys') = system_store (system_common sys)
-            \<and> system_handed sys' = system_handed sys \<union> restart_handed (system_sip sys)
-            \<and> repository_shard_generations (system_sip sys') = restart_copy (system_sip sys))"
+         \<or> restarted sys sys'"
   using assms
 proof (cases rule: system_step.cases)
   case (sip_alone event sip_after)
@@ -398,6 +405,9 @@ next
   with root_resolve_adopt show ?thesis
     by (intro disjI2 disjI2 disjI2 disjI2 disjI1 exI[of _ candidate] exI[of _ repository_data]
         exI[of _ root_after] exI[of _ shared_after] exI[of _ sip_after]) (auto simp: root_inject_def)
+next
+  case full_cluster_restart
+  then show ?thesis by (simp add: restarted_def)
 qed auto
 
 lemma system_step_handed_grows:
