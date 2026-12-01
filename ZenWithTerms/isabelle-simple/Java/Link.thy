@@ -616,7 +616,7 @@ proof (rule ccontr)
   assume "elections_won abstract_state (node, vote_term) \<noteq> None"
   then have "vote_term \<le> current_term_of abstract_state node"
     using single_state.elections_term_bounded[OF single_state.current_published_history_ok_elections_term_bounded[OF
-        abstract_model.reachable_current_published_history_ok[OF reaches]]] by blast
+        single_state.reachable_current_published_history_ok[OF reaches]]] by blast
   with newer show False by simp
 qed
 

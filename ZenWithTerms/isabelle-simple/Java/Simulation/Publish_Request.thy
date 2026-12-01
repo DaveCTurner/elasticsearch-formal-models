@@ -181,7 +181,7 @@ proof -
         then have published: "single_state.has_published_in_current_term abstract_state node"
           using active[OF won] unfolding single_state.has_published_in_current_term_def by simp
         then show ?thesis using single_state.accept_at_current_published_history[OF reach
-            single_state.current_published_history_ok_current_published_history_accepted[OF abstract_model.reachable_current_published_history_ok[OF reach]]
+            single_state.current_published_history_ok_current_published_history_accepted[OF single_state.reachable_current_published_history_ok[OF reach]]
             published history_sent new_term_matches position_increases] by simp
       qed
       have leader: "java_is_election_quorum ?updated_memory (join_votes ?updated_memory)
