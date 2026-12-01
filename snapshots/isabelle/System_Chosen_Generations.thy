@@ -594,6 +594,123 @@ proof -
 qed
 
 text \<open>
+  The commit of a finalized snapshot that rewrites an earlier entry's success (a generation that is
+  not the repository's) leaves no entry holding that generation, and the finalized snapshot's
+  generation differs from it.
+\<close>
+
+lemma commit_leaves_no_rewritten_generation:
+  assumes queueing: "queueing state" and ordered: "success_chain_ordered state"
+    and split: "entries state = before @ finished # after"
+    and finished: "shards finished key = Some (Shard_Snapshot_Status.Shard_success new_generation)"
+    and earlier: "earlier_entry \<in> set before"
+    and success: "shards earlier_entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+    and differs: "shard_gen \<noteq> repository_shard_generations state key"
+    and member: "entry \<in> set (map (rewrite_generations finished) before @ after)"
+    and held: "shards entry key = Some (Shard_Snapshot_Status.Shard_init held_generation)
+               \<or> shards entry key = Some (Shard_Snapshot_Status.Shard_success held_generation)"
+  shows "held_generation \<noteq> shard_gen \<and> new_generation \<noteq> shard_gen"
+proof -
+  let ?old = "repository_shard_generations state key"
+  have sorted: "sorted_wrt chain_before (chain key (entries state))" using queueing by (rule queueing_sorted)
+  have chain_split: "chain key (entries state) = chain key before @ Shard_Snapshot_Status.Shard_success new_generation # chain key after"
+    using split finished by (simp add: chain_append)
+  from earlier success have "Shard_Snapshot_Status.Shard_success shard_gen \<in> set (chain key before)" by (auto simp: chain_members)
+  then obtain pre_chain mid_chain where before_chain: "chain key before = pre_chain @ Shard_Snapshot_Status.Shard_success shard_gen # mid_chain"
+    by (auto simp: in_set_conv_decomp)
+  have whole: "chain key (entries state) = pre_chain @ Shard_Snapshot_Status.Shard_success shard_gen
+                 # mid_chain @ Shard_Snapshot_Status.Shard_success new_generation # chain key after"
+    using chain_split before_chain by simp
+  from success_chain_ordered_pair[OF ordered whole] differs
+  have new_differs: "new_generation \<noteq> shard_gen" by auto
+  have "held_generation \<noteq> shard_gen"
+  proof -
+    from member consider (original) original where "original \<in> set before" "entry = rewrite_generations finished original"
+      | (later) "entry \<in> set after" by auto
+    then show ?thesis
+    proof cases
+      case original
+      from held original(2) shards_rewrite_generations[of finished original key]
+      have "(\<exists>status. shards original key = Some status
+                      \<and> rewrite_status finished key status = Shard_Snapshot_Status.Shard_init held_generation)
+            \<or> (\<exists>status. shards original key = Some status
+                        \<and> rewrite_status finished key status = Shard_Snapshot_Status.Shard_success held_generation)"
+        by (auto split: option.splits)
+      then show ?thesis
+      proof (elim disjE exE conjE)
+        fix status
+        assume orig: "shards original key = Some status"
+          and rew: "rewrite_status finished key status = Shard_Snapshot_Status.Shard_init held_generation"
+        from rew finished have status: "status = Shard_Snapshot_Status.Shard_init held_generation"
+          by (cases status) (auto simp: rewrite_status_def)
+        with orig original(1) have "Shard_Snapshot_Status.Shard_init held_generation \<in> set (chain key before)"
+          by (auto simp: chain_members)
+        moreover from sorted chain_split
+        have "\<forall>status \<in> set (chain key before). chain_before status (Shard_Snapshot_Status.Shard_success new_generation)"
+          by (auto simp: sorted_wrt_append)
+        ultimately show ?thesis by (auto simp: chain_before_def)
+      next
+        fix status
+        assume rew: "rewrite_status finished key status = Shard_Snapshot_Status.Shard_success held_generation"
+        from rew finished have "held_generation = new_generation"
+          by (cases status) (auto simp: rewrite_status_def)
+        with new_differs show ?thesis by simp
+      qed
+    next
+      case later
+      from held consider (init) "shards entry key = Some (Shard_Snapshot_Status.Shard_init held_generation)"
+        | (success) "shards entry key = Some (Shard_Snapshot_Status.Shard_success held_generation)" by blast
+      then show ?thesis
+      proof cases
+        case success
+        with later have "Shard_Snapshot_Status.Shard_success held_generation \<in> set (chain key after)" by (auto simp: chain_members)
+        then obtain middle rest where after_chain: "chain key after = middle @ Shard_Snapshot_Status.Shard_success held_generation # rest"
+          by (auto simp: in_set_conv_decomp)
+        with whole have "chain key (entries state) = pre_chain @ Shard_Snapshot_Status.Shard_success shard_gen
+                           # (mid_chain @ Shard_Snapshot_Status.Shard_success new_generation # middle) @ Shard_Snapshot_Status.Shard_success held_generation # rest"
+          by simp
+        from success_chain_ordered_pair[OF ordered this] differs
+        show ?thesis by auto
+      next
+        case init
+        with later have "Shard_Snapshot_Status.Shard_init held_generation \<in> set (chain key after)" by (auto simp: chain_members)
+        then obtain middle rest where after_chain: "chain key after = middle @ Shard_Snapshot_Status.Shard_init held_generation # rest"
+          by (auto simp: in_set_conv_decomp)
+        have whole_init: "chain key (entries state)
+                     = (chain key before @ Shard_Snapshot_Status.Shard_success new_generation # middle) @ Shard_Snapshot_Status.Shard_init held_generation # rest"
+          using chain_split after_chain by simp
+        from queueing_hand_over[OF queueing whole_init]
+        have generation: "held_generation = latest_generation ?old (chain key before @ Shard_Snapshot_Status.Shard_success new_generation # middle)" .
+        have "latest_generation ?old (chain key before @ Shard_Snapshot_Status.Shard_success new_generation # middle)
+              = latest_generation new_generation middle"
+          by (simp add: latest_generation_append)
+        with generation have held_eq: "held_generation = latest_generation new_generation middle" by simp
+        from latest_generation_cases[of new_generation middle] held_eq
+        show ?thesis
+        proof (elim disjE exE conjE)
+          assume "latest_generation new_generation middle = new_generation"
+          with held_eq new_differs show ?thesis by simp
+        next
+          fix generation
+          assume in_middle: "Shard_Snapshot_Status.Shard_success generation \<in> set middle"
+            and latest: "latest_generation new_generation middle = generation"
+          from in_middle obtain middle_before middle_after
+            where "middle = middle_before @ Shard_Snapshot_Status.Shard_success generation # middle_after"
+            by (auto simp: in_set_conv_decomp)
+          with after_chain whole have "chain key (entries state) = pre_chain @ Shard_Snapshot_Status.Shard_success shard_gen
+                             # (mid_chain @ Shard_Snapshot_Status.Shard_success new_generation # middle_before)
+                               @ Shard_Snapshot_Status.Shard_success generation # (middle_after @ Shard_Snapshot_Status.Shard_init held_generation # rest)"
+            by simp
+          from success_chain_ordered_pair[OF ordered this] differs held_eq latest
+          show ?thesis by auto
+        qed
+      qed
+    qed
+  qed
+  with new_differs show ?thesis by blast
+qed
+
+text \<open>
   A completed entry's success of a shard survives every SIP step except the finalize response (which
   removes the entry or rewrites it) and the publication of a delete (which executes only while every
   entry is queued).

@@ -1,7 +1,6 @@
 # M11.2 report: new-master takeover with an operation in flight (WORK IN PROGRESS)
 
-Branch checked out: `m11-2-wip` (NOT merged; the main branch `2026/11/27/snapshots-model` is the last green state).
-The full build is red on this branch. ROOT is the real ROOT (the Snapshots_Base split is scratch, recipe below).
+Branch `m11-2-wip` (NOT merged; main `2026/11/27/snapshots-model` is the last green state). Build red. ROOT is the real ROOT (split recipe below).
 
 ## The rule (done, in `System_Steps`)
 
@@ -16,53 +15,54 @@ root writes in flight land late. Both lose executions, not safety (M12 store-wea
 
 ## Theories repaired on `m11-2-wip`
 
-Earlier: System_Steps, Frame, Writers, Held_Containers, Entry_Links, Write_Slot_Links, Snapshot_Status_Links, Register_Indices. Now:
-
-- `System_Store_Links`: `metadata_held` is `position OR orphans_held`; `orphans_held` (new) is "present metadata blobs are
-  in `system_orphans`" AND `pending_entry (system_sip sys) S` (new SIP-level definition: an entry of S is completed and no
-  delete executes). `pending_entry_step` (all 21 `sip_step` rules, with `pending_entry_finalize_state`) proves it kept;
-  at a takeover from a finalize position it follows from `write_slot_exclusion` and `delete_excludes_work`.
-  `system_step_minted` has a takeover disjunct. `System_Delete_Listed.metadata_held_not_deleting` closes `present_blob_dead`
-  (item 1 of the old Next list is DONE).
-- `takeover_failed_data` (System_Steps) joins `system_unresolved` at a takeover when generation < pending: the data the
-  finalize/delete awaits while the root write is in progress or failed. `snd ` takeover_inflight` is no longer unioned in.
-  `System_Unresolved_Answers.r3_takeover` (unresolved_blobs_adoptable), `link_unresolved_shape_step` and `new_member_cases`
-  (two new disjuncts, new assumptions `roots`, `old`) have takeover cases; the callers of new_member_cases are NOT finished.
+System_Steps, Frame, Writers, Held_Containers, Entry_Links, Write_Slot_Links, Snapshot_Status_Links, Register_Indices, Store_Links
+(`orphans_held`, `pending_entry`, `pending_entry_step`), Delete_Listed, Unresolved_Answers/Shape (`takeover_failed_data` joins `system_unresolved`
+when generation < pending; `new_member_cases` takes two takeover disjuncts; its callers in Unresolved_Steps ~257 and Sound_History ~505 are NOT done).
 - Weakened step lemmas (first disjunct `same_except_slot (system_sip sys) (system_sip sys')` instead of sip equality; users
   patched): `system_step_sip_result`/`system_step_sip_indices`/`system_step_shard_sip` (Container_Links, Record_Links),
   `init_survives`, Success_Blobs, Shard_History, Scheduling_Safety; `system_step_sip_generations` now assumes
   `not same_except_slot` (Chosen_Generations_Flight; users Chosen_Generations, Held_Generations, Handed_Copy);
-  `system_step_not_both` has a third disjunct (Cleanup_Links). Explicit `master_takeover` cases: Generation_Step (two),
-  Root_Data_Link, Shard_Generation_Links, Register_Restore_Data, Unresolved_Frame/Answers; `wip/inscase.py` inserts one.
+  `system_step_not_both` has a third disjunct. Explicit `master_takeover` cases elsewhere; `wip/inscase.py` inserts one.
 
-## BLOCKER, re-analysed (D130 as stated is far more expensive than assumed)
+## Alternative B (D131) built so far, and the Java finding that stops it
 
-`link_unresolved_copy` fails at the takeover itself (D joins `system_unresolved`, rsg < s, entry S holds s), so D130 needs (a) the
-invariant weakened AND (b) a refresh. Tried (b) in the base (event `Receive_root_resolved generation shard_gens`; rely: gens key = rsg key
-or the FIRST success of the chain; `queueing_resolve`, `generations_fresh_resolve`, `success_chain_first`, Held case all proved; reverted,
-see git history if wanted: it was uncommitted). It is not enough, and neither is the preload fallback: a finalize commit also REWRITES
-the successes of the entries before the finalized one (`rewrite_generations`: an earlier incomplete entry E0 holding g0 at a shard that
-S built on). Setting rsg := s while E0 keeps g0 breaks `success_chain_ordered` (pair (g0, s): s = rsg needs g0 = rsg), and S's success is
-not the first success of its chain. A faithful adoption refresh is therefore a finalize-commit-sized base step (rsg := S's successes, earlier
-entries rewritten, S kept): redo the 8 commit lemmas (queueing_finalize, generations_fresh_commit, held, write slot, exclusion...) for it.
-Cheaper alternative B (needs the coordinator's OK, my recommendation): keep rsg stale (it is the ordinary in-flight state, S still holds s)
-and WEAKEN `link_unresolved_copy` and `link_handed_copy` to: rsg = D key, or (generation_extends and unheld), or a COMPLETED entry holds
-Shard_success (D key). Work: generalise `copy_relation_step` (System_Unresolved_Copy) to the disjunction; a base lemma that a completed entry's
-shards persist through every sip_step except finalize response / delete published; for a finalize of another entry rewriting the holder the
-pairwise `shard_chain_ok` gives `generation_extends`; consumers that need `extends` (delete retained, Handed_Copy 613) get False from the
-holder because a delete executes only with all entries queued (`executing_queued`). Takeover cases of the copy step: the key where D key is the
-entry's success is the new disjunct (link_finalize_data_await), other keys as the failed-finalize case.
+Built (committed, `System_Chosen_Generations`): `completed_holder` (a completed entry holds `Shard_success g` at key), `copy_related sys key g`
+(= rsg key = g, OR extends and unheld, OR completed_holder); `link_handed_copy` and `link_unresolved_copy` now say `copy_related ... (D key)`;
+`copy_related_executing` (while a delete executes the holder disjunct is empty, so consumers needing extends get the old two disjuncts);
+`sip_step_completed_holder` (a completed holder persists through every `sip_step` except finalize response and delete publish);
+`finalize_state_holder`; `commit_leaves_no_rewritten_generation`. In `System_Handed_Copy` (UNTESTED: the theories before it still fail):
+`chain_earlier_extends`, `system_step_holder_cases`, `holder_finalize_response` (copy_related after a finalize response).
+
+FINDING (a real Java defect, needs the coordinator): the consumers of the new disjunct (`System_Copy_Links.link_held_cleanup_report:741`,
+`System_Sound_History_Names:309`) fail, and the failure is a reachable execution, not a proof gap. Entries E0 < E (list order), E0 has success s0 at
+a shard, E has success u (built on s0), E finalizes; E0 completes while E's finalize is in flight; the master changes after E's root write landed
+(response lost). The cluster state still has E0 (success s0) and E (success u): the commit's `rewrite_generations` (E0's s0 := u) never ran. The new
+master takes the FIRST completed entry (E0, `runNextRepositoryDataWriteTask`), reads the data D (which contains E, shard generation u) and finalizes
+E0: `RepositoryData.addSnapshot(E0)` does `ShardGenerations.builder().putAll(this.shardGenerations).update(updated)`, so the shard goes back
+to s0 (`RepositoryData.java:358-399`), and the old generation u is obsolete, so its blob is on the cleanup list. E's re-finalization is then a no-op
+(`addSnapshot` returns `this` when the id is present). Result: E is listed with shard generation s0, which does not list E's files; the next delete
+of another snapshot rewrites the shard from s0 and removes E's data blobs; u's blob is deleted. In the model: `history_sound_finalize`
+and `link_held_cleanup_report` fail for exactly this interleaving. It needs only: takeover while a finalize is at `Await_publication` and an
+earlier (still running or completed) entry has a success at a key where the finalized entry has one.
+Recommendation (my guess at D132, not done): a guard on `master_takeover`: if `system_finalize` is `Await_publication` for S, no entry before S has a
+success at a key where S has a success (call it A21); record the interleaving as a Java issue candidate (JAVA_ISSUES.md NOT edited: tell
+the coordinator first). With the guard the holder relation is strengthened to `completed_holder` AND no entry before the holder has a success
+at the key (persists: such an entry's key status is failed or missing by `shard_queueing`, terminal), which makes the E0 < E case a contradiction
+in the consumers and keeps `holder_finalize_response` as is. Alternative: no guard, the headline theorems restated to exclude this interleaving.
 
 ## Next, in order
 
-1. Decide the blocker (alternative B above or finalize-sized adoption); implement; `new_member_cases` callers: Unresolved_Shape rows and cleanup DONE (untested), System_Unresolved_Steps:257 and System_Sound_History:505 need the two takeover disjuncts (copy needs the decision).
-2. `wip/go.sh` repeatedly (about 1 minute each now; failing places, then `sh wip/err.sh Theory line`). Last run failed at
-   System_Unresolved_Shape:375 (fixed by new_member_cases, unbuilt) and System_Listed_Steps:559 (needs a takeover case:
-   goal `blob_name in system_protected (removal_shared_of sys) or newly_ok sys sys' blob_name` after takeover); about 15 further
-   theories are not reached. `wip/fast.sh Theory` checks one theory on the Snapshots_Rest heap (build the heap first with
-   `T=900 CT=100 Q=false sh wip/rest.sh <predecessor>`), about 10 s.
-3. Base D128 (below), `system_guarantee_holds_unconditional`, headline theorems, fault pass, docs, real ROOT, full build,
-   ff-merge, theory index.
+1. Coordinator decision on the finding (guard A21 or restated theorems). Then strengthen `completed_holder`, finish `copy_relation_step`
+   (new statement: `copy_related sys key g` before and after, cases as now; split `copy_related` into the plain disjuncts, old proof renamed, and the holder
+   branch by `system_step_holder_cases`/`holder_finalize_response`), the takeover cases (`link_finalize_data_await`: the key where D key is S's success
+   is the holder), the finalize-done and delete-publish cases of `link_handed_copy_step` and `link_unresolved_copy_step` (S has no success at key:
+   rsg and D key unchanged, the holder persists by `finalize_state_holder`), the consumers (Copy_Links:741, Sound_History_Names:309, Cleanup_Links,
+   Handed_Copy:613, Held_Containers, Closure), `new_member_cases` callers System_Unresolved_Steps ~257 and System_Sound_History ~505.
+2. `sh wip/go.sh` repeatedly (about 1 minute; `sh wip/err.sh Theory line`). Last run failed first at System_Copy_Links:741; then
+   System_Unresolved_Shape:399 and System_Listed_Steps:559 (a takeover case: `blob_name in system_protected (removal_shared_of sys) or newly_ok
+   sys sys' blob_name`); about 15 further theories not reached. `wip/fast.sh Theory` checks one theory on the Snapshots_Rest heap
+   (`T=900 CT=100 sh wip/rest.sh <predecessor>`; the theory order is NOT the ROOT order for the early ones: Chosen_Generations is imported by Held_Generations, Held_Containers, Copy_Links, Shard_Chain, Shard_History, so the consumers must be repaired before Handed_Copy can be checked).
+3. Base D128 (below), `system_guarantee_holds_unconditional`, headline theorems, fault pass, docs, real ROOT, full build, ff-merge, theory index.
 
 ## Base-session work not yet started (needed for the re-finalize, D128)
 
