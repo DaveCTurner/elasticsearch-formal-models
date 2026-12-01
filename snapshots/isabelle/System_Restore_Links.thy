@@ -108,8 +108,8 @@ lemma restore_step_inner:
   using assms
   by (cases rule: restore_step_cases)
      (auto simp: restore_read_snapshot_info_def restore_read_global_metadata_def
-        restore_read_index_metadata_def restore_start_shards_def restore_read_shard_snapshot_def
-        restore_read_data_blob_def split: if_splits)
+        restore_read_index_metadata_def restore_start_def restore_read_abandoned_def
+        restore_read_shard_snapshot_def restore_read_data_blob_def split: if_splits)
 
 lemma restore_step_start:
   assumes "restore_step
@@ -127,26 +127,28 @@ lemma restore_step_start:
            \<and> snapshot_id \<in> snapshots repository_data"
   using assms
 proof (cases rule: restore_step_cases)
-  case (start snapshot_id' indices include_global_state expected)
-  from start(1) have snap: "snapshot_id' = snapshot_id" by simp
-  from start(2) obtain key repository_data where
-    none: "restore_runs local key = None"
-    and restorable: "restorable_data (restore_store shared) repository_data snapshot_id'"
-    and metas: "\<forall>index \<in> indices. index_meta_data_generations repository_data snapshot_id' index \<noteq> None"
-    and new: "local' = local\<lparr>restore_runs := (restore_runs local)
-         (key \<mapsto> restore_new_run snapshot_id' repository_data include_global_state indices)\<rparr>"
-    unfolding restore_start_def by blast
-  from restorable have member: "snapshot_id' \<in> snapshots repository_data"
-    by (simp add: restorable_data_def)
+  case (marker key run_key run)
+  from marker(2) have snap: "restore_run_snapshot run = snapshot_id" by simp
+  from marker(3) obtain run0 where reads: "restore_reads local key = Some run0"
+    and restorable: "restorable_data
+                         (restore_store shared)
+                         (restore_run_data run0)
+                         (restore_run_snapshot run0)"
+    and metas: "\<forall>index \<in> restore_run_indices run0.
+                  index_meta_data_generations
+                      (restore_run_data run0)
+                      (restore_run_snapshot run0)
+                      index \<noteq> None"
+    and none: "restore_runs local run_key = None"
+    and new: "restore_runs local' = (restore_runs local)(run_key \<mapsto> restore_marked_run run0)"
+    unfolding restore_start_shards_def by blast
+  from marker(1) reads have same: "run0 = run" by simp
+  from restorable same have member: "snapshot_id \<in> snapshots (restore_run_data run)"
+    using snap by (simp add: restorable_data_def)
   show ?thesis
-    using none new snap member metas
-    by (intro exI[of _ key] exI[of _ "restore_new_run
-                                          snapshot_id
-                                          repository_data
-                                          include_global_state
-                                          indices"]
-        exI[of _ repository_data])
-       (auto simp: restore_new_run_def index_snapshots_def)
+    using none new same snap member metas
+    by (intro exI[of _ run_key] exI[of _ "restore_marked_run run"] exI[of _ "restore_run_data run"])
+       (auto simp: restore_marked_run_def index_snapshots_def)
 qed simp_all
 
 lemma restore_step_finish:

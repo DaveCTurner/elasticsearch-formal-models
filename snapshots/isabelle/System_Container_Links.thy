@@ -150,24 +150,15 @@ lemma restore_step_runs:
              \<or> (restore_runs local key = None
                 \<and> event \<noteq> None
                 \<and> restore_run_indices run \<subseteq> data_indices (restore_run_data run)
-                \<and> restore_run_snapshot run \<in> snapshots (restore_run_data run)
-                \<and> (\<exists>expected. repository_data_at (restore_store shared) expected = Some (restore_run_data run)))"
+                \<and> restore_run_snapshot run \<in> snapshots (restore_run_data run))"
   using assms
   unfolding restore_step_def restore_start_def restore_read_snapshot_info_def
     restore_read_global_metadata_def restore_read_index_metadata_def restore_start_shards_def
-    restore_read_shard_snapshot_def restore_read_data_blob_def restore_finish_def
-proof (elim disjE exE conjE)
-  fix snapshot indices include_global_state expected key repository_data
-  assume "event = Some (Restore_marker_sent (Restore_in_use snapshot))"
-  and "restore_runs local key = None"
-  and data: "repository_data_at (restore_store shared) expected = Some repository_data"
-  and "restorable_data (restore_store shared) repository_data snapshot"
-  and "\<forall>index \<in> indices. index_meta_data_generations repository_data snapshot index \<noteq> None"
-  and "local' = local\<lparr>restore_runs := (restore_runs local)
-            (key \<mapsto> restore_new_run snapshot repository_data include_global_state indices)\<rparr>"
-  then show ?thesis
-    by (auto simp: restore_new_run_def restorable_data_def data_indices_def index_snapshots_def)
-qed auto
+    restore_read_abandoned_def restore_read_shard_snapshot_def restore_read_data_blob_def
+    restore_finish_def
+  by (elim disjE exE conjE)
+    (auto simp: restore_marked_run_def restorable_data_def data_indices_def index_snapshots_def
+      split: if_splits)
 
 subsection \<open>The set of live indices\<close>
 
@@ -331,9 +322,7 @@ next
     assume new: "restore_runs (system_restore sys) key = None
                  \<and> event \<noteq> None
                  \<and> restore_run_indices run \<subseteq> data_indices (restore_run_data run)
-                 \<and> restore_run_snapshot run \<in> snapshots (restore_run_data run)
-                 \<and> (\<exists>expected. repository_data_at (restore_store (restore_view (system_common sys))) expected
-                                   = Some (restore_run_data run))"
+                 \<and> restore_run_snapshot run \<in> snapshots (restore_run_data run)"
     with guard have "restore_starts_safe sys restore_after" by blast
     with run after new have safe: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
                                     = Some (restore_run_data run)"
