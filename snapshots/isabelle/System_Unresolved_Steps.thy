@@ -616,8 +616,8 @@ proof -
     and retained: "link_delete_retained sys" and unheld: "link_delete_unheld sys"
     by (simp_all add: link_unresolved_def)
   note roots' = link_unresolved_roots_step[OF guarantee roots root_data slots old rg' step]
-  note rows' = link_unresolved_rows_step[OF guarantee roots restores targets rows old_rows rg' step]
-  note cleanup' = link_unresolved_cleanup_step[OF guarantee roots cleanup fresh unused register rg' step]
+  note rows' = link_unresolved_rows_step[OF guarantee roots old restores targets rows old_rows rg' step]
+  note cleanup' = link_unresolved_cleanup_step[OF guarantee roots old cleanup fresh unused register rg' step]
   note shape' = link_unresolved_shape_step[OF guarantee roots shape finalize_data old rg' step]
   note copy' = link_unresolved_copy_step[OF reachable guarantee live step]
   note retained' = link_delete_retained_step[OF guarantee chosen retained step]

@@ -396,7 +396,7 @@ next
   from delete_fault_step_publish_failed[OF root_fail_answer_delete(4)]
   have "delete_after = None" by simp
   with root_fail_answer_delete(6) show ?thesis
-    using op lt eq root_fail_answer_delete(3,5) by (intro disjI2 exI[of _ run] exI[of _ rewrite_map]
+    using op lt eq root_fail_answer_delete(3,5) by (rule disjI2, rule disjI1, intro exI[of _ run] exI[of _ rewrite_map]
         exI[of _ sip_after]) simp
 next
   case master_takeover
@@ -441,7 +441,7 @@ proof -
 qed
 
 lemma link_unresolved_rows_step:
-  assumes guarantee: "system_guarantee sys" and roots: "link_unresolved_roots sys"
+  assumes guarantee: "system_guarantee sys" and roots: "link_unresolved_roots sys" and old: "link_old_data sys"
     and restores: "link_restores sys" and targets: "link_delete_targets sys"
     and rows: "link_unresolved_rows sys" and old_rows: "link_restore_rows sys"
     and rg': "root_guarantee (system_root sys') (root_view (system_common sys'))"
@@ -490,8 +490,8 @@ proof (intro allI impI)
     qed
   next
     case True
-    from new_member_cases[OF True member' step] show ?thesis
-    proof
+    from new_member_cases[OF True member' roots old step] show ?thesis
+    proof (elim disjE)
       assume "\<exists>snapshot_id expected existing sip_after.
                 system_finalize sys = Some (Finalizer_Contract.Await_publication
                                                 snapshot_id
@@ -611,6 +611,117 @@ proof (intro allI impI)
         show "restore_run_snapshot run \<in> index_snapshots member_data index"
           by (simp add: nd remove_snapshots_index_snapshots)
       qed
+    next
+      assume "\<exists>snapshot_id expected existing.
+                system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                                snapshot_id
+                                                expected
+                                                existing
+                                                member_data)
+                \<and> old_data_awaiting sys
+                \<and> generation (system_metadata (system_common sys))
+                    < pending_generation (system_metadata (system_common sys))
+                \<and> same_except_slot (system_sip sys) (system_sip sys')
+                \<and> system_common sys' = system_common sys
+                \<and> system_restore sys' = system_restore sys
+                \<and> system_finalize sys' = None
+                \<and> system_delete sys' = None"
+      then obtain snapshot_id expected existing where
+        pos: "system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                              snapshot_id
+                                              expected
+                                              existing
+                                              member_data)"
+        and oda: "old_data_awaiting sys"
+        and common: "system_common sys' = system_common sys"
+        and restore: "system_restore sys' = system_restore sys" by blast
+      from oda pos have reg: "register_data sys = Some existing"
+        by (auto simp: old_data_awaiting_def)
+      from guarantee pos have "finalize_position_ok (finalize_view (system_common sys))
+          (Finalizer_Contract.Await_publication snapshot_id expected existing member_data)"
+        by (simp add: system_guarantee_def finalizer_guarantee_def)
+      then have keeps: "keeps_snapshots existing member_data" by simp
+      from common have reg_same: "register_data sys' = register_data sys" by (simp add: register_data_def)
+      from run' restore have run0: "restore_runs (system_restore sys) key = Some run" by simp
+      show ?thesis
+      proof (intro conjI allI impI ballI)
+        fix data
+        assume "register_data sys' = Some data" and "restore_run_snapshot run \<in> snapshots data"
+        with reg reg_same keeps show "restore_run_snapshot run \<in> snapshots member_data"
+          by (auto simp: keeps_snapshots_def)
+      next
+        fix index
+        assume "index \<in> restore_run_indices run"
+        from old_rows[unfolded link_restore_rows_def, rule_format, OF run0 this] reg
+        obtain data where "register_data sys = Some data"
+          "restore_run_snapshot run \<in> index_snapshots data index" by blast
+        with reg keeps_snapshots_index_snapshots[OF keeps]
+        show "restore_run_snapshot run \<in> index_snapshots member_data index" by auto
+      qed
+    next
+      assume "\<exists>run rewrite_map.
+                system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                              run
+                                              rewrite_map
+                                              member_data)
+                \<and> old_data_awaiting sys
+                \<and> generation (system_metadata (system_common sys))
+                    < pending_generation (system_metadata (system_common sys))
+                \<and> same_except_slot (system_sip sys) (system_sip sys')
+                \<and> system_common sys' = system_common sys
+                \<and> system_restore sys' = system_restore sys
+                \<and> system_finalize sys' = None
+                \<and> system_delete sys' = None"
+      then obtain delete_run rewrite_map where
+        pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                            delete_run
+                                            rewrite_map
+                                            member_data)"
+        and oda: "old_data_awaiting sys"
+        and common: "system_common sys' = system_common sys"
+        and restore: "system_restore sys' = system_restore sys" by blast
+      from oda pos have reg: "register_data sys = Some (run_old delete_run)"
+        by (auto simp: old_data_awaiting_def)
+      from common have reg_same: "register_data sys' = register_data sys" by (simp add: register_data_def)
+      from run' restore have run0: "restore_runs (system_restore sys) key = Some run" by simp
+      from link_restores_marker[OF restores run0] have marked: "restore_run_snapshot run \<in> set (restores (system_sip sys))" .
+      from targets[unfolded link_delete_targets_def, rule_format, OF pos]
+      obtain deletion where "deletion \<in> set (deletions (system_sip sys))"
+        and tg: "delete_position_targets (Delete_Snapshots_Contract.Await_publication
+                                              delete_run
+                                              rewrite_map
+                                              member_data)
+                   \<subseteq> deletion_snapshots deletion" by auto
+      moreover from guarantee have "restores_not_deleted (system_sip sys)"
+        by (simp add: system_guarantee_def sip_guarantee_def exclusion_def)
+      ultimately have not_target: "restore_run_snapshot run \<notin> run_targets delete_run"
+        using marked tg by (auto simp: restores_not_deleted_def)
+      from guarantee have del_g: "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
+        by (simp add: system_guarantee_def)
+      from del_g pos have "delete_position_ok (delete_view (system_common sys))
+          (Delete_Snapshots_Contract.Await_publication delete_run rewrite_map member_data)"
+        unfolding delete_guarantee_def by blast
+      then have nd: "member_data = remove_snapshots
+                                       (run_targets delete_run)
+                                       (rewrite_updates rewrite_map)
+                                       (run_old delete_run)"
+        by simp
+      show ?thesis
+      proof (intro conjI allI impI ballI)
+        fix data
+        assume "register_data sys' = Some data" and "restore_run_snapshot run \<in> snapshots data"
+        with reg reg_same not_target show "restore_run_snapshot run \<in> snapshots member_data"
+          by (simp add: nd)
+      next
+        fix index
+        assume "index \<in> restore_run_indices run"
+        from old_rows[unfolded link_restore_rows_def, rule_format, OF run0 this] reg
+        obtain data where "register_data sys = Some data"
+          "restore_run_snapshot run \<in> index_snapshots data index" by blast
+        with reg not_target
+        show "restore_run_snapshot run \<in> index_snapshots member_data index"
+          by (simp add: nd remove_snapshots_index_snapshots)
+      qed
     qed
   qed
 qed
@@ -664,7 +775,7 @@ qed (auto split: if_splits)
 
 lemma link_unresolved_cleanup_step:
   assumes guarantee: "system_guarantee sys" and roots: "link_unresolved_roots sys"
-    and cleanup: "link_unresolved_cleanup sys"
+    and old: "link_old_data sys" and cleanup: "link_unresolved_cleanup sys"
     and fresh: "link_rewrites_fresh sys" and unused: "link_cleanup_unused sys"
     and register: "link_register_safe sys"
     and rg': "root_guarantee (system_root sys') (root_view (system_common sys'))"
@@ -700,8 +811,8 @@ proof (intro allI impI)
     show ?thesis by simp
   next
     case True
-    from new_member_cases[OF True member' step] show ?thesis
-    proof
+    from new_member_cases[OF True member' roots old step] show ?thesis
+    proof (elim disjE)
       assume "\<exists>snapshot_id expected existing sip_after.
                 system_finalize sys = Some (Finalizer_Contract.Await_publication
                                                 snapshot_id
@@ -760,7 +871,7 @@ proof (intro allI impI)
         by simp
       from delete_data_not_cleanup_generation[OF guarantee fresh unused old listed pos at]
       show ?thesis .
-    qed
+    qed (use new in auto)
   qed
 qed
 
