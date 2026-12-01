@@ -716,6 +716,41 @@ proof -
 qed
 
 text \<open>
+  The copy after a restart extends the success of any entry of the chain.
+\<close>
+
+lemma restart_copy_extends_success:
+  assumes chain: "link_shard_chain sys" and held_ok: "link_held_ok sys"
+    and member: "entry \<in> set (entries (system_sip sys))"
+    and success: "shards entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+  shows "generation_extends (system_store (system_common sys)) key shard_gen (restart_copy (system_sip sys) key)"
+proof -
+  let ?store = "system_store (system_common sys)"
+  from member obtain before after where split: "entries (system_sip sys) = before @ entry # after"
+    by (auto simp: in_set_conv_decomp)
+  from chain have ok0: "shard_chain_ok ?store key (repository_shard_generations (system_sip sys) key)
+                          (entries (system_sip sys))"
+    unfolding link_shard_chain_def by metis
+  with split have ok: "shard_chain_ok ?store key (repository_shard_generations (system_sip sys) key)
+                         (before @ entry # after)" by simp
+  from ok success have ok_rest: "shard_chain_ok ?store key shard_gen after"
+    by (simp add: shard_chain_ok_append)
+  note gens = chain_gens_present[OF held_ok, of key]
+  have "generation_entries ?store key shard_gen \<noteq> None"
+    using gens member success unfolding gens_present_def by blast
+  moreover have "\<forall>other \<in> set after. \<forall>other_gen. shards other key
+      = Some (Shard_Snapshot_Status.Shard_success other_gen) \<longrightarrow> generation_entries ?store key other_gen \<noteq> None"
+    using gens split unfolding gens_present_def by auto
+  ultimately have gens_after: "gens_present ?store key shard_gen after"
+    unfolding gens_present_def by blast
+  from shard_chain_ok_extends_end[OF ok_rest gens_after]
+  have "generation_extends ?store key shard_gen (shard_chain_end key shard_gen after)" .
+  moreover have "restart_copy (system_sip sys) key = shard_chain_end key shard_gen after"
+    using success by (simp add: restart_copy_end split shard_chain_end_append)
+  ultimately show ?thesis by simp
+qed
+
+text \<open>
   A restart keeps the relation of a data generation to the master's copy: the copy after the restart
   is the last success of the entries' chain, which extends the copy before and every success of the
   chain, and no entry holds anything.
