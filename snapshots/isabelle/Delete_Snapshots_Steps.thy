@@ -47,9 +47,9 @@ proof -
   proof (intro ballI conjI allI impI)
     fix blob_name
     assume member: "blob_name \<in> names"
-    from assms(2) member have present: "delete_store shared blob_name \<noteq> None"
+    from list_blobs_by_prefix_response[OF assms(2) member] have present: "delete_store shared blob_name \<noteq> None"
       and shard: "blob_shard blob_name = Some key"
-      by (simp_all add: list_blobs_by_prefix_def)
+      by simp_all
     show "blob_shard blob_name = Some key" by (rule shard)
     fix uuid
     assume "blob_uuid blob_name = Some uuid"

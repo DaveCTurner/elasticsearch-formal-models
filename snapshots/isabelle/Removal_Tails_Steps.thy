@@ -233,7 +233,7 @@ proof -
     by (auto simp: removal_list_container_def)
   from listed have store: "repository_store' = removal_store shared"
     by (rule list_blobs_by_prefix_store)
-  have found: "found = {blob_name. removal_store shared blob_name \<noteq> None
+  have found: "found \<subseteq> {blob_name. removal_store shared blob_name \<noteq> None
                         \<and> blob_index blob_name = Some container}"
     using listed by (auto simp: list_blobs_by_prefix_def)
   with pending have found_in: "found \<subseteq> container_blobs (removal_store shared) (removal_containers_left entry)"

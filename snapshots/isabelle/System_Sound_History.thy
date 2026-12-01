@@ -69,7 +69,7 @@ lemma root_fault_step_quiet_no_blob:
     root_start_resolution_def root_resolve_list_def root_resolve_read_def root_resolve_copy_def
     root_answer_publish_failed_def root_resolve_adopt_def root_quiet_operation_def
   by (elim disjE exE conjE)
-     (auto simp: read_blob_def list_blobs_by_prefix_def split: option.splits if_splits write_response.splits dest: blob_exists_store)
+     (auto simp: read_blob_def list_blobs_by_prefix_consistent_def split: option.splits if_splits write_response.splits dest: blob_exists_store)
 
 lemma system_quiet_no_new_blob:
   assumes guarantee: "system_guarantee sys" and step: "system_step participants sys sys'"
