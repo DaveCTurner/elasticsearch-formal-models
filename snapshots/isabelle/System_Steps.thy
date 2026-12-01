@@ -537,11 +537,6 @@ definition same_except_slot :: "sip_state \<Rightarrow> sip_state \<Rightarrow> 
 lemma same_except_slot_refl [simp]: "same_except_slot state state"
   by (simp add: same_except_slot_def)
 
-lemma system_takeover_same_sip:
-  assumes "system_takeover sys sys'"
-  shows "same_except_slot (system_sip sys) (system_sip sys')"
-  using assms by (simp add: system_takeover_def same_except_slot_def)
-
 subsection \<open>The step relation\<close>
 
 text \<open>

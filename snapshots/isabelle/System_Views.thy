@@ -143,7 +143,7 @@ subsection \<open>The protected set\<close>
 text \<open>
   The protected set is the union of the footprints of the components that rely on blobs
   (@{const shard_protects}, @{const root_protects}, @{const finalize_protects},
-  @{const delete_protects}, @{const restore_protects}, D14) and the blobs of the statuses. The
+  @{const delete_protects}, @{const restore_protects}) and the blobs of the statuses. The
   removal tails skip it (DC-G2). The footprints are functions of the component's local state and its
   shared-state record, and read only the store and, for the root protocol, the register. The
   records they are applied to here carry the store of the tails' shared state and the view's

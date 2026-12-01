@@ -291,11 +291,6 @@ lemma sip_step_finalize_response_state:
                                                         new_gen"
   using assms by (cases rule: sip_step.cases) auto
 
-lemma rebase_entries_shards:
-  "entry \<in> set (rebase_entries old_gen new_gen entry_list)
-   \<Longrightarrow> \<exists>original \<in> set entry_list. shards entry = shards original"
-  by (auto simp: rebase_entries_def image_iff split: if_splits)
-
 text \<open>
   A step of the system leaves a completed entry's success where it is, except for the finalize response
   (a delete publishes only when no entry has a success).

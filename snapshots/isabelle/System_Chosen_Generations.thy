@@ -1075,12 +1075,12 @@ proof -
                                               (earlier_entries @ holder_entry # later_entries)
                                           =
                                            earlier' @ holder' # later'""shards holder' = shards holder_entry""no_success key earlier'"by blast
-                                                                             with
-                                                                             finish_delete_snapshots
-                                                                             split
-                                                                             completed
-                                                                             success
-                                                                             show ?thesis
+                                                                                                                                             with
+                                                                                                                                             finish_delete_snapshots
+                                                                                                                                             split
+                                                                                                                                             completed
+                                                                                                                                             success
+                                                                                                                                             show ?thesis
       by (intro completed_holder_intro[of _ earlier' holder' later'])
          (simp_all add: finish_delete_state_def Let_def completed_def)
   next
@@ -1097,12 +1097,12 @@ proof -
                                               (earlier_entries @ holder_entry # later_entries)
                                           =
                                            earlier' @ holder' # later'""shards holder' = shards holder_entry""no_success key earlier'"by blast
-                                                                             with
-                                                                             finish_delete_failed
-                                                                             split
-                                                                             completed
-                                                                             success
-                                                                             show ?thesis
+                                                                                                                                             with
+                                                                                                                                             finish_delete_failed
+                                                                                                                                             split
+                                                                                                                                             completed
+                                                                                                                                             success
+                                                                                                                                             show ?thesis
       by (intro completed_holder_intro[of _ earlier' holder' later'])
          (simp_all add: fail_delete_state_def Let_def completed_def)
   next
@@ -1111,12 +1111,12 @@ proof -
     obtain holder' where rebased: "rebase_entries (safe_generation state) generation (entries state)
         = rebase_entries (safe_generation state) generation earlier_entries @ holder'
           # rebase_entries (safe_generation state) generation later_entries""shards holder' = shards holder_entry"using split by auto
-                                                                                                                                      with
-                                                                                                                                      resolve_safe_generation
-                                                                                                                                      completed
-                                                                                                                                      success
-                                                                                                                                      none
-                                                                                                                                      show ?thesis
+                                                                                                                                     with
+                                                                                                                                     resolve_safe_generation
+                                                                                                                                     completed
+                                                                                                                                     success
+                                                                                                                                     none
+                                                                                                                                     show ?thesis
       by (intro completed_holder_intro[of _ "rebase_entries
                                                  (safe_generation state)
                                                  generation

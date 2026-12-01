@@ -842,7 +842,7 @@ proof -
 qed
 
 text \<open>
-  Every step other than a start keeps the guarantee and does not grow the footprint (D14: the
+  Every step other than a start keeps the guarantee and does not grow the footprint (the
   footprint only shrinks as the restores advance).
 \<close>
 

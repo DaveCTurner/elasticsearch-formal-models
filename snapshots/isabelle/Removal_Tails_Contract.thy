@@ -326,7 +326,7 @@ text \<open>
   The same for a blob inside an index container that a tail has not yet listed: a present blob of an
   index container to drop is not protected, and does not become so. The index id of a dropped
   container is one that the new data of the delete does not name, and no later snapshot reuses it (A3
-  for index ids, D13), so nothing that is protected can be put into it. Discharged by: the delete's
+  for index ids), so nothing that is protected can be put into it. Discharged by: the delete's
   container list (@{const removed_containers}, DC-G6), A3 for index ids, SIP-G3 (no snapshot is in
   flight while the delete reads its listing).
 \<close>
@@ -341,7 +341,7 @@ definition rely_removal_container_blobs_unprotected ::
 
 text \<open>
   A container that a tail has not yet listed is not written into: an absent blob of it stays absent
-  (DC-R6). Index container names are not reused (A3 for index ids, D13) and no operation writes into
+  (DC-R6). Index container names are not reused (A3 for index ids) and no operation writes into
   the container of an index the data no longer names. Discharged by: A3 for index ids, SIP-G3, and
   that every writer of a blob names the index of the snapshot it belongs to (SH-G2 confinement for
   the shard snapshotter, the finalizer's index metadata blobs).

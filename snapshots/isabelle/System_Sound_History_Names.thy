@@ -14,7 +14,7 @@ text \<open>
   builds the data it publishes from the data at the safe generation by adding the snapshot with the
   generation of its own result, and the chain of shard generations (@{const link_shard_chain})
   shows that the generation of the result lists every snapshot that the older generation lists.
-  This is the link the delete's start guard needs (DC-R7, D12): it is proved over the reachable
+  This is the link the delete's start guard needs (DC-R7): it is proved over the reachable
   states after the live set, because its step needs the guarantees of the state after the step.
 
   The adoption of a root blob (after an ambiguous write) makes the data of that blob the data at the
