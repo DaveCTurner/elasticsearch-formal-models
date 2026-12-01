@@ -365,6 +365,54 @@ next
     by (fastforce intro: effective_config_insert)
 qed (auto simp: single_state.election_committed_configuration_effective_def)
 
+lemma reachable_published_configurations_handed_over:
+  assumes "dynamic_reachable state"
+  shows "single_state.published_configurations_handed_over initial_configuration state"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case (publish old_state new_state leader version new_config voters new_publication_history)
+  have sent: "publications_sent new_state = insert new_publication_history (publications_sent old_state)"
+    and commits: "publications_committed new_state = publications_committed old_state"
+    using publish by simp_all
+  have effective: "effective_config
+                       (publications_committed old_state)
+                       (publications_accepted old_state leader)
+                       (last_committed_configuration_of old_state leader)"
+    using publish reachable_committed_configuration_effective
+    unfolding single_state.committed_configuration_effective_def by blast
+  have guard: "new_config \<noteq> config_of_tip_of (publications_accepted old_state leader) \<longrightarrow>
+      last_committed_configuration_of old_state leader = config_of_tip_of (publications_accepted old_state leader)"
+    using publish by blast
+  show ?case unfolding single_state.published_configurations_handed_over_def edge_hands_over_configuration_def
+  proof (intro allI impI)
+    fix parent request
+    assume "request # parent \<in> publications_sent new_state"
+    then consider (new) "request # parent = new_publication_history" | (old) "request # parent \<in> publications_sent old_state"
+      using sent by auto
+    then show "effective_config
+                   (publications_committed new_state)
+                   parent
+                   (publication_previous_config request)
+               \<and> (publication_config request \<noteq> config_of_tip_of parent \<longrightarrow> publication_previous_config request = config_of_tip_of parent)"
+    proof cases
+      case new
+      then have "publication_previous_config request = last_committed_configuration_of old_state leader"
+        "publication_config request = new_config" "parent = publications_accepted old_state leader"
+        using publish by auto
+      with effective guard commits show ?thesis by simp
+    next
+      case old
+      from publish.IH[unfolded single_state.published_configurations_handed_over_def edge_hands_over_configuration_def,
+          rule_format, OF old]
+      show ?thesis by (simp add: commits)
+    qed
+  qed
+next
+  case commit
+  thus ?case unfolding single_state.published_configurations_handed_over_def
+    by (fastforce intro: edge_hands_over_configuration_insert)
+qed (auto simp: single_state.published_configurations_handed_over_def edge_hands_over_configuration_def)
+
 end
 
 locale transition_step = abstract_model +
@@ -1246,50 +1294,6 @@ next
   interpret step: apply_commit_step initial_configuration old_state new_state node
     by unfold_locales (use apply_commit.hyps in auto)
   show ?case using apply_commit.IH unfolding step.old.join_position_covers_responses_def step.new.join_position_covers_responses_def
-    by (auto simp: step.new_state_def )
-qed
-
-lemma reachable_published_configurations_handed_over:
-  assumes "dynamic_reachable state"
-  shows "single_state.published_configurations_handed_over initial_configuration state"
-  using assms
-proof (induction rule: dynamic_reachable_induct_steps)
-  case boot
-  interpret now: single_state initial_configuration bootstrapped .
-  show ?case unfolding now.published_configurations_handed_over_def by (simp)
-next
-  case (start_join old_state new_state node candidate vote_term)
-  interpret step: start_join_step initial_configuration old_state new_state node candidate vote_term
-    by unfold_locales (use start_join.hyps in auto)
-  show ?case using start_join.IH unfolding step.old.published_configurations_handed_over_def step.new.published_configurations_handed_over_def
-    by (auto simp: step.new_state_def )
-next
-  case (win_election old_state new_state candidate voters)
-  interpret step: win_election_step initial_configuration old_state new_state candidate voters
-    by unfold_locales (use win_election.hyps in auto)
-  show ?case using win_election.IH unfolding step.old.published_configurations_handed_over_def step.new.published_configurations_handed_over_def
-    by (auto simp: step.new_state_def )
-next
-  case (publish old_state new_state leader version new_config voters new_publication_history)
-  interpret step: publish_step initial_configuration old_state new_state leader version new_config voters "hd new_publication_history" new_publication_history
-    by unfold_locales (use publish.hyps in auto)
-  show ?case by (rule step.published_configurations_handed_over_publish[OF publish.IH reachable_committed_configuration_effective[OF publish.hyps(1)]])
-next
-  case (accept old_state new_state node publication_history)
-  interpret step: accept_step initial_configuration old_state new_state node publication_history
-    by unfold_locales (use accept.hyps in auto)
-  show ?case using accept.IH unfolding step.old.published_configurations_handed_over_def step.new.published_configurations_handed_over_def
-    by (auto simp: step.new_state_def )
-next
-  case (commit old_state new_state leader publication_history)
-  interpret step: commit_step initial_configuration old_state new_state publication_history
-    by unfold_locales (use commit.hyps in auto)
-  show ?case by (rule step.published_configurations_handed_over_certify[OF commit.IH])
-next
-  case (apply_commit old_state new_state node)
-  interpret step: apply_commit_step initial_configuration old_state new_state node
-    by unfold_locales (use apply_commit.hyps in auto)
-  show ?case using apply_commit.IH unfolding step.old.published_configurations_handed_over_def step.new.published_configurations_handed_over_def
     by (auto simp: step.new_state_def )
 qed
 
