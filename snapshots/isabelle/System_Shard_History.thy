@@ -211,6 +211,9 @@ proof -
   qed
   from system_step_shard_sip[OF step] show ?thesis
   proof (elim disjE)
+    assume "system_restart sys sys' \<and> system_shard sys' = system_shard sys"
+    then show ?thesis by (simp add: link_shard_chain_def)
+  next
     assume "system_shard sys' = system_shard sys
             \<and> (same_except_slot (system_sip sys) (system_sip sys')
                \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
