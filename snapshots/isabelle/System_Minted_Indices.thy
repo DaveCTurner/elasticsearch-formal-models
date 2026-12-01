@@ -448,7 +448,7 @@ next
                                  metas
                                  outstanding)"
     and member: "written \<in> outstanding"
-    and failed: "(Write_failed, repository_store') \<in> write_blob
+    and failed: "(Write_failed, repository_store') \<in> write_blob_overwriting
                                                          False
                                                          written
                                                          (metadata_blob_content written)
@@ -462,7 +462,7 @@ next
   from assms(1) position have "outstanding \<subseteq> snapshot_metadata_blobs snapshot metas"
     by (auto simp: finalizer_guarantee_def)
   with member have in_metadata: "written \<in> snapshot_metadata_blobs snapshot metas" by blast
-  from write_blob_store_cases[OF failed] shared' assms(3)
+  from write_blob_overwriting_cases[OF failed] shared' assms(3)
   have "blob_name = written" by (auto simp: write_blob_effect_def split: if_splits)
   with in_metadata assms(4) position show ?thesis
     by (auto simp: snapshot_metadata_blobs_def finalize_indices_def)

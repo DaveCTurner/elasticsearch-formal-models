@@ -339,6 +339,116 @@ proof -
   qed blast
 qed
 
+text \<open>
+  The overwrite of a blob that exists, as the file store performs it (A9 weakened,
+  @{text FsBlobContainer.writeToPath}): it deletes the old file and writes the new one under the same
+  name, with no temporary file. A write that fails between the two (or part-way through the new
+  file) has destroyed the old content: the blob is gone, or short. The cloud stores replace an object
+  atomically and have none of these outcomes, so they are covered as the weaker case. The
+  outcomes are those of @{const write_blob}, and for an existing blob that is not written
+  create-if-absent the two destructive failures. Callers that overwrite a blob that may exist use
+  this operation; callers whose target is a name that no other write uses (a generated name that is
+  absent) have no overwrite and use @{const write_blob}.
+\<close>
+
+definition write_blob_overwriting ::
+  "bool \<Rightarrow> 'name \<Rightarrow> 'content::partial_blob \<Rightarrow> ('name, 'content) blob_store
+    \<Rightarrow> (write_response \<times> ('name, 'content) blob_store) set"
+  where "write_blob_overwriting fail_if_already_exists blob_name content repository_store
+         = write_blob fail_if_already_exists blob_name content repository_store
+    \<union> (if repository_store blob_name \<noteq> None \<and> \<not> fail_if_already_exists
+        then {(Write_failed, repository_store(blob_name := None)),
+              (Write_failed, repository_store(blob_name \<mapsto> partial_content))}
+        else {})"
+
+lemma write_blob_overwriting_cases:
+  assumes "(response, repository_store') \<in> write_blob_overwriting
+                                               fail_if_already_exists
+                                               blob_name
+                                               content
+                                               repository_store"
+  shows "repository_store' = repository_store
+         \<or> repository_store'
+           = write_blob_effect fail_if_already_exists blob_name content repository_store
+         \<or> (repository_store blob_name = None
+            \<and> repository_store' = repository_store(blob_name \<mapsto> partial_content))
+         \<or> (repository_store blob_name \<noteq> None
+            \<and> \<not> fail_if_already_exists
+            \<and> (repository_store' = repository_store(blob_name := None)
+               \<or> repository_store' = repository_store(blob_name \<mapsto> partial_content)))"
+proof -
+  from assms consider
+      "(response, repository_store') \<in> write_blob
+                                           fail_if_already_exists
+                                           blob_name
+                                           content
+                                           repository_store"
+    | "repository_store blob_name \<noteq> None
+       \<and> \<not> fail_if_already_exists
+       \<and> (repository_store' = repository_store(blob_name := None)
+          \<or> repository_store' = repository_store(blob_name \<mapsto> partial_content))"
+    by (auto simp: write_blob_overwriting_def split: if_splits)
+  then show ?thesis
+  proof cases
+    case 1
+    from write_blob_store_cases[OF 1] show ?thesis by blast
+  next
+    case 2
+    then show ?thesis by blast
+  qed
+qed
+
+lemma write_blob_overwriting_frame:
+  assumes "(response, repository_store') \<in> write_blob_overwriting
+                                               fail_if_already_exists
+                                               blob_name
+                                               content
+                                               repository_store"
+    and "other \<noteq> blob_name"
+  shows "repository_store' other = repository_store other"
+  using write_blob_overwriting_cases[OF assms(1)] assms(2) by (auto simp: write_blob_effect_def)
+
+lemma write_blob_overwriting_keeps_old:
+  assumes "(response, repository_store') \<in> write_blob_overwriting
+                                               False
+                                               blob_name
+                                               content
+                                               repository_store"
+    and "repository_store blob_name \<noteq> None \<longrightarrow> repository_store' blob_name = repository_store blob_name"
+  shows "repository_store' = repository_store
+         \<or> repository_store' = repository_store(blob_name \<mapsto> content)
+         \<or> (repository_store blob_name = None
+            \<and> repository_store' = repository_store(blob_name \<mapsto> partial_content))"
+proof -
+  from write_blob_overwriting_cases[OF assms(1)]
+  have "repository_store' = repository_store
+        \<or> repository_store' = repository_store(blob_name \<mapsto> content)
+        \<or> (repository_store blob_name = None
+           \<and> repository_store' = repository_store(blob_name \<mapsto> partial_content))
+        \<or> (repository_store blob_name \<noteq> None
+           \<and> (repository_store' = repository_store(blob_name := None)
+              \<or> repository_store' = repository_store(blob_name \<mapsto> partial_content)))"
+    by (auto simp: write_blob_effect_def)
+  then show ?thesis
+  proof (elim disjE)
+    assume "repository_store blob_name \<noteq> None
+            \<and> (repository_store' = repository_store(blob_name := None)
+               \<or> repository_store' = repository_store(blob_name \<mapsto> partial_content))"
+    then have present: "repository_store blob_name \<noteq> None"
+      and cases: "repository_store' = repository_store(blob_name := None)
+                  \<or> repository_store' = repository_store(blob_name \<mapsto> partial_content)" by blast+
+    from cases show ?thesis
+    proof
+      assume "repository_store' = repository_store(blob_name := None)"
+      with assms(2) present show ?thesis by simp
+    next
+      assume partial: "repository_store' = repository_store(blob_name \<mapsto> partial_content)"
+      with assms(2) present have "repository_store blob_name = Some partial_content" by simp
+      with partial show ?thesis by (simp add: fun_upd_idem)
+    qed
+  qed blast+
+qed
+
 text \<open>A write changes the store only at the blob it names, whatever it reports.\<close>
 
 lemma write_blob_frame:

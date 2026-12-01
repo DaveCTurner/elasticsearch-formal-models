@@ -15,6 +15,15 @@ text \<open>
 \<close>
 
 text \<open>
+  A failed write of a metadata blob that already exists (the rewrite of the same content by the
+  finalize that runs again for the same snapshot) leaves the old blob in place (assumption A23):
+  the file store's overwrite removes the old file and writes the new one, and a failure between
+  the two would leave the blob missing or short, under the name that the data of an earlier
+  finalize of the snapshot may already list. The guard excludes those outcomes; the cloud stores
+  replace an object atomically.
+\<close>
+
+text \<open>
   A metadata blob write that fails (the listener of the grouped writes in
   @{text "BlobStoreRepository.java:1996-2102"} fails on the first failure): the position ends and the
   failure is reported. The store changes at most at the blob written.
@@ -27,7 +36,13 @@ definition finalize_write_metadata_blob_failed ::
        local = Some (Write_snapshot_metadata snapshot results expected existing metas outstanding)
        \<and> blob_name \<in> outstanding
        \<and> (Write_failed, repository_store') \<in>
-           write_blob False blob_name (metadata_blob_content blob_name) (finalize_store shared)
+           write_blob_overwriting
+               False
+               blob_name
+               (metadata_blob_content blob_name)
+               (finalize_store shared)
+       \<and> (finalize_store shared blob_name \<noteq> None
+           \<longrightarrow> repository_store' blob_name = finalize_store shared blob_name)
        \<and> local' = None
        \<and> shared' = shared\<lparr>
          finalize_store := repository_store',
@@ -84,7 +99,13 @@ proof -
                                  outstanding)"
     and member: "blob_name \<in> outstanding"
     and written: "(Write_failed, repository_store') \<in>
-        write_blob False blob_name (metadata_blob_content blob_name) (finalize_store shared)"
+        write_blob_overwriting
+            False
+            blob_name
+            (metadata_blob_content blob_name)
+            (finalize_store shared)"
+    and guard: "finalize_store shared blob_name \<noteq> None
+                \<longrightarrow> repository_store' blob_name = finalize_store shared blob_name"
     and local': "local' = None"
     and shared': "shared' = shared\<lparr>
       finalize_store := repository_store',
@@ -102,7 +123,7 @@ proof -
   from assms(1) have overwritten: "\<not> overwrote_blob shared"
     and used: "finalize_uuid_blobs_used shared"
     by (simp_all add: finalizer_guarantee_def)
-  from write_blob_store_cases[OF written]
+  from write_blob_overwriting_keeps_old[OF written guard]
   have store: "repository_store' = finalize_store shared
                \<or> repository_store' = (finalize_store shared)(blob_name \<mapsto> metadata_blob_content blob_name)
                \<or> repository_store' = (finalize_store shared)(blob_name \<mapsto> Partial_blob_content)"
@@ -159,7 +180,13 @@ proof -
                                  outstanding)"
     and member: "blob_name \<in> outstanding"
     and written: "(Write_failed, repository_store') \<in>
-        write_blob False blob_name (metadata_blob_content blob_name) (finalize_store shared)"
+        write_blob_overwriting
+            False
+            blob_name
+            (metadata_blob_content blob_name)
+            (finalize_store shared)"
+    and guard: "finalize_store shared blob_name \<noteq> None
+                \<longrightarrow> repository_store' blob_name = finalize_store shared blob_name"
     and shared': "shared' = shared\<lparr>
       finalize_store := repository_store',
       overwrote_blob := (overwrote_blob shared
@@ -172,7 +199,7 @@ proof -
   with member have metadata: "blob_name \<in> snapshot_metadata_blobs snapshot metas"
     and blob_clear: "metadata_clear (finalize_store shared) blob_name" by blast+
   from metadata have kind: "is_metadata_blob blob_name" by (auto simp: snapshot_metadata_blobs_def)
-  from write_blob_store_cases[OF written]
+  from write_blob_overwriting_keeps_old[OF written guard]
   have cases: "repository_store' = finalize_store shared
                \<or> repository_store' = (finalize_store shared)(blob_name \<mapsto> metadata_blob_content blob_name)
                \<or> (finalize_store shared blob_name = None
@@ -315,10 +342,14 @@ lemma fn_g3_failed_finalize_ends:
          \<and> (\<exists>blob_name. \<forall>other. other \<noteq> blob_name \<longrightarrow> finalize_store shared' other = finalize_store shared other)"
 proof -
   from assms obtain blob_name repository_store' content where
-    "(Write_failed, repository_store') \<in> write_blob False blob_name content (finalize_store shared)"
+    "(Write_failed, repository_store') \<in> write_blob_overwriting
+                                             False
+                                             blob_name
+                                             content
+                                             (finalize_store shared)"
     "finalize_store shared' = repository_store'" "local' = None"
     by (auto simp: finalize_write_metadata_blob_failed_def)
-  then show ?thesis using write_blob_frame by metis
+  then show ?thesis using write_blob_overwriting_frame by metis
 qed
 
 end
