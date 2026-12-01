@@ -1,5 +1,5 @@
 theory System_Headline
-  imports "Snapshots.System_Generation_Safety"
+  imports "Snapshots.System_Data_Agreement"
 begin
 
 section \<open>The headline theorems of the snapshot model\<close>

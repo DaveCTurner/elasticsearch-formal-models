@@ -1,8 +1,44 @@
-theory Agree
-  imports "Snapshots.System_Restore_Safety"
+theory System_Data_Agreement
+  imports "Snapshots.System_Generation_Safety"
 begin
 
+section \<open>The finalize of a snapshot already in the data reads data that lists its shard generations\<close>
+
+text \<open>
+  After a change of master the old master's finalize of a snapshot may have published the data for the snapshot
+  while the entry stays (the old master was lost before the cluster-state update that removes it). The new
+  master finalizes the entry again, reads that data and, finding the snapshot present, publishes it
+  unchanged (@{const finalize_add_snapshot}). The model follows that run when the data lists the shard
+  generations that the entry names (@{const results_listed}, a guard of @{const finalize_read_existing_data}). This
+  theory shows that the guard always holds, so that it excludes no execution
+  (@{text finalize_guard_implied}).
+
+  The proof is an invariant of the reachable states about the data in play (@{text data_play}: every index blob,
+  the writes in flight, and the data the finalize and the delete hold) and the entries
+  (@{text data_agreement}):
+
+  \<^item> @{text agree_created}: the data lists only snapshots that were created;
+  \<^item> @{text agree_completed}: an entry whose snapshot some data in play lists is completed (data lists a
+    snapshot only after its finalization, which needs a completed entry, and a snapshot name is created once);
+  \<^item> @{text agree_listed}: the data lists for the shards of such an entry the generations the entry names. A
+    finalize builds the data from the entry's own generations, and a finalize of an earlier entry leaves the
+    shards of a later one alone (the next item); a delete starts only when no entry is writing to the repository
+    (@{const executing_queued}), so a delete's data has no such entry with a generation;
+  \<^item> @{text agree_ordered}: for an entry that data in play lists, no entry before it has finished a shard it has
+    finished (@{text entries_ordered}). The two entries can share a finished shard while the later one is being
+    finalized for the first time (the earlier one gets the later one's generation when the finalize commits).
+    It is the assumption @{const takeover_allowed} that carries this across a change of master.
+\<close>
+
+
 section \<open>The order of the entries and the shards they have finished\<close>
+
+text \<open>
+  The shards of an entry that have a success, and the entry's snapshot: what the order of the entries
+  depends on. The @{text signature_order} of two entries, an earlier and a later one, says (for the later
+  entry's snapshot protected) that they have no success at a shard in common and (for the later entry's
+  snapshot being finalized) that the earlier one's snapshot is not listed by any data in play.
+\<close>
 
 definition success_keys :: "snapshot_entry \<Rightarrow> shard_key set"
   where "success_keys entry =
@@ -80,7 +116,7 @@ proof (induction entries_list arbitrary: started)
 next
   case (Cons head rest)
   have "success_keys (head\<lparr>shards := \<lambda>key. if key \<in> {key. shards head key = Some Shard_Snapshot_Status.Shard_queued
-                                                                   \<and> key \<notin> started}
+                                                     \<and> key \<notin> started}
                                           then Some (Shard_Snapshot_Status.Shard_init (start_gen key))
                                           else shards head key\<rparr>) = success_keys head"
     by (auto simp: success_keys_def split: if_splits)
@@ -183,9 +219,13 @@ proof -
   from step show ?thesis
   proof (cases rule: sip_step.cases)
     case (create_snapshot snapshot_id source keys)
-    let ?new = "\<lparr>snapshot = snapshot_id,
-                 shards = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
-                 repository_state_id = safe_generation state, aborted = False, clone_source = source\<rparr>"
+    let ?new = "\<lparr>
+      snapshot            = snapshot_id,
+      shards              = \<lambda>key. if key \<in> keys then Some (initial_shard_status state key) else None,
+      repository_state_id = safe_generation state,
+      aborted             = False,
+      clone_source        = source
+    \<rparr>"
     have new_keys: "success_keys ?new = {}"
       by (auto simp: success_keys_def initial_status_not_success split: if_splits)
     have fresh: "snapshot_id \<notin> snapshot ` set (entries state)"
@@ -209,25 +249,49 @@ proof -
     have parts: "sorted_wrt (signature_order protected finalizing listed) (map entry_signature before)"
       "sorted_wrt (signature_order protected finalizing listed) (map entry_signature after)"
       "\<forall>earlier \<in> set before. \<forall>later \<in> set after.
-         signature_order protected finalizing listed (entry_signature earlier) (entry_signature later)"
+         signature_order
+             protected
+             finalizing
+             listed
+             (entry_signature earlier)
+             (entry_signature later)"
       "\<forall>later \<in> set after.
          signature_order protected finalizing listed (entry_signature entry) (entry_signature later)"
       "\<forall>earlier \<in> set before.
-         signature_order protected finalizing listed (entry_signature earlier) (entry_signature entry)"
+         signature_order
+             protected
+             finalizing
+             listed
+             (entry_signature earlier)
+             (entry_signature entry)"
       by (auto simp: sorted_wrt_append)
     from update_shard_snapshot_status have ent: "entries state = before @ entry # after" by simp
     have later_keys: "\<forall>later \<in> set after. (index, shard) \<notin> success_keys later"
       using queueing_later_not_success[OF queueing ent init] by blast
     have updated_before: "\<forall>earlier \<in> set before.
-            signature_order protected finalizing listed (entry_signature earlier) (entry_signature ?updated)"
+            signature_order
+                protected
+                finalizing
+                listed
+                (entry_signature earlier)
+                (entry_signature ?updated)"
       using parts(5) entry_unprotected by (auto simp: signature_order_def entry_signature_def)
     have updated_after: "\<forall>later \<in> set after.
-            signature_order protected finalizing listed (entry_signature ?updated) (entry_signature later)"
+            signature_order
+                protected
+                finalizing
+                listed
+                (entry_signature ?updated)
+                (entry_signature later)"
     proof
       fix later
       assume "later \<in> set after"
-      with parts(4) later_keys show "signature_order protected finalizing listed (entry_signature ?updated)
-                                       (entry_signature later)"
+      with parts(4) later_keys show "signature_order
+                                         protected
+                                         finalizing
+                                         listed
+                                         (entry_signature ?updated)
+                                         (entry_signature later)"
         by (auto simp: signature_order_def entry_signature_def)
     qed
     from update_shard_snapshot_status show ?thesis
@@ -250,15 +314,18 @@ proof -
       by (simp add: entries_ordered_def entry_signature_def)
   next
     case (delete_snapshots_add_to_waiting targets before deletion after)
-    from abort_sorted[OF sorted] delete_snapshots_add_to_waiting show ?thesis
+    from abort_sorted[OF sorted] delete_snapshots_add_to_waiting
+    show ?thesis
       by (simp add: entries_ordered_def)
   next
     case (delete_snapshots_new_entry targets)
-    from abort_sorted[OF sorted] delete_snapshots_new_entry show ?thesis
+    from abort_sorted[OF sorted] delete_snapshots_new_entry
+    show ?thesis
       by (simp add: entries_ordered_def)
   next
     case (delete_snapshots_aborted_only targets)
-    from abort_sorted[OF sorted] delete_snapshots_aborted_only show ?thesis
+    from abort_sorted[OF sorted] delete_snapshots_aborted_only
+    show ?thesis
       by (simp add: entries_ordered_def)
   next
     case (finalize_snapshot_done snapshot_id new_generation before entry after)
@@ -269,7 +336,10 @@ proof -
       by (simp add: entries_ordered_def finalize_snapshot_state_def Let_def rebase_signature rewrite_signature)
   next
     case (finalize_snapshot_failed snapshot_id expected before entry after)
-    from sorted finalize_snapshot_failed have "sorted_wrt (signature_order protected finalizing listed)
+    from sorted finalize_snapshot_failed have "sorted_wrt (signature_order
+                                                               protected
+                                                               finalizing
+                                                               listed)
           (map entry_signature before @ map entry_signature after)"
       by (auto simp: sorted_wrt_append)
     with finalize_snapshot_failed show ?thesis
@@ -332,7 +402,7 @@ lemma landed_data_old:
   shows "data \<in> data_play sys"
 proof -
   from assms(4,5) have "(\<exists>root_generation. repository_data_at (system_store (system_common sys')) root_generation = Some data)
-                       \<or> (\<exists>root_generation. (root_generation, data) \<in> root_inflight (system_root sys'))"
+                        \<or> (\<exists>root_generation. (root_generation, data) \<in> root_inflight (system_root sys'))"
     by (auto simp: data_play_def)
   then show ?thesis
   proof
@@ -363,20 +433,20 @@ proof -
         show ?thesis
         proof (elim disjE)
           assume "\<exists>operation data'. root_operation (system_root sys) = Some operation
-                               \<and> root_write_data operation = Some data'
-                               \<and> Repository_data_blob blob_data = Repository_data_blob data'"
+                                    \<and> root_write_data operation = Some data'
+                                    \<and> Repository_data_blob blob_data = Repository_data_blob data'"
           then obtain operation data' where operation: "root_operation (system_root sys) = Some operation"
             and written: "root_write_data operation = Some data'" and "blob_data = data'" by auto
           from assms(2)[unfolded link_root_data_def, rule_format, OF operation written] same \<open>blob_data = data'\<close>
           show ?thesis by (auto simp: data_play_def finalize_position_data_def delete_position_data_def)
         next
           assume "\<exists>data'. Repository_data_blob blob_data = Repository_data_blob data'
-                        \<and> repository_data_at (system_store (system_common sys))
-                             (generation (system_metadata (system_common sys))) = Some data'"
+                          \<and> repository_data_at (system_store (system_common sys))
+                               (generation (system_metadata (system_common sys))) = Some data'"
           with same show ?thesis by (auto simp: data_play_def)
         next
           assume "\<exists>data'. Repository_data_blob blob_data = Repository_data_blob data'
-                        \<and> (root_generation, data') \<in> root_inflight (system_root sys)"
+                          \<and> (root_generation, data') \<in> root_inflight (system_root sys)"
           with same show ?thesis by (auto simp: data_play_def)
         qed
       qed
@@ -391,7 +461,7 @@ proof -
       then show ?thesis by (auto simp: data_play_def)
     next
       assume "\<exists>operation. root_operation (system_root sys) = Some operation
-                        \<and> root_write_data operation = Some data"
+                          \<and> root_write_data operation = Some data"
       then obtain operation where operation: "root_operation (system_root sys) = Some operation"
         and written: "root_write_data operation = Some data" by blast
       from assms(2)[unfolded link_root_data_def, rule_format, OF operation written]
@@ -417,53 +487,78 @@ lemma finalizer_step_data:
          \<or> (\<exists>expected. repository_data_at (finalize_store shared) expected = Some data)
          \<or> (\<exists>snapshot_id results expected existing metas.
                local = Some (Write_snapshot_metadata snapshot_id results expected existing metas {})
-               \<and> local' = Some (Finalizer_Contract.Await_publication snapshot_id expected existing data)
+               \<and> local' = Some (Finalizer_Contract.Await_publication
+                                    snapshot_id
+                                    expected
+                                    existing
+                                    data)
                \<and> data = finalize_add_snapshot snapshot_id results metas existing)"
 proof (cases "finalize_read_existing_data local shared local' shared'")
   case True
-  from finalize_read_existing_data_at[OF True] assms(2) show ?thesis
+  from finalize_read_existing_data_at[OF True] assms(2)
+  show ?thesis
     by (auto simp: finalize_local_data_def finalize_position_data_def)
 next
   case False
   from finalizer_step_shape[OF assms(1)] show ?thesis
   proof (elim disjE)
-    assume "local = None \<and> (\<exists>snapshot expected results.
-              event = Some (Finalize_requested (Finalize_start snapshot expected results))
-              \<and> local' = Some (Read_existing_data snapshot results expected))"
+    assume "local = None
+            \<and> (\<exists>snapshot expected results.
+ event = Some (Finalize_requested (Finalize_start snapshot expected results))
+ \<and> local' = Some (Read_existing_data snapshot results expected))"
     with assms(2) show ?thesis by (auto simp: finalize_local_data_def finalize_position_data_def)
   next
-    assume "event = None \<and> (\<exists>snapshot results expected existing metas outstanding.
-              local = Some (Read_existing_data snapshot results expected)
-              \<and> local' = Some (Write_snapshot_metadata snapshot results expected existing metas outstanding))"
+    assume "event = None
+            \<and> (\<exists>snapshot results expected existing metas outstanding.
+ local = Some (Read_existing_data snapshot results expected)
+ \<and> local' = Some (Write_snapshot_metadata snapshot results expected existing metas outstanding))"
     with assms(1) False show ?thesis
       unfolding finalizer_step_def finalize_write_metadata_blob_def finalize_start_def
         finalize_send_write_index_gen_def finalize_receive_published_def finalize_emit_cleanup_list_def
       by auto
   next
-    assume "event = None \<and> (\<exists>snapshot results expected existing metas outstanding outstanding'.
-              local = Some (Write_snapshot_metadata snapshot results expected existing metas outstanding)
-              \<and> local' = Some (Write_snapshot_metadata snapshot results expected existing metas outstanding'))"
+    assume "event = None
+            \<and> (\<exists>snapshot results expected existing metas outstanding outstanding'.
+ local = Some (Write_snapshot_metadata snapshot results expected existing metas outstanding)
+ \<and> local' = Some (Write_snapshot_metadata snapshot results expected existing metas outstanding'))"
     with assms(2) show ?thesis by (auto simp: finalize_local_data_def finalize_position_data_def)
   next
     assume "\<exists>snapshot results expected existing metas new_data.
               local = Some (Write_snapshot_metadata snapshot results expected existing metas {})
               \<and> event = Some (Root_write_sent (Write_index_gen new_data expected))
               \<and> new_data = finalize_add_snapshot snapshot results metas existing
-              \<and> local' = Some (Finalizer_Contract.Await_publication snapshot expected existing new_data)"
+              \<and> local' = Some (Finalizer_Contract.Await_publication
+                                   snapshot
+                                   expected
+                                   existing
+                                   new_data)"
     with assms(2) show ?thesis by (auto simp: finalize_local_data_def finalize_position_data_def)
   next
     assume "\<exists>snapshot expected existing new_data published.
               local = Some (Finalizer_Contract.Await_publication snapshot expected existing new_data)
               \<and> event = Some (Root_published (Published published))
-              \<and> expected < published \<and> empty_repo_gen < published
+              \<and> expected < published
+              \<and> empty_repo_gen < published
               \<and> finalize_store shared (Index_generation_blob published) = Some (Repository_data_blob new_data)
-              \<and> local' = Some (Emit_cleanup_list snapshot expected existing new_data published
-                                    (cleanup_old_metadata_blobs expected published existing new_data))"
+              \<and> local' = Some (Emit_cleanup_list
+                                   snapshot
+                                   expected
+                                   existing
+                                   new_data
+                                   published
+                                   (cleanup_old_metadata_blobs expected published existing new_data))"
     with assms(2) show ?thesis by (auto simp: finalize_local_data_def finalize_position_data_def)
   next
     assume "\<exists>snapshot expected existing new_data published cleanup_list.
-              local = Some (Emit_cleanup_list snapshot expected existing new_data published cleanup_list)
-              \<and> event = Some (Cleanup_emitted (Cleanup_list cleanup_list)) \<and> local' = None"
+              local = Some (Emit_cleanup_list
+                                snapshot
+                                expected
+                                existing
+                                new_data
+                                published
+                                cleanup_list)
+              \<and> event = Some (Cleanup_emitted (Cleanup_list cleanup_list))
+              \<and> local' = None"
     with assms(2) show ?thesis by (auto simp: finalize_local_data_def finalize_position_data_def)
   qed
 qed
@@ -476,7 +571,8 @@ lemma delete_step_data:
          \<or> (\<exists>run rewrite_map.
                local = Some (Rewrite_shards run rewrite_map)
                \<and> local' = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map data)
-               \<and> data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run))"
+               \<and> data
+                 = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run))"
   using assms(1) unfolding delete_step_def
 proof (elim disjE)
   assume "event = None
@@ -487,11 +583,11 @@ proof (elim disjE)
                       \<or> delete_read_shard_generation key local shared local' shared'
                       \<or> delete_write_shard_generation key local shared local' shared'))"
   then have h: "delete_list_root_blobs local shared local' shared'
-             \<or> delete_read_old_data local shared local' shared'
-             \<or> delete_list_index_containers local shared local' shared'
-             \<or> (\<exists>key. delete_list_shard key local shared local' shared'
-                      \<or> delete_read_shard_generation key local shared local' shared'
-                      \<or> delete_write_shard_generation key local shared local' shared')" by blast
+                \<or> delete_read_old_data local shared local' shared'
+                \<or> delete_list_index_containers local shared local' shared'
+                \<or> (\<exists>key. delete_list_shard key local shared local' shared'
+                         \<or> delete_read_shard_generation key local shared local' shared'
+                         \<or> delete_write_shard_generation key local shared local' shared')" by blast
   show ?thesis using h
   proof (elim disjE)
     assume "delete_list_root_blobs local shared local' shared'"
@@ -499,7 +595,8 @@ proof (elim disjE)
       by (auto simp: delete_list_root_blobs_def delete_local_data_def delete_position_data_def)
   next
     assume "delete_read_old_data local shared local' shared'"
-    from delete_read_old_data_at[OF this] assms(2) show ?thesis
+    from delete_read_old_data_at[OF this] assms(2)
+    show ?thesis
       by (auto simp: delete_local_data_def delete_position_data_def)
   next
     assume "delete_list_index_containers local shared local' shared'"
@@ -510,8 +607,8 @@ proof (elim disjE)
                   \<or> delete_read_shard_generation key local shared local' shared'
                   \<or> delete_write_shard_generation key local shared local' shared'"
     then obtain key where "delete_list_shard key local shared local' shared'
-                  \<or> delete_read_shard_generation key local shared local' shared'
-                  \<or> delete_write_shard_generation key local shared local' shared'" by blast
+                           \<or> delete_read_shard_generation key local shared local' shared'
+                           \<or> delete_write_shard_generation key local shared local' shared'" by blast
     with assms(2) show ?thesis
       by (auto simp: delete_list_shard_def delete_read_shard_generation_def delete_write_shard_generation_def
           delete_local_data_def delete_position_data_def Let_def split: if_splits option.splits
@@ -523,22 +620,40 @@ next
   with assms(2) show ?thesis by (auto simp: delete_start_def delete_local_data_def delete_position_data_def)
 next
   assume "\<exists>new_data expected. event = Some (Delete_write_sent (Write_index_gen new_data expected))
-                              \<and> delete_send_write_index_gen new_data expected local shared local' shared'"
+                              \<and> delete_send_write_index_gen
+                                    new_data
+                                    expected
+                                    local
+                                    shared
+                                    local'
+                                    shared'"
   with assms(2) show ?thesis
     by (auto simp: delete_send_write_index_gen_def delete_local_data_def delete_position_data_def)
 next
   assume "\<exists>new_generation preserved. event = Some (Delete_published (Published new_generation) preserved)
-                                     \<and> delete_receive_published new_generation preserved local shared local' shared'"
+                                     \<and> delete_receive_published
+                                           new_generation
+                                           preserved
+                                           local
+                                           shared
+                                           local'
+                                           shared'"
   with assms(2) show ?thesis
     by (auto simp: delete_receive_published_def delete_local_data_def delete_position_data_def)
 next
   assume "\<exists>new_generation shard_gens. event = Some (Delete_reported (Delete_done new_generation shard_gens))
-                                      \<and> delete_report_done new_generation shard_gens local shared local' shared'"
+                                      \<and> delete_report_done
+                                            new_generation
+                                            shard_gens
+                                            local
+                                            shared
+                                            local'
+                                            shared'"
   with assms(2) show ?thesis
     by (auto simp: delete_report_done_def delete_local_data_def delete_position_data_def)
 next
   assume "\<exists>blobs containers. event = Some (Removal_emitted (Delete_cleanup_list blobs containers))
-                              \<and> delete_emit_removal_list blobs containers local shared local' shared'"
+                             \<and> delete_emit_removal_list blobs containers local shared local' shared'"
   with assms(2) show ?thesis
     by (auto simp: delete_emit_removal_list_def delete_local_data_def delete_position_data_def)
 qed
@@ -549,14 +664,29 @@ lemma data_play_cases:
     and "data \<in> data_play sys'"
   shows "data \<in> data_play sys
          \<or> (\<exists>snapshot_id results expected existing metas.
-               system_finalize sys = Some (Write_snapshot_metadata snapshot_id results expected existing metas {})
-               \<and> system_finalize sys' = Some (Finalizer_Contract.Await_publication snapshot_id expected existing data)
+               system_finalize sys = Some (Write_snapshot_metadata
+                                               snapshot_id
+                                               results
+                                               expected
+                                               existing
+                                               metas
+                                               {})
+               \<and> system_finalize sys' = Some (Finalizer_Contract.Await_publication
+                                                  snapshot_id
+                                                  expected
+                                                  existing
+                                                  data)
                \<and> data = finalize_add_snapshot snapshot_id results metas existing)
          \<or> (\<exists>run rewrite_map.
                system_delete sys = Some (Rewrite_shards run rewrite_map)
-               \<and> system_delete sys' = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map data)
-               \<and> data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run))"
-proof (cases "data \<in> finalize_local_data (system_finalize sys') \<or> data \<in> delete_local_data (system_delete sys')")
+               \<and> system_delete sys' = Some (Delete_Snapshots_Contract.Await_publication
+                                                run
+                                                rewrite_map
+                                                data)
+               \<and> data
+                 = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run))"
+proof (cases "data \<in> finalize_local_data (system_finalize sys')
+              \<or> data \<in> delete_local_data (system_delete sys')")
   case False
   from landed_data_old[OF assms(1,2,3,4)] False show ?thesis
     by (auto simp: finalize_local_data_def delete_local_data_def)
@@ -571,13 +701,25 @@ next
       with fin' show ?thesis by (auto simp: data_play_def finalize_local_data_def)
     next
       assume "\<exists>event shared'.
-                finalizer_step (system_finalize sys) (finalize_view (system_common sys)) event (system_finalize sys') shared'
+                finalizer_step
+                    (system_finalize sys)
+                    (finalize_view (system_common sys))
+                    event
+                    (system_finalize sys')
+                    shared'
                 \<and> (\<forall>snapshot_id expected request_results.
-                     event = Some (Finalize_requested (Finalize_start snapshot_id expected request_results))
+                     event = Some (Finalize_requested (Finalize_start
+                                                           snapshot_id
+                                                           expected
+                                                           request_results))
                      \<longrightarrow> (\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
-                                                               \<and> request_results = entry_shard_results entry))"
-      then obtain event shared' where step: "finalizer_step (system_finalize sys) (finalize_view (system_common sys))
-                                               event (system_finalize sys') shared'" by blast
+                                                                 \<and> request_results = entry_shard_results entry))"
+      then obtain event shared' where step: "finalizer_step
+                                                 (system_finalize sys)
+                                                 (finalize_view (system_common sys))
+                                                 event
+                                                 (system_finalize sys')
+                                                 shared'" by blast
       from finalizer_step_data[OF step fin'] show ?thesis
         by (auto simp: data_play_def finalize_local_data_def finalize_view_def)
     next
@@ -591,10 +733,18 @@ next
       assume "system_delete sys' = system_delete sys"
       with del' show ?thesis by (auto simp: data_play_def delete_local_data_def)
     next
-      assume "\<exists>event shared'. delete_step (system_delete sys) (delete_view (system_common sys)) event
-                                  (system_delete sys') shared'"
-      then obtain event shared' where step: "delete_step (system_delete sys) (delete_view (system_common sys))
-                                               event (system_delete sys') shared'" by blast
+      assume "\<exists>event shared'. delete_step
+                                  (system_delete sys)
+                                  (delete_view (system_common sys))
+                                  event
+                                  (system_delete sys')
+                                  shared'"
+      then obtain event shared' where step: "delete_step
+                                                 (system_delete sys)
+                                                 (delete_view (system_common sys))
+                                                 event
+                                                 (system_delete sys')
+                                                 shared'" by blast
       from delete_step_data[OF step del'] show ?thesis
         by (auto simp: data_play_def delete_local_data_def delete_view_def)
     next
@@ -700,7 +850,8 @@ lemma sip_step_follows:
          \<or> (\<exists>before finished after expected entry.
                entries state = before @ finished # after
                \<and> write_task state = Write_finalizing (snapshot finished) expected
-               \<and> entry \<in> set before \<and> snapshot entry' = snapshot entry)
+               \<and> entry \<in> set before
+               \<and> snapshot entry' = snapshot entry)
          \<or> (\<exists>snapshot_id source keys. event = Some (Create_snapshot snapshot_id source keys)
                                       \<and> snapshot entry' = snapshot_id)"
   using assms(1)
@@ -709,7 +860,8 @@ proof (cases rule: sip_step.cases)
   with assms(2) show ?thesis by (auto split: if_splits intro: bexI[of _ entry'])
 next
   case (update_shard_snapshot_status snapshot_id index shard reported before entry after previous)
-  with assms(2) have "entry' \<in> set before \<or> entry' \<in> set (hand_over_shard (index, shard) reported after)
+  with assms(2) have "entry' \<in> set before
+                      \<or> entry' \<in> set (hand_over_shard (index, shard) reported after)
                       \<or> entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_success reported)\<rparr>"
     by auto
   then show ?thesis
@@ -718,7 +870,8 @@ next
     with update_shard_snapshot_status show ?thesis by (auto intro: bexI[of _ entry'])
   next
     assume "entry' \<in> set (hand_over_shard (index, shard) reported after)"
-    from hand_over_follows[OF this] update_shard_snapshot_status show ?thesis by (auto intro: bexI[of _ entry'])
+    from hand_over_follows[OF this] update_shard_snapshot_status
+    show ?thesis by (auto intro: bexI[of _ entry'])
   next
     assume "entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_success reported)\<rparr>"
     with update_shard_snapshot_status show ?thesis
@@ -726,7 +879,8 @@ next
   qed
 next
   case (update_shard_snapshot_failed snapshot_id index shard before entry after previous)
-  with assms(2) have "entry' \<in> set before \<or> entry' \<in> set (hand_over_shard (index, shard) previous after)
+  with assms(2) have "entry' \<in> set before
+                      \<or> entry' \<in> set (hand_over_shard (index, shard) previous after)
                       \<or> entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_failed)\<rparr>"
     by auto
   then show ?thesis
@@ -735,7 +889,8 @@ next
     with update_shard_snapshot_failed show ?thesis by (auto intro: bexI[of _ entry'])
   next
     assume "entry' \<in> set (hand_over_shard (index, shard) previous after)"
-    from hand_over_follows[OF this] update_shard_snapshot_failed show ?thesis by (auto intro: bexI[of _ entry'])
+    from hand_over_follows[OF this] update_shard_snapshot_failed
+    show ?thesis by (auto intro: bexI[of _ entry'])
   next
     assume "entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_failed)\<rparr>"
     with update_shard_snapshot_failed show ?thesis
@@ -743,7 +898,8 @@ next
   qed
 next
   case (mark_shard_missing before entry after index shard)
-  with assms(2) have "entry' \<in> set before \<or> entry' \<in> set after
+  with assms(2) have "entry' \<in> set before
+                      \<or> entry' \<in> set after
                       \<or> entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_missing)\<rparr>"
     by auto
   then show ?thesis
@@ -769,8 +925,10 @@ next
   with assms(2) show ?thesis using abort_follows by auto
 next
   case (finalize_snapshot_done snapshot_id new_generation before finished after)
-  with assms(2) have "entry' \<in> set (rebase_entries (safe_generation state) new_generation
-                                      (map (rewrite_generations finished) before @ after))"
+  with assms(2) have "entry' \<in> set (rebase_entries
+                                        (safe_generation state)
+                                        new_generation
+                                        (map (rewrite_generations finished) before @ after))"
     by (simp add: finalize_snapshot_state_def Let_def)
   from rebase_follows[OF this] obtain mid where
     mid: "mid \<in> set (map (rewrite_generations finished) before @ after)" "entry_follows mid entry'" by blast
@@ -791,8 +949,10 @@ next
   qed
 next
   case (finalize_snapshot_failed snapshot_id expected before finished after)
-  with assms(2) have "entry' \<in> set (rebase_entries (safe_generation state) (safe_generation state)
-                                      (map (rewrite_generations finished) before @ after))"
+  with assms(2) have "entry' \<in> set (rebase_entries
+                                        (safe_generation state)
+                                        (safe_generation state)
+                                        (map (rewrite_generations finished) before @ after))"
     by (simp add: finalize_snapshot_state_def Let_def)
   from rebase_follows[OF this] obtain mid where
     mid: "mid \<in> set (map (rewrite_generations finished) before @ after)" "entry_follows mid entry'" by blast
@@ -813,24 +973,34 @@ next
   qed
 next
   case (publish_delete_snapshots new_generation new_shard_generations)
-  with assms(2) have "entry' \<in> set (rebase_entries (safe_generation state) new_generation (entries state))"
+  with assms(2) have "entry' \<in> set (rebase_entries
+                                        (safe_generation state)
+                                        new_generation
+                                        (entries state))"
     by (simp add: publish_delete_state_def Let_def)
   from rebase_follows[OF this] show ?thesis by blast
 next
   case (finish_delete_snapshots new_generation before deletion after)
   with assms(2) have "entry' \<in> set (start_queued_shards
-                          (inflight_generation (repository_shard_generations state) (entries state)) {} (entries state))"
+                                        (inflight_generation (repository_shard_generations state) (entries state))
+                                        {}
+                                        (entries state))"
     by (simp add: finish_delete_state_def Let_def)
   from start_queued_follows[OF this] show ?thesis by blast
 next
   case (finish_delete_failed expected before deletion after)
   with assms(2) have "entry' \<in> set (start_queued_shards
-                          (inflight_generation (repository_shard_generations state) (entries state)) {} (entries state))"
+                                        (inflight_generation (repository_shard_generations state) (entries state))
+                                        {}
+                                        (entries state))"
     by (simp add: fail_delete_state_def Let_def)
   from start_queued_follows[OF this] show ?thesis by blast
 next
   case (resolve_safe_generation new_generation)
-  with assms(2) have "entry' \<in> set (rebase_entries (safe_generation state) new_generation (entries state))" by simp
+  with assms(2) have "entry' \<in> set (rebase_entries
+                                        (safe_generation state)
+                                        new_generation
+                                        (entries state))" by simp
   from rebase_follows[OF this] show ?thesis by blast
 qed (use assms(2) in \<open>auto intro: bexI[of _ entry']\<close>)
 
@@ -843,7 +1013,11 @@ definition finalizing_snapshots :: "system \<Rightarrow> snapshot_id set"
 definition awaiting_snapshots :: "system \<Rightarrow> snapshot_id set"
   where "awaiting_snapshots sys =
     {snapshot_id. \<exists>expected existing new_data.
-       system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)
+       system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                       snapshot_id
+                                       expected
+                                       existing
+                                       new_data)
        \<and> snapshot_id \<notin> snapshots existing}"
 
 definition protected_snapshots :: "system \<Rightarrow> snapshot_id set"
@@ -864,10 +1038,17 @@ definition agree_listed :: "system \<Rightarrow> bool"
 
 definition agree_ordered :: "system \<Rightarrow> bool"
   where "agree_ordered sys =
-    entries_ordered (protected_snapshots sys) (finalizing_snapshots sys) (listed_snapshots sys) (system_sip sys)"
+    entries_ordered
+        (protected_snapshots sys)
+        (finalizing_snapshots sys)
+        (listed_snapshots sys)
+        (system_sip sys)"
 
 definition data_agreement :: "system \<Rightarrow> bool"
-  where "data_agreement sys = (agree_created sys \<and> agree_completed sys \<and> agree_listed sys \<and> agree_ordered sys)"
+  where "data_agreement sys = (agree_created sys
+                               \<and> agree_completed sys
+                               \<and> agree_listed sys
+                               \<and> agree_ordered sys)"
 
 lemma data_agreement_initial:
   assumes "system_initial sys"
@@ -902,7 +1083,8 @@ lemma agree_facts:
     and "distinct_snapshots (system_sip sys)"
 proof -
   from system_guarantee_and_live_set[OF assms] have live: "live_set sys" by blast
-  from system_guarantee_holds_unconditional[OF assms] show "system_guarantee sys" .
+  from system_guarantee_holds_unconditional[OF assms]
+  show "system_guarantee sys" .
   from system_guarantee_holds_unconditional[OF assms]
   show "queueing (system_sip sys)" and "exclusion (system_sip sys)" and "executing_queued (system_sip sys)"
     and "distinct_snapshots (system_sip sys)"
@@ -925,7 +1107,8 @@ next
   case (Cons head rest)
   from Cons.prems have rest_sorted: "sorted_wrt order rest" and head_order: "\<forall>later \<in> set rest. order head later"
     and "head \<notin> set rest" and "distinct rest" by simp_all
-  from Cons.prems(3,4) have members: "(first = head \<or> first \<in> set rest) \<and> (second = head \<or> second \<in> set rest)" by auto
+  from Cons.prems(3,4) have members: "(first = head \<or> first \<in> set rest)
+                                      \<and> (second = head \<or> second \<in> set rest)" by auto
   show ?case
   proof (cases "first = head")
     case True
@@ -938,7 +1121,8 @@ next
       with members False head_order show ?thesis by auto
     next
       case False': False
-      with members False Cons.IH[OF \<open>distinct rest\<close> rest_sorted _ _ Cons.prems(5)] show ?thesis by auto
+      with members False Cons.IH[OF \<open>distinct rest\<close> rest_sorted _ _ Cons.prems(5)]
+      show ?thesis by auto
     qed
   qed
 qed
@@ -946,15 +1130,30 @@ qed
 lemma entries_ordered_pairs:
   assumes "entries_ordered protected finalizing listed state" and "distinct_snapshots state"
     and "first \<in> set (entries state)" and "second \<in> set (entries state)" and "first \<noteq> second"
-  shows "signature_order protected finalizing listed (entry_signature first) (entry_signature second)
-         \<or> signature_order protected finalizing listed (entry_signature second) (entry_signature first)"
+  shows "signature_order
+             protected
+             finalizing
+             listed
+             (entry_signature first)
+             (entry_signature second)
+         \<or> signature_order
+               protected
+               finalizing
+               listed
+               (entry_signature second)
+               (entry_signature first)"
 proof -
   from assms(2) have "distinct (map snapshot (entries state))" by (simp add: distinct_snapshots_def)
   then have distinct: "distinct (entries state)" by (simp add: distinct_map)
-  from assms(1) have "sorted_wrt (\<lambda>earlier later. signature_order protected finalizing listed
-                                        (entry_signature earlier) (entry_signature later)) (entries state)"
+  from assms(1) have "sorted_wrt (\<lambda>earlier later. signature_order
+                                                      protected
+                                                      finalizing
+                                                      listed
+                                                      (entry_signature earlier)
+                                                      (entry_signature later)) (entries state)"
     by (simp add: entries_ordered_def sorted_wrt_map)
-  from ordered_pairs[OF distinct this assms(3,4,5)] show ?thesis .
+  from ordered_pairs[OF distinct this assms(3,4,5)]
+  show ?thesis .
 qed
 
 
@@ -965,8 +1164,18 @@ lemma snapshots_finalize_add_snapshot:
 lemma finalize_formation_ok:
   assumes reachable: "system_reachable sys" "system_reachable sys'"
     and agreement: "data_agreement sys"
-    and position: "system_finalize sys = Some (Write_snapshot_metadata snapshot_id results expected existing metas {})"
-    and position': "system_finalize sys' = Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)"
+    and position: "system_finalize sys = Some (Write_snapshot_metadata
+                                                   snapshot_id
+                                                   results
+                                                   expected
+                                                   existing
+                                                   metas
+                                                   {})"
+    and position': "system_finalize sys' = Some (Finalizer_Contract.Await_publication
+                                                     snapshot_id
+                                                     expected
+                                                     existing
+                                                     new_data)"
     and same: "system_sip sys' = system_sip sys" "system_created sys' = system_created sys"
   shows "snapshots new_data \<subseteq> system_created sys'"
     and "\<forall>entry \<in> set (entries (system_sip sys')). snapshot entry \<in> snapshots new_data
@@ -979,15 +1188,24 @@ proof -
     using position by (auto simp: data_play_def finalize_position_data_def)
   from facts'(5)[unfolded link_finalize_data_def, THEN conjunct2, rule_format, OF position']
   have from_entry: "finalize_data_from_entry (system_sip sys') snapshot_id existing new_data" by blast
-  from from_entry[unfolded finalize_data_from_entry_def] obtain finalized where
+  from from_entry[unfolded finalize_data_from_entry_def]
+  obtain finalized where
     finalized: "finalized \<in> set (entries (system_sip sys'))" "snapshot finalized = snapshot_id" "completed finalized"
     and gens: "\<forall>key. delete_done_shard_generations new_data key =
                  (case shards finalized key of
                     Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
                   | _ \<Rightarrow> delete_done_shard_generations existing key)"
-    and new_eq: "\<exists>new_metas. new_data = finalize_add_snapshot snapshot_id (entry_shard_results finalized) new_metas existing"
+    and new_eq: "\<exists>new_metas. new_data = finalize_add_snapshot
+                                            snapshot_id
+                                            (entry_shard_results finalized)
+                                            new_metas
+                                            existing"
     by blast
-  from new_eq obtain new_metas where new_eq: "new_data = finalize_add_snapshot snapshot_id (entry_shard_results finalized) new_metas existing" by blast
+  from new_eq obtain new_metas where new_eq: "new_data = finalize_add_snapshot
+                                                             snapshot_id
+                                                             (entry_shard_results finalized)
+                                                             new_metas
+                                                             existing" by blast
   have subset: "snapshots new_data \<subseteq> insert snapshot_id (snapshots existing)"
     using snapshots_finalize_add_snapshot new_eq by blast
   have snapshot_created: "snapshot_id \<in> system_created sys"
@@ -1038,19 +1256,35 @@ proof -
         from entry same(1) have entry_old: "entry \<in> set (entries (system_sip sys))" by simp
         from finalized(1) same(1) have finalized_old: "finalized \<in> set (entries (system_sip sys))" by simp
         from entries_ordered_pairs[OF ordered[unfolded agree_ordered_def] facts(12) entry_old finalized_old False]
-        have "signature_order (protected_snapshots sys) (finalizing_snapshots sys) (listed_snapshots sys)
-                (entry_signature entry) (entry_signature finalized)
-              \<or> signature_order (protected_snapshots sys) (finalizing_snapshots sys) (listed_snapshots sys)
-                (entry_signature finalized) (entry_signature entry)" .
+        have "signature_order
+                  (protected_snapshots sys)
+                  (finalizing_snapshots sys)
+                  (listed_snapshots sys)
+                  (entry_signature entry)
+                  (entry_signature finalized)
+              \<or> signature_order
+                    (protected_snapshots sys)
+                    (finalizing_snapshots sys)
+                    (listed_snapshots sys)
+                    (entry_signature finalized)
+                    (entry_signature entry)" .
         then show ?thesis
         proof
-          assume "signature_order (protected_snapshots sys) (finalizing_snapshots sys) (listed_snapshots sys)
-                    (entry_signature entry) (entry_signature finalized)"
+          assume "signature_order
+                      (protected_snapshots sys)
+                      (finalizing_snapshots sys)
+                      (listed_snapshots sys)
+                      (entry_signature entry)
+                      (entry_signature finalized)"
           with slot finalized(2) in_listed have False by (auto simp: signature_order_def entry_signature_def)
           then show ?thesis by simp
         next
-          assume order: "signature_order (protected_snapshots sys) (finalizing_snapshots sys) (listed_snapshots sys)
-                           (entry_signature finalized) (entry_signature entry)"
+          assume order: "signature_order
+                             (protected_snapshots sys)
+                             (finalizing_snapshots sys)
+                             (listed_snapshots sys)
+                             (entry_signature finalized)
+                             (entry_signature entry)"
           from in_listed no_await have "snapshot entry \<in> protected_snapshots sys"
             by (simp add: protected_snapshots_def)
           with order have disjoint: "success_keys finalized \<inter> success_keys entry = {}"
@@ -1107,10 +1341,16 @@ lemma delete_formation_ok:
   shows "snapshots (remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run))
            \<subseteq> system_created sys'"
     and "\<forall>entry \<in> set (entries (system_sip sys')).
-           snapshot entry \<in> snapshots (remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run))
+           snapshot entry \<in> snapshots (remove_snapshots
+                                           (run_targets run)
+                                           (rewrite_updates rewrite_map)
+                                           (run_old run))
            \<longrightarrow> completed entry
-               \<and> results_listed (remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run))
-                                (entry_shard_results entry)"
+             \<and> results_listed (remove_snapshots
+                                   (run_targets run)
+                                   (rewrite_updates rewrite_map)
+                                   (run_old run))
+                              (entry_shard_results entry)"
 proof -
   note facts = agree_facts[OF reachable]
   from agreement have created: "agree_created sys" and completed: "agree_completed sys"
@@ -1118,7 +1358,10 @@ proof -
   have old_play: "run_old run \<in> data_play sys"
     using position by (auto simp: data_play_def delete_position_data_def)
   from created old_play have "snapshots (run_old run) \<subseteq> system_created sys" by (simp add: agree_created_def)
-  then show "snapshots (remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run))
+  then show "snapshots (remove_snapshots
+                            (run_targets run)
+                            (rewrite_updates rewrite_map)
+                            (run_old run))
                \<subseteq> system_created sys'"
     using same by auto
   from facts(4)[unfolded link_delete_slot_def, rule_format, OF position]
@@ -1128,22 +1371,34 @@ proof -
   with facts(10) have executing: "executing_deletion (deletions (system_sip sys))"
     by (auto simp: exclusion_def write_slot_exclusion_def)
   show "\<forall>entry \<in> set (entries (system_sip sys')).
-           snapshot entry \<in> snapshots (remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run))
+           snapshot entry \<in> snapshots (remove_snapshots
+                                           (run_targets run)
+                                           (rewrite_updates rewrite_map)
+                                           (run_old run))
            \<longrightarrow> completed entry
-               \<and> results_listed (remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run))
-                                (entry_shard_results entry)"
+             \<and> results_listed (remove_snapshots
+                                   (run_targets run)
+                                   (rewrite_updates rewrite_map)
+                                   (run_old run))
+                              (entry_shard_results entry)"
   proof (intro ballI impI)
     fix entry
     assume entry: "entry \<in> set (entries (system_sip sys'))"
-      and member: "snapshot entry \<in> snapshots (remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run))"
+      and member: "snapshot entry \<in> snapshots (remove_snapshots
+                                                   (run_targets run)
+                                                   (rewrite_updates rewrite_map)
+                                                   (run_old run))"
     from member have "snapshot entry \<in> snapshots (run_old run)" by auto
     with completed old_play entry same(1) have entry_completed: "completed entry"
       by (auto simp: agree_completed_def)
     from completed_while_executing[OF facts(11) executing _ entry_completed] entry same(1)
     have "entry_shard_results entry = Map.empty" by simp
     with entry_completed show "completed entry
-               \<and> results_listed (remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run))
-                                (entry_shard_results entry)"
+                               \<and> results_listed (remove_snapshots
+                                                     (run_targets run)
+                                                     (rewrite_updates rewrite_map)
+                                                     (run_old run))
+                                                (entry_shard_results entry)"
       by (simp add: results_listed_def)
   qed
 qed
@@ -1151,8 +1406,18 @@ qed
 
 lemma formation_finalize_sip:
   assumes "system_step participants sys sys'"
-    and "system_finalize sys = Some (Write_snapshot_metadata snapshot_id results expected existing metas {})"
-    and "system_finalize sys' = Some (Finalizer_Contract.Await_publication snapshot_id' expected' existing' new_data)"
+    and "system_finalize sys = Some (Write_snapshot_metadata
+                                         snapshot_id
+                                         results
+                                         expected
+                                         existing
+                                         metas
+                                         {})"
+    and "system_finalize sys' = Some (Finalizer_Contract.Await_publication
+                                          snapshot_id'
+                                          expected'
+                                          existing'
+                                          new_data)"
   shows "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
   using assms
   by (cases rule: system_step.cases)
@@ -1161,7 +1426,10 @@ lemma formation_finalize_sip:
 lemma formation_delete_sip:
   assumes "system_step participants sys sys'"
     and "system_delete sys = Some (Rewrite_shards run rewrite_map)"
-    and "system_delete sys' = Some (Delete_Snapshots_Contract.Await_publication run' rewrite_map' new_data)"
+    and "system_delete sys' = Some (Delete_Snapshots_Contract.Await_publication
+                                        run'
+                                        rewrite_map'
+                                        new_data)"
   shows "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
   using assms
   by (cases rule: system_step.cases)
@@ -1170,7 +1438,12 @@ lemma formation_delete_sip:
 lemma entries_ordered_before:
   assumes "entries_ordered protected finalizing listed state"
     and "entries state = before @ finished # after" and "entry \<in> set before"
-  shows "signature_order protected finalizing listed (entry_signature entry) (entry_signature finished)"
+  shows "signature_order
+             protected
+             finalizing
+             listed
+             (entry_signature entry)
+             (entry_signature finished)"
   using assms by (auto simp: entries_ordered_def sorted_wrt_append)
 
 lemma entry_follows_completed:
@@ -1195,12 +1468,14 @@ proof -
     and listed: "agree_listed sys" and ordered: "agree_ordered sys" by (simp_all add: data_agreement_def)
   note grows = created_grows[OF step]
   have all: "\<forall>data \<in> data_play sys'. snapshots data \<subseteq> system_created sys'
-      \<and> (\<forall>entry \<in> set (entries (system_sip sys')). snapshot entry \<in> snapshots data
-           \<longrightarrow> completed entry \<and> results_listed data (entry_shard_results entry))"
+                                     \<and> (\<forall>entry \<in> set (entries (system_sip sys')). snapshot entry \<in> snapshots data
+                                          \<longrightarrow> completed entry
+                                            \<and> results_listed data (entry_shard_results entry))"
   proof
     fix data
     assume play': "data \<in> data_play sys'"
-    from data_play_cases[OF facts(1,2) step play'] show
+    from data_play_cases[OF facts(1,2) step play']
+    show
       "snapshots data \<subseteq> system_created sys'
        \<and> (\<forall>entry \<in> set (entries (system_sip sys')). snapshot entry \<in> snapshots data
             \<longrightarrow> completed entry \<and> results_listed data (entry_shard_results entry))"
@@ -1224,34 +1499,40 @@ proof -
           with follows show "completed entry' \<and> results_listed data (entry_shard_results entry')"
             using entry_follows_completed by auto
         qed
-        from system_step_sip_events[OF step] show "completed entry' \<and> results_listed data (entry_shard_results entry')"
+        from system_step_sip_events[OF step] show "completed entry'
+                                                   \<and> results_listed data (entry_shard_results entry')"
         proof (elim disjE)
           assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
           with entry' old show ?thesis by (auto intro: entry_follows_refl)
         next
-          assume "system_takeover sys sys' \<and> system_created sys' = system_created sys
-                  \<and> Finalize_component \<in> participants \<and> Delete_component \<in> participants"
+          assume "system_takeover sys sys'
+                  \<and> system_created sys' = system_created sys
+                  \<and> Finalize_component \<in> participants
+                  \<and> Delete_component \<in> participants"
           with entry' old show ?thesis by (auto intro: entry_follows_refl)
         next
           assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
-                    \<and> system_created sys' = system_created sys \<union> event_snapshots event
-                    \<and> event_snapshots event \<inter> system_created sys = {}
-                    \<and> (\<forall>snapshot_id expected request_results. event = Some (Send_finalize_request (Finalize_start
-                                                       snapshot_id expected request_results))
-                          \<longrightarrow> Finalize_component \<in> participants)
-                    \<and> (\<forall>snapshot_id published. event = Some (Receive_finalize_response (Finalize_done snapshot_id published))
-                          \<longrightarrow> Finalize_component \<in> participants)
-                    \<and> (\<forall>targets expected. event = Some (Send_delete_request (Delete_start targets expected))
-                          \<longrightarrow> Delete_component \<in> participants)
-                    \<and> (\<forall>published reported_shards. event = Some (Receive_delete_published published reported_shards)
-                          \<longrightarrow> Delete_component \<in> participants)
-                    \<and> (\<forall>published. event = Some (Receive_delete_done published) \<longrightarrow> Delete_component \<in> participants)
-                    \<and> (\<forall>snapshot_id. event = Some (Receive_finalize_response (Finalize_failed snapshot_id))
-                          \<longrightarrow> Finalize_component \<in> participants)
-                    \<and> (event = Some Receive_delete_failed \<longrightarrow> Delete_component \<in> participants)"
+                          \<and> system_created sys' = system_created sys \<union> event_snapshots event
+                          \<and> event_snapshots event \<inter> system_created sys = {}
+                          \<and> (\<forall>snapshot_id expected request_results. event = Some (Send_finalize_request (Finalize_start
+                                                                                                             snapshot_id
+                                                                                                             expected
+                                                                                                             request_results))
+                                \<longrightarrow> Finalize_component \<in> participants)
+                          \<and> (\<forall>snapshot_id published. event = Some (Receive_finalize_response (Finalize_done snapshot_id published))
+                                \<longrightarrow> Finalize_component \<in> participants)
+                          \<and> (\<forall>targets expected. event = Some (Send_delete_request (Delete_start targets expected))
+                                \<longrightarrow> Delete_component \<in> participants)
+                          \<and> (\<forall>published reported_shards. event = Some (Receive_delete_published published reported_shards)
+                                \<longrightarrow> Delete_component \<in> participants)
+                          \<and> (\<forall>published. event = Some (Receive_delete_done published) \<longrightarrow> Delete_component \<in> participants)
+                          \<and> (\<forall>snapshot_id. event = Some (Receive_finalize_response (Finalize_failed snapshot_id))
+                                \<longrightarrow> Finalize_component \<in> participants)
+                          \<and> (event = Some Receive_delete_failed \<longrightarrow> Delete_component \<in> participants)"
           then obtain event where sip_step: "sip_step (system_sip sys) event (system_sip sys')"
             and fresh: "event_snapshots event \<inter> system_created sys = {}" by blast
-          from sip_step_follows[OF sip_step entry'] show ?thesis
+          from sip_step_follows[OF sip_step entry']
+          show ?thesis
           proof (elim disjE)
             assume "\<exists>entry \<in> set (entries (system_sip sys)). entry_follows entry entry'"
             with old show ?thesis by blast
@@ -1259,7 +1540,8 @@ proof -
             assume "\<exists>before finished after expected entry.
                       entries (system_sip sys) = before @ finished # after
                       \<and> write_task (system_sip sys) = Write_finalizing (snapshot finished) expected
-                      \<and> entry \<in> set before \<and> snapshot entry' = snapshot entry"
+                      \<and> entry \<in> set before
+                      \<and> snapshot entry' = snapshot entry"
             then obtain before finished after expected entry where
               decomp: "entries (system_sip sys) = before @ finished # after"
               and wt: "write_task (system_sip sys) = Write_finalizing (snapshot finished) expected"
@@ -1273,8 +1555,11 @@ proof -
             ultimately show ?thesis by blast
           next
             assume "\<exists>snapshot_id source keys. event = Some (Create_snapshot snapshot_id source keys)
-                                          \<and> snapshot entry' = snapshot_id"
-            then obtain snapshot_id source keys where "event = Some (Create_snapshot snapshot_id source keys)"
+                                              \<and> snapshot entry' = snapshot_id"
+            then obtain snapshot_id source keys where "event = Some (Create_snapshot
+                                                                         snapshot_id
+                                                                         source
+                                                                         keys)"
               "snapshot entry' = snapshot_id" by blast
             with fresh have "snapshot entry' \<notin> system_created sys" by (auto simp: event_snapshots_def)
             moreover from created play member have "snapshot entry' \<in> system_created sys"
@@ -1286,25 +1571,59 @@ proof -
       from snaps entries show ?thesis by blast
     next
       assume "\<exists>snapshot_id results expected existing metas.
-                system_finalize sys = Some (Write_snapshot_metadata snapshot_id results expected existing metas {})
-                \<and> system_finalize sys' = Some (Finalizer_Contract.Await_publication snapshot_id expected existing data)
+                system_finalize sys = Some (Write_snapshot_metadata
+                                                snapshot_id
+                                                results
+                                                expected
+                                                existing
+                                                metas
+                                                {})
+                \<and> system_finalize sys' = Some (Finalizer_Contract.Await_publication
+                                                   snapshot_id
+                                                   expected
+                                                   existing
+                                                   data)
                 \<and> data = finalize_add_snapshot snapshot_id results metas existing"
       then obtain snapshot_id results expected existing metas where
-        position: "system_finalize sys = Some (Write_snapshot_metadata snapshot_id results expected existing metas {})"
-        and position': "system_finalize sys' = Some (Finalizer_Contract.Await_publication snapshot_id expected existing data)" by blast
-      from formation_finalize_sip[OF step position position'] have same: "system_sip sys' = system_sip sys"
+        position: "system_finalize sys = Some (Write_snapshot_metadata
+                                                   snapshot_id
+                                                   results
+                                                   expected
+                                                   existing
+                                                   metas
+                                                   {})"
+        and position': "system_finalize sys' = Some (Finalizer_Contract.Await_publication
+                                                         snapshot_id
+                                                         expected
+                                                         existing
+                                                         data)" by blast
+      from formation_finalize_sip[OF step position position']
+      have same: "system_sip sys' = system_sip sys"
         "system_created sys' = system_created sys" by blast+
-      from finalize_formation_ok[OF reachable agreement position position' same] show ?thesis by blast
+      from finalize_formation_ok[OF reachable agreement position position' same]
+      show ?thesis by blast
     next
       assume "\<exists>run rewrite_map. system_delete sys = Some (Rewrite_shards run rewrite_map)
-                \<and> system_delete sys' = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map data)
-                \<and> data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)"
+                                \<and> system_delete sys' = Some (Delete_Snapshots_Contract.Await_publication
+                                                                 run
+                                                                 rewrite_map
+                                                                 data)
+                                \<and> data = remove_snapshots
+                                             (run_targets run)
+                                             (rewrite_updates rewrite_map)
+                                             (run_old run)"
       then obtain run rewrite_map where position: "system_delete sys = Some (Rewrite_shards run rewrite_map)"
-        and position': "system_delete sys' = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map data)"
-        and data: "data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)" by blast
-      from formation_delete_sip[OF step position position'] have same: "system_sip sys' = system_sip sys"
+        and position': "system_delete sys' = Some (Delete_Snapshots_Contract.Await_publication
+                                                       run
+                                                       rewrite_map
+                                                       data)"
+        and data: "data
+                   = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)" by blast
+      from formation_delete_sip[OF step position position']
+      have same: "system_sip sys' = system_sip sys"
         "system_created sys' = system_created sys" by blast+
-      from delete_formation_ok[OF reachable(1) agreement position same] data show ?thesis by blast
+      from delete_formation_ok[OF reachable(1) agreement position same] data
+      show ?thesis by blast
     qed
   qed
   from all show "agree_created sys'" and "agree_completed sys'" and "agree_listed sys'"
@@ -1319,8 +1638,8 @@ lemma sorted_signature_params:
     and "\<And>before entry after. entries_list = before @ entry # after
            \<Longrightarrow> (snapshot entry \<in> protected'
                  \<longrightarrow> snapshot entry \<in> protected
-                     \<or> (\<forall>earlier \<in> set before. success_keys earlier \<inter> success_keys entry = {}))
-               \<and> (snapshot entry \<in> finalizing' \<longrightarrow> (\<forall>earlier \<in> set before. snapshot earlier \<notin> listed'))"
+                   \<or> (\<forall>earlier \<in> set before. success_keys earlier \<inter> success_keys entry = {}))
+             \<and> (snapshot entry \<in> finalizing' \<longrightarrow> (\<forall>earlier \<in> set before. snapshot earlier \<notin> listed'))"
   shows "sorted_wrt (signature_order protected' finalizing' listed') (map entry_signature entries_list)"
   using assms
 proof (induction entries_list)
@@ -1334,22 +1653,30 @@ next
   have rest_prems: "\<And>before entry after. rest = before @ entry # after
            \<Longrightarrow> (snapshot entry \<in> protected'
                  \<longrightarrow> snapshot entry \<in> protected
-                     \<or> (\<forall>earlier \<in> set before. success_keys earlier \<inter> success_keys entry = {}))
-               \<and> (snapshot entry \<in> finalizing' \<longrightarrow> (\<forall>earlier \<in> set before. snapshot earlier \<notin> listed'))"
+                   \<or> (\<forall>earlier \<in> set before. success_keys earlier \<inter> success_keys entry = {}))
+             \<and> (snapshot entry \<in> finalizing' \<longrightarrow> (\<forall>earlier \<in> set before. snapshot earlier \<notin> listed'))"
   proof -
     fix before entry after
     assume "rest = before @ entry # after"
     then have "head # rest = (head # before) @ entry # after" by simp
     from Cons.prems(2)[OF this] show "(snapshot entry \<in> protected'
                  \<longrightarrow> snapshot entry \<in> protected
-                     \<or> (\<forall>earlier \<in> set before. success_keys earlier \<inter> success_keys entry = {}))
-               \<and> (snapshot entry \<in> finalizing' \<longrightarrow> (\<forall>earlier \<in> set before. snapshot earlier \<notin> listed'))"
+                   \<or> (\<forall>earlier \<in> set before. success_keys earlier \<inter> success_keys entry = {}))
+                                      \<and> (snapshot entry \<in> finalizing' \<longrightarrow> (\<forall>earlier \<in> set before. snapshot earlier \<notin> listed'))"
       by auto
   qed
-  from Cons.IH[OF rest_sorted rest_prems] have IH: "sorted_wrt (signature_order protected' finalizing' listed')
+  from Cons.IH[OF rest_sorted rest_prems] have IH: "sorted_wrt (signature_order
+                                                                    protected'
+                                                                    finalizing'
+                                                                    listed')
                                                         (map entry_signature rest)" .
   have head_pairs: "\<forall>later \<in> set rest.
-        signature_order protected' finalizing' listed' (entry_signature head) (entry_signature later)"
+        signature_order
+            protected'
+            finalizing'
+            listed'
+            (entry_signature head)
+            (entry_signature later)"
   proof
     fix later
     assume "later \<in> set rest"
@@ -1357,11 +1684,20 @@ next
     then have "head # rest = (head # before) @ later # after" by simp
     from Cons.prems(2)[OF this] have prems: "(snapshot later \<in> protected'
             \<longrightarrow> snapshot later \<in> protected
-                \<or> (\<forall>earlier \<in> set (head # before). success_keys earlier \<inter> success_keys later = {}))"
+              \<or> (\<forall>earlier \<in> set (head # before). success_keys earlier \<inter> success_keys later = {}))"
       "(snapshot later \<in> finalizing' \<longrightarrow> (\<forall>earlier \<in> set (head # before). snapshot earlier \<notin> listed'))" by auto
-    from head_order \<open>later \<in> set rest\<close> have old: "signature_order protected finalizing listed
-        (entry_signature head) (entry_signature later)" by blast
-    show "signature_order protected' finalizing' listed' (entry_signature head) (entry_signature later)"
+    from head_order \<open>later \<in> set rest\<close> have old: "signature_order
+                                                      protected
+                                                      finalizing
+                                                      listed
+                                                      (entry_signature head)
+                                                      (entry_signature later)" by blast
+    show "signature_order
+              protected'
+              finalizing'
+              listed'
+              (entry_signature head)
+              (entry_signature later)"
       using prems old by (auto simp: signature_order_def entry_signature_def)
   qed
   from IH head_pairs show ?case by simp
@@ -1372,8 +1708,8 @@ lemma entries_ordered_params:
     and "\<And>before entry after. entries state = before @ entry # after
            \<Longrightarrow> (snapshot entry \<in> protected'
                  \<longrightarrow> snapshot entry \<in> protected
-                     \<or> (\<forall>earlier \<in> set before. success_keys earlier \<inter> success_keys entry = {}))
-               \<and> (snapshot entry \<in> finalizing' \<longrightarrow> (\<forall>earlier \<in> set before. snapshot earlier \<notin> listed'))"
+                   \<or> (\<forall>earlier \<in> set before. success_keys earlier \<inter> success_keys entry = {}))
+             \<and> (snapshot entry \<in> finalizing' \<longrightarrow> (\<forall>earlier \<in> set before. snapshot earlier \<notin> listed'))"
   shows "entries_ordered protected' finalizing' listed' state"
   using sorted_signature_params[OF assms(1)[unfolded entries_ordered_def] assms(2)]
   by (simp add: entries_ordered_def)
@@ -1388,7 +1724,12 @@ lemma sip_step_failed_snapshot_gone:
      (auto simp: finalize_snapshot_state_def Let_def rebase_entries_def rewrite_generations_def)
 
 lemma failure_reported_not_await:
-  assumes "finalizer_fault_step local shared (Some (Finalize_failure_reported failed_id)) local' shared'"
+  assumes "finalizer_fault_step
+               local
+               shared
+               (Some (Finalize_failure_reported failed_id))
+               local'
+               shared'"
   shows "\<forall>snapshot_id expected existing new_data.
            local \<noteq> Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)"
   using assms
@@ -1397,7 +1738,11 @@ lemma failure_reported_not_await:
 
 lemma await_none_takeover:
   assumes "system_step participants sys sys'"
-    and "system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)"
+    and "system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                         snapshot_id
+                                         expected
+                                         existing
+                                         new_data)"
     and "system_finalize sys' = None"
     and "distinct (map snapshot (entries (system_sip sys)))"
     and "snapshot_id \<in> snapshot ` set (entries (system_sip sys'))"
@@ -1411,25 +1756,56 @@ lemma listed_step:
     and "snapshot_id \<in> listed_snapshots sys'"
   shows "snapshot_id \<in> listed_snapshots sys
          \<or> (\<exists>results expected existing metas new_data.
-               system_finalize sys = Some (Write_snapshot_metadata snapshot_id results expected existing metas {})
-               \<and> system_finalize sys' = Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)
+               system_finalize sys = Some (Write_snapshot_metadata
+                                               snapshot_id
+                                               results
+                                               expected
+                                               existing
+                                               metas
+                                               {})
+               \<and> system_finalize sys' = Some (Finalizer_Contract.Await_publication
+                                                  snapshot_id
+                                                  expected
+                                                  existing
+                                                  new_data)
                \<and> snapshot_id \<notin> snapshots existing)"
 proof -
   note facts = agree_facts[OF assms(1)]
   from assms(3) obtain data where play': "data \<in> data_play sys'" and member: "snapshot_id \<in> snapshots data"
     by (auto simp: listed_snapshots_def)
-  from data_play_cases[OF facts(1,2) assms(2) play'] show ?thesis
+  from data_play_cases[OF facts(1,2) assms(2) play']
+  show ?thesis
   proof (elim disjE)
     assume "data \<in> data_play sys"
     with member show ?thesis by (auto simp: listed_snapshots_def)
   next
     assume "\<exists>snapshot_id' results expected existing metas.
-              system_finalize sys = Some (Write_snapshot_metadata snapshot_id' results expected existing metas {})
-              \<and> system_finalize sys' = Some (Finalizer_Contract.Await_publication snapshot_id' expected existing data)
+              system_finalize sys = Some (Write_snapshot_metadata
+                                              snapshot_id'
+                                              results
+                                              expected
+                                              existing
+                                              metas
+                                              {})
+              \<and> system_finalize sys' = Some (Finalizer_Contract.Await_publication
+                                                 snapshot_id'
+                                                 expected
+                                                 existing
+                                                 data)
               \<and> data = finalize_add_snapshot snapshot_id' results metas existing"
     then obtain snapshot_id' results expected existing metas where
-      position: "system_finalize sys = Some (Write_snapshot_metadata snapshot_id' results expected existing metas {})"
-      and position': "system_finalize sys' = Some (Finalizer_Contract.Await_publication snapshot_id' expected existing data)"
+      position: "system_finalize sys = Some (Write_snapshot_metadata
+                                                 snapshot_id'
+                                                 results
+                                                 expected
+                                                 existing
+                                                 metas
+                                                 {})"
+      and position': "system_finalize sys' = Some (Finalizer_Contract.Await_publication
+                                                       snapshot_id'
+                                                       expected
+                                                       existing
+                                                       data)"
       and data: "data = finalize_add_snapshot snapshot_id' results metas existing" by blast
     from snapshots_finalize_add_snapshot[of snapshot_id' results metas existing] member data
     have "snapshot_id = snapshot_id' \<or> snapshot_id \<in> snapshots existing" by auto
@@ -1445,10 +1821,17 @@ proof -
     qed
   next
     assume "\<exists>run rewrite_map. system_delete sys = Some (Rewrite_shards run rewrite_map)
-              \<and> system_delete sys' = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map data)
-              \<and> data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)"
+                              \<and> system_delete sys' = Some (Delete_Snapshots_Contract.Await_publication
+                                                               run
+                                                               rewrite_map
+                                                               data)
+                              \<and> data = remove_snapshots
+                                           (run_targets run)
+                                           (rewrite_updates rewrite_map)
+                                           (run_old run)"
     then obtain run rewrite_map where position: "system_delete sys = Some (Rewrite_shards run rewrite_map)"
-      and data: "data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)" by blast
+      and data: "data
+                 = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)" by blast
     with member show ?thesis
       by (auto simp: listed_snapshots_def data_play_def delete_position_data_def)
   qed
@@ -1460,7 +1843,9 @@ lemma protected_step:
     and entry: "entry \<in> set (entries (system_sip sys'))"
     and member: "snapshot entry \<in> protected_snapshots sys'"
   shows "snapshot entry \<in> protected_snapshots sys
-         \<or> (system_takeover sys sys' \<and> takeover_allowed sys \<and> snapshot entry \<in> awaiting_snapshots sys)"
+         \<or> (system_takeover sys sys'
+            \<and> takeover_allowed sys
+            \<and> snapshot entry \<in> awaiting_snapshots sys)"
 proof -
   note facts = agree_facts[OF reachable(1)] and facts' = agree_facts[OF reachable(2)]
   from member have listed': "snapshot entry \<in> listed_snapshots sys'" and not_awaiting': "snapshot entry \<notin> awaiting_snapshots sys'"
@@ -1468,8 +1853,13 @@ proof -
   have in_listed: "snapshot entry \<in> listed_snapshots sys"
   proof (rule ccontr)
     assume "snapshot entry \<notin> listed_snapshots sys"
-    from listed_step[OF reachable(1) step listed'] this obtain results expected existing metas new_data where
-      "system_finalize sys' = Some (Finalizer_Contract.Await_publication (snapshot entry) expected existing new_data)"
+    from listed_step[OF reachable(1) step listed'] this
+    obtain results expected existing metas new_data where
+      "system_finalize sys' = Some (Finalizer_Contract.Await_publication
+                                        (snapshot entry)
+                                        expected
+                                        existing
+                                        new_data)"
       "snapshot entry \<notin> snapshots existing" by blast
     with not_awaiting' show False by (auto simp: awaiting_snapshots_def)
   qed
@@ -1480,7 +1870,11 @@ proof -
   next
     case True
     then obtain expected existing new_data where
-      position: "system_finalize sys = Some (Finalizer_Contract.Await_publication (snapshot entry) expected existing new_data)"
+      position: "system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                                 (snapshot entry)
+                                                 expected
+                                                 existing
+                                                 new_data)"
       by (auto simp: awaiting_snapshots_def)
     from system_step_finalizer[OF step] show ?thesis
     proof (elim disjE)
@@ -1488,19 +1882,50 @@ proof -
       with position True not_awaiting' show ?thesis by (auto simp: awaiting_snapshots_def)
     next
       assume "\<exists>event shared'.
-                finalizer_step (system_finalize sys) (finalize_view (system_common sys)) event (system_finalize sys') shared'
+                finalizer_step
+                    (system_finalize sys)
+                    (finalize_view (system_common sys))
+                    event
+                    (system_finalize sys')
+                    shared'
                 \<and> (\<forall>snapshot_id expected request_results.
-                     event = Some (Finalize_requested (Finalize_start snapshot_id expected request_results))
+                     event = Some (Finalize_requested (Finalize_start
+                                                           snapshot_id
+                                                           expected
+                                                           request_results))
                      \<longrightarrow> (\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
-                                                               \<and> request_results = entry_shard_results entry))"
-      then obtain event shared' where fstep: "finalizer_step (system_finalize sys) (finalize_view (system_common sys))
-                                                event (system_finalize sys') shared'" by blast
-      from finalizer_step_shape[OF fstep] position obtain published where
-        "system_finalize sys' = Some (Emit_cleanup_list (snapshot entry) expected existing new_data published
-                                         (cleanup_old_metadata_blobs expected published existing new_data))"
+                                                                 \<and> request_results = entry_shard_results entry))"
+      then obtain event shared' where fstep: "finalizer_step
+                                                  (system_finalize sys)
+                                                  (finalize_view (system_common sys))
+                                                  event
+                                                  (system_finalize sys')
+                                                  shared'" by blast
+      from finalizer_step_shape[OF fstep] position
+      obtain published where
+        "system_finalize sys' = Some (Emit_cleanup_list
+                                          (snapshot entry)
+                                          expected
+                                          existing
+                                          new_data
+                                          published
+                                          (cleanup_old_metadata_blobs
+                                               expected
+                                               published
+                                               existing
+                                               new_data))"
         by auto
-      with facts'(3)[unfolded link_finalize_slot_def, rule_format, of "Emit_cleanup_list (snapshot entry) expected existing new_data published
-                                         (cleanup_old_metadata_blobs expected published existing new_data)"] entry
+      with facts'(3)[unfolded link_finalize_slot_def, rule_format, of "Emit_cleanup_list
+                                                                           (snapshot entry)
+                                                                           expected
+                                                                           existing
+                                                                           new_data
+                                                                           published
+                                                                           (cleanup_old_metadata_blobs
+                                                                                expected
+                                                                                published
+                                                                                existing
+                                                                                new_data)"] entry
       show ?thesis
         by (auto simp: finalize_position_emitting_def finalize_position_snapshot_def entry_snapshots_def)
     next
@@ -1538,18 +1963,21 @@ lemma finalizing_new:
   assumes "sip_step state event state'" and "write_task state' = Write_finalizing snapshot_id expected'"
   shows "(\<exists>expected. write_task state = Write_finalizing snapshot_id expected)
          \<or> (entries state' = entries state
-             \<and> write_task state \<in> {Write_idle, Write_choosing}
-             \<and> (\<exists>before finished after. entries state = before @ finished # after
-                  \<and> snapshot finished = snapshot_id \<and> (\<forall>earlier \<in> set before. \<not> completed earlier)))"
+            \<and> write_task state \<in> {Write_idle, Write_choosing}
+            \<and> (\<exists>before finished after. entries state = before @ finished # after
+                                       \<and> snapshot finished = snapshot_id
+                                       \<and> (\<forall>earlier \<in> set before. \<not> completed earlier)))"
   using assms
 proof (cases rule: sip_step.cases)
   case (begin_finalize_snapshot before entry after)
   with assms(2) have sid: "snapshot_id = snapshot entry" by simp
   show ?thesis
   proof (rule disjI2)
-    show "entries state' = entries state \<and> write_task state \<in> {Write_idle, Write_choosing}
+    show "entries state' = entries state
+          \<and> write_task state \<in> {Write_idle, Write_choosing}
           \<and> (\<exists>before' finished after'. entries state = before' @ finished # after'
-              \<and> snapshot finished = snapshot_id \<and> (\<forall>earlier \<in> set before'. \<not> completed earlier))"
+                                       \<and> snapshot finished = snapshot_id
+                                       \<and> (\<forall>earlier \<in> set before'. \<not> completed earlier))"
       using begin_finalize_snapshot sid
       by (intro conjI exI[of _ before] exI[of _ entry] exI[of _ after]) auto
   qed
@@ -1569,7 +1997,8 @@ lemma distinct_entries_snapshot:
 proof
   assume "snapshot earlier = snapshot entry"
   with assms have "distinct (map snapshot (before @ entry # after))" by (simp add: distinct_snapshots_def)
-  with \<open>snapshot earlier = snapshot entry\<close> assms(3) show False by (auto simp: distinct_map) (metis imageI)
+  with \<open>snapshot earlier = snapshot entry\<close> assms(3)
+  show False by (auto simp: distinct_map) (metis imageI)
 qed
 
 lemma decomposition_unique:
@@ -1634,7 +2063,8 @@ proof -
       assume "snapshot e \<in> ?FS"
       then obtain expected where "write_task (system_sip sys) = Write_finalizing (snapshot e) expected"
         by (auto simp: finalizing_snapshots_def)
-      from finalizing_completed(2)[OF facts(10) facts(12) this] e show ?thesis by blast
+      from finalizing_completed(2)[OF facts(10) facts(12) this] e
+      show ?thesis by blast
     qed
   qed
   have present: "?FS \<subseteq> snapshot ` set (entries (system_sip sys))"
@@ -1643,7 +2073,8 @@ proof -
     assume "snapshot_id \<in> ?FS"
     then obtain expected where "write_task (system_sip sys) = Write_finalizing snapshot_id expected"
       by (auto simp: finalizing_snapshots_def)
-    from finalizing_completed(1)[OF facts(10) facts(12) this] show "snapshot_id \<in> snapshot ` set (entries (system_sip sys))" .
+    from finalizing_completed(1)[OF facts(10) facts(12) this]
+    show "snapshot_id \<in> snapshot ` set (entries (system_sip sys))" .
   qed
   from ordered have ordered_old: "entries_ordered ?P ?FS ?U (system_sip sys)" by (simp add: agree_ordered_def)
   have ordered1: "entries_ordered ?P ?FS ?U (system_sip sys')"
@@ -1658,24 +2089,27 @@ proof -
   next
     assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')"
     then obtain event where sip: "sip_step (system_sip sys) event (system_sip sys')" by blast
-    from entries_ordered_step[OF sip facts(9) ordered_old P_completed present] show ?thesis .
+    from entries_ordered_step[OF sip facts(9) ordered_old P_completed present]
+    show ?thesis .
   qed
   have finalizing_cases: "\<forall>snapshot_id. snapshot_id \<in> finalizing_snapshots sys'
       \<longrightarrow> snapshot_id \<in> ?FS
         \<or> (entries (system_sip sys') = entries (system_sip sys)
            \<and> write_task (system_sip sys) \<in> {Write_idle, Write_choosing}
            \<and> (\<exists>before finished after. entries (system_sip sys) = before @ finished # after
-                \<and> snapshot finished = snapshot_id \<and> (\<forall>earlier \<in> set before. \<not> completed earlier)))"
+                                      \<and> snapshot finished = snapshot_id
+                                      \<and> (\<forall>earlier \<in> set before. \<not> completed earlier)))"
   proof (intro allI impI)
     fix snapshot_id
     assume "snapshot_id \<in> finalizing_snapshots sys'"
     then obtain expected' where wt': "write_task (system_sip sys') = Write_finalizing snapshot_id expected'"
       by (auto simp: finalizing_snapshots_def)
     from system_step_sip_cases[OF step] show "snapshot_id \<in> ?FS
-        \<or> (entries (system_sip sys') = entries (system_sip sys)
-           \<and> write_task (system_sip sys) \<in> {Write_idle, Write_choosing}
-           \<and> (\<exists>before finished after. entries (system_sip sys) = before @ finished # after
-                \<and> snapshot finished = snapshot_id \<and> (\<forall>earlier \<in> set before. \<not> completed earlier)))"
+                                              \<or> (entries (system_sip sys') = entries (system_sip sys)
+                                                 \<and> write_task (system_sip sys) \<in> {Write_idle, Write_choosing}
+                                                 \<and> (\<exists>before finished after. entries (system_sip sys) = before @ finished # after
+                                                                            \<and> snapshot finished = snapshot_id
+                                                                            \<and> (\<forall>earlier \<in> set before. \<not> completed earlier)))"
     proof (elim disjE)
       assume "system_sip sys' = system_sip sys"
       with wt' show ?thesis by (auto simp: finalizing_snapshots_def)
@@ -1705,8 +2139,15 @@ proof -
       show ?thesis
       proof
         assume "snapshot earlier \<in> listed_snapshots sys'"
-        from listed_step[OF reachable(1) step this] not_listed obtain results expected existing metas new_data where
-          position: "system_finalize sys = Some (Write_snapshot_metadata (snapshot earlier) results expected existing metas {})"
+        from listed_step[OF reachable(1) step this] not_listed
+        obtain results expected existing metas new_data where
+          position: "system_finalize sys = Some (Write_snapshot_metadata
+                                                     (snapshot earlier)
+                                                     results
+                                                     expected
+                                                     existing
+                                                     metas
+                                                     {})"
           by blast
         from facts(3)[unfolded link_finalize_slot_def, rule_format, OF position]
         have "\<exists>expected. write_task (system_sip sys) = Write_finalizing (snapshot earlier) expected"
@@ -1718,9 +2159,10 @@ proof -
       qed
     next
       assume new: "entries (system_sip sys') = entries (system_sip sys)
-           \<and> write_task (system_sip sys) \<in> {Write_idle, Write_choosing}
-           \<and> (\<exists>before finished after. entries (system_sip sys) = before @ finished # after
-                \<and> snapshot finished = snapshot entry \<and> (\<forall>earlier \<in> set before. \<not> completed earlier))"
+                   \<and> write_task (system_sip sys) \<in> {Write_idle, Write_choosing}
+                   \<and> (\<exists>before finished after. entries (system_sip sys) = before @ finished # after
+                                              \<and> snapshot finished = snapshot entry
+                                              \<and> (\<forall>earlier \<in> set before. \<not> completed earlier))"
       then obtain before0 finished0 after0 where same: "entries (system_sip sys') = entries (system_sip sys)"
         and idle: "write_task (system_sip sys) \<in> {Write_idle, Write_choosing}"
         and decomp0: "entries (system_sip sys) = before0 @ finished0 # after0"
@@ -1728,25 +2170,44 @@ proof -
         by blast
       from decomp same decomp0 have "before @ entry # after = before0 @ finished0 # after0" by simp
       from facts'(12) have "distinct (map snapshot (entries (system_sip sys')))" by (simp add: distinct_snapshots_def)
-      from decomposition_unique[OF this decomp _ _] decomp0 same snap0 have before_eq: "before = before0" by simp
+      from decomposition_unique[OF this decomp _ _] decomp0 same snap0
+      have before_eq: "before = before0" by simp
       show ?thesis
       proof
         assume listed': "snapshot earlier \<in> listed_snapshots sys'"
         from earlier before_eq not_completed0 have not_completed: "\<not> completed earlier" by simp
         from earlier decomp same have earlier_old: "earlier \<in> set (entries (system_sip sys))" by auto
-        from listed_step[OF reachable(1) step listed'] show False
+        from listed_step[OF reachable(1) step listed']
+        show False
         proof
           assume "snapshot earlier \<in> listed_snapshots sys"
           then obtain data where "data \<in> data_play sys" "snapshot earlier \<in> snapshots data"
             by (auto simp: listed_snapshots_def)
-          with completed earlier_old not_completed show False by (auto simp: agree_completed_def)
+          with completed earlier_old not_completed
+          show False by (auto simp: agree_completed_def)
         next
           assume "\<exists>results expected existing metas new_data.
-                    system_finalize sys = Some (Write_snapshot_metadata (snapshot earlier) results expected existing metas {})
-                    \<and> system_finalize sys' = Some (Finalizer_Contract.Await_publication (snapshot earlier) expected existing new_data)
+                    system_finalize sys = Some (Write_snapshot_metadata
+                                                    (snapshot earlier)
+                                                    results
+                                                    expected
+                                                    existing
+                                                    metas
+                                                    {})
+                    \<and> system_finalize sys' = Some (Finalizer_Contract.Await_publication
+                                                       (snapshot earlier)
+                                                       expected
+                                                       existing
+                                                       new_data)
                     \<and> snapshot earlier \<notin> snapshots existing"
           then obtain results expected existing metas where
-            position: "system_finalize sys = Some (Write_snapshot_metadata (snapshot earlier) results expected existing metas {})"
+            position: "system_finalize sys = Some (Write_snapshot_metadata
+                                                       (snapshot earlier)
+                                                       results
+                                                       expected
+                                                       existing
+                                                       metas
+                                                       {})"
             by blast
           from facts(3)[unfolded link_finalize_slot_def, rule_format, OF position] idle
           show False by (auto simp: finalize_position_emitting_def finalize_position_snapshot_def)
@@ -1757,23 +2218,30 @@ proof -
   have p_hyp: "\<And>before entry after. entries (system_sip sys') = before @ entry # after
       \<Longrightarrow> snapshot entry \<in> protected_snapshots sys'
       \<Longrightarrow> snapshot entry \<in> ?P
-          \<or> (\<forall>earlier \<in> set before. success_keys earlier \<inter> success_keys entry = {})"
+        \<or> (\<forall>earlier \<in> set before. success_keys earlier \<inter> success_keys entry = {})"
   proof -
     fix before entry after
     assume decomp: "entries (system_sip sys') = before @ entry # after"
       and member: "snapshot entry \<in> protected_snapshots sys'"
     from decomp have entry: "entry \<in> set (entries (system_sip sys'))" by simp
-    from protected_step[OF reachable step entry member] show "snapshot entry \<in> ?P
+    from protected_step[OF reachable step entry member]
+    show "snapshot entry \<in> ?P
           \<or> (\<forall>earlier \<in> set before. success_keys earlier \<inter> success_keys entry = {})"
     proof
       assume "snapshot entry \<in> ?P"
       then show ?thesis by simp
     next
-      assume "system_takeover sys sys' \<and> takeover_allowed sys \<and> snapshot entry \<in> awaiting_snapshots sys"
+      assume "system_takeover sys sys'
+              \<and> takeover_allowed sys
+              \<and> snapshot entry \<in> awaiting_snapshots sys"
       then have takeover: "system_takeover sys sys'" and allowed: "takeover_allowed sys"
         and awaiting: "snapshot entry \<in> awaiting_snapshots sys" by simp_all
       from awaiting obtain expected existing new_data where
-        position: "system_finalize sys = Some (Finalizer_Contract.Await_publication (snapshot entry) expected existing new_data)"
+        position: "system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                                   (snapshot entry)
+                                                   expected
+                                                   existing
+                                                   new_data)"
         by (auto simp: awaiting_snapshots_def)
       from takeover have same: "entries (system_sip sys') = entries (system_sip sys)" by simp
       with decomp have decomp_old: "entries (system_sip sys) = before @ entry # after" by simp
@@ -1784,9 +2252,62 @@ proof -
       then show ?thesis by (auto simp: success_keys_def)
     qed
   qed
-  have "entries_ordered (protected_snapshots sys') (finalizing_snapshots sys') (listed_snapshots sys') (system_sip sys')"
+  have "entries_ordered
+            (protected_snapshots sys')
+            (finalizing_snapshots sys')
+            (listed_snapshots sys')
+            (system_sip sys')"
     by (rule entries_ordered_params[OF ordered1]) (use p_hyp fs_hyp in blast)
   then show ?thesis by (simp add: agree_ordered_def)
+qed
+
+
+section \<open>The agreement holds in every reachable state\<close>
+
+theorem data_agreement_reachable:
+  assumes "system_reachable sys"
+  shows "data_agreement sys"
+  using assms
+proof (induction rule: system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case by (simp add: data_agreement_initial)
+next
+  case (reachable_step state state')
+  then obtain participants where step: "system_step participants state state'"
+    by (auto simp: system_any_step_def)
+  from reachable_step have reachable: "system_reachable state" and agreement: "data_agreement state" by auto
+  have reachable': "system_reachable state'"
+    using reachable_step system.reachable.reachable_step by blast
+  from agree_listing_step[OF reachable reachable' agreement step]
+    agree_ordered_step[OF reachable reachable' agreement step]
+  show ?case by (simp add: data_agreement_def)
+qed
+
+text \<open>
+  The guard of @{const finalize_read_existing_data} always holds: when the finalize reads data that lists the
+  snapshot it finalizes, the data lists the shard generations its entry names.
+\<close>
+
+theorem finalize_guard_implied:
+  assumes "system_reachable sys"
+    and "system_finalize sys = Some (Read_existing_data snapshot_id results expected)"
+    and "if expected = empty_repo_gen then existing = empty_repository_data
+         else \<exists>repository_store'. (Blob_content (Repository_data_blob existing), repository_store')
+                \<in> read_blob (Index_generation_blob expected) (system_store (system_common sys))"
+    and "snapshot_id \<in> snapshots existing"
+  shows "results_listed existing results"
+proof -
+  note facts = agree_facts[OF assms(1)]
+  from data_agreement_reachable[OF assms(1)] have listed: "agree_listed sys" by (simp add: data_agreement_def)
+  have "repository_data_at (system_store (system_common sys)) expected = Some existing"
+    using assms(3) by (cases "expected = empty_repo_gen")
+       (auto simp: repository_data_at_def read_blob_def split: option.splits)
+  then have play: "existing \<in> data_play sys" by (auto simp: data_play_def)
+  from facts(6)[unfolded link_finalize_results_def, rule_format, OF assms(2)]
+  obtain entry where "entry \<in> set (entries (system_sip sys))" "snapshot entry = snapshot_id"
+    "entry_shard_results entry = results"
+    by (auto simp: finalize_position_results_def)
+  with listed play assms(4) show ?thesis by (auto simp: agree_listed_def)
 qed
 
 end
