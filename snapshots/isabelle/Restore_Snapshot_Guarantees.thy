@@ -316,6 +316,10 @@ lemma rs_g3_named_by_shard_snapshot:
                   (restore_run_named run)((index, shard) := {uuid. Stored_file uuid \<in> files}))"
   using assms(1)
 proof (cases rule: restore_step_cases)
+  case (marker other run_key other_run)
+  with assms(2,3) show ?thesis
+    by (auto simp: restore_start_shards_def restore_marked_run_def split: if_splits)
+next
   case (start snapshot indices include_global_state expected)
   with assms(2,3) show ?thesis
     by (auto simp: restore_start_def restore_new_run_def split: if_splits)
@@ -332,8 +336,8 @@ next
   case (index_metadata other index)
   with assms(2,3) show ?thesis by (auto simp: restore_read_index_metadata_def split: if_splits)
 next
-  case (start_shards other)
-  with assms(2,3) show ?thesis by (auto simp: restore_start_shards_def split: if_splits)
+  case (abandoned other)
+  with assms(2,3) show ?thesis by (auto simp: restore_read_abandoned_def split: if_splits)
 next
   case (shard_snapshot other index shard)
   then obtain other_run files where has_run: "restore_runs local other = Some other_run"
@@ -384,6 +388,9 @@ lemma rs_g4_one_restore_per_step:
   shows "\<exists>key. \<forall>other. other \<noteq> key \<longrightarrow> restore_runs local' other = restore_runs local other"
   using assms
 proof (cases rule: restore_step_cases)
+  case (marker key run_key run)
+  then show ?thesis by (auto simp: restore_start_shards_def)
+next
   case (start snapshot indices include_global_state expected)
   then show ?thesis by (auto simp: restore_start_def)
 next
@@ -399,8 +406,8 @@ next
   case (index_metadata key index)
   then show ?thesis by (auto simp: restore_read_index_metadata_def)
 next
-  case (start_shards key)
-  then show ?thesis by (auto simp: restore_start_shards_def)
+  case (abandoned key)
+  then show ?thesis by (auto simp: restore_read_abandoned_def)
 next
   case (shard_snapshot key index shard)
   then show ?thesis by (auto simp: restore_read_shard_snapshot_def)
@@ -417,43 +424,35 @@ lemma rs_g4_run_footprint_included:
   by (rule restore_protects_run)
 
 text \<open>
-  A start adds the footprint of the new restore and leaves those of the others as they were, and the
-  new footprint is present.
+  The marker task adds the footprint of the new entry and leaves those of the others as they were,
+  and the new footprint is present.
 \<close>
 
-lemma restore_start_adds_one_footprint:
-  assumes "restore_start snapshot indices include_global_state expected local shared local' shared'"
-  shows "\<exists>key run. restore_runs local key = None
-                   \<and> restore_runs local' = (restore_runs local)(key \<mapsto> run)
+lemma restore_start_shards_adds_one_footprint:
+  assumes "restore_start_shards key run_key local shared local' shared'"
+  shows "\<exists>run_new. restore_runs local run_key = None
+                   \<and> restore_runs local' = (restore_runs local)(run_key \<mapsto> run_new)
                    \<and> restore_protects local' shared'
-                       \<subseteq> restore_protects local shared \<union> restore_run_protects (restore_store shared) run
-                   \<and> restore_run_protects (restore_store shared) run \<subseteq> present_blobs (restore_store shared)"
+                       \<subseteq> restore_protects local shared
+                         \<union> restore_run_protects (restore_store shared) run_new
+                   \<and> restore_run_protects (restore_store shared) run_new
+                       \<subseteq> present_blobs (restore_store shared)"
 proof -
-  from assms obtain key repository_data where fresh: "restore_runs local key = None"
-    and restorable: "restorable_data (restore_store shared) repository_data snapshot"
+  from assms obtain run where restorable:
+    "restorable_data (restore_store shared) (restore_run_data run) (restore_run_snapshot run)"
+    and fresh: "restore_runs local run_key = None"
     and shared': "shared' = shared"
-    and local': "local' = local\<lparr>
-                            restore_runs := (restore_runs local)
-                              (key \<mapsto> restore_new_run
-                                         snapshot
-                                         repository_data
-                                         include_global_state
-                                         indices)
-                          \<rparr>"
-    by (auto simp: restore_start_def)
-  from restore_protects_insert[OF fresh, where local' = local' and shared = shared
-      and run' = "restore_new_run snapshot repository_data include_global_state indices"] local'
+    and runs': "restore_runs local' = (restore_runs local)(run_key \<mapsto> restore_marked_run run)"
+    by (auto simp: restore_start_shards_def)
+  from restore_protects_insert[OF fresh runs', where shared = shared]
   have "restore_protects local' shared
           \<subseteq> restore_protects local shared
-            \<union> restore_run_protects (restore_store shared)
-                (restore_new_run snapshot repository_data include_global_state indices)"
-    by simp
-  moreover have "restore_run_protects (restore_store shared)
-                   (restore_new_run snapshot repository_data include_global_state indices)
-                 \<subseteq> present_blobs (restore_store shared)"
-    by (rule restore_new_run_protects_present[OF restorable])
+            \<union> restore_run_protects (restore_store shared) (restore_marked_run run)" .
+  moreover from restore_marked_run_protects_present[OF restorable]
+  have "restore_run_protects (restore_store shared) (restore_marked_run run)
+          \<subseteq> present_blobs (restore_store shared)" .
   ultimately show ?thesis
-    using fresh local' shared' by (intro exI[of _ key] exI conjI) auto
+    using fresh runs' shared' by (intro exI[of _ "restore_marked_run run"] conjI) auto
 qed
 
 subsection \<open>RS-G5: metadata may change between restores\<close>

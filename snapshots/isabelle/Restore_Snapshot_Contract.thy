@@ -357,6 +357,14 @@ text \<open>
   (JAVA-9, the task's check), and the restorable guard is what it must imply.
 \<close>
 
+definition restore_marked_run :: "restore_run \<Rightarrow> restore_run"
+  where "restore_marked_run run =
+    run\<lparr>
+      restore_run_master := Restoring_shards,
+      restore_run_shards := (\<lambda>shard_key.
+                               if shard_key \<in> restore_shard_keys run then Some Load_shard_snapshot else None)
+    \<rparr>"
+
 definition restore_start_shards ::
   "nat \<Rightarrow> nat \<Rightarrow> restore_local \<Rightarrow> restore_shared \<Rightarrow> restore_local \<Rightarrow> restore_shared \<Rightarrow> bool"
   where "restore_start_shards key run_key local shared local' shared' =
@@ -369,12 +377,7 @@ definition restore_start_shards ::
        \<and> restore_runs local run_key = None
        \<and> local' = local\<lparr>
            restore_reads := (restore_reads local)(key := None),
-           restore_runs := (restore_runs local)
-             (run_key \<mapsto> run\<lparr>
-               restore_run_master := Restoring_shards,
-               restore_run_shards := (\<lambda>shard_key.
-                                        if shard_key \<in> restore_shard_keys run then Some Load_shard_snapshot else None)
-             \<rparr>)
+           restore_runs := (restore_runs local)(run_key \<mapsto> restore_marked_run run)
          \<rparr>
        \<and> shared' = shared)"
 

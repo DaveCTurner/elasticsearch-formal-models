@@ -37,24 +37,28 @@ subsection \<open>The shape of a step\<close>
 
 lemma restore_step_cases:
   assumes "restore_step local shared event local' shared'"
-  obtains (start) snapshot indices include_global_state expected where
-    "event = Some (Restore_marker_sent (Restore_in_use snapshot))"
-    "restore_start snapshot indices include_global_state expected local shared local' shared'"
+  obtains (marker) key run_key run where
+    "restore_reads local key = Some run"
+    "event = Some (Restore_marker_sent (Restore_in_use (restore_run_snapshot run)))"
+    "restore_start_shards key run_key local shared local' shared'"
   | (finish) key run where
     "event = Some (Restore_marker_sent (Restore_finish (restore_run_snapshot run)))"
     "restore_finish key local shared local' shared'" "restore_runs local key = Some run"
+  | (start) snapshot indices include_global_state expected where "event = None"
+    "restore_start snapshot indices include_global_state expected local shared local' shared'"
   | (snapshot_info) key where "event = None"
     "restore_read_snapshot_info key local shared local' shared'"
   | (global_metadata) key where "event = None"
     "restore_read_global_metadata key local shared local' shared'"
   | (index_metadata) key index where "event = None"
     "restore_read_index_metadata key index local shared local' shared'"
-  | (start_shards) key where "event = None" "restore_start_shards key local shared local' shared'"
+  | (abandoned) key where "event = None" "restore_read_abandoned key local shared local' shared'"
   | (shard_snapshot) key index shard where "event = None"
     "restore_read_shard_snapshot key index shard local shared local' shared'"
   | (data_blob) key index shard uuid where "event = None"
     "restore_read_data_blob key index shard uuid local shared local' shared'"
-  using assms unfolding restore_step_def by blast
+  using assms unfolding restore_step_def
+  by (elim disjE exE conjE) (blast+)
 
 text \<open>RS-G1: no step changes the shared state, so none writes or removes a blob.\<close>
 
@@ -62,104 +66,14 @@ lemma restore_step_shared: "restore_step local shared event local' shared' \<Lon
   by (cases rule: restore_step_cases)
     (auto simp: restore_start_def restore_finish_def restore_read_snapshot_info_def
       restore_read_global_metadata_def restore_read_index_metadata_def restore_start_shards_def
-      restore_read_shard_snapshot_def restore_read_data_blob_def restore_read_iff)
+      restore_read_abandoned_def restore_read_shard_snapshot_def restore_read_data_blob_def
+      restore_read_iff)
 
 subsection \<open>The footprint of a step\<close>
 
 lemma restore_index_metadata_blobs_empty [simp]:
   "restore_index_metadata_blobs repository_data snapshot {} = {}"
   by (simp add: restore_index_metadata_blobs_def)
-
-text \<open>
-  A move of the master from one position to another before the data nodes start leaves the shards
-  where they are.
-\<close>
-
-lemma restore_pending_shard_master:
-  assumes "restore_run_master run \<noteq> Restoring_shards" and "master \<noteq> Restoring_shards"
-  shows "restore_pending_shard (run\<lparr>restore_run_master := master\<rparr>) = restore_pending_shard run"
-  using assms by (auto simp: restore_pending_shard_def restore_shard_keys_def)
-
-lemma restore_run_protects_master_move:
-  assumes "restore_run_master run \<noteq> Restoring_shards" and "master \<noteq> Restoring_shards"
-    and "restore_master_protects (run\<lparr>restore_run_master := master\<rparr>) \<subseteq> restore_master_protects run"
-  shows "restore_run_protects repository_store (run\<lparr>restore_run_master := master\<rparr>)
-           \<subseteq> restore_run_protects repository_store run"
-  using assms restore_pending_shard_master[OF assms(1,2)]
-  by (auto simp: restore_run_protects_def)
-
-lemma restore_run_protects_read_snapshot_info:
-  assumes "restore_run_master run = Read_snapshot_info"
-  shows "restore_run_protects repository_store
-           (run\<lparr>restore_run_master :=
-                  (if restore_run_include_global_state run then Read_global_metadata
-                   else Read_index_metadata (restore_run_indices run))\<rparr>)
-         \<subseteq> restore_run_protects repository_store run"
-proof (rule restore_run_protects_master_move)
-  show "restore_run_master run \<noteq> Restoring_shards" using assms by simp
-  show "(if restore_run_include_global_state run then Read_global_metadata
-         else Read_index_metadata (restore_run_indices run)) \<noteq> Restoring_shards" by simp
-  show "restore_master_protects
-          (run\<lparr>restore_run_master :=
-                 (if restore_run_include_global_state run then Read_global_metadata
-                  else Read_index_metadata (restore_run_indices run))\<rparr>)
-        \<subseteq> restore_master_protects run"
-    using assms by (auto simp: restore_master_protects_def Let_def split: if_splits)
-qed
-
-lemma restore_run_protects_read_global_metadata:
-  assumes "restore_run_master run = Read_global_metadata"
-  shows "restore_run_protects repository_store
-           (run\<lparr>restore_run_master := Read_index_metadata (restore_run_indices run)\<rparr>)
-         \<subseteq> restore_run_protects repository_store run"
-proof (rule restore_run_protects_master_move)
-  show "restore_run_master run \<noteq> Restoring_shards" using assms by simp
-  show "Read_index_metadata (restore_run_indices run) \<noteq> Restoring_shards" by simp
-  show "restore_master_protects (run\<lparr>restore_run_master := Read_index_metadata (restore_run_indices run)\<rparr>)
-        \<subseteq> restore_master_protects run"
-    using assms by (auto simp: restore_master_protects_def Let_def)
-qed
-
-lemma restore_run_protects_read_index_metadata:
-  assumes "restore_run_master run = Read_index_metadata outstanding"
-  shows "restore_run_protects repository_store
-           (run\<lparr>restore_run_master := Read_index_metadata (outstanding - {index})\<rparr>)
-         \<subseteq> restore_run_protects repository_store run"
-proof (rule restore_run_protects_master_move)
-  show "restore_run_master run \<noteq> Restoring_shards" using assms by simp
-  show "Read_index_metadata (outstanding - {index}) \<noteq> Restoring_shards" by simp
-  show "restore_master_protects (run\<lparr>restore_run_master := Read_index_metadata (outstanding - {index})\<rparr>)
-        \<subseteq> restore_master_protects run"
-    using assms by (auto simp: restore_master_protects_def Let_def restore_index_metadata_blobs_def)
-qed
-
-text \<open>
-  The data nodes start with every shard of the requested indices about to read its shard-level
-  @{text "snap-"} blob, which is where the footprint already had them.
-\<close>
-
-lemma restore_run_protects_start_shards:
-  assumes "restore_run_master run = Read_index_metadata {}"
-  shows "restore_run_protects repository_store
-           (run\<lparr>
-             restore_run_master := Restoring_shards,
-             restore_run_shards := (\<lambda>shard_key.
-                                      if shard_key \<in> restore_shard_keys run then Some Load_shard_snapshot else None)
-           \<rparr>)
-         \<subseteq> restore_run_protects repository_store run"
-proof -
-  have pending: "\<And>shard_key. restore_pending_shard
-          (run\<lparr>
-            restore_run_master := Restoring_shards,
-            restore_run_shards := (\<lambda>shard_key.
-                                     if shard_key \<in> restore_shard_keys run then Some Load_shard_snapshot else None)
-          \<rparr>)
-          shard_key = restore_pending_shard run shard_key"
-    using assms by (auto simp: restore_pending_shard_def restore_shard_keys_def)
-  show ?thesis
-    using assms pending
-    by (auto simp: restore_run_protects_def restore_master_protects_def Let_def)
-qed
 
 text \<open>The master's footprint does not depend on the shards' positions or on the ghost.\<close>
 
@@ -293,71 +207,51 @@ proof
   qed
 qed
 
-subsection \<open>The footprint of a restore at its start is present\<close>
+subsection \<open>The footprint of a restore at its marker is present\<close>
 
-lemma restore_new_run_protects_present:
-  assumes "restorable_data repository_store repository_data snapshot"
-  shows "restore_run_protects repository_store
-           (restore_new_run snapshot repository_data include_global_state indices)
-         \<subseteq> present_blobs repository_store"
+text \<open>
+  When the marker task runs, the footprint of the new entry is what the data nodes will read: the
+  shard-level @{text "snap-"} blobs of the shards of the requested indices and the data blobs they
+  name. They are present when the snapshot is restorable in the data the master read.
+\<close>
+
+lemma restore_marked_run_protects_present:
+  assumes "restorable_data repository_store (restore_run_data run) (restore_run_snapshot run)"
+  shows "restore_run_protects repository_store (restore_marked_run run) \<subseteq> present_blobs repository_store"
 proof -
-  from assms have references: "snapshot_references repository_data snapshot \<subseteq> present_blobs repository_store"
-    and shards: "\<And>index shard. (index, shard) \<in> snapshot_shards repository_data snapshot
-                   \<Longrightarrow> shard_snapshot_blob_ok repository_store index shard snapshot"
+  from assms have shards: "\<And>index shard. (index, shard) \<in> snapshot_shards (restore_run_data run) (restore_run_snapshot run)
+                   \<Longrightarrow> shard_snapshot_blob_ok repository_store index shard (restore_run_snapshot run)"
     by (auto simp: restorable_data_def)
   show ?thesis
     unfolding restore_run_protects_def
   proof (intro Un_least subsetI)
     fix blob_name
-    assume "blob_name \<in> restore_master_protects
-              (restore_new_run snapshot repository_data include_global_state indices)"
-    then have "blob_name \<in> snapshot_references repository_data snapshot"
-      by (auto simp: restore_master_protects_def Let_def restore_new_run_def restore_index_metadata_blobs_def
-          snapshot_references_def split: if_splits)
-    with references show "blob_name \<in> present_blobs repository_store" by blast
+    assume "blob_name \<in> restore_master_protects (restore_marked_run run)"
+    then show "blob_name \<in> present_blobs repository_store"
+      by (simp add: restore_master_protects_def restore_marked_run_def)
   next
     fix blob_name
     assume "blob_name \<in> (\<Union>key.
-                              restore_shard_protects
-                              repository_store
-                              (restore_run_snapshot
-                                (restore_new_run
-                                     snapshot
-                                     repository_data
-                                     include_global_state
-                                     indices))
-                              (fst key)
-                              (snd key)
-                              (restore_pending_shard
-                                (restore_new_run
-                                     snapshot
-                                     repository_data
-                                     include_global_state
-                                     indices) key))"
+              restore_shard_protects repository_store (restore_run_snapshot (restore_marked_run run))
+                (fst key) (snd key) (restore_pending_shard (restore_marked_run run) key))"
     then obtain index shard where member:
-      "blob_name \<in> restore_shard_protects
-                       repository_store
-                       snapshot
-                       index
-                       shard
-                       (restore_pending_shard
-                         (restore_new_run snapshot repository_data include_global_state indices)
-                         (index, shard))"
-      by (auto simp: restore_new_run_def)
+      "blob_name \<in> restore_shard_protects repository_store (restore_run_snapshot run) index shard
+                       (restore_pending_shard (restore_marked_run run) (index, shard))"
+      by (auto simp: restore_marked_run_def)
     show "blob_name \<in> present_blobs repository_store"
-    proof (cases "(index, shard) \<in> snapshot_shards repository_data snapshot \<and> index \<in> indices")
+    proof (cases "(index, shard) \<in> restore_shard_keys run")
       case True
-      with member have "blob_name \<in> insert (Shard_snapshot_blob index shard snapshot)
-                          (blob_children repository_store (Shard_snapshot_blob index shard snapshot))"
-        by (simp add: restore_pending_shard_def restore_new_run_def restore_shard_keys_def
-            restore_shard_protects_def)
-      with shard_snapshot_blob_ok_closure[OF shards] True
-      show ?thesis by blast
+      with member have "blob_name \<in> insert (Shard_snapshot_blob index shard (restore_run_snapshot run))
+                          (blob_children repository_store
+                             (Shard_snapshot_blob index shard (restore_run_snapshot run)))"
+        by (simp add: restore_pending_shard_def restore_marked_run_def restore_shard_protects_def)
+      moreover from True have "(index, shard) \<in> snapshot_shards (restore_run_data run) (restore_run_snapshot run)"
+        by (simp add: restore_shard_keys_def)
+      ultimately show ?thesis using shard_snapshot_blob_ok_closure[OF shards] by blast
     next
       case False
       with member show ?thesis
-        by (simp add: restore_pending_shard_def restore_new_run_def restore_shard_keys_def
-            restore_shard_protects_def)
+        by (simp add: restore_pending_shard_def restore_marked_run_def restore_shard_protects_def)
     qed
   qed
 qed
@@ -492,44 +386,33 @@ proof -
     using present shared by (auto simp: restore_guarantee_def restore_protects_present_def)
 qed
 
+text \<open>
+  A step that leaves the restores of @{const restore_runs} and the shared state alone keeps the
+  guarantee and the footprint: the master's reads, a start and an abandoned read.
+\<close>
+
+lemma restore_guarantee_runs_same:
+  assumes "restore_guarantee local shared" and "restore_runs local' = restore_runs local"
+    and "shared' = shared"
+  shows "restore_guarantee local' shared'
+         \<and> restore_protects local' shared' \<subseteq> restore_protects local shared"
+  using assms
+  by (simp add: restore_guarantee_def restore_runs_wellformed_def restore_protects_present_def
+      restore_protects_def)
+
 lemma restore_read_snapshot_info_guarantee:
   assumes "restore_guarantee local shared"
     and "restore_read_snapshot_info key local shared local' shared'"
   shows "restore_guarantee local' shared'
          \<and> restore_protects local' shared' \<subseteq> restore_protects local shared"
 proof -
-  from assms(2) obtain run content where has_run: "restore_runs local key = Some run"
-    and position: "restore_run_master run = Read_snapshot_info"
-    and read: "restore_read (Snapshot_info_blob (restore_run_snapshot run)) content shared shared'"
-    and local': "local' = local\<lparr>
-                            restore_runs := (restore_runs local)
-                              (key \<mapsto> run\<lparr>
-                                 restore_run_master :=
-                                   (if restore_run_include_global_state run then Read_global_metadata
-                                    else Read_index_metadata (restore_run_indices run))
-                               \<rparr>)
-                          \<rparr>"
+  from assms(2) obtain run content where
+    read: "restore_read (Snapshot_info_blob (restore_run_snapshot run)) content shared shared'"
+    and "restore_runs local' = restore_runs local"
     by (auto simp: restore_read_snapshot_info_def)
-  from read have shared': "shared' = shared" by (simp add: restore_read_iff)
-  show ?thesis
-  proof (rule restore_guarantee_one_run[OF assms(1) shared', where key = key])
-    show "\<And>other. other \<noteq> key \<Longrightarrow> restore_runs local' other = restore_runs local other"
-      using local' by simp
-  next
-    fix run'
-    assume "restore_runs local' key = Some run'"
-    with local' have run': "run' = run\<lparr>restore_run_master :=
-                                   (if restore_run_include_global_state run then Read_global_metadata
-                                    else Read_index_metadata (restore_run_indices run))\<rparr>"
-      by simp
-    show "\<exists>run. restore_runs local key = Some run
-                \<and> (restore_run_wellformed run \<longrightarrow> restore_run_wellformed run')
-                \<and> (restore_run_wellformed run \<longrightarrow>
-                     restore_run_protects (restore_store shared) run'
-                       \<subseteq> restore_run_protects (restore_store shared) run)"
-      using has_run run' position restore_run_protects_read_snapshot_info
-      by (auto simp: restore_run_wellformed_def split: if_splits)
-  qed
+  with restore_read_iff have "shared' = shared" by (simp add: restore_read_iff)
+  with assms(1) \<open>restore_runs local' = restore_runs local\<close> show ?thesis
+    by (rule restore_guarantee_runs_same[OF _ _])
 qed
 
 lemma restore_read_global_metadata_guarantee:
@@ -538,32 +421,13 @@ lemma restore_read_global_metadata_guarantee:
   shows "restore_guarantee local' shared'
          \<and> restore_protects local' shared' \<subseteq> restore_protects local shared"
 proof -
-  from assms(2) obtain run content where has_run: "restore_runs local key = Some run"
-    and position: "restore_run_master run = Read_global_metadata"
-    and read: "restore_read (Global_metadata_blob (restore_run_snapshot run)) content shared shared'"
-    and local': "local' = local\<lparr>
-                            restore_runs := (restore_runs local)
-                              (key \<mapsto> run\<lparr>restore_run_master := Read_index_metadata (restore_run_indices run)\<rparr>)
-                          \<rparr>"
+  from assms(2) obtain run content where
+    read: "restore_read (Global_metadata_blob (restore_run_snapshot run)) content shared shared'"
+    and "restore_runs local' = restore_runs local"
     by (auto simp: restore_read_global_metadata_def)
-  from read have shared': "shared' = shared" by (simp add: restore_read_iff)
-  show ?thesis
-  proof (rule restore_guarantee_one_run[OF assms(1) shared', where key = key])
-    show "\<And>other. other \<noteq> key \<Longrightarrow> restore_runs local' other = restore_runs local other"
-      using local' by simp
-  next
-    fix run'
-    assume "restore_runs local' key = Some run'"
-    with local' have run': "run' = run\<lparr>restore_run_master := Read_index_metadata (restore_run_indices run)\<rparr>"
-      by simp
-    show "\<exists>run. restore_runs local key = Some run
-                \<and> (restore_run_wellformed run \<longrightarrow> restore_run_wellformed run')
-                \<and> (restore_run_wellformed run \<longrightarrow>
-                     restore_run_protects (restore_store shared) run'
-                       \<subseteq> restore_run_protects (restore_store shared) run)"
-      using has_run run' position restore_run_protects_read_global_metadata
-      by (auto simp: restore_run_wellformed_def)
-  qed
+  with restore_read_iff have "shared' = shared" by (simp add: restore_read_iff)
+  with assms(1) \<open>restore_runs local' = restore_runs local\<close> show ?thesis
+    by (rule restore_guarantee_runs_same[OF _ _])
 qed
 
 lemma restore_read_index_metadata_guarantee:
@@ -572,75 +436,74 @@ lemma restore_read_index_metadata_guarantee:
   shows "restore_guarantee local' shared'
          \<and> restore_protects local' shared' \<subseteq> restore_protects local shared"
 proof -
-  from assms(2) obtain run outstanding uuid content where has_run: "restore_runs local key = Some run"
-    and position: "restore_run_master run = Read_index_metadata outstanding"
-    and read: "restore_read (Index_metadata_blob index uuid) content shared shared'"
-    and local': "local' = local\<lparr>
-                            restore_runs := (restore_runs local)
-                              (key \<mapsto> run\<lparr>restore_run_master := Read_index_metadata (outstanding - {index})\<rparr>)
-                          \<rparr>"
+  from assms(2) obtain run uuid content where
+    read: "restore_read (Index_metadata_blob index uuid) content shared shared'"
+    and "restore_runs local' = restore_runs local"
     by (auto simp: restore_read_index_metadata_def)
-  from read have shared': "shared' = shared" by (simp add: restore_read_iff)
-  show ?thesis
-  proof (rule restore_guarantee_one_run[OF assms(1) shared', where key = key])
-    show "\<And>other. other \<noteq> key \<Longrightarrow> restore_runs local' other = restore_runs local other"
-      using local' by simp
-  next
-    fix run'
-    assume "restore_runs local' key = Some run'"
-    with local' have run': "run' = run\<lparr>restore_run_master := Read_index_metadata (outstanding - {index})\<rparr>"
-      by simp
-    show "\<exists>run. restore_runs local key = Some run
-                \<and> (restore_run_wellformed run \<longrightarrow> restore_run_wellformed run')
-                \<and> (restore_run_wellformed run \<longrightarrow>
-                     restore_run_protects (restore_store shared) run'
-                       \<subseteq> restore_run_protects (restore_store shared) run)"
-      using has_run run' position restore_run_protects_read_index_metadata
-      by (auto simp: restore_run_wellformed_def)
-  qed
+  with restore_read_iff have "shared' = shared" by (simp add: restore_read_iff)
+  with assms(1) \<open>restore_runs local' = restore_runs local\<close> show ?thesis
+    by (rule restore_guarantee_runs_same[OF _ _])
 qed
 
-lemma restore_start_shards_guarantee:
-  assumes "restore_guarantee local shared"
-    and "restore_start_shards key local shared local' shared'"
+lemma restore_read_abandoned_guarantee:
+  assumes "restore_guarantee local shared" and "restore_read_abandoned key local shared local' shared'"
   shows "restore_guarantee local' shared'
          \<and> restore_protects local' shared' \<subseteq> restore_protects local shared"
 proof -
-  from assms(2) obtain run where has_run: "restore_runs local key = Some run"
-    and position: "restore_run_master run = Read_index_metadata {}"
+  from assms(2) have "restore_runs local' = restore_runs local" "shared' = shared"
+    by (auto simp: restore_read_abandoned_def)
+  with assms(1) show ?thesis by (rule restore_guarantee_runs_same[OF _ _])
+qed
+
+lemma restore_start_guarantee:
+  assumes "restore_guarantee local shared"
+    and "restore_start snapshot indices include_global_state expected local shared local' shared'"
+  shows "restore_guarantee local' shared'
+         \<and> restore_protects local' shared' \<subseteq> restore_protects local shared"
+proof -
+  from assms(2) have "restore_runs local' = restore_runs local" "shared' = shared"
+    by (auto simp: restore_start_def)
+  with assms(1) show ?thesis by (rule restore_guarantee_runs_same[OF _ _])
+qed
+
+text \<open>
+  The marker task adds the footprint of the new entry, which is present because the snapshot is
+  restorable in the data the master read (the guard), and nothing else.
+\<close>
+
+lemma restore_start_shards_guarantee:
+  assumes "restore_guarantee local shared"
+    and "restore_start_shards key run_key local shared local' shared'"
+  shows "restore_guarantee local' shared'"
+proof -
+  from assms(2) obtain run where restorable:
+    "restorable_data (restore_store shared) (restore_run_data run) (restore_run_snapshot run)"
+    and indexed: "\<forall>index \<in> restore_run_indices run.
+                    index_meta_data_generations (restore_run_data run) (restore_run_snapshot run) index \<noteq> None"
+    and fresh: "restore_runs local run_key = None"
     and shared': "shared' = shared"
-    and local': "local' = local\<lparr>
-                            restore_runs := (restore_runs local)
-                              (key \<mapsto> run\<lparr>
-                                restore_run_master := Restoring_shards,
-                                restore_run_shards := (\<lambda>shard_key.
-                                                         if shard_key \<in> restore_shard_keys run then Some Load_shard_snapshot
-                                                         else None)
-                              \<rparr>)
-                          \<rparr>"
+    and runs': "restore_runs local' = (restore_runs local)(run_key \<mapsto> restore_marked_run run)"
     by (auto simp: restore_start_shards_def)
-  show ?thesis
-  proof (rule restore_guarantee_one_run[OF assms(1) shared', where key = key])
-    show "\<And>other. other \<noteq> key \<Longrightarrow> restore_runs local' other = restore_runs local other"
-      using local' by simp
-  next
-    fix run'
-    assume "restore_runs local' key = Some run'"
-    with local' have run': "run' = run\<lparr>
-      restore_run_master := Restoring_shards,
-      restore_run_shards := (\<lambda>shard_key.
-                               if shard_key \<in> restore_shard_keys run then Some Load_shard_snapshot
-                               else None)
-    \<rparr>"
-      by simp
-    show "\<exists>run. restore_runs local key = Some run
-                \<and> (restore_run_wellformed run \<longrightarrow> restore_run_wellformed run')
-                \<and> (restore_run_wellformed run \<longrightarrow>
-                     restore_run_protects (restore_store shared) run'
-                       \<subseteq> restore_run_protects (restore_store shared) run)"
-      using has_run run' position restore_run_protects_start_shards
-      by (auto simp: restore_run_wellformed_def restore_shard_keys_def)
+  from assms(1) have wellformed: "restore_runs_wellformed local"
+    and present: "restore_protects_present local shared"
+    by (simp_all add: restore_guarantee_def)
+  have new_wellformed: "restore_run_wellformed (restore_marked_run run)"
+    using indexed by (auto simp: restore_run_wellformed_def restore_marked_run_def)
+  from restore_runs_wellformed_update[OF wellformed new_wellformed runs']
+  have "restore_runs_wellformed local'" .
+  moreover have "restore_protects_present local' shared'"
+  proof -
+    from restore_protects_insert[OF fresh runs', where shared = shared]
+    have "restore_protects local' shared
+            \<subseteq> restore_protects local shared \<union> restore_run_protects (restore_store shared) (restore_marked_run run)"
+      .
+    moreover from restore_marked_run_protects_present[OF restorable]
+    have "restore_run_protects (restore_store shared) (restore_marked_run run)
+            \<subseteq> present_blobs (restore_store shared)" .
+    ultimately show ?thesis
+      using present shared' by (auto simp: restore_protects_present_def)
   qed
+  ultimately show ?thesis by (simp add: restore_guarantee_def)
 qed
 
 lemma restore_read_shard_snapshot_guarantee:
@@ -794,55 +657,8 @@ proof -
   qed
 qed
 
-lemma restore_start_guarantee:
-  assumes "restore_guarantee local shared"
-    and "restore_start snapshot indices include_global_state expected local shared local' shared'"
-  shows "restore_guarantee local' shared'"
-proof -
-  from assms(2) obtain key repository_data where fresh: "restore_runs local key = None"
-    and restorable: "restorable_data (restore_store shared) repository_data snapshot"
-    and indexed: "\<forall>index \<in> indices.
-                    index_meta_data_generations repository_data snapshot index \<noteq> None"
-    and shared': "shared' = shared"
-    and local': "local' = local\<lparr>
-                            restore_runs := (restore_runs local)
-                              (key \<mapsto> restore_new_run
-                                         snapshot
-                                         repository_data
-                                         include_global_state
-                                         indices)
-                          \<rparr>"
-    by (auto simp: restore_start_def)
-  from assms(1) have wellformed: "restore_runs_wellformed local"
-    and present: "restore_protects_present local shared"
-    by (simp_all add: restore_guarantee_def)
-  have new_wellformed: "restore_run_wellformed
-                          (restore_new_run snapshot repository_data include_global_state indices)"
-    using indexed by (simp add: restore_run_wellformed_def restore_new_run_def)
-  from restore_runs_wellformed_update[OF wellformed new_wellformed, where local' = local' and key = key]
-    local'
-  have "restore_runs_wellformed local'" by simp
-  moreover have "restore_protects_present local' shared'"
-  proof -
-    from restore_protects_insert[OF fresh, where local' = local' and shared = shared
-        and run' = "restore_new_run snapshot repository_data include_global_state indices"] local'
-    have "restore_protects local' shared
-            \<subseteq> restore_protects local shared
-              \<union> restore_run_protects (restore_store shared)
-                  (restore_new_run snapshot repository_data include_global_state indices)"
-      by simp
-    moreover have "restore_run_protects (restore_store shared)
-                     (restore_new_run snapshot repository_data include_global_state indices)
-                   \<subseteq> present_blobs (restore_store shared)"
-      by (rule restore_new_run_protects_present[OF restorable])
-    ultimately show ?thesis
-      using present shared' by (auto simp: restore_protects_present_def)
-  qed
-  ultimately show ?thesis by (simp add: restore_guarantee_def)
-qed
-
 text \<open>
-  Every step other than a start keeps the guarantee and does not grow the footprint (the
+  Every step other than the marker task keeps the guarantee and does not grow the footprint (the
   footprint only shrinks as the restores advance).
 \<close>
 
@@ -853,11 +669,15 @@ lemma restore_step_guarantee_and_footprint:
          \<and> restore_protects local' shared' \<subseteq> restore_protects local shared"
   using assms(2)
 proof (cases rule: restore_step_cases)
-  case (start snapshot indices include_global_state expected)
+  case (marker key run_key run)
   with assms(3) show ?thesis by blast
 next
   case (finish key run)
   from restore_finish_guarantee[OF assms(1) finish(2)]
+  show ?thesis .
+next
+  case (start snapshot indices include_global_state expected)
+  from restore_start_guarantee[OF assms(1) start(2)]
   show ?thesis .
 next
   case (snapshot_info key)
@@ -872,8 +692,8 @@ next
   from restore_read_index_metadata_guarantee[OF assms(1) index_metadata(2)]
   show ?thesis .
 next
-  case (start_shards key)
-  from restore_start_shards_guarantee[OF assms(1) start_shards(2)]
+  case (abandoned key)
+  from restore_read_abandoned_guarantee[OF assms(1) abandoned(2)]
   show ?thesis .
 next
   case (shard_snapshot key index shard)
@@ -894,8 +714,8 @@ proof (cases "\<exists>snapshot. event = Some (Restore_marker_sent (Restore_in_u
   case True
   with assms(2) show ?thesis
   proof (cases rule: restore_step_cases)
-    case (start snapshot indices include_global_state expected)
-    with assms(1) show ?thesis by (blast intro: restore_start_guarantee)
+    case (marker key run_key run)
+    with assms(1) show ?thesis by (blast intro: restore_start_shards_guarantee)
   qed auto
 next
   case False
