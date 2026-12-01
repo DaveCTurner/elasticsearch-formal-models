@@ -75,7 +75,7 @@ names and invariants earlier ones chose.
 | M10-R | (orchestrator prompt) | Review and refactor M10 | done f5490cf |
 | M10-C | (orchestrator prompt) | Contract review of M10 | done c8120d5 |
 | M11.1 | [M11-1.md](M11-1.md) | New-master takeover with entries in the cluster state, replaces A16, JAVA-11 obligation | takeover at a rest point of the old master done (A16 restated as `takeover_at_rest`, D127); see `M11-1-report.md` |
-| M11.2 | [M11-2.md](M11-2.md) | The takeover with an operation in flight (resets slot, finalize, delete, root; zombie in-flight writes) | done (rule `master_takeover`, A21, JAVA-16 candidate, D128 to D133; commit HASH) |
+| M11.2 | [M11-2.md](M11-2.md) | The takeover with an operation in flight (resets slot, finalize, delete, root; zombie in-flight writes) | done (rule `master_takeover`, A21, JAVA-16 candidate, D128 to D133; commit 1c2d9e6) |
 | M11.2 | (see `M11-1-report.md`) | Takeover while the old master's finalize, delete, root write or clone is in flight: a `system_step` rule that resets the master-local positions | todo |
 
 Status values: todo, running, done (with commit hash), blocked (see `<id>-notes.md`).
