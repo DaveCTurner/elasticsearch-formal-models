@@ -604,4 +604,234 @@ next
   qed
 qed
 
+
+section \<open>What a step leaves of an entry\<close>
+
+text \<open>
+  An entry after a step is an entry before it that has the same snapshot and, when it was completed, the same
+  shards (a completed entry has nothing queued or started, so no rule changes it, except that the commit
+  of a finalization rewrites the generations of the entries before the finalized one).
+\<close>
+
+definition entry_follows :: "snapshot_entry \<Rightarrow> snapshot_entry \<Rightarrow> bool"
+  where "entry_follows entry entry' =
+    (snapshot entry' = snapshot entry \<and> (completed entry \<longrightarrow> shards entry' = shards entry))"
+
+lemma entry_follows_refl [simp]: "entry_follows entry entry"
+  by (simp add: entry_follows_def)
+
+lemma hand_over_follows:
+  assumes "entry' \<in> set (hand_over_shard key shard_gen entries_list)"
+  shows "\<exists>entry \<in> set entries_list. entry_follows entry entry'"
+  using assms
+proof (induction entries_list)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons head rest)
+  show ?case
+  proof (cases "shards head key = Some Shard_Snapshot_Status.Shard_queued")
+    case True
+    with Cons.prems have "entry' = head\<lparr>shards := (shards head)(key \<mapsto> Shard_Snapshot_Status.Shard_init shard_gen)\<rparr>
+                          \<or> entry' \<in> set rest" by auto
+    then show ?thesis
+    proof
+      assume "entry' = head\<lparr>shards := (shards head)(key \<mapsto> Shard_Snapshot_Status.Shard_init shard_gen)\<rparr>"
+      with True show ?thesis
+        by (auto simp: entry_follows_def intro!: bexI[of _ head] dest: completed_not_queued)
+    next
+      assume "entry' \<in> set rest"
+      then show ?thesis using Cons.prems True by (auto simp: entry_follows_def dest: Cons.IH)
+    qed
+  next
+    case False
+    with Cons.prems have "entry' = head \<or> entry' \<in> set (hand_over_shard key shard_gen rest)" by auto
+    then show ?thesis using Cons.IH by auto
+  qed
+qed
+
+lemma start_queued_follows:
+  assumes "entry' \<in> set (start_queued_shards start_gen started entries_list)"
+  shows "\<exists>entry \<in> set entries_list. entry_follows entry entry'"
+  using assms
+proof (induction entries_list arbitrary: started)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons head rest)
+  let ?newly = "{key. shards head key = Some Shard_Snapshot_Status.Shard_queued \<and> key \<notin> started}"
+  from Cons.prems have "entry' = head\<lparr>shards := \<lambda>key. if key \<in> ?newly
+                                                          then Some (Shard_Snapshot_Status.Shard_init (start_gen key))
+                                                          else shards head key\<rparr>
+                        \<or> entry' \<in> set (start_queued_shards start_gen (started \<union> ?newly) rest)"
+    by (auto simp: Let_def)
+  then show ?case
+  proof
+    assume entry': "entry' = head\<lparr>shards := \<lambda>key. if key \<in> ?newly
+                                                    then Some (Shard_Snapshot_Status.Shard_init (start_gen key))
+                                                    else shards head key\<rparr>"
+    have "completed head \<Longrightarrow> ?newly = {}" by (auto dest: completed_not_queued)
+    with entry' show ?thesis
+      by (auto simp: entry_follows_def intro!: bexI[of _ head])
+  next
+    assume "entry' \<in> set (start_queued_shards start_gen (started \<union> ?newly) rest)"
+    from Cons.IH[OF this] show ?thesis by auto
+  qed
+qed
+
+lemma rebase_follows:
+  assumes "entry' \<in> set (rebase_entries old new entries_list)"
+  shows "\<exists>entry \<in> set entries_list. entry_follows entry entry'"
+  using assms by (auto simp: rebase_entries_def entry_follows_def split: if_splits)
+
+lemma abort_follows:
+  assumes "entry' \<in> set (abort_entries targets entries_list)"
+  shows "\<exists>entry \<in> set entries_list. entry_follows entry entry'"
+proof -
+  from abort_entries_member[OF assms] obtain original where "original \<in> set entries_list"
+    and "entry' = original \<or> entry' = abort_entry original" by blast
+  then show ?thesis
+    by (auto simp: entry_follows_def abort_entry_def intro!: bexI[of _ original])
+qed
+
+lemma sip_step_follows:
+  assumes "sip_step state event state'" and "entry' \<in> set (entries state')"
+  shows "(\<exists>entry \<in> set (entries state). entry_follows entry entry')
+         \<or> (\<exists>before finished after expected entry.
+               entries state = before @ finished # after
+               \<and> write_task state = Write_finalizing (snapshot finished) expected
+               \<and> entry \<in> set before \<and> snapshot entry' = snapshot entry)
+         \<or> (\<exists>snapshot_id source keys. event = Some (Create_snapshot snapshot_id source keys)
+                                      \<and> snapshot entry' = snapshot_id)"
+  using assms(1)
+proof (cases rule: sip_step.cases)
+  case (create_snapshot snapshot_id source keys)
+  with assms(2) show ?thesis by (auto split: if_splits intro: bexI[of _ entry'])
+next
+  case (update_shard_snapshot_status snapshot_id index shard reported before entry after previous)
+  with assms(2) have "entry' \<in> set before \<or> entry' \<in> set (hand_over_shard (index, shard) reported after)
+                      \<or> entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_success reported)\<rparr>"
+    by auto
+  then show ?thesis
+  proof (elim disjE)
+    assume "entry' \<in> set before"
+    with update_shard_snapshot_status show ?thesis by (auto intro: bexI[of _ entry'])
+  next
+    assume "entry' \<in> set (hand_over_shard (index, shard) reported after)"
+    from hand_over_follows[OF this] update_shard_snapshot_status show ?thesis by (auto intro: bexI[of _ entry'])
+  next
+    assume "entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_success reported)\<rparr>"
+    with update_shard_snapshot_status show ?thesis
+      by (auto simp: entry_follows_def dest: completed_not_init intro!: bexI[of _ entry])
+  qed
+next
+  case (update_shard_snapshot_failed snapshot_id index shard before entry after previous)
+  with assms(2) have "entry' \<in> set before \<or> entry' \<in> set (hand_over_shard (index, shard) previous after)
+                      \<or> entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_failed)\<rparr>"
+    by auto
+  then show ?thesis
+  proof (elim disjE)
+    assume "entry' \<in> set before"
+    with update_shard_snapshot_failed show ?thesis by (auto intro: bexI[of _ entry'])
+  next
+    assume "entry' \<in> set (hand_over_shard (index, shard) previous after)"
+    from hand_over_follows[OF this] update_shard_snapshot_failed show ?thesis by (auto intro: bexI[of _ entry'])
+  next
+    assume "entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_failed)\<rparr>"
+    with update_shard_snapshot_failed show ?thesis
+      by (auto simp: entry_follows_def dest: completed_not_init intro!: bexI[of _ entry])
+  qed
+next
+  case (mark_shard_missing before entry after index shard)
+  with assms(2) have "entry' \<in> set before \<or> entry' \<in> set after
+                      \<or> entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_missing)\<rparr>"
+    by auto
+  then show ?thesis
+  proof (elim disjE)
+    assume "entry' \<in> set before"
+    with mark_shard_missing show ?thesis by (auto intro: bexI[of _ entry'])
+  next
+    assume "entry' \<in> set after"
+    with mark_shard_missing show ?thesis by (auto intro: bexI[of _ entry'])
+  next
+    assume "entry' = entry\<lparr>shards := (shards entry)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_missing)\<rparr>"
+    with mark_shard_missing show ?thesis
+      by (auto simp: entry_follows_def dest: completed_not_queued intro!: bexI[of _ entry])
+  qed
+next
+  case (delete_snapshots_add_to_waiting targets before deletion after)
+  with assms(2) show ?thesis using abort_follows by auto
+next
+  case (delete_snapshots_new_entry targets)
+  with assms(2) show ?thesis using abort_follows by auto
+next
+  case (delete_snapshots_aborted_only targets)
+  with assms(2) show ?thesis using abort_follows by auto
+next
+  case (finalize_snapshot_done snapshot_id new_generation before finished after)
+  with assms(2) have "entry' \<in> set (rebase_entries (safe_generation state) new_generation
+                                      (map (rewrite_generations finished) before @ after))"
+    by (simp add: finalize_snapshot_state_def Let_def)
+  from rebase_follows[OF this] obtain mid where
+    mid: "mid \<in> set (map (rewrite_generations finished) before @ after)" "entry_follows mid entry'" by blast
+  from mid(1) have "(\<exists>old \<in> set before. mid = rewrite_generations finished old) \<or> mid \<in> set after" by auto
+  then show ?thesis
+  proof
+    assume "\<exists>old \<in> set before. mid = rewrite_generations finished old"
+    then obtain old where "old \<in> set before" "mid = rewrite_generations finished old" by blast
+    with mid(2) finalize_snapshot_done obtain expected where
+      wt: "write_task state = Write_finalizing (snapshot finished) expected" "entries state = before @ finished # after"
+      "snapshot entry' = snapshot old"
+      by (auto simp: entry_follows_def)
+    from \<open>old \<in> set before\<close> wt show ?thesis
+      by (intro disjI2 disjI1 exI[of _ before] exI[of _ finished] exI[of _ after] exI[of _ expected] exI[of _ old]) auto
+  next
+    assume "mid \<in> set after"
+    with mid(2) finalize_snapshot_done show ?thesis by (auto intro: bexI[of _ entry'])
+  qed
+next
+  case (finalize_snapshot_failed snapshot_id expected before finished after)
+  with assms(2) have "entry' \<in> set (rebase_entries (safe_generation state) (safe_generation state)
+                                      (map (rewrite_generations finished) before @ after))"
+    by (simp add: finalize_snapshot_state_def Let_def)
+  from rebase_follows[OF this] obtain mid where
+    mid: "mid \<in> set (map (rewrite_generations finished) before @ after)" "entry_follows mid entry'" by blast
+  from mid(1) have "(\<exists>old \<in> set before. mid = rewrite_generations finished old) \<or> mid \<in> set after" by auto
+  then show ?thesis
+  proof
+    assume "\<exists>old \<in> set before. mid = rewrite_generations finished old"
+    then obtain old where "old \<in> set before" "mid = rewrite_generations finished old" by blast
+    with mid(2) finalize_snapshot_failed obtain expected where
+      wt: "write_task state = Write_finalizing (snapshot finished) expected" "entries state = before @ finished # after"
+      "snapshot entry' = snapshot old"
+      by (auto simp: entry_follows_def)
+    from \<open>old \<in> set before\<close> wt show ?thesis
+      by (intro disjI2 disjI1 exI[of _ before] exI[of _ finished] exI[of _ after] exI[of _ expected] exI[of _ old]) auto
+  next
+    assume "mid \<in> set after"
+    with mid(2) finalize_snapshot_failed show ?thesis by (auto intro: bexI[of _ entry'])
+  qed
+next
+  case (publish_delete_snapshots new_generation new_shard_generations)
+  with assms(2) have "entry' \<in> set (rebase_entries (safe_generation state) new_generation (entries state))"
+    by (simp add: publish_delete_state_def Let_def)
+  from rebase_follows[OF this] show ?thesis by blast
+next
+  case (finish_delete_snapshots new_generation before deletion after)
+  with assms(2) have "entry' \<in> set (start_queued_shards
+                          (inflight_generation (repository_shard_generations state) (entries state)) {} (entries state))"
+    by (simp add: finish_delete_state_def Let_def)
+  from start_queued_follows[OF this] show ?thesis by blast
+next
+  case (finish_delete_failed expected before deletion after)
+  with assms(2) have "entry' \<in> set (start_queued_shards
+                          (inflight_generation (repository_shard_generations state) (entries state)) {} (entries state))"
+    by (simp add: fail_delete_state_def Let_def)
+  from start_queued_follows[OF this] show ?thesis by blast
+next
+  case (resolve_safe_generation new_generation)
+  with assms(2) have "entry' \<in> set (rebase_entries (safe_generation state) new_generation (entries state))" by simp
+  from rebase_follows[OF this] show ?thesis by blast
+qed (use assms(2) in \<open>auto intro: bexI[of _ entry']\<close>)
+
 end
