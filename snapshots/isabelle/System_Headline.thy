@@ -43,6 +43,9 @@ text \<open>
   \<^item> A9 and JAVA-4: a write that creates a blob on a store that is not atomic may fail and leave a partial
     blob, and the rewrite of an existing metadata blob never loses the old one (A23: the file store's overwrite
     deletes and writes again, and a read that overlaps it fails cleanly). The root generation blob is written atomically.
+    A24: every write of the repository data is at the one format at which it loses nothing (the model has no format version;
+    @{text Repository_Format} and @{text Blob_Container_Store_Types} state the format arithmetic and the store types at the data level and
+    no system theorem imports them).
     A blob is referenced only after its writer was told success (@{text written_before_referenced}).
   \<^item> A1: nobody outside Elasticsearch changes a blob, and a successful write stays durable. A5 and A6
     keep the model keyed by snapshot and index ids and make a shard upload faithful or failed. A7 is

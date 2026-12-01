@@ -5,7 +5,7 @@ Plan (written before modelling): read the Java (`M14-1-java-notes.md`); model th
 ## Java finding (part 1)
 - Four formats still exist (`SnapshotsService.java:129-137`); the format is `min(node version, versions of the data's snapshots)`, fixed in the entry at create/clone (2245-2253, 505-509) and recomputed by a delete with the deleted snapshots excluded (`BlobStoreRepository.java:1053-1075`).
 - Supported nodes have an index version above 7.16, so the node term never selects a format: a rolling upgrade, or a node joining or leaving between a read and a write, changes nothing. Every node reads every format (`RepositoryData.java:831-845`). Questions (a) and (b) are vacuous at this commit.
-- What remains: a delete that removes the oldest snapshots advances the format; an entry created earlier finalizes later at the older version, and the serializer then omits shard generations (below 7.6) and index metadata generations (below 7.9) silently, or throws `lost uuid` (below 7.12). Trace in the notes. **Candidate Java issue, told to the coordinator, not in `JAVA_ISSUES.md`; assumed fixed by A24.**
+- What remains: a delete that removes the oldest snapshots advances the format; an entry created earlier finalizes later at the older version, and the serializer then omits shard generations (below 7.6) and index metadata generations (below 7.9) silently, or throws `lost uuid` (below 7.12). Trace in the notes. **Candidate Java issue, recorded as JAVA-18 and Q10 in M14-R; assumed fixed by A24.**
 - `metadata_blob_content` stays a function of the name: the entry's version is frozen, so a takeover's re-run writes the same names and content; a delete's re-run recomputes the same format from the same data.
 
 ## Built

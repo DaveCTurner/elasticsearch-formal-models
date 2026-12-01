@@ -161,6 +161,7 @@ A guard in a rule removes steps; it is an assumption about the environment, not 
 | A2 cluster-state updates are linearizable CAS (a superseded master's task fails) | `link_register_safe`, `link_finalize_slot`, `link_delete_slot`, `link_expected_safe` (one task = one step; one write slot) |
 | A3 fresh UUIDs, snapshot ids, index ids | `live_entries_created`, `link_entries_minted`, `live_minted`, `link_store_minted`, `link_generations_chosen`, `link_rewrites_fresh`, L1a, L1b, L3 |
 | A9 an overwritten blob holds whole content at every step, any version of a snapshot's metadata is valid (JAVA-5); a read may fail (M12.2); A23 a failed rewrite keeps the old blob | `link_store_typed`, `link_store`, the restore's closure, `finalizer_fault_step_store` |
+| A24 / JAVA-18 every write of the repository data is at the one format at which it loses nothing | not an invariant: no system state field holds a version (`Repository_Format`, imported by no system theory) |
 | A11 / JAVA-10 delete-side fix: the commit preserves the entries' index ids; creates resolve against the current safe data | L3 `dropping_containers`, `link_runs_minted`, `create_indices_ok` |
 | JAVA-6 root generation resolved before writes (the metadata check holds) | `link_expected_safe`, `link_root_data`, `link_old_data` |
 | JAVA-8 snapshot id generated afresh at the task | `live_entries_created`, L1b, `live_delete_listed` |
@@ -329,3 +330,7 @@ One rule, `repository_cleanup_list` (participant Removal), no store write and no
 ## 10. Several repositories
 
 Every invariant of this document is a statement about one repository's system. In a world of repositories keyed by `project_repo` each holds in every repository of every reachable world (`repositories_reachable_local`), because a world step moves one repository and leaves the others as they were. The only new assumption is the layout hypothesis A7 (`container_paths_disjoint`).
+
+## 11. Format versions and store types
+
+`Repository_Format` and `Blob_Container_Store_Types` hold no invariant of the system state: no theory of the system imports them, the system state has no version, and the finalize rule is not parameterized by the store type. They state, at the data level, what the system theorems assume: the format arithmetic (A24: every write is at the one format at which it loses nothing, `entry_version_lossless_after_delete` is the gap, JAVA-18) and the store types (A23 is the theorem `atomic_replace_guard` for atomic stores, a hypothesis for `Delete_then_write`; A15 is `write_root_blob_atomic`). Likely to change if a version field is added to the entries and the data (OPEN-14): the entry's version would then be an invariant of each entry and a guard on the finalize.
