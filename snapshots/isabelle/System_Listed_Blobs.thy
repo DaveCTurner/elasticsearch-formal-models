@@ -23,6 +23,13 @@ proof (cases "Delete_component \<in> participants")
 next
   case True
   show ?thesis
+  proof (cases "restarted sys sys'")
+    case True
+    with member show ?thesis by (simp add: restarted_def delete_protects_def)
+  next
+    case False
+    then have not_restart: "\<not> restarted sys sys'" by simp
+  show ?thesis
   proof (cases "system_takeover sys sys'")
     case takeover: True
     from takeover member show ?thesis by (simp add: system_takeover_def delete_protects_def)
@@ -39,7 +46,7 @@ next
   have in_delete: "blob_name \<in> delete_protects (system_delete sys) (delete_view (system_common sys))
                      \<Longrightarrow> blob_name \<in> system_protected (removal_shared_of sys)"
     by (simp add: system_protected_views)
-  from system_step_delete_cases[OF step True] not_removal not_takeover
+  from system_step_delete_cases[OF step True not_restart] not_removal not_takeover
   have cases: "(\<exists>shared'. delete_step
                               (system_delete sys)
                               (delete_view (system_common sys))
@@ -265,6 +272,7 @@ next
     show ?thesis by (simp add: delete_protects_def)
   qed
   qed
+  qed
 qed
 
 lemma restore_part:
@@ -282,7 +290,14 @@ next
   case True
   from guarantee have restore_g: "restore_guarantee (system_restore sys) (restore_view (system_common sys))"
     by (simp add: system_guarantee_def)
-  from system_step_restore_cases'[OF step True] show ?thesis
+  show ?thesis
+  proof (cases "restarted sys sys'")
+    case True
+    with member show ?thesis by (simp add: restarted_def restore_protects_def)
+  next
+    case False
+    then have not_restart: "\<not> restarted sys sys'" by simp
+  from system_step_restore_cases'[OF step True not_restart] show ?thesis
   proof
     assume "\<exists>shared'. restore_step
                           (system_restore sys)
@@ -393,6 +408,7 @@ next
     next
       case (data_blob key index shard uuid) then show ?thesis by simp
     qed
+  qed
   qed
 qed
 
