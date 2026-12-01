@@ -220,6 +220,40 @@ theorem repositories_zombie_no_lost_updates:
                 \<le> generation (system_metadata (system_common (System_Zombies.world_system (world key)))))"
   using zombie_no_lost_updates[OF repositories_zombie_reachable_local[OF assms(1)] assms(2-7)] .
 
+theorem repositories_zombie_index_blobs_write_once:
+  assumes "repositories_zombie_reachable world"
+  shows "\<not> root_index_blob_written_twice (system_root (System_Zombies.world_system (world key)))"
+    and "\<not> overwrote_blob (system_common (System_Zombies.world_system (world key)))"
+  using zombie_index_blobs_write_once[OF repositories_zombie_reachable_local[OF assms]] by blast+
+
+theorem repositories_zombie_scheduling_exclusion:
+  assumes "repositories_zombie_reachable world"
+  shows "at_most_one_active_shard_snapshot (System_Zombies.world_system (world key))"
+    and "no_delete_overlap (System_Zombies.world_system (world key))"
+    and "cleanup_exclusive (System_Zombies.world_system (world key))"
+    and "at_most_one_root_writer (System_Zombies.world_system (world key))"
+  using zombie_scheduling_exclusion[OF repositories_zombie_reachable_local[OF assms]] by blast+
+
+theorem repositories_zombie_generation_monotonic:
+  assumes "repositories_zombie_reachable world" and "zombie_step (world key) world'"
+  shows "safe_generation (system_sip (System_Zombies.world_system (world key)))
+           \<le> safe_generation (system_sip (System_Zombies.world_system world'))"
+  using zombie_generation_monotonic[OF repositories_zombie_reachable_local[OF assms(1)] assms(2)] .
+
+theorem repositories_zombie_removal_removes_only_unprotected:
+  assumes "repositories_zombie_reachable world" and "zombie_step (world key) world'"
+    and "system_store (system_common (System_Zombies.world_system (world key))) blob_name \<noteq> None"
+    and "system_store (system_common (System_Zombies.world_system world')) blob_name = None"
+  shows "\<exists>participants.
+           system_step
+               participants
+               (System_Zombies.world_system (world key))
+               (System_Zombies.world_system world')
+           \<and> Removal_component \<in> participants
+           \<and> blob_name \<notin> system_protected (removal_shared_of (System_Zombies.world_system (world key)))"
+  using zombie_removal_removes_only_unprotected[OF repositories_zombie_reachable_local[OF assms(1)]
+      assms(2-4)] .
+
 theorem repositories_zombie_blobs_immutable:
   assumes "repositories_zombie_reachable world" and "zombie_step (world key) world'"
     and "system_store (system_common (System_Zombies.world_system (world key))) blob_name = Some content"
@@ -260,5 +294,21 @@ theorem repositories_remote_restore_fails_only_after_delete_or_rewrite:
   shows "snapshot_id \<in> world_deleted (world key) \<or> snapshot_id \<in> world_rewritten (world key)"
   using remote_restore_fails_only_after_delete_or_rewrite[OF
       repositories_remote_reachable_local[OF assms(1)] assms(2)] .
+
+theorem repositories_remote_highest_root_intact:
+  assumes "repositories_remote_reachable world"
+    and "highest_root_data
+             (system_store (system_common (System_Remote_Reader.world_system (world key))))
+             root_generation
+             repository_data"
+  shows "intact
+           (system_store (system_common (System_Remote_Reader.world_system (world key))))
+           root_generation"
+proof -
+  from world_reachable_ok[OF repositories_remote_reachable_local[OF assms(1)]]
+  have "system_reachable (System_Remote_Reader.world_system (world key))"
+    by (simp add: world_ok_def)
+  from highest_root_intact[OF this assms(2)] show ?thesis .
+qed
 
 end
