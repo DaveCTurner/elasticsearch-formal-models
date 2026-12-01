@@ -367,6 +367,128 @@ inductive dynamic_reachable :: "abstract_state \<Rightarrow> bool" where
 lemma dynamic_reachable_nonempty: "dynamic_reachable abstract_state \<Longrightarrow> initial_configuration \<noteq> {}"
   by (induction rule: dynamic_reachable.induct) auto
 
+subsection \<open>Induction over the steps of a reachable state\<close>
+
+text \<open>
+  The induction principle for \<open>dynamic_reachable\<close> that splits into the base case and one case for each kind of
+  transition, so a proof by induction does not have to do a case analysis of \<open>transition\<close> itself. A step case has the
+  state before the step (\<open>old_state\<close>), which is reachable and has the property, the guard of the transition, and the
+  state after the step (\<open>new_state\<close>), given by the update that the transition makes, which is also reachable. These
+  are the premises of the rules of \<open>transition\<close>. The base case likewise has that \<open>bootstrapped\<close> is reachable, so a
+  proof about a clause that needs another clause can use that clause of the new state as well as of the old.
+\<close>
+
+lemma dynamic_reachable_induct_steps
+  [consumes 1, case_names boot start_join win_election publish accept commit apply_commit]:
+  assumes reachable: "dynamic_reachable state"
+  assumes on_boot: "\<lbrakk>initial_configuration \<noteq> {}; dynamic_reachable bootstrapped\<rbrakk> \<Longrightarrow> P bootstrapped"
+  assumes on_start_join: "\<And>old_state new_state node candidate vote_term.
+    \<lbrakk>dynamic_reachable old_state;
+     dynamic_reachable new_state;
+     P old_state;
+     current_term_of old_state node < vote_term;
+     new_state = old_state\<lparr>
+       current_term_of := (current_term_of old_state)(node := vote_term),
+       joins_sent      := insert
+                            (node, candidate, vote_term, position_of_tip_of (publications_accepted old_state node))
+                            (joins_sent old_state)
+     \<rparr>\<rbrakk> \<Longrightarrow> P new_state"
+  assumes on_win_election: "\<And>old_state new_state candidate voters.
+    \<lbrakk>dynamic_reachable old_state;
+     dynamic_reachable new_state;
+     P old_state;
+     0 < current_term_of old_state candidate;
+     elections_won old_state (candidate, current_term_of old_state candidate) = None;
+     quorum (last_committed_configuration_of old_state candidate) voters;
+     quorum (config_of_tip_of (publications_accepted old_state candidate)) voters;
+     fresh_votes
+         old_state
+         candidate
+         (current_term_of old_state candidate)
+         (publications_accepted old_state candidate)
+         voters;
+     new_state = old_state\<lparr>
+       elections_won := (elections_won old_state)((candidate, current_term_of old_state candidate) :=
+         Some \<lparr>
+           election_votes                   = voters,
+           election_last_accepted_history   = publications_accepted old_state candidate,
+           election_committed_configuration = last_committed_configuration_of old_state candidate
+         \<rparr>)
+     \<rparr>\<rbrakk> \<Longrightarrow> P new_state"
+  assumes on_publish: "\<And>old_state new_state leader version new_config voters new_publication_history.
+    \<lbrakk>dynamic_reachable old_state;
+     dynamic_reachable new_state;
+     P old_state;
+     active_leader old_state leader;
+     last_published_history_of old_state (leader, current_term_of old_state leader) = publications_accepted old_state leader;
+     position_version (position_of_tip_of (publications_accepted old_state leader)) < version;
+     new_config \<noteq> config_of_tip_of (publications_accepted old_state leader) \<longrightarrow>
+       last_committed_configuration_of old_state leader = config_of_tip_of (publications_accepted old_state leader);
+     quorum new_config voters;
+     fresh_votes
+         old_state
+         leader
+         (current_term_of old_state leader)
+         (publications_accepted old_state leader)
+         voters;
+     new_publication_history = \<lparr>
+       publication_position        = \<lparr>
+         position_term    = current_term_of old_state leader,
+         position_version = version
+       \<rparr>,
+       publication_owner           = leader,
+       publication_config          = new_config,
+       publication_previous_config = last_committed_configuration_of old_state leader
+     \<rparr> # publications_accepted old_state leader;
+     new_state = old_state\<lparr>publications_sent := insert new_publication_history (publications_sent old_state)\<rparr>\<rbrakk>
+    \<Longrightarrow> P new_state"
+  assumes on_accept: "\<And>old_state new_state node publication_history.
+    \<lbrakk>dynamic_reachable old_state;
+     dynamic_reachable new_state;
+     P old_state;
+     publication_history \<in> publications_sent old_state;
+     term_of_tip_of publication_history = current_term_of old_state node;
+     position_of_tip_of (publications_accepted old_state node) < position_of_tip_of publication_history;
+     new_state = old_state\<lparr>
+       publications_accepted           := (publications_accepted old_state)(node := publication_history),
+       last_committed_configuration_of := (last_committed_configuration_of old_state)
+                                            (node := previous_config_of_tip_of publication_history),
+       publish_responses_sent          := insert (node, publication_history) (publish_responses_sent old_state)
+     \<rparr>\<rbrakk> \<Longrightarrow> P new_state"
+  assumes on_commit: "\<And>old_state new_state leader publication_history.
+    \<lbrakk>dynamic_reachable old_state;
+     dynamic_reachable new_state;
+     P old_state;
+     active_leader old_state leader;
+     publication_history = last_published_history_of old_state (leader, current_term_of old_state leader);
+     publication_history \<in> publications_sent old_state;
+     term_of_tip_of publication_history = current_term_of old_state leader;
+     owner_of_tip_of publication_history = leader;
+     acknowledged_by_joint_quorum old_state publication_history;
+     new_state = old_state\<lparr>publications_committed := insert publication_history (publications_committed old_state)\<rparr>\<rbrakk>
+    \<Longrightarrow> P new_state"
+  assumes on_apply_commit: "\<And>old_state new_state node.
+    \<lbrakk>dynamic_reachable old_state;
+     dynamic_reachable new_state;
+     P old_state;
+     publications_accepted old_state node \<in> publications_committed old_state;
+     term_of_tip_of (publications_accepted old_state node) = current_term_of old_state node;
+     new_state = old_state\<lparr>
+       last_committed_configuration_of := (last_committed_configuration_of old_state)
+         (node := config_of_tip_of (publications_accepted old_state node))
+     \<rparr>\<rbrakk> \<Longrightarrow> P new_state"
+  shows "P state"
+  using reachable
+proof (induction rule: dynamic_reachable.induct)
+  case boot with on_boot dynamic_reachable.boot show ?case by blast
+next
+  case (advance old_state new_state)
+  hence new_reachable: "dynamic_reachable new_state" by (blast intro: dynamic_reachable.advance)
+  from `transition old_state new_state` advance new_reachable on_start_join on_win_election on_publish on_accept on_commit on_apply_commit
+  show ?case
+    by (cases rule: transition.cases) metis+
+qed
+
 end
 
 declare abstract_model.last_published_history_of_update_current_term_of [simp]
