@@ -13,7 +13,7 @@ text \<open>
   state: every cluster-state task it submits fails with @{text NotMasterException} or
   @{text FailedToCommitClusterStateException} and has no effect (CS-G2). A finalize that fails this
   way does not remove its entry: the next master ends that snapshot again
-  (@{text handleFinalizationFailure}). That restart is the takeover of a snapshot of an older session, which the model does not describe.
+  (@{text handleFinalizationFailure}). That restart is the takeover of a snapshot of an older session.
 
   This theory models the master's tenure and the deposed master (the \<^emph>\<open>zombie\<close>) as a world: the system
   and the tenure of the master that started the operations in flight.
@@ -27,19 +27,15 @@ text \<open>
     generation blob create) remain allowed: they are the zombie's late writes. The steps that need a
     cluster-state task (a commit, a claim, a publish, a status report) are not allowed: the task fails
     and has no effect.
-  \<^item> The new master takes office when the old master has no operation in flight
-    (@{text takeover_at_rest}, assumption A16): the write slot is free or between two writes, the
-    finalize, the delete and the root write are at rest, and no clone of the master is running. The
-    cluster state may hold entries, deletions and a cleanup. A master that has just taken office
-    holds no local state beyond what the cluster state and the repository give it (the Java new
-    master starts with an empty set of repositories running a write task, and re-runs the ready
-    entries by the same rules as a fresh operation, @{text runNextRepositoryDataWriteTask}), and at
-    a rest point so does the old master, so the takeover leaves the system as it is: the entries
-    are continued by the ordinary rules of the system. The old master's removal tails and the
-    data nodes' shard snapshots carry on. What the model does not describe is a new master that
-    takes office while the old master's finalize, delete, root write or clone is in flight (that
-    operation would continue beside the new master's own, as a zombie): such an execution is
-    outside the model, which restricts the executions and so loses no safety property.
+  \<^item> The new master takes office at any time while the old master is deposed (@{const system_takeover}, guarded by
+    assumption A21, @{const takeover_allowed}). It starts with an empty write slot and no operation of its own
+    in flight, and re-runs the ready entries by the same rules as a fresh operation
+    (@{text runNextRepositoryDataWriteTask}). The old master's finalize, delete and root write may be in
+    flight: the finalize and the delete are dropped (the blobs they may have written stay in the repository
+    and the system records them as orphans), and the root write is dropped from the root's operation but may
+    still land, as a late write in the root's set of writes in flight. The entries, the deletions, the cleanup,
+    the metadata register and the shard snapshot statuses stay as the cluster state holds them. The old
+    master's removal tails and the data nodes' shard snapshots carry on.
 \<close>
 
 datatype master_tenure = Master_in_office | Master_deposed
@@ -69,6 +65,7 @@ inductive zombie_step :: "zombie_world \<Rightarrow> zombie_world \<Rightarrow> 
   | master_takes_office:
       "\<lbrakk> world_tenure world = Master_deposed;
          system_takeover (world_system world) sys';
+         takeover_allowed (world_system world);
          world' = world\<lparr>world_system := sys', world_tenure := Master_in_office\<rparr> \<rbrakk> \<Longrightarrow>
        zombie_step world world'"
   | master_step:
@@ -90,12 +87,16 @@ definition zombie_initial :: "zombie_world \<Rightarrow> bool"
 
 interpretation zombie: transition_system zombie_initial zombie_step .
 
+lemma zombie_takeover_step:
+  "system_takeover sys sys' \<Longrightarrow> takeover_allowed sys \<Longrightarrow> \<exists>participants. system_step participants sys sys'"
+  by (blast intro: system_step.master_takeover)
+
 lemma zombie_step_system:
   assumes "zombie_step world world'"
   shows "world_system world' = world_system world
          \<or> system_any_step (world_system world) (world_system world')"
   using assms unfolding system_any_step_def
-  by (cases rule: zombie_step.cases) (auto intro: system_step.master_takeover)
+  by (cases rule: zombie_step.cases) (auto intro: zombie_takeover_step)
 
 text \<open>
   The projection of a reachable world is a reachable system state: the zombie adds no behaviour that
@@ -129,6 +130,7 @@ qed
 
 lemma zombie_step_deposed:
   assumes "zombie_step world world'" and "world_tenure world = Master_deposed"
+    and "world_tenure world' = Master_deposed"
     and "world_system world' \<noteq> world_system world"
   shows "\<exists>participants. system_step participants (world_system world) (world_system world')
                         \<and> Sip_component \<notin> participants
@@ -136,7 +138,8 @@ lemma zombie_step_deposed:
   using assms by (cases rule: zombie_step.cases) auto
 
 text \<open>
-  CS-G2 for the zombie: a step of the system taken while the master is deposed changes no entry, no
+  CS-G2 for the zombie: a step of the system taken while the master is deposed (and stays deposed: the
+  takeover is the step that ends it) changes no entry, no
   deletion, no write slot, no safe or pending generation and no published status. The zombie therefore
   cannot claim a generation, publish a root, finish a finalize or remove a deletion: its late writes
   are blob-store steps only, and the new master's tasks (the claim of a generation above the pending
@@ -145,6 +148,7 @@ text \<open>
 
 theorem deposed_step_cluster_state_frozen:
   assumes "zombie_step world world'" and "world_tenure world = Master_deposed"
+    and "world_tenure world' = Master_deposed"
   shows "system_sip (world_system world') = system_sip (world_system world)
          \<and> system_metadata (system_common (world_system world')) =
              system_metadata (system_common (world_system world))
@@ -155,7 +159,7 @@ proof (cases "world_system world' = world_system world")
   then show ?thesis by simp
 next
   case False
-  from zombie_step_deposed[OF assms False] show ?thesis
+  from zombie_step_deposed[OF assms(1,2,3) False] show ?thesis
     unfolding cluster_state_frozen_def by blast
 qed
 
