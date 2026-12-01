@@ -239,42 +239,29 @@ proof (induction rule: dynamic_reachable_induct_steps)
   thus ?case unfolding single_state.published_voted_quorum_def by (fastforce intro: voted_mono)
 next
   case (publish old_state new_state leader version new_config voters new_publication_history)
-  have sent: "publications_sent new_state = insert new_publication_history (publications_sent old_state)"
-    and joins: "joins_sent old_state \<subseteq> joins_sent new_state"
-    using publish.hyps(9) by simp_all
-  have new_history: "owner_of_tip_of new_publication_history = leader"
-    "term_of_tip_of new_publication_history = current_term_of old_state leader"
-    "config_of_tip_of new_publication_history = new_config"
-    using publish.hyps(8) by simp_all
-  have new_voted: "voted new_state leader (current_term_of old_state leader) voters"
-    by (rule voted_mono[OF joins fresh_votes_voted[OF publish.hyps(7)]])
+  have joins: "joins_sent old_state \<subseteq> joins_sent new_state"
+    using publish.hyps(9) by simp
   show ?case unfolding single_state.published_voted_quorum_def
-  proof
+  proof (intro ballI)
     fix publication_history
-    assume "publication_history \<in> publications_sent new_state"
-    then consider (new) "publication_history = new_publication_history" | (old) "publication_history \<in> publications_sent old_state"
-      using sent by auto
-    then show "\<exists>voters. quorum (config_of_tip_of publication_history) voters
-                        \<and> voted
-                              new_state
-                              (owner_of_tip_of publication_history)
-                              (term_of_tip_of publication_history)
-                              voters"
-    proof cases
-      case new
+    assume sent: "publication_history \<in> publications_sent new_state"
+    show "\<exists>voters. quorum (config_of_tip_of publication_history) voters
+                   \<and> voted
+                         new_state
+                         (owner_of_tip_of publication_history)
+                         (term_of_tip_of publication_history)
+                         voters"
+    proof (cases "publication_history = new_publication_history")
+      case True
       show ?thesis
-        unfolding new new_history
-        by (rule exI[of _ voters], rule conjI, rule publish.hyps(6), rule new_voted)
+        unfolding True
+        by (rule exI[of _ voters]) (use publish.hyps(6,7,8,9) in \<open>auto intro: voted_mono fresh_votes_voted\<close>)
     next
-      case old
-      from publish.IH[unfolded single_state.published_voted_quorum_def, rule_format, OF old]
-      obtain other_voters where "quorum (config_of_tip_of publication_history) other_voters"
-        "voted
-             old_state
-             (owner_of_tip_of publication_history)
-             (term_of_tip_of publication_history)
-             other_voters" by blast
-      then show ?thesis using voted_mono[OF joins] by blast
+      case False
+      then have "publication_history \<in> publications_sent old_state"
+        using sent publish.hyps(9) by auto
+      then show ?thesis
+        using publish.IH[unfolded single_state.published_voted_quorum_def] by (fastforce intro: voted_mono[OF joins])
     qed
   qed
 qed (auto simp: single_state.published_voted_quorum_def voted_def)
