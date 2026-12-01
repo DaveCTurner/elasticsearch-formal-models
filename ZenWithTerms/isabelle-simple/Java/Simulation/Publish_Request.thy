@@ -137,11 +137,9 @@ proof -
         last_committed_configuration_of := (last_committed_configuration_of abstract_state)(node := previous_config_of_tip_of initial_configuration ?new_history),
         publish_responses_sent          := insert (node,?new_history) (publish_responses_sent abstract_state)
       \<rparr>"
-      have messages_invariant: "single_state.messages_ok initial_configuration abstract_state" and publications_invariant: "single_state.publications_ok initial_configuration abstract_state"
-        using abstract_model.dynamic_invariants[OF reach] by auto
-      have positive_term: "0 < position_term (publication_position request)" using publication_positive[OF single_state.publications_ok_empty_history_unpublished[OF publications_invariant] single_state.publications_ok_published_terms_positive[OF publications_invariant] history_sent] by simp
+      have positive_term: "0 < position_term (publication_position request)" using publication_positive[OF single_state.reachable_empty_history_unpublished[OF reach] single_state.reachable_published_terms_positive[OF reach] history_sent] by simp
       have term_bound: "position_term (last_accepted_position ?old_memory) \<le> position_term (publication_position request)"
-        using single_state.accepted_term_current[OF single_state.messages_ok_accepted_term_current[OF messages_invariant], of node] node_linkD(4)[OF old_node_link] same_term
+        using single_state.accepted_term_current[OF single_state.reachable_accepted_term_current[OF reach], of node] node_linkD(4)[OF old_node_link] same_term
         by (metis normalized_term)
       obtain accepted_term accepted_version where position: "last_accepted_position ?old_memory = \<lparr>
         position_term    = accepted_term,
@@ -350,8 +348,7 @@ proof -
                             startup_term = current_term ?node_disk_view
                           \<and> startup_position = last_accepted_position ?node_disk_view"
           unfolding memory_link_def by auto
-        have publications_invariant: "single_state.publications_ok initial_configuration abstract_state" using abstract_model.dynamic_invariants[OF reach] by auto
-        have positive_term: "0 < position_term (publication_position request)" using publication_positive[OF single_state.publications_ok_empty_history_unpublished[OF publications_invariant] single_state.publications_ok_published_terms_positive[OF publications_invariant] history_sent] by simp
+        have positive_term: "0 < position_term (publication_position request)" using publication_positive[OF single_state.reachable_empty_history_unpublished[OF reach] single_state.reachable_published_terms_positive[OF reach] history_sent] by simp
         have new_greater: "normalized (last_accepted_position ?node_memory) \<le> publication_position request"
         proof (cases "position_term (last_accepted_position ?node_memory) = 0")
           case True

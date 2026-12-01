@@ -141,13 +141,11 @@ proof -
     histories: "publication_1 # parent_1 \<in> publications_sent linked_abstract_state"
     "publication_2 # parent_2 \<in> publications_sent linked_abstract_state"
     using linkedD(3)[OF linked_abstract_state(2) message_1] linkedD(3)[OF linked_abstract_state(2) message_2] by auto
-  have leadership: "single_state.leadership_ok initial_configuration linked_abstract_state"
-    using abstract_model.dynamic_invariants[OF linked_abstract_state(1)] by auto
   obtain election_1 election_2 where
     "elections_won linked_abstract_state (publication_owner publication_1, position_term (publication_position publication_1)) = Some election_1"
     "elections_won linked_abstract_state (publication_owner publication_2, position_term (publication_position publication_1)) = Some election_2"
-    using single_state.published_after_election[OF single_state.leadership_ok_published_after_election[OF leadership] histories(1)]
-      single_state.published_after_election[OF single_state.leadership_ok_published_after_election[OF leadership] histories(2)] same_term by auto
+    using single_state.published_after_election[OF single_state.reachable_published_after_election[OF linked_abstract_state(1)] histories(1)]
+      single_state.published_after_election[OF single_state.reachable_published_after_election[OF linked_abstract_state(1)] histories(2)] same_term by auto
   then show ?thesis
     by (rule single_state.dynamic_one_election_candidate_per_term[OF linked_abstract_state(1)])
 qed
@@ -187,10 +185,8 @@ proof -
   from linkedD(3)[OF linked_abstract_state(2) this]
   obtain committed_history where committed_history: "committed_history \<in> publications_committed linked_abstract_state"
     and committed_position: "position_of_tip_of committed_history = publication_position request" by auto
-  have publications_ok: "single_state.publications_ok initial_configuration linked_abstract_state"
-    using abstract_model.dynamic_invariants[OF linked_abstract_state(1)] by auto
   have sent: "committed_history \<in> publications_sent linked_abstract_state"
-    by (rule single_state.committed_published[OF single_state.publications_ok_committed_published[OF publications_ok] committed_history])
+    by (rule single_state.committed_published[OF single_state.reachable_committed_published[OF linked_abstract_state(1)] committed_history])
   have "committed_history = request # parent"
     by (rule single_state.dynamic_unique_publication[OF linked_abstract_state(1) sent parent_history])
        (simp add: committed_position)

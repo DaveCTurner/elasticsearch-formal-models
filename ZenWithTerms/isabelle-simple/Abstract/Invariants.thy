@@ -8,19 +8,19 @@ begin
 section \<open>Invariants\<close>
 
 text \<open>
-  Three invariants hold in every reachable state (\<open>dynamic_invariants\<close>). Each is a conjunction of named
-  clauses, so that a lemma can assume only the clauses that it uses.
+  The invariants are named clauses. Each clause holds in every reachable state, and a lemma can assume just the clauses that it
+  uses. The clauses are in three groups, each in its own subsection below:
 
-  \<^item> \<open>messages_ok\<close> relates the messages that nodes have sent to the state of the node that sent them.
-  \<^item> \<open>publications_ok\<close> describes the set of published histories.
-  \<^item> \<open>leadership_ok\<close> relates elections to the publications that follow them.
+  \<^item> the clauses about messages and node state, which relate the messages that nodes have sent to the state of the node that
+    sent them,
+  \<^item> the clauses about published histories, which describe the set of published histories, and
+  \<^item> the clauses about elections and the histories that follow them, which relate elections to the publications that follow them.
 
-  The invariants and their clauses are about a single state, so they are defined in the locale \<open>single_state\<close>, which fixes
-  \<open>current_state\<close>. Outside it, \<open>single_state.messages_ok initial_configuration abstract_state\<close> is the invariant for a given state.
+  The clauses are about a single state, so they are defined in the locale \<open>single_state\<close>, which fixes
+  \<open>current_state\<close>. Outside it, \<open>single_state.clause initial_configuration abstract_state\<close> is the clause for a given state.
 
-  Each invariant is defined from its clauses. A clause is a definition together with a lemma of the same name that
-  states what it says. The invariant is then defined as the conjunction of its clauses, and a lemma named
-  \<open>invariant_clause\<close> extracts a clause from it.
+  A clause is a definition, a lemma of the same name that states what it says, and a lemma \<open>reachable_clause\<close> that it
+  holds in every reachable state, by the induction principle of \<open>State\<close>.
 \<close>
 
 subsection \<open>Configurations that take effect\<close>
@@ -36,8 +36,8 @@ text \<open>
   is committed and \<open>configuration\<close> is its own. For the empty history both are the initial configuration.
 
   It is used wherever a configuration is paired with a history: for a node's accepted history and its last
-  committed configuration (\<open>messages_ok\<close>), for an election's accepted history and committed configuration
-  (\<open>leadership_ok\<close>), and for the parent of a publication and the previous configuration recorded in it
+  committed configuration (\<open>committed_configuration_effective\<close>), for an election's accepted history and committed configuration
+  (\<open>election_committed_configuration_effective\<close>), and for the parent of a publication and the previous configuration recorded in it
   (\<open>edge_hands_over_configuration\<close>). Committing more histories only adds to the second case, so it preserves the relation
   (\<open>effective_config_insert\<close>).
 \<close>
@@ -66,7 +66,7 @@ context single_state
 begin
 
 text \<open>
-  The clauses that make up \<open>messages_ok\<close> (defined below), which relates the messages that nodes have sent to the state of the node that
+  The clauses about messages and node state, which relate the messages that nodes have sent to the state of the node that
   sent them. The first four are about a node's own state: it has accepted a published history (or none), no
   later than its current term, whose last committed configuration is a possible one for that history, and
   any publish response that it sent is at a position that it has accepted. The next three are about joins: a
@@ -233,43 +233,6 @@ lemma election_term_positive:
   shows "0 < current_term_of current_state node"
   using assms unfolding election_term_positive_def by blast
 
-text \<open>
-  The invariant \<open>messages_ok\<close> is the conjunction of these clauses. A lemma that needs only some of them
-  assumes just those, so the invariant itself is only needed to establish all of them together. The bundle
-  \<open>messages_ok_defs\<close> unfolds the invariant and every clause.
-\<close>
-
-definition messages_ok :: bool where
-  "messages_ok \<longleftrightarrow>
-    accepted_history_published
-    \<and> accepted_term_current
-    \<and> committed_configuration_effective
-    \<and> response_position_accepted
-    \<and> join_term_current
-    \<and> join_position_covers_responses
-    \<and> join_one_candidate_per_term
-    \<and> election_term_positive"
-
-lemmas messages_ok_defs = messages_ok_def accepted_history_published_def accepted_term_current_def
-  committed_configuration_effective_def response_position_accepted_def join_term_current_def
-  join_position_covers_responses_def join_one_candidate_per_term_def election_term_positive_def
-
-text \<open>
-  Each clause of \<open>messages_ok\<close> follows from it. They are stated together in
-  \<open>messages_ok_clauses\<close>, and each is available as \<open>messages_ok_clause\<close>.
-\<close>
-
-lemma messages_ok_clauses:
-  assumes "messages_ok"
-  shows messages_ok_accepted_history_published: "accepted_history_published"
-    and messages_ok_accepted_term_current: "accepted_term_current"
-    and messages_ok_committed_configuration_effective: "committed_configuration_effective"
-    and messages_ok_response_position_accepted: "response_position_accepted"
-    and messages_ok_join_term_current: "join_term_current"
-    and messages_ok_join_position_covers_responses: "join_position_covers_responses"
-    and messages_ok_join_one_candidate_per_term: "join_one_candidate_per_term"
-    and messages_ok_election_term_positive: "election_term_positive"
-  using assms unfolding messages_ok_def by blast+
 
 end
 
@@ -326,7 +289,7 @@ lemma reachable_finite_publications:
   by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.finite_publications_def)
 
 text \<open>
-  The clauses that make up \<open>publications_ok\<close> (defined below), which describe the set of published histories: it is finite, does not contain
+  The clauses about published histories, which describe the set of published histories: it is finite, does not contain
   the empty history, is closed under taking the parent (the history without its newest publication), and every publication
   extends its parent with a later position, a positive term and a valid handover of the configuration. Every committed history was published and is
   acknowledged by a joint quorum.
@@ -476,43 +439,6 @@ lemma committed_acknowledged:
   shows "publication_history \<in> publications_committed current_state \<Longrightarrow> acknowledged_by_joint_quorum current_state publication_history"
   using assms unfolding committed_acknowledged_def by blast
 
-text \<open>
-  The invariant \<open>publications_ok\<close> is the conjunction of these clauses. A lemma that needs only some of them
-  assumes just those, so the invariant itself is only needed to establish all of them together. The bundle
-  \<open>publications_ok_defs\<close> unfolds the invariant and every clause.
-\<close>
-
-definition publications_ok :: bool where
-  "publications_ok \<longleftrightarrow>
-    finite_publications
-    \<and> empty_history_unpublished
-    \<and> publications_parent_closed
-    \<and> published_positions_advance
-    \<and> published_terms_positive
-    \<and> published_configurations_handed_over
-    \<and> committed_published
-    \<and> committed_acknowledged"
-
-lemmas publications_ok_defs = publications_ok_def finite_publications_def empty_history_unpublished_def
-  publications_parent_closed_def published_positions_advance_def published_terms_positive_def
-  published_configurations_handed_over_def committed_published_def committed_acknowledged_def
-
-text \<open>
-  Each clause of \<open>publications_ok\<close> follows from it. They are stated together in
-  \<open>publications_ok_clauses\<close>, and each is available as \<open>publications_ok_clause\<close>.
-\<close>
-
-lemma publications_ok_clauses:
-  assumes "publications_ok"
-  shows publications_ok_finite_publications: "finite_publications"
-    and publications_ok_empty_history_unpublished: "empty_history_unpublished"
-    and publications_ok_publications_parent_closed: "publications_parent_closed"
-    and publications_ok_published_positions_advance: "published_positions_advance"
-    and publications_ok_published_terms_positive: "published_terms_positive"
-    and publications_ok_published_configurations_handed_over: "published_configurations_handed_over"
-    and publications_ok_committed_published: "committed_published"
-    and publications_ok_committed_acknowledged: "committed_acknowledged"
-  using assms unfolding publications_ok_def by blast+
 
 end
 
@@ -578,7 +504,7 @@ context single_state
 begin
 
 text \<open>
-  The clauses that make up \<open>leadership_ok\<close> (defined below), which relates elections to the publications that follow them. The first six
+  The clauses about elections and the histories that follow them, which relate elections to the publications that follow them. The first six
   describe each election that a candidate won: the history that it had accepted (\<open>election_last_accepted_history\<close>)
   has been published, is from an earlier term, and takes effect with the committed configuration that the election
   recorded, and the voters of the election form a quorum of both configurations, with joins that are fresh with
@@ -1102,97 +1028,6 @@ proof (induction rule: dynamic_reachable_induct_steps)
     by (fastforce split: if_splits)
 qed (auto simp: single_state.election_history_older_def)
 
-text \<open>
-  The invariant \<open>leadership_ok\<close> is the conjunction of these clauses. A lemma that needs only some of them
-  assumes just those, so the invariant itself is only needed to establish all of them together. The bundle
-  \<open>leadership_ok_defs\<close> unfolds the invariant and every clause.
-\<close>
-
-definition leadership_ok :: bool where
-  "leadership_ok \<longleftrightarrow>
-    election_history_published
-    \<and> election_history_older
-    \<and> election_committed_configuration_effective
-    \<and> election_votes_committed_quorum
-    \<and> election_votes_accepted_quorum
-    \<and> election_votes_fresh
-    \<and> finite_publications
-    \<and> published_after_election
-    \<and> published_voted_quorum
-    \<and> published_chain"
-
-lemmas leadership_ok_defs = leadership_ok_def election_history_published_def election_history_older_def
-  election_committed_configuration_effective_def election_votes_committed_quorum_def
-  election_votes_accepted_quorum_def election_votes_fresh_def finite_publications_def
-  published_after_election_def published_voted_quorum_def published_chain_def
-
-text \<open>
-  Each clause of \<open>leadership_ok\<close> follows from it. They are stated together in
-  \<open>leadership_ok_clauses\<close>, and each is available as \<open>leadership_ok_clause\<close>.
-\<close>
-
-lemma leadership_ok_clauses:
-  assumes "leadership_ok"
-  shows leadership_ok_election_history_published: "election_history_published"
-    and leadership_ok_election_history_older: "election_history_older"
-    and leadership_ok_election_committed_configuration_effective: "election_committed_configuration_effective"
-    and leadership_ok_election_votes_committed_quorum: "election_votes_committed_quorum"
-    and leadership_ok_election_votes_accepted_quorum: "election_votes_accepted_quorum"
-    and leadership_ok_election_votes_fresh: "election_votes_fresh"
-    and leadership_ok_finite_publications: "finite_publications"
-    and leadership_ok_published_after_election: "published_after_election"
-    and leadership_ok_published_voted_quorum: "published_voted_quorum"
-    and leadership_ok_published_chain: "published_chain"
-  using assms unfolding leadership_ok_def by blast+
-
-end
-
-context abstract_model
-begin
-
-subsection \<open>Every reachable state satisfies the invariants\<close>
-
-lemma dynamic_invariants:
-  assumes "dynamic_reachable abstract_state"
-  shows "single_state.messages_ok initial_configuration abstract_state
-         \<and> single_state.publications_ok initial_configuration abstract_state
-         \<and> single_state.leadership_ok initial_configuration abstract_state"
-proof -
-  interpret now: single_state initial_configuration abstract_state .
-  have "now.messages_ok"
-    unfolding now.messages_ok_def
-    using single_state.reachable_accepted_history_published[OF assms]
-      single_state.reachable_accepted_term_current[OF assms]
-      single_state.reachable_committed_configuration_effective[OF assms]
-      single_state.reachable_response_position_accepted[OF assms]
-      single_state.reachable_join_term_current[OF assms]
-      single_state.reachable_join_position_covers_responses[OF assms]
-      single_state.reachable_join_one_candidate_per_term[OF assms]
-      single_state.reachable_election_term_positive[OF assms] by blast
-  moreover have "now.publications_ok"
-    unfolding now.publications_ok_def
-    using single_state.reachable_finite_publications[OF assms]
-      single_state.reachable_empty_history_unpublished[OF assms]
-      single_state.reachable_publications_parent_closed[OF assms]
-      single_state.reachable_published_positions_advance[OF assms]
-      single_state.reachable_published_terms_positive[OF assms]
-      single_state.reachable_published_configurations_handed_over[OF assms]
-      single_state.reachable_committed_published[OF assms]
-      single_state.reachable_committed_acknowledged[OF assms] by blast
-  moreover have "now.leadership_ok"
-    unfolding now.leadership_ok_def
-    using single_state.reachable_election_history_published[OF assms]
-      single_state.reachable_election_history_older[OF assms]
-      single_state.reachable_election_committed_configuration_effective[OF assms]
-      single_state.reachable_election_votes_committed_quorum[OF assms]
-      single_state.reachable_election_votes_accepted_quorum[OF assms]
-      single_state.reachable_election_votes_fresh[OF assms]
-      single_state.reachable_finite_publications[OF assms]
-      single_state.reachable_published_after_election[OF assms]
-      single_state.reachable_published_voted_quorum[OF assms]
-      single_state.reachable_published_chain[OF assms] by blast
-  ultimately show ?thesis by blast
-qed
 
 end
 

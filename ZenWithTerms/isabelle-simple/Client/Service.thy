@@ -865,11 +865,9 @@ lemma sent_positive:
   assumes sent: "history \<in> publications_sent abstract_state"
   shows "0 < term_of_tip_of history"
 proof -
-  have publications_ok: "single_state.publications_ok initial_configuration abstract_state"
-    using dynamic_invariants[OF reach] by auto
   show ?thesis
-    by (rule publication_positive[OF single_state.publications_ok_empty_history_unpublished[OF publications_ok]
-          single_state.publications_ok_published_terms_positive[OF publications_ok] sent])
+    by (rule publication_positive[OF single_state.reachable_empty_history_unpublished[OF reach]
+          single_state.reachable_published_terms_positive[OF reach] sent])
 qed
 
 lemma accepted_sent:
@@ -877,10 +875,8 @@ lemma accepted_sent:
   assumes accepted: "publications_accepted abstract_state node \<noteq> []"
   shows "publications_accepted abstract_state node \<in> publications_sent abstract_state"
 proof -
-  have messages_ok: "single_state.messages_ok initial_configuration abstract_state"
-    using dynamic_invariants[OF reach] by auto
   show ?thesis
-    using single_state.accepted_history_published[OF single_state.messages_ok_accepted_history_published[OF messages_ok],
+    using single_state.accepted_history_published[OF single_state.reachable_accepted_history_published[OF reach],
         of node] accepted by simp
 qed
 
@@ -1263,10 +1259,8 @@ proof -
           unfolding message_values_def by blast
         have request_differs: "publication_position request \<noteq> ?position"
           using others_differ[of "request # parent"] facts(3) by simp
-        have publications_ok: "single_state.publications_ok initial_configuration ?abstract"
-          using dynamic_invariants[OF old_reach] by auto
         have closed: "parent_closed (publications_sent ?abstract)"
-          by (rule single_state.publications_parent_closed[OF single_state.publications_ok_publications_parent_closed[OF publications_ok]])
+          by (rule single_state.publications_parent_closed[OF single_state.reachable_publications_parent_closed[OF old_reach]])
         have parent_member: "parent \<in> insert [] (publications_sent ?abstract)"
           using closed facts(3) unfolding parent_closed_def by blast
         have parent_differs: "position_of_tip_of parent \<noteq> ?position" by (rule others_differ[OF parent_member])
@@ -1437,10 +1431,8 @@ proof -
             using nonempty by (cases parent) auto
           have parent_sent: "parent \<in> publications_sent (service_abstract service)"
           proof -
-            have publications_ok: "single_state.publications_ok initial_configuration (service_abstract service)"
-              using dynamic_invariants[OF reach] by auto
             have closed: "parent_closed (publications_sent (service_abstract service))"
-              by (rule single_state.publications_parent_closed[OF single_state.publications_ok_publications_parent_closed[OF publications_ok]])
+              by (rule single_state.publications_parent_closed[OF single_state.reachable_publications_parent_closed[OF reach]])
             from closed sent have "parent \<in> insert [] (publications_sent (service_abstract service))"
               unfolding parent_closed_def by blast
             with nonempty show ?thesis by simp

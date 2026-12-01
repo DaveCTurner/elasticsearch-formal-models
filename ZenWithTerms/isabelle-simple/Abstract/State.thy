@@ -58,8 +58,8 @@ text \<open>
 
   The abstract model is split over four theories. This one defines the state and the \<open>transition\<close> relation, which
   define the reachable states, and an induction principle for them (\<open>dynamic_reachable_induct_steps\<close>). \<open>Invariants\<close>
-  defines the invariants \<open>messages_ok\<close>, \<open>publications_ok\<close> and \<open>leadership_ok\<close>, which are conjunctions of named clauses,
-  and shows that each clause holds in every reachable state, next to its definition (\<open>dynamic_invariants\<close>).
+  defines the invariants, which are named clauses about messages and node state, about published histories, and about elections,
+  and shows that each clause holds in every reachable state, next to its definition (the \<open>reachable_\<close> lemmas).
   \<open>Commit_Safety\<close> proves the safety properties that follow (\<open>every_term_safe\<close> and the \<open>dynamic_\<close> theorems).
   \<open>Current_History\<close> proves a further invariant about the history that a leader is extending
   (\<open>current_published_history_ok\<close>), from which \<open>first_commit_quorums_agree\<close> follows.
@@ -96,7 +96,7 @@ text \<open>
 
   \<open>last_published_history_of abstract_state (leader, term)\<close> is the history that \<open>leader\<close> is extending in \<open>term\<close>,
   computed from \<open>elections_won\<close> and \<open>publications_sent\<close>. It is the greatest history that \<open>leader\<close> has
-  published in \<open>term\<close> (greatest under \<open>ancestor_of\<close>: \<open>leadership_ok\<close> ensures these histories form a chain), or,
+  published in \<open>term\<close> (greatest under \<open>ancestor_of\<close>: \<open>published_chain\<close> ensures these histories form a chain), or,
   if it has published none, the accepted history recorded in the election that \<open>leader\<close> won in \<open>term\<close>.
   If \<open>leader\<close> did not win \<open>term\<close> the value is unspecified (\<open>undefined\<close>); nothing relies on it.
   A new \<open>publish\<close> extends this history by one publication, so it becomes the new greatest.
@@ -178,7 +178,7 @@ lemma last_published_history_of_update_publications_committed[simp]:
 text \<open>
   \<open>fresh_votes abstract_state candidate term publication_history voters\<close> is the stronger condition that each of those joins carried a
   position no later than the tip of \<open>publication_history\<close>. A voter's join position is the tip of what it had accepted when
-  it voted (see \<open>messages_ok\<close>), so \<open>publication_history\<close> is at least as recent as anything those voters had accepted. This is
+  it voted (see \<open>join_position_covers_responses\<close>), so \<open>publication_history\<close> is at least as recent as anything those voters had accepted. This is
   what lets a leader at \<open>term\<close> base its history on \<open>publication_history\<close> without losing anything committed by a quorum
   that intersects \<open>voters\<close>. It is required of the election's accepted history (\<open>win_election\<close>) and of the history
   each \<open>publish\<close> extends.

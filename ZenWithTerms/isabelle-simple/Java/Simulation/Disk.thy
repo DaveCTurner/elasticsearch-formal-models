@@ -147,8 +147,6 @@ proof -
     using new_state_def by simp
   have nl: "node_link initial_configuration abstract_state node ?node_state" by (rule linkedD(1)[OF link])
   have disk_of_node_state: "disk_of ?node_state = java_disk state node" by (rule linked_disk_view_disk[OF link])
-  have messages_ok_fact: "single_state.messages_ok initial_configuration abstract_state"
-    using abstract_model.dynamic_invariants[OF reach] by auto
   have disk: "node_link initial_configuration abstract_state node ?disk_node_state"
   proof -
     have node_persisted_link: "persisted_link initial_configuration abstract_state node ?node_state" using nl unfolding node_link_def by blast
@@ -178,14 +176,14 @@ proof -
       with key have "position_of_tip_of (publications_accepted abstract_state node) = last_accepted_position ?disk_node_state" by simp
       moreover have "publications_accepted abstract_state node \<noteq> []"
         using False key by (auto simp: normalized_def split: if_splits)
-      ultimately show ?thesis using single_state.accepted_history_published[OF single_state.messages_ok_accepted_history_published[OF messages_ok_fact], of node] by auto
+      ultimately show ?thesis using single_state.accepted_history_published[OF single_state.reachable_accepted_history_published[OF reach], of node] by auto
     qed
     moreover have "position_term (last_accepted_position ?disk_node_state) \<le> current_term ?disk_node_state"
     proof -
       have "position_term (last_accepted_position ?disk_node_state) = term_of_tip_of (publications_accepted abstract_state node)"
         using arg_cong[where f = position_term, OF key] by simp
       then show ?thesis
-        using single_state.accepted_term_current[OF single_state.messages_ok_accepted_term_current[OF messages_ok_fact], of node] node_linkD(1)[OF disk] by auto
+        using single_state.accepted_term_current[OF single_state.reachable_accepted_term_current[OF reach], of node] node_linkD(1)[OF disk] by auto
     qed
     ultimately show "memory_link abstract_state ?disk_node_state ?disk_node_state" using new_role unfolding memory_link_def
       by (simp add: memory_of_disk_def)

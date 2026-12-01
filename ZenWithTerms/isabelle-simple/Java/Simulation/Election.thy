@@ -508,15 +508,12 @@ proof -
       have base: "term_of_tip_of (publications_accepted abstract_state candidate)
           < current_term_of abstract_state candidate"
       proof -
-        have messages_invariant: "single_state.messages_ok initial_configuration abstract_state"
-          and leadership_invariant: "single_state.leadership_ok initial_configuration abstract_state"
-          using abstract_model.dynamic_invariants[OF reach] by auto
         show ?thesis
-          by (rule single_state.election_accepted_history_older[OF single_state.messages_ok_accepted_history_published[OF messages_invariant]
-            single_state.messages_ok_accepted_term_current[OF messages_invariant]
-            single_state.messages_ok_join_one_candidate_per_term[OF messages_invariant]
-            single_state.leadership_ok_published_voted_quorum[OF leadership_invariant]
-            single_state.leadership_ok_published_after_election[OF leadership_invariant]
+          by (rule single_state.election_accepted_history_older[OF single_state.reachable_accepted_history_published[OF reach]
+            single_state.reachable_accepted_term_current[OF reach]
+            single_state.reachable_join_one_candidate_per_term[OF reach]
+            single_state.reachable_published_voted_quorum[OF reach]
+            single_state.reachable_published_after_election[OF reach]
             started none quorums(2) votes])
       qed
       have nothing_published:
@@ -526,7 +523,7 @@ proof -
              (current_term_of abstract_state candidate)
          =
           {}"
-        using single_state.published_after_election[OF single_state.leadership_ok_published_after_election[OF abstract_model.dynamic_invariants[THEN conjunct2, THEN conjunct2, OF reach]]]
+        using single_state.published_after_election[OF single_state.reachable_published_after_election[OF reach]]
           none
         unfolding abstract_model.published_by_def by fastforce
       have next_tip: "abstract_model.last_published_history_of
@@ -553,14 +550,12 @@ proof -
         by simp
       have next_active: "abstract_model.active_leader ?next_abstract_state candidate"
         unfolding abstract_model.active_leader_def by simp
-      have messages_invariant: "single_state.messages_ok initial_configuration abstract_state"
-        using abstract_model.dynamic_invariants[OF reach] by auto
       have effective: "abstract_model.effective_config
                            initial_configuration
                            (publications_committed ?next_abstract_state)
                            (abstract_model.current_published_history ?next_abstract_state candidate)
                            (last_committed_configuration_of ?next_abstract_state candidate)"
-        using single_state.committed_configuration_effective[OF single_state.messages_ok_committed_configuration_effective[OF messages_invariant], of candidate] next_tip by simp
+        using single_state.committed_configuration_effective[OF single_state.reachable_committed_configuration_effective[OF reach], of candidate] next_tip by simp
       have new_candidate_link: "node_link initial_configuration ?next_abstract_state candidate ?new_candidate_state"
       proof -
         have persisted: "persisted_link initial_configuration ?next_abstract_state candidate ?new_candidate_state"
@@ -597,9 +592,7 @@ proof -
           history: "history \<in> publications_sent abstract_state" "owner_of_tip_of history = candidate"
             "position_of_tip_of history = last_published_position ?candidate_state"
           by auto
-        have leadership_invariant: "single_state.leadership_ok initial_configuration abstract_state"
-          using abstract_model.dynamic_invariants[OF reach] by auto
-        from single_state.published_after_election[OF single_state.leadership_ok_published_after_election[OF leadership_invariant] history(1)] history(2,3) none
+        from single_state.published_after_election[OF single_state.reachable_published_after_election[OF reach] history(1)] history(2,3) none
           node_linkD(1)[OF candidate_link]
         show False by auto
       qed

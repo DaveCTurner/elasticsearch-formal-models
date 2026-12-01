@@ -146,8 +146,6 @@ next
        (use config_change_allowed accepted_config committed_config abstract_term_matches in \<open>auto\<close>)
   have after: "abstract_model.dynamic_reachable initial_configuration ?next_abstract_state"
     by (rule abstract_model.dynamic_reachable.advance[OF reach step])
-  have leadership: "single_state.leadership_ok initial_configuration abstract_state"
-    using abstract_model.dynamic_invariants[OF reach] by auto
   have new_position: "position_of_tip_of ?new_history = \<lparr>
     position_term    = new_term,
     position_version = version
@@ -157,7 +155,7 @@ next
   have new: "?new_history \<notin> publications_sent abstract_state"
   proof
     assume "?new_history \<in> publications_sent abstract_state"
-    from single_state.published_ancestor_of_last_published[OF single_state.leadership_ok_finite_publications[OF leadership] single_state.leadership_ok_published_chain[OF leadership] single_state.leadership_ok_published_after_election[OF leadership] this] new_position new_owner abstract_term_matches current_history
+    from single_state.published_ancestor_of_last_published[OF single_state.reachable_finite_publications[OF reach] single_state.reachable_published_chain[OF reach] single_state.reachable_published_after_election[OF reach] this] new_position new_owner abstract_term_matches current_history
     show False by (auto dest: suffix_length_le)
   qed
   have no_collision: "publication_position prior_request \<noteq> publication_position ?request"
@@ -171,8 +169,6 @@ next
       by (rule single_state.dynamic_unique_publication[OF after]) (simp_all add: prior_history positions)
     with prior_history new show False by simp
   qed
-  have next_leadership: "single_state.leadership_ok initial_configuration ?next_abstract_state"
-    using abstract_model.dynamic_invariants[OF after] by auto
   have current_history_of_term:
     "abstract_model.last_published_history_of abstract_state (leader, new_term) = ?accepted_history"
     using current_history abstract_term_matches by simp
@@ -180,7 +176,7 @@ next
     "abstract_model.last_published_history_of ?next_abstract_state (leader, new_term) = ?new_history"
     by (rule single_state.last_published_history_publish_new[where candidate=leader and vote_term=new_term
           and parent="?accepted_history" and publication="?request",
-          OF single_state.leadership_ok_finite_publications[OF leadership] single_state.leadership_ok_published_chain[OF leadership] single_state.leadership_ok_published_after_election[OF leadership] single_state.leadership_ok_finite_publications[OF next_leadership] single_state.leadership_ok_published_chain[OF next_leadership] single_state.leadership_ok_published_after_election[OF next_leadership] _ _ refl current_history_of_term])
+          OF single_state.reachable_finite_publications[OF reach] single_state.reachable_published_chain[OF reach] single_state.reachable_published_after_election[OF reach] single_state.reachable_finite_publications[OF after] single_state.reachable_published_chain[OF after] single_state.reachable_published_after_election[OF after] _ _ refl current_history_of_term])
        simp_all
   have next_history: "abstract_model.last_published_history_of ?next_abstract_state
                         (leader, current_term_of abstract_state leader) = ?new_history"

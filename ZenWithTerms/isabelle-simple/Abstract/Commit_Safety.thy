@@ -144,7 +144,7 @@ qed
 
 text \<open>
   \<open>unique_leader term\<close>: at most one node has won an election in \<open>term\<close>. Elections need a quorum of
-  joins and a node only joins one candidate per term (\<open>messages_ok\<close>), so two winners in one term would need
+  joins and a node only joins one candidate per term (\<open>join_one_candidate_per_term\<close>), so two winners in one term would need
   an overlapping voter to have joined both; this is proved from that (\<open>reachable_term_safe\<close>).
 
   \<open>safe_term term\<close>: \<open>term\<close> cannot lose anything that has been committed in an earlier term. It has a
@@ -378,8 +378,22 @@ section \<open>Safety for reachable executions\<close>
 lemma reachable_term_safe:
   assumes "dynamic_reachable current_state"
   shows "safe_term vote_term"
-  using dynamic_invariants[OF assms]
-  unfolding messages_ok_def publications_ok_def leadership_ok_def
+  using reachable_join_position_covers_responses[OF assms]
+    reachable_join_one_candidate_per_term[OF assms]
+    reachable_publications_parent_closed[OF assms]
+    reachable_published_positions_advance[OF assms]
+    reachable_published_configurations_handed_over[OF assms]
+    reachable_committed_published[OF assms]
+    reachable_committed_acknowledged[OF assms]
+    reachable_finite_publications[OF assms]
+    reachable_published_chain[OF assms]
+    reachable_published_after_election[OF assms]
+    reachable_election_history_published[OF assms]
+    reachable_election_history_older[OF assms]
+    reachable_election_committed_configuration_effective[OF assms]
+    reachable_election_votes_committed_quorum[OF assms]
+    reachable_election_votes_accepted_quorum[OF assms]
+    reachable_election_votes_fresh[OF assms]
   by (blast intro: every_term_safe)
 
 theorem dynamic_one_election_candidate_per_term:
@@ -395,12 +409,11 @@ theorem dynamic_unique_publication:
   assumes position: "position_of_tip_of first_history = position_of_tip_of second_history"
   shows "first_history = second_history"
 proof -
-  from dynamic_invariants[OF reach] have publications_ok_fact: "publications_ok" and leadership_ok_fact: "leadership_ok" by auto
   have unique: "unique_leader (term_of_tip_of first_history)" using reachable_term_safe[OF reach, of "term_of_tip_of first_history"]
     unfolding safe_term_def by simp
-  from same_term_comparable[OF leadership_ok_finite_publications[OF leadership_ok_fact] leadership_ok_published_chain[OF leadership_ok_fact] leadership_ok_published_after_election[OF leadership_ok_fact] unique pub] position
+  from same_term_comparable[OF reachable_finite_publications[OF reach] reachable_published_chain[OF reach] reachable_published_after_election[OF reach] unique pub] position
   have "ancestor_of first_history second_history \<or> ancestor_of second_history first_history" by simp
-  with ancestor_of_sent[OF publications_ok_publications_parent_closed[OF publications_ok_fact] publications_ok_published_positions_advance[OF publications_ok_fact], of first_history second_history] ancestor_of_sent[OF publications_ok_publications_parent_closed[OF publications_ok_fact] publications_ok_published_positions_advance[OF publications_ok_fact], of second_history first_history] pub position
+  with ancestor_of_sent[OF reachable_publications_parent_closed[OF reach] reachable_published_positions_advance[OF reach], of first_history second_history] ancestor_of_sent[OF reachable_publications_parent_closed[OF reach] reachable_published_positions_advance[OF reach], of second_history first_history] pub position
   show ?thesis by auto
 qed
 
@@ -409,9 +422,8 @@ theorem dynamic_committed_states_form_chain:
   assumes commits: "first_history \<in> publications_committed current_state" "second_history \<in> publications_committed current_state"
   shows "ancestor_of first_history second_history \<or> ancestor_of second_history first_history"
 proof -
-  from dynamic_invariants[OF reach] have publications_ok_fact: "publications_ok" and leadership_ok_fact: "leadership_ok" by auto
   have pub: "first_history \<in> publications_sent current_state" "second_history \<in> publications_sent current_state"
-    using committed_published[OF publications_ok_committed_published[OF publications_ok_fact] commits(1)] committed_published[OF publications_ok_committed_published[OF publications_ok_fact] commits(2)] by auto
+    using committed_published[OF reachable_committed_published[OF reach] commits(1)] committed_published[OF reachable_committed_published[OF reach] commits(2)] by auto
   consider (earlier) "term_of_tip_of first_history < term_of_tip_of second_history" | (same) "term_of_tip_of first_history = term_of_tip_of second_history" | (later) "term_of_tip_of second_history < term_of_tip_of first_history" by linarith
   then show ?thesis
   proof cases
@@ -422,7 +434,7 @@ proof -
     case same
     have "unique_leader (term_of_tip_of first_history)" using reachable_term_safe[OF reach, of "term_of_tip_of first_history"]
       unfolding safe_term_def by simp
-    then show ?thesis by (rule same_term_comparable[OF leadership_ok_finite_publications[OF leadership_ok_fact] leadership_ok_published_chain[OF leadership_ok_fact] leadership_ok_published_after_election[OF leadership_ok_fact] _ pub same])
+    then show ?thesis by (rule same_term_comparable[OF reachable_finite_publications[OF reach] reachable_published_chain[OF reach] reachable_published_after_election[OF reach] _ pub same])
   next
     case later
     then show ?thesis using reachable_term_safe[OF reach, of "term_of_tip_of first_history"] commits(2) pub(1)

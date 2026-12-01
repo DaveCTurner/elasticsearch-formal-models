@@ -286,12 +286,10 @@ proof -
   let ?vote_term = "current_term_of current_state node"
   let ?tip = "current_published_history current_state node"
   let ?first_history = "publications_accepted current_state node"
-  from dynamic_invariants[OF reach]
-  have messages_ok_fact: "messages_ok" and publications_ok_fact: "publications_ok" and leadership_ok_fact: "leadership_ok" by auto
   obtain election other_election where certs: "elections_won current_state (node,?vote_term) = Some election" "elections_won current_state (owner_of_tip_of publication_history,?vote_term) = Some other_election"
-    using active published_after_election[OF leadership_ok_published_after_election[OF leadership_ok_fact] pub] same unfolding active_leader_def by auto
+    using active published_after_election[OF reachable_published_after_election[OF reach] pub] same unfolding active_leader_def by auto
   have node_fact: "node = owner_of_tip_of publication_history" by (rule dynamic_one_election_candidate_per_term[OF reach certs])
-  have pref: "ancestor_of publication_history ?tip" using published_ancestor_of_last_published[OF leadership_ok_finite_publications[OF leadership_ok_fact] leadership_ok_published_chain[OF leadership_ok_fact] leadership_ok_published_after_election[OF leadership_ok_fact] pub] node_fact same by simp
+  have pref: "ancestor_of publication_history ?tip" using published_ancestor_of_last_published[OF reachable_finite_publications[OF reach] reachable_published_chain[OF reach] reachable_published_after_election[OF reach] pub] node_fact same by simp
   have accepted: "?first_history = ?tip \<or> ?first_history = tl ?tip"
     by (rule current_published_history_accepted[OF local published])
   show ?thesis
@@ -300,7 +298,7 @@ proof -
     have "ancestor_of publication_history (tl ?tip)"
       using pref ne by (cases ?tip) (auto simp: suffix_Cons)
     with pref accepted have "ancestor_of publication_history ?first_history" by auto
-    from ancestor_of_sent[OF publications_ok_publications_parent_closed[OF publications_ok_fact] publications_ok_published_positions_advance[OF publications_ok_fact] accepted_history_published[OF messages_ok_accepted_history_published[OF messages_ok_fact], of node] this] inc
+    from ancestor_of_sent[OF reachable_publications_parent_closed[OF reach] reachable_published_positions_advance[OF reach] accepted_history_published[OF reachable_accepted_history_published[OF reach], of node] this] inc
     show False by auto
   qed
 qed

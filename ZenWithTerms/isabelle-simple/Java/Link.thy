@@ -261,14 +261,11 @@ lemma durable_position:
     "abstract_model.dynamic_reachable initial_configuration abstract_state"
   shows "last_accepted_position node_memory_state = position_of_tip_of (publications_accepted abstract_state node)"
 proof -
-  have publications_ok: "single_state.publications_ok initial_configuration abstract_state"
-    and messages_ok: "single_state.messages_ok initial_configuration abstract_state"
-    using abstract_model.dynamic_invariants[OF assms(3)] by auto
   have sent: "publications_accepted abstract_state node \<in> publications_sent abstract_state"
-    using single_state.accepted_history_published[OF single_state.messages_ok_accepted_history_published[OF messages_ok], of node] assms(2) by simp
+    using single_state.accepted_history_published[OF single_state.reachable_accepted_history_published[OF assms(3)], of node] assms(2) by simp
   have positive: "0 < term_of_tip_of (publications_accepted abstract_state node)"
-    by (rule publication_positive[OF single_state.publications_ok_empty_history_unpublished[OF publications_ok]
-          single_state.publications_ok_published_terms_positive[OF publications_ok] sent])
+    by (rule publication_positive[OF single_state.reachable_empty_history_unpublished[OF assms(3)]
+          single_state.reachable_published_terms_positive[OF assms(3)] sent])
   with node_linkD(4)[OF assms(1)] show ?thesis by (auto simp: normalized_def split: if_splits)
 qed
 
@@ -792,16 +789,14 @@ lemma current_publication_ancestor:
   shows "owner_of_tip_of history = node"
     "ancestor_of history (abstract_model.current_published_history abstract_state node)"
 proof -
-  have leadership: "single_state.leadership_ok initial_configuration abstract_state"
-    using abstract_model.dynamic_invariants[OF reach] by auto
   obtain owner_election leader_election where votes:
     "elections_won abstract_state (owner_of_tip_of history, current_term_of abstract_state node) = Some owner_election"
     "elections_won abstract_state (node, current_term_of abstract_state node) = Some leader_election"
-    using single_state.published_after_election[OF single_state.leadership_ok_published_after_election[OF leadership] published] active same_term
+    using single_state.published_after_election[OF single_state.reachable_published_after_election[OF reach] published] active same_term
     unfolding abstract_model.active_leader_def by auto
   show "owner_of_tip_of history = node"
     by (rule single_state.dynamic_one_election_candidate_per_term[OF reach votes])
-  with single_state.published_ancestor_of_last_published[OF single_state.leadership_ok_finite_publications[OF leadership] single_state.leadership_ok_published_chain[OF leadership] single_state.leadership_ok_published_after_election[OF leadership] published] same_term
+  with single_state.published_ancestor_of_last_published[OF single_state.reachable_finite_publications[OF reach] single_state.reachable_published_chain[OF reach] single_state.reachable_published_after_election[OF reach] published] same_term
   show "ancestor_of history (abstract_model.current_published_history abstract_state node)" by simp
 qed
 
@@ -820,16 +815,13 @@ lemma older_tip_impossible:
                  = publications_accepted abstract_state node"
   shows False
 proof -
-  have messages: "single_state.messages_ok initial_configuration abstract_state"
-    and publications: "single_state.publications_ok initial_configuration abstract_state"
-    using abstract_model.dynamic_invariants[OF reach] by auto
   have member: "abstract_model.current_published_history abstract_state node
                 \<in> insert [] (publications_sent abstract_state)"
-    using base single_state.accepted_history_published[OF single_state.messages_ok_accepted_history_published[OF messages], of node] by simp
+    using base single_state.accepted_history_published[OF single_state.reachable_accepted_history_published[OF reach], of node] by simp
   have "position_of_tip_of history
         \<le> position_of_tip_of (abstract_model.current_published_history abstract_state node)"
-    using single_state.ancestor_of_sent[OF single_state.publications_ok_publications_parent_closed[OF publications]
-        single_state.publications_ok_published_positions_advance[OF publications] member
+    using single_state.ancestor_of_sent[OF single_state.reachable_publications_parent_closed[OF reach]
+        single_state.reachable_published_positions_advance[OF reach] member
         current_publication_ancestor(2)[OF active published same_term]] by auto
   from position_term_mono[OF this] older same_term
   show False by simp
