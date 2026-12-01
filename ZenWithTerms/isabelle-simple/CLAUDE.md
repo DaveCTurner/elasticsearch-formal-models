@@ -56,7 +56,7 @@ The build must finish with no errors. Never pass `-o quick_and_dirty` or `-o ski
 ## Proof tips learned the hard way
 
 - `blast` and `auto` can loop on a conjunction with many conjuncts or a large unfolded definition
-  such as `messages_ok` or `transient_link`. Extract the needed conjunct into its own lemma
+  such as `node_link` or `transient_link`. Extract the needed conjunct into its own lemma
   (see `messages_won_positive`), or split a link proof into `persisted_link` and `transient_link`
   and prove the pieces with `simp` using explicit facts.
 - `term` is an Isabelle keyword. Don't use it as a bound variable outside quotes (`for node term`).
