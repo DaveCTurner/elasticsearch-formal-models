@@ -4,9 +4,9 @@ lemma register_indices_step L69-L182
 lemma root_step_blob_data L186-L240
 lemma system_step_root_blob_cases L242-L268
 lemma system_step_root_blob_written L276-L366
-lemma system_step_inflight L373-L514
-lemma system_step_inflight_below L518-L539
-lemma root_step_generation_mono L541-L556
-lemma system_step_generation_mono L558-L592
-lemma unresolved_data_indices_step L600-L683
-lemma distinct_snapshots_same L687-L691
+lemma system_step_inflight L373-L519
+lemma system_step_inflight_below L523-L544
+lemma root_step_generation_mono L546-L561
+lemma system_step_generation_mono L563-L597
+lemma unresolved_data_indices_step L605-L688
+lemma distinct_snapshots_same L692-L696

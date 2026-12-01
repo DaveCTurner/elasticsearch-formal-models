@@ -9,10 +9,10 @@ lemma finalizer_step_new_index_blob L212-L263
 lemma delete_step_new_shard_blob L265-L350
 lemma system_step_shard_new_blob L354-L374
 lemma delete_fault_step_new_shard_blob L376-L423
-lemma finalizer_fault_step_new_index_blob L425-L471
-lemma system_step_finalize_new_blob L473-L512
-lemma system_step_delete_new_blob L514-L563
-lemma system_step_new_blob_live L565-L646
-definition link_store_minted L648-L651
-lemma link_store_minted_initial L653-L660
-lemma link_store_minted_step L662-L683
+lemma finalizer_fault_step_new_index_blob L425-L472
+lemma system_step_finalize_new_blob L474-L513
+lemma system_step_delete_new_blob L515-L564
+lemma system_step_new_blob_live L566-L647
+definition link_store_minted L649-L652
+lemma link_store_minted_initial L654-L661
+lemma link_store_minted_step L663-L684

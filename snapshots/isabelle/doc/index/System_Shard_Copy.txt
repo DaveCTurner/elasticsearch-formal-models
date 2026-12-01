@@ -29,4 +29,4 @@ lemma link_finalize_frame L533-L545
 lemma link_finalize_data_write L547-L557
 lemma link_finalize_data_await L559-L567
 lemma link_finalize_data_copy L569-L577
-lemma finalize_read_existing_not_member L579-L627
+lemma finalize_read_existing_not_member L579-L605

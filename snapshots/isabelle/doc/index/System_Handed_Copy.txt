@@ -4,6 +4,13 @@ lemma unheld_step_general L26-L120
 lemma unheld_step L122-L131
 lemma unheld_generation_step L133-L148
 lemma chain_entry_extends L155-L213
-lemma used_data_generation L215-L226
-lemma used_copy_generation L228-L235
-lemma link_handed_copy_step L237-L643
+lemma shard_chain_end_snoc L215-L220
+lemma chain_earlier_extends L226-L280
+lemma sip_step_finalize_response_state L282-L292
+lemma rebase_entries_shards L294-L297
+lemma system_step_holder_cases L304-L355
+lemma holder_finalize_response L362-L431
+lemma used_data_generation L433-L444
+lemma used_copy_generation L446-L453
+lemma handed_resolve_case L461-L567
+lemma link_handed_copy_step L569-L1148

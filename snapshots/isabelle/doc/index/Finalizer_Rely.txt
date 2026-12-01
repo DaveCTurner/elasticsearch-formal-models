@@ -8,5 +8,6 @@ lemma finalize_shard_generation_blob_ok_stays L130-L166
 lemma finalize_results_ok_stays L168-L202
 lemma finalize_intact_stays L208-L227
 lemma shard_generations_used_rely L229-L232
-lemma finalize_position_ok_after_rely L234-L368
-lemma finalizer_guarantee_after_rely L372-L388
+lemma metadata_clear_rely L234-L238
+lemma finalize_position_ok_after_rely L240-L374
+lemma finalizer_guarantee_after_rely L378-L394

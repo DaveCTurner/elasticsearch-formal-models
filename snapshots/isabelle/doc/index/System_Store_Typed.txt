@@ -11,10 +11,10 @@ lemma root_step_typed L152-L181
 lemma root_fault_alone_step_typed L183-L219
 lemma root_step_typed_all L221-L241
 lemma finalizer_step_typed L243-L291
-lemma finalizer_fault_step_typed L293-L331
-lemma delete_step_typed L333-L351
-lemma delete_fault_step_typed L353-L373
-lemma removal_step_typed L375-L389
-definition link_store_typed L397-L398
-lemma link_store_typed_initial L400-L407
-lemma link_store_typed_step L409-L520
+lemma finalizer_fault_step_typed L293-L332
+lemma delete_step_typed L334-L352
+lemma delete_fault_step_typed L354-L374
+lemma removal_step_typed L376-L390
+definition link_store_typed L398-L399
+lemma link_store_typed_initial L401-L408
+lemma link_store_typed_step L410-L521
