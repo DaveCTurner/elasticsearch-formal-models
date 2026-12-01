@@ -358,7 +358,8 @@ lemma new_member_cases:
             \<and> system_common sys' = system_common sys
             \<and> system_restore sys' = system_restore sys
             \<and> system_finalize sys' = None
-            \<and> system_delete sys' = None)
+            \<and> system_delete sys' = None
+            \<and> takeover_allowed sys)
          \<or> (\<exists>run rewrite_map.
             system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
                                           run
@@ -429,7 +430,7 @@ next
           \<or> (\<exists>run rewrite_map. system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
                                                                 run rewrite_map member_data))"
     by (auto simp: takeover_failed_data_def)
-  with oda lt tail show ?thesis by blast
+  with oda lt tail master_takeover(3) show ?thesis by blast
 qed (auto split: if_splits)
 
 lemma establish_old_data:
@@ -631,7 +632,8 @@ proof (intro allI impI)
                 \<and> system_common sys' = system_common sys
                 \<and> system_restore sys' = system_restore sys
                 \<and> system_finalize sys' = None
-                \<and> system_delete sys' = None"
+                \<and> system_delete sys' = None
+                \<and> takeover_allowed sys"
       then obtain snapshot_id expected existing where
         pos: "system_finalize sys = Some (Finalizer_Contract.Await_publication
                                               snapshot_id
