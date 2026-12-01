@@ -543,4 +543,65 @@ next
     by (auto simp: delete_emit_removal_list_def delete_local_data_def delete_position_data_def)
 qed
 
+
+lemma data_play_cases:
+  assumes "system_guarantee sys" and "link_root_data sys" and "system_step participants sys sys'"
+    and "data \<in> data_play sys'"
+  shows "data \<in> data_play sys
+         \<or> (\<exists>snapshot_id results expected existing metas.
+               system_finalize sys = Some (Write_snapshot_metadata snapshot_id results expected existing metas {})
+               \<and> system_finalize sys' = Some (Finalizer_Contract.Await_publication snapshot_id expected existing data)
+               \<and> data = finalize_add_snapshot snapshot_id results metas existing)
+         \<or> (\<exists>run rewrite_map.
+               system_delete sys = Some (Rewrite_shards run rewrite_map)
+               \<and> system_delete sys' = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map data)
+               \<and> data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run))"
+proof (cases "data \<in> finalize_local_data (system_finalize sys') \<or> data \<in> delete_local_data (system_delete sys')")
+  case False
+  from landed_data_old[OF assms(1,2,3,4)] False show ?thesis
+    by (auto simp: finalize_local_data_def delete_local_data_def)
+next
+  case True
+  then show ?thesis
+  proof
+    assume fin': "data \<in> finalize_local_data (system_finalize sys')"
+    from system_step_finalizer[OF assms(3)] show ?thesis
+    proof (elim disjE)
+      assume "system_finalize sys' = system_finalize sys"
+      with fin' show ?thesis by (auto simp: data_play_def finalize_local_data_def)
+    next
+      assume "\<exists>event shared'.
+                finalizer_step (system_finalize sys) (finalize_view (system_common sys)) event (system_finalize sys') shared'
+                \<and> (\<forall>snapshot_id expected request_results.
+                     event = Some (Finalize_requested (Finalize_start snapshot_id expected request_results))
+                     \<longrightarrow> (\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
+                                                               \<and> request_results = entry_shard_results entry))"
+      then obtain event shared' where step: "finalizer_step (system_finalize sys) (finalize_view (system_common sys))
+                                               event (system_finalize sys') shared'" by blast
+      from finalizer_step_data[OF step fin'] show ?thesis
+        by (auto simp: data_play_def finalize_local_data_def finalize_view_def)
+    next
+      assume "system_finalize sys' = None"
+      with fin' show ?thesis by (simp add: finalize_local_data_def)
+    qed
+  next
+    assume del': "data \<in> delete_local_data (system_delete sys')"
+    from system_step_deleter[OF assms(3)] show ?thesis
+    proof (elim disjE)
+      assume "system_delete sys' = system_delete sys"
+      with del' show ?thesis by (auto simp: data_play_def delete_local_data_def)
+    next
+      assume "\<exists>event shared'. delete_step (system_delete sys) (delete_view (system_common sys)) event
+                                  (system_delete sys') shared'"
+      then obtain event shared' where step: "delete_step (system_delete sys) (delete_view (system_common sys))
+                                               event (system_delete sys') shared'" by blast
+      from delete_step_data[OF step del'] show ?thesis
+        by (auto simp: data_play_def delete_local_data_def delete_view_def)
+    next
+      assume "system_delete sys' = None"
+      with del' show ?thesis by (simp add: delete_local_data_def)
+    qed
+  qed
+qed
+
 end
