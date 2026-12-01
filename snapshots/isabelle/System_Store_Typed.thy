@@ -562,6 +562,9 @@ proof -
     from restore_step_shared[OF step'] have "shared_after = restore_view (system_common sys)" by simp
     with typed show ?thesis
       by (auto simp: link_store_typed_def restore_inject_def restore_view_def \<open>system_common sys' = _\<close>)
+  next
+    assume "system_restart sys sys'"
+    with typed show ?thesis by (simp add: link_store_typed_def)
   qed
 qed
 
