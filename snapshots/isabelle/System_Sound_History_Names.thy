@@ -154,16 +154,26 @@ proof -
   from clinks have register: "link_register_safe sys" by (simp add: container_links_def)
   from link_finalize_data_await[OF data pos]
   obtain entry where member: "entry \<in> set (entries (system_sip sys))" and named: "snapshot entry = snapshot_id"
-    and fresh: "snapshot_id \<notin> snapshots existing"
     and built: "\<exists>metas. new_data
-                        = add_snapshot snapshot_id (entry_shard_results entry) metas existing"
+                        = finalize_add_snapshot
+                              snapshot_id
+                              (entry_shard_results entry)
+                              metas
+                              existing"
     by (auto simp: finalize_data_from_entry_def)
-  from built obtain metas where new_data: "new_data = add_snapshot
-                                                          snapshot_id
-                                                          (entry_shard_results entry)
-                                                          metas
-                                                          existing"
-    by blast
+  show ?thesis
+  proof (cases "snapshot_id \<in> snapshots existing")
+    case True
+    with built have "new_data = existing" by (auto simp: finalize_add_snapshot_def)
+    with sound show ?thesis by simp
+  next
+    case fresh: False
+  from built fresh obtain metas where new_data: "new_data = add_snapshot
+                                                                snapshot_id
+                                                                (entry_shard_results entry)
+                                                                metas
+                                                                existing"
+    by (auto simp: finalize_add_snapshot_def)
   from member obtain before after where entries: "entries (system_sip sys) = before @ entry # after"
     by (auto simp: in_set_conv_decomp)
   from chain_results_ok[OF chain held_ok success_blobs member] named
@@ -366,9 +376,8 @@ proof -
       qed
     qed
   qed
+  qed
 qed
-
-
 
 lemma history_sound_finalize:
   assumes live: "live_set sys"

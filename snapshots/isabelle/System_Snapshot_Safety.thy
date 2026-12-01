@@ -63,7 +63,7 @@ lemma safe_data_step:
                                                expected
                                                data
                                                new_data)
-               \<and> new_data = add_snapshot snapshot_id (entry_shard_results entry) metas data
+               \<and> new_data = finalize_add_snapshot snapshot_id (entry_shard_results entry) metas data
                \<and> repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys'))
                    = Some new_data)
          \<or> (\<exists>run rewrite_map new_data.
@@ -76,12 +76,11 @@ lemma safe_data_step:
                \<and> repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys'))
                    = Some new_data)
          \<or> (\<exists>new_data. new_data \<in> system_unresolved sys
-                       \<and> ((\<exists>snapshot_id results metas. snapshot_id \<notin> snapshots data
-                                                       \<and> new_data = add_snapshot
-                                                                        snapshot_id
-                                                                        results
-                                                                        metas
-                                                                        data)
+                       \<and> ((\<exists>snapshot_id results metas. new_data = finalize_add_snapshot
+                                                                      snapshot_id
+                                                                      results
+                                                                      metas
+                                                                      data)
                           \<or> (\<exists>(run :: delete_run) rewrite_map. data = run_old run
                                                                \<and> new_data = remove_snapshots
                                                                                 (run_targets run)
@@ -185,7 +184,8 @@ proof -
     with at have existing: "existing = data" by simp
     from link_finalize_data_await[OF data_link pos]
     obtain entry metas where
-      new_data: "new_data = add_snapshot snapshot_id (entry_shard_results entry) metas existing"
+      new_data: "new_data
+                 = finalize_add_snapshot snapshot_id (entry_shard_results entry) metas existing"
       by (auto simp: finalize_data_from_entry_def)
     from store sipeq safe rec have "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys'))
                                      = Some new_data" by (simp add: repository_data_at_def)
@@ -326,12 +326,12 @@ proof -
                                                expected
                                                data
                                                new_data)
-               \<and> new_data = add_snapshot snapshot_id (entry_shard_results entry) metas data
+               \<and> new_data = finalize_add_snapshot snapshot_id (entry_shard_results entry) metas data
                \<and> repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some new_data"
     then obtain other expected new_data metas entry where
-      "new_data = add_snapshot other (entry_shard_results entry) metas data"
+      "new_data = finalize_add_snapshot other (entry_shard_results entry) metas data"
       "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some new_data" by blast
-    with member show ?thesis by (auto simp: finalized_def add_snapshot_def)
+    with member show ?thesis by (auto simp: finalized_def finalize_add_snapshot_def add_snapshot_def)
   next
     assume "\<exists>run rewrite_map new_data.
                system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
@@ -353,12 +353,11 @@ proof -
       by (auto simp: finalized_def)
   next
     assume "\<exists>new_data. new_data \<in> system_unresolved sys
-                       \<and> ((\<exists>snapshot_id results metas. snapshot_id \<notin> snapshots data
-                                                       \<and> new_data = add_snapshot
-                                                                        snapshot_id
-                                                                        results
-                                                                        metas
-                                                                        data)
+                       \<and> ((\<exists>snapshot_id results metas. new_data = finalize_add_snapshot
+                                                                      snapshot_id
+                                                                      results
+                                                                      metas
+                                                                      data)
                           \<or> (\<exists>(run :: delete_run) rewrite_map. data = run_old run
                                                                \<and> new_data = remove_snapshots
                                                                                 (run_targets run)

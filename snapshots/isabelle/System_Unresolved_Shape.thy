@@ -189,8 +189,8 @@ lemma link_unresolved_shape_step:
 proof (intro allI impI)
   fix repository_data old
   assume member': "repository_data \<in> system_unresolved sys'" and reg': "register_data sys' = Some old"
-  show "(\<exists>snapshot_id results metas. snapshot_id \<notin> snapshots old
-                                     \<and> repository_data = add_snapshot snapshot_id results metas old)
+  show "(\<exists>snapshot_id results metas. repository_data
+                                     = finalize_add_snapshot snapshot_id results metas old)
         \<or> (\<exists>(run :: delete_run) rewrite_map. old = run_old run
                                              \<and> repository_data = remove_snapshots
                                                                      (run_targets run)

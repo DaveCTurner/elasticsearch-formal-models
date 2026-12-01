@@ -226,6 +226,17 @@ definition finalize_start ::
      \<and> shared' = shared)"
 
 text \<open>
+  The shard generations the data lists for the snapshot's shards are the ones its results name.
+\<close>
+
+definition results_listed :: "repository_data \<Rightarrow> shard_results \<Rightarrow> bool"
+  where "results_listed existing results =
+    (\<forall>key shard_gen. results key = Some shard_gen
+       \<longrightarrow> (case shard_generations existing (fst key) (snd key) of
+              Some generation \<Rightarrow> generation
+            | None \<Rightarrow> New_shard_generation) = shard_gen)"
+
+text \<open>
   Step 1 of @{text finalizeSnapshot} (@{text "BlobStoreRepository.java:1974"}), and the choice of the
   index metadata blobs (@{text "lines 2040-2090"}). The Java reads @{text getRepositoryData}, which
   is normally the cached copy. The model reads the root blob @{text "index-<expected>"}, or takes
@@ -239,11 +250,13 @@ text \<open>
   for each index (see @{const reuses_index_metadata}). The fresh UUIDs go into the used set in the
   same step, because the choice is local and the supply is a ghost of the model.
 
-  The model does not follow a finalize whose snapshot is already in the data it reads (the Java then
-  returns the data unchanged, @{const finalize_add_snapshot}): the step requires the snapshot to be
-  absent from the data. This is the case after a change of master when the old master's write of the
-  data for the same snapshot has been adopted; the executions that continue from there are not
-  modelled.
+  The snapshot may already be in the data it reads: after a change of master the old master's write
+  of the data for the same snapshot may have been adopted while the entry stays. The finalize then
+  goes on, writes the same metadata blobs and publishes the data unchanged (the Java's
+  @{text RepositoryData.addSnapshot} returns the data it was called on, @{const finalize_add_snapshot}).
+  The model follows that execution when the data lists the shard generations that the results name
+  (@{const results_listed}): the delete of another snapshot does not start while an entry waits for its
+  finalization (@{text SnapshotsServiceUtils.isWritingToRepository}), so the data cannot have moved on.
 \<close>
 
 definition finalize_read_existing_data ::
@@ -255,7 +268,7 @@ definition finalize_read_existing_data ::
           then existing = empty_repository_data \<and> repository_store' = finalize_store shared
           else (Blob_content (Repository_data_blob existing), repository_store') \<in>
                  read_blob (Index_generation_blob expected) (finalize_store shared))
-       \<and> snapshot \<notin> snapshots existing
+       \<and> (snapshot \<in> snapshots existing \<longrightarrow> results_listed existing results)
        \<and> (\<forall>index. (metas index \<noteq> None) = (\<exists>shard. results (index, shard) \<noteq> None))
        \<and> (\<forall>index uuid. (index, uuid) \<in> fresh_index_metadata existing metas
              \<longrightarrow> uuid \<notin> chosen_uuids shared)

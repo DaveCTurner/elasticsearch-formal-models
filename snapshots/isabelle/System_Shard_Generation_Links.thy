@@ -127,7 +127,7 @@ proof -
                                                          outstanding)"
         by simp
       from link_finalize_data_write[OF assms(5) old]
-      show "snapshot_id \<notin> snapshots existing" .
+      show "snapshot_id \<in> snapshots existing \<Longrightarrow> results_listed existing results" by blast
     next
       fix snapshot_id expected existing new_data
       assume pos: "system_finalize sys'' = Some (Finalizer_Contract.Await_publication
@@ -148,8 +148,9 @@ proof -
            (case shards entry key of
               Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
             | _ \<Rightarrow> delete_done_shard_generations existing key)"
-        "snapshot_id \<notin> snapshots existing"
-        "\<exists>metas. new_data = add_snapshot snapshot_id (entry_shard_results entry) metas existing"
+        "snapshot_id \<in> snapshots existing \<longrightarrow> results_listed existing (entry_shard_results entry)"
+        "\<exists>metas. new_data
+                 = finalize_add_snapshot snapshot_id (entry_shard_results entry) metas existing"
         by (auto simp: finalize_data_from_entry_def)
       from task[OF old] have slot: "\<exists>snapshot_id expected.
           write_task (system_sip sys) = Write_finalizing snapshot_id expected" by auto
@@ -171,9 +172,14 @@ proof -
                      (case shards kept key of
                         Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
                       | _ \<Rightarrow> delete_done_shard_generations existing key))
-              \<and> snapshot_id \<notin> snapshots existing
+              \<and> (snapshot_id \<in> snapshots existing
+                  \<longrightarrow> results_listed existing (entry_shard_results kept))
               \<and> (\<exists>metas. new_data
-                         = add_snapshot snapshot_id (entry_shard_results kept) metas existing)"
+                         = finalize_add_snapshot
+                               snapshot_id
+                               (entry_shard_results kept)
+                               metas
+                               existing)"
           using entry kept kept_completed kept_results by (simp add: kept(3))
       next
         show "kept \<in> set (entries (system_sip sys''))" by (rule kept(1))
@@ -239,7 +245,7 @@ proof -
       then obtain snapshot_id results expected where
         pos: "system_finalize sys = Some (Read_existing_data snapshot_id results expected)"
         unfolding finalize_read_existing_data_def by blast
-      from finalize_read_existing_not_member[OF read pos]
+      from finalize_read_existing_listed[OF read pos]
       obtain existing metas outstanding where
         new: "finalize_after = Some (Write_snapshot_metadata
                                          snapshot_id
@@ -248,14 +254,15 @@ proof -
                                          existing
                                          metas
                                          outstanding)"
-        and fresh: "snapshot_id \<notin> snapshots existing" by blast
+        and listed: "snapshot_id \<in> snapshots existing \<longrightarrow> results_listed existing results"
+        by blast
       from assms(4) pos have c1: "\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
                                                                            \<and> completed entry
                                                                            \<and> entry_shard_results entry = results"
         by (auto simp: link_finalize_results_def)
       show ?thesis
         unfolding link_finalize_results_def link_finalize_data_def
-        using sipeq fineq new fresh c1 assms(4,5)
+        using sipeq fineq new listed c1 assms(4,5)
         by (auto simp: finalize_data_from_entry_def link_finalize_results_def)
     next
       assume slot: "finalize_write_metadata_blob
@@ -334,7 +341,7 @@ proof -
                                            new_data)"
       using root_request_finalize(2) by auto
     from link_finalize_data_write[OF assms(5) pos]
-    have fresh: "snapshot_id \<notin> snapshots existing" .
+    have listed: "snapshot_id \<in> snapshots existing \<longrightarrow> results_listed existing results" .
     from assms(4) pos obtain entry where entry: "entry \<in> set (entries (system_sip sys))"
       "snapshot entry = snapshot_id" "completed entry" "entry_shard_results entry = results"
       by (auto simp: link_finalize_results_def)
@@ -361,8 +368,6 @@ proof -
     with copy have agrees: "finalize_copy_agrees sys existing" by (simp add: finalize_copy_agrees_def)
     have agrees': "finalize_copy_agrees sys' existing"
       by (rule finalize_copy_agrees_frame[OF _ grows agrees]) (simp add: root_request_finalize)
-    have new_data: "new_data = add_snapshot snapshot_id results metas existing"
-      using data fresh by (simp add: finalize_add_snapshot_def)
     have gens: "\<forall>key :: index_id \<times> nat. delete_done_shard_generations new_data key =
         (case shards entry key of
            Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
@@ -374,16 +379,30 @@ proof -
         (case shards entry key of
            Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
          | _ \<Rightarrow> delete_done_shard_generations existing key)"
-        using entry(4) key new_data
-        by (cases "shards entry key")
-           (auto simp: entry_shard_results_def delete_done_shard_generations_def add_snapshot_def
-             split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+      proof (cases "snapshot_id \<in> snapshots existing")
+        case True
+        with data have same: "new_data = existing" by (simp add: finalize_add_snapshot_def)
+        from True listed have "results_listed existing results" by blast
+        then show ?thesis
+          using entry(4) key same
+          by (cases "shards entry key")
+             (auto simp: entry_shard_results_def results_listed_delete_done
+               split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+      next
+        case False
+        with data have new_data: "new_data = add_snapshot snapshot_id results metas existing"
+          by (simp add: finalize_add_snapshot_def)
+        then show ?thesis
+          using entry(4) key
+          by (cases "shards entry key")
+             (auto simp: entry_shard_results_def delete_done_shard_generations_def add_snapshot_def
+               split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+      qed
     qed
     from root_request_finalize have "system_sip sys' = system_sip sys" by simp
     moreover from root_request_finalize new have fineq: "system_finalize sys' = finalize_after" by simp
     ultimately show ?thesis
-      using new entry gens
-      using fresh new_data
+      using new entry gens data listed
       using agrees'
       by (auto simp: link_finalize_results_def link_finalize_data_def finalize_data_from_entry_def)
   next

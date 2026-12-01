@@ -292,9 +292,13 @@ proof -
     from live have fdata: "link_finalize_data sys" by (simp add: live_set_def live_set_held_def live_set_base_def)
     from link_finalize_data_await[OF fdata finalize]
     obtain entry where entry: "entry \<in> set (entries (system_sip sys))" "snapshot entry = snapshot_id"
-      and built: "\<exists>metas. data = add_snapshot snapshot_id (entry_shard_results entry) metas existing"
+      and built: "\<exists>metas. data = finalize_add_snapshot
+                                     snapshot_id
+                                     (entry_shard_results entry)
+                                     metas
+                                     existing"
       by (auto simp: finalize_data_from_entry_def)
-    from built obtain metas where md: "data = add_snapshot
+    from built obtain metas where md: "data = finalize_add_snapshot
                                                   snapshot_id
                                                   (entry_shard_results entry)
                                                   metas
@@ -303,7 +307,7 @@ proof -
     from entry have "snapshot_id \<in> entry_snapshots (system_sip sys)" by (auto simp: entry_snapshots_def)
     then have subset: "snapshots data \<union> entry_snapshots (system_sip sys)
                        \<subseteq> snapshots existing \<union> entry_snapshots (system_sip sys)"
-      using md by (auto simp: add_snapshot_def)
+      using md by (auto simp: finalize_add_snapshot_def add_snapshot_def)
     from inj_on_subset[OF inj0 subset] hs show ?thesis by simp
   next
     case delete
@@ -537,9 +541,13 @@ proof (intro ballI impI)
       from link_finalize_data_await[OF data pos]
       obtain entry where entry: "entry \<in> set (entries (system_sip sys))" "snapshot entry = snapshot_id"
         and built: "\<exists>metas. member_data
-                            = add_snapshot snapshot_id (entry_shard_results entry) metas existing"
+                            = finalize_add_snapshot
+                                  snapshot_id
+                                  (entry_shard_results entry)
+                                  metas
+                                  existing"
         by (auto simp: finalize_data_from_entry_def)
-      from built obtain metas where md: "member_data = add_snapshot
+      from built obtain metas where md: "member_data = finalize_add_snapshot
                                                            snapshot_id
                                                            (entry_shard_results entry)
                                                            metas
@@ -550,7 +558,7 @@ proof (intro ballI impI)
         by simp
       have subset: "snapshots member_data \<union> entry_snapshots sip_after
                     \<subseteq> snapshots existing \<union> entry_snapshots (system_sip sys)"
-        using md entries_sub \<open>snapshot_id \<in> entry_snapshots (system_sip sys)\<close> by (auto simp: add_snapshot_def)
+        using md entries_sub \<open>snapshot_id \<in> entry_snapshots (system_sip sys)\<close> by (auto simp: finalize_add_snapshot_def add_snapshot_def)
       from inj_on_subset[OF inj0 subset] hs common sipeq
       show ?thesis by simp
     next
@@ -610,9 +618,13 @@ proof (intro ballI impI)
       from link_finalize_data_await[OF data pos]
       obtain entry where entry: "entry \<in> set (entries (system_sip sys))" "snapshot entry = snapshot_id"
         and built: "\<exists>metas. member_data
-                            = add_snapshot snapshot_id (entry_shard_results entry) metas existing"
+                            = finalize_add_snapshot
+                                  snapshot_id
+                                  (entry_shard_results entry)
+                                  metas
+                                  existing"
         by (auto simp: finalize_data_from_entry_def)
-      from built obtain metas where md: "member_data = add_snapshot
+      from built obtain metas where md: "member_data = finalize_add_snapshot
                                                            snapshot_id
                                                            (entry_shard_results entry)
                                                            metas
@@ -623,7 +635,7 @@ proof (intro ballI impI)
         by (simp add: same_except_slot_def entry_snapshots_def)
       have subset: "snapshots member_data \<union> entry_snapshots (system_sip sys')
                     \<subseteq> snapshots existing \<union> entry_snapshots (system_sip sys)"
-        using md entries_eq \<open>snapshot_id \<in> entry_snapshots (system_sip sys)\<close> by (auto simp: add_snapshot_def)
+        using md entries_eq \<open>snapshot_id \<in> entry_snapshots (system_sip sys)\<close> by (auto simp: finalize_add_snapshot_def add_snapshot_def)
       from inj_on_subset[OF inj0 subset] hs common
       show ?thesis by simp
     next
@@ -849,7 +861,8 @@ proof -
     from link_finalize_data_await[OF data_link pos]
     obtain entry metas where
       member: "entry \<in> set (entries (system_sip sys))" and named: "snapshot entry = snapshot_id"
-      and new_data: "new_data = add_snapshot snapshot_id (entry_shard_results entry) metas existing"
+      and new_data: "new_data
+                     = finalize_add_snapshot snapshot_id (entry_shard_results entry) metas existing"
       by (auto simp: finalize_data_from_entry_def)
     from sip_step_entry_snapshots[OF sip] have entries_sub: "entry_snapshots sip_after \<subseteq> entry_snapshots (system_sip sys)"
       by simp
@@ -861,7 +874,7 @@ proof -
       assume "repository_data_at (system_store (system_common sys')) (safe_generation (system_sip sys')) = Some data"
       with store sipeq safe rec have data: "data = new_data" by (simp add: repository_data_at_def)
       have "snapshots new_data \<union> entry_snapshots sip_after \<subseteq> snapshots existing \<union> entry_snapshots (system_sip sys)"
-        using new_data in_entries entries_sub by (auto simp: add_snapshot_def)
+        using new_data in_entries entries_sub by (auto simp: finalize_add_snapshot_def add_snapshot_def)
       from inj_on_subset[OF inj_old this] sound_new data store sipeq
       show "history_sound (system_store (system_common sys')) data
             \<and> inj_on snapshot_name_of (snapshots data \<union> entry_snapshots (system_sip sys'))" by simp

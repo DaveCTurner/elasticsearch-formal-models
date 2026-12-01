@@ -175,7 +175,8 @@ proof -
 qed
 
 text \<open>
-  The data of a failed write is the data at the safe generation with one snapshot added (a finalize) or
+  The data of a failed write is the data at the safe generation with one snapshot added, or unchanged
+  when it is there already (a finalize), or
   with the snapshots of a delete removed (a delete): the data that the write would have published.
 \<close>
 
@@ -183,8 +184,8 @@ definition link_unresolved_shape :: "system \<Rightarrow> bool"
   where "link_unresolved_shape sys =
     (\<forall>repository_data old. repository_data \<in> system_unresolved sys
        \<longrightarrow> register_data sys = Some old
-       \<longrightarrow> (\<exists>snapshot_id results metas. snapshot_id \<notin> snapshots old
-                                      \<and> repository_data = add_snapshot snapshot_id results metas old)
+       \<longrightarrow> (\<exists>snapshot_id results metas. repository_data
+                                      = finalize_add_snapshot snapshot_id results metas old)
          \<or> (\<exists>(run :: delete_run) rewrite_map. old = run_old run
                                               \<and> repository_data = remove_snapshots
                                                                       (run_targets run)
