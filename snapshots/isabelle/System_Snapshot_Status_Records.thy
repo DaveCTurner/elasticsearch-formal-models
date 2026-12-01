@@ -656,6 +656,9 @@ proof (intro allI impI)
                                                                             operation'
                                                                             generation_before"
   proof (elim disjE)
+    assume "system_restart sys sys' \<and> system_shard sys' = system_shard sys"
+    with present' show ?thesis by (cases key) auto
+  next
     assume branch: "system_shard sys' = system_shard sys
                     \<and> (same_except_slot (system_sip sys) (system_sip sys')
                        \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
