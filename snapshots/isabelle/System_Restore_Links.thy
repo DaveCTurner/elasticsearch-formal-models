@@ -187,7 +187,9 @@ lemma system_step_restore_cases:
                   shared_after
               \<and> system_restore sys' = restore_after
               \<and> sip_step (system_sip sys) (Some (Receive_restore_marker marker)) (system_sip sys')
-              \<and> restore_starts_safe sys restore_after)"
+              \<and> restore_starts_safe sys restore_after)
+         \<or> (restores (system_sip sys') = []
+            \<and> (\<forall>key. restore_runs (system_restore sys') key = None))"
 proof (cases "Restore_component \<in> participants")
   case False
   from system_step_frame_locals[OF assms] False have restore: "system_restore sys' = system_restore sys"
@@ -460,6 +462,13 @@ next
       qed
     qed
   qed
+next
+  assume "restores (system_sip sys') = []" and none: "\<forall>key. restore_runs (system_restore sys') key = None"
+  then have "restore_keys (system_restore sys') = {}"
+    by (auto simp: restore_keys_def)
+  moreover from none have "\<And>snapshot_id. restore_snapshot_keys (system_restore sys') snapshot_id = {}"
+    by (auto simp: restore_snapshot_keys_def)
+  ultimately show ?thesis by (simp add: link_restores_def)
 qed
 
 subsection \<open>A delete in flight holds the entry of its targets\<close>
