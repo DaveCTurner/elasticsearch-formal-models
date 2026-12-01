@@ -404,4 +404,143 @@ proof -
   qed
 qed
 
+
+definition finalize_local_data :: "finalize_local \<Rightarrow> repository_data set"
+  where "finalize_local_data local = (case local of None \<Rightarrow> {} | Some position \<Rightarrow> finalize_position_data position)"
+
+definition delete_local_data :: "delete_local \<Rightarrow> repository_data set"
+  where "delete_local_data local = (case local of None \<Rightarrow> {} | Some position \<Rightarrow> delete_position_data position)"
+
+lemma finalizer_step_data:
+  assumes "finalizer_step local shared event local' shared'" and "data \<in> finalize_local_data local'"
+  shows "data \<in> finalize_local_data local
+         \<or> (\<exists>expected. repository_data_at (finalize_store shared) expected = Some data)
+         \<or> (\<exists>snapshot_id results expected existing metas.
+               local = Some (Write_snapshot_metadata snapshot_id results expected existing metas {})
+               \<and> local' = Some (Finalizer_Contract.Await_publication snapshot_id expected existing data)
+               \<and> data = finalize_add_snapshot snapshot_id results metas existing)"
+proof (cases "finalize_read_existing_data local shared local' shared'")
+  case True
+  from finalize_read_existing_data_at[OF True] assms(2) show ?thesis
+    by (auto simp: finalize_local_data_def finalize_position_data_def)
+next
+  case False
+  from finalizer_step_shape[OF assms(1)] show ?thesis
+  proof (elim disjE)
+    assume "local = None \<and> (\<exists>snapshot expected results.
+              event = Some (Finalize_requested (Finalize_start snapshot expected results))
+              \<and> local' = Some (Read_existing_data snapshot results expected))"
+    with assms(2) show ?thesis by (auto simp: finalize_local_data_def finalize_position_data_def)
+  next
+    assume "event = None \<and> (\<exists>snapshot results expected existing metas outstanding.
+              local = Some (Read_existing_data snapshot results expected)
+              \<and> local' = Some (Write_snapshot_metadata snapshot results expected existing metas outstanding))"
+    with assms(1) False show ?thesis
+      unfolding finalizer_step_def finalize_write_metadata_blob_def finalize_start_def
+        finalize_send_write_index_gen_def finalize_receive_published_def finalize_emit_cleanup_list_def
+      by auto
+  next
+    assume "event = None \<and> (\<exists>snapshot results expected existing metas outstanding outstanding'.
+              local = Some (Write_snapshot_metadata snapshot results expected existing metas outstanding)
+              \<and> local' = Some (Write_snapshot_metadata snapshot results expected existing metas outstanding'))"
+    with assms(2) show ?thesis by (auto simp: finalize_local_data_def finalize_position_data_def)
+  next
+    assume "\<exists>snapshot results expected existing metas new_data.
+              local = Some (Write_snapshot_metadata snapshot results expected existing metas {})
+              \<and> event = Some (Root_write_sent (Write_index_gen new_data expected))
+              \<and> new_data = finalize_add_snapshot snapshot results metas existing
+              \<and> local' = Some (Finalizer_Contract.Await_publication snapshot expected existing new_data)"
+    with assms(2) show ?thesis by (auto simp: finalize_local_data_def finalize_position_data_def)
+  next
+    assume "\<exists>snapshot expected existing new_data published.
+              local = Some (Finalizer_Contract.Await_publication snapshot expected existing new_data)
+              \<and> event = Some (Root_published (Published published))
+              \<and> expected < published \<and> empty_repo_gen < published
+              \<and> finalize_store shared (Index_generation_blob published) = Some (Repository_data_blob new_data)
+              \<and> local' = Some (Emit_cleanup_list snapshot expected existing new_data published
+                                    (cleanup_old_metadata_blobs expected published existing new_data))"
+    with assms(2) show ?thesis by (auto simp: finalize_local_data_def finalize_position_data_def)
+  next
+    assume "\<exists>snapshot expected existing new_data published cleanup_list.
+              local = Some (Emit_cleanup_list snapshot expected existing new_data published cleanup_list)
+              \<and> event = Some (Cleanup_emitted (Cleanup_list cleanup_list)) \<and> local' = None"
+    with assms(2) show ?thesis by (auto simp: finalize_local_data_def finalize_position_data_def)
+  qed
+qed
+
+
+lemma delete_step_data:
+  assumes "delete_step local shared event local' shared'" and "data \<in> delete_local_data local'"
+  shows "data \<in> delete_local_data local
+         \<or> (\<exists>expected. repository_data_at (delete_store shared) expected = Some data)
+         \<or> (\<exists>run rewrite_map.
+               local = Some (Rewrite_shards run rewrite_map)
+               \<and> local' = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map data)
+               \<and> data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run))"
+  using assms(1) unfolding delete_step_def
+proof (elim disjE)
+  assume "event = None
+          \<and> (delete_list_root_blobs local shared local' shared'
+             \<or> delete_read_old_data local shared local' shared'
+             \<or> delete_list_index_containers local shared local' shared'
+             \<or> (\<exists>key. delete_list_shard key local shared local' shared'
+                      \<or> delete_read_shard_generation key local shared local' shared'
+                      \<or> delete_write_shard_generation key local shared local' shared'))"
+  then have h: "delete_list_root_blobs local shared local' shared'
+             \<or> delete_read_old_data local shared local' shared'
+             \<or> delete_list_index_containers local shared local' shared'
+             \<or> (\<exists>key. delete_list_shard key local shared local' shared'
+                      \<or> delete_read_shard_generation key local shared local' shared'
+                      \<or> delete_write_shard_generation key local shared local' shared')" by blast
+  show ?thesis using h
+  proof (elim disjE)
+    assume "delete_list_root_blobs local shared local' shared'"
+    with assms(2) show ?thesis
+      by (auto simp: delete_list_root_blobs_def delete_local_data_def delete_position_data_def)
+  next
+    assume "delete_read_old_data local shared local' shared'"
+    from delete_read_old_data_at[OF this] assms(2) show ?thesis
+      by (auto simp: delete_local_data_def delete_position_data_def)
+  next
+    assume "delete_list_index_containers local shared local' shared'"
+    with assms(2) show ?thesis
+      by (auto simp: delete_list_index_containers_def delete_local_data_def delete_position_data_def)
+  next
+    assume "\<exists>key. delete_list_shard key local shared local' shared'
+                  \<or> delete_read_shard_generation key local shared local' shared'
+                  \<or> delete_write_shard_generation key local shared local' shared'"
+    then obtain key where "delete_list_shard key local shared local' shared'
+                  \<or> delete_read_shard_generation key local shared local' shared'
+                  \<or> delete_write_shard_generation key local shared local' shared'" by blast
+    with assms(2) show ?thesis
+      by (auto simp: delete_list_shard_def delete_read_shard_generation_def delete_write_shard_generation_def
+          delete_local_data_def delete_position_data_def Let_def split: if_splits option.splits
+          shard_generation.splits)
+  qed
+next
+  assume "\<exists>targets expected. event = Some (Delete_requested (Delete_start targets expected))
+                             \<and> delete_start targets expected local shared local' shared'"
+  with assms(2) show ?thesis by (auto simp: delete_start_def delete_local_data_def delete_position_data_def)
+next
+  assume "\<exists>new_data expected. event = Some (Delete_write_sent (Write_index_gen new_data expected))
+                              \<and> delete_send_write_index_gen new_data expected local shared local' shared'"
+  with assms(2) show ?thesis
+    by (auto simp: delete_send_write_index_gen_def delete_local_data_def delete_position_data_def)
+next
+  assume "\<exists>new_generation preserved. event = Some (Delete_published (Published new_generation) preserved)
+                                     \<and> delete_receive_published new_generation preserved local shared local' shared'"
+  with assms(2) show ?thesis
+    by (auto simp: delete_receive_published_def delete_local_data_def delete_position_data_def)
+next
+  assume "\<exists>new_generation shard_gens. event = Some (Delete_reported (Delete_done new_generation shard_gens))
+                                      \<and> delete_report_done new_generation shard_gens local shared local' shared'"
+  with assms(2) show ?thesis
+    by (auto simp: delete_report_done_def delete_local_data_def delete_position_data_def)
+next
+  assume "\<exists>blobs containers. event = Some (Removal_emitted (Delete_cleanup_list blobs containers))
+                              \<and> delete_emit_removal_list blobs containers local shared local' shared'"
+  with assms(2) show ?thesis
+    by (auto simp: delete_emit_removal_list_def delete_local_data_def delete_position_data_def)
+qed
+
 end
