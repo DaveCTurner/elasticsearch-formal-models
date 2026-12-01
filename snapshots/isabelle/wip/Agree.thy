@@ -1512,4 +1512,45 @@ proof -
   qed
 qed
 
+
+lemma finalizing_completed:
+  assumes "exclusion state" and "distinct_snapshots state"
+    and "write_task state = Write_finalizing snapshot_id expected"
+  shows "snapshot_id \<in> snapshot ` set (entries state)"
+    and "\<forall>entry \<in> set (entries state). snapshot entry = snapshot_id \<longrightarrow> completed entry"
+proof -
+  from assms(1,3) obtain finalized where finalized: "finalized \<in> set (entries state)"
+    "snapshot finalized = snapshot_id" "completed finalized"
+    by (auto simp: exclusion_def write_slot_exclusion_def)
+  from finalized show "snapshot_id \<in> snapshot ` set (entries state)" by blast
+  from assms(2) have inj: "inj_on snapshot (set (entries state))"
+    by (simp add: distinct_snapshots_def distinct_map)
+  show "\<forall>entry \<in> set (entries state). snapshot entry = snapshot_id \<longrightarrow> completed entry"
+  proof (intro ballI impI)
+    fix entry
+    assume "entry \<in> set (entries state)" and "snapshot entry = snapshot_id"
+    with finalized inj have "entry = finalized" by (auto dest: inj_onD)
+    with finalized show "completed entry" by simp
+  qed
+qed
+
+lemma finalizing_new:
+  assumes "sip_step state event state'" and "write_task state' = Write_finalizing snapshot_id expected'"
+  shows "(\<exists>expected. write_task state = Write_finalizing snapshot_id expected)
+         \<or> (entries state' = entries state
+             \<and> (\<exists>before finished after. entries state = before @ finished # after
+                  \<and> snapshot finished = snapshot_id \<and> (\<forall>earlier \<in> set before. \<not> completed earlier)))"
+  using assms
+proof (cases rule: sip_step.cases)
+  case (begin_finalize_snapshot before entry after)
+  with assms(2) have sid: "snapshot_id = snapshot entry" by simp
+  show ?thesis
+  proof (rule disjI2, intro conjI)
+    show "entries state' = entries state" using begin_finalize_snapshot by simp
+    show "\<exists>before' finished after'. entries state = before' @ finished # after'
+            \<and> snapshot finished = snapshot_id \<and> (\<forall>earlier \<in> set before'. \<not> completed earlier)"
+      using begin_finalize_snapshot sid by (intro exI[of _ before] exI[of _ entry] exI[of _ after]) auto
+  qed
+qed (auto simp: finalize_snapshot_state_def publish_delete_state_def finish_delete_state_def fail_delete_state_def Let_def)
+
 end
