@@ -1988,8 +1988,9 @@ lemma system_step_sip_cases:
   assumes "system_step participants sys sys'"
   shows "system_sip sys' = system_sip sys
          \<or> (system_takeover sys sys')
+         \<or> restarted sys sys'
          \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys'))"
-  using system_step_sip_events[OF assms] by blast
+  using system_step_sip_events[OF assms] by (auto simp: restarted_def)
 
 lemma distinct_entries_snapshot:
   assumes "distinct_snapshots state" and "before @ entry # after = entries state" and "earlier \<in> set before"
@@ -2087,6 +2088,10 @@ proof -
     then have "entries (system_sip sys') = entries (system_sip sys)" by simp
     with ordered_old show ?thesis by (simp add: entries_ordered_def)
   next
+    assume "restarted sys sys'"
+    then have "entries (system_sip sys') = []" by (simp add: restarted_def)
+    then show ?thesis by (simp add: entries_ordered_def)
+  next
     assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')"
     then obtain event where sip: "sip_step (system_sip sys) event (system_sip sys')" by blast
     from entries_ordered_step[OF sip facts(9) ordered_old P_completed present]
@@ -2116,6 +2121,9 @@ proof -
     next
       assume "system_takeover sys sys'"
       with wt' show ?thesis by simp
+    next
+      assume "restarted sys sys'"
+      with wt' show ?thesis by (simp add: restarted_def)
     next
       assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')"
       then obtain event where sip: "sip_step (system_sip sys) event (system_sip sys')" by blast
@@ -2231,7 +2239,7 @@ proof -
       assume "snapshot entry \<in> ?P"
       then show ?thesis by simp
     next
-      assume "(system_takeover sys sys' \<or> system_restart sys sys')
+      assume "system_takeover sys sys'
               \<and> takeover_allowed sys
               \<and> snapshot entry \<in> awaiting_snapshots sys"
       then have takeover: "system_takeover sys sys'" and allowed: "takeover_allowed sys"
