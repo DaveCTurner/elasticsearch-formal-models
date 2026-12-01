@@ -1,6 +1,6 @@
 # Restore (RS)
 
-Status: modelled for the happy path (M6: `System_Restore_Safety`) as a primary component (`Restore_Snapshot_*`, `Restore_Service`) composed in the system, where RS-R2 to RS-R5 are discharged; a read may fail cleanly and ends the run (M12.2: `Read_failed`, `restore_read_fails`); not modelled: the in-use marker as a cluster-state field (it is the event `Restore_marker_sent`, joint with SIP's `RestoreInProgress`), searchable snapshots. Subsystem layer. A read-only subsystem.
+Status: modelled as a primary component (`Restore_Snapshot_*`) composed in the system (`System_Restore_Safety`), in two phases: the master's reads (read records, no marker) and the marker task that creates the shards (RS-G6); RS-R2 and RS-R5 rest on the check of the marker task (A26, A13); a read may fail cleanly and ends the run (M12.2: `Read_failed`, `restore_read_fails`); not modelled: the in-use marker as a cluster-state field (it is the event `Restore_marker_sent`, joint with SIP's `RestoreInProgress`), searchable snapshots. Subsystem layer. A read-only subsystem.
 Per-row status: [status.md](status.md).
 
 ## Java
@@ -42,7 +42,7 @@ shard-level `snap-S.dat` of its shard and the non-virtual data blobs it names, c
 
 - **RS-G1 (read-only).** It writes and deletes nothing, and changes no cluster-state field except its own in-use
   marker.
-- **RS-G2 (reads succeed).** If `S` is restorable in the data of the safe generation when the restore starts,
+- **RS-G2 (reads succeed).** If `S` is restorable in the data of the safe generation when the marker task runs,
   and `S` is not deleted while the restore is in progress, every read the restore performs finds its blob, or fails cleanly while a finalize rewrites the metadata of `S` (the file store's overwrite window, `BlobVersionMismatchException`; M12.2). A failed read ends the run (`restore_read_fails`, `restore_finish_guarantee`); the guarantee proved is that the next read's blob is present (`rs_g2_read_finds_blob`), not that the read returns.
 - **RS-G3 (read kinds).** The blobs it reads are the derived-name blobs of `S`, the index metadata blobs of `S`'s
   indices, and the data blobs named by `S`'s shard-level `snap-` blobs. These kinds are disjoint from the kinds the
@@ -54,7 +54,7 @@ shard-level `snap-S.dat` of its shard and the non-virtual data blobs it names, c
 
 ## Rely conditions
 
-- **RS-R1 (restorable at start).** `S` is restorable in the data of the safe generation once its creation was
+- **RS-R1 (restorable at the marker).** `S` is restorable in the data of the safe generation once its creation was
   acknowledged. Discharged by: FN-G1, RP-G6.
 - **RS-R2 (in use).** While a restore of `S` is in progress, `S` is not deleted, and a restore of a snapshot that a delete entry covers is refused.
   The in-use rule: SIP's `delete_request_allowed` refuses a delete of a snapshot with a restore, and `start_restore` refuses a restore of a snapshot of a started or waiting
@@ -63,9 +63,7 @@ shard-level `snap-S.dat` of its shard and the non-virtual data blobs it names, c
 - **RS-R3 (no removal of read kinds).** No removal task deletes a blob of the kinds a restore reads while the
   snapshot is in use. Discharged by: DC-G2, DC-G6.
 - **RS-R4 (whole contents or a clean failure).** A read returns the content of one version of the blob or fails; it never returns a mixture. Was A9 (atomic reads), restated in M12.2. Discharged by: BC-G2 (`restore_read_iff`, `restore_read_fails`).
-- **RS-R5 (safe generation read).** The data a restore resolves its snapshot in is the data of the safe generation *at the step that records the restore*. In the component the generation of `restore_start` is a parameter; the system fixes it by the marker task's check `restore_task_checks` (A26)
-  (D42; D68 removed its equality conjunct because the register and the safe generation never differ). RP-G8 says only that the master's *read* is of the safe generation; a read that is one commit behind by the time the restore is recorded is JAVA-9 (assumed fixed, as a Java change) and is
-  what M18 models. Discharged by: RP-G8 and the guard (assumption JAVA-9).
+- **RS-R5 (safe generation read).** The data a restore resolves its snapshot in is the data of the safe generation *at the step that records the restore*, the marker task. In the component the generation of `restore_start` is a parameter; the system fixes it by the marker task's check `restore_task_checks` (A26; D68 removed its equality conjunct because the register and the safe generation never differ). RP-G8 says only that the master's *read* is of the safe generation; a read that is one commit behind by the time the marker task runs is JAVA-9. The check is the assumed Java fix: the unfixed task is not a rule of the model (argued from the Java, `steps/M18-1-java-notes.md`), and a restore whose data fails the check stays a read record. Discharged by: RP-G8 and the check (assumptions A26, A13).
   **M17.1:** the restore's read is the repository object's view (`RestoreService.java:402`, `Repository_View.view_reads`). The view's data is the safe data exactly when its generation is the register's (`view_restore_start_safe`, RV-R3), and the Java compares nothing at the marker, so the guard stays assumed; the view shows it is only ever a lower generation, never ahead of the store.
 
 ## Independence
@@ -75,35 +73,35 @@ out for the blobs of its own snapshot.
 
 ## Faults and zombies
 
-A failed read has no step in the model yet (no faults, no deletes). With deletes and faults, a read of an absent
-blob is a failure outcome and RS-G2 is what says it does not happen for an in-use snapshot. A restore racing a
+A read may fail (`restore_read_fails`) and ends the run; a read of an absent blob is the failure outcome of JAVA-9, and
+RS-G2 (`restore_started_no_missing_object`) is what says it does not happen for a restore whose marker is set. A read of the
+master before the marker (a read record) is not protected, and no theorem covers it: it can find a blob missing, which ends the
+read record with no shard (`restore_read_abandoned`). A restore racing a
 delete of the *same* snapshot is prevented by SIP-G7, not by the blob layer.
 
 ## Existing model
 
-`Restore_Service.thy` (`start_restore`, `start_restore_shards`), the read rules `read_snapshot_info`,
-`read_global_metadata`, `read_index_metadata`, `read_shard_snapshot`, `read_data_blob` in
-`Blob_Store_Repository_Restore_Reads.thy` (the records `restore_snapshot` and `restore_shard` are in
-`Blob_Store_Repository.thy`), the definitions `restorable` and `restorable_data` in `Repository_Data.thy`,
-`restore_read_blob` and its disjointness from `cleanup_blob` in `Repository_Data_Cleanup.thy`, the clauses of
-`Restore_Invariants.thy` (`restore_snapshot_integrity`, `restore_shard_integrity`), and the theorems
-`created_snapshot_restorable` and `restore_reads_succeed`. RS-G1 to RS-G3 are proved; RS-G2 with `delete_started`
-empty. The shard-level `snap-` read is of the shard's own `snap-` blob only, so the shard generation blob is not read,
-as in the Java.
+`Restore_Snapshot_Contract` (`restore_local` with the read records `restore_reads` and the restores with a marker `restore_runs`; the steps `restore_start`,
+`restore_read_snapshot_info`, `restore_read_global_metadata`, `restore_read_index_metadata`, `restore_read_abandoned`, the marker task `restore_start_shards`, the shard rules,
+`restore_step`, the footprint `restore_protects`), `Restore_Snapshot_Rely`, `Restore_Snapshot_Steps`, `Restore_Snapshot_Guarantees` (RS-G1 to RS-G5), the definitions `restorable` and
+`restorable_data` in `Repository_Data.thy`, `restore_read_blob` and its disjointness from `cleanup_blob` in `Repository_Data_Cleanup.thy`. In the system: the rule `restore_marker`
+with `restore_task_checks` (`System_Steps`), `System_Restore_Links`, `System_Restore_Safety` (the use-case theorems, RS-G6), lifted in `Repositories_Headline`. The shard-level `snap-`
+read is of the shard's own `snap-` blob only, so the shard generation blob is not read, as in the Java.
 
 ## Open questions
 
-- The searchable-snapshot read path is not modelled, and neither is the in-use marker: `RestoreInProgress` is replaced by
-  one record per shard (`start_restore_shards`). RS-R2 and DC-R3 are discharged at the system layer with deletes (M5-C); the marker is the event `Restore_marker_sent`.
+- The searchable-snapshot read path is not modelled, and neither is the in-use marker as a cluster-state field: `RestoreInProgress` is the record of `restore_runs`
+  and the event `Restore_marker_sent`. RS-R2 and DC-R3 are discharged at the system layer with deletes.
+- The master's reads before the marker are unprotected and no theorem covers them (a read record may find a blob missing and ends); the unfixed task of JAVA-9 is argued, not modelled.
 - The restore reads every stored file: the local diff against the target shard is not modelled, so the model's reads are a
   superset of the Java's. Safe, since RS-G2 covers all of them.
-- The snapshot is chosen by id, the Java chooses it by name.
+- The snapshot is chosen by name in the data read (`restore_start` guard `snapshot \<in> snapshots repository_data`).
 - Whether the Java guards every restore with `RestoreInProgress`, or only those that go through `RestoreService`
   (mounting, recovery from a snapshot).
 
 ## Assumptions and Java issues this contract depends on (M6-C)
 
-A9 (RS-R4, RS-G5: metadata blobs are replaced by another valid capture; since M12.2 a read that overlaps the replacement may fail, and A23 keeps a failed overwrite from destroying the blob), **JAVA-9** (a restore reads the data of the master's safe generation before it sets the in-use marker; encoded as the guard `restore_task_checks`, which hides the Java's failure outcome; settled in M18), A3 and JAVA-8 (RS-R3 through the delete's protected set). The use-case theorems `restore_reads_present_blobs` and `restore_footprint_present_and_kept` hold for the executions in which the guard holds.
+A9 (RS-R4, RS-G5: metadata blobs are replaced by another valid capture; since M12.2 a read that overlaps the replacement may fail, and A23 keeps a failed overwrite from destroying the blob), **JAVA-9** (a restore reads the data of the master's safe generation before it sets the in-use marker; encoded as the marker task's check `restore_task_checks`, A26; the unfixed task's failure is argued, not modelled), A3 and JAVA-8 (RS-R3 through the delete's protected set). The use-case theorems `restore_reads_present_blobs` and `restore_footprint_present_and_kept` hold for the executions in which the guard holds.
 
 ## Faults (M7.1)
 
