@@ -423,7 +423,8 @@ lemma copy_moves_only_by_failed_finalize:
                    (system_sip sys)
                    (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
                    sip_after
-               \<and> system_sip sys' = sip_after)"
+               \<and> system_sip sys' = sip_after)
+         \<or> restarted sys sys'"
   using step
 proof (cases rule: system_step.cases)
   case (sip_alone event sip_after)
@@ -472,11 +473,11 @@ next
   show ?thesis by simp
 next
   case (finalize_write_failed snapshot_id finalize_after shared_after sip_after)
-  with finalize_write_failed show ?thesis by (intro disjI2 exI[of _ snapshot_id] exI[of _ sip_after]) auto
+  with finalize_write_failed show ?thesis by (intro disjI2 disjI1 exI[of _ snapshot_id] exI[of _ sip_after]) auto
 next
   case (root_fail_answer_finalize root_after snapshot_j expected_j existing_j new_j finalize_after sip_after)
   from root_fail_answer_finalize show ?thesis
-    by (intro disjI2 exI[of _ snapshot_j] exI[of _ sip_after]) auto
+    by (intro disjI2 disjI1 exI[of _ snapshot_j] exI[of _ sip_after]) auto
 next
   case (delete_write_failed key delete_after shared_after sip_after)
   from sip_step_copy_stays[OF delete_write_failed(3)] sip_step_safe_stays[OF delete_write_failed(3)] delete_write_failed(4)
@@ -489,7 +490,7 @@ next
   case (root_resolve_adopt candidate repository_data root_after shared_after sip_after)
   from sip_step_root_resolved[OF root_resolve_adopt(3)] root_resolve_adopt(4)
   show ?thesis by simp
-qed (auto split: if_splits)
+qed (auto split: if_splits simp: restarted_def)
 
 lemma shard_held_chosen:
   assumes guarantee: "system_guarantee sys" and held_ok: "link_held_ok sys"
