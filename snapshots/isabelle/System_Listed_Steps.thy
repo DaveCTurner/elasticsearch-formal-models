@@ -187,6 +187,7 @@ lemma system_step_finalize_cases:
                 (system_finalize sys')
                 (finalize_view (system_common sys))
             \<and> system_common sys' = system_common sys)
+         \<or> system_takeover sys sys'
          \<or> Removal_component \<in> participants"
   using assms by (cases rule: system_step.cases) auto
 
@@ -252,6 +253,7 @@ lemma system_step_delete_cases:
                             (system_delete sys')
                             (delete_view (system_common sys))
                         \<and> system_common sys' = system_common sys)
+         \<or> system_takeover sys sys'
          \<or> Removal_component \<in> participants"
   using assms
 proof (cases rule: system_step.cases)
@@ -395,6 +397,13 @@ proof -
   with delete_protects_send_write_index_gen[OF send guarantee]
   show ?thesis by blast
 qed
+
+lemma root_protects_takeover:
+  "root_protects (local\<lparr>root_operation := None, root_inflight := root_inflight local \<union> takeover_inflight local\<rparr>) shared
+   \<subseteq> root_protects local shared"
+  by (cases "root_operation local")
+     (auto simp: root_protects_def inflight_blobs_def root_write_references_def takeover_inflight_def
+       split: root_write.splits option.splits)
 
 lemma root_part:
   assumes reachable: "system_reachable sys" and guarantee: "system_guarantee sys"
@@ -556,6 +565,18 @@ next
       using member by (simp add: common)
     from subsetD[OF root_protects_answer_failed[OF fstep] this]
     show ?thesis by (simp add: system_protected_views)
+  next
+    assume tk: "system_takeover sys sys'"
+    then have common: "system_common sys' = system_common sys"
+      and root: "system_root sys' = (system_root sys)\<lparr>root_operation := None,
+                    root_inflight := root_inflight (system_root sys) \<union> takeover_inflight (system_root sys)\<rparr>"
+      by (simp_all add: system_takeover_def)
+    from member have "blob_name \<in> root_protects ((system_root sys)\<lparr>root_operation := None,
+                    root_inflight := root_inflight (system_root sys) \<union> takeover_inflight (system_root sys)\<rparr>)
+                    (root_view (system_common sys))" by (simp add: root common)
+    from subsetD[OF root_protects_takeover this]
+    have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))" .
+    then show ?thesis by (simp add: system_protected_views)
   qed
 qed
 
@@ -671,6 +692,12 @@ proof (cases "Finalize_component \<in> participants")
   then show ?thesis by (simp add: system_protected_views)
 next
   case True
+  show ?thesis
+  proof (cases "system_takeover sys sys'")
+    case takeover: True
+    from takeover member show ?thesis by (simp add: system_takeover_def finalize_protects_def)
+  next
+    case not_takeover: False
   from guarantee have below: "inflight_roots_below (system_root sys) (root_view (system_common sys))"
     by (simp add: system_guarantee_def root_fault_clauses_def root_inflight_ok_def)
   from guarantee have root_g: "root_guarantee (system_root sys) (root_view (system_common sys))"
@@ -685,7 +712,7 @@ next
   have in_finalize: "blob_name \<in> finalize_protects (system_finalize sys) (finalize_view (system_common sys))
                      \<Longrightarrow> blob_name \<in> system_protected (removal_shared_of sys)"
     by (simp add: system_protected_views)
-  from system_step_finalize_cases[OF step True] not_removal
+  from system_step_finalize_cases[OF step True] not_removal not_takeover
   have cases: "(\<exists>shared'. finalizer_step
                               (system_finalize sys)
                               (finalize_view (system_common sys))
@@ -1004,6 +1031,7 @@ next
                        (finalize_view (system_common sys))"
     from finalizer_fault_step_publish_failed[OF fstep] member
     show ?thesis by (simp add: finalize_protects_def)
+  qed
   qed
 qed
 
