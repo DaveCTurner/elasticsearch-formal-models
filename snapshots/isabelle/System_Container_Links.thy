@@ -298,7 +298,7 @@ next
            restore_after
            shared_after
        \<and> system_restore sys' = restore_after
-       \<and> (event \<noteq> None \<longrightarrow> restore_starts_safe sys restore_after)"
+       \<and> (event \<noteq> None \<longrightarrow> restore_task_checks sys restore_after)"
     by (cases rule: system_step.cases) (use not_restart in auto)
   then obtain event restore_after shared_after where
     step: "restore_step
@@ -308,7 +308,7 @@ next
                restore_after
                shared_after"
     and after: "system_restore sys' = restore_after"
-    and guard: "event \<noteq> None \<longrightarrow> restore_starts_safe sys restore_after" by blast
+    and guard: "event \<noteq> None \<longrightarrow> restore_task_checks sys restore_after" by blast
   from run after have run': "restore_runs restore_after key = Some run" by simp
   from restore_step_runs[OF step, rule_format, of key run, OF run']
   show ?thesis
@@ -323,10 +323,10 @@ next
                  \<and> event \<noteq> None
                  \<and> restore_run_indices run \<subseteq> data_indices (restore_run_data run)
                  \<and> restore_run_snapshot run \<in> snapshots (restore_run_data run)"
-    with guard have "restore_starts_safe sys restore_after" by blast
+    with guard have "restore_task_checks sys restore_after" by blast
     with run after new have safe: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
                                     = Some (restore_run_data run)"
-      unfolding restore_starts_safe_def by auto
+      unfolding restore_task_checks_def by auto
     with new member assms(3) show ?thesis
       by (auto simp: register_indices_def safe_data_indices_def)
   qed

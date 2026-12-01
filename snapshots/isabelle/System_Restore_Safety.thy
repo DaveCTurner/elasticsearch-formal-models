@@ -257,4 +257,58 @@ next
   qed
 qed
 
+subsection \<open>The marker task creates shards only for the safe data, and a started restore never misses an object\<close>
+
+text \<open>
+  The task's check (A26, @{const restore_task_checks}) is what the restore component's start guard
+  needs: a snapshot found in the data at the safe generation is restorable there, in every reachable
+  state (@{thm created_snapshot_restorable}). So the component's guard that the snapshot is
+  restorable in the data the master read adds no assumption to a restore whose task passed the check.
+\<close>
+
+theorem restore_task_check_restorable:
+  assumes "system_reachable sys"
+    and "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some data"
+    and "snapshot_id \<in> snapshots data"
+  shows "restorable_data (system_store (system_common sys)) data snapshot_id"
+proof -
+  from assms(2,3) have "finalized sys snapshot_id" by (auto simp: finalized_def)
+  from System_Snapshot_Safety.created_snapshot_restorable[OF assms(1) this] assms(2)
+  show ?thesis by (auto simp: restorable_def)
+qed
+
+text \<open>
+  No shard restore exists, and no in-use marker is set, for a restore whose resolved data was not the
+  safe data when the marker task ran: every entry of @{const restore_runs} that is new in a step
+  holds the data at the safe generation, no root lies above it, and the snapshot is in it. (A restore
+  whose master read stale data stays a read record, and fails there or waits: it has no shard.)
+\<close>
+
+theorem restore_shards_only_after_task_check:
+  assumes "system_step participants sys sys'"
+    and "restore_runs (system_restore sys') key = Some run"
+    and "restore_runs (system_restore sys) key = None"
+  shows "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+           = Some (restore_run_data run)
+         \<and> pending_generation (system_metadata (system_common sys))
+             = generation (system_metadata (system_common sys))
+         \<and> restore_run_snapshot run \<in> snapshots (restore_run_data run)"
+  using restore_run_source[OF assms(1,2)] assms(3) by auto
+
+text \<open>
+  RS-G2 strengthened: a restore whose marker is set never finds an object missing. Every blob its
+  next step reads, the shard-level @{text "snap-"} blob of a shard and every data blob it names, is
+  in the store (@{thm restore_reads_present_blobs}), so the read that would fail the restore with a
+  missing object is not enabled. The residual is a read of a blob that is being overwritten
+  (@{const restore_read_fails} through @{const read_blob_failed}, A23, JAVA-17: the file store's
+  overwrite window on a derived name), which is a failure of the read and not a missing object.
+\<close>
+
+theorem restore_started_no_missing_object:
+  assumes "system_reachable sys" and "restore_runs (system_restore sys) key = Some run"
+    and "blob_name \<in> restore_run_next_reads run"
+  shows "system_store (system_common sys) blob_name \<noteq> None"
+  using restore_reads_present_blobs[OF assms] .
+
+
 end

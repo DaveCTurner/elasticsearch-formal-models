@@ -46,7 +46,7 @@ next
                     restore_after
                     shared_after"
     and after: "system_restore sys' = restore_after"
-    and safe: "restore_starts_safe sys restore_after"
+    and safe: "restore_task_checks sys restore_after"
   from assms(2) after have run_after: "restore_runs restore_after key = Some run" by simp
   show ?thesis
   proof (cases marker)
@@ -61,7 +61,7 @@ next
     proof (cases "key = key0")
       case True
       with run_after runs0 have run: "run = run0" by simp
-      from safe[unfolded restore_starts_safe_def, rule_format, OF run_after] none0 True
+      from safe[unfolded restore_task_checks_def, rule_format, OF run_after] none0 True
       have "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
               = Some (restore_run_data run)"
         by simp
@@ -125,7 +125,7 @@ next
                     restore_after
                     shared_after"
     and after: "system_restore sys' = restore_after"
-    and safe: "restore_starts_safe sys restore_after"
+    and safe: "restore_task_checks sys restore_after"
   from assms(2) after have run_after: "restore_runs restore_after key = Some run" by simp
   show ?thesis
   proof (cases marker)
@@ -141,7 +141,7 @@ next
     proof (cases "key = key0")
       case True
       with run_after runs0 have run: "run = run0" by simp
-      from safe[unfolded restore_starts_safe_def, rule_format, OF run_after] none0 True
+      from safe[unfolded restore_task_checks_def, rule_format, OF run_after] none0 True
       have "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
               = Some (restore_run_data run)
             \<and> pending_generation (system_metadata (system_common sys))

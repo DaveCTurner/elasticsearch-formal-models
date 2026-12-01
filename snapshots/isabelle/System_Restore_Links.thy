@@ -189,7 +189,7 @@ lemma system_step_restore_cases:
                   shared_after
               \<and> system_restore sys' = restore_after
               \<and> sip_step (system_sip sys) (Some (Receive_restore_marker marker)) (system_sip sys')
-              \<and> restore_starts_safe sys restore_after)
+              \<and> restore_task_checks sys restore_after)
          \<or> (restores (system_sip sys') = []
             \<and> (\<forall>key. restore_runs (system_restore sys') key = None))"
 proof (cases "Restore_component \<in> participants")

@@ -328,7 +328,7 @@ next
                          (Some (Restore_marker_sent marker))
                          (system_restore sys')
                          (restore_view (system_common sys))
-                     \<and> restore_starts_safe sys (system_restore sys')
+                     \<and> restore_task_checks sys (system_restore sys')
                      \<and> Root_component \<notin> participants
                      \<and> system_common sys' = system_common sys"
     then obtain marker where rstep: "restore_step
@@ -337,7 +337,7 @@ next
                                          (Some (Restore_marker_sent marker))
                                          (system_restore sys')
                                          (restore_view (system_common sys))"
-      and safe: "restore_starts_safe sys (system_restore sys')"
+      and safe: "restore_task_checks sys (system_restore sys')"
       and not_root: "Root_component \<notin> participants"
       and common: "system_common sys' = system_common sys" by blast
     from rstep show ?thesis
@@ -374,7 +374,7 @@ next
           using local' by simp
         from live have register: "link_register_safe sys"
           by (simp add: live_set_def live_set_held_def live_set_base_def container_links_def)
-        from safe[unfolded restore_starts_safe_def, rule_format, OF new_run] none
+        from safe[unfolded restore_task_checks_def, rule_format, OF new_run] none
         have "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
                 = Some (restore_run_data run)" "generation (system_metadata (system_common sys)) = safe_generation (system_sip sys)"
           using register by (auto simp: restore_marked_run_def link_register_safe_def)

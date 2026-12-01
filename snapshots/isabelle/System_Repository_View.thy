@@ -421,7 +421,7 @@ qed
 text \<open>
   The restore start reads the view on the restoring node (@{text "RestoreService.java:402"}) and
   nothing compares the generation it read with the register when the restore is recorded. The
-  guard @{const restore_starts_safe} says that the data of the restore is the safe data and that no
+  guard @{const restore_task_checks} says that the data of the restore is the safe data and that no
   write is in flight (A13). The view gives the first half exactly when the generation it returned is
   the register's, which the Java does not check; the second half is the register itself.
 \<close>

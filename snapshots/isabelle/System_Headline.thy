@@ -69,7 +69,7 @@ text \<open>
     blob, which is a theorem (@{text chain_covered}).
   \<^item> Java changes the theorems depend on: JAVA-6 (the root generation is resolved before any write),
     JAVA-8 (a create generates its snapshot UUID afresh in its task), JAVA-9 (a restore starts on the safe
-    data, encoded as @{const restore_starts_safe}), JAVA-10 (the delete's commit preserves the index ids of
+    data, encoded as @{const restore_task_checks}), JAVA-10 (the delete's commit preserves the index ids of
     the entries), JAVA-12 (the create's data matches the repository metadata, A25; with it the guard
     @{const create_indices_ok} is implied by the repository object's view, @{text System_Repository_View}). JAVA-11 (a delete that
     survives a loss and regain of mastership) is not an issue, and is a proof obligation of the takeover model.
@@ -87,7 +87,7 @@ text \<open>
     write, with data naming a snapshot that was never committed).
     The remaining open questions are Q1 to Q7 of that file, each with the model's standing answer.
   \<^item> The remaining modelling guards, which restrict the executions: the delete's targets are among the
-    snapshots of the data it reads (@{text "targets \<subseteq> snapshots old"}), @{const restore_starts_safe}
+    snapshots of the data it reads (@{text "targets \<subseteq> snapshots old"}), @{const restore_task_checks}
     (JAVA-9), @{const create_indices_ok} (JAVA-12) and @{text create_name_ok}. The guards on the start of
     a finalize and of a delete that say the data is intact and sound are proved implied by every request
     the master can send (@{thm finalize_start_guards_implied}, @{thm delete_start_guards_implied}).

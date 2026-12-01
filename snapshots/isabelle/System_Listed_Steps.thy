@@ -289,7 +289,7 @@ lemma system_step_restore_cases':
                          (Some (Restore_marker_sent marker))
                          (system_restore sys')
                          (restore_view (system_common sys))
-                     \<and> restore_starts_safe sys (system_restore sys')
+                     \<and> restore_task_checks sys (system_restore sys')
                      \<and> Root_component \<notin> participants
                      \<and> system_common sys' = system_common sys)"
   using assms by (cases rule: system_step.cases) (auto simp: restarted_def)

@@ -268,17 +268,21 @@ text \<open>
 \<close>
 
 text \<open>
-  The data that a restore resolves its snapshot in is the repository data of the master's safe
-  generation, the data current when the restore is started (RS-R5, the generation of
-  @{text restore_start} fixed by the composition). A restore that is new in a step (a record that
-  is not in the restores before) holds the data at the safe generation, and starts when no write is
-  unresolved (the pending generation is the safe one): assumption A13 (JAVA-13). After an ambiguous
-  failure of a write the pending generation stays above the safe one until the next write resolves
-  it, and a restore that started then could read data that the resolution replaces.
+  The marker task of a restore (@{text "RestoreService.RestoreSnapshotStateTask.execute"},
+  @{text "RestoreService.java:2429"}) runs on the data the master read earlier
+  (@{text "RestoreService.java:402"}), which may be stale: a delete of the snapshot may have started
+  and finished since, and its tail removed the snapshot's blobs (JAVA-9). The task as it is checks
+  only that no delete entry names the snapshot (@{text ensureSnapshotNotDeleted}, which SIP's
+  @{text start_restore} models). The fix assumed here (A26) is the task's check that the data the
+  master read is still the safe data: it is the data of the register's generation, the register's
+  generation is the safe generation, and no root blob lies above it (the pending generation is the
+  register's, A13, JAVA-13), so that the snapshot found in it is still in the data. A restore entry
+  that is new in a step (a marker task that ran) satisfies the check. An unfixed task has no such
+  check, the restore shards are created for stale data and their recoveries fail.
 \<close>
 
-definition restore_starts_safe :: "system \<Rightarrow> restore_local \<Rightarrow> bool"
-  where "restore_starts_safe sys restore_after =
+definition restore_task_checks :: "system \<Rightarrow> restore_local \<Rightarrow> bool"
+  where "restore_task_checks sys restore_after =
     (\<forall>key run. restore_runs restore_after key = Some run
        \<longrightarrow> restore_runs (system_restore sys) key \<noteq> Some run
        \<longrightarrow> repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
@@ -1053,7 +1057,7 @@ inductive system_step :: "component set \<Rightarrow> system \<Rightarrow> syste
              (Some (Restore_marker_sent marker))
              restore_after (restore_view (system_common sys));
          sip_step (system_sip sys) (Some (Receive_restore_marker marker)) sip_after;
-         restore_starts_safe sys restore_after;
+         restore_task_checks sys restore_after;
          sys' = sys\<lparr>system_sip := sip_after, system_restore := restore_after\<rparr> \<rbrakk> \<Longrightarrow>
        system_step {Restore_component, Sip_component} sys sys'"
   | repository_cleanup_list:
