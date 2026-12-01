@@ -79,9 +79,21 @@ definition accepted_history_published :: bool where
   "accepted_history_published \<longleftrightarrow>
     (\<forall>node. publications_accepted current_state node \<in> insert [] (publications_sent current_state))"
 
+lemma reachable_accepted_history_published:
+  assumes "dynamic_reachable current_state"
+  shows "accepted_history_published"
+  using assms
+  by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.accepted_history_published_def)
+
 definition accepted_term_current :: bool where
   "accepted_term_current \<longleftrightarrow>
     (\<forall>node. term_of_tip_of (publications_accepted current_state node) \<le> current_term_of current_state node)"
+
+lemma reachable_accepted_term_current:
+  assumes "dynamic_reachable current_state"
+  shows "accepted_term_current"
+  using assms
+  by (induction rule: dynamic_reachable_induct_steps) (auto intro: order_trans less_imp_le simp: single_state.accepted_term_current_def)
 
 definition committed_configuration_effective :: bool where
   "committed_configuration_effective \<longleftrightarrow>
@@ -90,15 +102,39 @@ definition committed_configuration_effective :: bool where
                 (publications_accepted current_state node)
                 (last_committed_configuration_of current_state node))"
 
+lemma reachable_committed_configuration_effective:
+  assumes "dynamic_reachable current_state"
+  shows "committed_configuration_effective"
+  using assms
+  by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.committed_configuration_effective_def effective_config_def)
+
 definition response_position_accepted :: bool where
   "response_position_accepted \<longleftrightarrow>
     (\<forall>node publication_history. (node, publication_history) \<in> publish_responses_sent current_state \<longrightarrow>
         position_of_tip_of publication_history \<le> position_of_tip_of (publications_accepted current_state node))"
 
+lemma reachable_response_position_accepted:
+  assumes "dynamic_reachable current_state"
+  shows "response_position_accepted"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case accept
+  thus ?case unfolding single_state.response_position_accepted_def by (fastforce intro: order_trans less_imp_le)
+qed (auto simp: single_state.response_position_accepted_def)
+
 definition join_term_current :: bool where
   "join_term_current \<longleftrightarrow>
     (\<forall>voter candidate term position. (voter, candidate, term, position) \<in> joins_sent current_state \<longrightarrow>
         term \<le> current_term_of current_state voter)"
+
+lemma reachable_join_term_current:
+  assumes "dynamic_reachable current_state"
+  shows "join_term_current"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case start_join
+  thus ?case unfolding single_state.join_term_current_def by (fastforce intro: order_trans less_imp_le)
+qed (auto simp: single_state.join_term_current_def)
 
 definition join_position_covers_responses :: bool where
   "join_position_covers_responses \<longleftrightarrow>
@@ -108,15 +144,50 @@ definition join_position_covers_responses :: bool where
         \<and> term_of_tip_of publication_history < term \<longrightarrow>
         position_of_tip_of publication_history \<le> position)"
 
+lemma reachable_join_position_covers_responses:
+  assumes "dynamic_reachable current_state"
+  shows "join_position_covers_responses"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case start_join
+  thus ?case unfolding single_state.join_position_covers_responses_def
+    by (fastforce simp: single_state.response_position_accepted_def dest: single_state.reachable_response_position_accepted)
+next
+  case accept
+  thus ?case unfolding single_state.join_position_covers_responses_def
+    by (fastforce simp: single_state.join_term_current_def dest: single_state.reachable_join_term_current)
+qed (auto simp: single_state.join_position_covers_responses_def)
+
 definition join_one_candidate_per_term :: bool where
   "join_one_candidate_per_term \<longleftrightarrow>
     (\<forall>voter candidate candidate' term position position'.
         (voter, candidate, term, position) \<in> joins_sent current_state
         \<and> (voter, candidate', term, position') \<in> joins_sent current_state \<longrightarrow> candidate = candidate')"
 
+lemma reachable_join_one_candidate_per_term:
+  assumes "dynamic_reachable current_state"
+  shows "join_one_candidate_per_term"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case (start_join old_state new_state node candidate vote_term)
+  have joins: "joins_sent new_state = insert
+      (node, candidate, vote_term, position_of_tip_of (publications_accepted old_state node)) (joins_sent old_state)"
+    using start_join by simp
+  have no_prior: "\<And>other_candidate join_position. (node, other_candidate, vote_term, join_position) \<notin> joins_sent old_state"
+    using start_join single_state.reachable_join_term_current unfolding single_state.join_term_current_def by fastforce
+  from start_join.IH show ?case unfolding single_state.join_one_candidate_per_term_def
+    by (auto simp: joins no_prior) fastforce
+qed (auto simp: single_state.join_one_candidate_per_term_def)
+
 definition election_term_positive :: bool where
   "election_term_positive \<longleftrightarrow>
     (\<forall>node term. elections_won current_state (node, term) \<noteq> None \<longrightarrow> 0 < current_term_of current_state node)"
+
+lemma reachable_election_term_positive:
+  assumes "dynamic_reachable current_state"
+  shows "election_term_positive"
+  using assms
+  by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.election_term_positive_def)
 
 lemma accepted_history_published:
   assumes "accepted_history_published"
@@ -202,89 +273,6 @@ lemma messages_ok_clauses:
 
 end
 
-text \<open>
-  Each clause of \<open>messages_ok\<close> holds in every reachable state. The proofs use the induction principle
-  \<open>dynamic_reachable_induct_steps\<close>, which gives each kind of step with its guard and its update, and a step that does not
-  touch what a clause mentions is closed by unfolding the clause. A clause that needs another clause takes it from the lemma
-  of that clause, which comes earlier.
-\<close>
-
-context abstract_model
-begin
-
-lemma reachable_accepted_history_published:
-  assumes "dynamic_reachable state"
-  shows "single_state.accepted_history_published state"
-  using assms
-  by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.accepted_history_published_def)
-
-lemma reachable_accepted_term_current:
-  assumes "dynamic_reachable state"
-  shows "single_state.accepted_term_current state"
-  using assms
-  by (induction rule: dynamic_reachable_induct_steps) (auto intro: order_trans less_imp_le simp: single_state.accepted_term_current_def)
-
-lemma reachable_committed_configuration_effective:
-  assumes "dynamic_reachable state"
-  shows "single_state.committed_configuration_effective initial_configuration state"
-  using assms
-  by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.committed_configuration_effective_def effective_config_def)
-
-lemma reachable_response_position_accepted:
-  assumes "dynamic_reachable state"
-  shows "single_state.response_position_accepted state"
-  using assms
-proof (induction rule: dynamic_reachable_induct_steps)
-  case accept
-  thus ?case unfolding single_state.response_position_accepted_def by (fastforce intro: order_trans less_imp_le)
-qed (auto simp: single_state.response_position_accepted_def)
-
-lemma reachable_join_term_current:
-  assumes "dynamic_reachable state"
-  shows "single_state.join_term_current state"
-  using assms
-proof (induction rule: dynamic_reachable_induct_steps)
-  case start_join
-  thus ?case unfolding single_state.join_term_current_def by (fastforce intro: order_trans less_imp_le)
-qed (auto simp: single_state.join_term_current_def)
-
-lemma reachable_join_position_covers_responses:
-  assumes "dynamic_reachable state"
-  shows "single_state.join_position_covers_responses state"
-  using assms
-proof (induction rule: dynamic_reachable_induct_steps)
-  case start_join
-  thus ?case unfolding single_state.join_position_covers_responses_def
-    by (fastforce simp: single_state.response_position_accepted_def dest: reachable_response_position_accepted)
-next
-  case accept
-  thus ?case unfolding single_state.join_position_covers_responses_def
-    by (fastforce simp: single_state.join_term_current_def dest: reachable_join_term_current)
-qed (auto simp: single_state.join_position_covers_responses_def)
-
-lemma reachable_join_one_candidate_per_term:
-  assumes "dynamic_reachable state"
-  shows "single_state.join_one_candidate_per_term state"
-  using assms
-proof (induction rule: dynamic_reachable_induct_steps)
-  case (start_join old_state new_state node candidate vote_term)
-  have joins: "joins_sent new_state = insert
-      (node, candidate, vote_term, position_of_tip_of (publications_accepted old_state node)) (joins_sent old_state)"
-    using start_join by simp
-  have no_prior: "\<And>other_candidate join_position. (node, other_candidate, vote_term, join_position) \<notin> joins_sent old_state"
-    using start_join reachable_join_term_current unfolding single_state.join_term_current_def by fastforce
-  from start_join.IH show ?case unfolding single_state.join_one_candidate_per_term_def
-    by (auto simp: joins no_prior) fastforce
-qed (auto simp: single_state.join_one_candidate_per_term_def)
-
-lemma reachable_election_term_positive:
-  assumes "dynamic_reachable state"
-  shows "single_state.election_term_positive state"
-  using assms
-  by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.election_term_positive_def)
-
-end
-
 subsection \<open>Published histories\<close>
 
 context abstract_model
@@ -331,6 +319,12 @@ begin
 definition finite_publications :: bool where
   "finite_publications \<longleftrightarrow> finite (publications_sent current_state)"
 
+lemma reachable_finite_publications:
+  assumes "dynamic_reachable current_state"
+  shows "finite_publications"
+  using assms
+  by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.finite_publications_def)
+
 text \<open>
   The clauses that make up \<open>publications_ok\<close> (defined below), which describe the set of published histories: it is finite, does not contain
   the empty history, is closed under taking the parent (the history without its newest publication), and every publication
@@ -341,33 +335,102 @@ text \<open>
 definition empty_history_unpublished :: bool where
   "empty_history_unpublished \<longleftrightarrow> [] \<notin> publications_sent current_state"
 
+lemma reachable_empty_history_unpublished:
+  assumes "dynamic_reachable current_state"
+  shows "empty_history_unpublished"
+  using assms
+  by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.empty_history_unpublished_def)
+
 definition published_positions_advance :: bool where
   "published_positions_advance \<longleftrightarrow>
     (\<forall>parent request. request # parent \<in> publications_sent current_state \<longrightarrow>
         edge_advances_position parent request)"
+
+lemma reachable_published_positions_advance:
+  assumes "dynamic_reachable current_state"
+  shows "published_positions_advance"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case publish
+  thus ?case unfolding single_state.published_positions_advance_def edge_advances_position_def by (auto dest: single_state.reachable_accepted_term_current simp: single_state.accepted_term_current_def intro: order_trans less_imp_le)
+qed (auto simp: single_state.published_positions_advance_def edge_advances_position_def)
 
 definition published_terms_positive :: bool where
   "published_terms_positive \<longleftrightarrow>
     (\<forall>parent request. request # parent \<in> publications_sent current_state \<longrightarrow>
         edge_term_positive request)"
 
+lemma reachable_published_terms_positive:
+  assumes "dynamic_reachable current_state"
+  shows "published_terms_positive"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case publish
+  thus ?case unfolding single_state.published_terms_positive_def edge_term_positive_def
+    by (fastforce simp: single_state.election_term_positive_def active_leader_def dest: single_state.reachable_election_term_positive)
+qed (auto simp: single_state.published_terms_positive_def edge_term_positive_def)
+
 definition published_configurations_handed_over :: bool where
   "published_configurations_handed_over \<longleftrightarrow>
     (\<forall>parent request. request # parent \<in> publications_sent current_state \<longrightarrow>
         edge_hands_over_configuration (publications_committed current_state) parent request)"
+
+lemma reachable_published_configurations_handed_over:
+  assumes "dynamic_reachable current_state"
+  shows "published_configurations_handed_over"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case (publish old_state new_state leader version new_config voters new_publication_history)
+  have edge: "edge_hands_over_configuration
+                  (publications_committed new_state)
+                  (publications_accepted old_state leader)
+                  (hd new_publication_history)"
+    unfolding edge_hands_over_configuration_def using publish
+    by (fastforce simp: single_state.committed_configuration_effective_def dest: single_state.reachable_committed_configuration_effective)
+  show ?case unfolding single_state.published_configurations_handed_over_def
+    using publish publish.IH edge by (auto simp: single_state.published_configurations_handed_over_def)
+next
+  case commit
+  thus ?case unfolding single_state.published_configurations_handed_over_def
+    by (fastforce intro: edge_hands_over_configuration_insert)
+qed (auto simp: single_state.published_configurations_handed_over_def edge_hands_over_configuration_def)
 
 definition committed_published :: bool where
   "committed_published \<longleftrightarrow>
     (\<forall>publication_history\<in>publications_committed current_state.
         publication_history \<in> publications_sent current_state)"
 
+lemma reachable_committed_published:
+  assumes "dynamic_reachable current_state"
+  shows "committed_published"
+  using assms
+  by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.committed_published_def)
+
 definition committed_acknowledged :: bool where
   "committed_acknowledged \<longleftrightarrow>
     (\<forall>publication_history\<in>publications_committed current_state.
         acknowledged_by_joint_quorum current_state publication_history)"
 
+lemma reachable_committed_acknowledged:
+  assumes "dynamic_reachable current_state"
+  shows "committed_acknowledged"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case accept
+  thus ?case unfolding single_state.committed_acknowledged_def acknowledged_by_joint_quorum_def by (fastforce intro: order_trans less_imp_le)
+qed (auto simp: single_state.committed_acknowledged_def acknowledged_by_joint_quorum_def)
+
 definition publications_parent_closed :: bool where
   "publications_parent_closed \<longleftrightarrow> parent_closed (publications_sent current_state)"
+
+lemma reachable_publications_parent_closed:
+  assumes "dynamic_reachable current_state"
+  shows "publications_parent_closed"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case publish
+  thus ?case unfolding single_state.publications_parent_closed_def parent_closed_def by (fastforce dest: single_state.reachable_accepted_history_published simp: single_state.accepted_history_published_def)
+qed (auto simp: single_state.publications_parent_closed_def parent_closed_def)
 
 lemma finite_publications:
   assumes "finite_publications"
@@ -453,91 +516,6 @@ lemma publications_ok_clauses:
 
 end
 
-text \<open>
-  Each clause of \<open>publications_ok\<close> holds in every reachable state. Some need clauses of \<open>messages_ok\<close>, which are
-  proved above.
-\<close>
-
-context abstract_model
-begin
-
-lemma reachable_finite_publications:
-  assumes "dynamic_reachable state"
-  shows "single_state.finite_publications state"
-  using assms
-  by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.finite_publications_def)
-
-lemma reachable_empty_history_unpublished:
-  assumes "dynamic_reachable state"
-  shows "single_state.empty_history_unpublished state"
-  using assms
-  by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.empty_history_unpublished_def)
-
-lemma reachable_publications_parent_closed:
-  assumes "dynamic_reachable state"
-  shows "single_state.publications_parent_closed state"
-  using assms
-proof (induction rule: dynamic_reachable_induct_steps)
-  case publish
-  thus ?case unfolding single_state.publications_parent_closed_def parent_closed_def by (fastforce dest: reachable_accepted_history_published simp: single_state.accepted_history_published_def)
-qed (auto simp: single_state.publications_parent_closed_def parent_closed_def)
-
-lemma reachable_published_positions_advance:
-  assumes "dynamic_reachable state"
-  shows "single_state.published_positions_advance state"
-  using assms
-proof (induction rule: dynamic_reachable_induct_steps)
-  case publish
-  thus ?case unfolding single_state.published_positions_advance_def edge_advances_position_def by (auto dest: reachable_accepted_term_current simp: single_state.accepted_term_current_def intro: order_trans less_imp_le)
-qed (auto simp: single_state.published_positions_advance_def edge_advances_position_def)
-
-lemma reachable_published_terms_positive:
-  assumes "dynamic_reachable state"
-  shows "single_state.published_terms_positive state"
-  using assms
-proof (induction rule: dynamic_reachable_induct_steps)
-  case publish
-  thus ?case unfolding single_state.published_terms_positive_def edge_term_positive_def
-    by (fastforce simp: single_state.election_term_positive_def active_leader_def dest: reachable_election_term_positive)
-qed (auto simp: single_state.published_terms_positive_def edge_term_positive_def)
-
-lemma reachable_published_configurations_handed_over:
-  assumes "dynamic_reachable state"
-  shows "single_state.published_configurations_handed_over initial_configuration state"
-  using assms
-proof (induction rule: dynamic_reachable_induct_steps)
-  case (publish old_state new_state leader version new_config voters new_publication_history)
-  have edge: "edge_hands_over_configuration
-                  (publications_committed new_state)
-                  (publications_accepted old_state leader)
-                  (hd new_publication_history)"
-    unfolding edge_hands_over_configuration_def using publish
-    by (fastforce simp: single_state.committed_configuration_effective_def dest: reachable_committed_configuration_effective)
-  show ?case unfolding single_state.published_configurations_handed_over_def
-    using publish publish.IH edge by (auto simp: single_state.published_configurations_handed_over_def)
-next
-  case commit
-  thus ?case unfolding single_state.published_configurations_handed_over_def
-    by (fastforce intro: edge_hands_over_configuration_insert)
-qed (auto simp: single_state.published_configurations_handed_over_def edge_hands_over_configuration_def)
-
-lemma reachable_committed_published:
-  assumes "dynamic_reachable state"
-  shows "single_state.committed_published state"
-  using assms
-  by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.committed_published_def)
-
-lemma reachable_committed_acknowledged:
-  assumes "dynamic_reachable state"
-  shows "single_state.committed_acknowledged initial_configuration state"
-  using assms
-proof (induction rule: dynamic_reachable_induct_steps)
-  case accept
-  thus ?case unfolding single_state.committed_acknowledged_def acknowledged_by_joint_quorum_def by (fastforce intro: order_trans less_imp_le)
-qed (auto simp: single_state.committed_acknowledged_def acknowledged_by_joint_quorum_def)
-
-end
-
 subsection \<open>Elections and the histories that follow them\<close>
 
 context abstract_model
@@ -614,6 +592,16 @@ definition election_history_published :: bool where
     (\<forall>candidate term election. elections_won current_state (candidate, term) = Some election \<longrightarrow>
       election_last_accepted_history election \<in> insert [] (publications_sent current_state))"
 
+lemma reachable_election_history_published:
+  assumes "dynamic_reachable current_state"
+  shows "election_history_published"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case win_election
+  thus ?case unfolding single_state.election_history_published_def
+    by (fastforce simp: single_state.accepted_history_published_def split: if_splits dest: single_state.reachable_accepted_history_published)
+qed (auto simp: single_state.election_history_published_def)
+
 definition election_history_older :: bool where
   "election_history_older \<longleftrightarrow>
     (\<forall>candidate term election. elections_won current_state (candidate, term) = Some election \<longrightarrow>
@@ -627,15 +615,41 @@ definition election_committed_configuration_effective :: bool where
           (election_last_accepted_history election)
           (election_committed_configuration election))"
 
+lemma reachable_election_committed_configuration_effective:
+  assumes "dynamic_reachable current_state"
+  shows "election_committed_configuration_effective"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case win_election
+  thus ?case unfolding single_state.election_committed_configuration_effective_def
+    by (fastforce simp: single_state.committed_configuration_effective_def split: if_splits dest: single_state.reachable_committed_configuration_effective)
+next
+  case commit
+  thus ?case unfolding single_state.election_committed_configuration_effective_def
+    by (fastforce intro: effective_config_insert)
+qed (auto simp: single_state.election_committed_configuration_effective_def)
+
 definition election_votes_committed_quorum :: bool where
   "election_votes_committed_quorum \<longleftrightarrow>
     (\<forall>candidate term election. elections_won current_state (candidate, term) = Some election \<longrightarrow>
       quorum (election_committed_configuration election) (election_votes election))"
 
+lemma reachable_election_votes_committed_quorum:
+  assumes "dynamic_reachable current_state"
+  shows "election_votes_committed_quorum"
+  using assms
+  by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.election_votes_committed_quorum_def)
+
 definition election_votes_accepted_quorum :: bool where
   "election_votes_accepted_quorum \<longleftrightarrow>
     (\<forall>candidate term election. elections_won current_state (candidate, term) = Some election \<longrightarrow>
       quorum (config_of_tip_of (election_last_accepted_history election)) (election_votes election))"
+
+lemma reachable_election_votes_accepted_quorum:
+  assumes "dynamic_reachable current_state"
+  shows "election_votes_accepted_quorum"
+  using assms
+  by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.election_votes_accepted_quorum_def)
 
 definition election_votes_fresh :: bool where
   "election_votes_fresh \<longleftrightarrow>
@@ -646,6 +660,15 @@ definition election_votes_fresh :: bool where
           term
           (election_last_accepted_history election)
           (election_votes election))"
+
+lemma reachable_election_votes_fresh:
+  assumes "dynamic_reachable current_state"
+  shows "election_votes_fresh"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case start_join
+  thus ?case unfolding single_state.election_votes_fresh_def fresh_votes_def voted_def by (fastforce intro: order_trans less_imp_le)
+qed (auto simp: single_state.election_votes_fresh_def fresh_votes_def voted_def)
 
 definition published_after_election :: bool where
   "published_after_election \<longleftrightarrow>
@@ -662,6 +685,53 @@ definition published_voted_quorum :: bool where
                      (owner_of_tip_of publication_history)
                      (term_of_tip_of publication_history)
                      voters)"
+
+lemma published_voted_quorum_insert:
+  assumes ok: "single_state.published_voted_quorum initial_configuration old_state"
+  assumes sent: "publications_sent new_state = insert new_history (publications_sent old_state)"
+  assumes joins: "joins_sent old_state \<subseteq> joins_sent new_state"
+  assumes quorum: "quorum (config_of_tip_of new_history) voters"
+  assumes voted: "voted new_state (owner_of_tip_of new_history) (term_of_tip_of new_history) voters"
+  shows "single_state.published_voted_quorum initial_configuration new_state"
+  unfolding single_state.published_voted_quorum_def
+proof (intro ballI)
+  fix publication_history
+  assume published: "publication_history \<in> publications_sent new_state"
+  show "\<exists>voters. quorum (config_of_tip_of publication_history) voters
+                 \<and> voted
+                       new_state
+                       (owner_of_tip_of publication_history)
+                       (term_of_tip_of publication_history)
+                       voters"
+  proof (cases "publication_history = new_history")
+    case True
+    with quorum voted show ?thesis by blast
+  next
+    case False
+    with sent published have "publication_history \<in> publications_sent old_state" by simp
+    then show ?thesis
+      using ok[unfolded single_state.published_voted_quorum_def] by (fastforce intro: voted_mono[OF joins])
+  qed
+qed
+
+lemma reachable_published_voted_quorum:
+  assumes "dynamic_reachable current_state"
+  shows "published_voted_quorum"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case start_join
+  thus ?case unfolding single_state.published_voted_quorum_def by (fastforce intro: voted_mono)
+next
+  case (publish old_state new_state leader version new_config voters new_publication_history)
+  hence "owner_of_tip_of new_publication_history = leader"
+    "term_of_tip_of new_publication_history = current_term_of old_state leader"
+    "config_of_tip_of new_publication_history = new_config"
+    "publications_sent new_state = insert new_publication_history (publications_sent old_state)"
+    "joins_sent old_state \<subseteq> joins_sent new_state"
+    by simp_all
+  with publish published_voted_quorum_insert[where voters = voters] voted_mono fresh_votes_voted
+  show ?case by metis
+qed (auto simp: single_state.published_voted_quorum_def voted_def)
 
 definition published_chain :: bool where
   "published_chain \<longleftrightarrow>
@@ -936,6 +1006,102 @@ lemma published_voted_quorum:
                                                                                 voters"
   using ok unfolding published_voted_quorum_def by blast
 
+lemma
+  assumes "dynamic_reachable current_state"
+  shows reachable_published_after_election: "published_after_election"
+    and reachable_published_chain: "published_chain"
+proof -
+  have "published_after_election \<and> published_chain"
+    using assms
+  proof (induction rule: dynamic_reachable_induct_steps)
+    case win_election
+    thus ?case unfolding single_state.published_after_election_def single_state.published_chain_def
+      by (fastforce split: if_splits)
+  next
+    case (publish old_state new_state leader version new_config voters new_publication_history)
+    have finite: "single_state.finite_publications old_state"
+      using publish by (blast dest: single_state.reachable_finite_publications)
+    have elected: "single_state.published_after_election old_state" and chain: "single_state.published_chain old_state"
+      using publish.IH by blast+
+    have tip: "last_published_history_of old_state (leader, current_term_of old_state leader) = publications_accepted old_state leader"
+      using publish by blast
+    have owner: "owner_of_tip_of new_publication_history = leader"
+      and new_term: "term_of_tip_of new_publication_history = current_term_of old_state leader"
+      and sent: "publications_sent new_state = insert new_publication_history (publications_sent old_state)"
+      and elections: "elections_won new_state = elections_won old_state"
+      and extends: "\<And>history. ancestor_of history (publications_accepted old_state leader) \<Longrightarrow>
+        ancestor_of history new_publication_history"
+      using publish by (simp_all add: suffix_Cons)
+    obtain election where election: "elections_won old_state (leader, current_term_of old_state leader) = Some election"
+      using publish unfolding active_leader_def by auto
+    have base: "ancestor_of (election_last_accepted_history election) new_publication_history"
+      using single_state.election_ancestor_of_last_published[OF finite chain elected election] tip extends by simp
+    have newest: "\<And>other. other \<in> publications_sent old_state \<Longrightarrow> owner_of_tip_of other = leader \<Longrightarrow>
+        term_of_tip_of other = current_term_of old_state leader \<Longrightarrow> ancestor_of other new_publication_history"
+    proof -
+      fix other
+      assume "other \<in> publications_sent old_state" "owner_of_tip_of other = leader"
+        "term_of_tip_of other = current_term_of old_state leader"
+      then have "other \<in> published_by old_state leader (current_term_of old_state leader)"
+        unfolding published_by_def by simp
+      then have "ancestor_of other (last_published_history_of old_state (leader, current_term_of old_state leader))"
+        by (rule single_state.last_published_history_publication(2)[OF finite chain elected])
+      then show "ancestor_of other new_publication_history" using tip extends by metis
+    qed
+    show ?case unfolding single_state.published_after_election_def single_state.published_chain_def
+      using elected chain election base newest
+      by (auto simp: owner new_term sent elections single_state.published_after_election_def single_state.published_chain_def)
+  qed (auto simp: single_state.published_after_election_def single_state.published_chain_def)
+  then show "published_after_election" "published_chain" by blast+
+qed
+
+lemma election_accepted_history_older:
+  assumes accepted_published: "single_state.accepted_history_published old_state"
+  assumes accepted_current: "single_state.accepted_term_current old_state"
+  assumes one_candidate: "single_state.join_one_candidate_per_term old_state"
+  assumes voted_quorum: "single_state.published_voted_quorum initial_configuration old_state"
+  assumes elected: "single_state.published_after_election old_state"
+  assumes started: "0 < current_term_of old_state candidate"
+  assumes none: "elections_won old_state (candidate, current_term_of old_state candidate) = None"
+  assumes accepted_quorum: "quorum (config_of_tip_of (publications_accepted old_state candidate)) voters"
+  assumes fresh: "fresh_votes
+                      old_state
+                      candidate
+                      (current_term_of old_state candidate)
+                      (publications_accepted old_state candidate)
+                      voters"
+  shows "term_of_tip_of (publications_accepted old_state candidate) < current_term_of old_state candidate"
+proof (rule ccontr)
+  let ?publication_history = "publications_accepted old_state candidate"
+  let ?vote_term = "current_term_of old_state candidate"
+  assume "\<not> term_of_tip_of ?publication_history < ?vote_term"
+  then have eq: "term_of_tip_of ?publication_history = ?vote_term"
+    using single_state.accepted_term_current[OF accepted_current, of candidate] by simp
+  have pub: "?publication_history \<in> publications_sent old_state"
+    using single_state.accepted_history_published[OF accepted_published, of candidate] started eq by auto
+  obtain other_voters where "quorum (config_of_tip_of ?publication_history) other_voters"
+    "voted old_state (owner_of_tip_of ?publication_history) ?vote_term other_voters"
+    using single_state.published_voted_quorum[OF voted_quorum pub] eq by auto
+  then have "candidate = owner_of_tip_of ?publication_history"
+    by (rule single_state.same_config_vote[OF one_candidate accepted_quorum _ fresh_votes_voted[OF fresh]])
+  with single_state.published_after_election[OF elected pub] eq none
+  show False by auto
+qed
+
+lemma reachable_election_history_older:
+  assumes "dynamic_reachable current_state"
+  shows "election_history_older"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case (win_election old_state new_state candidate voters)
+  have base: "term_of_tip_of (publications_accepted old_state candidate) < current_term_of old_state candidate"
+    using win_election
+    by (metis election_accepted_history_older single_state.reachable_accepted_history_published single_state.reachable_accepted_term_current
+              single_state.reachable_join_one_candidate_per_term single_state.reachable_published_voted_quorum single_state.reachable_published_after_election)
+  from win_election base show ?case unfolding single_state.election_history_older_def
+    by (fastforce split: if_splits)
+qed (auto simp: single_state.election_history_older_def)
+
 text \<open>
   The invariant \<open>leadership_ok\<close> is the conjunction of these clauses. A lemma that needs only some of them
   assumes just those, so the invariant itself is only needed to establish all of them together. The bundle
@@ -981,204 +1147,8 @@ lemma leadership_ok_clauses:
 
 end
 
-text \<open>
-  Each clause of \<open>leadership_ok\<close> holds in every reachable state. These come after the lemmas about the histories that a
-  leader has published, because \<open>published_after_election\<close> and \<open>published_chain\<close>, which need each other, are proved
-  together with them. \<open>election_history_older\<close> needs both of them, and a fact about the step that wins an election
-  (\<open>election_accepted_history_older\<close>). The three invariants then hold in every reachable state, which is the theorem
-  that the later theories use.
-\<close>
-
 context abstract_model
 begin
-
-lemma reachable_election_votes_committed_quorum:
-  assumes "dynamic_reachable state"
-  shows "single_state.election_votes_committed_quorum state"
-  using assms
-  by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.election_votes_committed_quorum_def)
-
-lemma reachable_election_votes_accepted_quorum:
-  assumes "dynamic_reachable state"
-  shows "single_state.election_votes_accepted_quorum initial_configuration state"
-  using assms
-  by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.election_votes_accepted_quorum_def)
-
-lemma reachable_election_votes_fresh:
-  assumes "dynamic_reachable state"
-  shows "single_state.election_votes_fresh state"
-  using assms
-proof (induction rule: dynamic_reachable_induct_steps)
-  case start_join
-  thus ?case unfolding single_state.election_votes_fresh_def fresh_votes_def voted_def by (fastforce intro: order_trans less_imp_le)
-qed (auto simp: single_state.election_votes_fresh_def fresh_votes_def voted_def)
-
-lemma published_voted_quorum_insert:
-  assumes ok: "single_state.published_voted_quorum initial_configuration old_state"
-  assumes sent: "publications_sent new_state = insert new_history (publications_sent old_state)"
-  assumes joins: "joins_sent old_state \<subseteq> joins_sent new_state"
-  assumes quorum: "quorum (config_of_tip_of new_history) voters"
-  assumes voted: "voted new_state (owner_of_tip_of new_history) (term_of_tip_of new_history) voters"
-  shows "single_state.published_voted_quorum initial_configuration new_state"
-  unfolding single_state.published_voted_quorum_def
-proof (intro ballI)
-  fix publication_history
-  assume published: "publication_history \<in> publications_sent new_state"
-  show "\<exists>voters. quorum (config_of_tip_of publication_history) voters
-                 \<and> voted
-                       new_state
-                       (owner_of_tip_of publication_history)
-                       (term_of_tip_of publication_history)
-                       voters"
-  proof (cases "publication_history = new_history")
-    case True
-    with quorum voted show ?thesis by blast
-  next
-    case False
-    with sent published have "publication_history \<in> publications_sent old_state" by simp
-    then show ?thesis
-      using ok[unfolded single_state.published_voted_quorum_def] by (fastforce intro: voted_mono[OF joins])
-  qed
-qed
-
-lemma reachable_published_voted_quorum:
-  assumes "dynamic_reachable state"
-  shows "single_state.published_voted_quorum initial_configuration state"
-  using assms
-proof (induction rule: dynamic_reachable_induct_steps)
-  case start_join
-  thus ?case unfolding single_state.published_voted_quorum_def by (fastforce intro: voted_mono)
-next
-  case (publish old_state new_state leader version new_config voters new_publication_history)
-  hence "owner_of_tip_of new_publication_history = leader"
-    "term_of_tip_of new_publication_history = current_term_of old_state leader"
-    "config_of_tip_of new_publication_history = new_config"
-    "publications_sent new_state = insert new_publication_history (publications_sent old_state)"
-    "joins_sent old_state \<subseteq> joins_sent new_state"
-    by simp_all
-  with publish published_voted_quorum_insert[where voters = voters] voted_mono fresh_votes_voted
-  show ?case by metis
-qed (auto simp: single_state.published_voted_quorum_def voted_def)
-
-lemma reachable_election_history_published:
-  assumes "dynamic_reachable state"
-  shows "single_state.election_history_published state"
-  using assms
-proof (induction rule: dynamic_reachable_induct_steps)
-  case win_election
-  thus ?case unfolding single_state.election_history_published_def
-    by (fastforce simp: single_state.accepted_history_published_def split: if_splits dest: reachable_accepted_history_published)
-qed (auto simp: single_state.election_history_published_def)
-
-lemma reachable_election_committed_configuration_effective:
-  assumes "dynamic_reachable state"
-  shows "single_state.election_committed_configuration_effective initial_configuration state"
-  using assms
-proof (induction rule: dynamic_reachable_induct_steps)
-  case win_election
-  thus ?case unfolding single_state.election_committed_configuration_effective_def
-    by (fastforce simp: single_state.committed_configuration_effective_def split: if_splits dest: reachable_committed_configuration_effective)
-next
-  case commit
-  thus ?case unfolding single_state.election_committed_configuration_effective_def
-    by (fastforce intro: effective_config_insert)
-qed (auto simp: single_state.election_committed_configuration_effective_def)
-
-lemma
-  assumes "dynamic_reachable state"
-  shows reachable_published_after_election: "single_state.published_after_election state"
-    and reachable_published_chain: "single_state.published_chain state"
-proof -
-  have "single_state.published_after_election state \<and> single_state.published_chain state"
-    using assms
-  proof (induction rule: dynamic_reachable_induct_steps)
-    case win_election
-    thus ?case unfolding single_state.published_after_election_def single_state.published_chain_def
-      by (fastforce split: if_splits)
-  next
-    case (publish old_state new_state leader version new_config voters new_publication_history)
-    have finite: "single_state.finite_publications old_state"
-      using publish by (blast dest: reachable_finite_publications)
-    have elected: "single_state.published_after_election old_state" and chain: "single_state.published_chain old_state"
-      using publish.IH by blast+
-    have tip: "last_published_history_of old_state (leader, current_term_of old_state leader) = publications_accepted old_state leader"
-      using publish by blast
-    have owner: "owner_of_tip_of new_publication_history = leader"
-      and new_term: "term_of_tip_of new_publication_history = current_term_of old_state leader"
-      and sent: "publications_sent new_state = insert new_publication_history (publications_sent old_state)"
-      and elections: "elections_won new_state = elections_won old_state"
-      and extends: "\<And>history. ancestor_of history (publications_accepted old_state leader) \<Longrightarrow>
-        ancestor_of history new_publication_history"
-      using publish by (simp_all add: suffix_Cons)
-    obtain election where election: "elections_won old_state (leader, current_term_of old_state leader) = Some election"
-      using publish unfolding active_leader_def by auto
-    have base: "ancestor_of (election_last_accepted_history election) new_publication_history"
-      using single_state.election_ancestor_of_last_published[OF finite chain elected election] tip extends by simp
-    have newest: "\<And>other. other \<in> publications_sent old_state \<Longrightarrow> owner_of_tip_of other = leader \<Longrightarrow>
-        term_of_tip_of other = current_term_of old_state leader \<Longrightarrow> ancestor_of other new_publication_history"
-    proof -
-      fix other
-      assume "other \<in> publications_sent old_state" "owner_of_tip_of other = leader"
-        "term_of_tip_of other = current_term_of old_state leader"
-      then have "other \<in> published_by old_state leader (current_term_of old_state leader)"
-        unfolding published_by_def by simp
-      then have "ancestor_of other (last_published_history_of old_state (leader, current_term_of old_state leader))"
-        by (rule single_state.last_published_history_publication(2)[OF finite chain elected])
-      then show "ancestor_of other new_publication_history" using tip extends by metis
-    qed
-    show ?case unfolding single_state.published_after_election_def single_state.published_chain_def
-      using elected chain election base newest
-      by (auto simp: owner new_term sent elections single_state.published_after_election_def single_state.published_chain_def)
-  qed (auto simp: single_state.published_after_election_def single_state.published_chain_def)
-  then show "single_state.published_after_election state" "single_state.published_chain state" by blast+
-qed
-
-lemma election_accepted_history_older:
-  assumes accepted_published: "single_state.accepted_history_published old_state"
-  assumes accepted_current: "single_state.accepted_term_current old_state"
-  assumes one_candidate: "single_state.join_one_candidate_per_term old_state"
-  assumes voted_quorum: "single_state.published_voted_quorum initial_configuration old_state"
-  assumes elected: "single_state.published_after_election old_state"
-  assumes started: "0 < current_term_of old_state candidate"
-  assumes none: "elections_won old_state (candidate, current_term_of old_state candidate) = None"
-  assumes accepted_quorum: "quorum (config_of_tip_of (publications_accepted old_state candidate)) voters"
-  assumes fresh: "fresh_votes
-                      old_state
-                      candidate
-                      (current_term_of old_state candidate)
-                      (publications_accepted old_state candidate)
-                      voters"
-  shows "term_of_tip_of (publications_accepted old_state candidate) < current_term_of old_state candidate"
-proof (rule ccontr)
-  let ?publication_history = "publications_accepted old_state candidate"
-  let ?vote_term = "current_term_of old_state candidate"
-  assume "\<not> term_of_tip_of ?publication_history < ?vote_term"
-  then have eq: "term_of_tip_of ?publication_history = ?vote_term"
-    using single_state.accepted_term_current[OF accepted_current, of candidate] by simp
-  have pub: "?publication_history \<in> publications_sent old_state"
-    using single_state.accepted_history_published[OF accepted_published, of candidate] started eq by auto
-  obtain other_voters where "quorum (config_of_tip_of ?publication_history) other_voters"
-    "voted old_state (owner_of_tip_of ?publication_history) ?vote_term other_voters"
-    using single_state.published_voted_quorum[OF voted_quorum pub] eq by auto
-  then have "candidate = owner_of_tip_of ?publication_history"
-    by (rule single_state.same_config_vote[OF one_candidate accepted_quorum _ fresh_votes_voted[OF fresh]])
-  with single_state.published_after_election[OF elected pub] eq none
-  show False by auto
-qed
-
-lemma reachable_election_history_older:
-  assumes "dynamic_reachable state"
-  shows "single_state.election_history_older state"
-  using assms
-proof (induction rule: dynamic_reachable_induct_steps)
-  case (win_election old_state new_state candidate voters)
-  have base: "term_of_tip_of (publications_accepted old_state candidate) < current_term_of old_state candidate"
-    using win_election
-    by (metis election_accepted_history_older reachable_accepted_history_published reachable_accepted_term_current
-              reachable_join_one_candidate_per_term reachable_published_voted_quorum reachable_published_after_election)
-  from win_election base show ?case unfolding single_state.election_history_older_def
-    by (fastforce split: if_splits)
-qed (auto simp: single_state.election_history_older_def)
 
 subsection \<open>Every reachable state satisfies the invariants\<close>
 
@@ -1191,36 +1161,36 @@ proof -
   interpret now: single_state initial_configuration abstract_state .
   have "now.messages_ok"
     unfolding now.messages_ok_def
-    using reachable_accepted_history_published[OF assms]
-      reachable_accepted_term_current[OF assms]
-      reachable_committed_configuration_effective[OF assms]
-      reachable_response_position_accepted[OF assms]
-      reachable_join_term_current[OF assms]
-      reachable_join_position_covers_responses[OF assms]
-      reachable_join_one_candidate_per_term[OF assms]
-      reachable_election_term_positive[OF assms] by blast
+    using single_state.reachable_accepted_history_published[OF assms]
+      single_state.reachable_accepted_term_current[OF assms]
+      single_state.reachable_committed_configuration_effective[OF assms]
+      single_state.reachable_response_position_accepted[OF assms]
+      single_state.reachable_join_term_current[OF assms]
+      single_state.reachable_join_position_covers_responses[OF assms]
+      single_state.reachable_join_one_candidate_per_term[OF assms]
+      single_state.reachable_election_term_positive[OF assms] by blast
   moreover have "now.publications_ok"
     unfolding now.publications_ok_def
-    using reachable_finite_publications[OF assms]
-      reachable_empty_history_unpublished[OF assms]
-      reachable_publications_parent_closed[OF assms]
-      reachable_published_positions_advance[OF assms]
-      reachable_published_terms_positive[OF assms]
-      reachable_published_configurations_handed_over[OF assms]
-      reachable_committed_published[OF assms]
-      reachable_committed_acknowledged[OF assms] by blast
+    using single_state.reachable_finite_publications[OF assms]
+      single_state.reachable_empty_history_unpublished[OF assms]
+      single_state.reachable_publications_parent_closed[OF assms]
+      single_state.reachable_published_positions_advance[OF assms]
+      single_state.reachable_published_terms_positive[OF assms]
+      single_state.reachable_published_configurations_handed_over[OF assms]
+      single_state.reachable_committed_published[OF assms]
+      single_state.reachable_committed_acknowledged[OF assms] by blast
   moreover have "now.leadership_ok"
     unfolding now.leadership_ok_def
-    using reachable_election_history_published[OF assms]
-      reachable_election_history_older[OF assms]
-      reachable_election_committed_configuration_effective[OF assms]
-      reachable_election_votes_committed_quorum[OF assms]
-      reachable_election_votes_accepted_quorum[OF assms]
-      reachable_election_votes_fresh[OF assms]
-      reachable_finite_publications[OF assms]
-      reachable_published_after_election[OF assms]
-      reachable_published_voted_quorum[OF assms]
-      reachable_published_chain[OF assms] by blast
+    using single_state.reachable_election_history_published[OF assms]
+      single_state.reachable_election_history_older[OF assms]
+      single_state.reachable_election_committed_configuration_effective[OF assms]
+      single_state.reachable_election_votes_committed_quorum[OF assms]
+      single_state.reachable_election_votes_accepted_quorum[OF assms]
+      single_state.reachable_election_votes_fresh[OF assms]
+      single_state.reachable_finite_publications[OF assms]
+      single_state.reachable_published_after_election[OF assms]
+      single_state.reachable_published_voted_quorum[OF assms]
+      single_state.reachable_published_chain[OF assms] by blast
   ultimately show ?thesis by blast
 qed
 
