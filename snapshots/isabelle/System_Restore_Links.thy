@@ -141,7 +141,7 @@ proof (cases rule: restore_step_cases)
                       index \<noteq> None"
     and none: "restore_runs local run_key = None"
     and new: "restore_runs local' = (restore_runs local)(run_key \<mapsto> restore_marked_run run0)"
-    unfolding restore_start_shards_def by blast
+    using marker(3) by (auto simp: restore_start_shards_def)
   from marker(1) reads have same: "run0 = run" by simp
   from restorable same have member: "snapshot_id \<in> snapshots (restore_run_data run)"
     using snap by (simp add: restorable_data_def)

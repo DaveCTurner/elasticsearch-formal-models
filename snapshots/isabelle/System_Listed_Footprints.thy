@@ -941,4 +941,22 @@ proof
 qed
 
 
+lemma restore_marked_run_reachable:
+  assumes "restorable_data repository_store (restore_run_data run) (restore_run_snapshot run)"
+  shows "restore_run_protects repository_store (restore_marked_run run)
+         \<subseteq> reachable_blobs repository_store (restore_run_data run)"
+proof -
+  have "restore_run_protects repository_store (restore_marked_run run)
+        \<subseteq> restore_run_protects repository_store
+            (restore_new_run
+                 (restore_run_snapshot run)
+                 (restore_run_data run)
+                 (restore_run_include_global_state run)
+                 (restore_run_indices run))"
+    by (auto simp: restore_run_protects_def restore_marked_run_def restore_new_run_def
+        restore_master_protects_def restore_pending_shard_def restore_shard_keys_def split: if_splits)
+  with restore_new_run_reachable[OF assms] show ?thesis by blast
+qed
+
+
 end

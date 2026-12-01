@@ -342,50 +342,40 @@ next
       and common: "system_common sys' = system_common sys" by blast
     from rstep show ?thesis
     proof (cases rule: restore_step_cases)
-      case (start snapshot_id indices include_global_state expected)
-      from start(2)[unfolded restore_start_def] obtain key repository_data where
-        none: "restore_runs (system_restore sys) key = None"
-        and at: "repository_data_at (restore_store (restore_view (system_common sys))) expected = Some repository_data"
+      case (marker key run_key run)
+      from marker(3) obtain run0 where
+        none: "restore_runs (system_restore sys) run_key = None"
         and restorable: "restorable_data
                              (restore_store (restore_view (system_common sys)))
-                             repository_data
-                             snapshot_id"
+                             (restore_run_data run0)
+                             (restore_run_snapshot run0)"
         and local': "system_restore sys' = (system_restore sys)\<lparr>restore_runs := (restore_runs (system_restore sys))
-             (key \<mapsto> restore_new_run snapshot_id repository_data include_global_state indices)\<rparr>"
-        by blast
-      from restore_protects_insert[OF none, of "system_restore sys'" "restore_new_run
-                                                                          snapshot_id
-                                                                          repository_data
-                                                                          include_global_state
-                                                                          indices"
+             (run_key \<mapsto> restore_marked_run run0)\<rparr>"
+        by (auto simp: restore_start_shards_def)
+      from restore_protects_insert[OF none, of "system_restore sys'" "restore_marked_run run0"
           "restore_view (system_common sys)"] local'
       have "restore_protects (system_restore sys') (restore_view (system_common sys))
             \<subseteq> restore_protects (system_restore sys) (restore_view (system_common sys))
               \<union> restore_run_protects (restore_store (restore_view (system_common sys)))
-                   (restore_new_run snapshot_id repository_data include_global_state indices)" by simp
+                   (restore_marked_run run0)" by simp
       moreover have "restore_view (system_common sys') = restore_view (system_common sys)" by (simp add: common)
       ultimately have "blob_name \<in> restore_protects (system_restore sys) (restore_view (system_common sys))
-                       \<or> blob_name \<in> reachable_blobs (system_store (system_common sys)) repository_data"
-        using member restore_new_run_reachable[OF restorable] by (auto simp: restore_view_def)
+                       \<or> blob_name \<in> reachable_blobs (system_store (system_common sys)) (restore_run_data run0)"
+        using member restore_marked_run_reachable[OF restorable] by (auto simp: restore_view_def)
       then show ?thesis
       proof
         assume "blob_name \<in> restore_protects (system_restore sys) (restore_view (system_common sys))"
         then show ?thesis by (simp add: system_protected_views)
       next
-        assume reach: "blob_name \<in> reachable_blobs (system_store (system_common sys)) repository_data"
-        have new_run: "restore_runs (system_restore sys') key
-                       = Some (restore_new_run
-                                   snapshot_id
-                                   repository_data
-                                   include_global_state
-                                   indices)"
+        assume reach: "blob_name \<in> reachable_blobs (system_store (system_common sys)) (restore_run_data run0)"
+        have new_run: "restore_runs (system_restore sys') run_key = Some (restore_marked_run run0)"
           using local' by simp
         from live have register: "link_register_safe sys"
           by (simp add: live_set_def live_set_held_def live_set_base_def container_links_def)
         from safe[unfolded restore_starts_safe_def, rule_format, OF new_run] none
         have "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
-                = Some repository_data" "generation (system_metadata (system_common sys)) = safe_generation (system_sip sys)"
-          using register by (auto simp: restore_new_run_def link_register_safe_def)
+                = Some (restore_run_data run0)" "generation (system_metadata (system_common sys)) = safe_generation (system_sip sys)"
+          using register by (auto simp: restore_marked_run_def link_register_safe_def)
         with reach have "blob_name \<in> root_protects (system_root sys) (root_view (system_common sys))"
           by (auto simp: root_protects_def safe_generation_blobs_def root_view_def)
         then show ?thesis by (simp add: system_protected_views)
@@ -397,13 +387,15 @@ next
         using restore_step_guarantee_and_footprint[OF restore_g rstep] finish(1) by simp
       with member common show ?thesis by (auto simp: system_protected_views)
     next
+      case (start snapshot_id indices include_global_state expected) then show ?thesis by simp
+    next
       case (snapshot_info key) then show ?thesis by simp
     next
       case (global_metadata key) then show ?thesis by simp
     next
       case (index_metadata key index) then show ?thesis by simp
     next
-      case (start_shards key) then show ?thesis by simp
+      case (abandoned key) then show ?thesis by simp
     next
       case (shard_snapshot key index shard) then show ?thesis by simp
     next
