@@ -14,4 +14,6 @@ theorem scheduling_exclusion(3) L240-L244
 theorem scheduling_exclusion(4) L240-L244
 theorem repository_cleanup_list_unreferenced L257-L268
 theorem repository_cleanup_containers_unprotected L270-L297
-theorem repository_cleanup_keeps_restorable_blobs L299-L304
+theorem repository_cleanup_list_keeps_restore_snapshot_blobs(1) L299-L321
+theorem repository_cleanup_list_keeps_restore_snapshot_blobs(2) L299-L321
+theorem repository_cleanup_keeps_restorable_blobs L323-L328

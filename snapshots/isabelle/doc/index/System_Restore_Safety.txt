@@ -11,3 +11,6 @@ theorem restoring_snapshot_not_delete_target(3) L102-L129
 theorem restoring_snapshot_not_delete_started L131-L150
 theorem restoring_snapshot_stays(1) L157-L176
 theorem restoring_snapshot_stays(2) L157-L176
+lemma sip_step_marker_safe L189-L192
+lemma new_run_frame L194-L219
+theorem link_restore_snapshot_in_data L221-L251
