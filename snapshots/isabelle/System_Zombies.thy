@@ -279,8 +279,8 @@ proof -
 qed
 
 text \<open>
-  (c) A late write never replaces a blob (the overwrite of a derived name, A9, is the one exception
-  and is atomic): in a step of a world, a stored blob keeps its content or is removed.
+  (c) A late write never replaces a blob (the rewrite of a derived name, A22, is the one exception
+  and writes the same content): in a step of a world, a stored blob keeps its content or is removed.
 \<close>
 
 theorem zombie_blobs_immutable:

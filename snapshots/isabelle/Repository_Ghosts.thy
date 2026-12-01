@@ -13,7 +13,7 @@ text \<open>
     collide is assumption A3, and a locale assumption could not say it because freshness is
     relative to the UUIDs chosen so far in the run;
   \<^item> @{text overwrote_blob}: set when a write that may overwrite found its target present. The
-    guarantees show that it is never set, which is assumption A9 and the write-once clauses.
+    guarantees show that it is never set (the write-once clauses, and for a derived name the same content, A9).
 
   A component's shared state extends this record, so the two fields are selected and updated in
   it directly.

@@ -96,9 +96,9 @@ text \<open>
   @{text atomic} false, JAVA-4). The file-system container writes such a blob directly under its
   final name, so a write that fails part-way leaves a partial blob there: the same outcomes as
   @{const write_blob_atomic} and, for a name that holds no blob, a failure that left
-  @{const partial_content}. The model has no partial effect on an existing blob: a write that
-  replaces an existing blob is atomic (assumption A9). The cloud containers have no such outcome
-  and are covered, since the outcome is only an additional possibility.
+  @{const partial_content}. This operation has no destructive effect on an existing blob: the overwrite
+  of a blob that may exist is @{text write_blob_overwriting} below. The cloud containers have no such
+  outcome and are covered, since the outcome is only an additional possibility.
 \<close>
 
 definition write_blob ::
@@ -139,11 +139,6 @@ definition read_blob_failed ::
   "'name \<Rightarrow> ('name, 'content) blob_store
     \<Rightarrow> ('content read_response \<times> ('name, 'content) blob_store) set"
   where "read_blob_failed blob_name repository_store = {(Read_failed, repository_store)}"
-
-lemma read_blob_failed_store:
-  "(response, repository_store') \<in> read_blob_failed blob_name repository_store
-    \<Longrightarrow> response = Read_failed \<and> repository_store' = repository_store"
-  by (simp add: read_blob_failed_def)
 
 text \<open>
   @{text list_blobs_by_prefix} (@{text BlobContainer.listBlobsByPrefix}, BC-G5): the result is any
@@ -348,7 +343,7 @@ proof -
 qed
 
 text \<open>
-  The overwrite of a blob that exists, as the file store performs it (A9 weakened,
+  The overwrite of a blob that exists, as the file store performs it (A9 weakened, A23,
   @{text FsBlobContainer.writeToPath}): it deletes the old file and writes the new one under the same
   name, with no temporary file. A write that fails between the two (or part-way through the new
   file) has destroyed the old content: the blob is gone, or short. The cloud stores replace an object
