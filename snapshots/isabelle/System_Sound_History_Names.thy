@@ -49,9 +49,9 @@ lemma sip_step_create_name:
 
 lemma system_step_sip_names:
   assumes "system_step participants sys sys'"
-  shows "system_sip sys' = system_sip sys
+  shows "same_except_slot (system_sip sys) (system_sip sys')
          \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys') \<and> create_name_ok sys event)"
-  using assms by (cases rule: system_step.cases) (auto simp: create_name_ok_def)
+  using assms by (cases rule: system_step.cases) (auto simp: create_name_ok_def same_except_slot_def)
 
 lemma names_step_data:
   assumes inj: "inj_on snapshot_name_of (snapshots data \<union> entry_snapshots (system_sip sys))"
@@ -306,12 +306,49 @@ proof -
           with extends show ?thesis by simp
         next
           case False
-          from handed[unfolded link_handed_copy_def, rule_format, OF at, of "(index, shard)"] False dgen
-          have "generation_extends ?store (index, shard) (Shard_generation uuid)
-                  (repository_shard_generations (system_sip sys) (index, shard))"
-            by (simp add: unheld_generation_def)
-          from generation_extends_trans[OF this extends present]
-          show ?thesis .
+          from handed[unfolded link_handed_copy_def, rule_format, OF at, of "(index, shard)"] dgen
+          have rel: "copy_related sys (index, shard) (Shard_generation uuid)" by simp
+          from rel False have rel_cases: "(generation_extends ?store (index, shard) (Shard_generation uuid)
+                  (repository_shard_generations (system_sip sys) (index, shard))
+                  \<and> unheld_generation (system_sip sys) (index, shard) (Shard_generation uuid))
+              \<or> completed_holder (system_sip sys) (index, shard) (Shard_generation uuid)"
+            by (auto simp: copy_related_def)
+          from rel_cases show ?thesis
+          proof
+            assume "generation_extends ?store (index, shard) (Shard_generation uuid)
+                      (repository_shard_generations (system_sip sys) (index, shard))
+                    \<and> unheld_generation (system_sip sys) (index, shard) (Shard_generation uuid)"
+            then have "generation_extends ?store (index, shard) (Shard_generation uuid)
+                  (repository_shard_generations (system_sip sys) (index, shard))" by simp
+            from generation_extends_trans[OF this extends present]
+            show ?thesis .
+          next
+            assume "completed_holder (system_sip sys) (index, shard) (Shard_generation uuid)"
+            then obtain earlier holder later where
+              holder_entries: "entries (system_sip sys) = earlier @ holder # later"
+              and holder_success: "shards holder (index, shard) = Some (Shard_Snapshot_Status.Shard_success (Shard_generation uuid))"
+              and earlier_none: "no_success (index, shard) earlier" by (auto simp: completed_holder_def)
+            from Some have entry_success: "shards entry (index, shard) = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+              by (auto simp: entry_shard_results_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+            from holder_entries entries have "earlier @ holder # later = before @ entry # after" by simp
+            from split_two[OF this] show ?thesis
+            proof (elim disjE exE conjE)
+              fix middle
+              assume "before = earlier @ holder # middle"
+              then have "holder \<in> set before" by simp
+              from chain_earlier_extends[OF chain held_ok entries this holder_success entry_success]
+              show ?thesis by simp
+            next
+              assume "holder = entry"
+              with holder_success entry_success have "shard_gen = Shard_generation uuid" by simp
+              then show ?thesis by (simp add: generation_extends_refl)
+            next
+              fix middle
+              assume "earlier = before @ entry # middle"
+              then have "entry \<in> set earlier" by simp
+              with earlier_none entry_success show ?thesis by (auto simp: no_success_def)
+            qed
+          qed
         qed
         from extends_old gen_blob new_blob new_gen
         have "listing \<subseteq>\<^sub>m listing_new"

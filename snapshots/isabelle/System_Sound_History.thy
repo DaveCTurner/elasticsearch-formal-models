@@ -29,7 +29,9 @@ lemma names_step_member_system:
   shows "inj_on snapshot_name_of (snapshots data \<union> entry_snapshots (system_sip sys'))"
   using system_step_sip_names[OF step]
 proof
-  assume "system_sip sys' = system_sip sys"
+  assume "same_except_slot (system_sip sys) (system_sip sys')"
+  then have "entry_snapshots (system_sip sys') = entry_snapshots (system_sip sys)"
+    by (simp add: same_except_slot_def entry_snapshots_def)
   with inj show ?thesis by simp
 next
   assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys') \<and> create_name_ok sys event"
@@ -44,7 +46,9 @@ lemma names_step_system:
   shows "inj_on snapshot_name_of (snapshots data \<union> entry_snapshots (system_sip sys'))"
   using system_step_sip_names[OF step]
 proof
-  assume "system_sip sys' = system_sip sys"
+  assume "same_except_slot (system_sip sys) (system_sip sys')"
+  then have "entry_snapshots (system_sip sys') = entry_snapshots (system_sip sys)"
+    by (simp add: same_except_slot_def entry_snapshots_def)
   with inj show ?thesis by simp
 next
   assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys') \<and> create_name_ok sys event"
