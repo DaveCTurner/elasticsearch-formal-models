@@ -170,209 +170,29 @@ next
   qed
 qed
 
-lemma link_unresolved_copy_step:
-  assumes reachable: "system_reachable sys" and guarantee: "system_guarantee sys" and live: "live_set sys"
-    and step: "system_step participants sys sys'"
-  shows "link_unresolved_copy sys'"
-  unfolding link_unresolved_copy_def
-proof (intro allI impI)
-  fix member_data
-  assume member': "member_data \<in> system_unresolved sys'"
-  from live have chain: "link_shard_chain sys" and held_ok: "link_held_ok sys" and unresolved: "link_unresolved sys"
-    by (simp_all add: live_set_def live_set_held_def)
-  from live have chosen: "link_generations_chosen sys" and typed: "link_store_typed sys"
-    and handed: "link_handed_copy sys" and data: "link_finalize_data sys" and clinks: "container_links sys"
-    by (simp_all add: live_set_def live_set_held_def live_set_base_def)
-  from clinks have register: "link_register_safe sys" by (simp add: container_links_def)
-  from unresolved have roots: "link_unresolved_roots sys" and unresolved_copy: "link_unresolved_copy sys"
+text \<open>
+  The data a delete would publish, once its rewrite is done, has the relation to the master's copy of each shard's generation that the old data has, while the delete executes (no completed entry holds a success) and the master's copy does not move.
+\<close>
+
+lemma delete_await_copy:
+  assumes guarantee: "system_guarantee sys" and chain: "link_shard_chain sys" and held_ok: "link_held_ok sys"
+    and chosen: "link_generations_chosen sys" and typed: "link_store_typed sys"
     and retained: "link_delete_retained sys" and unheld: "link_delete_unheld sys"
-    by (simp_all add: link_unresolved_def)
-  from chosen have distinct_news: "news_distinct sys" by (simp add: link_generations_chosen_def)
-  note grow = used_generations_grow[OF guarantee distinct_news step]
-  have at_to_used: "\<And>data0. data_generations_used (used_generations sys) data0
-                    \<Longrightarrow> data_generations_used (used_generations sys') data0"
-    by (rule data_generations_used_mono[OF _ grow])
-  show "data_generations_used (used_generations sys') member_data
-        \<and> (\<forall>key. repository_shard_generations (system_sip sys') key
-                  \<noteq> delete_done_shard_generations member_data key
-              \<longrightarrow> generation_extends
-                    (system_store (system_common sys'))
-                    key
-                    (delete_done_shard_generations member_data key)
-                    (repository_shard_generations (system_sip sys') key)
-                \<and> unheld_generation
-                      (system_sip sys')
-                      key
-                      (delete_done_shard_generations member_data key))"
-  proof (cases "member_data \<notin> system_unresolved sys")
-    case False
-    then have member: "member_data \<in> system_unresolved sys" by simp
-    then have ne: "system_unresolved sys \<noteq> {}" by blast
-    from roots ne have quiet: "root_resolving_operation (root_operation (system_root sys))"
-      by (simp add: link_unresolved_roots_def)
-    from unresolved_copy[unfolded link_unresolved_copy_def, rule_format, OF member]
-    have used: "data_generations_used (used_generations sys) member_data"
-      and rest: "\<forall>key. repository_shard_generations (system_sip sys) key
-                    \<noteq> delete_done_shard_generations member_data key
-                  \<longrightarrow> generation_extends
-                        (system_store (system_common sys))
-                        key
-                        (delete_done_shard_generations member_data key)
-                        (repository_shard_generations (system_sip sys) key)
-                    \<and> unheld_generation
-                          (system_sip sys)
-                          key
-                          (delete_done_shard_generations member_data key)"
-      by simp_all
-    note moves = copy_moves_only_by_failed_finalize[OF step quiet]
-    have used': "data_generations_used (used_generations sys') member_data"
-      using used by (rule at_to_used)
-    show ?thesis
-    proof (rule conjI[OF used'], intro allI impI)
-      fix key
-      assume differs': "repository_shard_generations (system_sip sys') key
-                          \<noteq> delete_done_shard_generations member_data key"
-      from moves have cases: "repository_shard_generations (system_sip sys') key = repository_shard_generations (system_sip sys) key
-                              \<or> (\<exists>snapshot_id sip_after.
-                                    sip_step
-                                        (system_sip sys)
-                                        (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
-                                        sip_after
-                                    \<and> system_sip sys' = sip_after)"
-        by auto
-      from copy_relation_step[OF guarantee chain held_ok chosen step data_used_generation[OF used, of key] spec[OF rest, of key] cases
-          differs']
-      show "generation_extends
-                (system_store (system_common sys'))
-                key
-                (delete_done_shard_generations member_data key)
-                (repository_shard_generations (system_sip sys') key)
-            \<and> unheld_generation
-                  (system_sip sys')
-                  key
-                  (delete_done_shard_generations member_data key)" .
-    qed
-  next
-    case True
-    from new_member_cases[OF True member' step] show ?thesis
-    proof (elim disjE exE conjE)
-      fix snapshot_id expected existing sip_after
-      assume pos: "system_finalize sys = Some (Finalizer_Contract.Await_publication
-                                                   snapshot_id
-                                                   expected
-                                                   existing
-                                                   member_data)"
-        and op: "root_operation (system_root sys) = Some Fail_publish"
-        and lt: "generation (system_metadata (system_common sys))
-                 < pending_generation (system_metadata (system_common sys))"
-        and sip: "sip_step
-                      (system_sip sys)
-                      (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
-                      sip_after"
-        and sipeq: "system_sip sys' = sip_after" and common: "system_common sys' = system_common sys"
-      from establish_old_data[OF roots op lt, unfolded old_data_awaiting_def] pos
-      have "register_data sys = Some existing" by blast
-      then have at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
-                       = Some existing"
-        using register by (simp add: register_data_def link_register_safe_def)
-      from chosen pos have used: "data_generations_used (used_generations sys) existing
-                                  \<and> data_generations_used (used_generations sys) member_data"
-        by (simp add: link_generations_chosen_def finalize_generations_used_def)
-      from link_finalize_data_await[OF data pos] obtain entry0 where entry0: "entry0 \<in> set (entries (system_sip sys))"
-        "snapshot entry0 = snapshot_id"
-        "\<forall>key. delete_done_shard_generations member_data key =
-           (case shards entry0 key of
-              Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
-            | _ \<Rightarrow> delete_done_shard_generations existing key)"
-        by (auto simp: finalize_data_from_entry_def)
-      from sip_step_finalize_failed_copy[OF sip] obtain before entry after where
-        entries: "entries (system_sip sys) = before @ entry # after" "snapshot entry = snapshot_id"
-        and copy': "repository_shard_generations sip_after =
-           (\<lambda>key. case shards entry key of
-                    Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
-                  | _ \<Rightarrow> repository_shard_generations (system_sip sys) key)" by blast
-      from guarantee have distinct: "distinct_snapshots (system_sip sys)"
-        by (simp add: system_guarantee_def sip_guarantee_def)
-      from entries entry0 have "entry0 = entry"
-        using distinct_snapshots_same[OF distinct entry0(1)] by auto
-      have used': "data_generations_used (used_generations sys') member_data"
-        using used by (blast intro: at_to_used)
-      show ?thesis
-      proof (rule conjI[OF used'], intro allI impI)
-        fix key
-        assume differs': "repository_shard_generations (system_sip sys') key
-                            \<noteq> delete_done_shard_generations member_data key"
-        from copy' sipeq have c3: "repository_shard_generations (system_sip sys') key =
-            (case shards entry key of
-               Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
-             | _ \<Rightarrow> repository_shard_generations (system_sip sys) key)" by simp
-        have e3: "delete_done_shard_generations member_data key =
-            (case shards entry key of
-               Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
-             | _ \<Rightarrow> delete_done_shard_generations existing key)"
-          using spec[OF entry0(3), of key] \<open>entry0 = entry\<close> by simp
-        have notsucc: "\<not> (\<exists>success. shards entry key = Some (Shard_Snapshot_Status.Shard_success success))"
-        proof
-          assume "\<exists>success. shards entry key = Some (Shard_Snapshot_Status.Shard_success success)"
-          then obtain success where "shards entry key = Some (Shard_Snapshot_Status.Shard_success success)" by blast
-          with c3 e3 differs' show False by simp
-        qed
-        have ns: "\<And>x. (case shards entry key of
-             Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success | _ \<Rightarrow> (x :: shard_generation)) = x"
-          using notsucc by (auto split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
-        from c3 ns have k1: "repository_shard_generations (system_sip sys') key
-            = repository_shard_generations (system_sip sys) key" by metis
-        from e3 ns have k2: "delete_done_shard_generations member_data key = delete_done_shard_generations existing key"
-          by metis
-        from differs' k2 have differs_old: "repository_shard_generations (system_sip sys') key
-                                              \<noteq> delete_done_shard_generations existing key" by simp
-        have hand: "repository_shard_generations (system_sip sys) key \<noteq> delete_done_shard_generations existing key
-                    \<longrightarrow> generation_extends
-                          (system_store (system_common sys))
-                          key
-                          (delete_done_shard_generations existing key)
-                          (repository_shard_generations (system_sip sys) key)
-                      \<and> unheld_generation
-                            (system_sip sys)
-                            key
-                            (delete_done_shard_generations existing key)"
-          using handed[unfolded link_handed_copy_def, rule_format, OF at, of key] by simp
-        have cases: "repository_shard_generations (system_sip sys') key = repository_shard_generations (system_sip sys) key
-                     \<or> (\<exists>snapshot_id sip_after.
-                           sip_step
-                               (system_sip sys)
-                               (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
-                               sip_after
-                           \<and> system_sip sys' = sip_after)" using k1 by blast
-        from copy_relation_step[OF guarantee chain held_ok chosen step data_used_generation[OF conjunct1[OF used], of key]
-            hand cases differs_old]
-        show "generation_extends
-                  (system_store (system_common sys'))
-                  key
-                  (delete_done_shard_generations member_data key)
-                  (repository_shard_generations (system_sip sys') key)
-              \<and> unheld_generation
-                    (system_sip sys')
-                    key
-                    (delete_done_shard_generations member_data key)"
-          using k2 by simp
-      qed
-    next
-      fix run rewrite_map sip_after
-      assume pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
-                                                 run
-                                                 rewrite_map
-                                                 member_data)"
-        and op: "root_operation (system_root sys) = Some Fail_publish"
-        and lt: "generation (system_metadata (system_common sys))
-                 < pending_generation (system_metadata (system_common sys))"
-        and sip: "sip_step (system_sip sys) (Some Receive_delete_failed) sip_after"
-        and sipeq: "system_sip sys' = sip_after" and common: "system_common sys' = system_common sys"
-      from establish_old_data[OF roots op lt, unfolded old_data_awaiting_def] pos
-      have "register_data sys = Some (run_old run)" by blast
-      then have at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+    and register: "link_register_safe sys" and handed: "link_handed_copy sys"
+    and executing: "executing_deletion (deletions (system_sip sys))"
+    and step: "system_step participants sys sys'"
+    and pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map member_data)"
+    and old: "register_data sys = Some (run_old run)"
+    and common: "system_common sys' = system_common sys"
+    and copy_same: "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)"
+  shows "\<forall>key. repository_shard_generations (system_sip sys') key \<noteq> delete_done_shard_generations member_data key
+           \<longrightarrow> generation_extends (system_store (system_common sys')) key
+                 (delete_done_shard_generations member_data key) (repository_shard_generations (system_sip sys') key)
+               \<and> unheld_generation (system_sip sys') key (delete_done_shard_generations member_data key)"
+proof -
+  from old have at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
                        = Some (run_old run)"
-        using register by (simp add: register_data_def link_register_safe_def)
+    using register by (simp add: register_data_def link_register_safe_def)
       from guarantee have intact: "intact (system_store (system_common sys)) (generation (system_metadata (system_common sys)))"
         by (simp add: system_guarantee_def root_guarantee_def root_safe_generation_intact_def root_view_def)
       from intact register at obtain data0 where
@@ -395,18 +215,8 @@ proof (intro allI impI)
                                         (rewrite_updates rewrite_map)
                                         (run_old run)"
         by (auto simp only: delete_position_ok.simps delete_view_def delete_shared.simps)
-      have quiet_event: "\<forall>snapshot_id reported. Some Receive_delete_failed
-                           \<noteq> Some (Receive_finalize_response (Finalize_done snapshot_id reported))"
-        "\<forall>reported shards. Some Receive_delete_failed \<noteq> Some (Receive_delete_published reported shards)"
-        "\<forall>snapshot_id. Some Receive_delete_failed \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id))"
-        by simp_all
-      from sip_step_copy_stays[OF sip quiet_event] sipeq
-      have copy_same: "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)"
-        by simp
-      have used': "data_generations_used (used_generations sys') member_data"
-        using used by (rule at_to_used)
-      show ?thesis
-      proof (rule conjI[OF used'], intro allI impI)
+  show ?thesis
+      proof (intro allI impI)
         fix key
         assume differs': "repository_shard_generations (system_sip sys') key
                             \<noteq> delete_done_shard_generations member_data key"
@@ -424,7 +234,8 @@ proof (intro allI impI)
                             (system_sip sys)
                             key
                             (delete_done_shard_generations (run_old run) key)"
-          using handed[unfolded link_handed_copy_def, rule_format, OF at, of key] by simp
+          using copy_related_executing[OF guarantee executing handed[unfolded link_handed_copy_def, rule_format, OF at, of key]]
+          by blast
         have cases: "repository_shard_generations (system_sip sys') key = repository_shard_generations (system_sip sys) key
                      \<or> (\<exists>snapshot_id sip_after.
                            sip_step
@@ -587,6 +398,384 @@ proof (intro allI impI)
             qed
           qed
         qed
+      qed
+qed
+
+lemma copy_related_plain:
+  assumes "repository_shard_generations (system_sip sys) key \<noteq> shard_gen
+           \<longrightarrow> generation_extends (system_store (system_common sys)) key shard_gen
+                 (repository_shard_generations (system_sip sys) key)
+               \<and> unheld_generation (system_sip sys) key shard_gen"
+  shows "copy_related sys key shard_gen"
+  using assms by (cases "repository_shard_generations (system_sip sys) key = shard_gen") (auto simp: copy_related_def)
+
+lemma copy_related_same_except_slot:
+  assumes "same_except_slot (system_sip sys) (system_sip sys')" and "system_common sys' = system_common sys"
+    and "copy_related sys key shard_gen"
+  shows "copy_related sys' key shard_gen"
+  using assms
+  by (simp add: copy_related_def same_except_slot_def completed_holder_def unheld_generation_def shard_held_def)
+
+text \<open>
+  A generation of some data that is related to the master's copy stays related when the copy does not move,
+  or moves only by the response to a failed finalize.
+\<close>
+
+lemma copy_related_keep:
+  assumes guarantee: "system_guarantee sys" and chain: "link_shard_chain sys" and held_ok: "link_held_ok sys"
+    and chosen: "link_generations_chosen sys" and step: "system_step participants sys sys'"
+    and used: "shard_gen \<in> used_generations sys"
+    and related: "copy_related sys key shard_gen"
+    and cases: "repository_shard_generations (system_sip sys') key = repository_shard_generations (system_sip sys) key
+                \<or> (\<exists>snapshot_id sip_after.
+                      sip_step (system_sip sys) (Some (Receive_finalize_response (Finalize_failed snapshot_id))) sip_after
+                      \<and> system_sip sys' = sip_after)"
+  shows "copy_related sys' key shard_gen"
+proof (cases "completed_holder (system_sip sys) key shard_gen
+              \<and> repository_shard_generations (system_sip sys) key \<noteq> shard_gen")
+  case True
+  then have holder: "completed_holder (system_sip sys) key shard_gen"
+    and not_copy: "repository_shard_generations (system_sip sys) key \<noteq> shard_gen" by simp_all
+  from system_step_holder_cases[OF guarantee step holder] show ?thesis
+  proof (elim disjE exE)
+    assume "completed_holder (system_sip sys') key shard_gen"
+    then show ?thesis by (simp add: copy_related_def)
+  next
+    fix snapshot_id reported
+    assume "sip_step (system_sip sys) (Some (Receive_finalize_response (Finalize_done snapshot_id reported))) (system_sip sys')"
+    from holder_finalize_response[OF guarantee chain held_ok chosen step this holder used not_copy] show ?thesis .
+  next
+    fix snapshot_id
+    assume "sip_step (system_sip sys) (Some (Receive_finalize_response (Finalize_failed snapshot_id))) (system_sip sys')"
+    from holder_finalize_response[OF guarantee chain held_ok chosen step this holder used not_copy] show ?thesis .
+  qed
+next
+  case False
+  have hand: "repository_shard_generations (system_sip sys) key \<noteq> shard_gen
+              \<longrightarrow> generation_extends (system_store (system_common sys)) key shard_gen
+                    (repository_shard_generations (system_sip sys) key)
+                  \<and> unheld_generation (system_sip sys) key shard_gen"
+    using related False by (auto simp: copy_related_def)
+  show ?thesis
+  proof (cases "repository_shard_generations (system_sip sys') key = shard_gen")
+    case True
+    then show ?thesis by (simp add: copy_related_def)
+  next
+    case differs': False
+    from copy_relation_step[OF guarantee chain held_ok chosen step used hand cases differs']
+    show ?thesis by (intro copy_related_plain) simp
+  qed
+qed
+
+lemma link_unresolved_copy_step:
+  assumes reachable: "system_reachable sys" and guarantee: "system_guarantee sys" and live: "live_set sys"
+    and step: "system_step participants sys sys'"
+  shows "link_unresolved_copy sys'"
+  unfolding link_unresolved_copy_def
+proof (intro allI impI)
+  fix member_data
+  assume member': "member_data \<in> system_unresolved sys'"
+  from live have chain: "link_shard_chain sys" and held_ok: "link_held_ok sys" and unresolved: "link_unresolved sys"
+    by (simp_all add: live_set_def live_set_held_def)
+  from live have chosen: "link_generations_chosen sys" and typed: "link_store_typed sys"
+    and handed: "link_handed_copy sys" and data: "link_finalize_data sys" and clinks: "container_links sys"
+    by (simp_all add: live_set_def live_set_held_def live_set_base_def)
+  from clinks have register: "link_register_safe sys" by (simp add: container_links_def)
+  from live have old: "link_old_data sys" by (simp add: live_set_def live_set_held_def live_set_base_def)
+  from unresolved have roots: "link_unresolved_roots sys" and unresolved_copy: "link_unresolved_copy sys"
+    and retained: "link_delete_retained sys" and unheld: "link_delete_unheld sys"
+    by (simp_all add: link_unresolved_def)
+  from chosen have distinct_news: "news_distinct sys" by (simp add: link_generations_chosen_def)
+  note grow = used_generations_grow[OF guarantee distinct_news step]
+  have at_to_used: "\<And>data0. data_generations_used (used_generations sys) data0
+                    \<Longrightarrow> data_generations_used (used_generations sys') data0"
+    by (rule data_generations_used_mono[OF _ grow])
+  show "data_generations_used (used_generations sys') member_data
+        \<and> (\<forall>key. copy_related sys' key (delete_done_shard_generations member_data key))"
+  proof (cases "member_data \<notin> system_unresolved sys")
+    case False
+    then have member: "member_data \<in> system_unresolved sys" by simp
+    then have ne: "system_unresolved sys \<noteq> {}" by blast
+    from roots ne have quiet: "root_resolving_operation (root_operation (system_root sys))"
+      by (simp add: link_unresolved_roots_def)
+    from unresolved_copy[unfolded link_unresolved_copy_def, rule_format, OF member]
+    have used: "data_generations_used (used_generations sys) member_data"
+      and rest: "\<forall>key. copy_related sys key (delete_done_shard_generations member_data key)"
+      by simp_all
+    note moves = copy_moves_only_by_failed_finalize[OF step quiet]
+    have used': "data_generations_used (used_generations sys') member_data"
+      using used by (rule at_to_used)
+    show ?thesis
+    proof (rule conjI[OF used'], rule allI)
+      fix key
+      from moves have cases: "repository_shard_generations (system_sip sys') key = repository_shard_generations (system_sip sys) key
+                              \<or> (\<exists>snapshot_id sip_after.
+                                    sip_step
+                                        (system_sip sys)
+                                        (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+                                        sip_after
+                                    \<and> system_sip sys' = sip_after)"
+        by auto
+      from copy_related_keep[OF guarantee chain held_ok chosen step data_used_generation[OF used, of key]
+          rest[rule_format, of key] cases]
+      show "copy_related sys' key (delete_done_shard_generations member_data key)" .
+    qed
+  next
+    case True
+    from new_member_cases[OF True member' roots old step] show ?thesis
+    proof (elim disjE)
+      assume "\<exists>snapshot_id expected existing sip_after.
+                system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                                snapshot_id
+                                                expected
+                                                existing
+                                                member_data)
+                \<and> root_operation (system_root sys) = Some Fail_publish
+                \<and> generation (system_metadata (system_common sys))
+                    < pending_generation (system_metadata (system_common sys))
+                \<and> sip_step
+                      (system_sip sys)
+                      (Some (Receive_finalize_response (Finalize_failed snapshot_id)))
+                      sip_after
+                \<and> system_sip sys' = sip_after
+                \<and> system_common sys' = system_common sys
+                \<and> system_restore sys' = system_restore sys
+                \<and> system_finalize sys' = None
+                \<and> system_delete sys' = system_delete sys"
+      then obtain snapshot_id expected existing sip_after where
+        pos: "system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing member_data)"
+        and op: "root_operation (system_root sys) = Some Fail_publish"
+        and lt: "generation (system_metadata (system_common sys))
+                 < pending_generation (system_metadata (system_common sys))"
+        and sip: "sip_step (system_sip sys) (Some (Receive_finalize_response (Finalize_failed snapshot_id))) sip_after"
+        and sipeq: "system_sip sys' = sip_after" and common: "system_common sys' = system_common sys" by blast
+      from establish_old_data[OF roots op lt, unfolded old_data_awaiting_def] pos
+      have "register_data sys = Some existing" by blast
+      then have at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+                       = Some existing"
+        using register by (simp add: register_data_def link_register_safe_def)
+      from chosen pos have used: "data_generations_used (used_generations sys) existing
+                                  \<and> data_generations_used (used_generations sys) member_data"
+        by (simp add: link_generations_chosen_def finalize_generations_used_def)
+      from link_finalize_data_await[OF data pos] obtain entry0 where entry0: "entry0 \<in> set (entries (system_sip sys))"
+        "snapshot entry0 = snapshot_id"
+        "\<forall>key. delete_done_shard_generations member_data key =
+           (case shards entry0 key of
+              Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
+            | _ \<Rightarrow> delete_done_shard_generations existing key)"
+        by (auto simp: finalize_data_from_entry_def)
+      from sip_step_finalize_failed_copy[OF sip] obtain before entry after where
+        entries: "entries (system_sip sys) = before @ entry # after" "snapshot entry = snapshot_id"
+        and copy': "repository_shard_generations sip_after =
+           (\<lambda>key. case shards entry key of
+                    Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
+                  | _ \<Rightarrow> repository_shard_generations (system_sip sys) key)" by blast
+      from guarantee have distinct: "distinct_snapshots (system_sip sys)"
+        by (simp add: system_guarantee_def sip_guarantee_def)
+      from entries entry0 have "entry0 = entry"
+        using distinct_snapshots_same[OF distinct entry0(1)] by auto
+      have used': "data_generations_used (used_generations sys') member_data"
+        using used by (blast intro: at_to_used)
+      show ?thesis
+      proof (rule conjI[OF used'], rule allI)
+        fix key
+        from copy' sipeq have c3: "repository_shard_generations (system_sip sys') key =
+            (case shards entry key of
+               Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
+             | _ \<Rightarrow> repository_shard_generations (system_sip sys) key)" by simp
+        have e3: "delete_done_shard_generations member_data key =
+            (case shards entry key of
+               Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
+             | _ \<Rightarrow> delete_done_shard_generations existing key)"
+          using spec[OF entry0(3), of key] \<open>entry0 = entry\<close> by simp
+        show "copy_related sys' key (delete_done_shard_generations member_data key)"
+        proof (cases "\<exists>success. shards entry key = Some (Shard_Snapshot_Status.Shard_success success)")
+          case True
+          then obtain success where "shards entry key = Some (Shard_Snapshot_Status.Shard_success success)" by blast
+          with c3 e3 show ?thesis by (simp add: copy_related_def)
+        next
+          case False
+          have ns: "\<And>x. (case shards entry key of
+               Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success | _ \<Rightarrow> (x :: shard_generation)) = x"
+            using False by (auto split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+          from c3 ns have k1: "repository_shard_generations (system_sip sys') key
+              = repository_shard_generations (system_sip sys) key" by metis
+          from e3 ns have k2: "delete_done_shard_generations member_data key = delete_done_shard_generations existing key"
+            by metis
+          have cases: "repository_shard_generations (system_sip sys') key = repository_shard_generations (system_sip sys) key
+                       \<or> (\<exists>snapshot_id sip_after.
+                             sip_step (system_sip sys)
+                                 (Some (Receive_finalize_response (Finalize_failed snapshot_id))) sip_after
+                             \<and> system_sip sys' = sip_after)" using k1 by blast
+          from copy_related_keep[OF guarantee chain held_ok chosen step data_used_generation[OF conjunct1[OF used], of key]
+              handed[unfolded link_handed_copy_def, rule_format, OF at, of key] cases]
+          show ?thesis using k2 by simp
+        qed
+      qed
+    next
+      assume "\<exists>run rewrite_map sip_after.
+                system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                              run
+                                              rewrite_map
+                                              member_data)
+                \<and> root_operation (system_root sys) = Some Fail_publish
+                \<and> generation (system_metadata (system_common sys))
+                    < pending_generation (system_metadata (system_common sys))
+                \<and> sip_step (system_sip sys) (Some Receive_delete_failed) sip_after
+                \<and> system_sip sys' = sip_after
+                \<and> system_common sys' = system_common sys
+                \<and> system_restore sys' = system_restore sys
+                \<and> system_delete sys' = None
+                \<and> system_finalize sys' = system_finalize sys"
+      then obtain run rewrite_map sip_after where
+        pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map member_data)"
+        and op: "root_operation (system_root sys) = Some Fail_publish"
+        and lt: "generation (system_metadata (system_common sys))
+                 < pending_generation (system_metadata (system_common sys))"
+        and sip: "sip_step (system_sip sys) (Some Receive_delete_failed) sip_after"
+        and sipeq: "system_sip sys' = sip_after" and common: "system_common sys' = system_common sys" by blast
+      from establish_old_data[OF roots op lt, unfolded old_data_awaiting_def] pos
+      have reg: "register_data sys = Some (run_old run)" by blast
+      from chosen pos have used: "data_generations_used (used_generations sys) member_data"
+        by (simp_all add: link_generations_chosen_def delete_generations_used_def)
+      have quiet_event: "\<forall>snapshot_id reported. Some Receive_delete_failed
+                           \<noteq> Some (Receive_finalize_response (Finalize_done snapshot_id reported))"
+        "\<forall>reported shards. Some Receive_delete_failed \<noteq> Some (Receive_delete_published reported shards)"
+        "\<forall>snapshot_id. Some Receive_delete_failed \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id))"
+        by simp_all
+      from sip_step_copy_stays[OF sip quiet_event] sipeq
+      have copy_same: "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)"
+        by simp
+      have used': "data_generations_used (used_generations sys') member_data"
+        using used by (rule at_to_used)
+      from sip have executing: "executing_deletion (deletions (system_sip sys))"
+        by (cases rule: sip_step.cases) (auto simp: executing_deletion_def)
+      note plain = delete_await_copy[OF guarantee chain held_ok chosen typed retained unheld register handed executing step
+          pos reg common copy_same]
+      show ?thesis
+      proof (rule conjI[OF used'], rule allI)
+        fix key
+        show "copy_related sys' key (delete_done_shard_generations member_data key)"
+          by (rule copy_related_plain) (use plain in blast)
+      qed
+    next
+      assume "\<exists>snapshot_id expected existing.
+                system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                                snapshot_id
+                                                expected
+                                                existing
+                                                member_data)
+                \<and> old_data_awaiting sys
+                \<and> generation (system_metadata (system_common sys))
+                    < pending_generation (system_metadata (system_common sys))
+                \<and> same_except_slot (system_sip sys) (system_sip sys')
+                \<and> system_common sys' = system_common sys
+                \<and> system_restore sys' = system_restore sys
+                \<and> system_finalize sys' = None
+                \<and> system_delete sys' = None
+                \<and> takeover_allowed sys"
+      then obtain snapshot_id expected existing where
+        pos: "system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing member_data)"
+        and oda: "old_data_awaiting sys"
+        and same: "same_except_slot (system_sip sys) (system_sip sys')"
+        and common: "system_common sys' = system_common sys"
+        and allowed: "takeover_allowed sys" by blast
+      from oda pos have "register_data sys = Some existing" by (simp add: old_data_awaiting_def)
+      then have at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+                       = Some existing"
+        using register by (simp add: register_data_def link_register_safe_def)
+      from chosen pos have used: "data_generations_used (used_generations sys) existing
+                                  \<and> data_generations_used (used_generations sys) member_data"
+        by (simp add: link_generations_chosen_def finalize_generations_used_def)
+      from link_finalize_data_await[OF data pos] obtain entry0 where entry0: "entry0 \<in> set (entries (system_sip sys))"
+        "snapshot entry0 = snapshot_id" "completed entry0"
+        "\<forall>key. delete_done_shard_generations member_data key =
+           (case shards entry0 key of
+              Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
+            | _ \<Rightarrow> delete_done_shard_generations existing key)"
+        by (auto simp: finalize_data_from_entry_def)
+      from entry0(1) obtain before after where entries: "entries (system_sip sys) = before @ entry0 # after"
+        by (auto dest: split_list)
+      have used': "data_generations_used (used_generations sys') member_data"
+        using used by (blast intro: at_to_used)
+      from same have entries': "entries (system_sip sys') = entries (system_sip sys)"
+        by (simp add: same_except_slot_def)
+      show ?thesis
+      proof (rule conjI[OF used'], rule allI)
+        fix key
+        have e4: "delete_done_shard_generations member_data key =
+            (case shards entry0 key of
+               Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success
+             | _ \<Rightarrow> delete_done_shard_generations existing key)"
+          using spec[OF entry0(4), of key] by simp
+        show "copy_related sys' key (delete_done_shard_generations member_data key)"
+        proof (cases "\<exists>success. shards entry0 key = Some (Shard_Snapshot_Status.Shard_success success)")
+          case True
+          then obtain success where success: "shards entry0 key = Some (Shard_Snapshot_Status.Shard_success success)"
+            by blast
+          from allowed[unfolded takeover_allowed_def, rule_format, OF conjI[OF pos conjI[OF entries entry0(2)]]]
+          have "\<forall>earlier \<in> set before. \<forall>shard_gen earlier_gen. shards entry0 key
+                  = Some (Shard_Snapshot_Status.Shard_success shard_gen)
+                  \<longrightarrow> shards earlier key \<noteq> Some (Shard_Snapshot_Status.Shard_success earlier_gen)" by blast
+          with success have earlier: "no_success key before" by (auto simp: no_success_def)
+          from entries' entries have entries2: "entries (system_sip sys') = before @ entry0 # after" by simp
+          from completed_holder_intro[OF entries2 entry0(3) success earlier]
+          have "completed_holder (system_sip sys') key success" .
+          with success e4 show ?thesis by (simp add: copy_related_def)
+        next
+          case False
+          have ns: "\<And>x. (case shards entry0 key of
+               Some (Shard_Snapshot_Status.Shard_success success) \<Rightarrow> success | _ \<Rightarrow> (x :: shard_generation)) = x"
+            using False by (auto split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+          from e4 ns have k2: "delete_done_shard_generations member_data key = delete_done_shard_generations existing key"
+            by metis
+          from copy_related_same_except_slot[OF same common
+              handed[unfolded link_handed_copy_def, rule_format, OF at, of key]]
+          show ?thesis using k2 by simp
+        qed
+      qed
+    next
+      assume "\<exists>run rewrite_map.
+                system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                              run
+                                              rewrite_map
+                                              member_data)
+                \<and> old_data_awaiting sys
+                \<and> generation (system_metadata (system_common sys))
+                    < pending_generation (system_metadata (system_common sys))
+                \<and> same_except_slot (system_sip sys) (system_sip sys')
+                \<and> system_common sys' = system_common sys
+                \<and> system_restore sys' = system_restore sys
+                \<and> system_finalize sys' = None
+                \<and> system_delete sys' = None"
+      then obtain run rewrite_map where
+        pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map member_data)"
+        and oda: "old_data_awaiting sys"
+        and same: "same_except_slot (system_sip sys) (system_sip sys')"
+        and common: "system_common sys' = system_common sys" by blast
+      from oda pos have reg: "register_data sys = Some (run_old run)" by (auto simp: old_data_awaiting_def)
+      from chosen pos have used: "data_generations_used (used_generations sys) member_data"
+        by (simp_all add: link_generations_chosen_def delete_generations_used_def)
+      have used': "data_generations_used (used_generations sys') member_data"
+        using used by (rule at_to_used)
+      from same have copy_same: "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)"
+        by (simp add: same_except_slot_def)
+      from live have links: "snapshot_links sys"
+        by (simp add: live_set_def live_set_held_def live_set_base_def)
+      then have "link_delete_slot sys" by (simp add: snapshot_links_def)
+      from this[unfolded link_delete_slot_def, rule_format, OF pos]
+      have "\<exists>expected. write_task (system_sip sys) = Write_deleting expected" by simp
+      then obtain expected where slot: "write_task (system_sip sys) = Write_deleting expected" by blast
+      from guarantee have exclusion: "exclusion (system_sip sys)" by (simp add: system_guarantee_def sip_guarantee_def)
+      from exclusion slot have executing: "executing_deletion (deletions (system_sip sys))"
+        by (simp add: exclusion_def write_slot_exclusion_def)
+      note plain = delete_await_copy[OF guarantee chain held_ok chosen typed retained unheld register handed executing step
+          pos reg common copy_same]
+      show ?thesis
+      proof (rule conjI[OF used'], rule allI)
+        fix key
+        show "copy_related sys' key (delete_done_shard_generations member_data key)"
+          by (rule copy_related_plain) (use plain in blast)
       qed
     qed
   qed
