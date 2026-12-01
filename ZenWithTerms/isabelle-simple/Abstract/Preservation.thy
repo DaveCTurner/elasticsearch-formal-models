@@ -326,6 +326,21 @@ proof (induction rule: dynamic_reachable_induct_steps)
     by (fastforce simp: single_state.election_term_positive_def active_leader_def dest: reachable_election_term_positive)
 qed (auto simp: single_state.published_terms_positive_def edge_term_positive_def)
 
+lemma reachable_join_one_candidate_per_term:
+  assumes "dynamic_reachable state"
+  shows "single_state.join_one_candidate_per_term state"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case (start_join old_state new_state node candidate vote_term)
+  have joins: "joins_sent new_state = insert
+      (node, candidate, vote_term, position_of_tip_of (publications_accepted old_state node)) (joins_sent old_state)"
+    using start_join by simp
+  have no_prior: "\<And>other_candidate join_position. (node, other_candidate, vote_term, join_position) \<notin> joins_sent old_state"
+    using start_join reachable_join_term_current unfolding single_state.join_term_current_def by fastforce
+  from start_join.IH show ?case unfolding single_state.join_one_candidate_per_term_def
+    by (auto simp: joins no_prior) fastforce
+qed (auto simp: single_state.join_one_candidate_per_term_def)
+
 end
 
 locale transition_step = abstract_model +
@@ -1207,51 +1222,6 @@ next
   interpret step: apply_commit_step initial_configuration old_state new_state node
     by unfold_locales (use apply_commit.hyps in auto)
   show ?case using apply_commit.IH unfolding step.old.join_position_covers_responses_def step.new.join_position_covers_responses_def
-    by (auto simp: step.new_state_def )
-qed
-
-lemma reachable_join_one_candidate_per_term:
-  assumes "dynamic_reachable state"
-  shows "single_state.join_one_candidate_per_term state"
-  using assms
-proof (induction rule: dynamic_reachable_induct_steps)
-  case boot
-  interpret now: single_state initial_configuration bootstrapped .
-  show ?case unfolding now.join_one_candidate_per_term_def by (simp)
-next
-  case (start_join old_state new_state node candidate vote_term)
-  interpret step: start_join_step initial_configuration old_state new_state node candidate vote_term
-    by unfold_locales (use start_join.hyps in auto)
-  show ?case by (rule step.join_one_candidate_per_term_start_join[OF start_join.IH reachable_join_term_current[OF start_join.hyps(1)]])
-next
-  case (win_election old_state new_state candidate voters)
-  interpret step: win_election_step initial_configuration old_state new_state candidate voters
-    by unfold_locales (use win_election.hyps in auto)
-  show ?case using win_election.IH unfolding step.old.join_one_candidate_per_term_def step.new.join_one_candidate_per_term_def
-    by (auto simp: step.new_state_def )
-next
-  case (publish old_state new_state leader version new_config voters new_publication_history)
-  interpret step: publish_step initial_configuration old_state new_state leader version new_config voters "hd new_publication_history" new_publication_history
-    by unfold_locales (use publish.hyps in auto)
-  show ?case using publish.IH unfolding step.old.join_one_candidate_per_term_def step.new.join_one_candidate_per_term_def
-    by (auto simp: step.new_state_def )
-next
-  case (accept old_state new_state node publication_history)
-  interpret step: accept_step initial_configuration old_state new_state node publication_history
-    by unfold_locales (use accept.hyps in auto)
-  show ?case using accept.IH unfolding step.old.join_one_candidate_per_term_def step.new.join_one_candidate_per_term_def
-    by (auto simp: step.new_state_def )
-next
-  case (commit old_state new_state leader publication_history)
-  interpret step: commit_step initial_configuration old_state new_state publication_history
-    by unfold_locales (use commit.hyps in auto)
-  show ?case using commit.IH unfolding step.old.join_one_candidate_per_term_def step.new.join_one_candidate_per_term_def
-    by (auto simp: step.new_state_def )
-next
-  case (apply_commit old_state new_state node)
-  interpret step: apply_commit_step initial_configuration old_state new_state node
-    by unfold_locales (use apply_commit.hyps in auto)
-  show ?case using apply_commit.IH unfolding step.old.join_one_candidate_per_term_def step.new.join_one_candidate_per_term_def
     by (auto simp: step.new_state_def )
 qed
 
