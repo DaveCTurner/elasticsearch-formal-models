@@ -401,7 +401,7 @@ next
     by (fastforce simp: single_state.join_term_current_def dest: reachable_join_term_current)
 qed (auto simp: single_state.join_position_covers_responses_def)
 
-lemma reachable_published_after_election_and_published_chain:
+lemma
   assumes "dynamic_reachable state"
   shows reachable_published_after_election: "single_state.published_after_election state"
     and reachable_published_chain: "single_state.published_chain state"
