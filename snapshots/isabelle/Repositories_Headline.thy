@@ -21,6 +21,34 @@ lemma repositories_system_reachable_local:
   "repositories_system_reachable world \<Longrightarrow> system_reachable (world key)"
   by (rule repositories_reachable_local)
 
+text \<open>
+  A full-cluster restart is a joint step of every repository: each repository's system takes its own
+  restart (@{const system_restart}, a step of the system) and the cluster's other state is not
+  involved. It is therefore a finite sequence of single steps of single repositories
+  (@{thm joint_step_rtranclp}), and every world it reaches is a reachable world of the independent
+  product.
+\<close>
+
+theorem repositories_restart_reachable:
+  assumes "repositories_system_reachable world"
+    and "finite {key. world' key \<noteq> world key}"
+    and "\<forall>key. world' key = world key \<or> restarted (world key) (world' key)"
+  shows "repositories_system_reachable world'"
+proof -
+  have "repositories_joint_step system_any_step world world'"
+    unfolding repositories_joint_step_def
+  proof (intro conjI allI)
+    show "finite {key. world' key \<noteq> world key}" using assms(2) .
+  next
+    fix key
+    from assms(3)[rule_format, of key] zombie_restart_step[of "world key" "world' key"]
+    show "world' key = world key \<or> system_any_step (world key) (world' key)"
+      unfolding system_any_step_def by blast
+  qed
+  from repositories_reachable_rtranclp[OF assms(1) joint_step_rtranclp[OF this]]
+  show ?thesis .
+qed
+
 theorem repositories_isolation:
   assumes "repositories_step system_any_step world world'"
   shows "\<exists>key_moved. system_any_step (world key_moved) (world' key_moved)
