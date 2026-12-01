@@ -511,10 +511,42 @@ M12.1 closed the four takeover abstractions of M11 (OPEN-4 to OPEN-7) and OPEN-1
 
 ## Multi-repository rows (multi-repository.md)
 
-| Row | Status | Evidence |
-| --- | --- | --- |
-| MR-G1 | proved | `repositories_step_frame`, `repositories_isolation` |
-| MR-G2 | proved | `repositories_reachable_local`, `repositories_guarantee_holds`, `repositories_*` |
-| MR-G3 | proved | `joint_reachable_independent` |
-| MR-R1 | assumed (hypothesis `container_paths_disjoint`, A7) | `physical_address_injective` |
-| MR-R2 | assumed (A4) | none |
+| Row | Status | Evidence | Note |
+| --- | --- | --- | --- |
+| MR-G1 | proved | `Repositories_Service.repositories_step_frame`, `repositories_step_physical_other`; `Repositories_Headline.repositories_isolation` | Holds by construction: a world step is a function update at one key. It is BC-G1 for the product, but BC-G1 itself is about blobs of one container; the claim that a real actor writes only the container of the key it works for is the shape of the model, not a theorem about the object store (routing is not modelled). |
+| MR-G2 | proved | `repositories_reachable_local`, `repositories_guarantee_holds`; `repositories_*` for all 13 headline theorems, 9 zombie theorems and 3 remote theorems (the M13-R review added five) | Easy by design, a generic lifting. |
+| MR-G3 | proved for the model's definition of a joint step; argued for the Java | `joint_step_rtranclp`, `joint_reachable_independent`, `repositories_joint_never_corrupted` | `repositories_joint_step` is 'each key stays or takes a local step'. That the cluster's master change and node departure have this shape is argued (the local step relation holds `master_takeover` for each key; no shared-master state is modelled). Only `system_step` has the joint theorem, not the zombie or remote products. |
+| MR-R1 | assumed (hypothesis `container_paths_disjoint`, A7) | `physical_address_injective` | No theorem of the model depends on it: the safety theorems hold per key whatever the paths are, because the state is already a function of the key. It says only that the per-key containers are faithful to one object store; a violation is the two-writer case of A4 (M15). |
+| MR-R2 | assumed (A4) | none | Duplicates A4; see proposal 2. |
+
+## M13-C: the product of systems as evidence, and the open rows after M13
+
+M13.1 built `Repositories_Service` and `Repositories_Headline` (D144). No existing theory changed (M13-R: `System_Unconditional` identical to M12, `System_Headline` overview prose only).
+
+**Rows touched.**
+
+| Row | Status | Evidence | Note |
+| --- | --- | --- | --- |
+| BC-G1 (frame) | proved, per container; for the product by construction | `write_blob_frame`, `delete_blobs_frame`, `System_Step_Writes.system_step_store` (one container); `repositories_step_physical_other` (many containers) | The cross-repository frame needs no layout fact: the containers are the components of a function. A7 matters only for the real object store. |
+| BC-R1 (A1) | assumed, per container | A1 | With keys, A1 becomes 'nobody outside the cluster writes any container, and no other repository's path is inside it' (MR-R1). The second half is the new content; it is a hypothesis, not a proved row. |
+| MT-G1 to MT-G5 | proved (as before) in every repository | `repositories_reachable_local` applied to `master_takeover`'s invariants, `repositories_guarantee_holds` | Per key, each takeover is independent: the world lets one key's master change while another's does not, a superset of a cluster-wide master change (argued, see MR-G3). MT-G4 (A3, JAVA-8) is assumed per key; MT-G5 (resolution) holds per key with its own unknown-generation limit. |
+| MT-G6 | not modelled | none | Unchanged (M16). |
+| A4 | assumed | none | One writer cluster per repository key. Two clusters on one key is M15. |
+| A5 | assumed, extended | `project_repo` | Same repository name in two projects is two keys; matches the Java (`ProjectRepo`, `SnapshotsInProgress.forRepo(projectId, repository)`). |
+| A7 | hypothesis (MR-R1) | `container_paths_disjoint`, `physical_address_injective` | No longer an assumption of the model. |
+| OPEN-13 | open | see below | Added by M13.1; scope refined here. |
+
+**OPEN-13 refined.** Three separate things are outside the model. (a) Re-registering a container that already holds blobs with a fresh cluster state: the start state has the store of a former life (unknown generation), `system_initial` has an empty store. (b) The Java's guard on unregister is `ensureRepositoryNotInUse`, which refuses while the key has an entry, a deletion, a cleanup (`ensureRepositoryNotInUseForWrites`) or any restore of the repository NAME (compared by name only, `RepositoriesService.java:1233-1235`, so a restore in another project that uses the same name also blocks: conservative, safe). It does not wait for late writes of a zombie master, a departed data node or a failed write that lands later (A17, A19, A22): these land in the container after unregister and into the next registration of the same location. The model rules this out because a key has one life. (c) The remote reader of a container can be another registration in the same cluster; the model keeps it as a separate world per key, with no check that its container is the same key's (the rely RR-R1, A1). Together these are the lifecycle item 4 of `DESIGN.md` section 13, assigned to M16 (it needs a start with unknown generation).
+
+**Rely conditions still undischarged.** As after M12-C, plus MR-R1 (hypothesis; M15 if an overlapping layout is modelled) and MR-R2 (A4, never by the model).
+
+**Counts.** BC, MT, FN, SH, RR, CS, SIP, RP, DC, RS unchanged from M12-C. New contract MR: 3 proved (G1 to G3, G3 with the caveat above) and 2 assumed (R1, R2).
+
+**Contract text fixed.** `multi-repository.md`: Status (was 'built'; now modelled with the lifecycle exception), MR-G3 (the shape of the joint step is an argument), MR-R1 (no theorem depends on it), Existing model and Open questions sections added, the Java lifecycle check stated precisely. `blob-container.md` BC-R1 text kept. `fault-plan.md`: 'State at the close of M13'.
+
+**Cut points. Proposals for the user (none applied).**
+1. MR-G1 restates BC-G1 and MR-R2 restates A4: the product adds no guarantee of its own beyond the lifting lemma (MR-G2). Proposal: keep MR-G1 as the statement and mark it in `blob-container.md` as BC-G1 'for many containers', and give MR-R2 no separate row (it is A4, owned by the root protocol's single-writer reading).
+2. A shared master across keys is in no contract: the cluster state `framework.md` single register is split per key (`DESIGN.md` section 13: 'a partition, no claim about ordering across projects'), and `master_takeover` is per key. If M16 (full restart) drops all queues at once, a cluster-wide transition is needed and the independent product is the wrong shape for it (a joint step of the lifecycle, not covered by `joint_step_rtranclp`, which assumes each key's step is a local step). Propose a row CS-G (per-project partition) in `cluster-state.md` so that the per-key reading of A2 is stated.
+3. The zombie and remote products give each key its own tenure or reader. A cluster-wide deposed master is a restriction of this, so the safety lifts stand; a theorem of the restriction is not needed unless a liveness-like statement (never in scope) is wanted.
+
+**For M14 to M18.** M14: a typed store or a format version per key is a field of the local system, so the world product and every lift are unchanged; a cross-repository statement would be new. M15: `physical_blob` is a function of the key and the name, so an overlapping layout cannot be expressed in it; the world has to become one shared store (a different state), which is the rewrite that D144 declined. M16: needs the start with unknown generation (OPEN-13 a), then JAVA-7 queue loss as a joint step. M17, M18: local, per key. No Java issue candidates.

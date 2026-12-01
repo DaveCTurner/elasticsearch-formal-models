@@ -234,3 +234,17 @@ M10.2 (the repository cleanup, D126) is built: the fault pass is the existing ou
 **Watch in every later milestone.** A new store-reading step must say what a failed read does (`Read_failed`) and not assume the read finds the blob unless a protection theorem (`restore_next_reads_protected`) says it is present. A new writer of a derived name must say what it does when the name exists (`write_blob_overwriting`). A new use of a listing may rely on inclusion only.
 
 **State at the close of M13.1.** A7 is the hypothesis `container_paths_disjoint` (MR-R1), no longer an assumption of the model; isolation (`repositories_isolation`) and every headline theorem lift to the independent product of systems, which covers the joint master change (`joint_reachable_independent`). A4 and A5 stay. New open row OPEN-13 (re-registering a container with existing blobs). The overlapping-namespace model (A7 violated) is M15.
+
+## State at the close of M13 and what M14 to M18 must watch (M13-C)
+
+**Settled by M13.** The independent product of systems keyed by `project_repo` (D144): isolation by construction, every headline, zombie and remote theorem lifted (13, 9 and 3 after the M13-R review), the joint master change contained as a sequence of single steps. A7 is the hypothesis `container_paths_disjoint` and no theorem depends on it. A4, A5 unchanged. Over-approximation claims: independent product contains the joint behaviour is a theorem for the model's joint step; one tenure or reader per key containing a cluster-wide tenure is argued.
+
+**M14 (format versions and store types) must watch.** A repository format or store type is a field of the local system and the world is generic, so a new `*_reachable_local` lemma and a lifted theorem per new headline statement is all the product needs. A store type per key may differ between keys: nothing in the product forbids it.
+
+**M15 (optional: two-cluster misuse A4; overlapping namespaces A7) must watch.** The product cannot express A7 violated: the world gives every key its own store, so two keys never share an object. The overlapping case needs one store for several keys, that is the rewrite that D144 declined, and the first theorem that breaks is the frame (`repositories_step_physical_other`). The two-cluster misuse (A4) is a second writer in one key, local to a key.
+
+**M16 (full restart, JAVA-7; OPEN-13 re-registration) must watch.** (a) OPEN-13: a start with an existing store and an unknown generation (`system_initial` has an empty store; MT-R4, MT-G5 recovery). (b) A restart drops the queues of every key at once: a joint step that is not 'each key takes a local step' of the current system unless the restart is a local step of every key, so show it is one. (c) Late writes (A17, A19, A22: a zombie master, a departed node, a failed write that lands) can reach the container after unregister and into a later registration of the same path; `ensureRepositoryNotInUse` does not wait for them.
+
+**M17 (local view) and M18 (restores) must watch.** Both are per key; the cluster-wide cached view or the restore check that compares the repository name only (`RepositoriesService.java:1233`) crosses keys in the Java (a restore in another project blocks an unregister of a repository of the same name) but only conservatively.
+
+**Watch in every later milestone.** A new theorem about one repository gets a `repositories_*` lift by one instantiation; a statement about two repositories needs a new definition (the product has none).

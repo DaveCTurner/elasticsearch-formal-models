@@ -83,7 +83,7 @@ names and invariants earlier ones chose.
 | M12-R | (orchestrator prompt) | Review and refactor M12 | done 09b0ccf |
 | M12-C | (orchestrator prompt) | Contract review of M12 | done 0df1bfa |
 | M13-R | (orchestrator prompt) | Review and refactor M13 | done f0b3ae4, see `M13-R-report.md` |
-| M13-C | (orchestrator prompt) | Contract review of M13 | |
+| M13-C | (orchestrator prompt) | Contract review of M13 | done, see `M13-C-report.md` |
 | M13.1 | [M13-1.md](M13-1.md) | Several repositories and projects: the product of systems, isolation (A7) | done: `Repositories_Service`, `Repositories_Headline`, D144; see `M13-1-report.md` |
 | M11.2 | (see `M11-1-report.md`) | Takeover while the old master's finalize, delete, root write or clone is in flight: a `system_step` rule that resets the master-local positions | todo |
 
