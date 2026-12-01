@@ -143,15 +143,13 @@ lemma dynamic_reachable_induct_steps
   shows "P state"
   using reachable
 proof (induction rule: dynamic_reachable.induct)
-  case boot
-  show ?case by (rule on_boot[OF boot dynamic_reachable.boot[OF boot]])
+  case boot with on_boot dynamic_reachable.boot show ?case by blast
 next
   case (advance old_state new_state)
-  have new_reachable: "dynamic_reachable new_state" using advance by (blast intro: dynamic_reachable.advance)
-  from advance.hyps(2) show ?case
-    by (cases rule: transition.cases)
-       (metis advance.hyps(1) new_reachable advance.IH
-              on_start_join on_win_election on_publish on_accept on_commit on_apply_commit)+
+  hence new_reachable: "dynamic_reachable new_state" by (blast intro: dynamic_reachable.advance)
+  from `transition old_state new_state` advance new_reachable on_start_join on_win_election on_publish on_accept on_commit on_apply_commit
+  show ?case
+    by (cases rule: transition.cases) metis+
 qed
 
 subsection \<open>Clauses that need no locale machinery\<close>
