@@ -5,16 +5,231 @@ begin
 section \<open>Preservation of the invariants\<close>
 
 text \<open>
-  Each transition changes only some of the fields of \<open>abstract_state\<close>, so it can only affect the clauses that
-  mention them. The lemmas below re-establish those clauses, and \<open>dynamic_invariants\<close> assembles the
-  invariants of the next state from them. A lemma that re-establishes a clause assumes only that clause, and the
-  facts about the transition that the new state needs.
+  Each clause of the invariants is proved to hold in every reachable state, by its own induction (\<open>reachable_clause\<close>).
+  The lemmas are in dependency order, so a proof can use the lemmas of the clauses that it needs.
 
-  The lemmas about a transition are proved in a locale that fixes the state before the transition (\<open>old_state\<close>), the
-  state after it (\<open>new_state\<close>) and the arguments of the transition, and assumes the guard of the transition. The
-  clauses of the two states come from two instances of \<open>single_state\<close>, named \<open>old\<close> and \<open>new\<close>, so
-  \<open>old.accepted_term_current\<close> is the clause for \<open>old_state\<close> and \<open>new.accepted_term_current\<close> is the clause for \<open>new_state\<close>.
+  \<^item> \<open>dynamic_reachable_induct_steps\<close> is the induction principle for \<open>dynamic_reachable\<close>. It splits a reachable state into
+    the base case and one case for each kind of transition, and each step case states the guard and the update of the
+    transition in full, so a proof does not do a case analysis of \<open>transition\<close>.
+  \<^item> Many clauses are preserved by every step with no more than the guard and the update, so they are proved by the
+    induction principle alone, as a one-line induction that closes each case by unfolding the clause. These come first,
+    and need none of the machinery below.
+  \<^item> The remaining clauses need an argument for the steps that change what they mention. Those arguments are lemmas
+    in locales, one for each kind of transition (\<open>start_join_step\<close> and the others). A locale fixes the state before the
+    transition (\<open>old_state\<close>), the state after it (\<open>new_state\<close>) and the arguments of the transition, and assumes the guard
+    and the update. The clauses of the two states come from two instances of \<open>single_state\<close>, named \<open>old\<close> and \<open>new\<close>,
+    so \<open>old.accepted_term_current\<close> is the clause for \<open>old_state\<close> and \<open>new.accepted_term_current\<close> is the clause for
+    \<open>new_state\<close>. A proof of a step case interprets the locale of the step from the premises of the case, and then uses
+    its lemmas. The clauses that need each other (\<open>published_chain\<close> and \<open>published_after_election\<close>) are proved
+    together, and \<open>election_history_older\<close> uses a fact derived from several other clauses.
+  \<^item> \<open>dynamic_invariants\<close> collects the clauses into the three invariants.
 \<close>
+
+context abstract_model
+begin
+
+subsection \<open>Induction over the steps of a reachable state\<close>
+
+text \<open>
+  The induction principle for \<open>dynamic_reachable\<close> that splits into the base case and one case for each kind of
+  transition, so a proof by induction does not have to do a case analysis of \<open>transition\<close> itself. A step case has the
+  state before the step (\<open>old_state\<close>), which is reachable and has the property, the guard of the transition, and the
+  state after the step (\<open>new_state\<close>), given by the update that the transition makes. These are the premises of the
+  rules of \<open>transition\<close>. To use a lemma about a step (see the step locales below), a proof interprets the locale of the
+  step from these premises.
+\<close>
+
+lemma dynamic_reachable_induct_steps
+  [consumes 1, case_names boot start_join win_election publish accept commit apply_commit]:
+  assumes reachable: "dynamic_reachable state"
+  assumes on_boot: "initial_configuration \<noteq> {} \<Longrightarrow> P bootstrapped"
+  assumes on_start_join: "\<And>old_state new_state node candidate vote_term.
+    \<lbrakk>dynamic_reachable old_state;
+     P old_state;
+     current_term_of old_state node < vote_term;
+     new_state = old_state\<lparr>
+       current_term_of := (current_term_of old_state)(node := vote_term),
+       joins_sent      := insert
+                            (node, candidate, vote_term, position_of_tip_of (publications_accepted old_state node))
+                            (joins_sent old_state)
+     \<rparr>\<rbrakk> \<Longrightarrow> P new_state"
+  assumes on_win_election: "\<And>old_state new_state candidate voters.
+    \<lbrakk>dynamic_reachable old_state;
+     P old_state;
+     0 < current_term_of old_state candidate;
+     elections_won old_state (candidate, current_term_of old_state candidate) = None;
+     quorum (last_committed_configuration_of old_state candidate) voters;
+     quorum (config_of_tip_of (publications_accepted old_state candidate)) voters;
+     fresh_votes
+         old_state
+         candidate
+         (current_term_of old_state candidate)
+         (publications_accepted old_state candidate)
+         voters;
+     new_state = old_state\<lparr>
+       elections_won := (elections_won old_state)((candidate, current_term_of old_state candidate) :=
+         Some \<lparr>
+           election_votes                   = voters,
+           election_last_accepted_history   = publications_accepted old_state candidate,
+           election_committed_configuration = last_committed_configuration_of old_state candidate
+         \<rparr>)
+     \<rparr>\<rbrakk> \<Longrightarrow> P new_state"
+  assumes on_publish: "\<And>old_state new_state leader version new_config voters new_publication_history.
+    \<lbrakk>dynamic_reachable old_state;
+     P old_state;
+     active_leader old_state leader;
+     last_published_history_of old_state (leader, current_term_of old_state leader) = publications_accepted old_state leader;
+     position_version (position_of_tip_of (publications_accepted old_state leader)) < version;
+     new_config \<noteq> config_of_tip_of (publications_accepted old_state leader) \<longrightarrow>
+       last_committed_configuration_of old_state leader = config_of_tip_of (publications_accepted old_state leader);
+     quorum new_config voters;
+     fresh_votes
+         old_state
+         leader
+         (current_term_of old_state leader)
+         (publications_accepted old_state leader)
+         voters;
+     new_publication_history = \<lparr>
+       publication_position        = \<lparr>
+         position_term    = current_term_of old_state leader,
+         position_version = version
+       \<rparr>,
+       publication_owner           = leader,
+       publication_config          = new_config,
+       publication_previous_config = last_committed_configuration_of old_state leader
+     \<rparr> # publications_accepted old_state leader;
+     new_state = old_state\<lparr>publications_sent := insert new_publication_history (publications_sent old_state)\<rparr>\<rbrakk>
+    \<Longrightarrow> P new_state"
+  assumes on_accept: "\<And>old_state new_state node publication_history.
+    \<lbrakk>dynamic_reachable old_state;
+     P old_state;
+     publication_history \<in> publications_sent old_state;
+     term_of_tip_of publication_history = current_term_of old_state node;
+     position_of_tip_of (publications_accepted old_state node) < position_of_tip_of publication_history;
+     new_state = old_state\<lparr>
+       publications_accepted           := (publications_accepted old_state)(node := publication_history),
+       last_committed_configuration_of := (last_committed_configuration_of old_state)
+                                            (node := previous_config_of_tip_of publication_history),
+       publish_responses_sent          := insert (node, publication_history) (publish_responses_sent old_state)
+     \<rparr>\<rbrakk> \<Longrightarrow> P new_state"
+  assumes on_commit: "\<And>old_state new_state leader publication_history.
+    \<lbrakk>dynamic_reachable old_state;
+     P old_state;
+     active_leader old_state leader;
+     publication_history = last_published_history_of old_state (leader, current_term_of old_state leader);
+     publication_history \<in> publications_sent old_state;
+     term_of_tip_of publication_history = current_term_of old_state leader;
+     owner_of_tip_of publication_history = leader;
+     acknowledged_by_joint_quorum old_state publication_history;
+     new_state = old_state\<lparr>publications_committed := insert publication_history (publications_committed old_state)\<rparr>\<rbrakk>
+    \<Longrightarrow> P new_state"
+  assumes on_apply_commit: "\<And>old_state new_state node.
+    \<lbrakk>dynamic_reachable old_state;
+     P old_state;
+     publications_accepted old_state node \<in> publications_committed old_state;
+     term_of_tip_of (publications_accepted old_state node) = current_term_of old_state node;
+     new_state = old_state\<lparr>
+       last_committed_configuration_of := (last_committed_configuration_of old_state)
+         (node := config_of_tip_of (publications_accepted old_state node))
+     \<rparr>\<rbrakk> \<Longrightarrow> P new_state"
+  shows "P state"
+  using reachable
+proof (induction rule: dynamic_reachable.induct)
+  case boot
+  then show ?case by (rule on_boot)
+next
+  case (advance old_state new_state)
+  from advance.hyps(2) show ?case
+  proof (cases rule: transition.cases)
+    case (start_join voter new_term candidate)
+    show ?thesis by (rule on_start_join[OF advance.hyps(1) advance.IH start_join(2) start_join(1)])
+  next
+    case (win_election candidate voters)
+    show ?thesis
+      by (rule on_win_election[OF advance.hyps(1) advance.IH win_election(2) win_election(3) win_election(4)
+            win_election(5) win_election(6) win_election(1)])
+  next
+    case (publish leader version new_config voters new_publication_history)
+    show ?thesis
+      by (rule on_publish[OF advance.hyps(1) advance.IH publish(2) publish(3) publish(4) publish(5) publish(6)
+            publish(7) publish(8) publish(1)])
+  next
+    case (accept publication_history node)
+    show ?thesis by (rule on_accept[OF advance.hyps(1) advance.IH accept(2) accept(3) accept(4) accept(1)])
+  next
+    case (commit leader publication_history)
+    show ?thesis
+      by (rule on_commit[OF advance.hyps(1) advance.IH commit(2) commit(3) commit(4) commit(5) commit(6) commit(7)
+            commit(1)])
+  next
+    case (apply_commit node)
+    show ?thesis by (rule on_apply_commit[OF advance.hyps(1) advance.IH apply_commit(2) apply_commit(3) apply_commit(1)])
+  qed
+qed
+
+subsection \<open>Clauses that need no locale machinery\<close>
+
+text \<open>
+  These clauses are preserved by every step with no more than the guard and the update that the induction principle
+  provides, so the induction needs no step locales and the cases close by unfolding the clause. None of them needs another
+  clause.
+\<close>
+
+lemma reachable_accepted_history_published:
+  assumes "dynamic_reachable state"
+  shows "single_state.accepted_history_published state"
+  using assms
+  by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.accepted_history_published_def)
+
+lemma reachable_accepted_term_current:
+  assumes "dynamic_reachable state"
+  shows "single_state.accepted_term_current state"
+  using assms
+  by (induction rule: dynamic_reachable_induct_steps) (auto intro: order_trans less_imp_le simp: single_state.accepted_term_current_def)
+
+lemma reachable_committed_configuration_effective:
+  assumes "dynamic_reachable state"
+  shows "single_state.committed_configuration_effective initial_configuration state"
+  using assms
+  by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.committed_configuration_effective_def effective_config_def)
+
+lemma reachable_election_term_positive:
+  assumes "dynamic_reachable state"
+  shows "single_state.election_term_positive state"
+  using assms
+  by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.election_term_positive_def)
+
+lemma reachable_finite_publications:
+  assumes "dynamic_reachable state"
+  shows "single_state.finite_publications state"
+  using assms
+  by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.finite_publications_def)
+
+lemma reachable_empty_history_unpublished:
+  assumes "dynamic_reachable state"
+  shows "single_state.empty_history_unpublished state"
+  using assms
+  by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.empty_history_unpublished_def)
+
+lemma reachable_committed_published:
+  assumes "dynamic_reachable state"
+  shows "single_state.committed_published state"
+  using assms
+  by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.committed_published_def)
+
+lemma reachable_election_votes_committed_quorum:
+  assumes "dynamic_reachable state"
+  shows "single_state.election_votes_committed_quorum state"
+  using assms
+  by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.election_votes_committed_quorum_def)
+
+lemma reachable_election_votes_accepted_quorum:
+  assumes "dynamic_reachable state"
+  shows "single_state.election_votes_accepted_quorum initial_configuration state"
+  using assms
+  by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.election_votes_accepted_quorum_def)
+
+end
 
 locale transition_step = abstract_model +
   fixes old_state :: abstract_state
@@ -37,7 +252,7 @@ locale start_join_step = transition_step +
   fixes candidate :: node
   fixes vote_term :: nat
   assumes newer: "current_term_of old_state node < vote_term"
-  defines new_state_def: "new_state \<equiv> old_state\<lparr>
+  assumes new_state_def: "new_state = old_state\<lparr>
     current_term_of := (current_term_of old_state)(node := vote_term),
     joins_sent      := insert (node,candidate,vote_term,position_of_tip_of (publications_accepted old_state node)) (joins_sent old_state)
   \<rparr>"
@@ -226,7 +441,7 @@ locale win_election_step = transition_step +
                       (current_term_of old_state candidate)
                       (publications_accepted old_state candidate)
                       voters"
-  defines new_state_def: "new_state \<equiv> old_state\<lparr>
+  assumes new_state_def: "new_state = old_state\<lparr>
     elections_won := (elections_won old_state)((candidate,current_term_of old_state candidate) :=
       Some \<lparr>
         election_votes                   = voters,
@@ -398,7 +613,7 @@ locale publish_step = transition_step +
                       (current_term_of old_state leader)
                       (publications_accepted old_state leader)
                       voters"
-  defines new_publication_def: "new_publication \<equiv> \<lparr>
+  assumes new_publication_def: "new_publication = \<lparr>
     publication_position        = \<lparr>
       position_term    = current_term_of old_state leader,
       position_version = version
@@ -407,8 +622,8 @@ locale publish_step = transition_step +
     publication_config          = new_configuration,
     publication_previous_config = last_committed_configuration_of old_state leader
   \<rparr>"
-  defines publication_history_def: "publication_history \<equiv> new_publication # publications_accepted old_state leader"
-  defines new_state_def: "new_state \<equiv> old_state\<lparr>publications_sent := insert publication_history (publications_sent old_state)\<rparr>"
+  assumes publication_history_def: "publication_history = new_publication # publications_accepted old_state leader"
+  assumes new_state_def: "new_state = old_state\<lparr>publications_sent := insert publication_history (publications_sent old_state)\<rparr>"
 
 context publish_step
 begin
@@ -633,7 +848,7 @@ locale accept_step = transition_step +
   assumes pub: "publication_history \<in> publications_sent old_state"
   assumes cur: "term_of_tip_of publication_history = current_term_of old_state node"
   assumes position: "position_of_tip_of (publications_accepted old_state node) < position_of_tip_of publication_history"
-  defines new_state_def: "new_state \<equiv> old_state\<lparr>
+  assumes new_state_def: "new_state = old_state\<lparr>
     publications_accepted           := (publications_accepted old_state)(node := publication_history),
     last_committed_configuration_of := (last_committed_configuration_of old_state)(node := previous_config_of_tip_of publication_history),
     publish_responses_sent          := insert (node,publication_history) (publish_responses_sent old_state)
@@ -763,11 +978,10 @@ text \<open>
 \<close>
 
 locale commit_step = transition_step +
-  fixes leader :: node
   fixes publication_history :: publication_history
   assumes pub: "publication_history \<in> publications_sent old_state"
   assumes acknowledged: "acknowledged_by_joint_quorum old_state publication_history"
-  defines new_state_def: "new_state \<equiv> old_state\<lparr>publications_committed := insert publication_history (publications_committed old_state)\<rparr>"
+  assumes new_state_def: "new_state = old_state\<lparr>publications_committed := insert publication_history (publications_committed old_state)\<rparr>"
 
 context commit_step
 begin
@@ -829,7 +1043,7 @@ text \<open>
 locale apply_commit_step = transition_step +
   fixes node :: node
   assumes committed: "publications_accepted old_state node \<in> publications_committed old_state"
-  defines new_state_def: "new_state \<equiv> old_state\<lparr>
+  assumes new_state_def: "new_state = old_state\<lparr>
     last_committed_configuration_of := (last_committed_configuration_of old_state)
       (node := config_of_tip_of (publications_accepted old_state node))
   \<rparr>"
@@ -850,186 +1064,736 @@ lemma committed_configuration_effective_apply:
 
 end
 
-subsection \<open>Every reachable state satisfies the invariants\<close>
-
 context abstract_model
 begin
+
+subsection \<open>Clauses that need the step locales\<close>
+
+lemma reachable_response_position_accepted:
+  assumes "dynamic_reachable state"
+  shows "single_state.response_position_accepted state"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case boot
+  interpret now: single_state initial_configuration bootstrapped .
+  show ?case unfolding now.response_position_accepted_def by (simp)
+next
+  case (start_join old_state new_state node candidate vote_term)
+  interpret step: start_join_step initial_configuration old_state new_state node candidate vote_term
+    by unfold_locales (use start_join.hyps in auto)
+  show ?case using start_join.IH unfolding step.old.response_position_accepted_def step.new.response_position_accepted_def
+    by (auto simp: step.new_state_def )
+next
+  case (win_election old_state new_state candidate voters)
+  interpret step: win_election_step initial_configuration old_state new_state candidate voters
+    by unfold_locales (use win_election.hyps in auto)
+  show ?case using win_election.IH unfolding step.old.response_position_accepted_def step.new.response_position_accepted_def
+    by (auto simp: step.new_state_def )
+next
+  case (publish old_state new_state leader version new_config voters new_publication_history)
+  interpret step: publish_step initial_configuration old_state new_state leader version new_config voters "hd new_publication_history" new_publication_history
+    by unfold_locales (use publish.hyps in auto)
+  show ?case using publish.IH unfolding step.old.response_position_accepted_def step.new.response_position_accepted_def
+    by (auto simp: step.new_state_def )
+next
+  case (accept old_state new_state node publication_history)
+  interpret step: accept_step initial_configuration old_state new_state node publication_history
+    by unfold_locales (use accept.hyps in auto)
+  show ?case by (rule step.response_position_accepted_accept[OF accept.IH])
+next
+  case (commit old_state new_state leader publication_history)
+  interpret step: commit_step initial_configuration old_state new_state publication_history
+    by unfold_locales (use commit.hyps in auto)
+  show ?case using commit.IH unfolding step.old.response_position_accepted_def step.new.response_position_accepted_def
+    by (auto simp: step.new_state_def )
+next
+  case (apply_commit old_state new_state node)
+  interpret step: apply_commit_step initial_configuration old_state new_state node
+    by unfold_locales (use apply_commit.hyps in auto)
+  show ?case using apply_commit.IH unfolding step.old.response_position_accepted_def step.new.response_position_accepted_def
+    by (auto simp: step.new_state_def )
+qed
+
+lemma reachable_join_term_current:
+  assumes "dynamic_reachable state"
+  shows "single_state.join_term_current state"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case boot
+  interpret now: single_state initial_configuration bootstrapped .
+  show ?case unfolding now.join_term_current_def by (simp)
+next
+  case (start_join old_state new_state node candidate vote_term)
+  interpret step: start_join_step initial_configuration old_state new_state node candidate vote_term
+    by unfold_locales (use start_join.hyps in auto)
+  show ?case by (rule step.join_term_current_start_join[OF start_join.IH])
+next
+  case (win_election old_state new_state candidate voters)
+  interpret step: win_election_step initial_configuration old_state new_state candidate voters
+    by unfold_locales (use win_election.hyps in auto)
+  show ?case using win_election.IH unfolding step.old.join_term_current_def step.new.join_term_current_def
+    by (auto simp: step.new_state_def )
+next
+  case (publish old_state new_state leader version new_config voters new_publication_history)
+  interpret step: publish_step initial_configuration old_state new_state leader version new_config voters "hd new_publication_history" new_publication_history
+    by unfold_locales (use publish.hyps in auto)
+  show ?case using publish.IH unfolding step.old.join_term_current_def step.new.join_term_current_def
+    by (auto simp: step.new_state_def )
+next
+  case (accept old_state new_state node publication_history)
+  interpret step: accept_step initial_configuration old_state new_state node publication_history
+    by unfold_locales (use accept.hyps in auto)
+  show ?case using accept.IH unfolding step.old.join_term_current_def step.new.join_term_current_def
+    by (auto simp: step.new_state_def )
+next
+  case (commit old_state new_state leader publication_history)
+  interpret step: commit_step initial_configuration old_state new_state publication_history
+    by unfold_locales (use commit.hyps in auto)
+  show ?case using commit.IH unfolding step.old.join_term_current_def step.new.join_term_current_def
+    by (auto simp: step.new_state_def )
+next
+  case (apply_commit old_state new_state node)
+  interpret step: apply_commit_step initial_configuration old_state new_state node
+    by unfold_locales (use apply_commit.hyps in auto)
+  show ?case using apply_commit.IH unfolding step.old.join_term_current_def step.new.join_term_current_def
+    by (auto simp: step.new_state_def )
+qed
+
+lemma reachable_committed_acknowledged:
+  assumes "dynamic_reachable state"
+  shows "single_state.committed_acknowledged initial_configuration state"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case boot
+  interpret now: single_state initial_configuration bootstrapped .
+  show ?case unfolding now.committed_acknowledged_def by (simp add: acknowledged_by_joint_quorum_def)
+next
+  case (start_join old_state new_state node candidate vote_term)
+  interpret step: start_join_step initial_configuration old_state new_state node candidate vote_term
+    by unfold_locales (use start_join.hyps in auto)
+  show ?case using start_join.IH unfolding step.old.committed_acknowledged_def step.new.committed_acknowledged_def
+    by (auto simp: step.new_state_def acknowledged_by_joint_quorum_def)
+next
+  case (win_election old_state new_state candidate voters)
+  interpret step: win_election_step initial_configuration old_state new_state candidate voters
+    by unfold_locales (use win_election.hyps in auto)
+  show ?case using win_election.IH unfolding step.old.committed_acknowledged_def step.new.committed_acknowledged_def
+    by (auto simp: step.new_state_def acknowledged_by_joint_quorum_def)
+next
+  case (publish old_state new_state leader version new_config voters new_publication_history)
+  interpret step: publish_step initial_configuration old_state new_state leader version new_config voters "hd new_publication_history" new_publication_history
+    by unfold_locales (use publish.hyps in auto)
+  show ?case by (rule step.committed_acknowledged_publish[OF publish.IH])
+next
+  case (accept old_state new_state node publication_history)
+  interpret step: accept_step initial_configuration old_state new_state node publication_history
+    by unfold_locales (use accept.hyps in auto)
+  show ?case by (rule step.committed_acknowledged_accept[OF accept.IH])
+next
+  case (commit old_state new_state leader publication_history)
+  interpret step: commit_step initial_configuration old_state new_state publication_history
+    by unfold_locales (use commit.hyps in auto)
+  show ?case by (rule step.committed_acknowledged_certify[OF commit.IH])
+next
+  case (apply_commit old_state new_state node)
+  interpret step: apply_commit_step initial_configuration old_state new_state node
+    by unfold_locales (use apply_commit.hyps in auto)
+  show ?case using apply_commit.IH unfolding step.old.committed_acknowledged_def step.new.committed_acknowledged_def
+    by (auto simp: step.new_state_def acknowledged_by_joint_quorum_def)
+qed
+
+lemma reachable_election_votes_fresh:
+  assumes "dynamic_reachable state"
+  shows "single_state.election_votes_fresh state"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case boot
+  interpret now: single_state initial_configuration bootstrapped .
+  show ?case unfolding now.election_votes_fresh_def by (simp add: fresh_votes_def voted_def)
+next
+  case (start_join old_state new_state node candidate vote_term)
+  interpret step: start_join_step initial_configuration old_state new_state node candidate vote_term
+    by unfold_locales (use start_join.hyps in auto)
+  show ?case by (rule step.election_votes_fresh_start_join[OF start_join.IH])
+next
+  case (win_election old_state new_state candidate voters)
+  interpret step: win_election_step initial_configuration old_state new_state candidate voters
+    by unfold_locales (use win_election.hyps in auto)
+  show ?case by (rule step.election_votes_fresh_win[OF win_election.IH])
+next
+  case (publish old_state new_state leader version new_config voters new_publication_history)
+  interpret step: publish_step initial_configuration old_state new_state leader version new_config voters "hd new_publication_history" new_publication_history
+    by unfold_locales (use publish.hyps in auto)
+  show ?case using publish.IH unfolding step.old.election_votes_fresh_def step.new.election_votes_fresh_def
+    by (auto simp: step.new_state_def fresh_votes_def voted_def)
+next
+  case (accept old_state new_state node publication_history)
+  interpret step: accept_step initial_configuration old_state new_state node publication_history
+    by unfold_locales (use accept.hyps in auto)
+  show ?case using accept.IH unfolding step.old.election_votes_fresh_def step.new.election_votes_fresh_def
+    by (auto simp: step.new_state_def fresh_votes_def voted_def)
+next
+  case (commit old_state new_state leader publication_history)
+  interpret step: commit_step initial_configuration old_state new_state publication_history
+    by unfold_locales (use commit.hyps in auto)
+  show ?case using commit.IH unfolding step.old.election_votes_fresh_def step.new.election_votes_fresh_def
+    by (auto simp: step.new_state_def fresh_votes_def voted_def)
+next
+  case (apply_commit old_state new_state node)
+  interpret step: apply_commit_step initial_configuration old_state new_state node
+    by unfold_locales (use apply_commit.hyps in auto)
+  show ?case using apply_commit.IH unfolding step.old.election_votes_fresh_def step.new.election_votes_fresh_def
+    by (auto simp: step.new_state_def fresh_votes_def voted_def)
+qed
+
+lemma reachable_published_voted_quorum:
+  assumes "dynamic_reachable state"
+  shows "single_state.published_voted_quorum initial_configuration state"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case boot
+  interpret now: single_state initial_configuration bootstrapped .
+  show ?case unfolding now.published_voted_quorum_def by (simp add: voted_def)
+next
+  case (start_join old_state new_state node candidate vote_term)
+  interpret step: start_join_step initial_configuration old_state new_state node candidate vote_term
+    by unfold_locales (use start_join.hyps in auto)
+  show ?case by (rule step.published_voted_quorum_start_join[OF start_join.IH])
+next
+  case (win_election old_state new_state candidate voters)
+  interpret step: win_election_step initial_configuration old_state new_state candidate voters
+    by unfold_locales (use win_election.hyps in auto)
+  show ?case using win_election.IH unfolding step.old.published_voted_quorum_def step.new.published_voted_quorum_def
+    by (auto simp: step.new_state_def voted_def)
+next
+  case (publish old_state new_state leader version new_config voters new_publication_history)
+  interpret step: publish_step initial_configuration old_state new_state leader version new_config voters "hd new_publication_history" new_publication_history
+    by unfold_locales (use publish.hyps in auto)
+  show ?case by (rule step.published_voted_quorum_publish[OF publish.IH])
+next
+  case (accept old_state new_state node publication_history)
+  interpret step: accept_step initial_configuration old_state new_state node publication_history
+    by unfold_locales (use accept.hyps in auto)
+  show ?case using accept.IH unfolding step.old.published_voted_quorum_def step.new.published_voted_quorum_def
+    by (auto simp: step.new_state_def voted_def)
+next
+  case (commit old_state new_state leader publication_history)
+  interpret step: commit_step initial_configuration old_state new_state publication_history
+    by unfold_locales (use commit.hyps in auto)
+  show ?case using commit.IH unfolding step.old.published_voted_quorum_def step.new.published_voted_quorum_def
+    by (auto simp: step.new_state_def voted_def)
+next
+  case (apply_commit old_state new_state node)
+  interpret step: apply_commit_step initial_configuration old_state new_state node
+    by unfold_locales (use apply_commit.hyps in auto)
+  show ?case using apply_commit.IH unfolding step.old.published_voted_quorum_def step.new.published_voted_quorum_def
+    by (auto simp: step.new_state_def voted_def)
+qed
+
+lemma reachable_join_position_covers_responses:
+  assumes "dynamic_reachable state"
+  shows "single_state.join_position_covers_responses state"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case boot
+  interpret now: single_state initial_configuration bootstrapped .
+  show ?case unfolding now.join_position_covers_responses_def by (simp)
+next
+  case (start_join old_state new_state node candidate vote_term)
+  interpret step: start_join_step initial_configuration old_state new_state node candidate vote_term
+    by unfold_locales (use start_join.hyps in auto)
+  show ?case by (rule step.join_position_covers_responses_start_join[OF start_join.IH reachable_response_position_accepted[OF start_join.hyps(1)]])
+next
+  case (win_election old_state new_state candidate voters)
+  interpret step: win_election_step initial_configuration old_state new_state candidate voters
+    by unfold_locales (use win_election.hyps in auto)
+  show ?case using win_election.IH unfolding step.old.join_position_covers_responses_def step.new.join_position_covers_responses_def
+    by (auto simp: step.new_state_def )
+next
+  case (publish old_state new_state leader version new_config voters new_publication_history)
+  interpret step: publish_step initial_configuration old_state new_state leader version new_config voters "hd new_publication_history" new_publication_history
+    by unfold_locales (use publish.hyps in auto)
+  show ?case using publish.IH unfolding step.old.join_position_covers_responses_def step.new.join_position_covers_responses_def
+    by (auto simp: step.new_state_def )
+next
+  case (accept old_state new_state node publication_history)
+  interpret step: accept_step initial_configuration old_state new_state node publication_history
+    by unfold_locales (use accept.hyps in auto)
+  show ?case by (rule step.join_position_covers_responses_accept[OF accept.IH reachable_join_term_current[OF accept.hyps(1)]])
+next
+  case (commit old_state new_state leader publication_history)
+  interpret step: commit_step initial_configuration old_state new_state publication_history
+    by unfold_locales (use commit.hyps in auto)
+  show ?case using commit.IH unfolding step.old.join_position_covers_responses_def step.new.join_position_covers_responses_def
+    by (auto simp: step.new_state_def )
+next
+  case (apply_commit old_state new_state node)
+  interpret step: apply_commit_step initial_configuration old_state new_state node
+    by unfold_locales (use apply_commit.hyps in auto)
+  show ?case using apply_commit.IH unfolding step.old.join_position_covers_responses_def step.new.join_position_covers_responses_def
+    by (auto simp: step.new_state_def )
+qed
+
+lemma reachable_join_one_candidate_per_term:
+  assumes "dynamic_reachable state"
+  shows "single_state.join_one_candidate_per_term state"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case boot
+  interpret now: single_state initial_configuration bootstrapped .
+  show ?case unfolding now.join_one_candidate_per_term_def by (simp)
+next
+  case (start_join old_state new_state node candidate vote_term)
+  interpret step: start_join_step initial_configuration old_state new_state node candidate vote_term
+    by unfold_locales (use start_join.hyps in auto)
+  show ?case by (rule step.join_one_candidate_per_term_start_join[OF start_join.IH reachable_join_term_current[OF start_join.hyps(1)]])
+next
+  case (win_election old_state new_state candidate voters)
+  interpret step: win_election_step initial_configuration old_state new_state candidate voters
+    by unfold_locales (use win_election.hyps in auto)
+  show ?case using win_election.IH unfolding step.old.join_one_candidate_per_term_def step.new.join_one_candidate_per_term_def
+    by (auto simp: step.new_state_def )
+next
+  case (publish old_state new_state leader version new_config voters new_publication_history)
+  interpret step: publish_step initial_configuration old_state new_state leader version new_config voters "hd new_publication_history" new_publication_history
+    by unfold_locales (use publish.hyps in auto)
+  show ?case using publish.IH unfolding step.old.join_one_candidate_per_term_def step.new.join_one_candidate_per_term_def
+    by (auto simp: step.new_state_def )
+next
+  case (accept old_state new_state node publication_history)
+  interpret step: accept_step initial_configuration old_state new_state node publication_history
+    by unfold_locales (use accept.hyps in auto)
+  show ?case using accept.IH unfolding step.old.join_one_candidate_per_term_def step.new.join_one_candidate_per_term_def
+    by (auto simp: step.new_state_def )
+next
+  case (commit old_state new_state leader publication_history)
+  interpret step: commit_step initial_configuration old_state new_state publication_history
+    by unfold_locales (use commit.hyps in auto)
+  show ?case using commit.IH unfolding step.old.join_one_candidate_per_term_def step.new.join_one_candidate_per_term_def
+    by (auto simp: step.new_state_def )
+next
+  case (apply_commit old_state new_state node)
+  interpret step: apply_commit_step initial_configuration old_state new_state node
+    by unfold_locales (use apply_commit.hyps in auto)
+  show ?case using apply_commit.IH unfolding step.old.join_one_candidate_per_term_def step.new.join_one_candidate_per_term_def
+    by (auto simp: step.new_state_def )
+qed
+
+lemma reachable_publications_parent_closed:
+  assumes "dynamic_reachable state"
+  shows "single_state.publications_parent_closed state"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case boot
+  interpret now: single_state initial_configuration bootstrapped .
+  show ?case unfolding now.publications_parent_closed_def by (simp add: parent_closed_def)
+next
+  case (start_join old_state new_state node candidate vote_term)
+  interpret step: start_join_step initial_configuration old_state new_state node candidate vote_term
+    by unfold_locales (use start_join.hyps in auto)
+  show ?case using start_join.IH unfolding step.old.publications_parent_closed_def step.new.publications_parent_closed_def
+    by (auto simp: step.new_state_def parent_closed_def)
+next
+  case (win_election old_state new_state candidate voters)
+  interpret step: win_election_step initial_configuration old_state new_state candidate voters
+    by unfold_locales (use win_election.hyps in auto)
+  show ?case using win_election.IH unfolding step.old.publications_parent_closed_def step.new.publications_parent_closed_def
+    by (auto simp: step.new_state_def parent_closed_def)
+next
+  case (publish old_state new_state leader version new_config voters new_publication_history)
+  interpret step: publish_step initial_configuration old_state new_state leader version new_config voters "hd new_publication_history" new_publication_history
+    by unfold_locales (use publish.hyps in auto)
+  show ?case by (rule step.publications_parent_closed_publish[OF publish.IH reachable_accepted_history_published[OF publish.hyps(1)]])
+next
+  case (accept old_state new_state node publication_history)
+  interpret step: accept_step initial_configuration old_state new_state node publication_history
+    by unfold_locales (use accept.hyps in auto)
+  show ?case using accept.IH unfolding step.old.publications_parent_closed_def step.new.publications_parent_closed_def
+    by (auto simp: step.new_state_def parent_closed_def)
+next
+  case (commit old_state new_state leader publication_history)
+  interpret step: commit_step initial_configuration old_state new_state publication_history
+    by unfold_locales (use commit.hyps in auto)
+  show ?case using commit.IH unfolding step.old.publications_parent_closed_def step.new.publications_parent_closed_def
+    by (auto simp: step.new_state_def parent_closed_def)
+next
+  case (apply_commit old_state new_state node)
+  interpret step: apply_commit_step initial_configuration old_state new_state node
+    by unfold_locales (use apply_commit.hyps in auto)
+  show ?case using apply_commit.IH unfolding step.old.publications_parent_closed_def step.new.publications_parent_closed_def
+    by (auto simp: step.new_state_def parent_closed_def)
+qed
+
+lemma reachable_published_positions_advance:
+  assumes "dynamic_reachable state"
+  shows "single_state.published_positions_advance state"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case boot
+  interpret now: single_state initial_configuration bootstrapped .
+  show ?case unfolding now.published_positions_advance_def by (simp)
+next
+  case (start_join old_state new_state node candidate vote_term)
+  interpret step: start_join_step initial_configuration old_state new_state node candidate vote_term
+    by unfold_locales (use start_join.hyps in auto)
+  show ?case using start_join.IH unfolding step.old.published_positions_advance_def step.new.published_positions_advance_def
+    by (auto simp: step.new_state_def )
+next
+  case (win_election old_state new_state candidate voters)
+  interpret step: win_election_step initial_configuration old_state new_state candidate voters
+    by unfold_locales (use win_election.hyps in auto)
+  show ?case using win_election.IH unfolding step.old.published_positions_advance_def step.new.published_positions_advance_def
+    by (auto simp: step.new_state_def )
+next
+  case (publish old_state new_state leader version new_config voters new_publication_history)
+  interpret step: publish_step initial_configuration old_state new_state leader version new_config voters "hd new_publication_history" new_publication_history
+    by unfold_locales (use publish.hyps in auto)
+  show ?case by (rule step.published_positions_advance_publish[OF publish.IH reachable_accepted_term_current[OF publish.hyps(1)]])
+next
+  case (accept old_state new_state node publication_history)
+  interpret step: accept_step initial_configuration old_state new_state node publication_history
+    by unfold_locales (use accept.hyps in auto)
+  show ?case using accept.IH unfolding step.old.published_positions_advance_def step.new.published_positions_advance_def
+    by (auto simp: step.new_state_def )
+next
+  case (commit old_state new_state leader publication_history)
+  interpret step: commit_step initial_configuration old_state new_state publication_history
+    by unfold_locales (use commit.hyps in auto)
+  show ?case using commit.IH unfolding step.old.published_positions_advance_def step.new.published_positions_advance_def
+    by (auto simp: step.new_state_def )
+next
+  case (apply_commit old_state new_state node)
+  interpret step: apply_commit_step initial_configuration old_state new_state node
+    by unfold_locales (use apply_commit.hyps in auto)
+  show ?case using apply_commit.IH unfolding step.old.published_positions_advance_def step.new.published_positions_advance_def
+    by (auto simp: step.new_state_def )
+qed
+
+lemma reachable_published_terms_positive:
+  assumes "dynamic_reachable state"
+  shows "single_state.published_terms_positive state"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case boot
+  interpret now: single_state initial_configuration bootstrapped .
+  show ?case unfolding now.published_terms_positive_def by (simp)
+next
+  case (start_join old_state new_state node candidate vote_term)
+  interpret step: start_join_step initial_configuration old_state new_state node candidate vote_term
+    by unfold_locales (use start_join.hyps in auto)
+  show ?case using start_join.IH unfolding step.old.published_terms_positive_def step.new.published_terms_positive_def
+    by (auto simp: step.new_state_def )
+next
+  case (win_election old_state new_state candidate voters)
+  interpret step: win_election_step initial_configuration old_state new_state candidate voters
+    by unfold_locales (use win_election.hyps in auto)
+  show ?case using win_election.IH unfolding step.old.published_terms_positive_def step.new.published_terms_positive_def
+    by (auto simp: step.new_state_def )
+next
+  case (publish old_state new_state leader version new_config voters new_publication_history)
+  interpret step: publish_step initial_configuration old_state new_state leader version new_config voters "hd new_publication_history" new_publication_history
+    by unfold_locales (use publish.hyps in auto)
+  show ?case by (rule step.published_terms_positive_publish[OF publish.IH reachable_election_term_positive[OF publish.hyps(1)]])
+next
+  case (accept old_state new_state node publication_history)
+  interpret step: accept_step initial_configuration old_state new_state node publication_history
+    by unfold_locales (use accept.hyps in auto)
+  show ?case using accept.IH unfolding step.old.published_terms_positive_def step.new.published_terms_positive_def
+    by (auto simp: step.new_state_def )
+next
+  case (commit old_state new_state leader publication_history)
+  interpret step: commit_step initial_configuration old_state new_state publication_history
+    by unfold_locales (use commit.hyps in auto)
+  show ?case using commit.IH unfolding step.old.published_terms_positive_def step.new.published_terms_positive_def
+    by (auto simp: step.new_state_def )
+next
+  case (apply_commit old_state new_state node)
+  interpret step: apply_commit_step initial_configuration old_state new_state node
+    by unfold_locales (use apply_commit.hyps in auto)
+  show ?case using apply_commit.IH unfolding step.old.published_terms_positive_def step.new.published_terms_positive_def
+    by (auto simp: step.new_state_def )
+qed
+
+lemma reachable_published_configurations_handed_over:
+  assumes "dynamic_reachable state"
+  shows "single_state.published_configurations_handed_over initial_configuration state"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case boot
+  interpret now: single_state initial_configuration bootstrapped .
+  show ?case unfolding now.published_configurations_handed_over_def by (simp)
+next
+  case (start_join old_state new_state node candidate vote_term)
+  interpret step: start_join_step initial_configuration old_state new_state node candidate vote_term
+    by unfold_locales (use start_join.hyps in auto)
+  show ?case using start_join.IH unfolding step.old.published_configurations_handed_over_def step.new.published_configurations_handed_over_def
+    by (auto simp: step.new_state_def )
+next
+  case (win_election old_state new_state candidate voters)
+  interpret step: win_election_step initial_configuration old_state new_state candidate voters
+    by unfold_locales (use win_election.hyps in auto)
+  show ?case using win_election.IH unfolding step.old.published_configurations_handed_over_def step.new.published_configurations_handed_over_def
+    by (auto simp: step.new_state_def )
+next
+  case (publish old_state new_state leader version new_config voters new_publication_history)
+  interpret step: publish_step initial_configuration old_state new_state leader version new_config voters "hd new_publication_history" new_publication_history
+    by unfold_locales (use publish.hyps in auto)
+  show ?case by (rule step.published_configurations_handed_over_publish[OF publish.IH reachable_committed_configuration_effective[OF publish.hyps(1)]])
+next
+  case (accept old_state new_state node publication_history)
+  interpret step: accept_step initial_configuration old_state new_state node publication_history
+    by unfold_locales (use accept.hyps in auto)
+  show ?case using accept.IH unfolding step.old.published_configurations_handed_over_def step.new.published_configurations_handed_over_def
+    by (auto simp: step.new_state_def )
+next
+  case (commit old_state new_state leader publication_history)
+  interpret step: commit_step initial_configuration old_state new_state publication_history
+    by unfold_locales (use commit.hyps in auto)
+  show ?case by (rule step.published_configurations_handed_over_certify[OF commit.IH])
+next
+  case (apply_commit old_state new_state node)
+  interpret step: apply_commit_step initial_configuration old_state new_state node
+    by unfold_locales (use apply_commit.hyps in auto)
+  show ?case using apply_commit.IH unfolding step.old.published_configurations_handed_over_def step.new.published_configurations_handed_over_def
+    by (auto simp: step.new_state_def )
+qed
+
+lemma reachable_election_history_published:
+  assumes "dynamic_reachable state"
+  shows "single_state.election_history_published state"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case boot
+  interpret now: single_state initial_configuration bootstrapped .
+  show ?case unfolding now.election_history_published_def by (simp)
+next
+  case (start_join old_state new_state node candidate vote_term)
+  interpret step: start_join_step initial_configuration old_state new_state node candidate vote_term
+    by unfold_locales (use start_join.hyps in auto)
+  show ?case using start_join.IH unfolding step.old.election_history_published_def step.new.election_history_published_def
+    by (auto simp: step.new_state_def )
+next
+  case (win_election old_state new_state candidate voters)
+  interpret step: win_election_step initial_configuration old_state new_state candidate voters
+    by unfold_locales (use win_election.hyps in auto)
+  show ?case by (rule step.election_history_published_win[OF win_election.IH reachable_accepted_history_published[OF win_election.hyps(1)]])
+next
+  case (publish old_state new_state leader version new_config voters new_publication_history)
+  interpret step: publish_step initial_configuration old_state new_state leader version new_config voters "hd new_publication_history" new_publication_history
+    by unfold_locales (use publish.hyps in auto)
+  show ?case by (rule step.election_history_published_publish[OF publish.IH])
+next
+  case (accept old_state new_state node publication_history)
+  interpret step: accept_step initial_configuration old_state new_state node publication_history
+    by unfold_locales (use accept.hyps in auto)
+  show ?case using accept.IH unfolding step.old.election_history_published_def step.new.election_history_published_def
+    by (auto simp: step.new_state_def )
+next
+  case (commit old_state new_state leader publication_history)
+  interpret step: commit_step initial_configuration old_state new_state publication_history
+    by unfold_locales (use commit.hyps in auto)
+  show ?case using commit.IH unfolding step.old.election_history_published_def step.new.election_history_published_def
+    by (auto simp: step.new_state_def )
+next
+  case (apply_commit old_state new_state node)
+  interpret step: apply_commit_step initial_configuration old_state new_state node
+    by unfold_locales (use apply_commit.hyps in auto)
+  show ?case using apply_commit.IH unfolding step.old.election_history_published_def step.new.election_history_published_def
+    by (auto simp: step.new_state_def )
+qed
+
+lemma reachable_election_committed_configuration_effective:
+  assumes "dynamic_reachable state"
+  shows "single_state.election_committed_configuration_effective initial_configuration state"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case boot
+  interpret now: single_state initial_configuration bootstrapped .
+  show ?case unfolding now.election_committed_configuration_effective_def by (simp add: effective_config_def)
+next
+  case (start_join old_state new_state node candidate vote_term)
+  interpret step: start_join_step initial_configuration old_state new_state node candidate vote_term
+    by unfold_locales (use start_join.hyps in auto)
+  show ?case using start_join.IH unfolding step.old.election_committed_configuration_effective_def step.new.election_committed_configuration_effective_def
+    by (auto simp: step.new_state_def effective_config_def)
+next
+  case (win_election old_state new_state candidate voters)
+  interpret step: win_election_step initial_configuration old_state new_state candidate voters
+    by unfold_locales (use win_election.hyps in auto)
+  show ?case by (rule step.election_committed_configuration_effective_win[OF win_election.IH reachable_committed_configuration_effective[OF win_election.hyps(1)]])
+next
+  case (publish old_state new_state leader version new_config voters new_publication_history)
+  interpret step: publish_step initial_configuration old_state new_state leader version new_config voters "hd new_publication_history" new_publication_history
+    by unfold_locales (use publish.hyps in auto)
+  show ?case using publish.IH unfolding step.old.election_committed_configuration_effective_def step.new.election_committed_configuration_effective_def
+    by (auto simp: step.new_state_def effective_config_def)
+next
+  case (accept old_state new_state node publication_history)
+  interpret step: accept_step initial_configuration old_state new_state node publication_history
+    by unfold_locales (use accept.hyps in auto)
+  show ?case using accept.IH unfolding step.old.election_committed_configuration_effective_def step.new.election_committed_configuration_effective_def
+    by (auto simp: step.new_state_def effective_config_def)
+next
+  case (commit old_state new_state leader publication_history)
+  interpret step: commit_step initial_configuration old_state new_state publication_history
+    by unfold_locales (use commit.hyps in auto)
+  show ?case by (rule step.election_committed_configuration_effective_certify[OF commit.IH])
+next
+  case (apply_commit old_state new_state node)
+  interpret step: apply_commit_step initial_configuration old_state new_state node
+    by unfold_locales (use apply_commit.hyps in auto)
+  show ?case using apply_commit.IH unfolding step.old.election_committed_configuration_effective_def step.new.election_committed_configuration_effective_def
+    by (auto simp: step.new_state_def effective_config_def)
+qed
+subsection \<open>Clauses that need each other or a derived fact\<close>
+
+lemma reachable_published_after_election_and_published_chain:
+  assumes "dynamic_reachable state"
+  shows "single_state.published_after_election state \<and> single_state.published_chain state"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case boot
+  interpret now: single_state initial_configuration bootstrapped .
+  show ?case unfolding now.published_after_election_def now.published_chain_def by simp
+next
+  case (start_join old_state new_state node candidate vote_term)
+  interpret step: start_join_step initial_configuration old_state new_state node candidate vote_term
+    by unfold_locales (use start_join.hyps in auto)
+  show ?case using start_join.IH unfolding step.old.published_after_election_def step.new.published_after_election_def step.old.published_chain_def step.new.published_chain_def
+    by (auto simp: step.new_state_def )
+next
+  case (win_election old_state new_state candidate voters)
+  interpret step: win_election_step initial_configuration old_state new_state candidate voters
+    by unfold_locales (use win_election.hyps in auto)
+  show ?case using win_election.IH step.published_after_election_win[OF conjunct1[OF win_election.IH]]
+    unfolding step.old.published_chain_def step.new.published_chain_def by (auto simp: step.new_state_def)
+next
+  case (publish old_state new_state leader version new_config voters new_publication_history)
+  interpret step: publish_step initial_configuration old_state new_state leader version new_config voters "hd new_publication_history" new_publication_history
+    by unfold_locales (use publish.hyps in auto)
+  show ?case using step.published_after_election_publish[OF reachable_finite_publications[OF publish.hyps(1)] conjunct2[OF publish.IH] conjunct1[OF publish.IH]]
+    step.published_chain_publish[OF reachable_finite_publications[OF publish.hyps(1)] conjunct2[OF publish.IH] conjunct1[OF publish.IH]] by blast
+next
+  case (accept old_state new_state node publication_history)
+  interpret step: accept_step initial_configuration old_state new_state node publication_history
+    by unfold_locales (use accept.hyps in auto)
+  show ?case using accept.IH unfolding step.old.published_after_election_def step.new.published_after_election_def step.old.published_chain_def step.new.published_chain_def
+    by (auto simp: step.new_state_def )
+next
+  case (commit old_state new_state leader publication_history)
+  interpret step: commit_step initial_configuration old_state new_state publication_history
+    by unfold_locales (use commit.hyps in auto)
+  show ?case using commit.IH unfolding step.old.published_after_election_def step.new.published_after_election_def step.old.published_chain_def step.new.published_chain_def
+    by (auto simp: step.new_state_def )
+next
+  case (apply_commit old_state new_state node)
+  interpret step: apply_commit_step initial_configuration old_state new_state node
+    by unfold_locales (use apply_commit.hyps in auto)
+  show ?case using apply_commit.IH unfolding step.old.published_after_election_def step.new.published_after_election_def step.old.published_chain_def step.new.published_chain_def
+    by (auto simp: step.new_state_def )
+qed
+
+lemma reachable_published_after_election:
+  assumes "dynamic_reachable state"
+  shows "single_state.published_after_election state"
+  using conjunct1[OF reachable_published_after_election_and_published_chain[OF assms]] .
+
+lemma reachable_published_chain:
+  assumes "dynamic_reachable state"
+  shows "single_state.published_chain state"
+  using conjunct2[OF reachable_published_after_election_and_published_chain[OF assms]] .
+
+lemma reachable_election_history_older:
+  assumes "dynamic_reachable state"
+  shows "single_state.election_history_older state"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case boot
+  interpret now: single_state initial_configuration bootstrapped .
+  show ?case unfolding now.election_history_older_def by simp
+next
+  case (start_join old_state new_state node candidate vote_term)
+  interpret step: start_join_step initial_configuration old_state new_state node candidate vote_term
+    by unfold_locales (use start_join.hyps in auto)
+  show ?case using start_join.IH unfolding step.old.election_history_older_def step.new.election_history_older_def
+    by (auto simp: step.new_state_def )
+next
+  case (win_election old_state new_state candidate voters)
+  interpret step: win_election_step initial_configuration old_state new_state candidate voters
+    by unfold_locales (use win_election.hyps in auto)
+  have base: "term_of_tip_of (publications_accepted old_state candidate) < current_term_of old_state candidate"
+    by (rule step.new_election_base[OF reachable_accepted_history_published[OF win_election.hyps(1)]
+          reachable_accepted_term_current[OF win_election.hyps(1)] reachable_join_one_candidate_per_term[OF win_election.hyps(1)]
+          reachable_published_voted_quorum[OF win_election.hyps(1)] reachable_published_after_election[OF win_election.hyps(1)]])
+  show ?case by (rule step.election_history_older_win[OF win_election.IH base])
+next
+  case (publish old_state new_state leader version new_config voters new_publication_history)
+  interpret step: publish_step initial_configuration old_state new_state leader version new_config voters "hd new_publication_history" new_publication_history
+    by unfold_locales (use publish.hyps in auto)
+  show ?case using publish.IH unfolding step.old.election_history_older_def step.new.election_history_older_def
+    by (auto simp: step.new_state_def )
+next
+  case (accept old_state new_state node publication_history)
+  interpret step: accept_step initial_configuration old_state new_state node publication_history
+    by unfold_locales (use accept.hyps in auto)
+  show ?case using accept.IH unfolding step.old.election_history_older_def step.new.election_history_older_def
+    by (auto simp: step.new_state_def )
+next
+  case (commit old_state new_state leader publication_history)
+  interpret step: commit_step initial_configuration old_state new_state publication_history
+    by unfold_locales (use commit.hyps in auto)
+  show ?case using commit.IH unfolding step.old.election_history_older_def step.new.election_history_older_def
+    by (auto simp: step.new_state_def )
+next
+  case (apply_commit old_state new_state node)
+  interpret step: apply_commit_step initial_configuration old_state new_state node
+    by unfold_locales (use apply_commit.hyps in auto)
+  show ?case using apply_commit.IH unfolding step.old.election_history_older_def step.new.election_history_older_def
+    by (auto simp: step.new_state_def )
+qed
+subsection \<open>Every reachable state satisfies the invariants\<close>
 
 lemma dynamic_invariants:
   assumes "dynamic_reachable abstract_state"
   shows "single_state.messages_ok initial_configuration abstract_state
          \<and> single_state.publications_ok initial_configuration abstract_state
          \<and> single_state.leadership_ok initial_configuration abstract_state"
-  using assms
-proof (induction rule: dynamic_reachable.induct)
-  case boot
-  interpret now: single_state initial_configuration bootstrapped .
-  show ?case
-    unfolding now.messages_ok_defs now.publications_ok_defs now.leadership_ok_defs
-    by (simp add: bootstrapped_def effective_config_def parent_closed_def)
-next
-  case (advance abstract_state next_abstract_state)
+proof -
   interpret now: single_state initial_configuration abstract_state .
-  from advance.IH have messages_ok_fact: "now.messages_ok" and publications_ok_fact: "now.publications_ok" and leadership_ok_fact: "now.leadership_ok" by auto
-  from advance.hyps(2) show ?case
-  proof (cases rule: transition.cases)
-    case (start_join voter new_term candidate)
-    interpret step: start_join_step initial_configuration abstract_state next_abstract_state voter candidate new_term
-      by unfold_locales (rule start_join(2) | simp add: start_join(1))+
-    have "step.new.leadership_ok"
-      using start_join(1) leadership_ok_fact
-        step.election_votes_fresh_start_join[OF now.leadership_ok_election_votes_fresh[OF leadership_ok_fact]]
-        step.published_voted_quorum_start_join[OF now.leadership_ok_published_voted_quorum[OF leadership_ok_fact]]
-      unfolding now.leadership_ok_defs step.new.leadership_ok_defs by auto
-    moreover have "step.new.messages_ok"
-      using start_join(1) messages_ok_fact
-        step.accepted_term_current_start_join[OF now.messages_ok_accepted_term_current[OF messages_ok_fact]]
-        step.join_term_current_start_join[OF now.messages_ok_join_term_current[OF messages_ok_fact]]
-        step.join_position_covers_responses_start_join[OF now.messages_ok_join_position_covers_responses[OF messages_ok_fact]
-          now.messages_ok_response_position_accepted[OF messages_ok_fact]]
-        step.join_one_candidate_per_term_start_join[OF now.messages_ok_join_one_candidate_per_term[OF messages_ok_fact]
-          now.messages_ok_join_term_current[OF messages_ok_fact]]
-        step.election_term_positive_start_join[OF now.messages_ok_election_term_positive[OF messages_ok_fact]]
-      unfolding now.messages_ok_def step.new.messages_ok_def now.accepted_history_published_def
-        step.new.accepted_history_published_def now.committed_configuration_effective_def
-        step.new.committed_configuration_effective_def now.response_position_accepted_def
-        step.new.response_position_accepted_def by auto
-    moreover have "step.new.publications_ok"
-      using publications_ok_fact unfolding now.publications_ok_defs step.new.publications_ok_defs acknowledged_by_joint_quorum_def
-      by (simp add: step.unchanged_by_start_join)
-    ultimately show ?thesis by blast
-  next
-    case (win_election candidate voters)
-    interpret step: win_election_step initial_configuration abstract_state next_abstract_state candidate voters
-      by unfold_locales (rule win_election(2) win_election(3) win_election(4) win_election(5) win_election(6) | simp add: win_election(1))+
-    have base: "term_of_tip_of (publications_accepted abstract_state candidate) < current_term_of abstract_state candidate"
-      by (rule step.new_election_base[OF now.messages_ok_accepted_history_published[OF messages_ok_fact]
-            now.messages_ok_accepted_term_current[OF messages_ok_fact] now.messages_ok_join_one_candidate_per_term[OF messages_ok_fact]
-            now.leadership_ok_published_voted_quorum[OF leadership_ok_fact] now.leadership_ok_published_after_election[OF leadership_ok_fact]])
-    have "step.new.messages_ok"
-      using win_election(1) messages_ok_fact step.election_term_positive_win[OF now.messages_ok_election_term_positive[OF messages_ok_fact]]
-      unfolding now.messages_ok_defs step.new.messages_ok_defs by auto
-    moreover have "step.new.leadership_ok"
-      using win_election(1) leadership_ok_fact
-        step.election_history_published_win[OF now.leadership_ok_election_history_published[OF leadership_ok_fact]
-          now.messages_ok_accepted_history_published[OF messages_ok_fact]]
-        step.election_history_older_win[OF now.leadership_ok_election_history_older[OF leadership_ok_fact] base]
-        step.election_committed_configuration_effective_win[OF now.leadership_ok_election_committed_configuration_effective[OF leadership_ok_fact]
-          now.messages_ok_committed_configuration_effective[OF messages_ok_fact]]
-        step.election_votes_committed_quorum_win[OF now.leadership_ok_election_votes_committed_quorum[OF leadership_ok_fact]]
-        step.election_votes_accepted_quorum_win[OF now.leadership_ok_election_votes_accepted_quorum[OF leadership_ok_fact]]
-        step.election_votes_fresh_win[OF now.leadership_ok_election_votes_fresh[OF leadership_ok_fact]]
-        step.published_after_election_win[OF now.leadership_ok_published_after_election[OF leadership_ok_fact]]
-      unfolding now.leadership_ok_defs step.new.leadership_ok_defs fresh_votes_def voted_def by auto
-    moreover have "step.new.publications_ok"
-      using publications_ok_fact unfolding now.publications_ok_defs step.new.publications_ok_defs acknowledged_by_joint_quorum_def
-      by (simp add: step.unchanged_by_win)
-    ultimately show ?thesis by blast
-  next
-    case (publish leader version new_config voters new_publication_history)
-    interpret step: publish_step initial_configuration abstract_state next_abstract_state leader version new_config voters
-        "hd new_publication_history" new_publication_history
-      by unfold_locales (rule publish(2) publish(3) publish(4) publish(5) publish(6) publish(7) | simp add: publish(8) publish(1))+
-    have "step.new.messages_ok"
-      using publish(1) messages_ok_fact unfolding now.messages_ok_defs step.new.messages_ok_defs by auto
-    moreover have "step.new.publications_ok"
-      using step.finite_publications_publish[OF now.publications_ok_finite_publications[OF publications_ok_fact]]
-        step.empty_history_unpublished_publish[OF now.publications_ok_empty_history_unpublished[OF publications_ok_fact]]
-        step.publications_parent_closed_publish[OF now.publications_ok_publications_parent_closed[OF publications_ok_fact]
-          now.messages_ok_accepted_history_published[OF messages_ok_fact]]
-        step.published_positions_advance_publish[OF now.publications_ok_published_positions_advance[OF publications_ok_fact]
-          now.messages_ok_accepted_term_current[OF messages_ok_fact]]
-        step.published_terms_positive_publish[OF now.publications_ok_published_terms_positive[OF publications_ok_fact]
-          now.messages_ok_election_term_positive[OF messages_ok_fact]]
-        step.published_configurations_handed_over_publish[OF now.publications_ok_published_configurations_handed_over[OF publications_ok_fact]
-          now.messages_ok_committed_configuration_effective[OF messages_ok_fact]]
-        step.committed_published_publish[OF now.publications_ok_committed_published[OF publications_ok_fact]]
-        step.committed_acknowledged_publish[OF now.publications_ok_committed_acknowledged[OF publications_ok_fact]]
-      unfolding step.new.publications_ok_def by blast
-    moreover have "step.new.leadership_ok"
-      using publish(1) leadership_ok_fact
-        step.election_history_published_publish[OF now.leadership_ok_election_history_published[OF leadership_ok_fact]]
-        step.finite_publications_publish[OF now.leadership_ok_finite_publications[OF leadership_ok_fact]]
-        step.published_chain_publish[OF now.leadership_ok_finite_publications[OF leadership_ok_fact]
-          now.leadership_ok_published_chain[OF leadership_ok_fact] now.leadership_ok_published_after_election[OF leadership_ok_fact]]
-        step.published_after_election_publish[OF now.leadership_ok_finite_publications[OF leadership_ok_fact]
-          now.leadership_ok_published_chain[OF leadership_ok_fact] now.leadership_ok_published_after_election[OF leadership_ok_fact]]
-        step.published_voted_quorum_publish[OF now.leadership_ok_published_voted_quorum[OF leadership_ok_fact]]
-      unfolding now.leadership_ok_defs step.new.leadership_ok_defs fresh_votes_def voted_def by (auto simp del: split_paired_All)
-    ultimately show ?thesis by blast
-  next
-    case (accept publication_history node)
-    interpret step: accept_step initial_configuration abstract_state next_abstract_state node publication_history
-      by unfold_locales (rule accept(2) accept(3) accept(4) | simp add: accept(1))+
-    have "step.new.publications_ok"
-      using publications_ok_fact
-        step.committed_acknowledged_accept[OF now.publications_ok_committed_acknowledged[OF publications_ok_fact]]
-      unfolding now.publications_ok_defs step.new.publications_ok_defs by auto
-    moreover have "step.new.messages_ok"
-      using messages_ok_fact
-        step.accepted_history_published_accept[OF now.messages_ok_accepted_history_published[OF messages_ok_fact]]
-        step.accepted_term_current_accept[OF now.messages_ok_accepted_term_current[OF messages_ok_fact]]
-        step.committed_configuration_effective_accept[OF now.messages_ok_committed_configuration_effective[OF messages_ok_fact]]
-        step.response_position_accepted_accept[OF now.messages_ok_response_position_accepted[OF messages_ok_fact]]
-        step.join_position_covers_responses_accept[OF now.messages_ok_join_position_covers_responses[OF messages_ok_fact]
-          now.messages_ok_join_term_current[OF messages_ok_fact]]
-      unfolding now.messages_ok_def step.new.messages_ok_def now.accepted_history_published_def step.new.accepted_history_published_def
-        now.join_term_current_def step.new.join_term_current_def now.join_one_candidate_per_term_def
-        step.new.join_one_candidate_per_term_def now.election_term_positive_def step.new.election_term_positive_def
-      by (auto simp: step.unchanged_by_accept)
-    moreover have "step.new.leadership_ok"
-      using leadership_ok_fact unfolding now.leadership_ok_defs step.new.leadership_ok_defs fresh_votes_def voted_def
-      by (simp add: step.unchanged_by_accept)
-    ultimately show ?thesis by blast
-  next
-    case (commit leader publication_history)
-    interpret step: commit_step initial_configuration abstract_state next_abstract_state leader publication_history
-      by unfold_locales (rule commit(4) commit(7) | simp add: commit(1))+
-    have "step.new.messages_ok"
-      using messages_ok_fact
-        step.committed_configuration_effective_certify[OF now.messages_ok_committed_configuration_effective[OF messages_ok_fact]]
-      unfolding now.messages_ok_def step.new.messages_ok_def now.committed_configuration_effective_def step.new.committed_configuration_effective_def
-        now.accepted_history_published_def step.new.accepted_history_published_def now.accepted_term_current_def
-        step.new.accepted_term_current_def now.response_position_accepted_def step.new.response_position_accepted_def
-        now.join_term_current_def step.new.join_term_current_def now.join_position_covers_responses_def
-        step.new.join_position_covers_responses_def now.join_one_candidate_per_term_def step.new.join_one_candidate_per_term_def
-        now.election_term_positive_def step.new.election_term_positive_def
-      by (auto simp: step.new_state_def)
-    moreover have "step.new.leadership_ok"
-      using leadership_ok_fact
-        step.election_committed_configuration_effective_certify[OF now.leadership_ok_election_committed_configuration_effective[OF leadership_ok_fact]]
-      unfolding now.leadership_ok_defs step.new.leadership_ok_defs fresh_votes_def voted_def by (auto simp: step.new_state_def)
-    moreover have "step.new.publications_ok"
-      using publications_ok_fact
-        step.published_configurations_handed_over_certify[OF now.publications_ok_published_configurations_handed_over[OF publications_ok_fact]]
-        step.committed_published_certify[OF now.publications_ok_committed_published[OF publications_ok_fact]]
-        step.committed_acknowledged_certify[OF now.publications_ok_committed_acknowledged[OF publications_ok_fact]]
-      unfolding now.publications_ok_defs step.new.publications_ok_defs by (auto simp: step.new_state_def)
-    ultimately show ?thesis by blast
-  next
-    case (apply_commit node)
-    interpret step: apply_commit_step initial_configuration abstract_state next_abstract_state node
-      by unfold_locales (rule apply_commit(2) | simp add: apply_commit(1))+
-    have "step.new.messages_ok"
-      using messages_ok_fact
-        step.committed_configuration_effective_apply[OF now.messages_ok_committed_configuration_effective[OF messages_ok_fact]]
-      unfolding now.messages_ok_def step.new.messages_ok_def now.committed_configuration_effective_def step.new.committed_configuration_effective_def
-        now.accepted_history_published_def step.new.accepted_history_published_def now.accepted_term_current_def
-        step.new.accepted_term_current_def now.response_position_accepted_def step.new.response_position_accepted_def
-        now.join_term_current_def step.new.join_term_current_def now.join_position_covers_responses_def
-        step.new.join_position_covers_responses_def now.join_one_candidate_per_term_def step.new.join_one_candidate_per_term_def
-        now.election_term_positive_def step.new.election_term_positive_def
-      by (auto simp: step.new_state_def)
-    moreover have "step.new.publications_ok"
-      using publications_ok_fact unfolding now.publications_ok_defs step.new.publications_ok_defs acknowledged_by_joint_quorum_def
-      by (auto simp: step.new_state_def)
-    moreover have "step.new.leadership_ok"
-      using leadership_ok_fact unfolding now.leadership_ok_defs step.new.leadership_ok_defs fresh_votes_def voted_def
-      by (auto simp: step.new_state_def)
-    ultimately show ?thesis by blast
-  qed
+  have "now.messages_ok"
+    unfolding now.messages_ok_def
+    using reachable_accepted_history_published[OF assms]
+      reachable_accepted_term_current[OF assms]
+      reachable_committed_configuration_effective[OF assms]
+      reachable_response_position_accepted[OF assms]
+      reachable_join_term_current[OF assms]
+      reachable_join_position_covers_responses[OF assms]
+      reachable_join_one_candidate_per_term[OF assms]
+      reachable_election_term_positive[OF assms] by blast
+  moreover have "now.publications_ok"
+    unfolding now.publications_ok_def
+    using reachable_finite_publications[OF assms]
+      reachable_empty_history_unpublished[OF assms]
+      reachable_publications_parent_closed[OF assms]
+      reachable_published_positions_advance[OF assms]
+      reachable_published_terms_positive[OF assms]
+      reachable_published_configurations_handed_over[OF assms]
+      reachable_committed_published[OF assms]
+      reachable_committed_acknowledged[OF assms] by blast
+  moreover have "now.leadership_ok"
+    unfolding now.leadership_ok_def
+    using reachable_election_history_published[OF assms]
+      reachable_election_history_older[OF assms]
+      reachable_election_committed_configuration_effective[OF assms]
+      reachable_election_votes_committed_quorum[OF assms]
+      reachable_election_votes_accepted_quorum[OF assms]
+      reachable_election_votes_fresh[OF assms]
+      reachable_finite_publications[OF assms]
+      reachable_published_after_election[OF assms]
+      reachable_published_voted_quorum[OF assms]
+      reachable_published_chain[OF assms] by blast
+  ultimately show ?thesis by blast
 qed
-
 
 end
 

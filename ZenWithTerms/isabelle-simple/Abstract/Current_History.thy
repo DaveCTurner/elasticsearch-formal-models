@@ -473,7 +473,7 @@ next
     show ?thesis using bounded_next published_next accepted_next unfolding step.new.current_published_history_ok_def by simp
   next
     case (commit leader publication_history)
-    interpret step: commit_step initial_configuration abstract_state next_abstract_state leader publication_history
+    interpret step: commit_step initial_configuration abstract_state next_abstract_state publication_history
       by unfold_locales (rule commit(4) commit(7) | simp add: commit(1))+
     show ?thesis
       using advance.IH unfolding now.current_published_history_ok_defs step.new.current_published_history_ok_defs active_leader_def

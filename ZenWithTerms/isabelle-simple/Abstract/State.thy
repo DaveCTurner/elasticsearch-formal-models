@@ -328,6 +328,35 @@ definition bootstrapped :: "abstract_state" where
     publications_committed          = {}
   \<rparr>"
 
+text \<open>
+  The fields of the bootstrapped state, for proofs about states that are reachable.
+\<close>
+
+lemma bootstrapped_current_term_of [simp]: "current_term_of bootstrapped = (\<lambda>_. 0)"
+  by (simp add: bootstrapped_def)
+
+lemma bootstrapped_joins_sent [simp]: "joins_sent bootstrapped = {}"
+  by (simp add: bootstrapped_def)
+
+lemma bootstrapped_elections_won [simp]: "elections_won bootstrapped = (\<lambda>_. None)"
+  by (simp add: bootstrapped_def)
+
+lemma bootstrapped_publications_sent [simp]: "publications_sent bootstrapped = {}"
+  by (simp add: bootstrapped_def)
+
+lemma bootstrapped_publications_accepted [simp]: "publications_accepted bootstrapped = (\<lambda>_. [])"
+  by (simp add: bootstrapped_def)
+
+lemma bootstrapped_last_committed_configuration_of [simp]:
+  "last_committed_configuration_of bootstrapped = (\<lambda>_. initial_configuration)"
+  by (simp add: bootstrapped_def)
+
+lemma bootstrapped_publish_responses_sent [simp]: "publish_responses_sent bootstrapped = {}"
+  by (simp add: bootstrapped_def)
+
+lemma bootstrapped_publications_committed [simp]: "publications_committed bootstrapped = {}"
+  by (simp add: bootstrapped_def)
+
 inductive dynamic_reachable :: "abstract_state \<Rightarrow> bool" where
   boot: "initial_configuration \<noteq> {} \<Longrightarrow> dynamic_reachable bootstrapped"
 | advance: "dynamic_reachable abstract_state \<Longrightarrow> transition 
