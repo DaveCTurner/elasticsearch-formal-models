@@ -1,6 +1,6 @@
 # Blob container (BC)
 
-Status: partly modelled (a write has the outcomes success, failure without effect and failure after taking effect, M7.1; the other operations one outcome). Shared object. Per-row status: [status.md](status.md).
+Status: partly modelled (a write has the outcomes success, failure without effect and failure after taking effect, M7.1; a read may also fail, M12.2; the other operations one outcome). Shared object. Per-row status: [status.md](status.md).
 
 ## Java
 
@@ -18,7 +18,7 @@ The map from blob path to content. No subsystem changes it except through the op
 | --- | --- |
 | `write_blob(name, content, fail_if_already_exists)` (not atomic: `writeBlob`, `writeMetadataBlob` with `atomic` false) | success; `Already_exists` (create-if-absent of an existing blob, store unchanged); failed without effect; took effect but reported failure; failed and left a partial blob (`partial_content`, JAVA-4) under the name, only for a name that did not exist |
 | `write_blob_atomic(name, content, fail_if_already_exists)` (`writeBlobAtomic`, `writeMetadataBlob` with `atomic` true) | the same without the partial outcome. The root generation blob `index-<generation>` is written this way (`writeAtomic`), as is the numeric shard generation |
-| `read_blob(name)` | the content, or `No_such_blob` |
+| `read_blob(name)` | the content, or `No_such_blob`; `read_blob_failed(name)`: `Read_failed`, the store unchanged (a read that overlaps an overwrite: the file store's delete-then-write window, `BlobVersionMismatchException`, a short blob the checksum rejects; M12.2) |
 | `blob_exists(name)` | present or absent |
 | `list_blobs_by_prefix(prefix)` | the set of present names with that prefix; stale views are allowed outside the recovery path (A8) |
 | `delete_blobs_ignoring_if_not_exists(names)` | success: every named blob absent afterwards; failure (`Delete_failed`): any subset of the named blobs removed (none, some or all), the rest untouched (M7.2) |
@@ -31,8 +31,7 @@ None. It is a passive object.
 
 - **BC-G1 (frame).** An operation changes only the blobs it names. Every other blob keeps its content
   and its presence.
-- **BC-G2 (atomic overwrite and read).** An overwriting write is atomic, and a read returns the content
-  of one version, never a mixture (A9). The `BlobVersionMismatchException` case is not modelled.
+- **BC-G2 (whole contents; a read fails cleanly).** The store holds one complete content per name at every step, and a successful read returns that content (`read_blob`, `read_blob_response`). A read that overlaps an overwrite fails cleanly and changes nothing (`read_blob_failed`, `Read_failed`): the Java throws `NoSuchFileException` (the file store between its delete and its write), `CorruptIndexException` from the footer checksum (a short blob) or `BlobVersionMismatchException` (a resumed read on a cloud store that finds another version). The model lets any read fail so; the only reader of an overwritable blob it models is the restore, and a failed read ends the run (`restore_read_fails`): the run's footprint shrinks and nothing else changes, so RS-G2 (`restore_protects_present`) and the marker discipline are untouched (`restore_finish_guarantee`). The overwrite itself: on the file store a failed overwrite can destroy the old blob (`write_blob_overwriting`: removed, or short); that is not modelled for the finalize's rewrite, A23 (the finalize's failure rule keeps the old blob, `finalize_write_metadata_blob_failed`). Other writers of a name that may exist (the shard snapshotter's derived `snap-S`, the delete) never meet an existing blob in the model (their guards say absent), so `write_blob` has no destructive overwrite.
 - **BC-G3 (write-once for create-if-absent).** A create-if-absent write of an existing blob does not
   change it, whatever the outcome and whether the existing blob is complete or partial (`write_blob_create_if_absent_exists`).
 - **BC-G6 (a partial blob is only a failed create).** A write that leaves a partial blob reports failure and found no blob under the name (`write_blob_store_cases`, `write_blob_failed`); it never changes an existing blob (an overwrite is atomic, A9). Hence no step turns a complete blob into a partial one (`complete_blobs_stay`), and a blob is referenced only after its writer was told success (`written_before_referenced`).
@@ -92,6 +91,6 @@ operations late, and the container does not distinguish it from any other.
 
 - `FsBlobContainer.writeBlob` and `writeMetadataBlob(atomic=false)` write straight to the final file, so a failure (or a crash) part-way leaves a truncated blob under its final name. Every blob but the root generation blob and the numeric shard generation is written this way: data blobs (`writeBlob`), `snap-`, `meta-`, index metadata, shard-level `snap-` and the uuid-named shard generation blobs (`ChecksumBlobStoreFormat.write` passes `atomic=false`).
 - `writeMetadataBlob(atomic=true)` (`BlobStoreRepository.writeAtomic`: the root generation blob `index-N`, `index.latest`, the numeric shard generation) writes a temporary file and moves it with a hard link that fails if the target exists, so no partial blob appears under the final name. The cloud containers (S3, GCS, Azure) make an object visible only when its upload completes, so they have no partial blob at all.
-- `FsBlobContainer.writeBlob` with `failIfAlreadyExists=false` over an existing blob deletes it and writes it again: on the file system an overwrite is not atomic and can leave a missing or partial blob where a complete one stood. The model keeps A9 (an overwrite is atomic); the Java behaviour that breaks it is the file-system overwrite of a blob a restore or a reader holds, which only a retried finalize of the same snapshot uuid or a stale writer performs. Reported to the coordinator as a note on JAVA-5, not as a new issue.
+- `FsBlobContainer.writeBlob` with `failIfAlreadyExists=false` over an existing blob deletes it and writes it again: on the file system an overwrite is not atomic and can leave a missing or partial blob where a complete one stood. M12.2: the window is modelled as a failed read (BC-G2); the destructive failure of the rewrite is excluded by A23 and reported to the coordinator as a Java candidate (the re-run of the finalize writes before it reads the data it adopted).
 
 M7.4 (D105, A17): `land_blob` is the late effect of a create-if-absent write reported failed (used by the root protocol only); the other blob kinds are not modelled landing late.

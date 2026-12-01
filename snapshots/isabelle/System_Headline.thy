@@ -41,7 +41,8 @@ text \<open>
     One cluster writes the repository (A4), and cluster-state updates are linearizable
     compare-and-set (A2), so one task is one step and the write slot has one holder.
   \<^item> A9 and JAVA-4: a write that creates a blob on a store that is not atomic may fail and leave a partial
-    blob, and the overwrite of an existing blob is atomic. The root generation blob is written atomically.
+    blob, and the rewrite of an existing metadata blob never loses the old one (A23: the file store's overwrite
+    deletes and writes again, and a read that overlaps it fails cleanly). The root generation blob is written atomically.
     A blob is referenced only after its writer was told success (@{text written_before_referenced}).
   \<^item> A1: nobody outside Elasticsearch changes a blob, and a successful write stays durable. A5, A6, A7
     keep the model keyed by snapshot and index ids, make a shard upload faithful or failed, and keep
@@ -52,8 +53,8 @@ text \<open>
     delete preserves every index id an entry names (the event carries @{text "preserved = entry_indices"}).
     The create's guard @{const create_indices_ok} says that it resolves index names against the safe data
     current when its task runs, and @{text create_name_ok} that it refuses a name already in the data.
-  \<^item> A9: an overwriting write of a metadata blob and every read is atomic, and any version of a
-    snapshot's metadata is valid. A10: a remote reader finds a root by listing and takes the
+  \<^item> A9: the store holds whole contents at every step, a read returns one of them or fails (a failed read
+    ends a restore and writes nothing), and any version of a snapshot's metadata is valid. A10: a remote reader finds a root by listing and takes the
     highest root blob; the headline theorems of this theory are about the safe generation, and the
     theorem about what a remote reader observed (@{text remote_observed_snapshot_restorable}, with
     the reader as a world beside the system, A18: the read finds the data that the listing showed) is

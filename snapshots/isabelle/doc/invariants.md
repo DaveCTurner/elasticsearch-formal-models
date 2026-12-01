@@ -160,7 +160,7 @@ A guard in a rule removes steps; it is an assumption about the environment, not 
 | --- | --- |
 | A2 cluster-state updates are linearizable CAS (a superseded master's task fails) | `link_register_safe`, `link_finalize_slot`, `link_delete_slot`, `link_expected_safe` (one task = one step; one write slot) |
 | A3 fresh UUIDs, snapshot ids, index ids | `live_entries_created`, `link_entries_minted`, `live_minted`, `link_store_minted`, `link_generations_chosen`, `link_rewrites_fresh`, L1a, L1b, L3 |
-| A9 overwriting writes and reads are atomic; any version of a snapshot's metadata is valid (JAVA-5) | `link_store_typed`, `link_store`, the restore's closure |
+| A9 an overwritten blob holds whole content at every step, any version of a snapshot's metadata is valid (JAVA-5); a read may fail (M12.2); A23 a failed rewrite keeps the old blob | `link_store_typed`, `link_store`, the restore's closure, `finalizer_fault_step_store` |
 | A11 / JAVA-10 delete-side fix: the commit preserves the entries' index ids; creates resolve against the current safe data | L3 `dropping_containers`, `link_runs_minted`, `create_indices_ok` |
 | JAVA-6 root generation resolved before writes (the metadata check holds) | `link_expected_safe`, `link_root_data`, `link_old_data` |
 | JAVA-8 snapshot id generated afresh at the task | `live_entries_created`, L1b, `live_delete_listed` |
