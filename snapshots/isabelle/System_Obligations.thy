@@ -139,11 +139,18 @@ proof -
     and guarantee: "system_guarantee sys" and not_shard: "Shard_component \<notin> participants"
     and step: "system_step participants sys sys'"
     by (auto simp: others_step_def)
+  show ?thesis
+  proof (cases "system_restart sys sys'")
+    case True
+    then show ?thesis unfolding rely_shard_snapshot_statuses_def by (auto simp: shard_view_def)
+  next
+    case False
+    then have not_restart: "\<not> system_restart sys sys'" by simp
   from guarantee have pending: "pending_generations_ok (shard_view (system_common sys))"
     by (simp add: system_guarantee_def shard_guarantee_def)
-  from system_step_snapshot_statuses[OF step not_shard]
+  from system_step_snapshot_statuses[OF step not_shard] not_restart
   have statuses: "system_snapshot_statuses (system_common sys') = system_snapshot_statuses (system_common sys)
-                  \<or> snapshot_status_published sys sys'" .
+                  \<or> snapshot_status_published sys sys'" by blast
   have grows: "system_snapshot_statuses (system_common sys) \<subseteq> system_snapshot_statuses (system_common sys')"
     using statuses snapshot_status_published_adds(1) by blast
   show ?thesis
@@ -196,6 +203,7 @@ proof -
       with snapshot_status_published_adds(2)[OF published]
       show ?thesis by simp
     qed
+  qed
   qed
 qed
 
