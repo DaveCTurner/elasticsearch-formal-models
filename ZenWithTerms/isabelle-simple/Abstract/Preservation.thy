@@ -256,19 +256,19 @@ proof (induction rule: dynamic_reachable_induct_steps)
                               (owner_of_tip_of publication_history)
                               (term_of_tip_of publication_history)
                               voters"
-      using joins unfolding voted_def by blast
+      using voted_mono[OF joins] by blast
   qed
 next
   case (publish old_state new_state leader version new_config voters new_publication_history)
   have sent: "publications_sent new_state = insert new_publication_history (publications_sent old_state)"
-    and joins: "joins_sent new_state = joins_sent old_state"
+    and joins: "joins_sent old_state \<subseteq> joins_sent new_state"
     using publish.hyps(9) by simp_all
   have new_history: "owner_of_tip_of new_publication_history = leader"
     "term_of_tip_of new_publication_history = current_term_of old_state leader"
     "config_of_tip_of new_publication_history = new_config"
     using publish.hyps(8) by simp_all
   have new_voted: "voted new_state leader (current_term_of old_state leader) voters"
-    using fresh_votes_voted[OF publish.hyps(7)] joins unfolding voted_def by simp
+    by (rule voted_mono[OF joins fresh_votes_voted[OF publish.hyps(7)]])
   show ?case unfolding single_state.published_voted_quorum_def
   proof
     fix publication_history
@@ -295,7 +295,7 @@ next
              (owner_of_tip_of publication_history)
              (term_of_tip_of publication_history)
              other_voters" by blast
-      then show ?thesis using joins unfolding voted_def by blast
+      then show ?thesis using voted_mono[OF joins] by blast
     qed
   qed
 qed (auto simp: single_state.published_voted_quorum_def voted_def)

@@ -389,6 +389,16 @@ lemma fresh_votes_voted:
   shows "voted abstract_state candidate term voters"
   using assms unfolding voted_def fresh_votes_def by blast
 
+text \<open>
+  A state with more joins has at least the votes of a state with fewer.
+\<close>
+
+lemma voted_mono:
+  assumes "joins_sent abstract_state \<subseteq> joins_sent other_state"
+  assumes "voted abstract_state candidate term voters"
+  shows "voted other_state candidate term voters"
+  using assms unfolding voted_def by blast
+
 end
 
 context single_state
