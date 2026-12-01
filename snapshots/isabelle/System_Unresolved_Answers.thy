@@ -198,7 +198,7 @@ proof -
     have "awaiting_data sys data" by (auto simp: awaiting_data_def)
     moreover from shape have "root_writing_operation (root_operation (system_root sys))"
       using op by (auto simp: root_writing_operation_def)
-    ultimately show "data \<in> takeover_failed_data sys" by (rule failed_of[OF _])
+    ultimately show "data \<in> takeover_failed_data sys" using failed_of by blast
   qed
   show ?thesis
     unfolding unresolved_blobs_adoptable_def
