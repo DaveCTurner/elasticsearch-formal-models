@@ -1555,4 +1555,238 @@ proof (cases rule: sip_step.cases)
   qed
 qed (auto simp: finalize_snapshot_state_def publish_delete_state_def finish_delete_state_def fail_delete_state_def Let_def)
 
+
+lemma system_step_sip_cases:
+  assumes "system_step participants sys sys'"
+  shows "system_sip sys' = system_sip sys
+         \<or> (system_takeover sys sys')
+         \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys'))"
+  using system_step_sip_events[OF assms] by blast
+
+lemma distinct_entries_snapshot:
+  assumes "distinct_snapshots state" and "before @ entry # after = entries state" and "earlier \<in> set before"
+  shows "snapshot earlier \<noteq> snapshot entry"
+proof
+  assume "snapshot earlier = snapshot entry"
+  with assms have "distinct (map snapshot (before @ entry # after))" by (simp add: distinct_snapshots_def)
+  with \<open>snapshot earlier = snapshot entry\<close> assms(3) show False by (auto simp: distinct_map) (metis imageI)
+qed
+
+lemma decomposition_unique:
+  assumes "distinct (map snapshot entry_list)"
+    and "entry_list = before @ entry # after" and "entry_list = before' @ entry' # after'"
+    and "snapshot entry = snapshot entry'"
+  shows "before = before'"
+proof -
+  from assms(2,3) have eq: "before @ entry # after = before' @ entry' # after'" by simp
+  from assms(1,2) have distinct: "distinct (map snapshot (before @ entry # after))" by simp
+  from assms(1,3) have distinct': "distinct (map snapshot (before' @ entry' # after'))" by simp
+  from eq[unfolded append_eq_append_conv2] obtain us where
+    "(before = before' @ us \<and> us @ entry # after = entry' # after')
+     \<or> (before @ us = before' \<and> entry # after = us @ entry' # after')" by blast
+  then show ?thesis
+  proof
+    assume case_a: "before = before' @ us \<and> us @ entry # after = entry' # after'"
+    show ?thesis
+    proof (cases us)
+      case Nil
+      with case_a show ?thesis by simp
+    next
+      case (Cons first rest)
+      with case_a have "after' = rest @ entry # after" by simp
+      with distinct' assms(4) show ?thesis by (auto simp: distinct_map)
+    qed
+  next
+    assume case_b: "before @ us = before' \<and> entry # after = us @ entry' # after'"
+    show ?thesis
+    proof (cases us)
+      case Nil
+      with case_b show ?thesis by simp
+    next
+      case (Cons first rest)
+      with case_b have "after = rest @ entry' # after'" by simp
+      with distinct assms(4) show ?thesis by (auto simp: distinct_map)
+    qed
+  qed
+qed
+
+lemma agree_ordered_step:
+  assumes reachable: "system_reachable sys" "system_reachable sys'"
+    and agreement: "data_agreement sys"
+    and step: "system_step participants sys sys'"
+  shows "agree_ordered sys'"
+proof -
+  note facts = agree_facts[OF reachable(1)] and facts' = agree_facts[OF reachable(2)]
+  from agreement have completed: "agree_completed sys" and ordered: "agree_ordered sys"
+    by (simp_all add: data_agreement_def)
+  let ?P = "protected_snapshots sys" and ?FS = "finalizing_snapshots sys" and ?U = "listed_snapshots sys"
+  have P_completed: "\<forall>e \<in> set (entries (system_sip sys)). snapshot e \<in> ?P \<union> ?FS \<longrightarrow> completed e"
+  proof (intro ballI impI)
+    fix e
+    assume e: "e \<in> set (entries (system_sip sys))" and "snapshot e \<in> ?P \<union> ?FS"
+    then show "completed e"
+    proof (elim UnE)
+      assume "snapshot e \<in> ?P"
+      then obtain data where "data \<in> data_play sys" "snapshot e \<in> snapshots data"
+        by (auto simp: protected_snapshots_def listed_snapshots_def)
+      with completed e show ?thesis by (auto simp: agree_completed_def)
+    next
+      assume "snapshot e \<in> ?FS"
+      then obtain expected where "write_task (system_sip sys) = Write_finalizing (snapshot e) expected"
+        by (auto simp: finalizing_snapshots_def)
+      from finalizing_completed(2)[OF facts(10) facts(12) this] e show ?thesis by blast
+    qed
+  qed
+  have present: "?FS \<subseteq> snapshot ` set (entries (system_sip sys))"
+  proof
+    fix snapshot_id
+    assume "snapshot_id \<in> ?FS"
+    then obtain expected where "write_task (system_sip sys) = Write_finalizing snapshot_id expected"
+      by (auto simp: finalizing_snapshots_def)
+    from finalizing_completed(1)[OF facts(10) facts(12) this] show "snapshot_id \<in> snapshot ` set (entries (system_sip sys))" .
+  qed
+  from ordered have ordered_old: "entries_ordered ?P ?FS ?U (system_sip sys)" by (simp add: agree_ordered_def)
+  have ordered1: "entries_ordered ?P ?FS ?U (system_sip sys')"
+    using system_step_sip_cases[OF step]
+  proof (elim disjE)
+    assume "system_sip sys' = system_sip sys"
+    with ordered_old show ?thesis by simp
+  next
+    assume "system_takeover sys sys'"
+    then have "entries (system_sip sys') = entries (system_sip sys)" by simp
+    with ordered_old show ?thesis by (simp add: entries_ordered_def)
+  next
+    assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')"
+    then obtain event where sip: "sip_step (system_sip sys) event (system_sip sys')" by blast
+    from entries_ordered_step[OF sip facts(9) ordered_old P_completed present] show ?thesis .
+  qed
+  have finalizing_cases: "\<forall>snapshot_id. snapshot_id \<in> finalizing_snapshots sys'
+      \<longrightarrow> snapshot_id \<in> ?FS
+        \<or> (entries (system_sip sys') = entries (system_sip sys)
+           \<and> write_task (system_sip sys) \<in> {Write_idle, Write_choosing}
+           \<and> (\<exists>before finished after. entries (system_sip sys) = before @ finished # after
+                \<and> snapshot finished = snapshot_id \<and> (\<forall>earlier \<in> set before. \<not> completed earlier)))"
+  proof (intro allI impI)
+    fix snapshot_id
+    assume "snapshot_id \<in> finalizing_snapshots sys'"
+    then obtain expected' where wt': "write_task (system_sip sys') = Write_finalizing snapshot_id expected'"
+      by (auto simp: finalizing_snapshots_def)
+    from system_step_sip_cases[OF step] show "snapshot_id \<in> ?FS
+        \<or> (entries (system_sip sys') = entries (system_sip sys)
+           \<and> write_task (system_sip sys) \<in> {Write_idle, Write_choosing}
+           \<and> (\<exists>before finished after. entries (system_sip sys) = before @ finished # after
+                \<and> snapshot finished = snapshot_id \<and> (\<forall>earlier \<in> set before. \<not> completed earlier)))"
+    proof (elim disjE)
+      assume "system_sip sys' = system_sip sys"
+      with wt' show ?thesis by (auto simp: finalizing_snapshots_def)
+    next
+      assume "system_takeover sys sys'"
+      with wt' show ?thesis by simp
+    next
+      assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')"
+      then obtain event where sip: "sip_step (system_sip sys) event (system_sip sys')" by blast
+      from finalizing_new[OF sip wt'] show ?thesis by (auto simp: finalizing_snapshots_def)
+    qed
+  qed
+  have fs_hyp: "\<And>before entry after. entries (system_sip sys') = before @ entry # after
+      \<Longrightarrow> snapshot entry \<in> finalizing_snapshots sys'
+      \<Longrightarrow> \<forall>earlier \<in> set before. snapshot earlier \<notin> listed_snapshots sys'"
+  proof (intro ballI)
+    fix before entry after earlier
+    assume decomp: "entries (system_sip sys') = before @ entry # after"
+      and fin': "snapshot entry \<in> finalizing_snapshots sys'" and earlier: "earlier \<in> set before"
+    have different: "snapshot earlier \<noteq> snapshot entry"
+      by (rule distinct_entries_snapshot[OF facts'(12) decomp[symmetric] earlier])
+    from finalizing_cases[rule_format, OF fin'] show "snapshot earlier \<notin> listed_snapshots sys'"
+    proof
+      assume old: "snapshot entry \<in> ?FS"
+      from entries_ordered_before[OF ordered1 decomp earlier] old
+      have not_listed: "snapshot earlier \<notin> ?U" by (simp add: signature_order_def entry_signature_def)
+      show ?thesis
+      proof
+        assume "snapshot earlier \<in> listed_snapshots sys'"
+        from listed_step[OF reachable(1) step this] not_listed obtain results expected existing metas new_data where
+          position: "system_finalize sys = Some (Write_snapshot_metadata (snapshot earlier) results expected existing metas {})"
+          by blast
+        from facts(3)[unfolded link_finalize_slot_def, rule_format, OF position]
+        have "\<exists>expected. write_task (system_sip sys) = Write_finalizing (snapshot earlier) expected"
+          by (simp add: finalize_position_emitting_def finalize_position_snapshot_def)
+        moreover from old obtain expected where "write_task (system_sip sys) = Write_finalizing (snapshot entry) expected"
+          by (auto simp: finalizing_snapshots_def)
+        ultimately have "snapshot earlier = snapshot entry" by auto
+        with different show False by simp
+      qed
+    next
+      assume new: "entries (system_sip sys') = entries (system_sip sys)
+           \<and> write_task (system_sip sys) \<in> {Write_idle, Write_choosing}
+           \<and> (\<exists>before finished after. entries (system_sip sys) = before @ finished # after
+                \<and> snapshot finished = snapshot entry \<and> (\<forall>earlier \<in> set before. \<not> completed earlier))"
+      then obtain before0 finished0 after0 where same: "entries (system_sip sys') = entries (system_sip sys)"
+        and idle: "write_task (system_sip sys) \<in> {Write_idle, Write_choosing}"
+        and decomp0: "entries (system_sip sys) = before0 @ finished0 # after0"
+        and snap0: "snapshot finished0 = snapshot entry" and not_completed0: "\<forall>earlier \<in> set before0. \<not> completed earlier"
+        by blast
+      from decomp same decomp0 have "before @ entry # after = before0 @ finished0 # after0" by simp
+      from facts'(12) have "distinct (map snapshot (entries (system_sip sys')))" by (simp add: distinct_snapshots_def)
+      from decomposition_unique[OF this decomp _ _] decomp0 same snap0 have before_eq: "before = before0" by simp
+      show ?thesis
+      proof
+        assume listed': "snapshot earlier \<in> listed_snapshots sys'"
+        from earlier before_eq not_completed0 have not_completed: "\<not> completed earlier" by simp
+        from earlier decomp same have earlier_old: "earlier \<in> set (entries (system_sip sys))" by auto
+        from listed_step[OF reachable(1) step listed'] show False
+        proof
+          assume "snapshot earlier \<in> listed_snapshots sys"
+          then obtain data where "data \<in> data_play sys" "snapshot earlier \<in> snapshots data"
+            by (auto simp: listed_snapshots_def)
+          with completed earlier_old not_completed show False by (auto simp: agree_completed_def)
+        next
+          assume "\<exists>results expected existing metas new_data.
+                    system_finalize sys = Some (Write_snapshot_metadata (snapshot earlier) results expected existing metas {})
+                    \<and> system_finalize sys' = Some (Finalizer_Contract.Await_publication (snapshot earlier) expected existing new_data)
+                    \<and> snapshot earlier \<notin> snapshots existing"
+          then obtain results expected existing metas where
+            position: "system_finalize sys = Some (Write_snapshot_metadata (snapshot earlier) results expected existing metas {})"
+            by blast
+          from facts(3)[unfolded link_finalize_slot_def, rule_format, OF position] idle
+          show False by (auto simp: finalize_position_emitting_def finalize_position_snapshot_def)
+        qed
+      qed
+    qed
+  qed
+  have p_hyp: "\<And>before entry after. entries (system_sip sys') = before @ entry # after
+      \<Longrightarrow> snapshot entry \<in> protected_snapshots sys'
+      \<Longrightarrow> snapshot entry \<in> ?P
+          \<or> (\<forall>earlier \<in> set before. success_keys earlier \<inter> success_keys entry = {})"
+  proof -
+    fix before entry after
+    assume decomp: "entries (system_sip sys') = before @ entry # after"
+      and member: "snapshot entry \<in> protected_snapshots sys'"
+    from decomp have entry: "entry \<in> set (entries (system_sip sys'))" by simp
+    from protected_step[OF reachable step entry member] show "snapshot entry \<in> ?P
+          \<or> (\<forall>earlier \<in> set before. success_keys earlier \<inter> success_keys entry = {})"
+    proof
+      assume "snapshot entry \<in> ?P"
+      then show ?thesis by simp
+    next
+      assume "system_takeover sys sys' \<and> takeover_allowed sys \<and> snapshot entry \<in> awaiting_snapshots sys"
+      then have takeover: "system_takeover sys sys'" and allowed: "takeover_allowed sys"
+        and awaiting: "snapshot entry \<in> awaiting_snapshots sys" by simp_all
+      from awaiting obtain expected existing new_data where
+        position: "system_finalize sys = Some (Finalizer_Contract.Await_publication (snapshot entry) expected existing new_data)"
+        by (auto simp: awaiting_snapshots_def)
+      from takeover have same: "entries (system_sip sys') = entries (system_sip sys)" by simp
+      with decomp have decomp_old: "entries (system_sip sys) = before @ entry # after" by simp
+      have "\<forall>earlier \<in> set before. \<forall>key shard_gen earlier_gen.
+              shards entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)
+              \<longrightarrow> shards earlier key \<noteq> Some (Shard_Snapshot_Status.Shard_success earlier_gen)"
+        using allowed position decomp_old unfolding takeover_allowed_def by blast
+      then show ?thesis by (auto simp: success_keys_def)
+    qed
+  qed
+  have "entries_ordered (protected_snapshots sys') (finalizing_snapshots sys') (listed_snapshots sys') (system_sip sys')"
+    by (rule entries_ordered_params[OF ordered1]) (use p_hyp fs_hyp in blast)
+  then show ?thesis by (simp add: agree_ordered_def)
+qed
+
 end
