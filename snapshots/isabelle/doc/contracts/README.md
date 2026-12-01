@@ -109,3 +109,5 @@ document in isolation.
 - A statement about "referenced" means in `reachable_blobs` of the data of a generation.
 - Assumptions A1 to A9 are in `../../README.md` section 5. Java issues (JAVA-n) are in
   `../../JAVA_ISSUES.md`.
+
+See also [multi-repository.md](multi-repository.md) (several repositories and projects).

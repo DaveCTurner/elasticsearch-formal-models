@@ -41,7 +41,7 @@ None. It is a passive object.
 ## Rely conditions
 
 - **BC-R1 (no external modification).** Nobody outside Elasticsearch writes, deletes or corrupts blobs
-  (A1). Discharged by assumption A1.
+  (A1). Discharged by assumption A1. With several repositories it holds per container, and the containers of distinct keys are disjoint under MR-R1 (A7, [multi-repository.md](multi-repository.md)).
 
 ## Blob name classes
 
