@@ -765,6 +765,7 @@ lemma system_step_snapshot_status_lost:
   assumes "system_step participants sys sys'" and "system_guarantee sys"
     and "Init_shard_snapshot_status snapshot_id index shard previous \<in> system_snapshot_statuses (system_common sys)"
     and "Init_shard_snapshot_status snapshot_id index shard previous \<notin> system_snapshot_statuses (system_common sys')"
+    and "\<not> system_restart sys sys'"
   shows "\<exists>outcome. sip_step
                        (system_sip sys)
                        (Some (Receive_shard_result (Shard_snapshot_result
@@ -775,7 +776,7 @@ lemma system_step_snapshot_status_lost:
                        (system_sip sys')"
 proof (cases "Shard_component \<in> participants")
   case False
-  from system_step_snapshot_statuses[OF assms(1) False] assms(3,4) snapshot_status_published_adds(1)
+  from system_step_snapshot_statuses[OF assms(1) False] assms(3,4,5) snapshot_status_published_adds(1)
   show ?thesis by blast
 next
   case True
@@ -916,9 +917,9 @@ next
   qed auto
 qed
 
-lemma link_shard_blobs_step:
+lemma link_shard_blobs_step_not_restart:
   assumes "system_guarantee sys" and "link_store sys" and "link_shard_blobs sys"
-    and "system_step participants sys sys'"
+    and "system_step participants sys sys'" and not_restart: "\<not> system_restart sys sys'"
   shows "link_shard_blobs sys'"
 proof -
   from assms(1) have distinct: "distinct_snapshots (system_sip sys)"
@@ -950,7 +951,7 @@ proof -
         then show ?thesis by blast
       next
         case lost: False
-        from system_step_snapshot_status_lost[OF assms(4,1) status lost]
+        from system_step_snapshot_status_lost[OF assms(4,1) status lost not_restart]
         obtain outcome where "sip_step
                                   (system_sip sys)
                                   (Some (Receive_shard_result (Shard_snapshot_result
@@ -1002,7 +1003,7 @@ proof -
         then show ?thesis by blast
       next
         case False
-        from system_step_snapshot_status_lost[OF assms(4,1) status False]
+        from system_step_snapshot_status_lost[OF assms(4,1) status False not_restart]
         obtain outcome where
           sip: "sip_step
                     (system_sip sys)
@@ -1077,6 +1078,19 @@ proof -
     qed
     qed
   qed
+qed
+
+
+lemma link_shard_blobs_step:
+  assumes "system_guarantee sys" and "link_store sys" and "link_shard_blobs sys"
+    and "system_step participants sys sys'"
+  shows "link_shard_blobs sys'"
+proof (cases "system_restart sys sys'")
+  case True
+  then show ?thesis by (simp add: link_shard_blobs_def)
+next
+  case False
+  from link_shard_blobs_step_not_restart[OF assms False] show ?thesis .
 qed
 
 
