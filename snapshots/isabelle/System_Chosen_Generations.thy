@@ -41,6 +41,46 @@ proof -
         delete_generations_used_def repository_data_at_def data_generations_used_empty)
 qed
 
+text \<open>
+  After a restart there is no entry, and the master's copy of a shard's generation is the copy it had
+  or a success of the entries it had, so it is among the used generations.
+\<close>
+
+lemma restart_copy_used:
+  assumes "generations_used used state"
+  shows "restart_copy state key \<in> used"
+proof -
+  from assms[unfolded generations_used_def] have copy: "repository_shard_generations state key \<in> used"
+    and successes: "\<And>generation. Shard_Snapshot_Status.Shard_success generation \<in> set (chain key (entries state)) \<Longrightarrow> generation \<in> used"
+    by blast+
+  have "restart_copy state key = repository_shard_generations state key
+         \<or> (\<exists>generation. Shard_Snapshot_Status.Shard_success generation \<in> set (chain key (entries state))
+                         \<and> restart_copy state key = generation)"
+    using latest_generation_cases[of "repository_shard_generations state key" "chain key (entries state)"]
+    by (simp add: restart_copy_def inflight_generation_def)
+  then show ?thesis
+  proof (elim disjE exE conjE)
+    assume "restart_copy state key = repository_shard_generations state key"
+    with copy show ?thesis by simp
+  next
+    fix generation
+    assume "Shard_Snapshot_Status.Shard_success generation \<in> set (chain key (entries state))"
+      and "restart_copy state key = generation"
+    with successes[of generation] show ?thesis by simp
+  qed
+qed
+
+lemma generations_fresh_restart:
+  assumes "generations_fresh used state" and "used \<subseteq> used'" and "entries state' = []"
+    and "repository_shard_generations state' = restart_copy state"
+  shows "generations_fresh used' state'"
+proof -
+  from assms(1) have used: "generations_used used state" by (simp add: generations_fresh_def)
+  from restart_copy_used[OF used] assms(2,3,4)
+  show ?thesis
+    by (auto simp: generations_fresh_def success_chain_ordered_def generations_used_def)
+qed
+
 lemma link_generations_chosen_step:
   assumes guarantee: "system_guarantee sys" and link: "link_generations_chosen sys"
     and root_data: "link_root_data sys" and step: "system_step participants sys sys'"
@@ -61,6 +101,14 @@ proof -
                     = Some data \<longrightarrow> data_generations_used (used_generations sys') data"
     using stored grow data_generations_used_mono by blast
   have sip': "generations_fresh (used_generations sys') (system_sip sys')"
+  proof (cases "restarted sys sys'")
+    case True
+    from restarted_effects[OF True] grow fresh show ?thesis
+      by (intro generations_fresh_restart[OF fresh]) simp_all
+  next
+    case False
+    then have not_restart: "\<not> restarted sys sys'" by simp
+  show ?thesis
   proof (cases "same_except_slot (system_sip sys) (system_sip sys')")
     case True
     then have "entries (system_sip sys') = entries (system_sip sys)"
@@ -70,7 +118,7 @@ proof -
     show ?thesis by simp
   next
     case False
-    from system_step_sip_generations[OF step False]
+    from system_step_sip_generations[OF step False not_restart]
     obtain event where sip_step: "sip_step (system_sip sys) event (system_sip sys')"
       and reported: "\<forall>snapshot_id index shard generation.
            event = Some (Receive_shard_result
@@ -167,6 +215,7 @@ proof -
     qed
     ultimately show ?thesis
       using generations_fresh_step[OF sip_step _ _ fresh grow] by blast
+  qed
   qed
   have finalize': "finalize_generations_used (used_generations sys') (system_finalize sys')"
     using system_step_finalizer[OF step]
