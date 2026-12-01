@@ -486,7 +486,6 @@ definition system_takeover :: "system \<Rightarrow> system \<Rightarrow> bool"
              system_unresolved := (if generation (system_metadata (system_common sys))
                                    < pending_generation (system_metadata (system_common sys))
                                 then system_unresolved sys
-                                     \<union> snd ` takeover_inflight (system_root sys)
                                      \<union> takeover_failed_data sys
                                 else system_unresolved sys)
            \<rparr>"

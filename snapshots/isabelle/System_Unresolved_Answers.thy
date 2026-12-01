@@ -145,6 +145,7 @@ qed
 
 lemma r3_takeover:
   assumes guarantee: "system_guarantee sys" and blobs: "unresolved_blobs_adoptable sys"
+    and root_data: "link_root_data sys"
     and takeover: "system_takeover sys sys'"
   shows "unresolved_blobs_adoptable sys'"
 proof -
@@ -159,11 +160,46 @@ proof -
                     root_inflight := root_inflight (system_root sys) \<union> takeover_inflight (system_root sys)\<rparr>"
     and unresolved': "system_unresolved sys' = (if generation (system_metadata (system_common sys))
                                    < pending_generation (system_metadata (system_common sys))
-                                then system_unresolved sys \<union> snd ` takeover_inflight (system_root sys)
-                                     \<union> takeover_failed_data sys
+                                then system_unresolved sys \<union> takeover_failed_data sys
                                 else system_unresolved sys)"
     and register': "register_data sys' = register_data sys"
     by (simp_all add: register_data_def)
+  have failed_of: "\<And>data. root_writing_operation (root_operation (system_root sys))
+      \<Longrightarrow> awaiting_data sys data \<Longrightarrow> data \<in> takeover_failed_data sys"
+  proof -
+    fix data
+    assume "root_writing_operation (root_operation (system_root sys))" "awaiting_data sys data"
+    then obtain write where op: "root_operation (system_root sys) = Some write"
+      and writes: "root_writing_write write" by (auto simp: root_writing_operation_def split: option.splits)
+    from \<open>awaiting_data sys data\<close> have awaited: "(\<exists>snapshot_id expected existing.
+        system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing data))
+        \<or> (\<exists>run rewrite_map. system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                                              run rewrite_map data))"
+      by (simp add: awaiting_data_def)
+    from writes op have "data \<in> (case root_operation (system_root sys) of
+          None \<Rightarrow> {}
+        | Some Fail_publish \<Rightarrow> UNIV
+        | Some (Mark_root_corrupted corrupted) \<Rightarrow> UNIV
+        | Some operation \<Rightarrow> if root_write_in_progress operation then UNIV else {})"
+      by (cases write) simp_all
+    with awaited show "data \<in> takeover_failed_data sys" by (auto simp: takeover_failed_data_def)
+  qed
+  have flight_failed: "\<And>root_generation data. (root_generation, data) \<in> takeover_inflight (system_root sys)
+      \<Longrightarrow> data \<in> takeover_failed_data sys"
+  proof -
+    fix root_generation data
+    assume member: "(root_generation, data) \<in> takeover_inflight (system_root sys)"
+    then obtain write expected where op: "root_operation (system_root sys) = Some write"
+      and shape: "write = Write_root_blob data expected root_generation
+                  \<or> write = Commit_root data expected root_generation"
+      by (auto simp: takeover_inflight_def split: option.splits root_write.splits)
+    from shape have written: "root_write_data write = Some data" by auto
+    from root_data[unfolded link_root_data_def, rule_format, OF op written]
+    have "awaiting_data sys data" by (auto simp: awaiting_data_def)
+    moreover from shape have "root_writing_operation (root_operation (system_root sys))"
+      using op by (auto simp: root_writing_operation_def)
+    ultimately show "data \<in> takeover_failed_data sys" by (rule failed_of[OF _])
+  qed
   show ?thesis
     unfolding unresolved_blobs_adoptable_def
   proof (intro allI impI)
@@ -184,16 +220,16 @@ proof -
     proof (cases "generation (system_metadata (system_common sys))
                   < pending_generation (system_metadata (system_common sys))")
       case True
-      with unresolved' have set': "system_unresolved sys' = system_unresolved sys
-          \<union> snd ` takeover_inflight (system_root sys) \<union> takeover_failed_data sys" by simp
+      with unresolved' have set': "system_unresolved sys' = system_unresolved sys \<union> takeover_failed_data sys"
+        by simp
       have old_or_new: "repository_data_at (system_store (system_common sys)) root_generation = Some repository_data
                          \<or> (root_generation, repository_data) \<in> root_inflight (system_root sys)
-                         \<or> repository_data \<in> snd ` takeover_inflight (system_root sys)"
-        using present same_common root' by (auto intro: rev_image_eqI[where x = "(root_generation, repository_data)"])
+                         \<or> (root_generation, repository_data) \<in> takeover_inflight (system_root sys)"
+        using present same_common root' by auto
       show ?thesis
-      proof (cases "repository_data \<in> snd ` takeover_inflight (system_root sys)")
+      proof (cases "(root_generation, repository_data) \<in> takeover_inflight (system_root sys)")
         case True
-        with set' show ?thesis by (simp add: adoptable_data_def)
+        from flight_failed[OF True] set' show ?thesis by (simp add: adoptable_data_def)
       next
         case False
         with old_or_new have old: "repository_data_at (system_store (system_common sys)) root_generation = Some repository_data
@@ -206,22 +242,8 @@ proof -
         next
           assume writing: "root_writing_operation (root_operation (system_root sys))
                            \<and> awaiting_data sys repository_data"
-          then obtain write where op: "root_operation (system_root sys) = Some write"
-            and writes: "root_writing_write write" by (auto simp: root_writing_operation_def split: option.splits)
-          from writing have "awaiting_data sys repository_data" by simp
-          then have awaited: "(\<exists>snapshot_id expected existing.
-              system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing repository_data))
-              \<or> (\<exists>run rewrite_map. system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
-                                                                    run rewrite_map repository_data))"
-            by (simp add: awaiting_data_def)
-          from writes op have "repository_data \<in> (case root_operation (system_root sys) of
-                None \<Rightarrow> {}
-              | Some Fail_publish \<Rightarrow> UNIV
-              | Some (Mark_root_corrupted corrupted) \<Rightarrow> UNIV
-              | Some operation \<Rightarrow> if root_write_in_progress operation then UNIV else {})"
-            by (cases write) simp_all
-          with awaited have "repository_data \<in> takeover_failed_data sys" by (auto simp: takeover_failed_data_def)
-          with set' show ?thesis by (simp add: adoptable_data_def)
+          from failed_of[OF conjunct1[OF writing] conjunct2[OF writing]] set'
+          show ?thesis by (simp add: adoptable_data_def)
         qed
       qed
     next
@@ -452,7 +474,7 @@ proof -
            (use root_resolve_adopt flight_same in simp_all)
     next
       case master_takeover
-      from r3_takeover[OF guarantee blobs master_takeover(2)] show ?thesis .
+      from r3_takeover[OF guarantee blobs root_data master_takeover(2)] show ?thesis .
     qed (use True in auto)
   qed
 qed

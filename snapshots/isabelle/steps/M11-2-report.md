@@ -5,48 +5,59 @@ The full build is red on this branch. ROOT is the real ROOT (the Snapshots_Base 
 
 ## The rule (done, in `System_Steps`)
 
-`system_takeover sys sys'` (a `[simp]` definition) and the `system_step` rule `master_takeover` with participants
-{Sip, Root, Finalize, Delete}: slot := `Write_idle`; `system_finalize`, `system_delete` := None; the root write in flight is
-dropped (a write at `Write_root_blob`/`Commit_root` joins `root_inflight` and, above the safe generation, `system_unresolved`,
-`takeover_inflight`); the blobs the dropped finalize and delete may have written join `system_orphans` (`takeover_orphans`:
-the two metadata blobs of the finalize's snapshot, `failed_finalize_orphans`, `failed_publish_orphans`, the delete's shard
-generation blobs). Entries, deletions, cleanup, register, store, shard records are unchanged. `master_takes_office` of
-`System_Zombies` now performs `system_takeover` (the guard `takeover_at_rest` and `master_clone_position` are removed).
-`same_except_slot` and `system_takeover_same_sip` are in `System_Steps`; `finalize_position_snapshot` moved there.
+`system_takeover` (a `[simp]` definition) and the rule `master_takeover` (participants Sip, Root, Finalize, Delete): slot :=
+`Write_idle`; finalize, delete := None; the root write in flight is dropped (`Write_root_blob`/`Commit_root` joins
+`root_inflight`); the blobs the dropped finalize/delete may have written join `system_orphans` (`takeover_orphans`). Entries,
+deletions, cleanup, register, store, shard records stay. `master_takes_office` (System_Zombies) performs it (`takeover_at_rest`
+and `master_clone_position` removed). `same_except_slot`, `system_takeover_same_sip` are in System_Steps.
+Abstractions (docs pass): (1) data nodes' shard snapshots and the old master's clone records are not dropped (they report to
+the master of the day; the Java reruns the clone, not modelled). (2) later writes of dropped operations are not modelled, only
+root writes in flight land late. Both lose executions, not safety (M12 store-weakening sweep must cover them).
 
-Abstractions (to document in the docs pass): (1) the data nodes' shard snapshots AND the old master's clone records are not
-dropped: they go on and report to the master of the day (the Java fails the old master's report and runs the clone again;
-that second run, which would find its `snap-` blob present, is not modelled; `pending_snapshot_blobs_owned` would otherwise
-break). (2) Writes of the dropped operations that have not happened yet are not modelled (only what they wrote so far is
-orphaned): the old operation's later blob writes do not land after the new master's re-run. Only root writes in flight land
-late (existing `root_inflight`). Both lose executions, not safety, but are weaker than the brief.
+## Theories repaired on `m11-2-wip`
 
-## Theories repaired on `m11-2-wip` (each builds in the Snapshots_Rest session)
+Built earlier: System_Steps, System_Frame, System_Writers, System_Held_Containers, System_Entry_Links, System_Write_Slot_Links,
+System_Snapshot_Status_Links, System_Store_Links, System_Register_Indices (see below for the rule changes). This run:
 
-System_Steps, System_Zombies (not yet built: depends on the rest), System_Frame (new: `sip_guarantee_write_idle`,
-`takeover_inflight_ok`, `takeover_root_fault_guarantee`, `system_step_root_cases` has a last disjunct `system_takeover`),
-System_Writers, System_Held_Containers, System_Entry_Links (`entry_snapshots_slot` simp; `system_step_sip_created` has a
-second disjunct `system_takeover`), System_Write_Slot_Links (`system_step_sip_events` has a second disjunct
-`system_takeover ... Finalize_component, Delete_component in participants`; a patch script `wip/patch_sip_events.py` converts
-the users), System_Snapshot_Status_Links (`system_step_finalize_position` has a fourth disjunct; `finalize_holds_after`
-assumes `not system_takeover`), System_Store_Links (`link_store` is weakened by `metadata_held`: a snapshot with an entry and
-a metadata blob in the store has a finalize position OR the blobs are in `system_orphans`; `link_store_metadata_step`,
-`system_step_orphans_grow`), System_Register_Indices (`system_step_inflight`: the takeover block added, NOT yet built).
+- `System_Store_Links`: `metadata_held` is `position OR orphans_held`; `orphans_held` (new) is "present metadata blobs are
+  in `system_orphans`" AND `pending_entry (system_sip sys) S` (new SIP-level definition: an entry of S is completed and no
+  delete executes). `pending_entry_step` (all 21 `sip_step` rules, with `pending_entry_finalize_state`) proves it kept;
+  at a takeover from a finalize position it follows from `write_slot_exclusion` and `delete_excludes_work`.
+  `system_step_minted` has a takeover disjunct. `System_Delete_Listed.metadata_held_not_deleting` closes `present_blob_dead`
+  (item 1 of the old Next list is DONE).
+- `takeover_failed_data` (System_Steps) joins `system_unresolved` at a takeover when generation < pending: the data the
+  finalize/delete awaits while the root write is in progress or failed. `snd ` takeover_inflight` is no longer unioned in.
+  `System_Unresolved_Answers.r3_takeover` (unresolved_blobs_adoptable), `link_unresolved_shape_step` and `new_member_cases`
+  (two new disjuncts, new assumptions `roots`, `old`) have takeover cases; the callers of new_member_cases are NOT finished.
+- Weakened step lemmas (first disjunct `same_except_slot (system_sip sys) (system_sip sys')` instead of sip equality; users
+  patched): `system_step_sip_result`/`system_step_sip_indices`/`system_step_shard_sip` (Container_Links, Record_Links),
+  `init_survives`, Success_Blobs, Shard_History, Scheduling_Safety; `system_step_sip_generations` now assumes
+  `not same_except_slot` (Chosen_Generations_Flight; users Chosen_Generations, Held_Generations, Handed_Copy);
+  `system_step_not_both` has a third disjunct (Cleanup_Links). Explicit `master_takeover` cases: Generation_Step (two),
+  Root_Data_Link, Shard_Generation_Links, Register_Restore_Data, Unresolved_Frame/Answers; `wip/inscase.py` inserts one.
 
-## Known failing places at the last build (everything after them is unbuilt)
+## GENUINE BLOCKER (design decision needed): `link_unresolved_copy` after a takeover
 
-1. `System_Delete_Listed.present_blob_dead` (line 270, and the Global_metadata case below it): `link_store` now has the orphan
-   alternative, so a present `snap-S` with `S` in the entries no longer implies a finalize position, hence the slot is no longer
-   `Write_finalizing`, so `Write_deleting` is not contradicted. DESIGN POINT: strengthen the orphan alternative of
-   `metadata_held` with `entry of S is completed and no deletion is executing` and prove it is preserved: a deletion becomes
-   `Delete_started` only when no entry is `writing_to_repository` (`start_ready_deletions`, `delete_snapshots_new_entry`), a completed
-   entry stays completed until it is removed (`hand_over_keeps_completed`, `rewrite_generations_completed`, `abort_entries_completed`),
-   and orphans for S arise only from a finalize of S, which begins only without an executing deletion. A zero-shard entry created
-   during a deletion is completed, but never has orphans.
-2. `System_Register_Indices` line 513 (system_step_inflight): fixed in the tree, untested.
-3. Not yet reached: the other ~20 theories with `cases rule: system_step.cases` (see `grep -c system_step.cases System_*.thy`),
-   each needs a `master_takeover` case; most are closed by `by simp`/`auto` because `system_takeover_def` is a simp rule
-   (the case fact is then an equation `sys' = sys(...)`).
+`link_unresolved_copy` (System_Chosen_Generations) says: for D in `system_unresolved`, for every key, `repository_shard_generations`
+(rsg) equals D's generation or D's generation is OLDER than rsg (`generation_extends ... D rsg`) and unheld. The failed finalize
+keeps this by copying the entry's successes into rsg (`finalize_snapshot_state ... (safe_generation state)`, which also removes
+the entry). A takeover leaves rsg alone and the entry in place, so for the awaited D (now unresolved) with a success `s` of the
+entry, rsg < s and `s` is held by the entry: false. Real fix needed on the ADOPTION side: the Java new master reads
+RepositoryData afresh, so adopting a landed D must refresh rsg from D (model: `resolve_safe_generation` copies D's shard
+generations, a base `sip_step` change with the data as parameter), or take over with a preload of rsg (breaks
+`success_chain_ordered`?). Decide, then finish `System_Unresolved_Steps` (`new_member_cases` callers there, in
+Sound_History (done, untested), Unresolved_Shape rows/shape users (line ~441, 651)).
+
+## Next, in order
+
+1. Decide the blocker; implement; finish the four `new_member_cases` callers (System_Sound_History edited, untested).
+2. `wip/go.sh` repeatedly (about 1 minute each now; failing places, then `sh wip/err.sh Theory line`). Last run failed at
+   System_Unresolved_Shape:375 (fixed by new_member_cases, unbuilt) and System_Listed_Steps:559 (needs a takeover case:
+   goal `blob_name in system_protected (removal_shared_of sys) or newly_ok sys sys' blob_name` after takeover); about 15 further
+   theories are not reached. `wip/fast.sh Theory` checks one theory on the Snapshots_Rest heap (build the heap first with
+   `T=900 CT=100 Q=false sh wip/rest.sh <predecessor>`), about 10 s.
+3. Base D128 (below), `system_guarantee_holds_unconditional`, headline theorems, fault pass, docs, real ROOT, full build,
+   ff-merge, theory index.
 
 ## Base-session work not yet started (needed for the re-finalize, D128)
 
@@ -59,19 +70,16 @@ writes these names only with that content or removes them) in `Finalizer_Contrac
 (base session, ~6 theories), and `System_Snapshot_Safety.finalize_start_blobs_absent`, `System_Create_Safety` (restate
 `index_blobs_write_once`/`blobs_never_overwritten` for the same snapshot's own blobs). Then `system_guarantee_no_overwrite`.
 
-## Scratch tooling (committed under `wip/`, untracked `wip/rest/` is generated)
+## Scratch tooling (`wip/`; untracked `wip/rest/` is generated)
 
-To rebuild the breakage map: replace ROOT temporarily by a `session Snapshots_Base = HOL + sessions "HOL-Library" theories`
-listing the ROOT lines before `"System_Steps"` (python: keep lines 0-2 and the quoted lines up to that one), run
-`isabelle build -b -o threads=8 -o parallel_proofs=1 -o timeout=300 -o quick_and_dirty=false -d . Snapshots_Base`, then `sh wip/go.sh`
-(about 3.5 minutes; lists the failing places `Theory.thy:line`; `sh wip/err.sh Theory line` prints the goal from `wip/go.log`).
-`git checkout ROOT` before committing; never commit the split ROOT.
+Split ROOT (never commit; `git checkout ROOT` restores): keep ROOT lines 0-2 renamed `session Snapshots_Base = HOL + sessions
+"HOL-Library" theories` plus the quoted lines before `"System_Steps"`; `isabelle build -b -o threads=8 -o parallel_proofs=1
+-o timeout=300 -o quick_and_dirty=false -d . Snapshots_Base`; then `sh wip/go.sh` (about 1 min), `sh wip/err.sh Theory line`.
 
 ## Java issues
 
-None found. Questions for the coordinator: the zero-shard entry corner above is a model question, not a Java one; the dropped
-operation's later writes and the second run of a clone (abstractions 1 and 2) should be confirmed as acceptable or queued as a
-further step (an extra ghost set of late writes and a landing rule).
+None found. The blocker is a model question (the Java reads RepositoryData afresh). Abstractions 1 and 2 need the
+coordinator's acceptance or a further step.
 
 ## Build
 

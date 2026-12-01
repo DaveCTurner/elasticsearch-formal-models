@@ -500,7 +500,9 @@ proof (intro ballI impI)
     then have roots: "link_unresolved_roots sys" by (simp add: link_unresolved_def)
     from live have clinks: "container_links sys" by (simp add: live_set_def live_set_held_def live_set_base_def)
     then have register: "link_register_safe sys" by (simp add: container_links_def)
-    from new_member_cases[OF True member' step] show ?thesis
+    from live have old_data: "link_old_data sys"
+      by (simp add: live_set_def live_set_held_def live_set_base_def container_links_def)
+    from new_member_cases[OF True member' roots old_data step] show ?thesis
     proof (elim disjE exE conjE)
       fix snapshot_id expected existing sip_after
       assume pos: "system_finalize sys = Some (Finalizer_Contract.Await_publication
@@ -580,6 +582,75 @@ proof (intro ballI impI)
         using position entries_sub by auto
       from position have hs: "history_sound (system_store (system_common sys)) member_data" by blast
       from inj_on_subset[OF inj0 subset] hs show ?thesis by (simp add: common sipeq)
+    next
+      fix snapshot_id expected existing
+      assume pos: "system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                                   snapshot_id
+                                                   expected
+                                                   existing
+                                                   member_data)"
+        and oda: "old_data_awaiting sys"
+        and same: "same_except_slot (system_sip sys) (system_sip sys')"
+        and common: "system_common sys' = system_common sys"
+      from oda pos have "register_data sys = Some existing" by (auto simp: old_data_awaiting_def)
+      then have at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+                       = Some existing"
+        using register by (simp add: register_data_def link_register_safe_def)
+      from sound at have sound0: "history_sound (system_store (system_common sys)) existing"
+        and inj0: "inj_on snapshot_name_of (snapshots existing \<union> entry_snapshots (system_sip sys))"
+        by (auto simp: link_history_sound_def)
+      from history_sound_finalize_at[OF live pos at sound0]
+      have hs: "history_sound (system_store (system_common sys)) member_data" .
+      from live have data: "link_finalize_data sys" by (simp add: live_set_def live_set_held_def live_set_base_def)
+      from link_finalize_data_await[OF data pos]
+      obtain entry where entry: "entry \<in> set (entries (system_sip sys))" "snapshot entry = snapshot_id"
+        and built: "\<exists>metas. member_data
+                            = add_snapshot snapshot_id (entry_shard_results entry) metas existing"
+        by (auto simp: finalize_data_from_entry_def)
+      from built obtain metas where md: "member_data = add_snapshot
+                                                           snapshot_id
+                                                           (entry_shard_results entry)
+                                                           metas
+                                                           existing"
+        by blast
+      from entry have "snapshot_id \<in> entry_snapshots (system_sip sys)" by (auto simp: entry_snapshots_def)
+      from same have entries_eq: "entry_snapshots (system_sip sys') = entry_snapshots (system_sip sys)"
+        by (simp add: same_except_slot_def entry_snapshots_def)
+      have subset: "snapshots member_data \<union> entry_snapshots (system_sip sys')
+                    \<subseteq> snapshots existing \<union> entry_snapshots (system_sip sys)"
+        using md entries_eq \<open>snapshot_id \<in> entry_snapshots (system_sip sys)\<close> by (auto simp: add_snapshot_def)
+      from inj_on_subset[OF inj0 subset] hs common show ?thesis by simp
+    next
+      fix run rewrite_map
+      assume pos: "system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                                 run
+                                                 rewrite_map
+                                                 member_data)"
+        and oda: "old_data_awaiting sys"
+        and same: "same_except_slot (system_sip sys) (system_sip sys')"
+        and common: "system_common sys' = system_common sys"
+      from oda pos have "register_data sys = Some (run_old run)" by (auto simp: old_data_awaiting_def)
+      then have at: "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
+                       = Some (run_old run)"
+        using register by (simp add: register_data_def link_register_safe_def)
+      from sound at have inj0: "inj_on snapshot_name_of (snapshots (run_old run) \<union> entry_snapshots (system_sip sys))"
+        by (auto simp: link_history_sound_def)
+      from guarantee have dguarantee: "delete_guarantee (system_delete sys) (delete_view (system_common sys))"
+        by (simp add: system_guarantee_def)
+      from delete_guarantee_position[OF dguarantee pos]
+      have position: "member_data = remove_snapshots
+                                        (run_targets run)
+                                        (rewrite_updates rewrite_map)
+                                        (run_old run)
+                      \<and> history_sound (system_store (system_common sys)) member_data"
+        by (auto simp only: delete_position_ok.simps delete_view_def delete_shared.simps)
+      from same have entries_eq: "entry_snapshots (system_sip sys') = entry_snapshots (system_sip sys)"
+        by (simp add: same_except_slot_def entry_snapshots_def)
+      have subset: "snapshots member_data \<union> entry_snapshots (system_sip sys')
+                    \<subseteq> snapshots (run_old run) \<union> entry_snapshots (system_sip sys)"
+        using position entries_eq by auto
+      from position have hs: "history_sound (system_store (system_common sys)) member_data" by blast
+      from inj_on_subset[OF inj0 subset] hs show ?thesis by (simp add: common)
     qed
   qed
 qed
