@@ -27,7 +27,11 @@ text \<open>
     and deletions is modelled with the old master's finalize, delete and root write in flight: the new master starts with a free
     write slot and re-runs the entries, and the old operation's blob writes continue as a zombie. A21 excludes one interleaving (the
     takeover while a finalize is in flight and an earlier entry has a success where the finalized snapshot has one: JAVA-16), and the data
-    nodes' shard snapshots and the old master's clones are not dropped (they report to the master of the day). The zombie master (a deposed master whose operations
+    nodes' shard snapshots and the old master's clones are not dropped (they report to the master of the day), the
+    writes of a dropped finalize or delete that were not yet issued do not land later, and a finalize whose snapshot is
+    already in the data it reads does not proceed. The finalize of the same snapshot run again writes the same metadata blobs
+    with the same content (a metadata blob is a function of its name), so the ghost @{text overwrote_blob} records a
+    write that changed the content of a blob. The zombie master (a deposed master whose operations
     still write, and whose cluster-state tasks fail) is in @{text System_Zombies}, where every theorem is
     restated; a new master takes office at any point (A21 aside), with the cluster state as the old master left it.
     One cluster writes the repository (A4), and cluster-state updates are linearizable

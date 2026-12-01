@@ -196,15 +196,15 @@ Partly built (M11.1, D127): the takeover at a rest point of the old master (A16 
 
 | Id | Status | Evidence | Note |
 | --- | --- | --- | --- |
-| MT-G1 | component only | `fn_g4_add_snapshot_idempotent` (FN-G4) | The second finalize of one entry needs an operation in flight at the takeover: M11.2. |
-| MT-G2 | weakened | rest points only (`takeover_at_rest`) | Any prefix of the old master's effects: M11.2. |
-| MT-G3 | by construction at a rest point | `zombie_removal_removes_only_unprotected` | The old master's tails stay as removal records. |
+| MT-G1 | component; the re-run is modelled | `fn_g4_add_snapshot_idempotent` (FN-G4), `metadata_clear` | The re-run rewrites the same metadata blobs with the same content; a re-run whose snapshot is already in the data it reads is not modelled (abstraction 3, `master-takeover.md`). |
+| MT-G2 | modelled (M11.2) | `master_takeover`, `takeover_allowed` (A21), `link_unresolved_copy_step`, `link_store_metadata_step` | Any prefix of the old master's effects, with the guard A21 (JAVA-16, Q8). |
+| MT-G3 | by construction | `zombie_removal_removes_only_unprotected` | The old master's tails stay as removal records. |
 | MT-G4 | not modelled | none | Not guaranteed by the Java (JAVA-8). |
 | MT-G5 | by the model's shape | `rp_g7_resolution`, the receive guard `pending = generation` | The new master's write resolves the generation first (JAVA-6 assumed fixed). |
 | MT-G6 | not modelled | none | Deferred on purpose (JAVA-7). |
 | MT-R1 | discharged | CS-G3 (D106): an ambiguous task is the step plus `master_deposed` | |
 | MT-R2 | discharged | RP-G7 (`rp_g7_resolution`) | |
-| MT-R3 | by construction | `takeover_at_rest` leaves the system alone: the entries are the only link between sessions | | **M5-C:** the SIP machine is connected now; JAVA-11 (a delete carries on through an ABA failover) is a takeover proof obligation for M11. |
+| MT-R3 | by construction | `system_takeover` keeps the entries, deletions and cleanup: they are the only link between sessions | | **M5-C:** the SIP machine is connected now; JAVA-11 (a delete carries on through an ABA failover) is a takeover proof obligation for M11. |
 | MT-R4 | assumed | A8 | |
 
 ## Rows that hold because of the model's shape

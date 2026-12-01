@@ -1,6 +1,6 @@
 # Master takeover (MT)
 
-Status: partly modelled (M11.1: takeover at a rest point of the old master, A16 `takeover_at_rest`; the takeover while an operation is in flight is M11.2). Subsystem layer. Per-row status: [status.md](status.md). Java notes: `steps/M11-1-java-notes.md`.
+Status: modelled (M11.2: the new master takes office at any point, with the old master's finalize, delete and root write possibly in flight; A21 excludes one interleaving). Subsystem layer. Per-row status: [status.md](status.md). Java notes: `steps/M11-1-java-notes.md`.
 
 ## Java
 
@@ -131,3 +131,12 @@ Model: `System_Zombies.master_takes_office` has the guard `takeover_at_rest` (wr
 - JAVA-11 (a delete through an ABA failover): the same node keeps the slot and the delete just continues; that is the ordinary delete step, covered by DC-G4, DC-G5 as proved.
 - MT-G3 (abandoned tails): the old master's removal tails are not at issue at a rest point: they stay as records, run under the protected set (`zombie_removal_removes_only_unprotected`).
 - Not done (M11.2): MT-G2 (any prefix of the old master's effects: a finalize or delete or root write in flight when the new master takes office), MT-G1 for a second finalize of the same snapshot, the old master's root write landing after the new master's resolution (A17 gives the root part), a clone of the old master, MT-G4, MT-G5 (the resolution RP-G7 already runs before every write), MT-G6.
+
+## M11.2: the takeover with an operation in flight (D127 to D133)
+
+Model: the rule `master_takeover` (`System_Steps`, premises `system_takeover` and `takeover_allowed`; participants Sip, Root, Finalize, Delete) and `System_Zombies.master_takes_office`. The write slot becomes `Write_idle`; the finalize and the delete of the old master are dropped (`system_finalize`, `system_delete` := None); the root write in flight is dropped from `root_operation` and joins `root_inflight` (it may still land: A17); the blobs the dropped finalize and delete may have written join `system_orphans` (`takeover_orphans`); `system_unresolved` gains the data of a dropped finalize or delete when `generation < pending` (`takeover_failed_data`). Entries, deletions, cleanup, register, store and the shard records stay. The new master then re-runs the entries by the ordinary rules.
+
+- MT-G2 (any prefix is safe): proved by the invariants over every reachable state (`system_guarantee_holds_unconditional` and the headline theorems stand unchanged, no theorem restated except as listed in `steps/M11-2-report.md`). Evidence: `link_unresolved_copy_step` (the failed write's data keeps its relation to the master's copy, `copy_related`, including the new member from a takeover), `link_store_metadata_step` (the dropped finalize's blobs are orphans), `root_protects_takeover` and the `takeover` branches of `finalize_part` and `delete_part` (the dropped operation's blobs stay protected by the root's in-flight set and the orphans).
+- MT-G1 for a second finalize of the same snapshot: the re-run rewrites the same `snap-` and `meta-` blobs with the same content (`metadata_clear`, `metadata_overwritten`: an overwrite is a write that changes the content). The re-run whose snapshot is already in the data it reads is not modelled (`finalize_read_existing_data` requires it absent): abstraction 3 below.
+- A21 (`takeover_allowed`): JAVA-16, Q8.
+- Abstractions: (1) data nodes' shard snapshots and the old master's clone records are not dropped; (2) the not-yet-issued writes of a dropped finalize or delete do not land later (only root writes in flight do); (3) the finalize whose snapshot is already in the data it reads does not proceed, and `finalize_start_blobs_absent` proves "absent or orphan", the content of an orphan being complete is the guard, not a theorem. These lose executions; M12 must cover them.
