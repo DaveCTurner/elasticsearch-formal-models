@@ -106,7 +106,7 @@ snapshots/isabelle/
   Removal_Tails_Steps.thy   one preservation lemma per rule (the local-step obligation)
   Removal_Tails_Guarantees.thy   the three obligations, the guarantee in every reachable state, DC-G1 (local), DC-G2, DC-G3, DC-G6 (local),
                           the fixed list
-  Restore_Snapshot_Contract.thy   restore as a primary component: the restores in flight, the read rules in the order of the Java, the
+  Restore_Snapshot_Contract.thy   restore as a primary component: the master's read records and the restores with a marker, the read rules in the order of the Java, the marker task, the
                           footprint `restore_protects` (D14), the two rely conjuncts and the guarantee clauses
   Restore_Snapshot_Rely.thy   a step that satisfies the rely keeps the guarantee, and the footprint is the same set after it
   Restore_Snapshot_Steps.thy   one preservation lemma per rule (the local-step obligation), a read never grows the footprint

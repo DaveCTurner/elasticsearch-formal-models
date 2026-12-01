@@ -11,7 +11,7 @@ Open questions (the entries below give the trace and the detail):
 | Q1 | After an indeterminate root write failure, does the next waiting write fail once under the JAVA-6 fix (D80)? | Yes: it fails once, the caller retries on the adopted data | M11 (takeover and the new master's write queue), or your answer |
 | Q2 | May a later shard history name a snapshot that is in no root data after a failed finalize hands its generations over? | Yes (superset allowed: histories name snapshots that were created) | M9 (the shard statuses and failures) |
 | Q3 | After an ambiguously failed delete and the resolution, may a later shard history still name the deleted snapshot? | Yes, an accepted leak | M9 |
-| Q4 | Can a restore start while a failed delete's root lies above the safe generation (JAVA-13)? | No: `restore_starts_safe` requires `pending = generation` (A13) | M18 (restores that never fail) |
+| Q4 | Can a restore start while a failed delete's root lies above the safe generation (JAVA-13)? | No: `restore_task_checks` requires `pending = generation` (A13) | M18 (restores that never fail) |
 | Q5 | Can two snapshots of one name reach the repository data after an ambiguous finalize (JAVA-14)? | No: `create_name_ok` refuses names of unresolved data (A14) | kept as a guard until you answer |
 | Q6 | Is an overwrite with `failIfAlreadyExists = false` atomic on the file-system container (JAVA-5)? | Yes (A9); the model treats every store type as the weakest case only for creates | M12 (store-weakening sweep) |
 | Q7 | Can an old root generation number be re-created with different content after its blob was removed (JAVA-15)? | No for the remote reader: its read finds the data its listing showed, or fails (A18); the writing cluster's theorems do not need it | M12 (store weakening: a client that completes a request after reporting failure), or your answer |
@@ -30,7 +30,7 @@ Candidate Java issues (status in `JAVA_ISSUES.md`; the proofs assume the fixed b
 | JAVA-6 | root generation resolved before writes (confirmed upstream) | fixed (the resolution is a system step) | none |
 | JAVA-7 | work lost in a full-cluster restart | not modelled | M16 |
 | JAVA-8 | stale create retry with the request's uuid | fixed: the retry is a second create with a fresh id (A3) | none |
-| JAVA-9 | a restore can fail when a delete races its reads | `restore_starts_safe` | M18 |
+| JAVA-9 | a restore can fail when a delete races its reads | `restore_task_checks` | M18 |
 | JAVA-10 | a create can reuse the index id of a container a delete drops | fixed (A11) | M17 |
 | JAVA-12 | create data not checked against the repository metadata | `create_indices_ok` | M17 |
 | JAVA-13 | a restore starts on data an ambiguous delete superseded (Q4) | guard (A13) | M18 |

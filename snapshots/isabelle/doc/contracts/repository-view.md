@@ -22,7 +22,7 @@ Nothing shared. The view is local to a node and changes only by its own steps: `
 
 - **RV-R1.** The register's generation is the safe generation (`link_register_safe`); a root at or above the safe generation is never overwritten or removed (`root_data_stays`).
 - **RV-R2 (A25, JAVA-12).** The create's task compares the generation of its data with the generation of the metadata it captured. Not in the Java today.
-- **RV-R3 (A13).** The restore start has no check of the generation it read against the register (`RestoreService.java:402`; none at the marker): `restore_starts_safe` stays assumed; the view shows what it needs (`view_restore_start_safe`: the read is at the register's generation and `pending = generation`).
+- **RV-R3 (A13).** The restore start has no check of the generation it read against the register (`RestoreService.java:402`; none at the marker): `restore_task_checks` stays assumed; the view shows what it needs (`view_restore_start_safe`: the read is at the register's generation and `pending = generation`).
 - **RV-R4 (A18).** The reader's repository is read-only, so best-effort mode with no cache and no tracking (`updateState` returns at 814). Each read lists the root and loads the highest of the listing and its own earlier hint, which is a root it has listed before: a root of `world_history`; its content is the data listed unless the root was removed and re-created (JAVA-15), so A18 is unchanged.
 
 ## The JAVA-12 interleaving (without A25)

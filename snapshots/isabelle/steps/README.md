@@ -90,7 +90,7 @@ names and invariants earlier ones chose.
 | M17.1 | [M17-1.md](M17-1.md) | The repository object's local view of the repository data (JAVA-12, JAVA-6, A11, A13, A18) | done, see [M17-1-report.md](M17-1-report.md) |
 | M17-R | (orchestrator prompt) | Review and refactor M17 | done c9a1e56, see `M17-R-report.md` |
 | M17-C | (orchestrator prompt) | Contract review of M17 | done 80e9398, see `M17-C-report.md` |
-| M18.1 | [M18-1.md](M18-1.md) | A restore never fails for a missing object, JAVA-9, `restore_starts_safe` replaced by the marker task's check (A13) | todo |
+| M18.1 | [M18-1.md](M18-1.md) | A restore never fails for a missing object, JAVA-9, `restore_starts_safe` replaced by the marker task's check (A26, A13) | done, see `M18-1-report.md` |
 | M14-R | (orchestrator prompt) | Review and refactor M14 | done a5bfc69, see `M14-R-report.md` |
 | M14-C | (orchestrator prompt) | Contract review of M14 | done, see `M14-C-report.md` |
 | M15 | - | Two-cluster misuse (A4), overlapping namespaces (A7) | skipped (D145) |

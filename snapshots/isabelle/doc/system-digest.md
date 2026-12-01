@@ -9,7 +9,7 @@ Every clause or link is a `system => bool` definition `C`, with `C_initial` (for
 - `System_Views`: per component `<c>_view`/`<c>_inject` (shard, root, finalize, delete, restore), `removal_shared_of`, the footprints `<c>_footprint_state` to,
   `snapshot_status_blobs`, `system_protected` (union of the footprints and the status blobs).
 - `System_Steps`: `system_initial`, `system_guarantee` (the SIP guarantee plus every component's guarantee), `sip_local_event`, `event_snapshots`, `event_indices`,
-  `entry_indices`, `safe_data_indices`, `create_indices_ok`, `record_shard_result`, `restore_starts_safe`, **`system_step participants sys sys'`** (inductive, to: `sip_alone`, then one rule per
+  `entry_indices`, `safe_data_indices`, `create_indices_ok`, `record_shard_result`, `restore_task_checks` (the marker task's check, A26), **`system_step participants sys sys'`** (inductive, to: `sip_alone`, then one rule per
   component step and per joint event), `system_any_step`, `system_reachable`, `others_step`.
 - `System_Frame`: the frame lemmas (`system_step_frame_locals`, `..._metadata`, `..._results`, `..._snapshot_statuses`; `sip_moved`, `shard_moved`, `root_moved` to), and `*_closure`-style facts that a component that moves keeps its guarantee.
 - `System_Writers`: `<c>_writes` to (who writes the shared part), `snapshot_status_published`, `system_step_writer`, `record_read_uuid_used`.

@@ -574,7 +574,10 @@ definition system_restart :: "system \<Rightarrow> system \<Rightarrow> bool"
       \<rparr>,
       system_finalize   := None,
       system_delete     := None,
-      system_restore    := (system_restore sys)\<lparr>restore_runs := (\<lambda>_. None)\<rparr>,
+      system_restore    := (system_restore sys)\<lparr>
+        restore_runs  := (\<lambda>_. None),
+        restore_reads := (\<lambda>_. None)
+      \<rparr>,
       system_orphans    := system_orphans sys
                            \<union> takeover_orphans
                                  (system_finalize sys)

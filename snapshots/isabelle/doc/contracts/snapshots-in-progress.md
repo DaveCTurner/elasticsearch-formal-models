@@ -125,7 +125,7 @@ identifier yet (added when the data node is a separate actor).
 
 A2 (SIP-R3: tasks are linearizable), A3 with **JAVA-8** (SIP-G9: ids are fresh, `system_created`, a guard of the create rule), **JAVA-6** (SIP-G5: one root writer, the root generation resolved before a write),
 **A11 with JAVA-10 and JAVA-12** (a create resolves its index ids against the safe data current when its task runs: the system's `create_indices_ok`, and the delete's commit preserves every index id the entries name),
-**JAVA-9** (a restore is recorded on the safe data: the guard `restore_starts_safe`). **JAVA-11** (a delete that continues through a loss and regain of mastership, not an issue) is a proof obligation for M11: the delete entry in this contract's state is what makes it safe.
+**JAVA-9** (a restore is recorded on the safe data: the guard `restore_task_checks`). **JAVA-11** (a delete that continues through a loss and regain of mastership, not an issue) is a proof obligation for M11: the delete entry in this contract's state is what makes it safe.
 
 ## Independence
 
