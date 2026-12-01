@@ -171,6 +171,32 @@ theorem repositories_cleanup_list_keeps_restore_snapshot_blobs:
   using repository_cleanup_list_keeps_restore_snapshot_blobs[OF
       repositories_system_reachable_local[OF assms(1)] assms(2-4)] by blast+
 
+theorem repositories_restore_started_no_missing_object:
+  assumes "repositories_system_reachable world"
+    and "restore_runs (system_restore (world key)) restore_key = Some run"
+    and "blob_name \<in> restore_run_next_reads run"
+  shows "system_store (system_common (world key)) blob_name \<noteq> None"
+  using restore_started_no_missing_object[OF repositories_system_reachable_local[OF assms(1)] assms(2,3)] .
+
+theorem repositories_restore_shards_only_after_task_check:
+  assumes "system_step participants (world key) sys'"
+    and "restore_runs (system_restore sys') restore_key = Some run"
+    and "restore_runs (system_restore (world key)) restore_key = None"
+  shows "repository_data_at (system_store (system_common (world key))) (safe_generation (system_sip (world key)))
+           = Some (restore_run_data run)
+         \<and> pending_generation (system_metadata (system_common (world key)))
+             = generation (system_metadata (system_common (world key)))
+         \<and> restore_run_snapshot run \<in> snapshots (restore_run_data run)"
+  using restore_shards_only_after_task_check[OF assms] .
+
+theorem repositories_restore_task_check_restorable:
+  assumes "repositories_system_reachable world"
+    and "repository_data_at (system_store (system_common (world key)))
+           (safe_generation (system_sip (world key))) = Some data"
+    and "snapshot_id \<in> snapshots data"
+  shows "restorable_data (system_store (system_common (world key))) data snapshot_id"
+  using restore_task_check_restorable[OF repositories_system_reachable_local[OF assms(1)] assms(2,3)] .
+
 theorem repositories_cleanup_keeps_restorable_blobs:
   assumes "repositories_system_reachable world" and "system_step participants (world key) sys'"
     and "repository_data_at (system_store (system_common (world key)))
