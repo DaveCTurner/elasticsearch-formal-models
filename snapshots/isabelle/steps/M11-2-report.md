@@ -1,6 +1,6 @@
 # M11.2 report: the new-master takeover with an operation in flight
 
-Branch `m11-2-wip`, merged to the main branch. Full build green: `isabelle build -b -o threads=8 -o parallel_proofs=1 -o timeout=300 -o quick_and_dirty=false -D .` ends `Finished Snapshots (134 theories)`.
+Branch `m11-2-wip`, merged to the main branch. Full build green: `isabelle build -b -o threads=8 -o parallel_proofs=1 -o timeout=300 -o quick_and_dirty=false -D .` ends `Finished Snapshots` (134 theories listed in `ROOT`).
 
 ## What was built
 

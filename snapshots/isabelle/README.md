@@ -465,7 +465,7 @@ milestones teach us more. Every milestone ends with a code review (M<n>-R) and a
 - **M8, remote read-only cluster.** The `remote_reader` actor with stale views, finding the root by listing (A10).
 - **M9, shard failure, node failure, disconnects and reassignment.** M9.1 and M9.2 are built (D110 to D117; assumption A19 covers the departed node's late writes). M9.3 is built: the abort of an in-progress snapshot (D119, D120), and the paused shard of a shutting-down node and its resume (JAVA-2 as written), which need no new rule (D121, D122).
 - **M10, clone and the repository cleanup operation.** M10.1 (clone) is built (D124, D125): a clone is the create of a snapshot with a source (SIP-G7 for clones as in-use), and its shards are run by the shard snapshotter's clone positions; no new assumption, the headline statements unchanged. The repository cleanup operation (M10.2, D126) is a list-fixing step of the removal tails (`repository_cleanup_list`); the headline statements are unchanged and `System_Headline` gains `repository_cleanup_list_unreferenced`, `repository_cleanup_containers_unprotected` and `repository_cleanup_keeps_restorable_blobs`.
-- **M11, new-master takeover and generation recovery.**
+- **M11, new-master takeover and generation recovery.** M11.1 and M11.2 are built (D127 to D134): the new master takes office at any point, with the old master's finalize, delete and root write possibly in flight (`master_takeover`; assumption A21, JAVA-16 candidate); the abstractions it leaves for M12 are in `steps/M11-2-report.md`.
 - **M12, store-weakening sweep.**
 - **M13, multiple repositories and projects.**
 - **M14, repository format versions and rolling upgrade.**

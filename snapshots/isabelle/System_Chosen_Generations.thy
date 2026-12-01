@@ -1074,10 +1074,13 @@ proof -
                                               {}
                                               (earlier_entries @ holder_entry # later_entries)
                                           =
-                                           earlier' @ holder' # later'"
-      "shards holder' = shards holder_entry" "no_success key earlier'" by blast
-    with finish_delete_snapshots split completed success
-    show ?thesis
+                                           earlier' @ holder' # later'""shards holder' = shards holder_entry""no_success key earlier'"by blast
+                                                                             with
+                                                                             finish_delete_snapshots
+                                                                             split
+                                                                             completed
+                                                                             success
+                                                                             show ?thesis
       by (intro completed_holder_intro[of _ earlier' holder' later'])
          (simp_all add: finish_delete_state_def Let_def completed_def)
   next
@@ -1086,33 +1089,38 @@ proof -
   next
     case (finish_delete_failed expected before deletion after)
     from start_queued_shards_split[OF completed none, of "inflight_generation (repository_shard_generations state)
-                                                           (entries state)" "{}" later_entries]
+                                                           (entries state)""{}"later_entries]
     obtain earlier' holder' later' where "start_queued_shards
                                               (inflight_generation (repository_shard_generations state)
 (entries state))
                                               {}
                                               (earlier_entries @ holder_entry # later_entries)
                                           =
-                                           earlier' @ holder' # later'"
-      "shards holder' = shards holder_entry" "no_success key earlier'" by blast
-    with finish_delete_failed split completed success
-    show ?thesis
+                                           earlier' @ holder' # later'""shards holder' = shards holder_entry""no_success key earlier'"by blast
+                                                                             with
+                                                                             finish_delete_failed
+                                                                             split
+                                                                             completed
+                                                                             success
+                                                                             show ?thesis
       by (intro completed_holder_intro[of _ earlier' holder' later'])
          (simp_all add: fail_delete_state_def Let_def completed_def)
   next
     case (resolve_safe_generation generation)
-    from rebase_entries_split[of "safe_generation state" generation earlier_entries holder_entry later_entries]
+    from rebase_entries_split[of "safe_generation state"generation earlier_entries holder_entry later_entries]
     obtain holder' where rebased: "rebase_entries (safe_generation state) generation (entries state)
         = rebase_entries (safe_generation state) generation earlier_entries @ holder'
-          # rebase_entries (safe_generation state) generation later_entries" "shards holder' = shards holder_entry"
-      using split by auto
-    with resolve_safe_generation completed success none
-    show ?thesis
+          # rebase_entries (safe_generation state) generation later_entries""shards holder' = shards holder_entry"using split by auto
+                                                                                                                                      with
+                                                                                                                                      resolve_safe_generation
+                                                                                                                                      completed
+                                                                                                                                      success
+                                                                                                                                      none
+                                                                                                                                      show ?thesis
       by (intro completed_holder_intro[of _ "rebase_entries
                                                  (safe_generation state)
                                                  generation
-                                                 earlier_entries"
-            holder' "rebase_entries (safe_generation state) generation later_entries"])
+                                                 earlier_entries"holder' "rebase_entries (safe_generation state) generation later_entries"])
          (simp_all add: completed_def rebase_entries_no_success)
   next
     case start_repository_cleanup
