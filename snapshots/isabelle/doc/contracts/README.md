@@ -1,6 +1,6 @@
 # Subsystem contracts
 
-Status: **draft, reviewed against the model at M2 to M6** (the fault milestones' list of rows to weaken is [fault-plan.md](fault-plan.md)) (see [status.md](status.md), which has one row for every
+Status: **reviewed against the model at every milestone (M2 to M18)** (the fault milestones' list of rows to weaken is [fault-plan.md](fault-plan.md)) (see [status.md](status.md), which has one row for every
 guarantee and rely condition, and `steps/M2-C-report.md`, `steps/M3-C-report.md`). The model is not built on these documents: it was built
 first and the contracts are tested against it at the end of each milestone.
 
