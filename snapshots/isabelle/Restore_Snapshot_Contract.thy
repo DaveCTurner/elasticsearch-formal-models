@@ -28,11 +28,15 @@ text \<open>
   restore chooses a snapshot by id where the Java chooses it by name. A read of an absent blob has
   no step: in the Java it fails the restore (@{text NoSuchFileException} becomes
   @{text SnapshotMissingException}), and RS-G2 is the statement that it does not happen for a
-  snapshot in use. The marker is set when the restore starts, as the model's SIP side requires
-  (@{text start_restore} refuses a snapshot a delete covers). In the Java the master's reads of the
-  root and index metadata blobs precede the cluster-state task that adds @{text RestoreInProgress}:
-  a restore that loses a race there fails and corrupts nothing, and the model does not represent
-  that failure. The searchable-snapshot read path is not modelled.
+  snapshot in use. The restore has two phases, as in the Java. First the master reads, with no marker
+  and no protection: the repository data, the root @{text "snap-"} and @{text "meta-"} blobs and the
+  index metadata blobs (the read records, @{const restore_reads}). A read that finds a blob missing
+  fails the restore there, before any shard exists. Then a cluster-state task adds
+  @{text RestoreInProgress} and creates the shards in one update (@{const restore_start_shards}): that
+  step moves the read record into @{const restore_runs} and sends the in-use marker, and the
+  composition decides whether the task may run on the data the master read (the task's check,
+  JAVA-9). Only the restores of @{const restore_runs} have a footprint. The searchable-snapshot read
+  path is not modelled.
 \<close>
 
 subsection \<open>The state\<close>
@@ -90,10 +94,15 @@ record restore_run =
 
 text \<open>
   The local state: the restores in flight, keyed by a number that only tells them apart (several
-  restores of one snapshot may run at once, RS-G4).
+  restores of one snapshot may run at once, RS-G4). A restore is first a read record of
+  @{const restore_reads}: the master is reading and no marker is set, so nothing protects the blobs
+  it will read; its master position is one of the reading ones. When the marker task runs it becomes
+  an entry of @{const restore_runs}, with the master at @{const Restoring_shards}.
 \<close>
 
-record restore_local = restore_runs :: "nat \<Rightarrow> restore_run option"
+record restore_local =
+  restore_runs :: "nat \<Rightarrow> restore_run option"
+  restore_reads :: "nat \<Rightarrow> restore_run option"
 
 text \<open>The events at the interface: the in-use marker, sent to snapshots in progress (SIP-G7).\<close>
 
@@ -250,13 +259,13 @@ definition restore_new_run ::
     \<rparr>"
 
 text \<open>
-  A restore starts (@{text "RestoreService.restoreSnapshot"}, @{text "RestoreService.java:354-425"},
-  and the marker of @{text RestoreInProgress}): the master has read the repository data of the
-  generation it believes is the safe one (the reply to @{text getRepositoryData}, merged with the
-  start as in the model of the delete), and resolves the snapshot in it. The guard is RS-R1: the
-  snapshot is restorable in that data, which requires every blob a restore reads to be present, and
-  the requested indices are indices of the snapshot. The restore is a new record. The marker goes
-  out in the same step.
+  A restore starts (@{text "RestoreService.restoreSnapshot"}, @{text "RestoreService.java:354-425"}):
+  the master has read the repository data of some generation (the reply to
+  @{text getRepositoryData}, @{text "RestoreService.java:402"}), finds the snapshot in it by name
+  (@{text "RestoreService.java:407-418"}: otherwise the request fails, nothing is created) and the
+  requested indices are indices of the snapshot. The restore is a new read record: no marker is set
+  and nothing protects what it will read. The generation of the data is the model's choice: nothing
+  in the Java ties it to the repository metadata.
 \<close>
 
 definition restore_start ::
@@ -264,12 +273,12 @@ definition restore_start ::
     restore_local \<Rightarrow> restore_shared \<Rightarrow> bool"
   where "restore_start snapshot indices include_global_state expected local shared local' shared' =
     (\<exists>key repository_data.
-       restore_runs local key = None
+       restore_reads local key = None
        \<and> repository_data_at (restore_store shared) expected = Some repository_data
-       \<and> restorable_data (restore_store shared) repository_data snapshot
+       \<and> snapshot \<in> snapshots repository_data
        \<and> (\<forall>index \<in> indices. index_meta_data_generations repository_data snapshot index \<noteq> None)
        \<and> local' = local\<lparr>
-           restore_runs := (restore_runs local)
+           restore_reads := (restore_reads local)
              (key \<mapsto> restore_new_run snapshot repository_data include_global_state indices)
          \<rparr>
        \<and> shared' = shared)"
@@ -284,11 +293,11 @@ definition restore_read_snapshot_info ::
   "nat \<Rightarrow> restore_local \<Rightarrow> restore_shared \<Rightarrow> restore_local \<Rightarrow> restore_shared \<Rightarrow> bool"
   where "restore_read_snapshot_info key local shared local' shared' =
     (\<exists>run content.
-       restore_runs local key = Some run
+       restore_reads local key = Some run
        \<and> restore_run_master run = Read_snapshot_info
        \<and> restore_read (Snapshot_info_blob (restore_run_snapshot run)) content shared shared'
        \<and> local' = local\<lparr>
-           restore_runs := (restore_runs local)
+           restore_reads := (restore_reads local)
              (key \<mapsto> run\<lparr>
                 restore_run_master :=
                   (if restore_run_include_global_state run then Read_global_metadata
@@ -305,11 +314,11 @@ definition restore_read_global_metadata ::
   "nat \<Rightarrow> restore_local \<Rightarrow> restore_shared \<Rightarrow> restore_local \<Rightarrow> restore_shared \<Rightarrow> bool"
   where "restore_read_global_metadata key local shared local' shared' =
     (\<exists>run content.
-       restore_runs local key = Some run
+       restore_reads local key = Some run
        \<and> restore_run_master run = Read_global_metadata
        \<and> restore_read (Global_metadata_blob (restore_run_snapshot run)) content shared shared'
        \<and> local' = local\<lparr>
-           restore_runs := (restore_runs local)
+           restore_reads := (restore_reads local)
              (key \<mapsto> run\<lparr>restore_run_master := Read_index_metadata (restore_run_indices run)\<rparr>)
          \<rparr>)"
 
@@ -323,31 +332,45 @@ definition restore_read_index_metadata ::
   "nat \<Rightarrow> index_id \<Rightarrow> restore_local \<Rightarrow> restore_shared \<Rightarrow> restore_local \<Rightarrow> restore_shared \<Rightarrow> bool"
   where "restore_read_index_metadata key index local shared local' shared' =
     (\<exists>run outstanding uuid content.
-       restore_runs local key = Some run
+       restore_reads local key = Some run
        \<and> restore_run_master run = Read_index_metadata outstanding
        \<and> index \<in> outstanding
        \<and> index_meta_data_generations (restore_run_data run) (restore_run_snapshot run) index = Some uuid
        \<and> restore_read (Index_metadata_blob index uuid) content shared shared'
        \<and> local' = local\<lparr>
-           restore_runs := (restore_runs local)
+           restore_reads := (restore_reads local)
              (key \<mapsto> run\<lparr>restore_run_master := Read_index_metadata (outstanding - {index})\<rparr>)
          \<rparr>)"
 
 text \<open>
-  @{text "RestoreService.startRestore"} (@{text "RestoreService.java:472-640"}) after the master has
-  read the metadata of every requested index: the data nodes that hold the shards start
-  @{text restoreShard}, one record per shard of the requested indices.
+  The marker task (@{text "RestoreService.RestoreSnapshotStateTask.execute"},
+  @{text "RestoreService.java:2429-2689"}) after the master has read the metadata of every
+  requested index: one cluster-state update adds the @{text RestoreInProgress} entry and creates the
+  shards of the requested indices with a snapshot recovery source (@{text "RestoreService.java:2612,
+  2640-2649"}), so the marker goes out in the same step and the data nodes that hold the shards start
+  @{text restoreShard}, one record per shard. The read record leaves @{const restore_reads} and
+  becomes an entry of @{const restore_runs}. The guard is RS-R1: the snapshot is restorable in the
+  data the master read, which requires every blob a restore reads to be present, and the requested
+  indices have a metadata blob there. The component does not decide whether the task may run on that
+  data (the Java's task checks only that no delete of the snapshot is in the cluster state,
+  @{text ensureSnapshotNotDeleted}, @{text "RestoreService.java:2452, 2712"}): the composition does
+  (JAVA-9, the task's check), and the restorable guard is what it must imply.
 \<close>
 
 definition restore_start_shards ::
-  "nat \<Rightarrow> restore_local \<Rightarrow> restore_shared \<Rightarrow> restore_local \<Rightarrow> restore_shared \<Rightarrow> bool"
-  where "restore_start_shards key local shared local' shared' =
+  "nat \<Rightarrow> nat \<Rightarrow> restore_local \<Rightarrow> restore_shared \<Rightarrow> restore_local \<Rightarrow> restore_shared \<Rightarrow> bool"
+  where "restore_start_shards key run_key local shared local' shared' =
     (\<exists>run.
-       restore_runs local key = Some run
+       restore_reads local key = Some run
        \<and> restore_run_master run = Read_index_metadata {}
+       \<and> restorable_data (restore_store shared) (restore_run_data run) (restore_run_snapshot run)
+       \<and> (\<forall>index \<in> restore_run_indices run.
+              index_meta_data_generations (restore_run_data run) (restore_run_snapshot run) index \<noteq> None)
+       \<and> restore_runs local run_key = None
        \<and> local' = local\<lparr>
+           restore_reads := (restore_reads local)(key := None),
            restore_runs := (restore_runs local)
-             (key \<mapsto> run\<lparr>
+             (run_key \<mapsto> run\<lparr>
                restore_run_master := Restoring_shards,
                restore_run_shards := (\<lambda>shard_key.
                                         if shard_key \<in> restore_shard_keys run then Some Load_shard_snapshot else None)
@@ -418,6 +441,22 @@ definition restore_read_fails :: "restore_run \<Rightarrow> restore_shared \<Rig
        (Read_failed, restore_store shared) \<in> read_blob_failed blob_name (restore_store shared))"
 
 text \<open>
+  A read of the master that fails (@{const restore_read_fails}) before the marker task: the request
+  fails (@{text SnapshotMissingException}), no marker is set and no shard was created. The read
+  record goes.
+\<close>
+
+definition restore_read_abandoned ::
+  "nat \<Rightarrow> restore_local \<Rightarrow> restore_shared \<Rightarrow> restore_local \<Rightarrow> restore_shared \<Rightarrow> bool"
+  where "restore_read_abandoned key local shared local' shared' =
+    (\<exists>run.
+       restore_reads local key = Some run
+       \<and> restore_run_master run \<noteq> Restoring_shards
+       \<and> restore_read_fails run shared
+       \<and> local' = local\<lparr>restore_reads := (restore_reads local)(key := None)\<rparr>
+       \<and> shared' = shared)"
+
+text \<open>
   The restore ends when the master is done and every shard has read all its blobs (the listeners of
   @{text restoreShard} have completed), or when a read fails (@{const restore_read_fails}): the run
   stops where it is. The record goes and the marker is cleared; nothing else changes, so a failed
@@ -437,25 +476,28 @@ definition restore_finish ::
        \<and> shared' = shared)"
 
 text \<open>
-  The labelled step: a start sends the marker of the snapshot, a finish clears it, and the reads are
-  internal.
+  The labelled step: the marker task sends the marker of the snapshot, a finish clears it, and the
+  start of a restore, the master's reads and the data nodes' reads are internal.
 \<close>
 
 definition restore_step ::
   "restore_local \<Rightarrow> restore_shared \<Rightarrow> restore_event option \<Rightarrow> restore_local \<Rightarrow> restore_shared \<Rightarrow> bool"
   where "restore_step local shared event local' shared' =
-    ((\<exists>snapshot indices include_global_state expected.
-        event = Some (Restore_marker_sent (Restore_in_use snapshot))
-        \<and> restore_start snapshot indices include_global_state expected local shared local' shared')
+    ((\<exists>key run_key run.
+        restore_reads local key = Some run
+        \<and> event = Some (Restore_marker_sent (Restore_in_use (restore_run_snapshot run)))
+        \<and> restore_start_shards key run_key local shared local' shared')
      \<or> (\<exists>key snapshot.
           event = Some (Restore_marker_sent (Restore_finish snapshot))
           \<and> restore_finish key local shared local' shared'
           \<and> (\<exists>run. restore_runs local key = Some run \<and> restore_run_snapshot run = snapshot))
      \<or> (event = None
-        \<and> ((\<exists>key. restore_read_snapshot_info key local shared local' shared')
+        \<and> ((\<exists>snapshot indices include_global_state expected.
+               restore_start snapshot indices include_global_state expected local shared local' shared')
+           \<or> (\<exists>key. restore_read_snapshot_info key local shared local' shared')
            \<or> (\<exists>key. restore_read_global_metadata key local shared local' shared')
            \<or> (\<exists>key index. restore_read_index_metadata key index local shared local' shared')
-           \<or> (\<exists>key. restore_start_shards key local shared local' shared')
+           \<or> (\<exists>key. restore_read_abandoned key local shared local' shared')
            \<or> (\<exists>key index shard. restore_read_shard_snapshot
                                     key
                                     index
@@ -470,7 +512,7 @@ definition restore_step ::
 text \<open>Initially no restore is in flight. The blob container is arbitrary.\<close>
 
 definition restore_initial :: "restore_local \<Rightarrow> restore_shared \<Rightarrow> bool"
-  where "restore_initial local shared = (restore_runs local = Map.empty)"
+  where "restore_initial local shared = (restore_runs local = Map.empty \<and> restore_reads local = Map.empty)"
 
 subsection \<open>The rely\<close>
 
