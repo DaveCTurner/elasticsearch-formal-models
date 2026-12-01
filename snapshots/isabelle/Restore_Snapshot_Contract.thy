@@ -32,10 +32,10 @@ text \<open>
   and no protection: the repository data, the root @{text "snap-"} and @{text "meta-"} blobs and the
   index metadata blobs (the read records, @{text restore_reads}). A read that finds a blob missing
   fails the restore there, before any shard exists. Then a cluster-state task adds
-  @{text RestoreInProgress} and creates the shards in one update (@{const restore_start_shards}): that
-  step moves the read record into @{const restore_runs} and sends the in-use marker, and the
+  @{text RestoreInProgress} and creates the shards in one update (@{text restore_start_shards}): that
+  step moves the read record into @{text restore_runs} and sends the in-use marker, and the
   composition decides whether the task may run on the data the master read (the task's check,
-  JAVA-9). Only the restores of @{const restore_runs} have a footprint. The searchable-snapshot read
+  JAVA-9). Only the restores of @{text restore_runs} have a footprint. The searchable-snapshot read
   path is not modelled.
 \<close>
 
@@ -97,7 +97,7 @@ text \<open>
   restores of one snapshot may run at once, RS-G4). A restore is first a read record of
   @{text restore_reads}: the master is reading and no marker is set, so nothing protects the blobs
   it will read; its master position is one of the reading ones. When the marker task runs it becomes
-  an entry of @{const restore_runs}, with the master at @{const Restoring_shards}.
+  an entry of @{text restore_runs}, with the master at @{text Restoring_shards}.
 \<close>
 
 record restore_local =
@@ -349,7 +349,7 @@ text \<open>
   shards of the requested indices with a snapshot recovery source (@{text "RestoreService.java:2612,
   2640-2649"}), so the marker goes out in the same step and the data nodes that hold the shards start
   @{text restoreShard}, one record per shard. The read record leaves @{text restore_reads} and
-  becomes an entry of @{const restore_runs}. The guard is RS-R1: the snapshot is restorable in the
+  becomes an entry of @{text restore_runs}. The guard is RS-R1: the snapshot is restorable in the
   data the master read, which requires every blob a restore reads to be present, and the requested
   indices have a metadata blob there. The component does not decide whether the task may run on that
   data (the Java's task checks only that no delete of the snapshot is in the cluster state,
