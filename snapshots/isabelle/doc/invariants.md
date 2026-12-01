@@ -170,6 +170,8 @@ A guard in a rule removes steps; it is an assumption about the environment, not 
 | D65 / D67 `finalize_results_covered` (README A12) | the finalize part of `obligation_removal_listed_blobs_unprotected` |
 | DC-R7 `delete_data_sound` (guard) | the delete's guarantees (`delete_guarantee_holds` in the system), hence `removal_unprotected` for delete tails |
 | JAVA-11 an ABA delete (not an issue) | no invariant; a proof obligation of M11 for DC-G4, DC-G5 |
+| A21 `takeover_allowed` (JAVA-16 interleaving excluded) | `data_agreement` (`agree_ordered` at a takeover: `protected_step`), the guard theorem `finalize_guard_implied` |
+| A22 late writes of a dropped operation are idempotent rewrites or fresh-named orphans (not steps) | no invariant: the dropped operation's blobs are `takeover_orphans`, the clone records are kept; `link_store`, `link_store_typed` need no late-write case |
 | D68 joint commit (fidelity to the Java task) | `link_register_safe`, `link_report_copy`, `link_shard_copy` |
 
 Not covered by any listed invariant, hence not proved: ambiguous writes and zombie masters (M7), shard and node failure (M9), takeover (M11), the repository's cached view (M17), restores that never fail (M18).
