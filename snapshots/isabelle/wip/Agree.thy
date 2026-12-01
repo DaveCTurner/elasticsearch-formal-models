@@ -1378,4 +1378,138 @@ lemma entries_ordered_params:
   using sorted_signature_params[OF assms(1)[unfolded entries_ordered_def] assms(2)]
   by (simp add: entries_ordered_def)
 
+
+lemma sip_step_failed_snapshot_gone:
+  assumes "sip_step state (Some (Receive_finalize_response (Finalize_failed snapshot_id))) state'"
+    and "distinct (map snapshot (entries state))"
+  shows "snapshot_id \<notin> snapshot ` set (entries state')"
+  using assms
+  by (cases rule: sip_step.cases)
+     (auto simp: finalize_snapshot_state_def Let_def rebase_entries_def rewrite_generations_def)
+
+lemma failure_reported_not_await:
+  assumes "finalizer_fault_step local shared (Some (Finalize_failure_reported failed_id)) local' shared'"
+  shows "\<forall>snapshot_id expected existing new_data.
+           local \<noteq> Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)"
+  using assms
+  unfolding finalizer_fault_step_def finalizer_step_def finalize_receive_publish_failed_def
+  by auto
+
+lemma await_none_takeover:
+  assumes "system_step participants sys sys'"
+    and "system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)"
+    and "system_finalize sys' = None"
+    and "distinct (map snapshot (entries (system_sip sys)))"
+    and "snapshot_id \<in> snapshot ` set (entries (system_sip sys'))"
+  shows "system_takeover sys sys'"
+  using assms
+  by (cases rule: system_step.cases)
+     (auto dest: finalizer_step_shape failure_reported_not_await sip_step_failed_snapshot_gone)
+
+lemma listed_step:
+  assumes "system_reachable sys" and "system_step participants sys sys'"
+    and "snapshot_id \<in> listed_snapshots sys'"
+  shows "snapshot_id \<in> listed_snapshots sys
+         \<or> (\<exists>results expected existing metas new_data.
+               system_finalize sys = Some (Write_snapshot_metadata snapshot_id results expected existing metas {})
+               \<and> system_finalize sys' = Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)
+               \<and> snapshot_id \<notin> snapshots existing)"
+proof -
+  note facts = agree_facts[OF assms(1)]
+  from assms(3) obtain data where play': "data \<in> data_play sys'" and member: "snapshot_id \<in> snapshots data"
+    by (auto simp: listed_snapshots_def)
+  from data_play_cases[OF facts(1,2) assms(2) play'] show ?thesis
+  proof (elim disjE)
+    assume "data \<in> data_play sys"
+    with member show ?thesis by (auto simp: listed_snapshots_def)
+  next
+    assume "\<exists>snapshot_id' results expected existing metas.
+              system_finalize sys = Some (Write_snapshot_metadata snapshot_id' results expected existing metas {})
+              \<and> system_finalize sys' = Some (Finalizer_Contract.Await_publication snapshot_id' expected existing data)
+              \<and> data = finalize_add_snapshot snapshot_id' results metas existing"
+    then obtain snapshot_id' results expected existing metas where
+      position: "system_finalize sys = Some (Write_snapshot_metadata snapshot_id' results expected existing metas {})"
+      and position': "system_finalize sys' = Some (Finalizer_Contract.Await_publication snapshot_id' expected existing data)"
+      and data: "data = finalize_add_snapshot snapshot_id' results metas existing" by blast
+    from snapshots_finalize_add_snapshot[of snapshot_id' results metas existing] member data
+    have "snapshot_id = snapshot_id' \<or> snapshot_id \<in> snapshots existing" by auto
+    then show ?thesis
+    proof
+      assume "snapshot_id = snapshot_id'"
+      with position position' show ?thesis
+        by (cases "snapshot_id \<in> snapshots existing")
+           (auto simp: listed_snapshots_def data_play_def finalize_position_data_def)
+    next
+      assume "snapshot_id \<in> snapshots existing"
+      then show ?thesis using position by (auto simp: listed_snapshots_def data_play_def finalize_position_data_def)
+    qed
+  next
+    assume "\<exists>run rewrite_map. system_delete sys = Some (Rewrite_shards run rewrite_map)
+              \<and> system_delete sys' = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map data)
+              \<and> data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)"
+    then obtain run rewrite_map where position: "system_delete sys = Some (Rewrite_shards run rewrite_map)"
+      and data: "data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)" by blast
+    with member show ?thesis
+      by (auto simp: listed_snapshots_def data_play_def delete_position_data_def)
+  qed
+qed
+
+lemma protected_step:
+  assumes reachable: "system_reachable sys" "system_reachable sys'"
+    and step: "system_step participants sys sys'"
+    and entry: "entry \<in> set (entries (system_sip sys'))"
+    and member: "snapshot entry \<in> protected_snapshots sys'"
+  shows "snapshot entry \<in> protected_snapshots sys
+         \<or> (system_takeover sys sys' \<and> snapshot entry \<in> awaiting_snapshots sys)"
+proof -
+  note facts = agree_facts[OF reachable(1)] and facts' = agree_facts[OF reachable(2)]
+  from member have listed': "snapshot entry \<in> listed_snapshots sys'" and not_awaiting': "snapshot entry \<notin> awaiting_snapshots sys'"
+    by (simp_all add: protected_snapshots_def)
+  have in_listed: "snapshot entry \<in> listed_snapshots sys"
+  proof (rule ccontr)
+    assume "snapshot entry \<notin> listed_snapshots sys"
+    from listed_step[OF reachable(1) step listed'] this obtain results expected existing metas new_data where
+      "system_finalize sys' = Some (Finalizer_Contract.Await_publication (snapshot entry) expected existing new_data)"
+      "snapshot entry \<notin> snapshots existing" by blast
+    with not_awaiting' show False by (auto simp: awaiting_snapshots_def)
+  qed
+  show ?thesis
+  proof (cases "snapshot entry \<in> awaiting_snapshots sys")
+    case False
+    with in_listed show ?thesis by (simp add: protected_snapshots_def)
+  next
+    case True
+    then obtain expected existing new_data where
+      position: "system_finalize sys = Some (Finalizer_Contract.Await_publication (snapshot entry) expected existing new_data)"
+      by (auto simp: awaiting_snapshots_def)
+    from system_step_finalizer[OF step] show ?thesis
+    proof (elim disjE)
+      assume "system_finalize sys' = system_finalize sys"
+      with position True not_awaiting' show ?thesis by (auto simp: awaiting_snapshots_def)
+    next
+      assume "\<exists>event shared'.
+                finalizer_step (system_finalize sys) (finalize_view (system_common sys)) event (system_finalize sys') shared'
+                \<and> (\<forall>snapshot_id expected request_results.
+                     event = Some (Finalize_requested (Finalize_start snapshot_id expected request_results))
+                     \<longrightarrow> (\<exists>entry \<in> set (entries (system_sip sys)). snapshot entry = snapshot_id
+                                                               \<and> request_results = entry_shard_results entry))"
+      then obtain event shared' where fstep: "finalizer_step (system_finalize sys) (finalize_view (system_common sys))
+                                                event (system_finalize sys') shared'" by blast
+      from finalizer_step_shape[OF fstep] position obtain published where
+        "system_finalize sys' = Some (Emit_cleanup_list (snapshot entry) expected existing new_data published
+                                         (cleanup_old_metadata_blobs expected published existing new_data))"
+        by auto
+      with facts'(3)[unfolded link_finalize_slot_def, rule_format, of "Emit_cleanup_list (snapshot entry) expected existing new_data published
+                                         (cleanup_old_metadata_blobs expected published existing new_data)"] entry
+      show ?thesis
+        by (auto simp: finalize_position_emitting_def finalize_position_snapshot_def entry_snapshots_def)
+    next
+      assume none: "system_finalize sys' = None"
+      from facts(12) have "distinct (map snapshot (entries (system_sip sys)))" by (simp add: distinct_snapshots_def)
+      from await_none_takeover[OF step position none this] entry
+      show ?thesis using True by auto
+    qed
+  qed
+qed
+
 end
