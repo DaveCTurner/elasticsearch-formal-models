@@ -496,14 +496,16 @@ qed
 subsection \<open>The statuses\<close>
 
 text \<open>
-  Only the shard snapshotter and the master's publication change the statuses, so a step in which the
-  shard snapshotter does not move leaves them as they are or adds the one the master publishes.
+  Only the shard snapshotter, the master's publication and the full-cluster restart change the statuses,
+  so a step in which the shard snapshotter does not move leaves them as they are, adds the one the
+  master publishes or, in a restart, drops them all.
 \<close>
 
 lemma system_step_snapshot_statuses:
   assumes "system_step participants sys sys'" and "Shard_component \<notin> participants"
   shows "system_snapshot_statuses (system_common sys') = system_snapshot_statuses (system_common sys)
-         \<or> snapshot_status_published sys sys'"
+         \<or> snapshot_status_published sys sys'
+         \<or> system_restart sys sys'"
   using system_step_writer[OF assms(1)] assms(2)
   by (elim disjE)
      (auto simp: shard_writes_def root_writes_def finalize_writes_def delete_writes_def
