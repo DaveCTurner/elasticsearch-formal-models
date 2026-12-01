@@ -28,4 +28,4 @@ System_Remote_Reader: observed_snapshot_restorable and restore_fails_only_after_
 - No Java issue candidate.
 
 ## For M14 and later
-Theory sizes unchanged except `Repositories_Headline` (264 to about 300 lines). A new local system (typed stores, M14) gets its world by one `repositories_reachable` instance and one lemma `..._reachable_local`.
+Theory sizes unchanged except `Repositories_Headline` (264 to 314 lines). A new local system (typed stores, M14) gets its world by one `repositories_reachable` instance and one lemma `..._reachable_local`.
