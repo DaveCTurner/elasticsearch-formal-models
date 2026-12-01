@@ -365,15 +365,21 @@ next
     by (fastforce intro: effective_config_insert)
 qed (auto simp: single_state.election_committed_configuration_effective_def)
 
+lemma published_edges_insert:
+  assumes "\<forall>parent request. request # parent \<in> published \<longrightarrow> edge parent request"
+  assumes "published' = insert (new_request # new_parent) published"
+  assumes "edge new_parent new_request"
+  shows "\<forall>parent request. request # parent \<in> published' \<longrightarrow> edge parent request"
+  using assms by auto
+
 lemma reachable_published_configurations_handed_over:
   assumes "dynamic_reachable state"
   shows "single_state.published_configurations_handed_over initial_configuration state"
   using assms
 proof (induction rule: dynamic_reachable_induct_steps)
   case (publish old_state new_state leader version new_config voters new_publication_history)
-  have sent: "publications_sent new_state = insert new_publication_history (publications_sent old_state)"
-    and commits: "publications_committed new_state = publications_committed old_state"
-    using publish by simp_all
+  have commits: "publications_committed new_state = publications_committed old_state"
+    using publish by simp
   have effective: "effective_config
                        (publications_committed old_state)
                        (publications_accepted old_state leader)
@@ -383,29 +389,25 @@ proof (induction rule: dynamic_reachable_induct_steps)
   have guard: "new_config \<noteq> config_of_tip_of (publications_accepted old_state leader) \<longrightarrow>
       last_committed_configuration_of old_state leader = config_of_tip_of (publications_accepted old_state leader)"
     using publish by blast
-  show ?case unfolding single_state.published_configurations_handed_over_def edge_hands_over_configuration_def
-  proof (intro allI impI)
-    fix parent request
-    assume "request # parent \<in> publications_sent new_state"
-    then consider (new) "request # parent = new_publication_history" | (old) "request # parent \<in> publications_sent old_state"
-      using sent by auto
-    then show "effective_config
-                   (publications_committed new_state)
-                   parent
-                   (publication_previous_config request)
-               \<and> (publication_config request \<noteq> config_of_tip_of parent \<longrightarrow> publication_previous_config request = config_of_tip_of parent)"
-    proof cases
-      case new
-      then have "publication_previous_config request = last_committed_configuration_of old_state leader"
-        "publication_config request = new_config" "parent = publications_accepted old_state leader"
-        using publish by auto
-      with effective guard commits show ?thesis by simp
-    next
-      case old
-      from publish.IH[unfolded single_state.published_configurations_handed_over_def edge_hands_over_configuration_def,
-          rule_format, OF old]
-      show ?thesis by (simp add: commits)
-    qed
+  have "\<exists>new_request. new_publication_history = new_request # publications_accepted old_state leader
+                      \<and> publication_previous_config new_request = last_committed_configuration_of old_state leader
+                      \<and> publication_config new_request = new_config"
+    using publish by (intro exI[of _ "hd new_publication_history"]) auto
+  then obtain new_request where new: "new_publication_history = new_request # publications_accepted old_state leader"
+    and previous: "publication_previous_config new_request = last_committed_configuration_of old_state leader"
+    and configuration: "publication_config new_request = new_config" by blast
+  show ?case unfolding single_state.published_configurations_handed_over_def
+  proof (rule published_edges_insert)
+    show "\<forall>parent request. request # parent \<in> publications_sent old_state \<longrightarrow>
+        edge_hands_over_configuration (publications_committed new_state) parent request"
+      using publish.IH unfolding single_state.published_configurations_handed_over_def commits by simp
+    show "publications_sent new_state = insert (new_request # publications_accepted old_state leader) (publications_sent old_state)"
+      using publish new by simp
+    show "edge_hands_over_configuration
+              (publications_committed new_state)
+              (publications_accepted old_state leader)
+              new_request"
+      unfolding edge_hands_over_configuration_def commits using effective guard previous configuration by simp
   qed
 next
   case commit
