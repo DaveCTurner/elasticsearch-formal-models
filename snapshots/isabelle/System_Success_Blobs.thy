@@ -43,13 +43,13 @@ proof -
   from system_step_shard_sip[OF step] show ?thesis
   proof (elim disjE)
     assume "system_shard sys' = system_shard sys
-            \<and> (system_sip sys' = system_sip sys
+            \<and> (same_except_slot (system_sip sys) (system_sip sys')
                \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                           \<and> (\<forall>result. event \<noteq> Some (Receive_shard_result result))))"
     then show ?thesis
     proof (elim conjE disjE)
-      assume "system_sip sys' = system_sip sys"
-      with member' success show ?thesis by auto
+      assume "same_except_slot (system_sip sys) (system_sip sys')"
+      with member' success show ?thesis by (auto simp: same_except_slot_def)
     next
       assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                       \<and> (\<forall>result. event \<noteq> Some (Receive_shard_result result))"

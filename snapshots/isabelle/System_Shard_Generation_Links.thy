@@ -465,6 +465,9 @@ proof -
       by auto
     with grows keep[OF root_resolve_adopt(3)]
     show ?thesis by blast
+  next
+    case master_takeover
+    then show ?thesis by (auto simp: link_finalize_results_def link_finalize_data_def system_takeover_def)
   qed
 qed
 

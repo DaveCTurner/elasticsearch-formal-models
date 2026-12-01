@@ -143,6 +143,116 @@ proof (intro allI impI)
 qed
 
 
+lemma r3_takeover:
+  assumes guarantee: "system_guarantee sys" and blobs: "unresolved_blobs_adoptable sys"
+    and takeover: "system_takeover sys sys'"
+  shows "unresolved_blobs_adoptable sys'"
+proof -
+  from guarantee have rfg: "root_fault_guarantee (system_root sys) (root_view (system_common sys))"
+    by (simp add: system_guarantee_def root_fault_guarantee_iff)
+  then have rg: "root_guarantee (system_root sys) (root_view (system_common sys))"
+    by (simp add: root_fault_guarantee_def)
+  from rfg have below: "inflight_roots_below (system_root sys) (root_view (system_common sys))"
+    by (auto simp: root_fault_guarantee_def root_fault_clauses_def root_inflight_ok_def)
+  from takeover have same_common: "system_common sys' = system_common sys"
+    and root': "system_root sys' = (system_root sys)\<lparr>root_operation := None,
+                    root_inflight := root_inflight (system_root sys) \<union> takeover_inflight (system_root sys)\<rparr>"
+    and unresolved': "system_unresolved sys' = (if generation (system_metadata (system_common sys))
+                                   < pending_generation (system_metadata (system_common sys))
+                                then system_unresolved sys \<union> snd ` takeover_inflight (system_root sys)
+                                     \<union> takeover_failed_data sys
+                                else system_unresolved sys)"
+    and register': "register_data sys' = register_data sys"
+    by (simp_all add: register_data_def)
+  show ?thesis
+    unfolding unresolved_blobs_adoptable_def
+  proof (intro allI impI)
+    fix root_generation repository_data
+    assume gt: "generation (system_metadata (system_common sys')) < root_generation"
+      and present: "repository_data_at (system_store (system_common sys')) root_generation = Some repository_data
+                    \<or> (root_generation, repository_data) \<in> root_inflight (system_root sys')"
+    from gt same_common have gt_old: "generation (system_metadata (system_common sys)) < root_generation" by simp
+    from rg have ordered: "generations_ordered (root_metadata (root_view (system_common sys)))"
+      and not_above: "roots_not_above_pending (system_root sys) (root_view (system_common sys))"
+      by (simp_all add: root_guarantee_def)
+    from ordered have ordered_metadata: "generation (system_metadata (system_common sys))
+        \<le> pending_generation (system_metadata (system_common sys))"
+      by (simp add: generations_ordered_def root_view_def)
+    show "adoptable_data sys' repository_data
+          \<or> (root_writing_operation (root_operation (system_root sys'))
+             \<and> awaiting_data sys' repository_data)"
+    proof (cases "generation (system_metadata (system_common sys))
+                  < pending_generation (system_metadata (system_common sys))")
+      case True
+      with unresolved' have set': "system_unresolved sys' = system_unresolved sys
+          \<union> snd ` takeover_inflight (system_root sys) \<union> takeover_failed_data sys" by simp
+      have old_or_new: "repository_data_at (system_store (system_common sys)) root_generation = Some repository_data
+                         \<or> (root_generation, repository_data) \<in> root_inflight (system_root sys)
+                         \<or> repository_data \<in> snd ` takeover_inflight (system_root sys)"
+        using present same_common root' by (auto intro: rev_image_eqI[where x = "(root_generation, repository_data)"])
+      show ?thesis
+      proof (cases "repository_data \<in> snd ` takeover_inflight (system_root sys)")
+        case True
+        with set' show ?thesis by (simp add: adoptable_data_def)
+      next
+        case False
+        with old_or_new have old: "repository_data_at (system_store (system_common sys)) root_generation = Some repository_data
+                         \<or> (root_generation, repository_data) \<in> root_inflight (system_root sys)" by blast
+        from blobs[unfolded unresolved_blobs_adoptable_def, rule_format, OF gt_old old]
+        show ?thesis
+        proof
+          assume "adoptable_data sys repository_data"
+          with set' register' show ?thesis by (auto simp: adoptable_data_def)
+        next
+          assume writing: "root_writing_operation (root_operation (system_root sys))
+                           \<and> awaiting_data sys repository_data"
+          then obtain write where op: "root_operation (system_root sys) = Some write"
+            and writes: "root_writing_write write" by (auto simp: root_writing_operation_def split: option.splits)
+          from writing have "awaiting_data sys repository_data" by simp
+          then have awaited: "(\<exists>snapshot_id expected existing.
+              system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing repository_data))
+              \<or> (\<exists>run rewrite_map. system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                                                    run rewrite_map repository_data))"
+            by (simp add: awaiting_data_def)
+          from writes op have "repository_data \<in> (case root_operation (system_root sys) of
+                None \<Rightarrow> {}
+              | Some Fail_publish \<Rightarrow> UNIV
+              | Some (Mark_root_corrupted corrupted) \<Rightarrow> UNIV
+              | Some operation \<Rightarrow> if root_write_in_progress operation then UNIV else {})"
+            by (cases write) simp_all
+          with awaited have "repository_data \<in> takeover_failed_data sys" by (auto simp: takeover_failed_data_def)
+          with set' show ?thesis by (simp add: adoptable_data_def)
+        qed
+      qed
+    next
+      case False
+      with ordered_metadata have "pending_generation (system_metadata (system_common sys))
+          \<le> generation (system_metadata (system_common sys))" by simp
+      from present show ?thesis
+      proof
+        assume "repository_data_at (system_store (system_common sys')) root_generation = Some repository_data"
+        then have "system_store (system_common sys) (Index_generation_blob root_generation) \<noteq> None"
+          by (auto simp: repository_data_at_def same_common split: option.splits blob_content.splits)
+        with not_above gt_old False ordered_metadata show ?thesis
+          by (auto simp: roots_not_above_pending_def root_view_def)
+      next
+        assume "(root_generation, repository_data) \<in> root_inflight (system_root sys')"
+        then have "(root_generation, repository_data) \<in> root_inflight (system_root sys)
+            \<or> (root_generation, repository_data) \<in> takeover_inflight (system_root sys)" using root' by simp
+        then have "root_generation \<le> pending_generation (system_metadata (system_common sys))"
+        proof
+          assume "(root_generation, repository_data) \<in> root_inflight (system_root sys)"
+          with below show ?thesis by (auto simp: inflight_roots_below_def root_view_def)
+        next
+          assume "(root_generation, repository_data) \<in> takeover_inflight (system_root sys)"
+          from takeover_inflight_ok[OF rfg this] show ?thesis by (simp add: root_view_def)
+        qed
+        with False gt_old ordered_metadata show ?thesis by simp
+      qed
+    qed
+  qed
+qed
+
 lemma r3_step:
   assumes guarantee: "system_guarantee sys" and blobs: "unresolved_blobs_adoptable sys"
     and root_data: "link_root_data sys"
@@ -340,6 +450,9 @@ proof -
       show ?thesis
         by (rule r3_adopt[OF rfg blobs root_resolve_adopt(2)])
            (use root_resolve_adopt flight_same in simp_all)
+    next
+      case master_takeover
+      from r3_takeover[OF guarantee blobs master_takeover(2)] show ?thesis .
     qed (use True in auto)
   qed
 qed
@@ -566,7 +679,7 @@ proof (intro impI)
         by (simp add: root_failing_operation_def)
       show ?thesis
         by (rule oda_persist[OF guarantee rg' step _ oda]) (use root_resolve_adopt(4) bounds cand in simp_all)
-    qed (use True in auto)
+    qed (use True failing' in \<open>auto simp: root_failing_operation_def\<close>)
   qed
 qed
 

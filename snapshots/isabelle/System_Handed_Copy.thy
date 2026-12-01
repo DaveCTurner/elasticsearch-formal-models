@@ -36,9 +36,9 @@ lemma unheld_step_general:
                                                        published
                                                        removals))"
   shows "\<not> shard_held (system_sip sys') key shard_gen"
-proof (cases "system_sip sys' = system_sip sys")
+proof (cases "same_except_slot (system_sip sys) (system_sip sys')")
   case True
-  with unheld show ?thesis by simp
+  with unheld show ?thesis by (simp add: shard_held_def same_except_slot_def)
 next
   case False
   from system_step_sip_generations[OF step False] obtain event where

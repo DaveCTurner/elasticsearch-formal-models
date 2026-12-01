@@ -395,7 +395,7 @@ lemma shard_step_news:
 subsection \<open>What a step does to the master's events and to the used generations\<close>
 
 lemma system_step_sip_generations:
-  assumes "system_step participants sys sys'" and "system_sip sys' \<noteq> system_sip sys"
+  assumes "system_step participants sys sys'" and "\<not> same_except_slot (system_sip sys) (system_sip sys')"
   shows "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                  \<and> (\<forall>snapshot_id index shard generation.
                       event = Some (Receive_shard_result
@@ -469,7 +469,7 @@ next
       delete_after publish_sip)
   from delete_published_to_report[OF root_publish_delete(4)] root_publish_delete
   show ?thesis using root_published_not_failing[OF root_publish_delete(2)] by auto
-qed auto
+qed (auto simp: same_except_slot_def)
 
 lemma delete_generations_shape:
   assumes "delete_step

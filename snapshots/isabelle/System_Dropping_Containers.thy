@@ -490,7 +490,7 @@ next
   case (root_fail_answer_delete root_after run rewrite_map new_data delete_after sip_after)
   from delete_fault_step_publish_failed[OF root_fail_answer_delete(4)] root_fail_answer_delete(6)
   show ?thesis by (auto simp: delete_dropped_def)
-qed auto
+qed (auto simp: delete_dropped_def)
 
 subsection \<open>The commit of a delete fixes the containers to drop\<close>
 

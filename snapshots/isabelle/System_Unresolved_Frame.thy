@@ -222,7 +222,7 @@ proof -
         using ra
         by (auto simp: root_inject_def root_view_def root_resolve_adopt_def root_resolving_operation_def
             split: if_splits)
-    qed (use True in auto)
+    qed (use True b1 b2 in \<open>auto simp: root_quiet_operation_def root_resolving_operation_def\<close>)
   qed
 qed
 

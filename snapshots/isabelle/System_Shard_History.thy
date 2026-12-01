@@ -123,17 +123,20 @@ proof -
                             key
                             (repository_shard_generations (system_sip sys) key)"
     by (simp add: shard_held_def)
-  have unchanged_sip: "system_sip sys' = system_sip sys \<Longrightarrow> link_shard_chain sys'"
+  have unchanged_sip: "same_except_slot (system_sip sys) (system_sip sys') \<Longrightarrow> link_shard_chain sys'"
     unfolding link_shard_chain_def
   proof (intro allI)
     fix key
-    assume same: "system_sip sys' = system_sip sys"
+    assume same: "same_except_slot (system_sip sys) (system_sip sys')"
+    then have same_entries: "entries (system_sip sys') = entries (system_sip sys)"
+      and same_generations: "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)"
+      by (simp_all add: same_except_slot_def)
     show "shard_chain_ok
               (system_store (system_common sys'))
               key
               (repository_shard_generations (system_sip sys') key)
               (entries (system_sip sys'))"
-      unfolding same
+      unfolding same_entries same_generations
     proof (rule chain_transfer[OF guarantee step chain_key])
       show "generation_entries ?store key (repository_shard_generations (system_sip sys) key) \<noteq> None"
         by (rule held_present[OF held_cur])
@@ -209,12 +212,12 @@ proof -
   from system_step_shard_sip[OF step] show ?thesis
   proof (elim disjE)
     assume "system_shard sys' = system_shard sys
-            \<and> (system_sip sys' = system_sip sys
+            \<and> (same_except_slot (system_sip sys) (system_sip sys')
                \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                           \<and> (\<forall>result. event \<noteq> Some (Receive_shard_result result))))"
     then show ?thesis
     proof (elim conjE disjE)
-      assume "system_sip sys' = system_sip sys"
+      assume "same_except_slot (system_sip sys) (system_sip sys')"
       then show ?thesis by (rule unchanged_sip)
     next
       assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')

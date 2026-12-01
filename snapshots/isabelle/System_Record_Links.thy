@@ -61,7 +61,7 @@ lemma shard_step_report:
 lemma system_step_shard_sip:
   assumes "system_step participants sys sys'"
   shows "(system_shard sys' = system_shard sys
-          \<and> (system_sip sys' = system_sip sys
+          \<and> (same_except_slot (system_sip sys) (system_sip sys')
              \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                         \<and> (\<forall>result. event \<noteq> Some (Receive_shard_result result)))))
          \<or> (\<exists>event shard_after shared_after.
@@ -79,7 +79,7 @@ lemma system_step_shard_sip:
                                    (Some (Receive_shard_result result))
                                    (system_sip sys'))))"
   using assms
-  by (cases rule: system_step.cases) (auto simp: sip_local_event_def)
+  by (cases rule: system_step.cases) (auto simp: sip_local_event_def same_except_slot_def)
 
 lemma link_records_active_step:
   assumes "link_snapshot_statuses_init sys" and "link_records_active sys" and "system_step
@@ -95,11 +95,11 @@ proof (intro allI impI)
               snapshot entry = fst (shard_position_target shard_record') \<and> has_active entry key"
   proof (elim disjE)
     assume branch: "system_shard sys' = system_shard sys
-                    \<and> (system_sip sys' = system_sip sys
+                    \<and> (same_except_slot (system_sip sys) (system_sip sys')
                        \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                                   \<and> (\<forall>result. event \<noteq> Some (Receive_shard_result result))))"
     then have same: "system_shard sys' = system_shard sys"
-      and sips: "system_sip sys' = system_sip sys
+      and sips: "same_except_slot (system_sip sys) (system_sip sys')
                  \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                             \<and> (\<forall>result. event \<noteq> Some (Receive_shard_result result)))"
       by blast+
@@ -111,8 +111,8 @@ proof (intro allI impI)
       by blast
     show ?thesis
     proof (rule disjE[OF sips])
-      assume "system_sip sys' = system_sip sys"
-      with entry show ?thesis by auto
+      assume "same_except_slot (system_sip sys) (system_sip sys')"
+      with entry show ?thesis by (auto simp: same_except_slot_def)
     next
       assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                       \<and> (\<forall>result. event \<noteq> Some (Receive_shard_result result))"

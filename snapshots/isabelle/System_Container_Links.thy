@@ -32,7 +32,7 @@ qed
 
 lemma system_step_sip_result:
   assumes "system_step participants sys sys'"
-  shows "(system_sip sys' = system_sip sys)
+  shows "(entries (system_sip sys') = entries (system_sip sys))
          \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                     \<and> (\<forall>result. event = Some (Receive_shard_result result)
                          \<longrightarrow> (\<exists>shard_after shared_after.
@@ -70,7 +70,7 @@ proof (intro allI impI)
       case True
       from system_step_sip_result[OF assms(2)] show ?thesis
       proof
-        assume "system_sip sys' = system_sip sys"
+        assume "entries (system_sip sys') = entries (system_sip sys)"
         with member named active show ?thesis by auto
       next
         assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
@@ -192,11 +192,11 @@ lemma shard_step_record_keys:
 
 lemma system_step_sip_indices:
   assumes "system_step participants sys sys'"
-  shows "system_sip sys' = system_sip sys
+  shows "same_except_slot (system_sip sys) (system_sip sys')
          \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                     \<and> event_indices event \<subseteq> system_minted_indices sys'
                     \<and> (event_indices event \<noteq> {} \<longrightarrow> create_indices_ok sys event))"
-  using assms by (cases rule: system_step.cases) (auto simp: event_indices_def)
+  using assms by (cases rule: system_step.cases) (auto simp: event_indices_def same_except_slot_def)
 
 lemma live_indices_entries:
   assumes "system_step participants sys sys'" and "index \<in> entry_indices (system_sip sys')"
@@ -206,8 +206,8 @@ lemma live_indices_entries:
          \<or> (index \<notin> system_minted_indices sys \<and> index \<in> system_minted_indices sys')"
   using system_step_sip_indices[OF assms(1)]
 proof
-  assume "system_sip sys' = system_sip sys"
-  with assms(2) show ?thesis by simp
+  assume "same_except_slot (system_sip sys) (system_sip sys')"
+  with assms(2) show ?thesis by (simp add: same_except_slot_def entry_indices_def)
 next
   assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                   \<and> event_indices event \<subseteq> system_minted_indices sys'

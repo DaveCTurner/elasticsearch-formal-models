@@ -293,7 +293,7 @@ proof (intro allI impI)
       case True
       from system_step_sip_result[OF assms(2)] show ?thesis
       proof
-        assume "system_sip sys' = system_sip sys"
+        assume "entries (system_sip sys') = entries (system_sip sys)"
         with member named active show ?thesis by auto
       next
         assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
@@ -581,15 +581,15 @@ lemma shard_step_records_init:
 lemma init_survives:
   assumes "entry \<in> set (entries (system_sip sys))"
     and "shards entry key = Some (Shard_Snapshot_Status.Shard_init generation_before)"
-    and "system_sip sys' = system_sip sys
+    and "same_except_slot (system_sip sys) (system_sip sys')
          \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                     \<and> (\<forall>result. event \<noteq> Some (Receive_shard_result result)))"
   shows "\<exists>entry' \<in> set (entries (system_sip sys')). snapshot entry' = snapshot entry
                                                     \<and> shards entry' key = Some (Shard_Snapshot_Status.Shard_init generation_before)"
   using assms(3)
 proof
-  assume "system_sip sys' = system_sip sys"
-  with assms(1,2) show ?thesis by auto
+  assume "same_except_slot (system_sip sys) (system_sip sys')"
+  with assms(1,2) show ?thesis by (auto simp: same_except_slot_def)
 next
   assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                   \<and> (\<forall>result. event \<noteq> Some (Receive_shard_result result))"
@@ -654,7 +654,7 @@ proof (intro allI impI)
                                                                             generation_before"
   proof (elim disjE)
     assume branch: "system_shard sys' = system_shard sys
-                    \<and> (system_sip sys' = system_sip sys
+                    \<and> (same_except_slot (system_sip sys) (system_sip sys')
                        \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                                   \<and> (\<forall>result. event \<noteq> Some (Receive_shard_result result))))"
     from branch present' have old: "system_shard sys key = Some operation'" by simp

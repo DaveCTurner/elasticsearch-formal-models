@@ -56,7 +56,8 @@ lemma delete_step_rewrites:
 
 lemma system_step_not_both:
   assumes "system_step participants sys sys'"
-  shows "system_finalize sys' = system_finalize sys \<or> system_delete sys' = system_delete sys"
+  shows "system_finalize sys' = system_finalize sys \<or> system_delete sys' = system_delete sys
+         \<or> (system_finalize sys' = None \<and> system_delete sys' = None)"
   using assms by (cases rule: system_step.cases) auto
 
 primrec finalize_position_existing_all :: "finalize_position \<Rightarrow> repository_data option"
@@ -164,7 +165,9 @@ proof (intro allI impI)
         \<Longrightarrow> rewrite_map key = Some (Shard_rewritten (Updated_shard_generation uuid) retained blobs)
         \<Longrightarrow> False"
       using fresh[unfolded link_rewrites_fresh_def] gen by blast
-    from system_step_not_both[OF step] show False
+    from system_step_not_both[OF step] newf newd
+    have both: "system_finalize sys' = system_finalize sys \<or> system_delete sys' = system_delete sys" by auto
+    from both show False
     proof
       assume fsame: "system_finalize sys' = system_finalize sys"
       from fsame newf have fold: "system_finalize sys = Some fposition'" by simp

@@ -61,9 +61,12 @@ proof -
                     = Some data \<longrightarrow> data_generations_used (used_generations sys') data"
     using stored grow data_generations_used_mono by blast
   have sip': "generations_fresh (used_generations sys') (system_sip sys')"
-  proof (cases "system_sip sys' = system_sip sys")
+  proof (cases "same_except_slot (system_sip sys) (system_sip sys')")
     case True
-    from generations_fresh_same[OF fresh _ _ grow] True
+    then have "entries (system_sip sys') = entries (system_sip sys)"
+      "repository_shard_generations (system_sip sys') = repository_shard_generations (system_sip sys)"
+      by (simp_all add: same_except_slot_def)
+    from generations_fresh_same[OF fresh this grow]
     show ?thesis by simp
   next
     case False

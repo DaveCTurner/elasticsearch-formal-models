@@ -388,7 +388,7 @@ proof -
     case (root_publish_delete new_generation root_after shared_after run rewrite_map new_data delete_after sip_after)
     from root_published_not_failing[OF root_publish_delete(2)] failing
     show ?thesis by simp
-  qed (use root_moves in auto)
+  qed (use root_moves in \<open>auto simp: finalize_awaits_def delete_awaits_def\<close>)
   then show "\<not> finalize_awaits (system_finalize sys')" and "\<not> delete_awaits (system_delete sys')" by simp_all
 qed
 

@@ -189,6 +189,9 @@ proof -
     moreover from sip_step_root_resolved[OF root_resolve_adopt(3)] have "safe_generation sip_after = candidate" by simp
     ultimately show ?thesis
       using root_resolve_adopt(4) by (simp add: link_register_safe_def root_inject_def)
+  next
+    case master_takeover
+    then show ?thesis using assms(2) by (auto simp: link_register_safe_def system_takeover_def)
   qed
 qed
 
@@ -773,6 +776,9 @@ next
       with D dpos show "expected = safe_generation (system_sip sys')" by simp
     qed
   qed
+next
+  case master_takeover
+  then show ?thesis using assms(3) by (auto simp: link_expected_safe_def system_takeover_def)
 qed
 
 text \<open>

@@ -254,8 +254,8 @@ theorem delete_waits_for_snapshots:
 proof -
   from system_step_sip_indices[OF assms(2)] show ?thesis
   proof (elim disjE)
-    assume "system_sip sys' = system_sip sys"
-    with assms(3,4) show ?thesis by simp
+    assume "same_except_slot (system_sip sys) (system_sip sys')"
+    with assms(3,4) show ?thesis by (simp add: same_except_slot_def)
   next
     assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                     \<and> event_indices event \<subseteq> system_minted_indices sys'

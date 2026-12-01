@@ -249,9 +249,9 @@ lemma held_step:
                                              new_data)
                \<and> shard_generations new_data index shard = Some (Shard_generation uuid)
                \<and> \<not> root_failing_operation (root_operation (system_root sys)))"
-proof (cases "system_sip sys' = system_sip sys")
+proof (cases "same_except_slot (system_sip sys) (system_sip sys')")
   case True
-  with assms(2) show ?thesis by (simp add: held_generation_def)
+  with assms(2) show ?thesis by (simp add: held_generation_def shard_held_def same_except_slot_def)
 next
   case False
   from system_step_sip_generations[OF assms(1) False]

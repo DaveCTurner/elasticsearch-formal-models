@@ -440,6 +440,26 @@ definition takeover_orphans ::
     \<union> failed_delete_publish_orphans delete_position"
 
 text \<open>
+  The data that the finalize or the delete of the old master awaits while its root write is in progress or
+  was reported failed with the answer not yet processed: the root blob the write may have left above the
+  safe generation is a candidate for the adoption by the resolution of the new master.
+\<close>
+
+definition takeover_failed_data :: "system \<Rightarrow> repository_data set"
+  where "takeover_failed_data sys =
+    {data. (\<exists>snapshot_id expected existing.
+              system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                              snapshot_id expected existing data))
+           \<or> (\<exists>run rewrite_map.
+                system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                              run rewrite_map data))}
+    \<inter> (case root_operation (system_root sys) of
+          None \<Rightarrow> {}
+        | Some Fail_publish \<Rightarrow> UNIV
+        | Some (Mark_root_corrupted corrupted) \<Rightarrow> UNIV
+        | Some operation \<Rightarrow> if root_write_in_progress operation then UNIV else {})"
+
+text \<open>
   A change of master while the old master's operations are in flight
   (@{text SnapshotsService.applyClusterState}, @{text runNextRepositoryDataWriteTask}). The new master
   has no local state beyond the cluster state and the repository: the slot of the write tasks is
@@ -467,6 +487,7 @@ definition system_takeover :: "system \<Rightarrow> system \<Rightarrow> bool"
                                    < pending_generation (system_metadata (system_common sys))
                                 then system_unresolved sys
                                      \<union> snd ` takeover_inflight (system_root sys)
+                                     \<union> takeover_failed_data sys
                                 else system_unresolved sys)
            \<rparr>"
 

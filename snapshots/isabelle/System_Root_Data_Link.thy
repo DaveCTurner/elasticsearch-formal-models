@@ -401,6 +401,9 @@ next
                                                                                       data))"
       by simp
   qed
+next
+  case master_takeover
+  then show ?thesis by (auto simp: link_root_data_def system_takeover_def)
 qed
 
 end
