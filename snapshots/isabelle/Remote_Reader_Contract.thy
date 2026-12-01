@@ -57,13 +57,18 @@ text \<open>
   landing re-created with other data is not read after the listing that found the earlier one).
   @{text restore}: read every blob of the snapshot in the data that was read; each read finds
   the blob of that name or fails (RR-G3: a blob name has one content, so a read never returns the
-  content of another blob), and the restore succeeds when every blob is found.
+  content of another blob), and the restore succeeds when every blob is found. The last disjunct is
+  a restore that fails although every blob is present: a read that overlapped the overwrite of a
+  metadata blob of the snapshot (the file store deletes and writes again, a resumed cloud read
+  finds another version) fails cleanly. @{text rewritten} is the set of snapshots whose metadata
+  some finalize has been rewriting so far (a ghost of the world); the restore spans many reads, so
+  it may meet the window at any time since it started.
 \<close>
 
 definition reader_step ::
   "reader_local \<Rightarrow> repository_blob_store \<Rightarrow> (generation \<times> repository_data) set
-   \<Rightarrow> reader_local \<Rightarrow> bool"
-  where "reader_step local repository_store history local' =
+   \<Rightarrow> snapshot_id set \<Rightarrow> reader_local \<Rightarrow> bool"
+  where "reader_step local repository_store history rewritten local' =
     ((\<exists>listing \<in> history. local' = local\<lparr>reader_listed := Some listing\<rparr>)
      \<or> (\<exists>root_generation repository_data.
            reader_listed local = Some (root_generation, repository_data)
@@ -75,7 +80,12 @@ definition reader_step ::
            \<and> snapshot_id \<in> snapshots repository_data
            \<and> local' = local\<lparr>reader_restores := insert
                 (snapshot_id, restorable_data repository_store repository_data snapshot_id)
-                (reader_restores local)\<rparr>))"
+                (reader_restores local)\<rparr>)
+     \<or> (\<exists>root_generation repository_data snapshot_id.
+           reader_data local = Some (root_generation, repository_data)
+           \<and> snapshot_id \<in> snapshots repository_data
+           \<and> snapshot_id \<in> rewritten
+           \<and> local' = local\<lparr>reader_restores := insert (snapshot_id, False) (reader_restores local)\<rparr>))"
 
 text \<open>
   What the reader holds is always one of the listings of the history: the data it read is the data it
@@ -92,7 +102,12 @@ lemma reader_guarantee_initial: "reader_initial local \<Longrightarrow> reader_g
   by (simp add: reader_initial_def reader_guarantee_def)
 
 lemma reader_step_guarantee:
-  assumes "reader_guarantee local history" and "reader_step local repository_store history local'"
+  assumes "reader_guarantee local history" and "reader_step
+                                                    local
+                                                    repository_store
+                                                    history
+                                                    rewritten
+                                                    local'"
   shows "reader_guarantee local' history"
   using assms
   by (auto simp: reader_guarantee_def reader_step_def)
@@ -108,16 +123,18 @@ lemma reader_guarantee_history:
 
 text \<open>
   The restore a reader attempts does not depend on anything but the store and the data it read: its
-  outcome is @{const restorable_data} of the store at the time of the restore.
+  outcome is @{const restorable_data} of the store at the time of the restore, or a failure of a
+  snapshot whose metadata was being rewritten.
 \<close>
 
 lemma reader_step_restore_result:
-  assumes "reader_step local repository_store history local'"
+  assumes "reader_step local repository_store history rewritten local'"
     and "(snapshot_id, outcome) \<in> reader_restores local'" and "(snapshot_id, outcome) \<notin> reader_restores local"
   shows "\<exists>root_generation repository_data.
            reader_data local = Some (root_generation, repository_data)
            \<and> snapshot_id \<in> snapshots repository_data
-           \<and> outcome = restorable_data repository_store repository_data snapshot_id"
+           \<and> (outcome = restorable_data repository_store repository_data snapshot_id
+              \<or> (outcome = False \<and> snapshot_id \<in> rewritten))"
   using assms by (auto simp: reader_step_def)
 
 text \<open>
@@ -128,13 +145,13 @@ text \<open>
 
 lemma reader_read_removed_root:
   assumes "repository_store (Index_generation_blob root_generation) = None"
-    and "reader_step local repository_store history local'"
+    and "reader_step local repository_store history rewritten local'"
   shows "reader_data local' \<noteq> Some (root_generation, repository_data)
          \<or> reader_data local' = reader_data local"
   using assms by (auto simp: reader_step_def)
 
 lemma reader_read_returns_listed_blob:
-  assumes "reader_step local repository_store history local'"
+  assumes "reader_step local repository_store history rewritten local'"
     and "reader_data local' \<noteq> reader_data local"
     and "reader_data local' = Some (root_generation, repository_data)"
   shows "repository_store (Index_generation_blob root_generation) = Some (Repository_data_blob repository_data)"

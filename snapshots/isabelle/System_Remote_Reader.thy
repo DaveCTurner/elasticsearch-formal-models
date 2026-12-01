@@ -317,6 +317,7 @@ record remote_world =
   world_system :: system
   world_history :: "(generation \<times> repository_data) set"
   world_deleted :: "snapshot_id set"
+  world_rewritten :: "snapshot_id set"
   world_reader :: reader_local
 
 definition state_history :: "system \<Rightarrow> (generation \<times> repository_data) set"
@@ -327,11 +328,31 @@ definition state_history :: "system \<Rightarrow> (generation \<times> repositor
 definition state_deleted :: "system \<Rightarrow> snapshot_id set"
   where "state_deleted sys = {snapshot_id. delete_started sys snapshot_id}"
 
+text \<open>
+  The snapshots whose metadata a finalize is rewriting in a state: the finalize is at the position
+  where it writes the metadata blobs of the snapshot (@{const Write_snapshot_metadata}). On the file
+  store a rewrite of a blob that exists is a delete and a write, so a read of the snapshot's blobs
+  that overlaps it fails (the window of A9). A finalize writes a metadata blob that exists only for a
+  snapshot it has run for before (the same content, @{const metadata_clear}), after a change of master.
+\<close>
+
+definition state_rewritten :: "system \<Rightarrow> snapshot_id set"
+  where "state_rewritten sys =
+    {snapshot_id. \<exists>results expected existing metas outstanding.
+       system_finalize sys = Some (Write_snapshot_metadata
+                                       snapshot_id
+                                       results
+                                       expected
+                                       existing
+                                       metas
+                                       outstanding)}"
+
 definition world_initial :: "remote_world \<Rightarrow> bool"
   where "world_initial world =
     (system_initial (world_system world)
      \<and> world_history world = state_history (world_system world)
      \<and> world_deleted world = state_deleted (world_system world)
+     \<and> world_rewritten world = state_rewritten (world_system world)
      \<and> reader_initial (world_reader world))"
 
 definition world_step :: "remote_world \<Rightarrow> remote_world \<Rightarrow> bool"
@@ -339,14 +360,17 @@ definition world_step :: "remote_world \<Rightarrow> remote_world \<Rightarrow> 
     ((\<exists>participants. system_step participants (world_system world) (world_system world')
                      \<and> world_history world' = world_history world \<union> state_history (world_system world')
                      \<and> world_deleted world' = world_deleted world \<union> state_deleted (world_system world')
+                     \<and> world_rewritten world' = world_rewritten world \<union> state_rewritten (world_system world')
                      \<and> world_reader world' = world_reader world)
      \<or> (world_system world' = world_system world
         \<and> world_history world' = world_history world
         \<and> world_deleted world' = world_deleted world
+        \<and> world_rewritten world' = world_rewritten world
         \<and> reader_step
               (world_reader world)
               (system_store (system_common (world_system world)))
               (world_history world)
+              (world_rewritten world)
               (world_reader world')))"
 
 interpretation remote: transition_system world_initial world_step .
@@ -363,7 +387,7 @@ definition world_ok :: "remote_world \<Rightarrow> bool"
           \<longrightarrow> lives_on (world_system world) repository_data snapshot_id)
      \<and> reader_guarantee (world_reader world) (world_history world)
      \<and> (\<forall>snapshot_id. (snapshot_id, False) \<in> reader_restores (world_reader world)
-            \<longrightarrow> snapshot_id \<in> world_deleted world))"
+            \<longrightarrow> snapshot_id \<in> world_deleted world \<or> snapshot_id \<in> world_rewritten world))"
 
 lemma world_ok_initial:
   assumes "world_initial world" shows "world_ok world"
@@ -397,7 +421,8 @@ proof -
       by (rule reader_guarantee_initial)
   next
     fix snapshot_id assume "(snapshot_id, False) \<in> reader_restores (world_reader world)"
-    with reader show "snapshot_id \<in> world_deleted world" by (simp add: reader_initial_def)
+    with reader show "snapshot_id \<in> world_deleted world \<or> snapshot_id \<in> world_rewritten world"
+      by (simp add: reader_initial_def)
   qed
 qed
 
@@ -415,7 +440,7 @@ proof -
                   \<Longrightarrow> lives_on (world_system world) repository_data snapshot_id"
     and reader: "reader_guarantee (world_reader world) (world_history world)"
     and failed: "\<And>snapshot_id. (snapshot_id, False) \<in> reader_restores (world_reader world)
-                    \<Longrightarrow> snapshot_id \<in> world_deleted world"
+                    \<Longrightarrow> snapshot_id \<in> world_deleted world \<or> snapshot_id \<in> world_rewritten world"
     by (auto simp: world_ok_def)
   from step show ?thesis unfolding world_step_def
   proof (elim disjE exE conjE)
@@ -423,6 +448,7 @@ proof -
     assume sys_step: "system_step participants (world_system world) (world_system world')"
       and history': "world_history world' = world_history world \<union> state_history (world_system world')"
       and deleted': "world_deleted world' = world_deleted world \<union> state_deleted (world_system world')"
+      and rewritten': "world_rewritten world' = world_rewritten world \<union> state_rewritten (world_system world')"
       and reader': "world_reader world' = world_reader world"
     from sys_step have any_step: "system_any_step (world_system world) (world_system world')"
       by (auto simp: system_any_step_def)
@@ -465,16 +491,20 @@ proof -
         using reader reader' history' by (auto intro: reader_guarantee_history)
     next
       fix snapshot_id assume "(snapshot_id, False) \<in> reader_restores (world_reader world')"
-      with reader' failed show "snapshot_id \<in> world_deleted world'" using deleted' by auto
+      with reader' failed show "snapshot_id \<in> world_deleted world'
+                                \<or> snapshot_id \<in> world_rewritten world'"
+        using deleted' rewritten' by auto
     qed
   next
     assume same: "world_system world' = world_system world"
       and history': "world_history world' = world_history world"
       and deleted': "world_deleted world' = world_deleted world"
+      and rewritten': "world_rewritten world' = world_rewritten world"
       and reader_move: "reader_step
                             (world_reader world)
                             (system_store (system_common (world_system world)))
                             (world_history world)
+                            (world_rewritten world)
                             (world_reader world')"
     show ?thesis
       unfolding world_ok_def
@@ -497,10 +527,10 @@ proof -
         using reader_step_guarantee[OF reader reader_move] history' by simp
     next
       fix snapshot_id assume failed': "(snapshot_id, False) \<in> reader_restores (world_reader world')"
-      show "snapshot_id \<in> world_deleted world'"
+      show "snapshot_id \<in> world_deleted world' \<or> snapshot_id \<in> world_rewritten world'"
       proof (cases "(snapshot_id, False) \<in> reader_restores (world_reader world)")
         case True
-        with failed deleted' show ?thesis by simp
+        with failed deleted' rewritten' show ?thesis by auto
       next
         case False
         from reader_step_restore_result[OF reader_move failed' False]
@@ -510,15 +540,27 @@ proof -
           and outcome: "False = restorable_data
                                     (system_store (system_common (world_system world)))
                                     repository_data
-                                    snapshot_id" by blast
+                                    snapshot_id
+                        \<or> snapshot_id \<in> world_rewritten world" by blast
         from reader data have in_history: "(root_generation, repository_data) \<in> world_history world"
           by (auto simp: reader_guarantee_def)
         show ?thesis
-        proof (rule ccontr)
-          assume "snapshot_id \<notin> world_deleted world'"
-          with deleted' have "snapshot_id \<notin> world_deleted world" by simp
-          from lives_on_restorable[OF reachable lives[OF in_history member this] member] outcome
-          show False by simp
+        proof (cases "snapshot_id \<in> world_rewritten world")
+          case True
+          with rewritten' show ?thesis by simp
+        next
+          case False
+          with outcome have outcome: "False = restorable_data
+                                                  (system_store (system_common (world_system world)))
+                                                  repository_data
+                                                  snapshot_id" by blast
+          show ?thesis
+          proof (rule ccontr)
+            assume "\<not> (snapshot_id \<in> world_deleted world' \<or> snapshot_id \<in> world_rewritten world')"
+            with deleted' have "snapshot_id \<notin> world_deleted world" by simp
+            from lives_on_restorable[OF reachable lives[OF in_history member this] member] outcome
+            show False by simp
+          qed
         qed
       qed
     qed
@@ -564,13 +606,16 @@ proof -
 qed
 
 text \<open>
-  RR-G2 for the restore the reader attempts: it fails only for a snapshot whose delete has started.
+  RR-G2 for the restore the reader attempts: it fails only for a snapshot whose delete has started, or
+  whose metadata a finalize has been rewriting (the window of the file store's overwrite, A9: a read
+  that overlaps it fails cleanly; the snapshot is restorable again afterwards, and by
+  @{thm remote_observed_snapshot_restorable} the store never loses what the rewrite replaces).
 \<close>
 
-theorem remote_restore_fails_only_after_delete:
+theorem remote_restore_fails_only_after_delete_or_rewrite:
   assumes "remote.reachable world"
     and "(snapshot_id, False) \<in> reader_restores (world_reader world)"
-  shows "snapshot_id \<in> world_deleted world"
+  shows "snapshot_id \<in> world_deleted world \<or> snapshot_id \<in> world_rewritten world"
   using world_reachable_ok[OF assms(1)] assms(2) by (auto simp: world_ok_def)
 
 text \<open>
