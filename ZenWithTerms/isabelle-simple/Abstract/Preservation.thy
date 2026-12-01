@@ -171,7 +171,8 @@ subsection \<open>Clauses that need no locale machinery\<close>
 
 text \<open>
   These clauses are preserved by every step with no more than the guard and the update that the induction principle
-  provides, so the induction needs no step locales and the cases close by unfolding the clause. None of them needs another
+  provides, so the induction needs no step locales. Almost all of the cases close by unfolding the clause. The
+  exception is the \<open>start_join\<close> case of \<open>join_term_current\<close>, which is written out, because it needs \<open>fastforce\<close> and a hint. None of these clauses needs another
   clause.
 \<close>
 
@@ -192,6 +193,15 @@ lemma reachable_committed_configuration_effective:
   shows "single_state.committed_configuration_effective initial_configuration state"
   using assms
   by (induction rule: dynamic_reachable_induct_steps) (auto simp: single_state.committed_configuration_effective_def effective_config_def)
+
+lemma reachable_join_term_current:
+  assumes "dynamic_reachable state"
+  shows "single_state.join_term_current state"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case start_join
+  thus ?case unfolding single_state.join_term_current_def by (fastforce intro: order_trans less_imp_le)
+qed (auto simp: single_state.join_term_current_def)
 
 lemma reachable_election_term_positive:
   assumes "dynamic_reachable state"
@@ -1111,51 +1121,6 @@ next
   interpret step: apply_commit_step initial_configuration old_state new_state node
     by unfold_locales (use apply_commit.hyps in auto)
   show ?case using apply_commit.IH unfolding step.old.response_position_accepted_def step.new.response_position_accepted_def
-    by (auto simp: step.new_state_def )
-qed
-
-lemma reachable_join_term_current:
-  assumes "dynamic_reachable state"
-  shows "single_state.join_term_current state"
-  using assms
-proof (induction rule: dynamic_reachable_induct_steps)
-  case boot
-  interpret now: single_state initial_configuration bootstrapped .
-  show ?case unfolding now.join_term_current_def by (simp)
-next
-  case (start_join old_state new_state node candidate vote_term)
-  interpret step: start_join_step initial_configuration old_state new_state node candidate vote_term
-    by unfold_locales (use start_join.hyps in auto)
-  show ?case by (rule step.join_term_current_start_join[OF start_join.IH])
-next
-  case (win_election old_state new_state candidate voters)
-  interpret step: win_election_step initial_configuration old_state new_state candidate voters
-    by unfold_locales (use win_election.hyps in auto)
-  show ?case using win_election.IH unfolding step.old.join_term_current_def step.new.join_term_current_def
-    by (auto simp: step.new_state_def )
-next
-  case (publish old_state new_state leader version new_config voters new_publication_history)
-  interpret step: publish_step initial_configuration old_state new_state leader version new_config voters "hd new_publication_history" new_publication_history
-    by unfold_locales (use publish.hyps in auto)
-  show ?case using publish.IH unfolding step.old.join_term_current_def step.new.join_term_current_def
-    by (auto simp: step.new_state_def )
-next
-  case (accept old_state new_state node publication_history)
-  interpret step: accept_step initial_configuration old_state new_state node publication_history
-    by unfold_locales (use accept.hyps in auto)
-  show ?case using accept.IH unfolding step.old.join_term_current_def step.new.join_term_current_def
-    by (auto simp: step.new_state_def )
-next
-  case (commit old_state new_state leader publication_history)
-  interpret step: commit_step initial_configuration old_state new_state publication_history
-    by unfold_locales (use commit.hyps in auto)
-  show ?case using commit.IH unfolding step.old.join_term_current_def step.new.join_term_current_def
-    by (auto simp: step.new_state_def )
-next
-  case (apply_commit old_state new_state node)
-  interpret step: apply_commit_step initial_configuration old_state new_state node
-    by unfold_locales (use apply_commit.hyps in auto)
-  show ?case using apply_commit.IH unfolding step.old.join_term_current_def step.new.join_term_current_def
     by (auto simp: step.new_state_def )
 qed
 
