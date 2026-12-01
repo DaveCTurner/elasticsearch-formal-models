@@ -13,6 +13,6 @@ for l in open('wip/real_order.txt'):
 P
 )
   [ -z "$nxt" ] && { echo ALLDONE; break; }
-  out=$(N=70 CT=20 T=400 sh wip/pt.sh $nxt 2>&1 | cut -c1-220 | grep -v "^\*\*\*   *\(system\|sys\|⦇\|root\|takeover\|then\|else\|if\|generation\|pending\)")
+  out=$(N=70 CT=45 T=400 sh wip/pt.sh $nxt 2>&1 | cut -c1-220 | grep -v "^\*\*\*   *\(system\|sys\|⦇\|root\|takeover\|then\|else\|if\|generation\|pending\)")
   if echo "$out" | grep -q "^Finished Draft"; then echo "ok $nxt"; sh wip/grow.sh $nxt >/dev/null 2>&1; else echo "FAIL $nxt"; echo "$out" | head -45; break; fi
 done
