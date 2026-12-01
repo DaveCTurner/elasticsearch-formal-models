@@ -17,6 +17,7 @@ Open questions (the entries below give the trace and the detail):
 | Q7 | Can an old root generation number be re-created with different content after its blob was removed (JAVA-15)? | No for the remote reader: its read finds the data its listing showed, or fails (A18); the writing cluster's theorems do not need it | M12 (store weakening: a client that completes a request after reporting failure), or your answer |
 | Q8 | Can a new master that takes over while a finalize is in flight reset a shard to an older generation (JAVA-16)? | No: `takeover_allowed` (A21) refuses the takeover while a finalize is awaiting publication and an earlier entry has a success where the finalized snapshot has one | your answer |
 | Q9 | Can a failed rewrite of `snap-S` or `meta-S` by a re-run finalize leave a listed snapshot without its blob on the file store (JAVA-17)? | No: a failed overwrite of an existing blob leaves the old blob (A23, the guard of `finalize_write_metadata_blob_failed`) | your answer |
+| Q10 | Can a create or clone that is accepted while a delete is writing finalize after the delete at the older repository format, so that the root omits shard generations or the metadata lookup (JAVA-18)? | No: A24 (the system theorems cover the one format at which writes are lossless) | your answer |
 
 Candidate Java issues (status in `JAVA_ISSUES.md`; the proofs assume the fixed behaviour where a fix is named):
 
@@ -37,6 +38,7 @@ Candidate Java issues (status in `JAVA_ISSUES.md`; the proofs assume the fixed b
 | JAVA-15 | an old root generation can be re-created with other content after its blob was removed, so a remote reader can read data its listing did not show (Q7) | guard (A18) on the reader's read | M12, or your answer |
 | JAVA-16 | a takeover with a finalize in flight lets the new master's finalize of an earlier entry reset a shard generation (Q8) | guard (A21) on the takeover | your answer |
 | JAVA-17 | the finalize rewrites `snap-S`/`meta-S` before checking whether the data lists S, and the file store's overwrite deletes first, so a listed snapshot can lose its blobs (Q9) | guard (A23) on the failed overwrite | your answer |
+| JAVA-18 | a create or clone accepted while a delete is writing keeps the older repository format and finalizes after the delete advanced it, so the root silently omits shard generations or the metadata lookup, or the finalize throws 'lost uuid' (Q10) | assumption A24 (one format in the model) | your answer |
 
 JAVA-3 and JAVA-11 are recorded as not an issue (JAVA-3's obligation is discharged by `lives_on_step` at M8; JAVA-11 at M11).
 
@@ -84,3 +86,8 @@ See JAVA-16 for the trace. Entries E0 < E with successes s0 and u (built on s0) 
 
 See JAVA-17 for the trace. The format writes use `failIfAlreadyExists=false, atomic=false`; on the file store `FsBlobContainer.writeToPath` deletes the blob and writes a new one under the final name, and `finalizeSnapshot` does this before it looks at whether the data it read already lists S (after a takeover whose old root write landed late it does). **Is the overwrite meant to be atomic on the file store, or should the finalize skip the writes when S is listed (or write through a temporary file and an atomic move)?** The model assumes (A23) that a failed overwrite leaves the old blob.
 Status: open. Model assumption: a failed overwrite of an existing blob leaves the old blob.
+
+## Q10. Can a create or clone finalize at an older repository format than the data it is written onto (JAVA-18 candidate)?
+
+See JAVA-18 for the trace and the caveat on reachability. The entry's format is fixed when the entry is created, from the data at that moment (`SnapshotsService.java:2245-2253`, 505-509); a create can be accepted while a delete is writing (`executeConsistentStateUpdate`, 735-790, compares only the repository metadata), queues behind it, and finalizes after the delete has advanced the format by removing the oldest snapshots. `RepositoryData.snapshotsToXContent` then omits shard generations (below 7.6) and the metadata lookup (below 7.9) without a check, and throws 'lost uuid' below 7.12. The Java comment at the create says the format advances only in a delete 'never concurrent to other writes'. **Is that concurrency excluded somewhere I did not find, or should the finalize use the maximum of the entry's version and the data's?** It needs a repository that still holds snapshots from before 7.12, and is practically unreachable on one created at 7.12 or later.
+Status: open. Model assumption: A24.
