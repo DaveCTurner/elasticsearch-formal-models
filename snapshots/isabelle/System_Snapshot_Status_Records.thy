@@ -292,9 +292,12 @@ proof (intro allI impI)
     next
       case True
       from system_step_sip_result[OF assms(2)] show ?thesis
-      proof
+      proof (elim disjE)
         assume "entries (system_sip sys') = entries (system_sip sys)"
         with member named active show ?thesis by auto
+      next
+        assume "system_restart sys sys'"
+        with status show ?thesis by simp
       next
         assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                         \<and> (\<forall>result. event = Some (Receive_shard_result result)

@@ -33,6 +33,7 @@ qed
 lemma system_step_sip_result:
   assumes "system_step participants sys sys'"
   shows "(entries (system_sip sys') = entries (system_sip sys))
+         \<or> system_restart sys sys'
          \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                     \<and> (\<forall>result. event = Some (Receive_shard_result result)
                          \<longrightarrow> (\<exists>shard_after shared_after.
@@ -69,9 +70,12 @@ proof (intro allI impI)
     next
       case True
       from system_step_sip_result[OF assms(2)] show ?thesis
-      proof
+      proof (elim disjE)
         assume "entries (system_sip sys') = entries (system_sip sys)"
         with member named active show ?thesis by auto
+      next
+        assume "system_restart sys sys'"
+        with marker show ?thesis by simp
       next
         assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                         \<and> (\<forall>result. event = Some (Receive_shard_result result)
@@ -193,6 +197,7 @@ lemma shard_step_record_keys:
 lemma system_step_sip_indices:
   assumes "system_step participants sys sys'"
   shows "same_except_slot (system_sip sys) (system_sip sys')
+         \<or> entries (system_sip sys') = []
          \<or> (\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                     \<and> event_indices event \<subseteq> system_minted_indices sys'
                     \<and> (event_indices event \<noteq> {} \<longrightarrow> create_indices_ok sys event))"
@@ -205,9 +210,12 @@ lemma live_indices_entries:
          \<or> index \<in> register_indices sys
          \<or> (index \<notin> system_minted_indices sys \<and> index \<in> system_minted_indices sys')"
   using system_step_sip_indices[OF assms(1)]
-proof
+proof (elim disjE)
   assume "same_except_slot (system_sip sys) (system_sip sys')"
   with assms(2) show ?thesis by (simp add: same_except_slot_def entry_indices_def)
+next
+  assume "entries (system_sip sys') = []"
+  with assms(2) show ?thesis by (simp add: entry_indices_def)
 next
   assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
                   \<and> event_indices event \<subseteq> system_minted_indices sys'
@@ -281,6 +289,13 @@ proof (cases "Restore_component \<in> participants")
   with assms show ?thesis using system_step_frame_locals by auto
 next
   case True
+  show ?thesis
+  proof (cases "system_restart sys sys'")
+    case True
+    with assms(2) show ?thesis by (auto simp: restore_indices_def)
+  next
+    case False
+    then have not_restart: "\<not> system_restart sys sys'" by simp
   from assms(2) obtain key run where run: "restore_runs (system_restore sys') key = Some run"
     and member: "index \<in> restore_run_indices run" by (auto simp: restore_indices_def)
   from assms(1) True have
@@ -293,7 +308,7 @@ next
            shared_after
        \<and> system_restore sys' = restore_after
        \<and> (event \<noteq> None \<longrightarrow> restore_starts_safe sys restore_after)"
-    by (cases rule: system_step.cases) auto
+    by (cases rule: system_step.cases) (use not_restart in auto)
   then obtain event restore_after shared_after where
     step: "restore_step
                (system_restore sys)
@@ -325,6 +340,7 @@ next
       unfolding restore_starts_safe_def by auto
     with new member assms(3) show ?thesis
       by (auto simp: register_indices_def safe_data_indices_def)
+  qed
   qed
 qed
 
