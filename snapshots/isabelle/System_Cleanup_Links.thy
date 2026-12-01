@@ -999,6 +999,16 @@ proof (intro allI impI)
         from unresolved_cleanup[unfolded link_unresolved_cleanup_def, rule_format, OF this old member] same
         show ?thesis by simp
       qed
+    next
+      assume rs: "restarted sys sys'"
+      note eff = restarted_effects[OF rs]
+      from copy obtain data_before where atd: "repository_data_at (system_store (system_common sys))
+                                                  (safe_generation (system_sip sys)) = Some data_before"
+        by (auto simp: link_shard_copy_def)
+      from safe_data_same[OF guarantee roots step atd eff(1)] at'
+      have "repository_data = data_before" by simp
+      with unused[unfolded link_cleanup_unused_def, rule_format, OF old member atd]
+      show ?thesis by simp
     qed
   next
     assume "\<exists>event shared_after.
