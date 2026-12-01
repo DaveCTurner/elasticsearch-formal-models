@@ -212,7 +212,7 @@ Partly built (M11.1, D127): the takeover at a rest point of the old master (A16 
 The SIP guarantees, the delete, the restore and the shard snapshotter are now components of one system and their guarantees hold in every reachable state with no locale hypothesis (`System_Unconditional.system_guarantee_holds_unconditional`). The rows below still hold only because the model has no fault, and are the reason the theorems are about the model's steps only (`System_Headline` prose, README 'What the theorems assume'):
 
 - RP-R1, RP-R7, SIP-R3, CS-G1 to CS-G4: one master, no ambiguity, no session, no zombie. M7.
-- BC-G2, SH-R4, FN-R5, RS-R4, RR-R5 (A9): a store that is a map of whole contents. M7, M12.
+- BC-G2, SH-R4, FN-R5, RS-R4, RR-R5 (A9): a store that is a map of whole contents. M7; M12.2 let a read fail and the finalize's destructive overwrite is excluded by A23, so the shape is now a named assumption and no longer free.
 - SH-G1 and the cleanup and finalize guarantees hold with no failure outcome of any blob operation. M7.
 - SIP-R1, SIP-R2: premises (`sip_rely_input`) of the rules that consume an event; the joint rules supply them from the other component's step.
 - Undischarged across sessions (M5-C): FN-R3, DC-R4 and SH-R3 (the #167743 shape) are theorems for one session, relative to A3 and JAVA-8; across a session boundary they are open (M7). RR-R2 needs RP-G7 (M7, JAVA-6). RP-R6 and MT-R4 have no user.
@@ -461,3 +461,49 @@ Evidence per row after parts 1 to 4 (the theorem or the argument; every earlier 
 | RS-G2, DC-G2 (part 4) | proved, unchanged | a restore reads one blob per step; the in-flight read of a blob that a cleanup removes after the step is a cut stream: `Read_failed` (`restore_read_fails`); the cleanup never removes a protected blob (`system_dc_g2`, `restore_read_blob_not_cleanup_blob`) and the footprint of a restore run covers the blobs it has still to read (`restore_next_reads_protected`), so the model's read finds the blob; no theorem of the safe data used 'a read right after a write sees the content' except `read_blob_after_write_blob` (strongly consistent stores; an eventually consistent read would be `No_such_blob` or `Read_failed`, both of which end a run) |
 
 **New assumption.** A23 (a failed overwrite of an existing metadata blob leaves the old blob): a Java candidate (JAVA-17, told to the coordinator, not in `JAVA_ISSUES.md`). **Released.** A8 for the model (the resolution needs no consistent listing); A9's atomic read (a read may fail).
+
+## M12-C: the takeover abstractions and the store sweep as evidence, and the open rows after M12
+
+M12.1 closed the four takeover abstractions of M11 (OPEN-4 to OPEN-7) and OPEN-1; M12.2 weakened the store (A9 window, A10 listing, A8 released, A23). No headline or use-case theorem changed its statement except `remote_restore_fails_only_after_delete_or_rewrite` (was `..._only_after_delete`, D143) and `restore_finish`. Evidence by `grep doc/index`.
+
+**Rows changed by this review (no id changed).**
+
+| Row | Was | Now | Evidence |
+| --- | --- | --- | --- |
+| MT-G1 | weakened | proved given A21 | `System_Data_Agreement.finalize_guard_implied`, `data_agreement_reachable`; `System_Metadata_Whole.snapshot_metadata_whole`; the M11-C note 'not modelled' was wrong after M12.1 and is corrected |
+| FN-G4 | weakened at the system layer | proved (component and system) | `fn_g4_add_snapshot_idempotent`; system: the idempotent branch is reachable (`finalize_add_snapshot`, `link_finalize_data`) and `finalize_guard_implied` |
+| MT-G2 | proved given A21 | same; two abstractions closed by theorem (OPEN-4, OPEN-5), two by A22 | `master_takeover`, `system_guarantee_holds_unconditional`; A22 is not a proof |
+| MT-R4 | assumed (A8) | assumed, for the unmodelled unknown-generation recovery only | `root_resolve_list_guarantee` needs no consistent listing |
+| RP-R6 | discharged | discharged without an assumption (M12.2) | `rp_g7_latest_is_greatest` follows from `roots_not_above_pending` |
+| BC-G2 | assumed (A9) | assumed (A9 restated, A23 for a failed overwrite): whole contents by construction, a read may fail | `read_blob_failed`, `write_blob_overwriting_cases`, `restore_read_fails` |
+| BC-G5 | proved (used) | proved, restated: any subset of the present names | `list_blobs_by_prefix_response`; users need inclusion only |
+| BC-G6 | proved | proved for the system; at the component the overwrite outcomes include the destructive one, so the finalize's rewrite is covered by A23 | `write_blob_overwriting_cases`, `finalize_write_metadata_blob_failed_store` |
+| SH-R4 | assumed | stated (argument): the snapshotter never reads an overwritten blob | M12.2 table; the cell named `read_blob_failed_store`, which does not exist, corrected to `read_blob_failed` |
+| FN-R5 | discharged (restated) | discharged; A9 and A23 | `rely_finalize_blobs_write_once`, `finalize_write_metadata_blob_failed_store`, `store_typed_write_overwriting` |
+| RS-R4 | discharged | discharged (whole contents or a failed read) | `restore_read_iff`, `restore_read_fails`, `restore_finish_guarantee` |
+| RS-G2 | proved | proved, statement unchanged: the next read's blob is present; the read may fail (a cut stream) and ends the run | `rs_g2_read_finds_blob`, `restore_next_reads_protected`, `restore_read_blob_not_cleanup_blob` |
+| RS-G5 | proved | proved; the replacement is a rewrite of the same content (A22) | `restore_read_iff` |
+| RR-G2 | proved | proved, restated: a restore may also fail in the window | `remote_restore_fails_only_after_delete_or_rewrite`, `remote_observed_snapshot_restorable` (unchanged); the contract text said 'at any later time' and is fixed |
+| RR-R5 | assumed | stated (argument); A18 carries the listing hazard | the reader reads `index-<generation>` only (A15) |
+| DC-G2 | proved | proved, and a restore's cut stream is a clean failure | `system_dc_g2`, `repository_cleanup_list_keeps_restore_snapshot_blobs` (OPEN-1) |
+| SH-R3 across sessions | open (OPEN-6) | holds under A22: the new master re-runs the `INIT` clone shards; not a proof | `steps/M12-1-report.md` Java reading |
+
+**MT-G1 unweakened at the system layer?** Yes. `finalize_guard_implied` (`System_Data_Agreement`) shows `results_listed`, the guard of `finalize_read_existing_data`, holds at every read of a reachable state, so the guard excludes no execution and the idempotent re-run is followed. Two conditions: A21 (the entries are in order across a takeover: `agree_ordered`), and the Java's rule that a delete starts only when no entry `isWritingToRepository`, which the model's `delete_snapshots_new_entry` and `finish_delete_state` copy (`SnapshotDeletionStartBatcher` 628-635). The proof is the largest of M12 (`System_Data_Agreement`, 2313 lines).
+
+**Open rows (OPEN-1, OPEN-4, OPEN-5, OPEN-6, OPEN-7 closed above).**
+
+| Id | Status | What | Milestone |
+| --- | --- | --- | --- |
+| OPEN-8 | open | The late writes of a dropped operation and of a departed node (A22, A19, A17 for non-root blobs) are assumptions, not steps. A zombie finalize or delete slot in `system_step` (about 30 theories, D123, reversal in D140) would discharge A22 and A19 together and let `remote_restore_fails_only_after_delete_or_rewrite` count zombie rewrites. | own step, or with M16 |
+| OPEN-9 | open | The extra-name direction of a listing (a blob deleted a moment ago still shown) is not modelled. Callers that delete what they list ignore an absent blob; the strongly consistent stores do not show one. Needs the store's history. | M14 (store types) or never |
+| OPEN-10 | open | A23 (JAVA-17 candidate, Q9): a failed overwrite on the file store destroys the listed snapshot's blob. The Java check 'is S already in the data' comes after the writes (`finalizeSnapshot` 1974-2100). A Java fix (read first, or write temp-then-move) removes A23; otherwise the destructive outcome is not modelled for the finalize. | Java; M14 if stores are typed |
+| OPEN-11 | open | `metadata_clear` makes the finalize start refuse a partial `snap-` blob that the Java would overwrite (the format writes use `failIfAlreadyExists=false`). A lost execution, not a safety gap (M12.1). | M14 |
+| OPEN-12 | open | Whole contents of metadata blobs: the model has no torn content, only absent or short (`Partial_blob_content`) and a failed read. The checksum rejection is assumed to be total (the footer checksum, `ChecksumBlobStoreFormat.read` 125-190). | none |
+
+**Contract text that was wrong or missing (fixed).** `blob-container.md`: BC-G6 ('an overwrite is atomic, A9' contradicted `write_blob_overwriting`), BC-G5 (a stale sentence 'the text below is the earlier statement'), the operation table's listing row (A8), 'Existing model' ('no rule calls `list_blobs_by_prefix`'), the open question on overwrite (partly answered), the overwrite window of the derived names. `restore.md`: Status ('not modelled: a failed read'), RS-G2, RS-R4 and RS-G5 (atomic reads). `remote-reader.md`: RR-G2 ('can restore at any later time' ignores the window), RR-G3 and RR-R5 (A9 atomic reads), observe (A8 'applies only to...'). `finalizer.md`: FN-R5 (no mention of A23 or the re-run's write-before-read order), the zombie paragraph, the dependency list (A21 to A23), 'add_snapshot of an id already present is ... unreachable'. `master-takeover.md`: Status line ('four abstractions left to M12'). `shard-snapshotter.md`: SH-R4. Missing from the contracts and still so: A21 to A23 as rely rows (see the proposals in `steps/M12-C-report.md`).
+
+**Counts after M12** (proved / stated / discharged / assumed / not modelled / other): MT 4/0/3/2/1 (was 3/0/3/2/1 + 1 weakened); FN 5/0/5/0/0 (was 4/0/5/0/0 + 1 weakened); SH 5/2/4/0/0 (was 5/1/4/1/0); RR 5/1/4/0/0 (was 5/0/4/1/0); BC 5/0/0/2/0 (BC-G2 and BC-R1 stay assumed); CS 3/1/0/0/2; SIP 7/5/0/0/0 + 1 partly; RP 8/0/6/1/0; DC 6/1/7/0/0; RS 5/0/5/0/0.
+
+**Rely conditions still undischarged.** FN-R3 across sessions and MT-G4 (A3, JAVA-8: no discharger in the Java); RS-R2 and RS-R5 (M18, JAVA-9, JAVA-13); RP-G1 and RP-R5 cache views (M17); CS-G4, CS-G5, MT-G6 (M16 or never); MT-R4 for the unknown-generation recovery (A8, M16); A21 to A23 belong to no contract row (proposals below).
+
+**Cut points.** No change made. Observations. (1) The `data_agreement` invariant spans SIP (entries, order), FN (the data the finalize holds), DC (the data the delete holds) and RP (index blobs and the root writes in flight): it is a clause of no contract, the same observation as `copy_related` (M11-C); the contract that owns it should be `framework.md` (the system clause list) or `root-protocol.md` (data in play). (2) `entries_ordered` is a SIP invariant (a sorted list of entry signatures, kept by every SIP rule) that exists for the finalizer's benefit: SIP-G has no row for it. (3) The overwrite window is a fact of the container but the only consumers are the restore (a failed read) and the finalizer (A23): BC-G2 is the right owner, but the restore's end-on-failure is in `restore_finish`, which RS-G2 does not mention (text fixed in `restore.md`). (4) A23 is a guard inside `finalize_write_metadata_blob_failed` (a finalizer rule) about a container outcome: the proof that the store loses no listed blob needed a fact about FN's rule in BC's terms.
