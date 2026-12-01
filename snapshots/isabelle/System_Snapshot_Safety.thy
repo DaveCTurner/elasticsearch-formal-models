@@ -530,10 +530,9 @@ text \<open>
   holding the content the finalizer writes). When the finalizer is idle and the master offers the finalize of a
   snapshot it has an entry for, each such blob is absent, or it is an orphan of a finalize that a change of
   master dropped (@{const link_store}: such a blob of a snapshot with an entry belongs to a finalize that holds
-  the snapshot or to an orphan). That an orphan holds the complete content, not a partial blob, is the
-  reason for the guard of the finalize start in the step rule (a failed write reports its failure and removes
-  the entry in the same step, so a snapshot with an entry has no partial metadata blob); the model takes it as
-  the guard, it does not prove it from the state.
+  the snapshot or to an orphan). That the blob is not partial is the theorem @{text snapshot_metadata_whole}
+  of @{text System_Metadata_Whole}, which also shows the guard @{const metadata_clear} itself
+  (@{text finalize_start_metadata_clear}).
 \<close>
 
 theorem finalize_start_blobs_absent:

@@ -125,6 +125,7 @@ session Snapshots = HOL +
     "System_Sound_History_Names"
     "System_Sound_History"
     "System_Snapshot_Safety"
+    "System_Metadata_Whole"
     "System_Delete_Safety"
     "System_Concurrent_Safety"
     "System_Scheduling_Safety"
