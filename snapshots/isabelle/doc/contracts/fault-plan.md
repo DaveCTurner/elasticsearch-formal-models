@@ -248,3 +248,9 @@ M10.2 (the repository cleanup, D126) is built: the fault pass is the existing ou
 **M17 (local view) and M18 (restores) must watch.** Both are per key; the cluster-wide cached view or the restore check that compares the repository name only (`RepositoriesService.java:1233`) crosses keys in the Java (a restore in another project blocks an unregister of a repository of the same name) but only conservatively.
 
 **Watch in every later milestone.** A new theorem about one repository gets a `repositories_*` lift by one instantiation; a statement about two repositories needs a new definition (the product has none).
+
+## State at the close of M14.1 and what M15 to M18 must watch (M14.1)
+
+**Settled.** Java notes `steps/M14-1-java-notes.md`: all four formats (shard generations 7.6, index generations 7.9, uuids 7.12, file info writer uuids 7.16) and the legacy numeric shard naming still exist; the format is the minimum of the node version and the versions of the snapshots in the data, fixed in the entry at create or clone, recomputed by a delete with the deleted snapshots excluded. Every supported node is above the newest format, so nodes never select it (`format_independent_of_nodes`) and every node reads every format (`min_compatible_version_readable`). Store types: `write_blob_replacing` (`Atomic_replace`, `Delete_then_write`), `write_root_blob` (`Atomic_root`, `Direct_root`); A23 is the theorem `atomic_replace_guard` for atomic stores and remains a hypothesis only for the file store; A15 is `write_root_blob_atomic` and `Direct_root` admits a partial root (`direct_root_may_leave_partial`). Candidate Java issue A24 (stale entry version after a delete). OPEN-14.
+
+**Watch.** M16: a restart rereads the data and the entries are gone: the format is then the data's. A new reader of the data must say which features it needs. A system version field (OPEN-14) would let A24 be a hypothesis proved from the delete's exclusion of create.
