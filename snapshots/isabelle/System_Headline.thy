@@ -32,7 +32,7 @@ text \<open>
     already in the data it reads goes on and publishes the data unchanged (@{const finalize_add_snapshot}) when the data lists the
     shard generations that the entry names (@{const results_listed}, a guard of @{const finalize_read_existing_data}; the
     delete of another snapshot does not start while an entry waits for its finalization, so the data cannot have moved on);
-    that the guard always holds is not proved. A snapshot with an entry has no partial @{text "snap-"} or @{text "meta-"} blob
+    the guard always holds in a reachable state (@{text finalize_guard_implied}), so it excludes no execution. A snapshot with an entry has no partial @{text "snap-"} or @{text "meta-"} blob
     (@{text snapshot_metadata_whole}). The finalize of the same snapshot run again writes the same metadata blobs
     with the same content (a metadata blob is a function of its name), so the ghost @{text overwrote_blob} records a
     write that changed the content of a blob. The zombie master (a deposed master whose operations

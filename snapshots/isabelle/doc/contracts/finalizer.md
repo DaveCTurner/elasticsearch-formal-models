@@ -143,7 +143,7 @@ outlives the finalize and overlaps the next snapshot, with one blob deleted per 
 ## Open questions
 
 - FN-R3 across sessions (above): who rules out a stale create retry? This is the #167743 shape. Still no discharger in the Java (JAVA-8); the model assumes A3. M11 made the guard 'meta-S and snap-S are absent' into `metadata_clear` (absent or holding the content).
-- The finalize of a snapshot already in the data it reads (FN-G4 after a takeover) is followed by the system when the data lists the entry's shard generations (`results_listed`, D136); that the guard always holds is not proved (OPEN-4).
+- The finalize of a snapshot already in the data it reads (FN-G4 after a takeover) is followed by the system when the data lists the entry's shard generations (`results_listed`, D136); the guard always holds in a reachable state (`System_Data_Agreement.finalize_guard_implied`), so it excludes no execution (OPEN-4 closed).
 - `maxSnapshotCount` and the missing-snapshot-details reads are not modelled.
 - Answered by M4.3: index metadata deduplication is modelled (above); a delete must not remove an index metadata blob that a remaining snapshot
   shares (DC-G6), which M5 must now handle. `add_snapshot` of an id already present is idempotent and unreachable.
