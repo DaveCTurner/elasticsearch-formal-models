@@ -181,14 +181,34 @@ text \<open>
 \<close>
 
 text \<open>
+  A metadata blob is a function of its name (@{const metadata_blob_content}), so writing it again leaves it as it
+  was: a write finds its target clear when the blob is absent or already holds that content, and it replaces
+  a blob only when the blob holds other content. The re-run of a finalize for the same snapshot (after a change
+  of master) writes the same names with the same content.
+\<close>
+
+definition metadata_clear :: "repository_blob_store \<Rightarrow> blob_name \<Rightarrow> bool"
+  where "metadata_clear repository_store blob_name =
+    (repository_store blob_name = None \<or> repository_store blob_name = Some (metadata_blob_content blob_name))"
+
+definition metadata_overwritten :: "repository_blob_store \<Rightarrow> blob_name \<Rightarrow> bool"
+  where "metadata_overwritten repository_store blob_name = (\<not> metadata_clear repository_store blob_name)"
+
+lemma store_extends_write_clear:
+  "metadata_clear repository_store blob_name
+   \<Longrightarrow> store_extends repository_store (repository_store(blob_name \<mapsto> metadata_blob_content blob_name))"
+  by (auto simp: store_extends_def metadata_clear_def)
+
+text \<open>
   Start of @{text finalizeSnapshot} (@{text "BlobStoreRepository.java:1942-1973"}), the event
   @{const Finalize_start}. The event carries the snapshot, the expected generation and the shard
   results that the master's entry holds (the finalizer does not read them from elsewhere). The guard is the precondition of the event:
 
   \<^item> the expected generation is intact (it is the safe generation, RP-G5, which SIP-G5 re-bases the
     finalize on);
-  \<^item> the root @{text "meta-"} and @{text "snap-"} blobs of the snapshot are absent (FN-R3: the id
-    is fresh, A3 and JAVA-8, SIP-G9);
+  \<^item> the root @{text "meta-"} and @{text "snap-"} blobs of the snapshot are clear (FN-R3: the id
+    is fresh, A3 and JAVA-8, SIP-G9: absent, or already written with the content this finalizer writes, as
+    when the same snapshot's finalize is run again after a change of master);
   \<^item> the shard results are complete (FN-R1 at the start: SH-G1 when each was accepted).
 \<close>
 
@@ -198,8 +218,8 @@ definition finalize_start ::
   where "finalize_start snapshot expected request_results local shared local' shared' =
     (local = None
      \<and> intact (finalize_store shared) expected
-     \<and> finalize_store shared (Snapshot_info_blob snapshot) = None
-     \<and> finalize_store shared (Global_metadata_blob snapshot) = None
+     \<and> metadata_clear (finalize_store shared) (Snapshot_info_blob snapshot)
+     \<and> metadata_clear (finalize_store shared) (Global_metadata_blob snapshot)
      \<and> finalize_results_ok (finalize_store shared) snapshot request_results
      \<and> local' = Some (Read_existing_data snapshot request_results expected)
      \<and> shared' = shared)"
@@ -270,8 +290,7 @@ definition finalize_write_metadata_blob ::
                             (outstanding - {blob_name}))
        \<and> shared' = shared\<lparr>
          finalize_store := repository_store',
-         overwrote_blob := (overwrote_blob shared
-                            \<or> finalize_store shared blob_name \<noteq> None)
+         overwrote_blob := (overwrote_blob shared \<or> metadata_overwritten (finalize_store shared) blob_name)
        \<rparr>)"
 
 text \<open>
@@ -565,9 +584,9 @@ text \<open>
   What holds at each position (FN-G1, FN-G2, FN-G5).
 
   \<^item> Before the existing data is read, the expected generation is intact, the shard results are
-    complete and the root blobs of the snapshot are absent.
+    complete and the root blobs of the snapshot are clear (absent, or holding the content the finalizer writes).
   \<^item> While the metadata is written, the existing data is the data of the expected generation and its
-    references are present, the outstanding blobs are absent and have used names, and every other
+    references are present, the outstanding blobs are clear and have used names, and every other
     blob the snapshot names is present.
   \<^item> Once the data is built, its references are present (write-before-reference), it contains the
     snapshot and keeps every snapshot of the existing data.
@@ -579,8 +598,8 @@ primrec finalize_position_ok :: "finalize_shared \<Rightarrow> finalize_position
   where "finalize_position_ok shared (Read_existing_data snapshot results expected) =
     (intact (finalize_store shared) expected
      \<and> finalize_results_ok (finalize_store shared) snapshot results
-     \<and> finalize_store shared (Snapshot_info_blob snapshot) = None
-     \<and> finalize_store shared (Global_metadata_blob snapshot) = None)"
+     \<and> metadata_clear (finalize_store shared) (Snapshot_info_blob snapshot)
+     \<and> metadata_clear (finalize_store shared) (Global_metadata_blob snapshot))"
   | "finalize_position_ok shared (Write_snapshot_metadata
                                       snapshot
                                       results
@@ -593,7 +612,7 @@ primrec finalize_position_ok :: "finalize_shared \<Rightarrow> finalize_position
      \<and> references_present (finalize_store shared) existing
      \<and> finalize_results_ok (finalize_store shared) snapshot results
      \<and> outstanding \<subseteq> snapshot_metadata_blobs snapshot metas
-     \<and> (\<forall>blob_name \<in> outstanding. finalize_store shared blob_name = None
+     \<and> (\<forall>blob_name \<in> outstanding. metadata_clear (finalize_store shared) blob_name
                                   \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared))
      \<and> snapshot_metadata_blobs snapshot metas - outstanding \<subseteq> present_blobs (finalize_store shared))"
   | "finalize_position_ok shared (Await_publication snapshot expected existing new_data) =

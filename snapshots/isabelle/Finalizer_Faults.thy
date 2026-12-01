@@ -32,7 +32,7 @@ definition finalize_write_metadata_blob_failed ::
        \<and> shared' = shared\<lparr>
          finalize_store := repository_store',
          overwrote_blob := (overwrote_blob shared
-                            \<or> finalize_store shared blob_name \<noteq> None)
+                            \<or> metadata_overwritten (finalize_store shared) blob_name)
        \<rparr>)"
 
 text \<open>
@@ -88,14 +88,14 @@ proof -
     and local': "local' = None"
     and shared': "shared' = shared\<lparr>
       finalize_store := repository_store',
-      overwrote_blob := (overwrote_blob shared \<or> finalize_store shared blob_name \<noteq> None)
+      overwrote_blob := (overwrote_blob shared \<or> metadata_overwritten (finalize_store shared) blob_name)
     \<rparr>"
     by (auto simp: finalize_write_metadata_blob_failed_def)
   from finalizer_guarantee_position[OF assms(1) position]
-  obtain absent: "\<forall>blob_name \<in> outstanding. finalize_store shared blob_name = None
+  obtain absent: "\<forall>blob_name \<in> outstanding. metadata_clear (finalize_store shared) blob_name
                                             \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared)"
     by (auto simp only: finalize_position_ok.simps)
-  from absent member have blob_absent: "finalize_store shared blob_name = None"
+  from absent member have blob_absent: "metadata_clear (finalize_store shared) blob_name"
     and blob_used: "\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared"
     by blast+
   from assms(1) have overwritten: "\<not> overwrote_blob shared"
@@ -105,7 +105,7 @@ proof -
   have store: "repository_store' = finalize_store shared
                \<or> repository_store' = (finalize_store shared)(blob_name \<mapsto> metadata_blob_content blob_name)
                \<or> repository_store' = (finalize_store shared)(blob_name \<mapsto> Partial_blob_content)"
-    using blob_absent by (auto simp: write_blob_effect_def)
+    by (auto simp: write_blob_effect_def)
   have "finalize_uuid_blobs_used shared'"
     unfolding finalize_uuid_blobs_used_def
   proof (intro allI impI)
@@ -123,7 +123,7 @@ proof -
     qed
   qed
   moreover have "\<not> overwrote_blob shared'"
-    using overwritten blob_absent shared' by simp
+    using overwritten blob_absent shared' by (simp add: metadata_overwritten_def)
   ultimately show ?thesis using local' by (simp add: finalizer_guarantee_def)
 qed
 
@@ -161,25 +161,34 @@ proof -
         write_blob False blob_name (metadata_blob_content blob_name) (finalize_store shared)"
     and shared': "shared' = shared\<lparr>
       finalize_store := repository_store',
-      overwrote_blob := (overwrote_blob shared \<or> finalize_store shared blob_name \<noteq> None)
+      overwrote_blob := (overwrote_blob shared \<or> metadata_overwritten (finalize_store shared) blob_name)
     \<rparr>"
     by (auto simp: finalize_write_metadata_blob_failed_def)
   from assms(1) position have "outstanding \<subseteq> snapshot_metadata_blobs snapshot metas"
-    and "\<forall>other \<in> outstanding. finalize_store shared other = None"
+    and "\<forall>other \<in> outstanding. metadata_clear (finalize_store shared) other"
     by (auto simp: finalizer_guarantee_def)
   with member have metadata: "blob_name \<in> snapshot_metadata_blobs snapshot metas"
-    and blob_absent: "finalize_store shared blob_name = None" by blast+
+    and blob_clear: "metadata_clear (finalize_store shared) blob_name" by blast+
   from metadata have kind: "is_metadata_blob blob_name" by (auto simp: snapshot_metadata_blobs_def)
-  from write_blob_store_cases[OF written] blob_absent
-  have "repository_store' = finalize_store shared
+  from write_blob_store_cases[OF written]
+  have cases: "repository_store' = finalize_store shared
         \<or> repository_store' = (finalize_store shared)(blob_name \<mapsto> metadata_blob_content blob_name)
-        \<or> repository_store' = (finalize_store shared)(blob_name \<mapsto> Partial_blob_content)"
+        \<or> (finalize_store shared blob_name = None
+            \<and> repository_store' = (finalize_store shared)(blob_name \<mapsto> Partial_blob_content))"
     by (auto simp: write_blob_effect_def)
-  then show "finalize_store shared' = finalize_store shared
+  show "finalize_store shared' = finalize_store shared
              \<or> (\<exists>blob_name content. finalize_store shared blob_name = None
                                     \<and> is_metadata_blob blob_name
                                     \<and> finalize_store shared' = (finalize_store shared)(blob_name \<mapsto> content))"
-    using shared' blob_absent kind by auto
+  proof (cases "finalize_store shared blob_name")
+    case None
+    with cases shared' kind show ?thesis by auto
+  next
+    case (Some content)
+    with blob_clear have "finalize_store shared blob_name = Some (metadata_blob_content blob_name)"
+      by (simp add: metadata_clear_def)
+    with cases shared' Some show ?thesis by (intro disjI1) (auto simp: fun_eq_iff)
+  qed
   show "chosen_uuids shared' = chosen_uuids shared" using shared' by simp
 qed
 

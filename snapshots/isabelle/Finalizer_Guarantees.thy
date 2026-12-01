@@ -74,7 +74,7 @@ proof -
       and shared': "shared' = shared\<lparr>
         finalize_store := repository_store',
         overwrote_blob := (overwrote_blob shared
-                           \<or> finalize_store shared blob_name \<noteq> None)
+                           \<or> metadata_overwritten (finalize_store shared) blob_name)
       \<rparr>"
       by (auto simp: finalize_write_metadata_blob_def)
     from write_blob_overwrite[OF written]
@@ -82,10 +82,20 @@ proof -
       by simp
     from finalizer_guarantee_position[OF assms(1) position] member
     have
-      "finalize_store shared blob_name = None" "blob_name \<in> snapshot_metadata_blobs snapshot metas"
+      clear: "metadata_clear (finalize_store shared) blob_name"
+      and "blob_name \<in> snapshot_metadata_blobs snapshot metas"
       by (auto simp only: finalize_position_ok.simps)
     then show ?thesis
-      using store shared' by (auto simp: snapshot_metadata_blobs_def)
+    proof (cases "finalize_store shared blob_name")
+      case None
+      with store shared' show ?thesis using \<open>blob_name \<in> snapshot_metadata_blobs snapshot metas\<close>
+        by (auto simp: snapshot_metadata_blobs_def)
+    next
+      case (Some content)
+      with clear have "finalize_store shared blob_name = Some (metadata_blob_content blob_name)"
+        by (simp add: metadata_clear_def)
+      with store shared' show ?thesis by (intro disjI1) (auto simp: fun_eq_iff)
+    qed
   next
     fix snapshot expected request_results
     assume "finalize_start snapshot expected request_results local shared local' shared'"

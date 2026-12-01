@@ -231,6 +231,12 @@ lemma shard_generations_used_rely:
   shows "shard_generations_used shared' existing"
   using assms by (auto simp: shard_generations_used_def rely_finalize_fresh_def)
 
+lemma metadata_clear_rely:
+  assumes "rely_finalize_metadata_unwritten shared shared'" and "rely_finalize_blobs_write_once shared shared'"
+    and "metadata_clear (finalize_store shared) blob_name"
+  shows "is_metadata_blob blob_name \<longrightarrow> metadata_clear (finalize_store shared') blob_name"
+  using assms by (auto simp: metadata_clear_def rely_finalize_metadata_unwritten_def rely_finalize_blobs_write_once_def)
+
 lemma finalize_position_ok_after_rely:
   assumes "finalize_position_ok shared position"
     and "local = Some position"
@@ -254,8 +260,8 @@ proof -
     from assms(1) have
       intact: "intact (finalize_store shared) expected"
       and ok: "finalize_results_ok (finalize_store shared) snapshot results"
-      and info: "finalize_store shared (Snapshot_info_blob snapshot) = None"
-      and global: "finalize_store shared (Global_metadata_blob snapshot) = None"
+      and info: "metadata_clear (finalize_store shared) (Snapshot_info_blob snapshot)"
+      and global: "metadata_clear (finalize_store shared) (Global_metadata_blob snapshot)"
       unfolding Read_existing_data finalize_position_ok.simps by blast+
     from results_stay assms(2) Read_existing_data have
       "\<forall>blob_name \<in> blob_closure (finalize_store shared) (snapshot_shard_blobs snapshot results).
@@ -277,10 +283,9 @@ proof -
     from finalize_intact_stays[OF intact once root] expected
     have intact':
       "intact (finalize_store shared') expected" by blast
-    from unwritten info global have
-      "finalize_store shared' (Snapshot_info_blob snapshot) = None"
-      "finalize_store shared' (Global_metadata_blob snapshot) = None"
-      by (simp_all add: rely_finalize_metadata_unwritten_def)
+    from metadata_clear_rely[OF unwritten once info] metadata_clear_rely[OF unwritten once global]
+    have "metadata_clear (finalize_store shared') (Snapshot_info_blob snapshot)"
+      "metadata_clear (finalize_store shared') (Global_metadata_blob snapshot)" by simp_all
     with intact' ok' show ?thesis by (simp add: Read_existing_data)
   next
     case (Write_snapshot_metadata snapshot results expected existing metas outstanding)
@@ -289,7 +294,7 @@ proof -
       and refs: "references_present (finalize_store shared) existing"
       and ok: "finalize_results_ok (finalize_store shared) snapshot results"
       and confined: "outstanding \<subseteq> snapshot_metadata_blobs snapshot metas"
-      and absent: "\<forall>blob_name \<in> outstanding. finalize_store shared blob_name = None
+      and absent: "\<forall>blob_name \<in> outstanding. metadata_clear (finalize_store shared) blob_name
                                              \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared)"
       and others: "snapshot_metadata_blobs snapshot metas - outstanding
                      \<subseteq> present_blobs (finalize_store shared)"
@@ -312,19 +317,20 @@ proof -
     from finalize_reachable_stays[OF refs once] expected
     have refs':
       "references_present (finalize_store shared') existing" by blast
-    have absent': "\<forall>blob_name \<in> outstanding. finalize_store shared' blob_name = None
+    have absent': "\<forall>blob_name \<in> outstanding. metadata_clear (finalize_store shared') blob_name
                                              \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared')"
     proof
       fix blob_name
       assume member: "blob_name \<in> outstanding"
-      with confined have "is_metadata_blob blob_name"
+      with confined have meta: "is_metadata_blob blob_name"
         by (auto simp: snapshot_metadata_blobs_def)
-      with unwritten absent member have "finalize_store shared' blob_name = None"
-        by (auto simp: rely_finalize_metadata_unwritten_def)
+      from absent member have "metadata_clear (finalize_store shared) blob_name" by blast
+      from metadata_clear_rely[OF unwritten once this] meta
+      have "metadata_clear (finalize_store shared') blob_name" by simp
       moreover from absent member fresh have
         "\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared'"
         by (auto simp: rely_finalize_fresh_def)
-      ultimately show "finalize_store shared' blob_name = None
+      ultimately show "metadata_clear (finalize_store shared') blob_name
                        \<and> (\<forall>uuid. blob_uuid blob_name = Some uuid \<longrightarrow> uuid \<in> chosen_uuids shared')" by blast
     qed
     have others': "snapshot_metadata_blobs snapshot metas - outstanding
