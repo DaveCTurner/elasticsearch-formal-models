@@ -281,6 +281,10 @@ proof -
       show ?thesis
         by (rule disjI2, rule disjI2, rule disjI2, rule exI[of _ adopted], intro conjI member sh at')
     qed
+  next
+    assume rs: "restarted sys sys'"
+    note eff = restarted_effects[OF rs]
+    from at eff(1,2) show ?thesis by (intro disjI1) simp
   qed
 qed
 
