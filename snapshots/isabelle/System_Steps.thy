@@ -588,6 +588,14 @@ definition system_restart :: "system \<Rightarrow> system \<Rightarrow> bool"
 
 declare system_restart_def [simp]
 
+text \<open>
+  The restart as a fact that the simplifier does not unfold, for statements where its unfolded
+  equation would make the goal large.
+\<close>
+
+definition restarted :: "system \<Rightarrow> system \<Rightarrow> bool"
+  where "restarted sys sys' \<longleftrightarrow> system_restart sys sys'"
+
 text \<open>The published statuses are in the view of the shard snapshotter only.\<close>
 
 lemma views_statuses [simp]:

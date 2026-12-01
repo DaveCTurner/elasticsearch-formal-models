@@ -301,7 +301,12 @@ lemma system_step_copy_cases:
                \<and> system_root sys' = root_after
                \<and> system_common sys' = root_inject shared_after (system_common sys)
                \<and> system_store (system_common sys') = system_store (system_common sys)
-               \<and> system_handed sys' = system_handed sys \<union> adopted_handed (system_sip sys) repository_data)"
+               \<and> system_handed sys' = system_handed sys \<union> adopted_handed (system_sip sys) repository_data)
+         \<or> (restarted sys sys'
+            \<and> safe_generation (system_sip sys') = safe_generation (system_sip sys)
+            \<and> system_store (system_common sys') = system_store (system_common sys)
+            \<and> system_handed sys' = system_handed sys \<union> restart_handed (system_sip sys)
+            \<and> repository_shard_generations (system_sip sys') = restart_copy (system_sip sys))"
   using assms
 proof (cases rule: system_step.cases)
   case (sip_alone event sip_after)
@@ -391,7 +396,7 @@ next
   have "root_store shared_after = system_store (system_common sys)"
     using root_adopt_step_store[OF root_fault_step_adopt[OF root_resolve_adopt(2)]] by (simp add: root_view_def)
   with root_resolve_adopt show ?thesis
-    by (intro disjI2 disjI2 disjI2 disjI2 exI[of _ candidate] exI[of _ repository_data]
+    by (intro disjI2 disjI2 disjI2 disjI2 disjI1 exI[of _ candidate] exI[of _ repository_data]
         exI[of _ root_after] exI[of _ shared_after] exI[of _ sip_after]) (auto simp: root_inject_def)
 qed auto
 
