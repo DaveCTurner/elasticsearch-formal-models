@@ -5,6 +5,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | Theory | Lines | Entities |
 | --- | ---: | ---: |
 | Blob_Container | 750 | 72 |
+| Blob_Container_Store_Types | 183 | 18 |
 | Boundary_Events | 171 | 36 |
 | Cluster_State | 159 | 25 |
 | Contract_Events | 190 | 11 |
@@ -36,6 +37,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | Repository_Data_References | 85 | 6 |
 | Repository_Data_Remove | 494 | 35 |
 | Repository_Data_Remove_History | 495 | 7 |
+| Repository_Format | 248 | 32 |
 | Repository_Ghosts | 27 | 12 |
 | Restore_Snapshot_Contract | 564 | 86 |
 | Restore_Snapshot_Guarantees | 504 | 26 |
