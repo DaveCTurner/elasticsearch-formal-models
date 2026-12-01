@@ -40,10 +40,164 @@ definition elections_term_bounded :: bool where
   "elections_term_bounded \<longleftrightarrow>
     (\<forall>node term. elections_won current_state (node, term) \<noteq> None \<longrightarrow> term \<le> current_term_of current_state node)"
 
+lemma reachable_elections_term_bounded:
+  assumes "dynamic_reachable current_state"
+  shows "elections_term_bounded"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case start_join
+  thus ?case unfolding single_state.elections_term_bounded_def
+    by (fastforce split: if_splits intro: order_trans less_imp_le)
+next
+  case win_election
+  thus ?case unfolding single_state.elections_term_bounded_def by (fastforce split: if_splits)
+qed (auto simp: single_state.elections_term_bounded_def)
+
 definition current_published_history_published :: bool where
   "current_published_history_published \<longleftrightarrow>
     (\<forall>node. has_published_in_current_term node \<longrightarrow>
         current_published_history current_state node \<in> publications_sent current_state)"
+
+lemma reachable_current_published_history_published:
+  assumes "dynamic_reachable current_state"
+  shows "current_published_history_published"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case (start_join old_state new_state node candidate vote_term)
+  have bounded: "single_state.elections_term_bounded old_state"
+    using start_join by (blast dest: single_state.reachable_elections_term_bounded)
+  have not_won: "elections_won old_state (node, vote_term) = None"
+    using bounded start_join unfolding single_state.elections_term_bounded_def by fastforce
+  have terms: "current_term_of new_state = (current_term_of old_state)(node := vote_term)"
+    and elections: "elections_won new_state = elections_won old_state"
+    and sent: "publications_sent new_state = publications_sent old_state"
+    and lph: "\<And>key. last_published_history_of new_state key = last_published_history_of old_state key"
+    using start_join by simp_all
+  show ?case unfolding single_state.current_published_history_published_def single_state.has_published_in_current_term_def
+      active_leader_def
+  proof (intro allI impI)
+    fix voter
+    assume published: "elections_won new_state (voter, current_term_of new_state voter) \<noteq> None
+                       \<and> term_of_tip_of (current_published_history new_state voter) = current_term_of new_state voter"
+    show "current_published_history new_state voter \<in> publications_sent new_state"
+    proof (cases "voter = node")
+      case True
+      then show ?thesis using published not_won terms elections by simp
+    next
+      case False
+      have old_published: "single_state.has_published_in_current_term old_state voter"
+        using published False terms elections lph
+        unfolding single_state.has_published_in_current_term_def active_leader_def by simp
+      then have "current_published_history old_state voter \<in> publications_sent old_state"
+        using start_join.IH unfolding single_state.current_published_history_published_def by blast
+      then show ?thesis using False terms lph sent by simp
+    qed
+  qed
+next
+  case (win_election old_state new_state candidate voters)
+  have elected: "single_state.published_after_election old_state"
+    using win_election by (blast dest: single_state.reachable_published_after_election)
+  have base: "term_of_tip_of (publications_accepted old_state candidate) < current_term_of old_state candidate"
+    using win_election
+    by (metis single_state.election_accepted_history_older single_state.reachable_accepted_history_published
+              single_state.reachable_accepted_term_current single_state.reachable_join_one_candidate_per_term
+              single_state.reachable_published_voted_quorum single_state.reachable_published_after_election)
+  have empty: "published_by old_state candidate (current_term_of old_state candidate) = {}"
+    using elected win_election unfolding single_state.published_after_election_def published_by_def by fastforce
+  have terms: "current_term_of new_state = current_term_of old_state" "publications_sent new_state = publications_sent old_state"
+    using win_election by simp_all
+  have winner: "current_published_history new_state candidate = publications_accepted old_state candidate"
+    using last_published_history_win_new[OF empty] win_election terms by simp
+  have others: "\<And>node. node \<noteq> candidate \<Longrightarrow> current_published_history new_state node = current_published_history old_state node"
+    using last_published_history_win_other win_election terms by simp
+  show ?case unfolding single_state.current_published_history_published_def single_state.has_published_in_current_term_def
+      active_leader_def
+  proof (intro allI impI)
+    fix node
+    assume published: "elections_won new_state (node, current_term_of new_state node) \<noteq> None
+                       \<and> term_of_tip_of (current_published_history new_state node) = current_term_of new_state node"
+    show "current_published_history new_state node \<in> publications_sent new_state"
+    proof (cases "node = candidate")
+      case True
+      then show ?thesis using published winner terms base by simp
+    next
+      case False
+      have old_published: "single_state.has_published_in_current_term old_state node"
+        using published False others terms win_election
+        unfolding single_state.has_published_in_current_term_def active_leader_def by auto
+      then have "current_published_history old_state node \<in> publications_sent old_state"
+        using win_election.IH unfolding single_state.current_published_history_published_def by blast
+      then show ?thesis using False others terms by simp
+    qed
+  qed
+next
+  case (publish old_state new_state leader version new_config voters new_publication_history)
+  have finite: "single_state.finite_publications old_state" and next_finite: "single_state.finite_publications new_state"
+    using publish by (blast dest: single_state.reachable_finite_publications)+
+  have chain: "single_state.published_chain old_state" and next_chain: "single_state.published_chain new_state"
+    and elected: "single_state.published_after_election old_state"
+    and next_elected: "single_state.published_after_election new_state"
+    using publish by (blast dest: single_state.reachable_published_chain single_state.reachable_published_after_election)+
+  have tip: "last_published_history_of old_state (leader, current_term_of old_state leader) = publications_accepted old_state leader"
+    using publish by blast
+  have owner: "owner_of_tip_of new_publication_history = leader"
+    and new_term: "term_of_tip_of new_publication_history = current_term_of old_state leader"
+    and sent: "publications_sent new_state = insert new_publication_history (publications_sent old_state)"
+    and extends: "\<And>history. ancestor_of history (publications_accepted old_state leader) \<Longrightarrow>
+      ancestor_of history new_publication_history"
+    using publish by (simp_all add: suffix_Cons)
+  have new_in: "new_publication_history \<in> published_by
+                                              new_state
+                                              leader
+                                              (current_term_of old_state leader)"
+    unfolding published_by_def using owner new_term sent by simp
+  have greatest: "\<forall>other\<in>published_by new_state leader (current_term_of old_state leader).
+      ancestor_of other new_publication_history"
+  proof
+    fix other
+    assume "other \<in> published_by new_state leader (current_term_of old_state leader)"
+    then have "other = new_publication_history
+               \<or> other \<in> published_by old_state leader (current_term_of old_state leader)"
+      unfolding published_by_def using sent by auto
+    then show "ancestor_of other new_publication_history"
+    proof
+      assume "other = new_publication_history"
+      then show ?thesis by simp
+    next
+      assume "other \<in> published_by old_state leader (current_term_of old_state leader)"
+      then have "ancestor_of other (last_published_history_of old_state (leader, current_term_of old_state leader))"
+        by (rule single_state.last_published_history_publication(2)[OF finite chain elected])
+      then show ?thesis using tip extends by metis
+    qed
+  qed
+  have terms: "current_term_of new_state = current_term_of old_state" using publish by simp
+  have same: "current_published_history new_state leader = new_publication_history"
+    using single_state.last_published_history_eq[OF next_finite next_chain next_elected new_in greatest] by (simp add: terms)
+  have elections: "elections_won new_state = elections_won old_state" using publish by simp
+  have others: "\<And>node. node \<noteq> leader \<Longrightarrow> current_published_history new_state node = current_published_history old_state node"
+    using last_published_history_publish_other[OF owner new_term, of _ old_state] publish terms by auto
+  show ?case unfolding single_state.current_published_history_published_def single_state.has_published_in_current_term_def
+      active_leader_def
+  proof (intro allI impI)
+    fix node
+    assume published: "elections_won new_state (node, current_term_of new_state node) \<noteq> None
+                       \<and> term_of_tip_of (current_published_history new_state node) = current_term_of new_state node"
+    show "current_published_history new_state node \<in> publications_sent new_state"
+    proof (cases "node = leader")
+      case True
+      then show ?thesis using same sent by simp
+    next
+      case False
+      then have old_published: "single_state.has_published_in_current_term old_state node"
+        using published others elections terms
+        unfolding single_state.has_published_in_current_term_def active_leader_def by simp
+      then have "current_published_history old_state node \<in> publications_sent old_state"
+        using publish.IH unfolding single_state.current_published_history_published_def by blast
+      then show ?thesis using False others sent by simp
+    qed
+  qed
+qed (auto simp: single_state.current_published_history_published_def single_state.has_published_in_current_term_def
+            active_leader_def)
 
 definition current_published_history_accepted :: bool where
   "current_published_history_accepted \<longleftrightarrow>
