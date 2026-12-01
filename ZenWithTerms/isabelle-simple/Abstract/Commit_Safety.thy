@@ -1,5 +1,5 @@
 theory Commit_Safety
-  imports Preservation
+  imports Invariants
 begin
 
 context single_state

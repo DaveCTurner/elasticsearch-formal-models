@@ -511,14 +511,13 @@ proof -
         have messages_invariant: "single_state.messages_ok initial_configuration abstract_state"
           and leadership_invariant: "single_state.leadership_ok initial_configuration abstract_state"
           using abstract_model.dynamic_invariants[OF reach] by auto
-        interpret step: win_election_step initial_configuration abstract_state ?next_abstract_state candidate ?new_votes
-          by unfold_locales (rule started none quorums(1) quorums(2) votes refl)+
         show ?thesis
-          by (rule step.new_election_base[OF single_state.messages_ok_accepted_history_published[OF messages_invariant]
+          by (rule single_state.election_accepted_history_older[OF single_state.messages_ok_accepted_history_published[OF messages_invariant]
             single_state.messages_ok_accepted_term_current[OF messages_invariant]
             single_state.messages_ok_join_one_candidate_per_term[OF messages_invariant]
             single_state.leadership_ok_published_voted_quorum[OF leadership_invariant]
-            single_state.leadership_ok_published_after_election[OF leadership_invariant]])
+            single_state.leadership_ok_published_after_election[OF leadership_invariant]
+            started none quorums(2) votes])
       qed
       have nothing_published:
         "abstract_model.published_by

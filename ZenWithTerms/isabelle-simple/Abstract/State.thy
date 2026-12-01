@@ -56,11 +56,12 @@ text \<open>
   \<^item> \<open>commit\<close>: \<open>leader\<close> commits \<open>publication_history\<close> once a joint quorum has acknowledged it.
   \<^item> \<open>apply_commit\<close>: \<open>node\<close> applies a commit of its accepted history.
 
-  The abstract model is split over five theories. This one defines the state and the \<open>transition\<close> relation, which
-  define the reachable states. \<open>Invariants\<close> defines the invariants \<open>messages_ok\<close>, \<open>publications_ok\<close> and
-  \<open>leadership_ok\<close>, which are conjunctions of named clauses. \<open>Preservation\<close> shows that each transition preserves
-  them (\<open>dynamic_invariants\<close>). \<open>Commit_Safety\<close> proves the safety properties that follow (\<open>every_term_safe\<close> and the
-  \<open>dynamic_\<close> theorems). \<open>Current_History\<close> proves a further invariant about the history that a leader is extending
+  The abstract model is split over four theories. This one defines the state and the \<open>transition\<close> relation, which
+  define the reachable states, and an induction principle for them (\<open>dynamic_reachable_induct_steps\<close>). \<open>Invariants\<close>
+  defines the invariants \<open>messages_ok\<close>, \<open>publications_ok\<close> and \<open>leadership_ok\<close>, which are conjunctions of named clauses,
+  and shows that each clause holds in every reachable state, next to its definition (\<open>dynamic_invariants\<close>).
+  \<open>Commit_Safety\<close> proves the safety properties that follow (\<open>every_term_safe\<close> and the \<open>dynamic_\<close> theorems).
+  \<open>Current_History\<close> proves a further invariant about the history that a leader is extending
   (\<open>current_published_history_ok\<close>), from which \<open>first_commit_quorums_agree\<close> follows.
 \<close>
 

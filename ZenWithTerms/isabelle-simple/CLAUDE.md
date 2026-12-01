@@ -26,7 +26,7 @@ Some proof methods (notably `blast`, and `auto` on a large definition) can loop 
 /Applications/Isabelle2025-2.app/bin/isabelle process_theories \
   -d . -l HOL-Library \
   -o threads=1 -o timeout=5 -o parallel_proofs=0 \
-  Zen_With_Terms.Preservation
+  Zen_With_Terms.Invariants
 ```
 
 - The theory is named with its session prefix, for example `Zen_With_Terms.Refinement`.
