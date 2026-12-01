@@ -1149,6 +1149,15 @@ proof -
 qed
 
 
+lemma formation_finalize_sip:
+  assumes "system_step participants sys sys'"
+    and "system_finalize sys = Some (Write_snapshot_metadata snapshot_id results expected existing metas {})"
+    and "system_finalize sys' = Some (Finalizer_Contract.Await_publication snapshot_id' expected' existing' new_data)"
+  shows "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
+  using assms
+  by (cases rule: system_step.cases)
+     (auto dest: finalizer_step_shape finalizer_fault_step_failure_ends finalizer_fault_step_publish_failed)
+
 lemma formation_delete_sip:
   assumes "system_step participants sys sys'"
     and "system_delete sys = Some (Rewrite_shards run rewrite_map)"
@@ -1168,5 +1177,138 @@ lemma entry_follows_completed:
   assumes "entry_follows entry entry'" and "completed entry"
   shows "completed entry'" and "entry_shard_results entry' = entry_shard_results entry"
   using assms by (auto simp: entry_follows_def completed_def entry_shard_results_def)
+
+
+lemma created_grows:
+  assumes "system_step participants sys sys'"
+  shows "system_created sys \<subseteq> system_created sys'"
+  using system_step_sip_events[OF assms] by auto
+
+lemma agree_listing_step:
+  assumes reachable: "system_reachable sys" "system_reachable sys'"
+    and agreement: "data_agreement sys"
+    and step: "system_step participants sys sys'"
+  shows "agree_created sys'" and "agree_completed sys'" and "agree_listed sys'"
+proof -
+  note facts = agree_facts[OF reachable(1)]
+  from agreement have created: "agree_created sys" and completed: "agree_completed sys"
+    and listed: "agree_listed sys" and ordered: "agree_ordered sys" by (simp_all add: data_agreement_def)
+  note grows = created_grows[OF step]
+  have all: "\<forall>data \<in> data_play sys'. snapshots data \<subseteq> system_created sys'
+      \<and> (\<forall>entry \<in> set (entries (system_sip sys')). snapshot entry \<in> snapshots data
+           \<longrightarrow> completed entry \<and> results_listed data (entry_shard_results entry))"
+  proof
+    fix data
+    assume play': "data \<in> data_play sys'"
+    from data_play_cases[OF facts(1,2) step play'] show
+      "snapshots data \<subseteq> system_created sys'
+       \<and> (\<forall>entry \<in> set (entries (system_sip sys')). snapshot entry \<in> snapshots data
+            \<longrightarrow> completed entry \<and> results_listed data (entry_shard_results entry))"
+    proof (elim disjE)
+      assume play: "data \<in> data_play sys"
+      from created play grows have snaps: "snapshots data \<subseteq> system_created sys'" by (auto simp: agree_created_def)
+      have entries: "\<forall>entry' \<in> set (entries (system_sip sys')). snapshot entry' \<in> snapshots data
+                      \<longrightarrow> completed entry' \<and> results_listed data (entry_shard_results entry')"
+      proof (intro ballI impI)
+        fix entry'
+        assume entry': "entry' \<in> set (entries (system_sip sys'))" and member: "snapshot entry' \<in> snapshots data"
+        have old: "\<And>entry. entry \<in> set (entries (system_sip sys)) \<Longrightarrow> entry_follows entry entry'
+                    \<Longrightarrow> completed entry' \<and> results_listed data (entry_shard_results entry')"
+        proof -
+          fix entry
+          assume entry: "entry \<in> set (entries (system_sip sys))" and follows: "entry_follows entry entry'"
+          from follows have "snapshot entry' = snapshot entry" by (simp add: entry_follows_def)
+          with member have "snapshot entry \<in> snapshots data" by simp
+          with completed listed play entry have "completed entry" "results_listed data (entry_shard_results entry)"
+            by (auto simp: agree_completed_def agree_listed_def)
+          with follows show "completed entry' \<and> results_listed data (entry_shard_results entry')"
+            using entry_follows_completed by auto
+        qed
+        from system_step_sip_events[OF step] show "completed entry' \<and> results_listed data (entry_shard_results entry')"
+        proof (elim disjE)
+          assume "system_sip sys' = system_sip sys \<and> system_created sys' = system_created sys"
+          with entry' old show ?thesis by (auto intro: entry_follows_refl)
+        next
+          assume "system_takeover sys sys' \<and> system_created sys' = system_created sys
+                  \<and> Finalize_component \<in> participants \<and> Delete_component \<in> participants"
+          with entry' old show ?thesis by (auto intro: entry_follows_refl)
+        next
+          assume "\<exists>event. sip_step (system_sip sys) event (system_sip sys')
+                    \<and> system_created sys' = system_created sys \<union> event_snapshots event
+                    \<and> event_snapshots event \<inter> system_created sys = {}
+                    \<and> (\<forall>snapshot_id expected request_results. event = Some (Send_finalize_request (Finalize_start
+                                                       snapshot_id expected request_results))
+                          \<longrightarrow> Finalize_component \<in> participants)
+                    \<and> (\<forall>snapshot_id published. event = Some (Receive_finalize_response (Finalize_done snapshot_id published))
+                          \<longrightarrow> Finalize_component \<in> participants)
+                    \<and> (\<forall>targets expected. event = Some (Send_delete_request (Delete_start targets expected))
+                          \<longrightarrow> Delete_component \<in> participants)
+                    \<and> (\<forall>published reported_shards. event = Some (Receive_delete_published published reported_shards)
+                          \<longrightarrow> Delete_component \<in> participants)
+                    \<and> (\<forall>published. event = Some (Receive_delete_done published) \<longrightarrow> Delete_component \<in> participants)
+                    \<and> (\<forall>snapshot_id. event = Some (Receive_finalize_response (Finalize_failed snapshot_id))
+                          \<longrightarrow> Finalize_component \<in> participants)
+                    \<and> (event = Some Receive_delete_failed \<longrightarrow> Delete_component \<in> participants)"
+          then obtain event where sip_step: "sip_step (system_sip sys) event (system_sip sys')"
+            and fresh: "event_snapshots event \<inter> system_created sys = {}" by blast
+          from sip_step_follows[OF sip_step entry'] show ?thesis
+          proof (elim disjE)
+            assume "\<exists>entry \<in> set (entries (system_sip sys)). entry_follows entry entry'"
+            with old show ?thesis by blast
+          next
+            assume "\<exists>before finished after expected entry.
+                      entries (system_sip sys) = before @ finished # after
+                      \<and> write_task (system_sip sys) = Write_finalizing (snapshot finished) expected
+                      \<and> entry \<in> set before \<and> snapshot entry' = snapshot entry"
+            then obtain before finished after expected entry where
+              decomp: "entries (system_sip sys) = before @ finished # after"
+              and wt: "write_task (system_sip sys) = Write_finalizing (snapshot finished) expected"
+              and before: "entry \<in> set before" and snap: "snapshot entry' = snapshot entry" by blast
+            from entries_ordered_before[OF ordered[unfolded agree_ordered_def] decomp before]
+            have "snapshot finished \<in> finalizing_snapshots sys \<longrightarrow> snapshot entry \<notin> listed_snapshots sys"
+              by (simp add: signature_order_def entry_signature_def)
+            moreover have "snapshot finished \<in> finalizing_snapshots sys" using wt by (auto simp: finalizing_snapshots_def)
+            moreover have "snapshot entry \<in> listed_snapshots sys" using member snap play
+              by (auto simp: listed_snapshots_def)
+            ultimately show ?thesis by blast
+          next
+            assume "\<exists>snapshot_id source keys. event = Some (Create_snapshot snapshot_id source keys)
+                                          \<and> snapshot entry' = snapshot_id"
+            then obtain snapshot_id source keys where "event = Some (Create_snapshot snapshot_id source keys)"
+              "snapshot entry' = snapshot_id" by blast
+            with fresh have "snapshot entry' \<notin> system_created sys" by (auto simp: event_snapshots_def)
+            moreover from created play member have "snapshot entry' \<in> system_created sys"
+              by (auto simp: agree_created_def)
+            ultimately show ?thesis by blast
+          qed
+        qed
+      qed
+      from snaps entries show ?thesis by blast
+    next
+      assume "\<exists>snapshot_id results expected existing metas.
+                system_finalize sys = Some (Write_snapshot_metadata snapshot_id results expected existing metas {})
+                \<and> system_finalize sys' = Some (Finalizer_Contract.Await_publication snapshot_id expected existing data)
+                \<and> data = finalize_add_snapshot snapshot_id results metas existing"
+      then obtain snapshot_id results expected existing metas where
+        position: "system_finalize sys = Some (Write_snapshot_metadata snapshot_id results expected existing metas {})"
+        and position': "system_finalize sys' = Some (Finalizer_Contract.Await_publication snapshot_id expected existing data)" by blast
+      from formation_finalize_sip[OF step position position'] have same: "system_sip sys' = system_sip sys"
+        "system_created sys' = system_created sys" by blast+
+      from finalize_formation_ok[OF reachable agreement position position' same] show ?thesis by blast
+    next
+      assume "\<exists>run rewrite_map. system_delete sys = Some (Rewrite_shards run rewrite_map)
+                \<and> system_delete sys' = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map data)
+                \<and> data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)"
+      then obtain run rewrite_map where position: "system_delete sys = Some (Rewrite_shards run rewrite_map)"
+        and position': "system_delete sys' = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map data)"
+        and data: "data = remove_snapshots (run_targets run) (rewrite_updates rewrite_map) (run_old run)" by blast
+      from formation_delete_sip[OF step position position'] have same: "system_sip sys' = system_sip sys"
+        "system_created sys' = system_created sys" by blast+
+      from delete_formation_ok[OF reachable(1) agreement position same] data show ?thesis by blast
+    qed
+  qed
+  from all show "agree_created sys'" and "agree_completed sys'" and "agree_listed sys'"
+    by (auto simp: agree_created_def agree_completed_def agree_listed_def)
+qed
 
 end
