@@ -68,7 +68,7 @@ names and invariants earlier ones chose.
 | M9.1 | [M9-1.md](M9-1.md) | Shard failure: the failed and missing statuses, the data node's failure event, PARTIAL snapshots, JAVA-1, Q2, Q3, `failed_shard_not_claimed` | done (baca462; the `Shard_missing` rule moves to M9.2) |
 | M9.2 | [M9-2.md](M9-2.md) | Node failure, disconnects, reassignment, late or duplicate reports from a replaced node (SIP-G6, JAVA-2) | done (hash in git log, `M9.2:`; `mark_shard_missing`, `abandon_shard_snapshot`, D114 to D117, A19; the zombie's late writes are an assumption, not a step) |
 | M9.3 | [M9-3.md](M9-3.md) | The abort of an in-progress snapshot by a delete (SIP-G8), `scheduling_exclusion` re-run, PAUSED shard and resume on a second node (JAVA-2 as written) | done (abort built; pause and resume covered by the existing abandon and publish steps, D122; e7b5481) |
-| M9.4 | (brief later) | `zombie_write` step: prove A19 mechanically (88 `system_step.cases` proofs gain a case) | todo |
+| M9.4 | (never briefed) | `zombie_write` step: prove A19 mechanically (88 `system_step.cases` proofs gain a case) | not built: A19 stays an assumption (D123, D140) |
 | M9-R | M9-R.md | Review and refactor M9 | done 8d330dc |
 | M9-C | M9-C.md | Contract review of M9 | done e9cf367 |
 | M10.1 | [M10-1.md](M10-1.md) | Clone a snapshot (SIP-G7 clones, the shard clone in the shard snapshotter; D124, D125) | done (2311f4d) |
@@ -99,7 +99,7 @@ names and invariants earlier ones chose.
 | M16.1 | [M16-1.md](M16-1.md) | The full-cluster restart (JAVA-7, CS-G5, MT-G6; OPEN-13 re-registration stays open) | done, see line above |
 | M14.1 | [M14-1.md](M14-1.md) | Repository format versions, rolling upgrade and store types (A15, A9/A23, OPEN-9 to OPEN-11) | done: data level (`Repository_Format`, `Blob_Container_Store_Types`), see [M14-1-report.md](M14-1-report.md) |
 | M13.1 | [M13-1.md](M13-1.md) | Several repositories and projects: the product of systems, isolation (A7) | done: `Repositories_Service`, `Repositories_Headline`, D144; see `M13-1-report.md` |
-| M11.2 | (see `M11-1-report.md`) | Takeover while the old master's finalize, delete, root write or clone is in flight: a `system_step` rule that resets the master-local positions | todo |
+| F | (coordinator prompt) | Final wrap-up: clean build, oracle check, reader's guide `SUMMARY.md`, consistency sweep, `doc/open-decisions.md` | done, see [F-report.md](F-report.md) |
 
 Status values: todo, running, done (with commit hash), blocked (see `<id>-notes.md`).
 
