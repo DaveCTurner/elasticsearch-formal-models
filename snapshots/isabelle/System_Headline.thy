@@ -44,9 +44,12 @@ text \<open>
     blob, and the rewrite of an existing metadata blob never loses the old one (A23: the file store's overwrite
     deletes and writes again, and a read that overlaps it fails cleanly). The root generation blob is written atomically.
     A blob is referenced only after its writer was told success (@{text written_before_referenced}).
-  \<^item> A1: nobody outside Elasticsearch changes a blob, and a successful write stays durable. A5, A6, A7
-    keep the model keyed by snapshot and index ids, make a shard upload faithful or failed, and keep
-    repositories disjoint.
+  \<^item> A1: nobody outside Elasticsearch changes a blob, and a successful write stays durable. A5 and A6
+    keep the model keyed by snapshot and index ids and make a shard upload faithful or failed. A7 is
+    not an assumption of this theory, which is about one repository: the theories
+    @{text Repositories_Service} and @{text Repositories_Headline} restate every theorem below for
+    each repository of a world of repositories, under the hypothesis that the container paths of
+    distinct repositories are disjoint.
   \<^item> A3 and A11, as the freshness of names and the rules that encode them: a snapshot id, a blob UUID and a
     shard generation never repeat (the ghosts @{text system_created}, @{text system_minted_indices} and the
     clauses L1a, L1b); an index id is fresh when the index first enters the data or the entries, and a

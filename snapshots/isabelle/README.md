@@ -469,7 +469,7 @@ milestones teach us more. Every milestone ends with a code review (M<n>-R) and a
 - **M10, clone and the repository cleanup operation.** M10.1 (clone) is built (D124, D125): a clone is the create of a snapshot with a source (SIP-G7 for clones as in-use), and its shards are run by the shard snapshotter's clone positions; no new assumption, the headline statements unchanged. The repository cleanup operation (M10.2, D126) is a list-fixing step of the removal tails (`repository_cleanup_list`); the headline statements are unchanged and `System_Headline` gains `repository_cleanup_list_unreferenced`, `repository_cleanup_containers_unprotected` and `repository_cleanup_keeps_restorable_blobs`.
 - **M11, new-master takeover and generation recovery.** M11.1 and M11.2 are built (D127 to D134): the new master takes office at any point, with the old master's finalize, delete and root write possibly in flight (`master_takeover`; assumption A21, JAVA-16 candidate); the abstractions it leaves for M12 are in `steps/M11-2-report.md`.
 - **M12, store-weakening sweep.**
-- **M13, multiple repositories and projects.**
+- **M13, multiple repositories and projects.** M13.1 is built (D144): the independent product of systems keyed by `project_repo` (`Repositories_Service`), the lifting lemma, the lifted headline, zombie and remote theorems (`Repositories_Headline`) and the layout hypothesis A7; registration and re-registration are not modelled (OPEN-13).
 - **M14, repository format versions and rolling upgrade.**
 - **M15, optional.** A two-cluster misuse model for A4, or an overlapping-namespace model for A7.
 - **M16, much later, deliberately deferred.** The full-cluster restart that loses the in-progress queues (JAVA-7,

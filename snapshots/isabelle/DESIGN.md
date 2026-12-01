@@ -612,6 +612,18 @@ The cluster-state register of section 5 stays a single register: the
 per-project cluster state (`ProjectMetadata`) is a partition of it, and
 assumption A2 applies to each partition. We make no claim about ordering
 across projects.
+
+**As built.** The model took a different route from the first two bullets: a
+world is a function from `project_repo` to the existing `system` (or zombie or
+remote world) and a world step is a step of one entry, defined once and generic
+in the transition system (`Repositories_Service.thy`). No existing theory
+changed. A7 is the predicate `container_paths_disjoint` on the container paths
+and is not used inside any proof but `physical_address_injective`; the lifting
+lemma `repositories_reachable_local` carries every theorem to every entry.
+Item 3 holds in the sense that the shared master and data nodes are steps of
+every entry and no proof uses a capacity fact. Item 4 is not built: registration
+is not a step, and re-registering a container that already holds blobs (cluster
+state fresh, generation unknown) is OPEN-13.
 ## 14. Repository format versions and rolling upgrade (all theories)
 
 The repository records a format version (`repositoryFormatIndexVersion`), and
