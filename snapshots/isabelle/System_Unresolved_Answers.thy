@@ -288,6 +288,64 @@ proof -
   qed
 qed
 
+text \<open>
+  The twin of a restart: the takeover of the same state has the same store, register, root, finalize,
+  delete and unresolved data. A statement that reads only those carries over from the takeover to the
+  restart.
+\<close>
+
+lemma restart_twin:
+  assumes "restarted sys sys'"
+  obtains sys'' where "system_takeover sys sys''"
+    and "system_root sys'' = system_root sys'" and "system_finalize sys'' = system_finalize sys'"
+    and "system_delete sys'' = system_delete sys'" and "system_unresolved sys'' = system_unresolved sys'"
+    and "system_orphans sys'' = system_orphans sys'"
+    and "system_store (system_common sys'') = system_store (system_common sys')"
+    and "system_metadata (system_common sys'') = system_metadata (system_common sys')"
+proof -
+  from assms have rs: "system_restart sys sys'" by (simp add: restarted_def)
+  let ?twin = "sys\<lparr>
+      system_sip        := (system_sip sys)\<lparr>write_task := Write_idle\<rparr>,
+      system_root       := (system_root sys)\<lparr>
+        root_operation := None,
+        root_inflight  := root_inflight (system_root sys) \<union> takeover_inflight (system_root sys)
+      \<rparr>,
+      system_finalize   := None,
+      system_delete     := None,
+      system_orphans    := system_orphans sys
+                           \<union> takeover_orphans (system_finalize sys) (system_delete sys)
+                                 (system_store (system_common sys)),
+      system_unresolved := (if generation (system_metadata (system_common sys))
+                            < pending_generation (system_metadata (system_common sys))
+                         then system_unresolved sys \<union> takeover_failed_data sys
+                         else system_unresolved sys)
+    \<rparr>"
+  have "system_takeover sys ?twin" by simp
+  moreover from rs have "system_root ?twin = system_root sys'" "system_finalize ?twin = system_finalize sys'"
+    "system_delete ?twin = system_delete sys'" "system_unresolved ?twin = system_unresolved sys'"
+    "system_orphans ?twin = system_orphans sys'"
+    "system_store (system_common ?twin) = system_store (system_common sys')"
+    "system_metadata (system_common ?twin) = system_metadata (system_common sys')"
+    by auto
+  ultimately show ?thesis using that by blast
+qed
+
+lemma r3_restart:
+  assumes guarantee: "system_guarantee sys" and blobs: "unresolved_blobs_adoptable sys"
+    and root_data: "link_root_data sys" and rs: "restarted sys sys'"
+  shows "unresolved_blobs_adoptable sys'"
+proof -
+  from restart_twin[OF rs] obtain twin where take: "system_takeover sys twin"
+    and root: "system_root twin = system_root sys'" and fin: "system_finalize twin = system_finalize sys'"
+    and del: "system_delete twin = system_delete sys'" and unres: "system_unresolved twin = system_unresolved sys'"
+    and store: "system_store (system_common twin) = system_store (system_common sys')"
+    and meta: "system_metadata (system_common twin) = system_metadata (system_common sys')" by blast
+  from r3_takeover[OF guarantee blobs root_data take]
+  show ?thesis
+    unfolding unresolved_blobs_adoptable_def adoptable_data_def awaiting_data_def register_data_def
+    using root fin del unres store meta by simp
+qed
+
 lemma r3_step:
   assumes guarantee: "system_guarantee sys" and blobs: "unresolved_blobs_adoptable sys"
     and root_data: "link_root_data sys"
@@ -491,8 +549,8 @@ proof -
       show ?thesis .
       next
       case full_cluster_restart
-      from r3_takeover[OF guarantee blobs root_data full_cluster_restart(2)]
-      show ?thesis .
+      from r3_restart[OF guarantee blobs root_data] full_cluster_restart
+      show ?thesis by (simp add: restarted_def)
     qed (use True in auto)
   qed
 qed
