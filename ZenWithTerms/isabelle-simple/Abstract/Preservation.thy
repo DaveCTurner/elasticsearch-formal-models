@@ -34,7 +34,9 @@ text \<open>
   The induction principle for \<open>dynamic_reachable\<close> that splits into the base case and one case for each kind of
   transition, so a proof by induction does not have to do a case analysis of \<open>transition\<close> itself. A step case has the
   state before the step (\<open>old_state\<close>), which is reachable and has the property, the guard of the transition, and the
-  state after the step (\<open>new_state\<close>), given by the update that the transition makes. These are the premises of the
+  state after the step (\<open>new_state\<close>), given by the update that the transition makes, which is also reachable. The
+  base case likewise has that \<open>bootstrapped\<close> is reachable, so a clause that needs another clause can use that clause of the
+  new state as well as of the old. These are the premises of the
   rules of \<open>transition\<close>. To use a lemma about a step (see the step locales below), a proof interprets the locale of the
   step from these premises.
 \<close>
@@ -42,9 +44,10 @@ text \<open>
 lemma dynamic_reachable_induct_steps
   [consumes 1, case_names boot start_join win_election publish accept commit apply_commit]:
   assumes reachable: "dynamic_reachable state"
-  assumes on_boot: "initial_configuration \<noteq> {} \<Longrightarrow> P bootstrapped"
+  assumes on_boot: "\<lbrakk>initial_configuration \<noteq> {}; dynamic_reachable bootstrapped\<rbrakk> \<Longrightarrow> P bootstrapped"
   assumes on_start_join: "\<And>old_state new_state node candidate vote_term.
     \<lbrakk>dynamic_reachable old_state;
+     dynamic_reachable new_state;
      P old_state;
      current_term_of old_state node < vote_term;
      new_state = old_state\<lparr>
@@ -55,6 +58,7 @@ lemma dynamic_reachable_induct_steps
      \<rparr>\<rbrakk> \<Longrightarrow> P new_state"
   assumes on_win_election: "\<And>old_state new_state candidate voters.
     \<lbrakk>dynamic_reachable old_state;
+     dynamic_reachable new_state;
      P old_state;
      0 < current_term_of old_state candidate;
      elections_won old_state (candidate, current_term_of old_state candidate) = None;
@@ -76,6 +80,7 @@ lemma dynamic_reachable_induct_steps
      \<rparr>\<rbrakk> \<Longrightarrow> P new_state"
   assumes on_publish: "\<And>old_state new_state leader version new_config voters new_publication_history.
     \<lbrakk>dynamic_reachable old_state;
+     dynamic_reachable new_state;
      P old_state;
      active_leader old_state leader;
      last_published_history_of old_state (leader, current_term_of old_state leader) = publications_accepted old_state leader;
@@ -102,6 +107,7 @@ lemma dynamic_reachable_induct_steps
     \<Longrightarrow> P new_state"
   assumes on_accept: "\<And>old_state new_state node publication_history.
     \<lbrakk>dynamic_reachable old_state;
+     dynamic_reachable new_state;
      P old_state;
      publication_history \<in> publications_sent old_state;
      term_of_tip_of publication_history = current_term_of old_state node;
@@ -114,6 +120,7 @@ lemma dynamic_reachable_induct_steps
      \<rparr>\<rbrakk> \<Longrightarrow> P new_state"
   assumes on_commit: "\<And>old_state new_state leader publication_history.
     \<lbrakk>dynamic_reachable old_state;
+     dynamic_reachable new_state;
      P old_state;
      active_leader old_state leader;
      publication_history = last_published_history_of old_state (leader, current_term_of old_state leader);
@@ -125,6 +132,7 @@ lemma dynamic_reachable_induct_steps
     \<Longrightarrow> P new_state"
   assumes on_apply_commit: "\<And>old_state new_state node.
     \<lbrakk>dynamic_reachable old_state;
+     dynamic_reachable new_state;
      P old_state;
      publications_accepted old_state node \<in> publications_committed old_state;
      term_of_tip_of (publications_accepted old_state node) = current_term_of old_state node;
@@ -136,34 +144,35 @@ lemma dynamic_reachable_induct_steps
   using reachable
 proof (induction rule: dynamic_reachable.induct)
   case boot
-  then show ?case by (rule on_boot)
+  show ?case by (rule on_boot[OF boot dynamic_reachable.boot[OF boot]])
 next
   case (advance old_state new_state)
+  have new_reachable: "dynamic_reachable new_state" by (rule dynamic_reachable.advance[OF advance.hyps(1) advance.hyps(2)])
   from advance.hyps(2) show ?case
   proof (cases rule: transition.cases)
     case (start_join voter new_term candidate)
-    show ?thesis by (rule on_start_join[OF advance.hyps(1) advance.IH start_join(2) start_join(1)])
+    show ?thesis by (rule on_start_join[OF advance.hyps(1) new_reachable advance.IH start_join(2) start_join(1)])
   next
     case (win_election candidate voters)
     show ?thesis
-      by (rule on_win_election[OF advance.hyps(1) advance.IH win_election(2) win_election(3) win_election(4)
+      by (rule on_win_election[OF advance.hyps(1) new_reachable advance.IH win_election(2) win_election(3) win_election(4)
             win_election(5) win_election(6) win_election(1)])
   next
     case (publish leader version new_config voters new_publication_history)
     show ?thesis
-      by (rule on_publish[OF advance.hyps(1) advance.IH publish(2) publish(3) publish(4) publish(5) publish(6)
+      by (rule on_publish[OF advance.hyps(1) new_reachable advance.IH publish(2) publish(3) publish(4) publish(5) publish(6)
             publish(7) publish(8) publish(1)])
   next
     case (accept publication_history node)
-    show ?thesis by (rule on_accept[OF advance.hyps(1) advance.IH accept(2) accept(3) accept(4) accept(1)])
+    show ?thesis by (rule on_accept[OF advance.hyps(1) new_reachable advance.IH accept(2) accept(3) accept(4) accept(1)])
   next
     case (commit leader publication_history)
     show ?thesis
-      by (rule on_commit[OF advance.hyps(1) advance.IH commit(2) commit(3) commit(4) commit(5) commit(6) commit(7)
+      by (rule on_commit[OF advance.hyps(1) new_reachable advance.IH commit(2) commit(3) commit(4) commit(5) commit(6) commit(7)
             commit(1)])
   next
     case (apply_commit node)
-    show ?thesis by (rule on_apply_commit[OF advance.hyps(1) advance.IH apply_commit(2) apply_commit(3) apply_commit(1)])
+    show ?thesis by (rule on_apply_commit[OF advance.hyps(1) new_reachable advance.IH apply_commit(2) apply_commit(3) apply_commit(1)])
   qed
 qed
 
