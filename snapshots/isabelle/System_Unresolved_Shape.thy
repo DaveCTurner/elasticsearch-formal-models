@@ -272,6 +272,54 @@ proof (intro allI impI)
         case True
         with r4 lt show ?thesis by simp
       next
+        case False
+        from link_old_data_awaiting[OF old_data False]
+        show ?thesis .
+      qed
+      from failed have awaited: "(\<exists>snapshot_id expected existing.
+          system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                          snapshot_id
+                                          expected
+                                          existing
+                                          repository_data))
+                                 \<or> (\<exists>run rewrite_map. system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                                                                    run
+                                                                                    rewrite_map
+                                                                                    repository_data))"
+        by (auto simp: takeover_failed_data_def)
+      from awaited show ?thesis
+      proof
+        assume "\<exists>snapshot_id expected existing.
+          system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                          snapshot_id
+                                          expected
+                                          existing
+                                          repository_data)"
+        then obtain snapshot_id expected existing where position: "system_finalize sys
+            = Some (Finalizer_Contract.Await_publication
+                        snapshot_id
+                        expected
+                        existing
+                        repository_data)" by blast
+        from oda position have "register_data sys = Some existing" by (auto simp: old_data_awaiting_def)
+        with reg' register' have old: "old = existing" by simp
+        from finalize_data[unfolded link_finalize_data_def] position old
+        show ?thesis by (auto simp: finalize_data_from_entry_def)
+      next
+        assume "\<exists>run rewrite_map. system_delete sys
+            = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map repository_data)"
+        then obtain run rewrite_map where position: "system_delete sys
+            = Some (Delete_Snapshots_Contract.Await_publication run rewrite_map repository_data)" by blast
+        from oda position have "register_data sys = Some (run_old run)" by (auto simp: old_data_awaiting_def)
+        with reg' register' have old: "old = run_old run" by simp
+        from dg position have "repository_data = remove_snapshots
+                                                     (run_targets run)
+                                                     (rewrite_updates rewrite_map)
+                                                     (run_old run)"
+          by (simp add: delete_guarantee_def delete_view_def)
+        with old show ?thesis by blast
+      qed
+      next
       case full_cluster_restart
       from full_cluster_restart(2) have eq: "system_unresolved sys' = (if generation (system_metadata (system_common sys))
                                    < pending_generation (system_metadata (system_common sys))
@@ -405,7 +453,24 @@ lemma new_member_cases:
             \<and> system_common sys' = system_common sys
             \<and> system_restore sys' = system_restore sys
             \<and> system_finalize sys' = None
-            \<and> system_delete sys' = None)"
+            \<and> system_delete sys' = None)
+         \<or> (\<exists>snapshot_id expected existing.
+            system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                            snapshot_id
+                                            expected
+                                            existing
+                                            member_data)
+            \<and> old_data_awaiting sys
+            \<and> generation (system_metadata (system_common sys)) < pending_generation (system_metadata (system_common sys))
+            \<and> restarted sys sys')
+         \<or> (\<exists>run rewrite_map.
+            system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                          run
+                                          rewrite_map
+                                          member_data)
+            \<and> old_data_awaiting sys
+            \<and> generation (system_metadata (system_common sys)) < pending_generation (system_metadata (system_common sys))
+            \<and> restarted sys sys')"
   using step member new
 proof (cases rule: system_step.cases)
   case (root_fail_answer_finalize root_after snapshot_id expected existing new_data finalize_after sip_after)
@@ -456,14 +521,29 @@ next
     case True
     with roots lt show ?thesis by (simp add: link_unresolved_roots_def)
   next
+    case False
+    from link_old_data_awaiting[OF old False] show ?thesis .
+  qed
+  from failed have "(\<exists>snapshot_id expected existing.
+          system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                          snapshot_id
+                                          expected
+                                          existing
+                                          member_data))
+                    \<or> (\<exists>run rewrite_map. system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                                                       run
+                                                                       rewrite_map
+                                                                       member_data))"
+    by (auto simp: takeover_failed_data_def)
+  with oda lt tail master_takeover(3) show ?thesis by blast
+  next
   case full_cluster_restart
   from full_cluster_restart(2) have eq: "system_unresolved sys' = (if generation (system_metadata (system_common sys))
                                    < pending_generation (system_metadata (system_common sys))
                                 then system_unresolved sys \<union> takeover_failed_data sys
                                 else system_unresolved sys)"
-    and tail: "same_except_slot (system_sip sys) (system_sip sys')" "system_common sys' = system_common sys"
-      "system_restore sys' = system_restore sys" "system_finalize sys' = None" "system_delete sys' = None"
-    by (simp_all add: system_restart_def same_except_slot_def)
+    and rs: "restarted sys sys'"
+    by (simp_all add: system_restart_def restarted_def)
   from member new eq have lt: "generation (system_metadata (system_common sys))
         < pending_generation (system_metadata (system_common sys))"
     and failed: "member_data \<in> takeover_failed_data sys" by (auto split: if_splits)
@@ -486,7 +566,7 @@ next
                                                                        rewrite_map
                                                                        member_data))"
     by (auto simp: takeover_failed_data_def)
-  with oda lt tail master_takeover(3) show ?thesis by blast
+  with oda lt rs show ?thesis by blast
 qed (auto split: if_splits)
 
 lemma establish_old_data:
@@ -787,6 +867,29 @@ proof (intro allI impI)
         show "restore_run_snapshot run \<in> index_snapshots member_data index"
           by (simp add: nd remove_snapshots_index_snapshots)
       qed
+    next
+      assume "\<exists>snapshot_id expected existing.
+                system_finalize sys = Some (Finalizer_Contract.Await_publication
+                                                snapshot_id
+                                                expected
+                                                existing
+                                                member_data)
+                \<and> old_data_awaiting sys
+                \<and> generation (system_metadata (system_common sys))
+                    < pending_generation (system_metadata (system_common sys))
+                \<and> restarted sys sys'"
+      with run' show ?thesis by (auto simp: restarted_def)
+    next
+      assume "\<exists>run rewrite_map.
+                system_delete sys = Some (Delete_Snapshots_Contract.Await_publication
+                                              run
+                                              rewrite_map
+                                              member_data)
+                \<and> old_data_awaiting sys
+                \<and> generation (system_metadata (system_common sys))
+                    < pending_generation (system_metadata (system_common sys))
+                \<and> restarted sys sys'"
+      with run' show ?thesis by (auto simp: restarted_def)
     qed
   qed
 qed
@@ -937,7 +1040,7 @@ proof (intro allI impI)
         by simp
       from delete_data_not_cleanup_generation[OF guarantee fresh unused old listed pos at]
       show ?thesis .
-    qed (use new in auto)
+    qed (use new in \<open>auto simp: restarted_def\<close>)
   qed
 qed
 
