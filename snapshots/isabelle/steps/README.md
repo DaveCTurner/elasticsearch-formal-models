@@ -91,6 +91,7 @@ names and invariants earlier ones chose.
 | M17-R | (orchestrator prompt) | Review and refactor M17 | done c9a1e56, see `M17-R-report.md` |
 | M17-C | (orchestrator prompt) | Contract review of M17 | done 80e9398, see `M17-C-report.md` |
 | M18.1 | [M18-1.md](M18-1.md) | A restore never fails for a missing object, JAVA-9, `restore_starts_safe` replaced by the marker task's check (A26, A13) | done, see `M18-1-report.md` |
+| M18-R | (orchestrator prompt) | Review and refactor M18 | done 5b0120e, see `M18-R-report.md` |
 | M14-R | (orchestrator prompt) | Review and refactor M14 | done a5bfc69, see `M14-R-report.md` |
 | M14-C | (orchestrator prompt) | Contract review of M14 | done, see `M14-C-report.md` |
 | M15 | - | Two-cluster misuse (A4), overlapping namespaces (A7) | skipped (D145) |
