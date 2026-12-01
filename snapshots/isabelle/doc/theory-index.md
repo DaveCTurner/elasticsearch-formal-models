@@ -130,7 +130,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Sound_History_Names | 404 | 7 |
 | System_State | 153 | 61 |
 | System_Step_Writes | 432 | 9 |
-| System_Steps | 1116 | 48 |
+| System_Steps | 1117 | 48 |
 | System_Store_Links | 649 | 18 |
 | System_Store_Typed | 572 | 20 |
 | System_Success_Blobs | 444 | 9 |
