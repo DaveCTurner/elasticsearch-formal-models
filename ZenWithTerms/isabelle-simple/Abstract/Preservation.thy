@@ -307,6 +307,15 @@ proof (induction rule: dynamic_reachable_induct_steps)
   thus ?case unfolding single_state.publications_parent_closed_def parent_closed_def by (fastforce dest: reachable_accepted_history_published simp: single_state.accepted_history_published_def)
 qed (auto simp: single_state.publications_parent_closed_def parent_closed_def)
 
+lemma reachable_published_positions_advance:
+  assumes "dynamic_reachable state"
+  shows "single_state.published_positions_advance state"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case publish
+  thus ?case unfolding single_state.published_positions_advance_def edge_advances_position_def by (auto dest: reachable_accepted_term_current simp: single_state.accepted_term_current_def intro: order_trans less_imp_le)
+qed (auto simp: single_state.published_positions_advance_def edge_advances_position_def)
+
 end
 
 locale transition_step = abstract_model +
@@ -1233,51 +1242,6 @@ next
   interpret step: apply_commit_step initial_configuration old_state new_state node
     by unfold_locales (use apply_commit.hyps in auto)
   show ?case using apply_commit.IH unfolding step.old.join_one_candidate_per_term_def step.new.join_one_candidate_per_term_def
-    by (auto simp: step.new_state_def )
-qed
-
-lemma reachable_published_positions_advance:
-  assumes "dynamic_reachable state"
-  shows "single_state.published_positions_advance state"
-  using assms
-proof (induction rule: dynamic_reachable_induct_steps)
-  case boot
-  interpret now: single_state initial_configuration bootstrapped .
-  show ?case unfolding now.published_positions_advance_def by (simp)
-next
-  case (start_join old_state new_state node candidate vote_term)
-  interpret step: start_join_step initial_configuration old_state new_state node candidate vote_term
-    by unfold_locales (use start_join.hyps in auto)
-  show ?case using start_join.IH unfolding step.old.published_positions_advance_def step.new.published_positions_advance_def
-    by (auto simp: step.new_state_def )
-next
-  case (win_election old_state new_state candidate voters)
-  interpret step: win_election_step initial_configuration old_state new_state candidate voters
-    by unfold_locales (use win_election.hyps in auto)
-  show ?case using win_election.IH unfolding step.old.published_positions_advance_def step.new.published_positions_advance_def
-    by (auto simp: step.new_state_def )
-next
-  case (publish old_state new_state leader version new_config voters new_publication_history)
-  interpret step: publish_step initial_configuration old_state new_state leader version new_config voters "hd new_publication_history" new_publication_history
-    by unfold_locales (use publish.hyps in auto)
-  show ?case by (rule step.published_positions_advance_publish[OF publish.IH reachable_accepted_term_current[OF publish.hyps(1)]])
-next
-  case (accept old_state new_state node publication_history)
-  interpret step: accept_step initial_configuration old_state new_state node publication_history
-    by unfold_locales (use accept.hyps in auto)
-  show ?case using accept.IH unfolding step.old.published_positions_advance_def step.new.published_positions_advance_def
-    by (auto simp: step.new_state_def )
-next
-  case (commit old_state new_state leader publication_history)
-  interpret step: commit_step initial_configuration old_state new_state publication_history
-    by unfold_locales (use commit.hyps in auto)
-  show ?case using commit.IH unfolding step.old.published_positions_advance_def step.new.published_positions_advance_def
-    by (auto simp: step.new_state_def )
-next
-  case (apply_commit old_state new_state node)
-  interpret step: apply_commit_step initial_configuration old_state new_state node
-    by unfold_locales (use apply_commit.hyps in auto)
-  show ?case using apply_commit.IH unfolding step.old.published_positions_advance_def step.new.published_positions_advance_def
     by (auto simp: step.new_state_def )
 qed
 
