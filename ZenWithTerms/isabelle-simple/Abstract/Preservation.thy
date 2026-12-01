@@ -351,6 +351,20 @@ proof (induction rule: dynamic_reachable_induct_steps)
     by (fastforce simp: single_state.accepted_history_published_def split: if_splits dest: reachable_accepted_history_published)
 qed (auto simp: single_state.election_history_published_def)
 
+lemma reachable_election_committed_configuration_effective:
+  assumes "dynamic_reachable state"
+  shows "single_state.election_committed_configuration_effective initial_configuration state"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case win_election
+  thus ?case unfolding single_state.election_committed_configuration_effective_def
+    by (fastforce simp: single_state.committed_configuration_effective_def split: if_splits dest: reachable_committed_configuration_effective)
+next
+  case commit
+  thus ?case unfolding single_state.election_committed_configuration_effective_def
+    by (fastforce intro: effective_config_insert)
+qed (auto simp: single_state.election_committed_configuration_effective_def)
+
 end
 
 locale transition_step = abstract_model +
@@ -1278,51 +1292,6 @@ next
   show ?case using apply_commit.IH unfolding step.old.published_configurations_handed_over_def step.new.published_configurations_handed_over_def
     by (auto simp: step.new_state_def )
 qed
-
-lemma reachable_election_committed_configuration_effective:
-  assumes "dynamic_reachable state"
-  shows "single_state.election_committed_configuration_effective initial_configuration state"
-  using assms
-proof (induction rule: dynamic_reachable_induct_steps)
-  case boot
-  interpret now: single_state initial_configuration bootstrapped .
-  show ?case unfolding now.election_committed_configuration_effective_def by (simp add: effective_config_def)
-next
-  case (start_join old_state new_state node candidate vote_term)
-  interpret step: start_join_step initial_configuration old_state new_state node candidate vote_term
-    by unfold_locales (use start_join.hyps in auto)
-  show ?case using start_join.IH unfolding step.old.election_committed_configuration_effective_def step.new.election_committed_configuration_effective_def
-    by (auto simp: step.new_state_def effective_config_def)
-next
-  case (win_election old_state new_state candidate voters)
-  interpret step: win_election_step initial_configuration old_state new_state candidate voters
-    by unfold_locales (use win_election.hyps in auto)
-  show ?case by (rule step.election_committed_configuration_effective_win[OF win_election.IH reachable_committed_configuration_effective[OF win_election.hyps(1)]])
-next
-  case (publish old_state new_state leader version new_config voters new_publication_history)
-  interpret step: publish_step initial_configuration old_state new_state leader version new_config voters "hd new_publication_history" new_publication_history
-    by unfold_locales (use publish.hyps in auto)
-  show ?case using publish.IH unfolding step.old.election_committed_configuration_effective_def step.new.election_committed_configuration_effective_def
-    by (auto simp: step.new_state_def effective_config_def)
-next
-  case (accept old_state new_state node publication_history)
-  interpret step: accept_step initial_configuration old_state new_state node publication_history
-    by unfold_locales (use accept.hyps in auto)
-  show ?case using accept.IH unfolding step.old.election_committed_configuration_effective_def step.new.election_committed_configuration_effective_def
-    by (auto simp: step.new_state_def effective_config_def)
-next
-  case (commit old_state new_state leader publication_history)
-  interpret step: commit_step initial_configuration old_state new_state publication_history
-    by unfold_locales (use commit.hyps in auto)
-  show ?case by (rule step.election_committed_configuration_effective_certify[OF commit.IH])
-next
-  case (apply_commit old_state new_state node)
-  interpret step: apply_commit_step initial_configuration old_state new_state node
-    by unfold_locales (use apply_commit.hyps in auto)
-  show ?case using apply_commit.IH unfolding step.old.election_committed_configuration_effective_def step.new.election_committed_configuration_effective_def
-    by (auto simp: step.new_state_def effective_config_def)
-qed
-subsection \<open>Clauses that need each other or a derived fact\<close>
 
 lemma reachable_published_after_election_and_published_chain:
   assumes "dynamic_reachable state"
