@@ -819,6 +819,31 @@ proof -
         with handed copy' show ?thesis by simp
       qed
     qed
+  next
+    assume rs: "restarted sys sys'"
+    note eff = restarted_effects[OF rs]
+    from at_same eff(1) have at': "repository_data_at (system_store (system_common sys'))
+                                      (safe_generation (system_sip sys')) = Some repository_data"
+      by simp
+    show ?thesis
+    proof (rule link_shard_copy_of[OF at'])
+      fix index shard
+      show "repository_shard_generations (system_sip sys') (index, shard)
+              = delete_done_shard_generations repository_data (index, shard)
+            \<or> ((index, shard), repository_shard_generations (system_sip sys') (index, shard))
+                \<in> system_handed sys'"
+      proof (cases "restart_copy (system_sip sys) (index, shard)
+                      = repository_shard_generations (system_sip sys) (index, shard)")
+        case True
+        with copy[of index shard] eff(4) grows show ?thesis by auto
+      next
+        case False
+        then have "((index, shard), restart_copy (system_sip sys) (index, shard))
+                     \<in> restart_handed (system_sip sys)"
+          by (auto simp: restart_handed_def)
+        with eff(3,4) show ?thesis by auto
+      qed
+    qed
   qed
 qed
 
