@@ -296,6 +296,30 @@ proof
   show False by blast
 qed
 
+theorem repository_cleanup_list_keeps_restore_snapshot_blobs:
+  assumes "system_reachable sys" and "repository_cleanup_ready sys old"
+    and "repository_cleanup_removals
+             (system_store (system_common sys))
+             old
+             (safe_generation (system_sip sys))
+             (held_indices (system_sip sys))
+         =
+          (blobs, containers)"
+    and "restore_runs (system_restore sys) key = Some run"
+  shows "Snapshot_info_blob (restore_run_snapshot run) \<notin> blobs"
+    and "Global_metadata_blob (restore_run_snapshot run) \<notin> blobs"
+proof -
+  from link_restore_snapshot_in_data[OF assms(1,4)]
+  obtain data
+    where "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some data"
+      and member: "restore_run_snapshot run \<in> snapshots data"
+    by (auto simp: finalized_def)
+  with assms(2) have "old = data" by (simp add: repository_cleanup_ready_def)
+  with member assms(3) show "Snapshot_info_blob (restore_run_snapshot run) \<notin> blobs"
+    and "Global_metadata_blob (restore_run_snapshot run) \<notin> blobs"
+    by (auto simp: repository_cleanup_removals_def stale_root_blobs_def)
+qed
+
 theorem repository_cleanup_keeps_restorable_blobs:
   assumes "system_reachable sys" and "system_step participants sys sys'"
     and "repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys)) = Some data"

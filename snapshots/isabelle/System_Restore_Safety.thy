@@ -175,4 +175,79 @@ proof -
             (restore_run_snapshot run)" .
 qed
 
+
+subsection \<open>A running restore's snapshot is in the data at the safe generation\<close>
+
+text \<open>
+  Every running restore of a snapshot has the snapshot in the repository data at the safe generation.
+  A restore starts from that data (the guard of its start), the data only gains snapshots (a finalize)
+  or loses ones that no restore reads (a delete, SIP-G7), and the other rules leave the safe data alone.
+  The cleanup's list of stale root blobs names only snapshots absent from that data, so it never names
+  the @{text "snap-"} or @{text "meta-"} blob of a restore's snapshot.
+\<close>
+
+lemma sip_step_marker_safe:
+  assumes "sip_step state (Some (Receive_restore_marker marker)) state'"
+  shows "safe_generation state' = safe_generation state"
+  using assms by (cases rule: sip_step.cases) auto
+
+lemma new_run_frame:
+  assumes "system_step participants sys sys'"
+    and "restore_runs (system_restore sys) key = None"
+    and "restore_runs (system_restore sys') key = Some run"
+  shows "safe_generation (system_sip sys') = safe_generation (system_sip sys)
+         \<and> system_common sys' = system_common sys"
+proof -
+  have member: "Restore_component \<in> participants"
+  proof (rule ccontr)
+    assume "Restore_component \<notin> participants"
+    from system_step_frame_locals[OF assms(1)] this assms(2,3)
+    show False by simp
+  qed
+  from assms(1) member show ?thesis
+  proof (cases rule: system_step.cases)
+    case (restore_alone restore_after shared_after)
+    from restore_step_inner[OF restore_alone(2)] have "(restore_runs restore_after key = None) =
+        (restore_runs (system_restore sys) key = None)" by blast
+    with assms(2,3) restore_alone have False by simp
+    then show ?thesis ..
+  next
+    case (restore_marker marker restore_after sip_after)
+    from sip_step_marker_safe[OF restore_marker(3)] restore_marker
+    show ?thesis by simp
+  qed simp_all
+qed
+
+theorem link_restore_snapshot_in_data:
+  assumes "system_reachable sys" and "restore_runs (system_restore sys) key = Some run"
+  shows "finalized sys (restore_run_snapshot run)"
+  using assms
+proof (induction arbitrary: key run rule: system.reachable.induct)
+  case (reachable_initial state)
+  then show ?case by (simp add: system_initial_def restore_initial_def)
+next
+  case (reachable_step state state')
+  from reachable_step(2) obtain participants where step: "system_step participants state state'"
+    by (auto simp: system_any_step_def)
+  have reach': "system_reachable state'" using reachable_step(1,2) by (rule system.reachable_step)
+  from restore_run_source[OF step reachable_step.prems]
+  show ?case
+  proof (elim disjE exE conjE)
+    fix run0
+    assume run0: "restore_runs (system_restore state) key = Some run0"
+      and snap: "restore_run_snapshot run0 = restore_run_snapshot run"
+    from reachable_step.IH[OF run0] snap
+    have "finalized state (restore_run_snapshot run0)" by simp
+    from restoring_snapshot_stays(1)[OF reachable_step(1) reach' step run0 this] snap
+    show ?thesis by simp
+  next
+    assume none: "restore_runs (system_restore state) key = None"
+      and member: "restore_run_snapshot run \<in> snapshots (restore_run_data run)"
+      and at: "repository_data_at (system_store (system_common state)) (safe_generation (system_sip state))
+                = Some (restore_run_data run)"
+    from new_run_frame[OF step none reachable_step.prems] at member
+    show ?thesis by (simp add: finalized_def)
+  qed
+qed
+
 end
