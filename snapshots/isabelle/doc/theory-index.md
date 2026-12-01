@@ -28,7 +28,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | Removal_Tails_Guarantees | 572 | 29 |
 | Removal_Tails_Rely | 96 | 3 |
 | Removal_Tails_Steps | 448 | 11 |
-| Repositories_Headline | 265 | 34 |
+| Repositories_Headline | 315 | 43 |
 | Repositories_Service | 248 | 18 |
 | Repository_Data | 789 | 91 |
 | Repository_Data_Cleanup | 329 | 25 |
@@ -88,7 +88,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Generation_Safety | 251 | 6 |
 | System_Generation_Step | 798 | 16 |
 | System_Handed_Copy | 1146 | 14 |
-| System_Headline | 336 | 18 |
+| System_Headline | 339 | 18 |
 | System_Held_Containers | 1067 | 40 |
 | System_Held_Generations | 629 | 18 |
 | System_Index_Growth | 240 | 5 |
