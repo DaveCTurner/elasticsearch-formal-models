@@ -4,7 +4,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 
 | Theory | Lines | Entities |
 | --- | ---: | ---: |
-| Blob_Container | 611 | 66 |
+| Blob_Container | 755 | 73 |
 | Boundary_Events | 171 | 36 |
 | Cluster_State | 159 | 25 |
 | Contract_Events | 190 | 11 |
@@ -13,17 +13,17 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | Delete_Snapshots_Footprint | 697 | 23 |
 | Delete_Snapshots_Guarantees | 536 | 20 |
 | Delete_Snapshots_Rely | 716 | 17 |
-| Delete_Snapshots_Steps | 371 | 9 |
+| Delete_Snapshots_Steps | 372 | 9 |
 | Delete_Snapshots_Writes | 734 | 8 |
 | Finalizer_Contract | 665 | 64 |
-| Finalizer_Faults | 325 | 15 |
+| Finalizer_Faults | 356 | 15 |
 | Finalizer_Footprint | 548 | 20 |
 | Finalizer_Guarantees | 318 | 12 |
 | Finalizer_Rely | 397 | 12 |
 | Finalizer_Steps | 425 | 13 |
 | Identifiers | 71 | 9 |
 | Rely_Guarantee | 150 | 13 |
-| Remote_Reader_Contract | 144 | 23 |
+| Remote_Reader_Contract | 161 | 23 |
 | Removal_Tails_Contract | 418 | 60 |
 | Removal_Tails_Guarantees | 572 | 29 |
 | Removal_Tails_Rely | 96 | 3 |
@@ -35,14 +35,14 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | Repository_Data_Remove | 494 | 35 |
 | Repository_Data_Remove_History | 495 | 7 |
 | Repository_Ghosts | 27 | 12 |
-| Restore_Snapshot_Contract | 549 | 85 |
+| Restore_Snapshot_Contract | 564 | 86 |
 | Restore_Snapshot_Guarantees | 504 | 26 |
 | Restore_Snapshot_Rely | 181 | 7 |
 | Restore_Snapshot_Steps | 907 | 31 |
 | Root_Protocol_Contract | 638 | 93 |
 | Root_Protocol_Fault_Guarantees | 739 | 17 |
 | Root_Protocol_Fault_Resolution | 531 | 8 |
-| Root_Protocol_Fault_Rules | 1009 | 36 |
+| Root_Protocol_Fault_Rules | 1008 | 36 |
 | Root_Protocol_Faults | 577 | 15 |
 | Root_Protocol_Footprint | 702 | 18 |
 | Root_Protocol_Guarantees | 407 | 22 |
@@ -86,7 +86,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Generation_Safety | 251 | 6 |
 | System_Generation_Step | 798 | 16 |
 | System_Handed_Copy | 1146 | 14 |
-| System_Headline | 335 | 18 |
+| System_Headline | 336 | 18 |
 | System_Held_Containers | 1067 | 40 |
 | System_Held_Generations | 629 | 18 |
 | System_Index_Growth | 240 | 5 |
@@ -104,7 +104,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Record_Links | 219 | 7 |
 | System_Register_Indices | 699 | 11 |
 | System_Register_Restore_Data | 774 | 12 |
-| System_Remote_Reader | 617 | 36 |
+| System_Remote_Reader | 662 | 38 |
 | System_Removal_Obligations | 75 | 2 |
 | System_Restore_Links | 785 | 37 |
 | System_Restore_Rows | 544 | 9 |
@@ -126,7 +126,7 @@ One file per theory in `doc/index/<Theory>.txt`, one line per definition, type, 
 | System_Step_Writes | 423 | 9 |
 | System_Steps | 1018 | 40 |
 | System_Store_Links | 630 | 18 |
-| System_Store_Typed | 524 | 19 |
+| System_Store_Typed | 569 | 20 |
 | System_Success_Blobs | 441 | 9 |
 | System_Unconditional | 120 | 7 |
 | System_Unresolved_Answers | 723 | 14 |
