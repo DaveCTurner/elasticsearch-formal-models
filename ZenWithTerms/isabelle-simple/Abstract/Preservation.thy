@@ -149,25 +149,9 @@ next
   case (advance old_state new_state)
   have new_reachable: "dynamic_reachable new_state" using advance by (blast intro: dynamic_reachable.advance)
   from advance.hyps(2) show ?case
-  proof (cases rule: transition.cases)
-    case start_join
-    thus ?thesis using advance.hyps(1) new_reachable advance.IH on_start_join by blast
-  next
-    case win_election
-    thus ?thesis using advance.hyps(1) new_reachable advance.IH on_win_election by blast
-  next
-    case publish
-    thus ?thesis using advance.hyps(1) new_reachable advance.IH on_publish by blast
-  next
-    case accept
-    thus ?thesis using advance.hyps(1) new_reachable advance.IH on_accept by blast
-  next
-    case commit
-    thus ?thesis using advance.hyps(1) new_reachable advance.IH on_commit by blast
-  next
-    case apply_commit
-    thus ?thesis using advance.hyps(1) new_reachable advance.IH on_apply_commit by blast
-  qed
+    by (cases rule: transition.cases)
+       (metis advance.hyps(1) new_reachable advance.IH
+              on_start_join on_win_election on_publish on_accept on_commit on_apply_commit)+
 qed
 
 subsection \<open>Clauses that need no locale machinery\<close>
