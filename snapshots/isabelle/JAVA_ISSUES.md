@@ -6,10 +6,32 @@ safety property the Isabelle proofs target. The workflow is in section 4 of
 model encodes the fixed behaviour. The unfixed behaviour is described by
 the entry's trace and is not kept as a separate model.
 
-Nothing below is a confirmed bug yet. The entries marked *candidate* are
-questions raised while reading the code for the plan. Each is settled when the milestone that exercises it arrives (README section 6)
-as confirmed, model artefact, or not an issue, and this file must be updated
-at that point.
+The table below is the summary; the entries follow. Entries marked *candidate* are suspicions
+or traces from the model, checked against the Java by reading only (never run). JAVA-6, JAVA-8, JAVA-9
+and JAVA-10 are confirmed by the maintainer or reported upstream. Which of them the proofs depend on
+is the third column of the table (the assumption number is in the README, section 5), and the questions
+for the maintainer are `doc/questions-for-maintainer.md`.
+
+| Id | Title | Status | Model assumption | Property affected |
+| --- | --- | --- | --- | --- |
+| JAVA-1 | Shard generation of a failed shard snapshot | candidate; read at M9.1: nothing reads it, the model carries none | not modelled | a failed shard must not break another snapshot |
+| JAVA-2 | Late status from a replaced or disconnected node | candidate; read at M9.2/M9.3: no model trace | not modelled | the same |
+| JAVA-3 | Retention of the previous root generation | not an issue (maintainer), discharged by the proofs | none | `repository_never_corrupted` |
+| JAVA-4 | Partial blobs under a final name | modelled (M7.3): safe by write-before-reference; root blob atomic | A15 | write-before-reference |
+| JAVA-5 | Overwrite of blobs named after a snapshot id | not an issue under A9 (maintainer) | A9 (A23 for the file store) | restorability |
+| JAVA-6 | Root generation resolved before writes | confirmed upstream, #165731 | Java fix assumed (a system step) | `no_lost_updates`, remote reader, write-once roots |
+| JAVA-7 | Work lost in a full-cluster restart | modelled (M16.1); no bug found | none (`full_cluster_restart`) | all headline theorems across a restart |
+| JAVA-8 | Stale create retry with the request's snapshot UUID | confirmed (maintainer, review of #167743) | A3: Java fix assumed | `created_snapshot_restorable` |
+| JAVA-9 | A restore can fail when a delete races its reads | genuine, reported upstream, #167976 | A26 (with A13): Java fix assumed | restore never fails for a missing object |
+| JAVA-10 | A create reuses the index id a delete drops | confirmed, reported upstream, #167974 | A11 (delete half): Java fix assumed | DC-G2, DC-G6, `created_snapshot_restorable` |
+| JAVA-11 | A delete survives loss and regain of mastership | not an issue (maintainer: intentional) | none | takeover |
+| JAVA-12 | Create data not checked against the repository metadata | candidate, maintainer confirms genuine; not reported | A25: Java fix assumed | A11, DC-G2, DC-G6 |
+| JAVA-13 | A restore starts on data a failed delete superseded | candidate (Q4) | A13 | in-use rule RS-G2 |
+| JAVA-14 | Snapshot name checked at start, not at finalize | candidate (Q5) | A14 | unique names in the data |
+| JAVA-15 | A root generation re-created with other content | candidate (Q7) | A18 | RR-G2, remote reader |
+| JAVA-16 | Takeover during a finalize resets a shard generation | candidate (Q8) | A21 | every snapshot stays restorable |
+| JAVA-17 | Finalize rewrites `snap-S`/`meta-S`; file-store overwrite deletes first | candidate (Q9) | A23 | restorability on the file store |
+| JAVA-18 | A create or clone keeps an older repository format across a delete | candidate (Q10), reading only | A24 | root faithful to what snapshots wrote |
 
 Elasticsearch commit examined: `305a80f1d289cbe341f93bd2719ffbc873b6b5ce` (2026-11-27, branch `reviews/2026/11/27/lkts/fix_166034`; snapshot code identical to `main` at `0fe71f7576f302c7f66259efcbbf91cc71c7f7f0`).
 
@@ -134,6 +156,7 @@ Elasticsearch commit examined: `305a80f1d289cbe341f93bd2719ffbc873b6b5ce` (2026-
 - Proposed fix: setting the marker before the reads closes the window; independently, the restore should fail before any shard is created (for instance by checking, in the cluster-state task that sets the marker, that the data it resolved is still the current safe data).
 - Model consequence (M18.1): the restore has two phases as in the Java. The master's reads (repository data, root `snap-S`, `meta-S`, index metadata) are a read record with no marker and no protection (`restore_reads`); the marker task (`RestoreService.RestoreSnapshotStateTask.execute`, `RestoreService.java:2429-2689`) adds `RestoreInProgress` and creates the shards in one update (`restore_start_shards`, which moves the record into `restore_runs`). The task's only re-check is `ensureSnapshotNotDeleted` (2452, 2712): a delete still in the cluster state. The fixed variant, assumed as A26 (`restore_task_checks`, subsuming A13): the task fails the restore, creating no shard, unless the data the master read is the data at the register's (safe) generation, `pending = generation`, and the snapshot is in it. Theorems: `restore_shards_only_after_task_check`, `restore_task_check_restorable`, `restore_started_no_missing_object`.
 - The interleaving that breaks the unfixed task (argued from the Java, not a model rule): (1) a restore of S: the master reads the data of generation g (S in it) and some blobs. (2) A delete of S starts after the reads (no marker yet, so `checkConcurrentClonesAndRestores` passes), commits g+1 without S, its entry is removed and its tail removes S's blobs. (3) The restore's task runs: `ensureSnapshotNotDeleted` finds no entry and passes, the shards are created and the marker set. (4) Each shard recovery reads `snap-S` in the shard container (`BlobStoreRepository.restoreShard`, 3917; `loadShardSnapshot`, 4207) and finds it missing: `SnapshotMissingException`, red health. Where a delete is still in the cluster state at (3) the task throws, correctly.
+- UPDATE (final review, lines checked at `305a80f1d28`): (a) the fix needs the marker task to know the generation the master read, but `RestoreSnapshotStateTask` carries the snapshot's contents (`snapshotInfo`, the global `metadata`, `indicesToRestore`, built at `RestoreService.java:724-735`; fields 2330-2390), not the generation of the `RepositoryData` read at 402, so the comparison needs a new field, or the task must re-read. (b) The master's reads before the marker (402 repository data, 425 `getSnapshotInfo`, 496 global metadata, 639 index metadata) are invisible to the delete-start check, which sees only `RestoreInProgress` and `restoreSourceProtection` (`SnapshotDeletionStartBatcher.java:311-317`, `441-454`; `RestoreSourceProtection` is an extension point whose default protects nothing, not modelled). The same capture-then-read window as JAVA-12 exists at the delete start (`SnapshotDeletionStartBatcher.java:246-262`, `Batch` compares the metadata only, 528-530) and at the clone start (`SnapshotsService.executeConsistentStateUpdate`, 735-790, used at 449 and 592).
 - Residual not closed by the fix: the file store's overwrite window on `snap-S`/`meta-S` (A23, JAVA-17) fails a read (`restore_read_fails`) without a missing object; the model keeps it as a failed read of a marked restore.
 - Notes: not investigated beyond reading.
 
@@ -173,6 +196,7 @@ Elasticsearch commit examined: `305a80f1d289cbe341f93bd2719ffbc873b6b5ce` (2026-
 - Why it matters: a create resolving index ids against stale data can reuse an id whose index a delete has already committed away (the JAVA-10 shape, past the delete-side filter's guarantee), or miss an index added by a finalize.
 - Scope note: JAVA-12 is case (a). Case (b) is covered by JAVA-6's fix (a committed baseline before any operation).
 - Proposed fix (maintainer): check that the `RepositoryData` matches the `RepositoryMetadata` (the data's generation equals the metadata's generation) before the task is submitted or executed, and retry or resubmit if not.
+- UPDATE (final review): the same window is open at the delete start, which captures the metadata at `SnapshotDeletionStartBatcher.java:246` and reads the data at 252 (the `Batch` compares the metadata only, 528-530), and at the clone start (`SnapshotsService.executeConsistentStateUpdate`, 735-790, called at 449 and 592); and the master's reads of a restore before its marker are invisible to the delete-start check (see JAVA-9). The fix of JAVA-12 case (a) belongs at all four places, not at the create alone.
 - Model: A11's assumption that the create reads the current safe data is exactly the property this fix establishes. The status of the assumption is "a Java change" (as for JAVA-6 and JAVA-8), named A25.
 - Findings (M17.1, `steps/M17-1-java-notes.md`, pinned commit, files identical at HEAD): case (a) is confirmed by reading: `metadata` is assigned at `BlobStoreRepository.java:802` and `latestKnownRepoGen` at 830, the create captures `repository.getMetadata()` first (`SnapshotsService.java:363`) and reads the data after (379), and the executor compares only the metadata (2075). The opposite order (data newer than the captured metadata) is caught and resubmitted. `clusterService.state()` never has a generation above `latestKnownRepoGen` (appliers run before `state.set`), so a finalize or delete that reads the view is never behind the state it sees; and their commit task throws unless the generation read equals the register's (3228), so only the create (and the clone and delete starts of `executeConsistentStateUpdate`, which read the data in a task and so have the same window) can use stale data. Modelled by `Repository_View` (the steps `view_apply_metadata` and `view_apply_generation` are the two halves of `updateState`): the theorem `System_Repository_View.view_create_indices_ok` holds under A25 (`create_task_checks`); without it the read can be at a generation below the register's. Interleaving: a delete commits generation `g+1` without index `I` (of the data of `g`); the applier assigns `metadata` (`g+1`); a create captures that metadata, reads the data of `g` (which lists `I`), and its task passes the test; it reuses `I`, which the delete's tail then drops (JAVA-10's shape). The restore start has the same read with no comparison at all (`RestoreService.java:402`; A13 stays). No new Java issue candidate.
 
@@ -225,6 +249,7 @@ Elasticsearch commit examined: `305a80f1d289cbe341f93bd2719ffbc873b6b5ce` (2026-
 - Trace: (1) a master finalizes S; its root write `index-N` lands late, after the master was deposed. (2) The new master starts unclean; the data it reads or the JAVA-6 resolution adopts is the generation `N`, which lists S. (3) The cluster state still has S's entry, so the new master finalizes S again: it rewrites `snap-S` and `meta-S` first, each as delete then write under the final name. (4) A restore or a remote read of S in that window finds the blob absent or short and fails; a write that fails after the delete (I/O error, node stop) leaves the blob missing or short for good. S is listed in the data and cannot be restored.
 - Why it matters: the data is not corrupted by the rewrite itself on the cloud stores, but on the file store a failure in the window destroys a blob of a snapshot that clients can already see, with no copy to recover from.
 - Proposed fix: write these blobs through a temporary file and an atomic move, or skip the writes when the data the finalize read already lists S.
+- UPDATE (final review): the re-run of a finalize that a takeover or a restart dropped (A22) rewrites `snap-S` and `meta-S` under a running restore of S. With A23 this is a failed read of the restore (`restore_read_fails`), not corruption and not a missing object; without A23 (file store, failure after the delete) the blobs stay lost.
 - Model: assumption A23 (README section 5): `finalize_write_metadata_blob_failed` accepts, for a blob that exists, only the outcomes that leave it present with its content (the `write_blob_overwriting` guard). The window itself (a read that fails while the blob is rewritten) is modelled (A9, `Read_failed`).
 
 
