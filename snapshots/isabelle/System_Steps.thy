@@ -505,7 +505,7 @@ text \<open>
 definition takeover_allowed :: "system \<Rightarrow> bool"
   where "takeover_allowed sys \<longleftrightarrow>
     (\<forall>snapshot_id expected existing new_data before entry after.
-       system_finalize sys = Some (Await_publication snapshot_id expected existing new_data)
+       system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)
        \<and> entries (system_sip sys) = before @ entry # after \<and> snapshot entry = snapshot_id
        \<longrightarrow> (\<forall>earlier \<in> set before. \<forall>key shard_gen earlier_gen.
               shards entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)

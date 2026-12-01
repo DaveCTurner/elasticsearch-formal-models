@@ -429,15 +429,54 @@ definition unheld_generation :: "sip_state \<Rightarrow> shard_key \<Rightarrow>
                                                 \<or> \<not> shard_held sip key shard_gen)"
 
 text \<open>
-  A completed entry (every shard reported) that holds a shard's success: the generation it names is
-  the one the repository data of its finalization names for the shard, so while the entry exists the
-  data's generation need not be the master's copy.
+  Entries none of which has a success of the shard.
+\<close>
+
+definition no_success :: "shard_key \<Rightarrow> snapshot_entry list \<Rightarrow> bool"
+  where "no_success key entry_list =
+    (\<forall>entry \<in> set entry_list. \<forall>shard_gen.
+       shards entry key \<noteq> Some (Shard_Snapshot_Status.Shard_success shard_gen))"
+
+lemma no_success_Nil [simp]: "no_success key []"
+  by (simp add: no_success_def)
+
+lemma no_success_append [simp]:
+  "no_success key (xs @ ys) \<longleftrightarrow> no_success key xs \<and> no_success key ys"
+  by (auto simp: no_success_def)
+
+lemma no_success_Cons [simp]:
+  "no_success key (entry # xs) \<longleftrightarrow>
+     (\<forall>shard_gen. shards entry key \<noteq> Some (Shard_Snapshot_Status.Shard_success shard_gen))
+     \<and> no_success key xs"
+  by (auto simp: no_success_def)
+
+lemma no_success_map:
+  assumes "no_success key xs"
+    and "\<And>entry shard_gen. entry \<in> set xs
+           \<Longrightarrow> shards (f entry) key = Some (Shard_Snapshot_Status.Shard_success shard_gen)
+           \<Longrightarrow> \<exists>other_gen. shards entry key = Some (Shard_Snapshot_Status.Shard_success other_gen)"
+  shows "no_success key (map f xs)"
+  using assms unfolding no_success_def by fastforce
+
+text \<open>
+  A completed entry that holds a shard's success and that no earlier entry has a success of: the
+  generation it names is the one the repository data of its finalization names for the shard, so
+  while the entry exists the data's generation need not be the master's copy.
 \<close>
 
 definition completed_holder :: "sip_state \<Rightarrow> shard_key \<Rightarrow> shard_generation \<Rightarrow> bool"
   where "completed_holder sip key shard_gen =
-    (\<exists>entry \<in> set (entries sip). completed entry
-       \<and> shards entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen))"
+    (\<exists>earlier_entries holder_entry later_entries.
+       entries sip = earlier_entries @ holder_entry # later_entries
+       \<and> completed holder_entry
+       \<and> shards holder_entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)
+       \<and> no_success key earlier_entries)"
+
+lemma completed_holder_intro:
+  "entries sip = earlier_entries @ holder_entry # later_entries \<Longrightarrow> completed holder_entry \<Longrightarrow>
+   shards holder_entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen) \<Longrightarrow>
+   no_success key earlier_entries \<Longrightarrow> completed_holder sip key shard_gen"
+  unfolding completed_holder_def by blast
 
 text \<open>
   The relation a generation of the repository data has to the master's copy of the shard's generation:
@@ -476,369 +515,478 @@ proof -
   with assms(3) show ?thesis by (auto simp: copy_related_def)
 qed
 
-lemma hand_over_shard_keeps:
-  "entry \<in> set entry_list \<Longrightarrow> \<forall>key. shards entry key \<noteq> Some Shard_Snapshot_Status.Shard_queued
-   \<Longrightarrow> entry \<in> set (hand_over_shard other shard_gen entry_list)"
-proof (induction entry_list)
-  case Nil
-  then show ?case by simp
-next
-  case (Cons head rest)
-  from Cons.prems(2) have "shards entry other \<noteq> Some Shard_Snapshot_Status.Shard_queued" by blast
-  with Cons show ?case by (auto simp: hand_over_shard_def)
-qed
-
-lemma rebase_entries_keeps:
-  assumes "entry \<in> set entry_list"
-  shows "\<exists>kept \<in> set (rebase_entries old_gen new_gen entry_list). shards kept = shards entry"
-proof (cases "repository_state_id entry = old_gen")
-  case True
-  then show ?thesis
-    using assms by (auto simp: rebase_entries_def image_iff intro!: bexI[of _ "entry\<lparr>repository_state_id := new_gen\<rparr>"])
-next
-  case False
-  then show ?thesis
-    using assms by (auto simp: rebase_entries_def image_iff intro!: bexI[of _ entry])
-qed
-
-lemma abort_entries_keeps_completed:
-  assumes "entry \<in> set entry_list" and "completed entry"
-  shows "entry \<in> set (abort_entries targets entry_list)"
-  using assms
-  by (induction entry_list) (auto simp: abort_entries_def abort_removes_def abort_entry_def)
-
-lemma start_queued_shards_keeps:
-  assumes "entry \<in> set entry_list" and "completed entry"
-  shows "\<exists>kept \<in> set (start_queued_shards start_gen started entry_list). shards kept = shards entry"
-  using assms
-proof (induction entry_list arbitrary: started)
-  case Nil
-  then show ?case by simp
-next
-  case (Cons head rest)
-  from Cons.prems(1) have "entry = head \<or> entry \<in> set rest" by simp
-  then show ?case
+lemma split_two:
+  assumes "xs @ x # ys = zs @ z # ws"
+  shows "(\<exists>middle. zs = xs @ x # middle \<and> ys = middle @ z # ws)
+         \<or> (x = z \<and> xs = zs \<and> ys = ws)
+         \<or> (\<exists>middle. xs = zs @ z # middle \<and> ws = middle @ x # ys)"
+proof -
+  from assms have "xs @ (x # ys) = zs @ (z # ws)" by simp
+  then obtain tail
+    where alt: "(xs = zs @ tail \<and> tail @ x # ys = z # ws) \<or> (zs = xs @ tail \<and> x # ys = tail @ z # ws)"
+    by (auto simp: append_eq_append_conv2)
+  from alt show ?thesis
   proof
-    assume "entry = head"
-    with Cons.prems(2) have "\<forall>key. shards head key \<noteq> Some Shard_Snapshot_Status.Shard_queued"
-      using completed_terminal by (fastforce simp: terminal_status_def)
-    then have "{key. shards head key = Some Shard_Snapshot_Status.Shard_queued \<and> key \<notin> started} = {}" by blast
-    with \<open>entry = head\<close> show ?thesis by (auto simp: Let_def)
+    assume "xs = zs @ tail \<and> tail @ x # ys = z # ws"
+    then have xs: "xs = zs @ tail" and eq: "tail @ x # ys = z # ws" by simp_all
+    show ?thesis
+    proof (cases tail)
+      case Nil
+      with eq xs show ?thesis by simp
+    next
+      case (Cons first middle)
+      with eq have "first = z" "middle @ x # ys = ws" by simp_all
+      with xs Cons show ?thesis by auto
+    qed
   next
-    assume "entry \<in> set rest"
-    from Cons.IH[OF this Cons.prems(2)] show ?thesis by (auto simp: Let_def)
+    assume "zs = xs @ tail \<and> x # ys = tail @ z # ws"
+    then have zs: "zs = xs @ tail" and eq: "x # ys = tail @ z # ws" by simp_all
+    show ?thesis
+    proof (cases tail)
+      case Nil
+      with eq zs show ?thesis by simp
+    next
+      case (Cons first middle)
+      with eq have "first = x" "ys = middle @ z # ws" by simp_all
+      with zs Cons show ?thesis by auto
+    qed
+  qed
+qed
+
+lemma queueing_init_before:
+  assumes "queueing state" and "entries state = earlier_entries @ init_entry # later_entries"
+    and "shards init_entry key = Some (Shard_Snapshot_Status.Shard_init init_gen)"
+    and "later_entry \<in> set later_entries"
+    and "shards later_entry key = Some (Shard_Snapshot_Status.Shard_success later_gen)"
+  shows False
+proof -
+  from queueing_sorted[OF assms(1), of key] assms(2,3)
+  have sorted: "sorted_wrt chain_before (chain key earlier_entries
+                  @ Shard_Snapshot_Status.Shard_init init_gen # chain key later_entries)"
+    by (simp add: chain_append)
+  from chain_around_init(2)[OF sorted] have only: "set (chain key later_entries) \<subseteq> {Shard_Snapshot_Status.Shard_queued}" .
+  from assms(4,5) have "Shard_Snapshot_Status.Shard_success later_gen \<in> set (chain key later_entries)"
+    by (auto simp: chain_members)
+  with only show False by blast
+qed
+
+lemma hand_over_shard_split:
+  assumes "completed holder_entry" and "no_success key earlier_entries"
+  shows "\<exists>earlier' later'. hand_over_shard other shard_gen (earlier_entries @ holder_entry # later_entries)
+            = earlier' @ holder_entry # later' \<and> no_success key earlier'"
+  using assms(2)
+proof (induction earlier_entries)
+  case Nil
+  from assms(1) have not_queued: "shards holder_entry other \<noteq> Some Shard_Snapshot_Status.Shard_queued"
+    using completed_terminal by (fastforce simp: terminal_status_def)
+  have eq: "hand_over_shard other shard_gen ([] @ holder_entry # later_entries)
+            = [] @ holder_entry # hand_over_shard other shard_gen later_entries" using not_queued by simp
+  show ?case
+    by (rule exI[of _ "[]"], rule exI[of _ "hand_over_shard other shard_gen later_entries"], rule conjI[OF eq])
+       (simp add: no_success_def)
+next
+  case (Cons entry rest)
+  from Cons.prems have head: "\<forall>shard_gen'. shards entry key \<noteq> Some (Shard_Snapshot_Status.Shard_success shard_gen')"
+    and tail: "no_success key rest" by simp_all
+  show ?case
+  proof (cases "shards entry other = Some Shard_Snapshot_Status.Shard_queued")
+    case True
+    with head show ?thesis
+      by (intro exI[of _ "entry\<lparr>shards := (shards entry)(other \<mapsto> Shard_Snapshot_Status.Shard_init shard_gen)\<rparr> # rest"]
+                exI[of _ "later_entries"]) (auto simp: tail)
+  next
+    case False
+    from Cons.IH[OF tail] obtain earlier' later' where "hand_over_shard other shard_gen (rest @ holder_entry # later_entries)
+            = earlier' @ holder_entry # later'" "no_success key earlier'" by blast
+    with False head show ?thesis by (intro exI[of _ "entry # earlier'"] exI[of _ later']) simp
+  qed
+qed
+
+lemma start_queued_shards_split:
+  assumes "completed holder_entry" and "no_success key earlier_entries"
+  shows "\<exists>earlier' holder' later'. start_queued_shards start_gen started (earlier_entries @ holder_entry # later_entries)
+            = earlier' @ holder' # later' \<and> shards holder' = shards holder_entry \<and> no_success key earlier'"
+  using assms(2)
+proof (induction earlier_entries arbitrary: started)
+  case Nil
+  from assms(1) have not_queued: "\<forall>other. shards holder_entry other \<noteq> Some Shard_Snapshot_Status.Shard_queued"
+    using completed_terminal by (fastforce simp: terminal_status_def)
+  let ?holder' = "holder_entry\<lparr>shards := \<lambda>key. if shards holder_entry key = Some Shard_Snapshot_Status.Shard_queued \<and> key \<notin> started
+                         then Some (Shard_Snapshot_Status.Shard_init (start_gen key)) else shards holder_entry key\<rparr>"
+  have same: "shards ?holder' = shards holder_entry" using not_queued by (auto simp: fun_eq_iff)
+  have eq: "start_queued_shards start_gen started ([] @ holder_entry # later_entries)
+            = [] @ ?holder' # start_queued_shards start_gen
+                (started \<union> {key. shards holder_entry key = Some Shard_Snapshot_Status.Shard_queued \<and> key \<notin> started}) later_entries"
+    by (simp add: Let_def)
+  show ?case
+    by (rule exI[of _ "[]"], rule exI[of _ ?holder'], rule exI[of _ "start_queued_shards start_gen
+                (started \<union> {key. shards holder_entry key = Some Shard_Snapshot_Status.Shard_queued \<and> key \<notin> started}) later_entries"],
+        intro conjI eq same)
+       (simp add: no_success_def)
+next
+  case (Cons entry rest)
+  from Cons.prems have head: "\<forall>shard_gen'. shards entry key \<noteq> Some (Shard_Snapshot_Status.Shard_success shard_gen')"
+    and tail: "no_success key rest" by simp_all
+  from Cons.IH[OF tail, of "started \<union> {other. shards entry other = Some Shard_Snapshot_Status.Shard_queued \<and> other \<notin> started}"]
+  obtain earlier' holder' later' where rec: "start_queued_shards start_gen
+        (started \<union> {other. shards entry other = Some Shard_Snapshot_Status.Shard_queued \<and> other \<notin> started})
+        (rest @ holder_entry # later_entries) = earlier' @ holder' # later'"
+    "shards holder' = shards holder_entry" "no_success key earlier'" by blast
+  show ?case
+    by (intro exI[of _ "entry\<lparr>shards := \<lambda>other. if other \<in> {other. shards entry other = Some Shard_Snapshot_Status.Shard_queued \<and> other \<notin> started}
+                           then Some (Shard_Snapshot_Status.Shard_init (start_gen other)) else shards entry other\<rparr> # earlier'"]
+              exI[of _ holder'] exI[of _ later'])
+       (use rec head in \<open>auto simp: Let_def\<close>)
+qed
+
+lemma abort_entries_no_success:
+  assumes "no_success key entry_list"
+  shows "no_success key (abort_entries targets entry_list)"
+  using assms
+  by (induction entry_list)
+     (auto simp: abort_entries_def abort_entry_def abort_status_def split: if_splits option.splits)
+
+lemma abort_entries_holder:
+  assumes "completed holder_entry"
+  shows "abort_entries targets (earlier_entries @ holder_entry # later_entries)
+         = abort_entries targets earlier_entries @ holder_entry # abort_entries targets later_entries"
+  using assms by (simp add: abort_entries_def abort_removes_def abort_entry_def)
+
+lemma rebase_entries_no_success:
+  assumes "no_success key entry_list"
+  shows "no_success key (rebase_entries old_gen new_gen entry_list)"
+  using assms by (auto simp: rebase_entries_def no_success_def split: if_splits)
+
+lemma rewrite_generations_no_success:
+  assumes "no_success key entry_list"
+  shows "no_success key (map (rewrite_generations finished) entry_list)"
+proof (rule no_success_map[OF assms])
+  fix entry shard_gen
+  assume "shards (rewrite_generations finished entry) key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+  then show "\<exists>other_gen. shards entry key = Some (Shard_Snapshot_Status.Shard_success other_gen)"
+    by (cases "shards entry key")
+       (auto simp: rewrite_generations_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+qed
+
+lemma rebase_entries_split:
+  "\<exists>entry'. rebase_entries old_gen new_gen (xs @ entry # ys)
+            = rebase_entries old_gen new_gen xs @ entry' # rebase_entries old_gen new_gen ys
+            \<and> shards entry' = shards entry"
+  unfolding rebase_entries_def
+  by (intro exI[of _ "if repository_state_id entry = old_gen then entry\<lparr>repository_state_id := new_gen\<rparr> else entry"]) simp
+
+text \<open>
+  A completed holder survives every SIP step except the finalize response (which removes the entry
+  or rewrites it) and the publication of a delete (which executes only while every entry is queued):
+  the entries before it never gain a success of the shard, because a shard with a success after it is
+  not started or queued before it (@{const queueing}).
+\<close>
+
+lemma sip_step_completed_holder:
+  assumes step: "sip_step state event state'" and queueing: "queueing state"
+    and holder: "completed_holder state key shard_gen"
+    and no_finalize: "\<forall>snapshot_id reported. event \<noteq> Some (Receive_finalize_response (Finalize_done snapshot_id reported))"
+    and no_failed: "\<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id))"
+    and no_publish: "\<forall>reported shards. event \<noteq> Some (Receive_delete_published reported shards)"
+  shows "completed_holder state' key shard_gen"
+proof -
+  from holder obtain earlier_entries holder_entry later_entries
+    where split: "entries state = earlier_entries @ holder_entry # later_entries"
+      and completed: "completed holder_entry"
+      and success: "shards holder_entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+      and none: "no_success key earlier_entries"
+    unfolding completed_holder_def by blast
+  have unchanged: "entries state' = entries state \<Longrightarrow> completed_holder state' key shard_gen"
+    using split completed success none by (intro completed_holder_intro[of _ earlier_entries holder_entry later_entries]) simp_all
+  from step show ?thesis
+  proof (cases rule: sip_step.cases)
+    case (create_snapshot snapshot_id source keys)
+    then show ?thesis
+      using split completed success none
+      by (intro completed_holder_intro[of _ earlier_entries holder_entry "later_entries @ _"]) simp_all
+  next
+    case (update_shard_snapshot_status snapshot_id index shard generation before entry0 after previous)
+    from split update_shard_snapshot_status(4) have "earlier_entries @ holder_entry # later_entries = before @ entry0 # after"
+      by simp
+    from split_two[OF this] show ?thesis
+    proof (elim disjE exE conjE)
+      fix middle
+      assume "before = earlier_entries @ holder_entry # middle" "later_entries = middle @ entry0 # after"
+      with update_shard_snapshot_status completed success none show ?thesis
+        by (intro completed_holder_intro[of _ earlier_entries holder_entry
+              "middle @ entry0\<lparr>shards := (shards entry0)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_success generation)\<rparr>
+               # hand_over_shard (index, shard) generation after"]) simp_all
+    next
+      assume "holder_entry = entry0" "earlier_entries = before" "later_entries = after"
+      with completed update_shard_snapshot_status(7) show ?thesis using completed_not_init[of entry0 "(index, shard)" previous]
+        by simp
+    next
+      fix middle
+      assume eq: "earlier_entries = before @ entry0 # middle" "after = middle @ holder_entry # later_entries"
+      from none eq have none_before: "no_success key before" and none_middle: "no_success key middle"
+        and entry0_none: "\<forall>shard_gen'. shards entry0 key \<noteq> Some (Shard_Snapshot_Status.Shard_success shard_gen')" by simp_all
+      from hand_over_shard_split[OF completed none_middle, of "(index, shard)" generation later_entries]
+      obtain middle' later' where handed: "hand_over_shard (index, shard) generation (middle @ holder_entry # later_entries)
+          = middle' @ holder_entry # later'" "no_success key middle'" by blast
+      have "key \<noteq> (index, shard)"
+      proof
+        assume key: "key = (index, shard)"
+        have ent: "entries state = before @ entry0 # (middle @ holder_entry # later_entries)"
+          using update_shard_snapshot_status(4) eq(2) by simp
+        have init0: "shards entry0 (index, shard) = Some (Shard_Snapshot_Status.Shard_init previous)"
+          using update_shard_snapshot_status(7) .
+        from queueing_init_before[OF queueing ent, of key previous holder_entry shard_gen] init0 key success
+        show False by simp
+      qed
+      with entry0_none have new_none: "\<forall>shard_gen'. shards (entry0\<lparr>shards := (shards entry0)((index, shard) \<mapsto>
+            Shard_Snapshot_Status.Shard_success generation)\<rparr>) key \<noteq> Some (Shard_Snapshot_Status.Shard_success shard_gen')"
+        by simp
+      from update_shard_snapshot_status eq handed show ?thesis
+        using completed success none_before new_none
+        by (intro completed_holder_intro[of _ "before @ entry0\<lparr>shards := (shards entry0)((index, shard) \<mapsto>
+              Shard_Snapshot_Status.Shard_success generation)\<rparr> # middle'" holder_entry later'])
+           (simp_all add: none_before)
+    qed
+  next
+    case (update_shard_snapshot_failed snapshot_id index shard before entry0 after previous)
+    from split update_shard_snapshot_failed(4) have "earlier_entries @ holder_entry # later_entries = before @ entry0 # after"
+      by simp
+    from split_two[OF this] show ?thesis
+    proof (elim disjE exE conjE)
+      fix middle
+      assume "before = earlier_entries @ holder_entry # middle" "later_entries = middle @ entry0 # after"
+      with update_shard_snapshot_failed completed success none show ?thesis
+        by (intro completed_holder_intro[of _ earlier_entries holder_entry
+              "middle @ entry0\<lparr>shards := (shards entry0)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_failed)\<rparr>
+               # hand_over_shard (index, shard) previous after"]) simp_all
+    next
+      assume "holder_entry = entry0" "earlier_entries = before" "later_entries = after"
+      with completed update_shard_snapshot_failed(7) show ?thesis using completed_not_init[of entry0 "(index, shard)" previous]
+        by simp
+    next
+      fix middle
+      assume eq: "earlier_entries = before @ entry0 # middle" "after = middle @ holder_entry # later_entries"
+      from none eq have none_before: "no_success key before" and none_middle: "no_success key middle"
+        and entry0_none: "\<forall>shard_gen'. shards entry0 key \<noteq> Some (Shard_Snapshot_Status.Shard_success shard_gen')" by simp_all
+      from hand_over_shard_split[OF completed none_middle, of "(index, shard)" previous later_entries]
+      obtain middle' later' where handed: "hand_over_shard (index, shard) previous (middle @ holder_entry # later_entries)
+          = middle' @ holder_entry # later'" "no_success key middle'" by blast
+      from entry0_none have new_none: "\<forall>shard_gen'. shards (entry0\<lparr>shards := (shards entry0)((index, shard) \<mapsto>
+            Shard_Snapshot_Status.Shard_failed)\<rparr>) key \<noteq> Some (Shard_Snapshot_Status.Shard_success shard_gen')"
+        by simp
+      from update_shard_snapshot_failed eq handed show ?thesis
+        using completed success none_before new_none
+        by (intro completed_holder_intro[of _ "before @ entry0\<lparr>shards := (shards entry0)((index, shard) \<mapsto>
+              Shard_Snapshot_Status.Shard_failed)\<rparr> # middle'" holder_entry later'])
+           (simp_all add: none_before)
+    qed
+  next
+    case (mark_shard_missing before entry0 after index shard)
+    from split mark_shard_missing(3) have "earlier_entries @ holder_entry # later_entries = before @ entry0 # after"
+      by simp
+    from split_two[OF this] show ?thesis
+    proof (elim disjE exE conjE)
+      fix middle
+      assume "before = earlier_entries @ holder_entry # middle" "later_entries = middle @ entry0 # after"
+      with mark_shard_missing completed success none show ?thesis
+        by (intro completed_holder_intro[of _ earlier_entries holder_entry
+              "middle @ entry0\<lparr>shards := (shards entry0)((index, shard) \<mapsto> Shard_Snapshot_Status.Shard_missing)\<rparr> # after"])
+           simp_all
+    next
+      assume "holder_entry = entry0" "earlier_entries = before" "later_entries = after"
+      with completed mark_shard_missing(4) show ?thesis
+        using completed_terminal[of entry0 "(index, shard)" Shard_Snapshot_Status.Shard_queued]
+        by (simp add: terminal_status_def)
+    next
+      fix middle
+      assume eq: "earlier_entries = before @ entry0 # middle" "after = middle @ holder_entry # later_entries"
+      from none eq have none_before: "no_success key before" and none_middle: "no_success key middle"
+        and entry0_none: "\<forall>shard_gen'. shards entry0 key \<noteq> Some (Shard_Snapshot_Status.Shard_success shard_gen')" by simp_all
+      from entry0_none have new_none: "\<forall>shard_gen'. shards (entry0\<lparr>shards := (shards entry0)((index, shard) \<mapsto>
+            Shard_Snapshot_Status.Shard_missing)\<rparr>) key \<noteq> Some (Shard_Snapshot_Status.Shard_success shard_gen')"
+        by simp
+      from mark_shard_missing eq show ?thesis
+        using completed success none_before none_middle new_none
+        by (intro completed_holder_intro[of _ "before @ entry0\<lparr>shards := (shards entry0)((index, shard) \<mapsto>
+              Shard_Snapshot_Status.Shard_missing)\<rparr> # middle" holder_entry later_entries])
+           simp_all
+    qed
+  next
+    case (delete_snapshots_add_to_waiting targets before deletion after)
+    with split completed success none show ?thesis
+      by (intro completed_holder_intro[of _ "abort_entries targets earlier_entries" holder_entry
+            "abort_entries targets later_entries"])
+         (simp_all add: abort_entries_holder abort_entries_no_success)
+  next
+    case (delete_snapshots_new_entry targets)
+    with split completed success none show ?thesis
+      by (intro completed_holder_intro[of _ "abort_entries targets earlier_entries" holder_entry
+            "abort_entries targets later_entries"])
+         (simp_all add: abort_entries_holder abort_entries_no_success)
+  next
+    case (delete_snapshots_aborted_only targets)
+    with split completed success none show ?thesis
+      by (intro completed_holder_intro[of _ "abort_entries targets earlier_entries" holder_entry
+            "abort_entries targets later_entries"])
+         (simp_all add: abort_entries_holder abort_entries_no_success)
+  next
+    case delete_snapshots_covered
+    with holder show ?thesis by simp
+  next
+    case begin_delete_snapshots
+    then show ?thesis by (intro unchanged) simp
+  next
+    case begin_finalize_snapshot
+    then show ?thesis by (intro unchanged) simp
+  next
+    case end_repository_data_write_task
+    then show ?thesis by (intro unchanged) simp
+  next
+    case (finalize_snapshot_done snapshot_id generation before entry0 after)
+    with no_finalize show ?thesis by blast
+  next
+    case (publish_delete_snapshots generation new_shard_generations)
+    with no_publish show ?thesis by blast
+  next
+    case (finish_delete_snapshots generation before deletion after)
+    from start_queued_shards_split[OF completed none, of "inflight_generation (repository_shard_generations state)
+                                                           (entries state)" "{}" later_entries]
+    obtain earlier' holder' later' where "start_queued_shards (inflight_generation (repository_shard_generations state)
+          (entries state)) {} (earlier_entries @ holder_entry # later_entries) = earlier' @ holder' # later'"
+      "shards holder' = shards holder_entry" "no_success key earlier'" by blast
+    with finish_delete_snapshots split completed success show ?thesis
+      by (intro completed_holder_intro[of _ earlier' holder' later'])
+         (simp_all add: finish_delete_state_def Let_def completed_def)
+  next
+    case (finalize_snapshot_failed snapshot_id expected before entry0 after)
+    with no_failed show ?thesis by blast
+  next
+    case (finish_delete_failed expected before deletion after)
+    from start_queued_shards_split[OF completed none, of "inflight_generation (repository_shard_generations state)
+                                                           (entries state)" "{}" later_entries]
+    obtain earlier' holder' later' where "start_queued_shards (inflight_generation (repository_shard_generations state)
+          (entries state)) {} (earlier_entries @ holder_entry # later_entries) = earlier' @ holder' # later'"
+      "shards holder' = shards holder_entry" "no_success key earlier'" by blast
+    with finish_delete_failed split completed success show ?thesis
+      by (intro completed_holder_intro[of _ earlier' holder' later'])
+         (simp_all add: fail_delete_state_def Let_def completed_def)
+  next
+    case (resolve_safe_generation generation)
+    from rebase_entries_split[of "safe_generation state" generation earlier_entries holder_entry later_entries]
+    obtain holder' where rebased: "rebase_entries (safe_generation state) generation (entries state)
+        = rebase_entries (safe_generation state) generation earlier_entries @ holder'
+          # rebase_entries (safe_generation state) generation later_entries" "shards holder' = shards holder_entry"
+      using split by auto
+    with resolve_safe_generation completed success none show ?thesis
+      by (intro completed_holder_intro[of _ "rebase_entries (safe_generation state) generation earlier_entries"
+            holder' "rebase_entries (safe_generation state) generation later_entries"])
+         (simp_all add: completed_def rebase_entries_no_success)
+  next
+    case start_repository_cleanup
+    then show ?thesis by (intro unchanged) simp
+  next
+    case finish_repository_cleanup
+    then show ?thesis by (intro unchanged) simp
+  next
+    case start_restore
+    then show ?thesis by (intro unchanged) simp
+  next
+    case finish_restore
+    then show ?thesis by (intro unchanged) simp
   qed
 qed
 
 text \<open>
   A finalize commit removes the finalized entry, rewrites the successes of the entries before it to the
-  finalized entry's where it has one, and leaves the entries after it: a completed entry holding a
-  success is the finalized entry, or still holds it after the commit, or (before the finalized entry)
-  holds the finalized entry's success.
+  finalized entry's where they have one, and leaves the entries after it: a completed holder that is
+  not the finalized entry still holds its success after the commit, or (after the finalized entry
+  with a success of the shard) the finalized entry's generation takes its place, or the finalized entry
+  names the generation itself (it is the holder, or it is after it with the same generation).
 \<close>
 
 lemma finalize_state_holder:
   assumes split: "entries state = before @ finished # after"
-    and member: "entry \<in> set (entries state)" and completed: "completed entry"
-    and success: "shards entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
-  shows "entry = finished
-         \<or> (entry \<in> set after \<and> completed_holder (finalize_snapshot_state state before finished after new_gen) key shard_gen)
-         \<or> (entry \<in> set before \<and> (\<forall>new. shards finished key \<noteq> Some (Shard_Snapshot_Status.Shard_success new))
-            \<and> completed_holder (finalize_snapshot_state state before finished after new_gen) key shard_gen)
-         \<or> (entry \<in> set before
-            \<and> (\<exists>new. shards finished key = Some (Shard_Snapshot_Status.Shard_success new)
-                      \<and> completed_holder (finalize_snapshot_state state before finished after new_gen) key new))"
+    and holder: "completed_holder state key shard_gen"
+  shows "shards finished key = Some (Shard_Snapshot_Status.Shard_success shard_gen)
+         \<or> completed_holder (finalize_snapshot_state state before finished after new_gen) key shard_gen
+         \<or> (\<exists>new. shards finished key = Some (Shard_Snapshot_Status.Shard_success new)
+                  \<and> completed_holder (finalize_snapshot_state state before finished after new_gen) key new)"
 proof -
+  from holder obtain earlier_entries holder_entry later_entries
+    where split_holder: "entries state = earlier_entries @ holder_entry # later_entries"
+      and completed: "completed holder_entry"
+      and success: "shards holder_entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+      and none: "no_success key earlier_entries"
+    unfolding completed_holder_def by blast
   let ?state' = "finalize_snapshot_state state before finished after new_gen"
   have entries': "entries ?state' = rebase_entries (safe_generation state) new_gen
                                        (map (rewrite_generations finished) before @ after)"
     by (simp add: finalize_snapshot_state_def Let_def)
-  from member split have "entry \<in> set before \<or> entry = finished \<or> entry \<in> set after" by auto
-  then show ?thesis
-  proof (elim disjE)
-    assume "entry = finished"
-    then show ?thesis by blast
-  next
-    assume in_after: "entry \<in> set after"
-    then have "entry \<in> set (map (rewrite_generations finished) before @ after)" by simp
-    from rebase_entries_keeps[OF this, of "safe_generation state" new_gen] entries'
-    obtain kept where kept: "kept \<in> set (entries ?state')" "shards kept = shards entry" by auto
-    from kept(2) completed success have "completed kept"
-      "shards kept key = Some (Shard_Snapshot_Status.Shard_success shard_gen)" by (simp_all add: completed_def)
-    with kept(1) in_after show ?thesis unfolding completed_holder_def by blast
-  next
-    assume in_before: "entry \<in> set before"
-    then have rew: "rewrite_generations finished entry \<in> set (map (rewrite_generations finished) before @ after)" by simp
-    from rebase_entries_keeps[OF rew, of "safe_generation state" new_gen] entries'
-    obtain kept where kept: "kept \<in> set (entries ?state')" "shards kept = shards (rewrite_generations finished entry)"
-      by auto
-    from completed have comp_rew: "completed (rewrite_generations finished entry)"
-      by (simp add: rewrite_generations_completed)
-    from kept(2) comp_rew have comp_kept: "completed kept" by (simp add: completed_def)
+  from split split_holder have "earlier_entries @ holder_entry # later_entries = before @ finished # after" by simp
+  from split_two[OF this] show ?thesis
+  proof (elim disjE exE conjE)
+    fix middle
+    assume eq: "before = earlier_entries @ holder_entry # middle" "later_entries = middle @ finished # after"
+    have list: "map (rewrite_generations finished) before @ after
+          = map (rewrite_generations finished) earlier_entries @ rewrite_generations finished holder_entry
+            # (map (rewrite_generations finished) middle @ after)" using eq by simp
+    from rebase_entries_split[of "safe_generation state" new_gen "map (rewrite_generations finished) earlier_entries"
+          "rewrite_generations finished holder_entry" "map (rewrite_generations finished) middle @ after"]
+    obtain holder' where rebased: "entries ?state' = rebase_entries (safe_generation state) new_gen
+            (map (rewrite_generations finished) earlier_entries) @ holder'
+            # rebase_entries (safe_generation state) new_gen (map (rewrite_generations finished) middle @ after)"
+      and shards': "shards holder' = shards (rewrite_generations finished holder_entry)"
+      using entries' list by auto
+    have completed': "completed holder'"
+    proof -
+      from completed have "completed (rewrite_generations finished holder_entry)"
+        by (simp add: rewrite_generations_completed)
+      then show ?thesis using shards' unfolding completed_def by simp
+    qed
+    have none': "no_success key (rebase_entries (safe_generation state) new_gen
+                    (map (rewrite_generations finished) earlier_entries))"
+      by (rule rebase_entries_no_success[OF rewrite_generations_no_success[OF none]])
     show ?thesis
     proof (cases "\<exists>new. shards finished key = Some (Shard_Snapshot_Status.Shard_success new)")
       case True
       then obtain new where new: "shards finished key = Some (Shard_Snapshot_Status.Shard_success new)" by blast
-      from kept(2) success new have "shards kept key = Some (Shard_Snapshot_Status.Shard_success new)"
-        by (simp add: rewrite_generations_def)
-      with comp_kept kept(1) in_before new show ?thesis unfolding completed_holder_def by blast
+      have "completed_holder ?state' key new"
+        using rebased completed' none' new success shards'
+        by (intro completed_holder_intro[of _ _ holder']) (simp_all add: rewrite_generations_def)
+      with new show ?thesis by blast
     next
       case False
-      from False have "\<forall>new. shards finished key \<noteq> Some (Shard_Snapshot_Status.Shard_success new)" by blast
-      moreover have "shards kept key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
-        using kept(2) success False
-        by (auto simp: rewrite_generations_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
-      ultimately show ?thesis using comp_kept kept(1) in_before unfolding completed_holder_def by blast
+      then have no_new: "\<forall>new. shards finished key \<noteq> Some (Shard_Snapshot_Status.Shard_success new)" by blast
+      have "completed_holder ?state' key shard_gen"
+        using rebased completed' none' no_new success shards'
+        by (intro completed_holder_intro[of _ _ holder'])
+           (auto simp: rewrite_generations_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+      then show ?thesis by blast
     qed
+  next
+    assume "holder_entry = finished" "earlier_entries = before" "later_entries = after"
+    with success show ?thesis by simp
+  next
+    fix middle
+    assume eq: "earlier_entries = before @ finished # middle" "after = middle @ holder_entry # later_entries"
+    from none eq have none_before: "no_success key before" and none_middle: "no_success key middle" by simp_all
+    have list: "map (rewrite_generations finished) before @ after
+          = (map (rewrite_generations finished) before @ middle) @ holder_entry # later_entries" using eq by simp
+    from rebase_entries_split[of "safe_generation state" new_gen "map (rewrite_generations finished) before @ middle"
+          holder_entry later_entries]
+    obtain holder' where rebased: "entries ?state' = rebase_entries (safe_generation state) new_gen
+            (map (rewrite_generations finished) before @ middle) @ holder'
+            # rebase_entries (safe_generation state) new_gen later_entries"
+      and shards': "shards holder' = shards holder_entry"
+      using entries' list by auto
+    have "no_success key (rebase_entries (safe_generation state) new_gen (map (rewrite_generations finished) before @ middle))"
+      by (rule rebase_entries_no_success) (simp add: rewrite_generations_no_success[OF none_before] none_middle)
+    then have "completed_holder ?state' key shard_gen"
+      using rebased completed success shards'
+      by (intro completed_holder_intro[of _ _ holder']) (simp_all add: completed_def)
+    then show ?thesis by blast
   qed
 qed
-
-text \<open>
-  The commit of a finalized snapshot that rewrites an earlier entry's success (a generation that is
-  not the repository's) leaves no entry holding that generation, and the finalized snapshot's
-  generation differs from it.
-\<close>
-
-lemma commit_leaves_no_rewritten_generation:
-  assumes queueing: "queueing state" and ordered: "success_chain_ordered state"
-    and split: "entries state = before @ finished # after"
-    and finished: "shards finished key = Some (Shard_Snapshot_Status.Shard_success new_generation)"
-    and earlier: "earlier_entry \<in> set before"
-    and success: "shards earlier_entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
-    and differs: "shard_gen \<noteq> repository_shard_generations state key"
-    and member: "entry \<in> set (map (rewrite_generations finished) before @ after)"
-    and held: "shards entry key = Some (Shard_Snapshot_Status.Shard_init held_generation)
-               \<or> shards entry key = Some (Shard_Snapshot_Status.Shard_success held_generation)"
-  shows "held_generation \<noteq> shard_gen \<and> new_generation \<noteq> shard_gen"
-proof -
-  let ?old = "repository_shard_generations state key"
-  have sorted: "sorted_wrt chain_before (chain key (entries state))" using queueing by (rule queueing_sorted)
-  have chain_split: "chain key (entries state) = chain key before @ Shard_Snapshot_Status.Shard_success new_generation # chain key after"
-    using split finished by (simp add: chain_append)
-  from earlier success have "Shard_Snapshot_Status.Shard_success shard_gen \<in> set (chain key before)" by (auto simp: chain_members)
-  then obtain pre_chain mid_chain where before_chain: "chain key before = pre_chain @ Shard_Snapshot_Status.Shard_success shard_gen # mid_chain"
-    by (auto simp: in_set_conv_decomp)
-  have whole: "chain key (entries state) = pre_chain @ Shard_Snapshot_Status.Shard_success shard_gen
-                 # mid_chain @ Shard_Snapshot_Status.Shard_success new_generation # chain key after"
-    using chain_split before_chain by simp
-  from success_chain_ordered_pair[OF ordered whole] differs
-  have new_differs: "new_generation \<noteq> shard_gen" by auto
-  have "held_generation \<noteq> shard_gen"
-  proof -
-    from member consider (original) original where "original \<in> set before" "entry = rewrite_generations finished original"
-      | (later) "entry \<in> set after" by auto
-    then show ?thesis
-    proof cases
-      case original
-      from held original(2) shards_rewrite_generations[of finished original key]
-      have "(\<exists>status. shards original key = Some status
-                      \<and> rewrite_status finished key status = Shard_Snapshot_Status.Shard_init held_generation)
-            \<or> (\<exists>status. shards original key = Some status
-                        \<and> rewrite_status finished key status = Shard_Snapshot_Status.Shard_success held_generation)"
-        by (auto split: option.splits)
-      then show ?thesis
-      proof (elim disjE exE conjE)
-        fix status
-        assume orig: "shards original key = Some status"
-          and rew: "rewrite_status finished key status = Shard_Snapshot_Status.Shard_init held_generation"
-        from rew finished have status: "status = Shard_Snapshot_Status.Shard_init held_generation"
-          by (cases status) (auto simp: rewrite_status_def)
-        with orig original(1) have "Shard_Snapshot_Status.Shard_init held_generation \<in> set (chain key before)"
-          by (auto simp: chain_members)
-        moreover from sorted chain_split
-        have "\<forall>status \<in> set (chain key before). chain_before status (Shard_Snapshot_Status.Shard_success new_generation)"
-          by (auto simp: sorted_wrt_append)
-        ultimately show ?thesis by (auto simp: chain_before_def)
-      next
-        fix status
-        assume rew: "rewrite_status finished key status = Shard_Snapshot_Status.Shard_success held_generation"
-        from rew finished have "held_generation = new_generation"
-          by (cases status) (auto simp: rewrite_status_def)
-        with new_differs show ?thesis by simp
-      qed
-    next
-      case later
-      from held consider (init) "shards entry key = Some (Shard_Snapshot_Status.Shard_init held_generation)"
-        | (success) "shards entry key = Some (Shard_Snapshot_Status.Shard_success held_generation)" by blast
-      then show ?thesis
-      proof cases
-        case success
-        with later have "Shard_Snapshot_Status.Shard_success held_generation \<in> set (chain key after)" by (auto simp: chain_members)
-        then obtain middle rest where after_chain: "chain key after = middle @ Shard_Snapshot_Status.Shard_success held_generation # rest"
-          by (auto simp: in_set_conv_decomp)
-        with whole have "chain key (entries state) = pre_chain @ Shard_Snapshot_Status.Shard_success shard_gen
-                           # (mid_chain @ Shard_Snapshot_Status.Shard_success new_generation # middle) @ Shard_Snapshot_Status.Shard_success held_generation # rest"
-          by simp
-        from success_chain_ordered_pair[OF ordered this] differs
-        show ?thesis by auto
-      next
-        case init
-        with later have "Shard_Snapshot_Status.Shard_init held_generation \<in> set (chain key after)" by (auto simp: chain_members)
-        then obtain middle rest where after_chain: "chain key after = middle @ Shard_Snapshot_Status.Shard_init held_generation # rest"
-          by (auto simp: in_set_conv_decomp)
-        have whole_init: "chain key (entries state)
-                     = (chain key before @ Shard_Snapshot_Status.Shard_success new_generation # middle) @ Shard_Snapshot_Status.Shard_init held_generation # rest"
-          using chain_split after_chain by simp
-        from queueing_hand_over[OF queueing whole_init]
-        have generation: "held_generation = latest_generation ?old (chain key before @ Shard_Snapshot_Status.Shard_success new_generation # middle)" .
-        have "latest_generation ?old (chain key before @ Shard_Snapshot_Status.Shard_success new_generation # middle)
-              = latest_generation new_generation middle"
-          by (simp add: latest_generation_append)
-        with generation have held_eq: "held_generation = latest_generation new_generation middle" by simp
-        from latest_generation_cases[of new_generation middle] held_eq
-        show ?thesis
-        proof (elim disjE exE conjE)
-          assume "latest_generation new_generation middle = new_generation"
-          with held_eq new_differs show ?thesis by simp
-        next
-          fix generation
-          assume in_middle: "Shard_Snapshot_Status.Shard_success generation \<in> set middle"
-            and latest: "latest_generation new_generation middle = generation"
-          from in_middle obtain middle_before middle_after
-            where "middle = middle_before @ Shard_Snapshot_Status.Shard_success generation # middle_after"
-            by (auto simp: in_set_conv_decomp)
-          with after_chain whole have "chain key (entries state) = pre_chain @ Shard_Snapshot_Status.Shard_success shard_gen
-                             # (mid_chain @ Shard_Snapshot_Status.Shard_success new_generation # middle_before)
-                               @ Shard_Snapshot_Status.Shard_success generation # (middle_after @ Shard_Snapshot_Status.Shard_init held_generation # rest)"
-            by simp
-          from success_chain_ordered_pair[OF ordered this] differs held_eq latest
-          show ?thesis by auto
-        qed
-      qed
-    qed
-  qed
-  with new_differs show ?thesis by blast
-qed
-
-text \<open>
-  A completed entry's success of a shard survives every SIP step except the finalize response (which
-  removes the entry or rewrites it) and the publication of a delete (which executes only while every
-  entry is queued).
-\<close>
-
-lemma sip_step_completed_holder:
-  assumes step: "sip_step state event state'"
-    and member: "entry \<in> set (entries state)" and completed: "completed entry"
-    and success: "shards entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
-    and no_finalize: "\<forall>snapshot_id reported. event \<noteq> Some (Receive_finalize_response (Finalize_done snapshot_id reported))"
-    and no_failed: "\<forall>snapshot_id. event \<noteq> Some (Receive_finalize_response (Finalize_failed snapshot_id))"
-    and no_publish: "\<forall>reported shards. event \<noteq> Some (Receive_delete_published reported shards)"
-  shows "completed_holder state' key shard_gen"
-  using step
-proof (cases rule: sip_step.cases)
-  case (update_shard_snapshot_status snapshot_id index shard generation before entry0 after previous)
-  from member update_shard_snapshot_status have "entry \<in> set before \<or> entry = entry0 \<or> entry \<in> set after"
-    by auto
-  then show ?thesis
-  proof (elim disjE)
-    assume "entry \<in> set before"
-    with update_shard_snapshot_status completed success show ?thesis
-      unfolding completed_holder_def by (intro bexI[of _ entry]) auto
-  next
-    assume "entry = entry0"
-    with completed update_shard_snapshot_status show ?thesis
-      using completed_not_init[of entry0 "(index, shard)" previous] by auto
-  next
-    assume "entry \<in> set after"
-    from hand_over_shard_keeps[OF this, of "(index, shard)" generation] completed
-    have "entry \<in> set (hand_over_shard (index, shard) generation after)"
-      using completed_terminal by (fastforce simp: terminal_status_def)
-    with update_shard_snapshot_status completed success show ?thesis
-      unfolding completed_holder_def by (intro bexI[of _ entry]) auto
-  qed
-next
-  case (update_shard_snapshot_failed snapshot_id index shard before entry0 after previous)
-  from member update_shard_snapshot_failed have "entry \<in> set before \<or> entry = entry0 \<or> entry \<in> set after"
-    by auto
-  then show ?thesis
-  proof (elim disjE)
-    assume "entry \<in> set before"
-    with update_shard_snapshot_failed completed success show ?thesis
-      unfolding completed_holder_def by (intro bexI[of _ entry]) auto
-  next
-    assume "entry = entry0"
-    with completed update_shard_snapshot_failed show ?thesis
-      using completed_not_init[of entry0 "(index, shard)" previous] by auto
-  next
-    assume "entry \<in> set after"
-    from hand_over_shard_keeps[OF this, of "(index, shard)" previous] completed
-    have "entry \<in> set (hand_over_shard (index, shard) previous after)"
-      using completed_terminal by (fastforce simp: terminal_status_def)
-    with update_shard_snapshot_failed completed success show ?thesis
-      unfolding completed_holder_def by (intro bexI[of _ entry]) auto
-  qed
-next
-  case (mark_shard_missing before entry0 after index shard)
-  from member mark_shard_missing have "entry \<in> set before \<or> entry = entry0 \<or> entry \<in> set after"
-    by auto
-  then show ?thesis
-  proof (elim disjE)
-    assume "entry \<in> set before"
-    with mark_shard_missing completed success show ?thesis
-      unfolding completed_holder_def by (intro bexI[of _ entry]) auto
-  next
-    assume "entry = entry0"
-    with completed mark_shard_missing show ?thesis
-      using completed_terminal[of entry0 "(index, shard)" Shard_queued] by (auto simp: terminal_status_def)
-  next
-    assume "entry \<in> set after"
-    with mark_shard_missing completed success show ?thesis
-      unfolding completed_holder_def by (intro bexI[of _ entry]) auto
-  qed
-next
-  case (delete_snapshots_add_to_waiting targets before deletion after)
-  from abort_entries_keeps_completed[OF member completed, of targets] completed success
-  show ?thesis using delete_snapshots_add_to_waiting unfolding completed_holder_def by (auto intro!: bexI[of _ entry])
-next
-  case (delete_snapshots_new_entry targets)
-  from abort_entries_keeps_completed[OF member completed, of targets] completed success
-  show ?thesis using delete_snapshots_new_entry unfolding completed_holder_def by (auto intro!: bexI[of _ entry])
-next
-  case (delete_snapshots_aborted_only targets)
-  from abort_entries_keeps_completed[OF member completed, of targets] completed success
-  show ?thesis using delete_snapshots_aborted_only unfolding completed_holder_def by (auto intro!: bexI[of _ entry])
-next
-  case (finalize_snapshot_done snapshot_id generation before entry0 after)
-  with no_finalize show ?thesis by blast
-next
-  case (publish_delete_snapshots generation new_shard_generations)
-  with no_publish show ?thesis by blast
-next
-  case (finalize_snapshot_failed snapshot_id expected before entry0 after)
-  with no_failed show ?thesis by blast
-next
-  case (finish_delete_snapshots generation before deletion after)
-  from start_queued_shards_keeps[OF member completed, of "inflight_generation (repository_shard_generations state)
-                                                           (entries state)" "{}"]
-  obtain kept where kept: "kept \<in> set (start_queued_shards
-                                 (inflight_generation (repository_shard_generations state) (entries state))
-                                 {} (entries state))"
-    "shards kept = shards entry" by blast
-  from kept(2) completed success have "completed kept" "shards kept key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
-    by (simp_all add: completed_def)
-  with kept(1) show ?thesis using finish_delete_snapshots
-    unfolding completed_holder_def finish_delete_state_def Let_def by auto
-next
-  case (finish_delete_failed expected before deletion after)
-  from start_queued_shards_keeps[OF member completed, of "inflight_generation (repository_shard_generations state)
-                                                           (entries state)" "{}"]
-  obtain kept where kept: "kept \<in> set (start_queued_shards
-                                 (inflight_generation (repository_shard_generations state) (entries state))
-                                 {} (entries state))"
-    "shards kept = shards entry" by blast
-  from kept(2) completed success have "completed kept" "shards kept key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
-    by (simp_all add: completed_def)
-  with kept(1) show ?thesis using finish_delete_failed
-    unfolding completed_holder_def fail_delete_state_def Let_def by auto
-next
-  case (resolve_safe_generation generation)
-  from rebase_entries_keeps[OF member, of "safe_generation state" generation]
-  obtain kept where kept: "kept \<in> set (rebase_entries (safe_generation state) generation (entries state))"
-    "shards kept = shards entry" by blast
-  from kept(2) completed success have "completed kept" "shards kept key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
-    by (simp_all add: completed_def)
-  with kept(1) show ?thesis using resolve_safe_generation unfolding completed_holder_def by auto
-qed (use member completed success in \<open>auto simp: completed_holder_def\<close>)
 
 definition link_handed_copy :: "system \<Rightarrow> bool"
   where "link_handed_copy sys =
