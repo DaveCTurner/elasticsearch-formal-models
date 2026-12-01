@@ -834,4 +834,60 @@ next
   from rebase_follows[OF this] show ?thesis by blast
 qed (use assms(2) in \<open>auto intro: bexI[of _ entry']\<close>)
 
+
+section \<open>The invariants\<close>
+
+definition finalizing_snapshots :: "system \<Rightarrow> snapshot_id set"
+  where "finalizing_snapshots sys = {snapshot_id. \<exists>expected. write_task (system_sip sys) = Write_finalizing snapshot_id expected}"
+
+definition awaiting_snapshots :: "system \<Rightarrow> snapshot_id set"
+  where "awaiting_snapshots sys =
+    {snapshot_id. \<exists>expected existing new_data.
+       system_finalize sys = Some (Finalizer_Contract.Await_publication snapshot_id expected existing new_data)
+       \<and> snapshot_id \<notin> snapshots existing}"
+
+definition protected_snapshots :: "system \<Rightarrow> snapshot_id set"
+  where "protected_snapshots sys = listed_snapshots sys - awaiting_snapshots sys"
+
+definition agree_created :: "system \<Rightarrow> bool"
+  where "agree_created sys = (\<forall>data \<in> data_play sys. snapshots data \<subseteq> system_created sys)"
+
+definition agree_completed :: "system \<Rightarrow> bool"
+  where "agree_completed sys =
+    (\<forall>data \<in> data_play sys. \<forall>entry \<in> set (entries (system_sip sys)).
+       snapshot entry \<in> snapshots data \<longrightarrow> completed entry)"
+
+definition agree_listed :: "system \<Rightarrow> bool"
+  where "agree_listed sys =
+    (\<forall>data \<in> data_play sys. \<forall>entry \<in> set (entries (system_sip sys)).
+       snapshot entry \<in> snapshots data \<longrightarrow> results_listed data (entry_shard_results entry))"
+
+definition agree_ordered :: "system \<Rightarrow> bool"
+  where "agree_ordered sys =
+    entries_ordered (protected_snapshots sys) (finalizing_snapshots sys) (listed_snapshots sys) (system_sip sys)"
+
+definition data_agreement :: "system \<Rightarrow> bool"
+  where "data_agreement sys = (agree_created sys \<and> agree_completed sys \<and> agree_listed sys \<and> agree_ordered sys)"
+
+lemma data_agreement_initial:
+  assumes "system_initial sys"
+  shows "data_agreement sys"
+proof -
+  from assms have store: "system_store (system_common sys) = Map.empty"
+    and finalize: "system_finalize sys = None" and delete: "system_delete sys = None"
+    and root: "root_inflight (system_root sys) = {}"
+    and sip: "system_sip sys = initial_sip_state"
+    by (auto simp: system_initial_def sip_initial_def finalizer_initial_def delete_initial_def root_initial_def
+        root_view_def)
+  have sub: "data_play sys \<subseteq> {empty_repository_data}"
+    using store finalize delete root by (auto simp: data_play_def repository_data_at_def split: if_splits)
+  then have "listed_snapshots sys = {}"
+    by (auto simp: listed_snapshots_def empty_repository_data_def)
+  from sub have "\<forall>data \<in> data_play sys. snapshots data = {}"
+    by (auto simp: empty_repository_data_def)
+  with sip show ?thesis
+    by (auto simp: data_agreement_def agree_created_def agree_completed_def agree_listed_def agree_ordered_def
+        entries_ordered_def initial_sip_state_def empty_repository_data_def)
+qed
+
 end
