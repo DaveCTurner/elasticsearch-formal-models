@@ -88,7 +88,7 @@ names and invariants earlier ones chose.
 | M14-R | (orchestrator prompt) | Review and refactor M14 | done a5bfc69, see `M14-R-report.md` |
 | M14-C | (orchestrator prompt) | Contract review of M14 | done, see `M14-C-report.md` |
 | M15 | - | Two-cluster misuse (A4), overlapping namespaces (A7) | skipped (D145) |
-| M16.1 | [M16-1.md](M16-1.md) | The full-cluster restart (JAVA-7, CS-G5, MT-G6, OPEN-13) | todo |
+| M16.1 | [M16-1.md](M16-1.md) | The full-cluster restart (JAVA-7, CS-G5, MT-G6; OPEN-13 re-registration stays open) | done, see line above |
 | M14.1 | [M14-1.md](M14-1.md) | Repository format versions, rolling upgrade and store types (A15, A9/A23, OPEN-9 to OPEN-11) | done: data level (`Repository_Format`, `Blob_Container_Store_Types`), see [M14-1-report.md](M14-1-report.md) |
 | M13.1 | [M13-1.md](M13-1.md) | Several repositories and projects: the product of systems, isolation (A7) | done: `Repositories_Service`, `Repositories_Headline`, D144; see `M13-1-report.md` |
 | M11.2 | (see `M11-1-report.md`) | Takeover while the old master's finalize, delete, root write or clone is in flight: a `system_step` rule that resets the master-local positions | todo |

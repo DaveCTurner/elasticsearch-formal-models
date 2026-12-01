@@ -1,6 +1,6 @@
 # Root protocol (RP)
 
-Status: partly modelled (a primary component proves G1 to G6 and G8 for the writer side and one master; G7 and failures are not modelled). Subsystem layer. Per-row status: [status.md](status.md).
+Status: modelled (the primary component proves G1 to G6 and G8 for the writer side; G7 and the failures are the system rules of the root faults and the resolution, per-row status in status.md). Subsystem layer. Per-row status: [status.md](status.md).
 
 ## Java
 

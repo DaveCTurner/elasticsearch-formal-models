@@ -75,10 +75,9 @@ repository lifecycle (`RepositoriesService`), format versions and rolling upgrad
 number, so it is not a sound way for a reader to find the root. Remote readers are assumed to find a valid root by
 listing (assumption A10 in `../../README.md` section 5, blob-container.md, root-protocol.md, remote-reader.md).
 
-**Deliberately deferred until much later:** the full-cluster restart, in which the cluster state keeps
-`RepositoryMetadata` but loses the in-progress work queues, and which can only happen when a new master is
-elected (cluster-state.md CS-G5, master-takeover.md MT-G6, JAVA-7). It is suspected to expose genuine Java bugs
-and is left out of the model on purpose until the rest is in place.
+**The full-cluster restart** (cluster-state.md CS-G5, master-takeover.md MT-G6, JAVA-7), in which the cluster state keeps
+`RepositoryMetadata` but loses the in-progress work queues, is modelled by the rule `full_cluster_restart`. What stays outside the
+model is the registration of a container that already holds blobs (OPEN-13).
 
 ## Dependency map
 

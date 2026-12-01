@@ -55,9 +55,7 @@ The other half of a failover. A zombie master (the old session) is the old maste
 - **MT-G6 (restart, proved at the system layer, M16.1: `restart_repository_never_corrupted`, `restart_no_published_snapshot_lost`, `restart_no_generation_lost`).** After a full-cluster restart the lost queues must not leave
   the repository corrupt or a published snapshot unrestorable: whatever was in flight is abandoned, the blobs it
   wrote are unreferenced orphans or already referenced and complete, and `pending_generation > generation` is
-  resolved before the next write (RP-G7). **This guarantee is not claimed.** It is listed so that the case is not
-  forgotten, and because the maintainer suspects Java bugs here (JAVA-7). It is not modelled until a much later
-  milestone.
+  resolved before the next write (RP-G7). The rule is `full_cluster_restart`; the Java findings are in `steps/M16-1-java-notes.md` (a delete's pending cleanup leaks; no safety problem).
 - **MT-G5 (unknown generation).** If cluster state has no usable generation (full restart, re-registered
   repository), the generation is recovered by listing the root, and the pending generation still increases so a
   generation is never reused (A8).
@@ -69,7 +67,7 @@ The other half of a failover. A zombie master (the old session) is the old maste
 - **MT-R2 (resolution).** The root generation is resolved before any write. Discharged by: RP-G7.
 - **MT-R3 (entries are the truth).** The entries in cluster state describe the operations in progress.
   Discharged by: SIP, CS-G1.
-- **MT-R4 (listing).** The listing used for an unknown generation is consistent. Discharged by: A8 (the recovery of an unknown generation is not modelled; the resolution of the takeover needs no consistent listing, M12.2).
+- **MT-R4 (listing).** The listing used for an unknown generation is consistent. Discharged by: A8 (no theorem uses it: the resolution of the takeover and of the restart needs no consistent listing, M12.2, M16.1; it is what the Java's own first load after a restart or a re-registration assumes, `doGetRepositoryData` in best-effort mode lists the root; the recovery of an unknown generation from an existing store is not modelled, OPEN-13(a)).
 
 ## Independence
 

@@ -23,7 +23,7 @@ A world is a function from `project_repo` (project id, repository name) to the s
 
 ## Not covered
 
-- Registration, unregistration and re-registration. Unregistering needs no entry, deletion, cleanup or restore of the key, so an unregistered key is idle, a stutter. Re-registering a container with its existing blobs and a fresh cluster state (unknown generation) has no model (`system_initial` has an empty store): OPEN-13, with MT-G5 (M16).
+- Registration, unregistration and re-registration. Unregistering needs no entry, deletion, cleanup or restore of the key, so an unregistered key is idle, a stutter. Re-registering a container with its existing blobs and a fresh cluster state (unknown generation) has no model (`system_initial` has an empty store): OPEN-13, with MT-G5.
 - Shared scheduling (concurrency limits, queueing on the master and the data nodes): no proof uses a fairness or capacity fact, so it affects safety nowhere.
 - A repository read by another registration of its container is the remote reader, per key.
 - The unregister guard (`RepositoriesService.ensureRepositoryNotInUse`) waits for entries, deletions, cleanups and restores, not for the late writes of a zombie master, a departed data node or a failed write (A17, A19, A22); these can land in the next registration of the same location. A key has one life in the model.
@@ -34,5 +34,5 @@ A world is a function from `project_repo` (project id, repository name) to the s
 
 ## Open questions
 
-- OPEN-13: re-registration of a container with existing blobs, and late writes across a registration (M16).
+- OPEN-13: re-registration of a container with existing blobs, and late writes of a former life across a registration (still open after M16.1; the joint restart of every key is a theorem, `repositories_restart_reachable`).
 - Whether M15's overlapping layout needs one shared store state instead of a function of the key.

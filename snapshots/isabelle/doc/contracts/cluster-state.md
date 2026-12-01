@@ -1,6 +1,6 @@
 # Cluster state (CS)
 
-Status: partly modelled (tasks only: no sessions, no ambiguity, no views). Shared object. Per-row status: [status.md](status.md).
+Status: partly modelled (tasks, sessions, ambiguity and the full-cluster restart; no views). Shared object. Per-row status: [status.md](status.md).
 
 ## Java
 
@@ -85,9 +85,8 @@ late blob writes are fresh-named orphans (A19). The node's departure is `abandon
 
 `Cluster_State.thy`: `repository_metadata`, the tasks `set_pending_generation_task`, `set_safe_generation_task`,
 `mark_repo_corrupted_task`, `create_snapshot_task`, `report_shard_success_task`, `complete_snapshot_task` as functions that
-report whether they applied. CS-G1 is how the rules use them (one task, one step). Master sessions, ambiguity (M7) and
-views (M7, M9) are not modelled: the data node reads the state directly (M9-C: CS-G4's writes are assumption A19, its reports are dropped by the terminal status; the view itself is still open). The model's cluster state is a record of
-`RepositoryMetadata` and a map for `SnapshotsInProgress`; the other three collections do not exist yet.
+report whether they applied. CS-G1 is how the rules use them (one task, one step). Views are not modelled (sessions and ambiguity are, M7): the data node reads the state directly (M9-C: CS-G4's writes are assumption A19, its reports are dropped by the terminal status; the view itself is still open). The model's cluster state is a record of
+`RepositoryMetadata`, the entries, the deletions, the cleanup and the restores (the four collections the restart loses).
 
 ## Open questions
 
