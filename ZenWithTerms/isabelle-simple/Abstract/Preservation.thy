@@ -16,13 +16,14 @@ text \<open>
     and closed by automation, and a clause that needs another clause takes it from that clause's lemma, which comes
     earlier. Two clauses that need each other, \<open>published_after_election\<close> and \<open>published_chain\<close>, are proved together
     by one induction. These come first.
-  \<^item> \<open>election_history_older\<close> is the exception. It needs an argument for the step that wins an election, which is a lemma in
-    a locale. There is one locale for each kind of transition (\<open>start_join_step\<close> and the others). A locale fixes the state
+  \<^item> \<open>election_history_older\<close> uses a fact about the step that wins an election, which is derived from several other
+    clauses (\<open>election_accepted_history_older\<close>), but it needs no locale either.
+  \<^item> The locales further down, one for each kind of transition (\<open>start_join_step\<close> and the others), and the lemmas in them
+    are no longer used by the clauses of this theory. They are still used by \<open>Current_History\<close>. A locale fixes the state
     before the transition (\<open>old_state\<close>), the state after it (\<open>new_state\<close>) and the arguments of the transition, and
     assumes the guard and the update. The clauses of the two states come from two instances of \<open>single_state\<close>, named \<open>old\<close>
     and \<open>new\<close>, so \<open>old.accepted_term_current\<close> is the clause for \<open>old_state\<close> and \<open>new.accepted_term_current\<close> is the clause
-    for \<open>new_state\<close>. A proof of a step case interprets the locale of the step from the premises of the case, and then
-    uses its lemmas.
+    for \<open>new_state\<close>.
   \<^item> \<open>dynamic_invariants\<close> collects the clauses into the three invariants.
 \<close>
 
@@ -450,6 +451,53 @@ proof -
   then show "single_state.published_after_election state" "single_state.published_chain state" by blast+
 qed
 
+lemma election_accepted_history_older:
+  assumes accepted_published: "single_state.accepted_history_published old_state"
+  assumes accepted_current: "single_state.accepted_term_current old_state"
+  assumes one_candidate: "single_state.join_one_candidate_per_term old_state"
+  assumes voted_quorum: "single_state.published_voted_quorum initial_configuration old_state"
+  assumes elected: "single_state.published_after_election old_state"
+  assumes started: "0 < current_term_of old_state candidate"
+  assumes none: "elections_won old_state (candidate, current_term_of old_state candidate) = None"
+  assumes accepted_quorum: "quorum (config_of_tip_of (publications_accepted old_state candidate)) voters"
+  assumes fresh: "fresh_votes
+                      old_state
+                      candidate
+                      (current_term_of old_state candidate)
+                      (publications_accepted old_state candidate)
+                      voters"
+  shows "term_of_tip_of (publications_accepted old_state candidate) < current_term_of old_state candidate"
+proof (rule ccontr)
+  let ?publication_history = "publications_accepted old_state candidate"
+  let ?vote_term = "current_term_of old_state candidate"
+  assume "\<not> term_of_tip_of ?publication_history < ?vote_term"
+  then have eq: "term_of_tip_of ?publication_history = ?vote_term"
+    using single_state.accepted_term_current[OF accepted_current, of candidate] by simp
+  have pub: "?publication_history \<in> publications_sent old_state"
+    using single_state.accepted_history_published[OF accepted_published, of candidate] started eq by auto
+  obtain other_voters where "quorum (config_of_tip_of ?publication_history) other_voters"
+    "voted old_state (owner_of_tip_of ?publication_history) ?vote_term other_voters"
+    using single_state.published_voted_quorum[OF voted_quorum pub] eq by auto
+  then have "candidate = owner_of_tip_of ?publication_history"
+    by (rule single_state.same_config_vote[OF one_candidate accepted_quorum _ fresh_votes_voted[OF fresh]])
+  with single_state.published_after_election[OF elected pub] eq none
+  show False by auto
+qed
+
+lemma reachable_election_history_older:
+  assumes "dynamic_reachable state"
+  shows "single_state.election_history_older state"
+  using assms
+proof (induction rule: dynamic_reachable_induct_steps)
+  case (win_election old_state new_state candidate voters)
+  have base: "term_of_tip_of (publications_accepted old_state candidate) < current_term_of old_state candidate"
+    using win_election
+    by (metis election_accepted_history_older reachable_accepted_history_published reachable_accepted_term_current
+              reachable_join_one_candidate_per_term reachable_published_voted_quorum reachable_published_after_election)
+  from win_election base show ?case unfolding single_state.election_history_older_def
+    by (fastforce split: if_splits)
+qed (auto simp: single_state.election_history_older_def)
+
 end
 
 locale transition_step = abstract_model +
@@ -621,33 +669,6 @@ subsection \<open>Winning an election\<close>
 text \<open>
   \<open>win_election\<close> changes \<open>elections_won\<close>.
 \<close>
-
-context single_state
-begin
-
-text \<open>
-  Two voters sets that are quorums of the same configuration intersect, so if each set joined a candidate in one term,
-  and a voter joins only one candidate in each term, the two candidates are the same.
-\<close>
-
-lemma same_config_vote:
-  assumes one_candidate: "join_one_candidate_per_term"
-  assumes quorum_fact: "quorum new_configuration voters" "quorum new_configuration other_voters"
-  assumes votes: "voted current_state candidate vote_term voters" "voted
-                                                                       current_state
-                                                                       other_candidate
-                                                                       vote_term
-                                                                       other_voters"
-  shows "candidate = other_candidate"
-proof -
-  obtain node where "node \<in> voters" "node \<in> other_voters" using quorum_intersects[OF quorum_fact] by blast
-  with votes obtain join_position other_join_position where "(node,candidate,vote_term,join_position) \<in> joins_sent current_state"
-    "(node,other_candidate,vote_term,other_join_position) \<in> joins_sent current_state"
-    unfolding voted_def by blast
-  then show ?thesis by (rule join_one_candidate_per_term[OF one_candidate])
-qed
-
-end
 
 locale win_election_step = transition_step +
   fixes candidate :: node
@@ -1288,56 +1309,6 @@ end
 context abstract_model
 begin
 
-subsection \<open>Clauses that need the step locales\<close>
-
-lemma reachable_election_history_older:
-  assumes "dynamic_reachable state"
-  shows "single_state.election_history_older state"
-  using assms
-proof (induction rule: dynamic_reachable_induct_steps)
-  case boot
-  interpret now: single_state initial_configuration bootstrapped .
-  show ?case unfolding now.election_history_older_def by simp
-next
-  case (start_join old_state new_state node candidate vote_term)
-  interpret step: start_join_step initial_configuration old_state new_state node candidate vote_term
-    by unfold_locales (use start_join.hyps in auto)
-  show ?case using start_join.IH unfolding step.old.election_history_older_def step.new.election_history_older_def
-    by (auto simp: step.new_state_def )
-next
-  case (win_election old_state new_state candidate voters)
-  interpret step: win_election_step initial_configuration old_state new_state candidate voters
-    by unfold_locales (use win_election.hyps in auto)
-  have base: "term_of_tip_of (publications_accepted old_state candidate) < current_term_of old_state candidate"
-    by (rule step.new_election_base[OF reachable_accepted_history_published[OF win_election.hyps(1)]
-          reachable_accepted_term_current[OF win_election.hyps(1)] reachable_join_one_candidate_per_term[OF win_election.hyps(1)]
-          reachable_published_voted_quorum[OF win_election.hyps(1)] reachable_published_after_election[OF win_election.hyps(1)]])
-  show ?case by (rule step.election_history_older_win[OF win_election.IH base])
-next
-  case (publish old_state new_state leader version new_config voters new_publication_history)
-  interpret step: publish_step initial_configuration old_state new_state leader version new_config voters "hd new_publication_history" new_publication_history
-    by unfold_locales (use publish.hyps in auto)
-  show ?case using publish.IH unfolding step.old.election_history_older_def step.new.election_history_older_def
-    by (auto simp: step.new_state_def )
-next
-  case (accept old_state new_state node publication_history)
-  interpret step: accept_step initial_configuration old_state new_state node publication_history
-    by unfold_locales (use accept.hyps in auto)
-  show ?case using accept.IH unfolding step.old.election_history_older_def step.new.election_history_older_def
-    by (auto simp: step.new_state_def )
-next
-  case (commit old_state new_state leader publication_history)
-  interpret step: commit_step initial_configuration old_state new_state publication_history
-    by unfold_locales (use commit.hyps in auto)
-  show ?case using commit.IH unfolding step.old.election_history_older_def step.new.election_history_older_def
-    by (auto simp: step.new_state_def )
-next
-  case (apply_commit old_state new_state node)
-  interpret step: apply_commit_step initial_configuration old_state new_state node
-    by unfold_locales (use apply_commit.hyps in auto)
-  show ?case using apply_commit.IH unfolding step.old.election_history_older_def step.new.election_history_older_def
-    by (auto simp: step.new_state_def )
-qed
 subsection \<open>Every reachable state satisfies the invariants\<close>
 
 lemma dynamic_invariants:

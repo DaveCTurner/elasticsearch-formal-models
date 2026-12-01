@@ -405,6 +405,33 @@ context single_state
 begin
 
 text \<open>
+  Two voters sets that are quorums of the same configuration intersect, so if each set joined a candidate in one term,
+  and a voter joins only one candidate in each term, the two candidates are the same.
+\<close>
+
+lemma same_config_vote:
+  assumes one_candidate: "join_one_candidate_per_term"
+  assumes quorum_fact: "quorum new_configuration voters" "quorum new_configuration other_voters"
+  assumes votes: "voted current_state candidate vote_term voters" "voted
+                                                                       current_state
+                                                                       other_candidate
+                                                                       vote_term
+                                                                       other_voters"
+  shows "candidate = other_candidate"
+proof -
+  obtain node where "node \<in> voters" "node \<in> other_voters" using quorum_intersects[OF quorum_fact] by blast
+  with votes obtain join_position other_join_position where "(node,candidate,vote_term,join_position) \<in> joins_sent current_state"
+    "(node,other_candidate,vote_term,other_join_position) \<in> joins_sent current_state"
+    unfolding voted_def by blast
+  then show ?thesis by (rule join_one_candidate_per_term[OF one_candidate])
+qed
+
+end
+
+context single_state
+begin
+
+text \<open>
   The clauses that make up \<open>leadership_ok\<close> (defined below), which relates elections to the publications that follow them. The first six
   describe each election that a candidate won: the history that it had accepted (\<open>election_last_accepted_history\<close>)
   has been published, is from an earlier term, and takes effect with the committed configuration that the election
