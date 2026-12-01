@@ -1311,4 +1311,71 @@ proof -
     by (auto simp: agree_created_def agree_completed_def agree_listed_def)
 qed
 
+
+section \<open>Changing what is protected, finalizing and listed\<close>
+
+lemma sorted_signature_params:
+  assumes "sorted_wrt (signature_order protected finalizing listed) (map entry_signature entries_list)"
+    and "\<And>before entry after. entries_list = before @ entry # after
+           \<Longrightarrow> (snapshot entry \<in> protected'
+                 \<longrightarrow> snapshot entry \<in> protected
+                     \<or> (\<forall>earlier \<in> set before. success_keys earlier \<inter> success_keys entry = {}))
+               \<and> (snapshot entry \<in> finalizing' \<longrightarrow> (\<forall>earlier \<in> set before. snapshot earlier \<notin> listed'))"
+  shows "sorted_wrt (signature_order protected' finalizing' listed') (map entry_signature entries_list)"
+  using assms
+proof (induction entries_list)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons head rest)
+  from Cons.prems(1) have head_order: "\<forall>later \<in> set rest.
+        signature_order protected finalizing listed (entry_signature head) (entry_signature later)"
+    and rest_sorted: "sorted_wrt (signature_order protected finalizing listed) (map entry_signature rest)" by simp_all
+  have rest_prems: "\<And>before entry after. rest = before @ entry # after
+           \<Longrightarrow> (snapshot entry \<in> protected'
+                 \<longrightarrow> snapshot entry \<in> protected
+                     \<or> (\<forall>earlier \<in> set before. success_keys earlier \<inter> success_keys entry = {}))
+               \<and> (snapshot entry \<in> finalizing' \<longrightarrow> (\<forall>earlier \<in> set before. snapshot earlier \<notin> listed'))"
+  proof -
+    fix before entry after
+    assume "rest = before @ entry # after"
+    then have "head # rest = (head # before) @ entry # after" by simp
+    from Cons.prems(2)[OF this] show "(snapshot entry \<in> protected'
+                 \<longrightarrow> snapshot entry \<in> protected
+                     \<or> (\<forall>earlier \<in> set before. success_keys earlier \<inter> success_keys entry = {}))
+               \<and> (snapshot entry \<in> finalizing' \<longrightarrow> (\<forall>earlier \<in> set before. snapshot earlier \<notin> listed'))"
+      by auto
+  qed
+  from Cons.IH[OF rest_sorted rest_prems] have IH: "sorted_wrt (signature_order protected' finalizing' listed')
+                                                        (map entry_signature rest)" .
+  have head_pairs: "\<forall>later \<in> set rest.
+        signature_order protected' finalizing' listed' (entry_signature head) (entry_signature later)"
+  proof
+    fix later
+    assume "later \<in> set rest"
+    then obtain before after where decomp: "rest = before @ later # after" by (auto simp: in_set_conv_decomp)
+    then have "head # rest = (head # before) @ later # after" by simp
+    from Cons.prems(2)[OF this] have prems: "(snapshot later \<in> protected'
+            \<longrightarrow> snapshot later \<in> protected
+                \<or> (\<forall>earlier \<in> set (head # before). success_keys earlier \<inter> success_keys later = {}))"
+      "(snapshot later \<in> finalizing' \<longrightarrow> (\<forall>earlier \<in> set (head # before). snapshot earlier \<notin> listed'))" by auto
+    from head_order \<open>later \<in> set rest\<close> have old: "signature_order protected finalizing listed
+        (entry_signature head) (entry_signature later)" by blast
+    show "signature_order protected' finalizing' listed' (entry_signature head) (entry_signature later)"
+      using prems old by (auto simp: signature_order_def entry_signature_def)
+  qed
+  from IH head_pairs show ?case by simp
+qed
+
+lemma entries_ordered_params:
+  assumes "entries_ordered protected finalizing listed state"
+    and "\<And>before entry after. entries state = before @ entry # after
+           \<Longrightarrow> (snapshot entry \<in> protected'
+                 \<longrightarrow> snapshot entry \<in> protected
+                     \<or> (\<forall>earlier \<in> set before. success_keys earlier \<inter> success_keys entry = {}))
+               \<and> (snapshot entry \<in> finalizing' \<longrightarrow> (\<forall>earlier \<in> set before. snapshot earlier \<notin> listed'))"
+  shows "entries_ordered protected' finalizing' listed' state"
+  using sorted_signature_params[OF assms(1)[unfolded entries_ordered_def] assms(2)]
+  by (simp add: entries_ordered_def)
+
 end
