@@ -1401,7 +1401,7 @@ lemma await_none_takeover:
     and "system_finalize sys' = None"
     and "distinct (map snapshot (entries (system_sip sys)))"
     and "snapshot_id \<in> snapshot ` set (entries (system_sip sys'))"
-  shows "system_takeover sys sys'"
+  shows "system_takeover sys sys' \<and> takeover_allowed sys"
   using assms
   by (cases rule: system_step.cases)
      (auto dest: finalizer_step_shape failure_reported_not_await sip_step_failed_snapshot_gone)
@@ -1460,7 +1460,7 @@ lemma protected_step:
     and entry: "entry \<in> set (entries (system_sip sys'))"
     and member: "snapshot entry \<in> protected_snapshots sys'"
   shows "snapshot entry \<in> protected_snapshots sys
-         \<or> (system_takeover sys sys' \<and> snapshot entry \<in> awaiting_snapshots sys)"
+         \<or> (system_takeover sys sys' \<and> takeover_allowed sys \<and> snapshot entry \<in> awaiting_snapshots sys)"
 proof -
   note facts = agree_facts[OF reachable(1)] and facts' = agree_facts[OF reachable(2)]
   from member have listed': "snapshot entry \<in> listed_snapshots sys'" and not_awaiting': "snapshot entry \<notin> awaiting_snapshots sys'"
@@ -1538,6 +1538,7 @@ lemma finalizing_new:
   assumes "sip_step state event state'" and "write_task state' = Write_finalizing snapshot_id expected'"
   shows "(\<exists>expected. write_task state = Write_finalizing snapshot_id expected)
          \<or> (entries state' = entries state
+             \<and> write_task state \<in> {Write_idle, Write_choosing}
              \<and> (\<exists>before finished after. entries state = before @ finished # after
                   \<and> snapshot finished = snapshot_id \<and> (\<forall>earlier \<in> set before. \<not> completed earlier)))"
   using assms
@@ -1545,11 +1546,12 @@ proof (cases rule: sip_step.cases)
   case (begin_finalize_snapshot before entry after)
   with assms(2) have sid: "snapshot_id = snapshot entry" by simp
   show ?thesis
-  proof (rule disjI2, intro conjI)
-    show "entries state' = entries state" using begin_finalize_snapshot by simp
-    show "\<exists>before' finished after'. entries state = before' @ finished # after'
-            \<and> snapshot finished = snapshot_id \<and> (\<forall>earlier \<in> set before'. \<not> completed earlier)"
-      using begin_finalize_snapshot sid by (intro exI[of _ before] exI[of _ entry] exI[of _ after]) auto
+  proof (rule disjI2)
+    show "entries state' = entries state \<and> write_task state \<in> {Write_idle, Write_choosing}
+          \<and> (\<exists>before' finished after'. entries state = before' @ finished # after'
+              \<and> snapshot finished = snapshot_id \<and> (\<forall>earlier \<in> set before'. \<not> completed earlier))"
+      using begin_finalize_snapshot sid
+      by (intro conjI exI[of _ before] exI[of _ entry] exI[of _ after]) auto
   qed
 qed (auto simp: finalize_snapshot_state_def publish_delete_state_def finish_delete_state_def fail_delete_state_def Let_def)
 
