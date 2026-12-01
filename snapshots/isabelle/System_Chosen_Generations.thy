@@ -453,6 +453,29 @@ definition copy_related :: "system \<Rightarrow> shard_key \<Rightarrow> shard_g
         \<and> unheld_generation (system_sip sys) key shard_gen)
      \<or> completed_holder (system_sip sys) key shard_gen)"
 
+lemma completed_holder_not_executing:
+  assumes "executing_queued state" and "completed_holder state key shard_gen"
+  shows "\<not> executing_deletion (deletions state)"
+  using assms unfolding executing_queued_def completed_holder_def by fastforce
+
+text \<open>
+  While a delete executes no completed entry holds a success, so the relation is the one without it.
+\<close>
+
+lemma copy_related_executing:
+  assumes "system_guarantee sys" and "executing_deletion (deletions (system_sip sys))"
+    and "copy_related sys key shard_gen"
+  shows "repository_shard_generations (system_sip sys) key = shard_gen
+         \<or> (generation_extends (system_store (system_common sys)) key shard_gen
+               (repository_shard_generations (system_sip sys) key)
+            \<and> unheld_generation (system_sip sys) key shard_gen)"
+proof -
+  from assms(1) have "executing_queued (system_sip sys)" by (simp add: system_guarantee_def sip_guarantee_def)
+  have "\<not> completed_holder (system_sip sys) key shard_gen"
+    using completed_holder_not_executing[OF \<open>executing_queued (system_sip sys)\<close>, of key shard_gen] assms(2) by blast
+  with assms(3) show ?thesis by (auto simp: copy_related_def)
+qed
+
 lemma hand_over_shard_keeps:
   "entry \<in> set entry_list \<Longrightarrow> \<forall>key. shards entry key \<noteq> Some Shard_Snapshot_Status.Shard_queued
    \<Longrightarrow> entry \<in> set (hand_over_shard other shard_gen entry_list)"
@@ -504,6 +527,69 @@ next
   next
     assume "entry \<in> set rest"
     from Cons.IH[OF this Cons.prems(2)] show ?thesis by (auto simp: Let_def)
+  qed
+qed
+
+text \<open>
+  A finalize commit removes the finalized entry, rewrites the successes of the entries before it to the
+  finalized entry's where it has one, and leaves the entries after it: a completed entry holding a
+  success is the finalized entry, or still holds it after the commit, or (before the finalized entry)
+  holds the finalized entry's success.
+\<close>
+
+lemma finalize_state_holder:
+  assumes split: "entries state = before @ finished # after"
+    and member: "entry \<in> set (entries state)" and completed: "completed entry"
+    and success: "shards entry key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+  shows "entry = finished
+         \<or> (entry \<in> set after \<and> completed_holder (finalize_snapshot_state state before finished after new_gen) key shard_gen)
+         \<or> (entry \<in> set before \<and> (\<forall>new. shards finished key \<noteq> Some (Shard_Snapshot_Status.Shard_success new))
+            \<and> completed_holder (finalize_snapshot_state state before finished after new_gen) key shard_gen)
+         \<or> (entry \<in> set before
+            \<and> (\<exists>new. shards finished key = Some (Shard_Snapshot_Status.Shard_success new)
+                      \<and> completed_holder (finalize_snapshot_state state before finished after new_gen) key new))"
+proof -
+  let ?state' = "finalize_snapshot_state state before finished after new_gen"
+  have entries': "entries ?state' = rebase_entries (safe_generation state) new_gen
+                                       (map (rewrite_generations finished) before @ after)"
+    by (simp add: finalize_snapshot_state_def Let_def)
+  from member split have "entry \<in> set before \<or> entry = finished \<or> entry \<in> set after" by auto
+  then show ?thesis
+  proof (elim disjE)
+    assume "entry = finished"
+    then show ?thesis by blast
+  next
+    assume in_after: "entry \<in> set after"
+    then have "entry \<in> set (map (rewrite_generations finished) before @ after)" by simp
+    from rebase_entries_keeps[OF this, of "safe_generation state" new_gen] entries'
+    obtain kept where kept: "kept \<in> set (entries ?state')" "shards kept = shards entry" by auto
+    from kept(2) completed success have "completed kept"
+      "shards kept key = Some (Shard_Snapshot_Status.Shard_success shard_gen)" by (simp_all add: completed_def)
+    with kept(1) in_after show ?thesis unfolding completed_holder_def by blast
+  next
+    assume in_before: "entry \<in> set before"
+    then have rew: "rewrite_generations finished entry \<in> set (map (rewrite_generations finished) before @ after)" by simp
+    from rebase_entries_keeps[OF rew, of "safe_generation state" new_gen] entries'
+    obtain kept where kept: "kept \<in> set (entries ?state')" "shards kept = shards (rewrite_generations finished entry)"
+      by auto
+    from completed have comp_rew: "completed (rewrite_generations finished entry)"
+      by (simp add: rewrite_generations_completed)
+    from kept(2) comp_rew have comp_kept: "completed kept" by (simp add: completed_def)
+    show ?thesis
+    proof (cases "\<exists>new. shards finished key = Some (Shard_Snapshot_Status.Shard_success new)")
+      case True
+      then obtain new where new: "shards finished key = Some (Shard_Snapshot_Status.Shard_success new)" by blast
+      from kept(2) success new have "shards kept key = Some (Shard_Snapshot_Status.Shard_success new)"
+        by (simp add: rewrite_generations_def)
+      with comp_kept kept(1) in_before new show ?thesis unfolding completed_holder_def by blast
+    next
+      case False
+      from False have "\<forall>new. shards finished key \<noteq> Some (Shard_Snapshot_Status.Shard_success new)" by blast
+      moreover have "shards kept key = Some (Shard_Snapshot_Status.Shard_success shard_gen)"
+        using kept(2) success False
+        by (auto simp: rewrite_generations_def split: option.splits Shard_Snapshot_Status.shard_snapshot_status.splits)
+      ultimately show ?thesis using comp_kept kept(1) in_before unfolding completed_holder_def by blast
+    qed
   qed
 qed
 
@@ -642,23 +728,13 @@ definition link_handed_copy :: "system \<Rightarrow> bool"
     (\<forall>repository_data key.
        repository_data_at (system_store (system_common sys)) (safe_generation (system_sip sys))
          = Some repository_data
-       \<longrightarrow> repository_shard_generations (system_sip sys) key
-             \<noteq> delete_done_shard_generations repository_data key
-       \<longrightarrow> generation_extends
-             (system_store (system_common sys))
-             key
-             (delete_done_shard_generations repository_data key)
-             (repository_shard_generations (system_sip sys) key)
-         \<and> unheld_generation
-               (system_sip sys)
-               key
-               (delete_done_shard_generations repository_data key))"
+       \<longrightarrow> copy_related sys key (delete_done_shard_generations repository_data key))"
 
 lemma link_handed_copy_initial:
   assumes "system_initial sys"
   shows "link_handed_copy sys"
   using assms
-  by (simp add: link_handed_copy_def system_initial_def sip_initial_def initial_sip_state_def
+  by (simp add: link_handed_copy_def copy_related_def system_initial_def sip_initial_def initial_sip_state_def
       repository_data_at_def empty_repository_data_def delete_done_shard_generations_def)
 
 text \<open>
@@ -671,17 +747,7 @@ definition link_unresolved_copy :: "system \<Rightarrow> bool"
   where "link_unresolved_copy sys =
     (\<forall>repository_data. repository_data \<in> system_unresolved sys
        \<longrightarrow> data_generations_used (used_generations sys) repository_data
-         \<and> (\<forall>key. repository_shard_generations (system_sip sys) key
-                  \<noteq> delete_done_shard_generations repository_data key
-              \<longrightarrow> generation_extends
-                    (system_store (system_common sys))
-                    key
-                    (delete_done_shard_generations repository_data key)
-                    (repository_shard_generations (system_sip sys) key)
-                \<and> unheld_generation
-                      (system_sip sys)
-                      key
-                      (delete_done_shard_generations repository_data key)))"
+         \<and> (\<forall>key. copy_related sys key (delete_done_shard_generations repository_data key)))"
 
 lemma link_unresolved_copy_initial:
   assumes "system_initial sys"
