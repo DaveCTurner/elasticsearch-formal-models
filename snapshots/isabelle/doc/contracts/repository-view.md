@@ -4,7 +4,7 @@ Status: built (M17.1), as a world beside the system (`Repository_View`, `System_
 
 ## Java
 
-`BlobStoreRepository` (one object per node and repository): `metadata` (208), `latestKnownRepoGen` (2551), the cache `latestKnownRepositoryData` (2554), `uncleanStart` (506), `bestEffortConsistency` (520); `updateState` (800-835, called on every node for every applied state by `RepositoriesService.applyClusterState`, 754-877), `getRepositoryData` (2557-2600), `doGetRepositoryData` (2740-2842), `cacheRepositoryData` (2845-2870), `doStart` (605-607).
+`BlobStoreRepository` (one object per node and repository): `metadata` (208), `latestKnownRepoGen` (2551), the cache `latestKnownRepositoryData` (2554), `uncleanStart` (506), `bestEffortConsistency` (520); `updateState` (800-835, called on every node for every applied state by `RepositoriesService.applyClusterState`, 754-877), `getRepositoryData` (2557-2600), `doGetRepositoryData` (2740-2837), `cacheRepositoryData` (2845-2870), `doStart` (605-607).
 
 ## Owns
 

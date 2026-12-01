@@ -65,7 +65,7 @@ subsection \<open>What a read returns\<close>
 
 text \<open>
   @{text "BlobStoreRepository.getRepositoryData"} (2557-2600) and @{text doGetRepositoryData}
-  (2740-2842), for the generation and data it returns.
+  (2740-2837), for the generation and data it returns.
 
   \<^item> Normal mode: the cache if it holds the tracked generation, otherwise the data of the tracked
     generation (@{text "genToLoad = latestKnownRepoGen.get()"}, 2770), read from its root blob.

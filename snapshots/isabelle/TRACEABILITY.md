@@ -170,7 +170,7 @@ The view is a world beside `system` (its steps change no shared state).
 | --- | --- | --- | --- | --- |
 | `view_apply_metadata` | `BlobStoreRepository.updateState` 802-811 | the assignment of `metadata` and `uncleanStart`, `bestEffortConsistency` derived | `bestEffortConsistency` is a function of the other fields | `Repository_View.view_apply_metadata` |
 | `view_apply_generation` | `updateState` 812-835 | the assignment of `latestKnownRepoGen`, apart from the first half (JAVA-12 case (a)) | the generations the operations name are any hint | `view_apply_generation` |
-| `view_load` | `getRepositoryData` 2557-2600, `doGetRepositoryData` 2740-2842, `cacheRepositoryData` 2845-2870, `writeIndexGen` 3269 | one read of the cache or of `index-<generation>`, and the cache update | the master's own write is the same step (the data is the root blob) | `view_load`, `view_reads` |
+| `view_load` | `getRepositoryData` 2557-2600, `doGetRepositoryData` 2740-2837, `cacheRepositoryData` 2845-2870, `writeIndexGen` 3269 | one read of the cache or of `index-<generation>`, and the cache update | the master's own write is the same step (the data is the root blob) | `view_load`, `view_reads` |
 | `view_reset_after_failed_load` | `getRepositoryData(long)` 2968-2975 | the compare-and-set to the empty generation | | `view_reset_after_failed_load` |
 | `view_restart` | `RepositoriesService.createRepository` 1110-1126, `doStart` 605-607 | a new object | any time, per node, not a participant of the system's restart | `view_restart`, `view_start` |
 

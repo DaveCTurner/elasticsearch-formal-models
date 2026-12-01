@@ -9,7 +9,7 @@ New theories on top of `System_Remote_Reader`, no change to `system_step`, no `S
 - `Repository_View` (component level, `BlobStoreRepository`): the record `repository_view` (`metadata`,
   `latestKnownRepoGen`, `latestKnownRepositoryData`, `uncleanStart`, read-only flag), `view_best_effort`, and the steps
   `view_apply_metadata` (`updateState` 802-811), `view_apply_generation` (816-835: the gap to the first is JAVA-12 case
-  (a)), `view_load` (`doGetRepositoryData` 2740-2842, also the master's own write, 3269), `view_reset_failed_load`
+  (a)), `view_load` (`doGetRepositoryData` 2740-2837, also the master's own write, 3269), `view_reset_after_failed_load`
   (2972) and `view_restart` (`createRepository`/`doStart`), and the relation `view_reads` (what `getRepositoryData`
   returns: cache hit, load of the known generation, or in best-effort mode the highest listed root).
 - `System_Repository_View` (system level): the world, like `System_Remote_Reader`'s: the system, one view, and the

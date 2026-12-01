@@ -38,7 +38,7 @@ Pinned commit `305a80f1d28`. Checked: `SnapshotsService`, `SnapshotsServiceUtils
   `cached.getGenId() == latestKnownRepoGen`: the cache. `generation == UNKNOWN_REPO_GEN` and not read-only (2582):
   `initializeRepoGenerationTracking` (lists, writes the generation into the register: out of scope). Otherwise
   `repoDataLoadDeduplicator` (568) runs `doGetRepositoryData`.
-- `BSR:2740-2842` `doGetRepositoryData`: best-effort: `latestKnownRepoGen = max(latestKnownRepoGen, latestIndexBlobId())`,
+- `BSR:2740-2837` `doGetRepositoryData`: best-effort: `latestKnownRepoGen = max(latestKnownRepoGen, latestIndexBlobId())`,
   i.e. the highest root blob LISTED (2748-2760), which may be a written but uncommitted generation; normal mode
   (2769-2770): `genToLoad = latestKnownRepoGen.get()`, a generation that was the register's safe generation at some
   applied state. `getRepositoryData(long)` (2952-2976) reads `index-<gen>` (the blob is never rewritten: written with
