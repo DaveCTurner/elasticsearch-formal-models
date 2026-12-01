@@ -253,7 +253,11 @@ proof -
       from present show ?thesis
       proof
         assume "repository_data_at (system_store (system_common sys')) root_generation = Some repository_data"
-        then have "system_store (system_common sys) (Index_generation_blob root_generation) \<noteq> None"
+        from rfg have empty_ordered: "empty_repo_gen \<le> generation (system_metadata (system_common sys))"
+          by (auto simp: root_fault_guarantee_def root_guarantee_def generations_ordered_def root_view_def)
+        from gt_old empty_ordered have not_empty: "root_generation \<noteq> empty_repo_gen" by simp
+        with \<open>repository_data_at (system_store (system_common sys')) root_generation = Some repository_data\<close>
+        have "system_store (system_common sys) (Index_generation_blob root_generation) \<noteq> None"
           by (auto simp: repository_data_at_def same_common split: option.splits blob_content.splits)
         with not_above gt_old False ordered_metadata show ?thesis
           by (auto simp: roots_not_above_pending_def root_view_def)

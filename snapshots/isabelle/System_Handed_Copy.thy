@@ -496,12 +496,22 @@ proof -
     assume e: "generation_extends (system_store (system_common sys)) key (delete_done_shard_generations adopted key)
                   (repository_shard_generations (system_sip sys) key)"
       and u: "unheld_generation (system_sip sys) key (delete_done_shard_generations adopted key)"
-    from extends_transfer[OF e stays_old stays_copy] have
-      "generation_extends (system_store (system_common sys')) key (delete_done_shard_generations adopted key)
-         (repository_shard_generations (system_sip sys) key)" .
-    moreover from unheld_generation_step[OF guarantee step u disjI2[OF used]]
-    have "unheld_generation (system_sip sys') key (delete_done_shard_generations adopted key)" .
-    ultimately show ?thesis using copy' same by (simp add: copy_related_def)
+    show ?thesis
+    proof (cases "repository_shard_generations (system_sip sys) key = delete_done_shard_generations adopted key")
+      case True
+      with copy' same show ?thesis by (simp add: copy_related_def)
+    next
+      case False
+      then have differs: "repository_shard_generations (system_sip sys') key \<noteq> delete_done_shard_generations adopted key"
+        using copy' by simp
+      from extends_transfer[OF e stays_old stays_copy] have extends':
+        "generation_extends (system_store (system_common sys')) key (delete_done_shard_generations adopted key)
+           (repository_shard_generations (system_sip sys) key)" .
+      from unheld_generation_step[OF guarantee step u disjI2[OF used]] differs
+      have unheld': "unheld_generation (system_sip sys') key (delete_done_shard_generations adopted key)" by simp
+      from extends' unheld' show ?thesis unfolding copy_related_def using copy' same
+        by (intro disjI2 disjI1 conjI) simp_all
+    qed
   next
     assume "completed_holder (system_sip sys) key (delete_done_shard_generations adopted key)"
     from sip_step_completed_holder[OF sip queueing this] have "completed_holder (system_sip sys') key (delete_done_shard_generations adopted key)"
