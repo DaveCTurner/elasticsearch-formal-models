@@ -8,7 +8,7 @@ the entry's trace and is not kept as a separate model.
 
 The table below is the summary; the entries follow. Entries marked *candidate* are suspicions
 or traces from the model, checked against the Java by reading only (never run). JAVA-6, JAVA-8, JAVA-9,
-JAVA-10 and JAVA-15 are confirmed by the maintainer or reported upstream. Which of them the proofs depend on
+JAVA-10, JAVA-15 and JAVA-16 are confirmed by the maintainer or reported upstream. Which of them the proofs depend on
 is the third column of the table (the assumption number is in the README, section 5), and the questions
 for the maintainer are `doc/questions-for-maintainer.md`.
 
@@ -29,7 +29,7 @@ for the maintainer are `doc/questions-for-maintainer.md`.
 | JAVA-13 | A restore starts on data a failed delete superseded | candidate (Q4) | A13 | in-use rule RS-G2 |
 | JAVA-14 | Snapshot name checked at start, not at finalize | candidate (Q5) | A14 | unique names in the data |
 | JAVA-15 | A root generation re-created with other content | confirmed, reported upstream, #168440 | A18: Java fix assumed (the reader re-lists after its read) | RR-G2, remote reader |
-| JAVA-16 | Takeover during a finalize resets a shard generation | candidate (Q8) | A21 | every snapshot stays restorable |
+| JAVA-16 | Takeover during a finalize resets a shard generation | reported upstream with a reproducing test, #168223 (Q8) | A21 | every snapshot stays restorable |
 | JAVA-17 | Finalize rewrites `snap-S`/`meta-S`; file-store overwrite deletes first | candidate (Q9) | A23 | restorability on the file store |
 | JAVA-18 | A create or clone keeps an older repository format across a delete | candidate (Q10), reading only | A24 | root faithful to what snapshots wrote |
 
@@ -232,7 +232,7 @@ Elasticsearch commit examined: `305a80f1d289cbe341f93bd2719ffbc873b6b5ce` (2026-
 
 ### JAVA-16: A new master that takes over while a finalize is in flight can reset a shard to an older generation, so a later snapshot's files are lost to the next delete
 
-- Status: candidate, found by the model in M11.2 and checked against the Java by reading (not run, not reported upstream, not confirmed by the maintainers). Related to JAVA-6 and Q8 in `doc/questions-for-maintainer.md`.
+- Status: reported upstream (https://github.com/elastic/elasticsearch/issues/168223) with a link to a branch holding a reproducing test; not yet confirmed by the maintainers. Found by the model in M11.2 and checked against the Java by reading. Related to JAVA-6 and Q8 in `doc/questions-for-maintainer.md`.
 - Property affected: every snapshot of the repository data stays restorable (the shard generation of a snapshot's data lists its files); `history_sound_finalize` in the model.
 - Java location (checkout `305a80f1d289`): `SnapshotsService.runNextRepositoryDataWriteTask` (2783-2820, finalizes the first completed entry in list order), `SnapshotsServiceUtils.buildGenerations` (284-310, the generations of the finalized entry's own shard statuses), `RepositoryData.addSnapshot` (358-399: `ShardGenerations.builder().putAll(this.shardGenerations).update(updatedShardGenerations)`; returns `this` when the snapshot id is present, 366-371) and `SnapshotsServiceUtils.stateWithoutSnapshot` (693-810, which rewrites the generations of the entries before the removed one, only in the cluster-state update after the root write).
 - Trace: (1) Entries E0 < E on a repository. E0 has `SUCCESS s0` at shard X (still running elsewhere); E's shard X runs after it and reaches `SUCCESS u` (u built on s0); E completes and its finalize starts. (2) The finalize writes the shard-level blobs and the root `index-N` (data lists E, shard X at u), then the master is lost before the cluster-state update that removes E and rewrites E0's s0 to u. (3) The new master's state still has E0 (s0) and E (u). E0 completes. The new master finalizes the first completed entry, E0 (it precedes E in the list), against the data it reads (E listed, X at u) with `buildGenerations(E0)` = s0. (4) `addSnapshot` overwrites X with s0; u becomes obsolete and its blob is on the cleanup list. E's own re-finalization is a no-op (the id is present).
