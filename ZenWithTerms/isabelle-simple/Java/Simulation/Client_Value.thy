@@ -164,7 +164,7 @@ next
     obtain parent where prior_history: "prior_request # parent \<in> publications_sent abstract_state"
       using linkedD(3)[OF link prior] by auto
     have "prior_request # parent = ?new_history"
-      by (rule single_state.dynamic_unique_publication[OF after]) (simp_all add: prior_history positions)
+      by (rule single_state.unique_publication[OF after]) (simp_all add: prior_history positions)
     with prior_history new show False by simp
   qed
   have current_history_of_term:

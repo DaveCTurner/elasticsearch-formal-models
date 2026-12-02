@@ -78,7 +78,7 @@ next
     first_commit: "first_committed \<in> publications_committed current_state" "ancestor_of first_history first_committed" and
     second_commit: "second_committed \<in> publications_committed current_state" "ancestor_of second_history second_committed"
     using first second unfolding effectively_committed_def by auto
-  from dynamic_committed_states_form_chain[OF reach first_commit(1) second_commit(1)]
+  from committed_states_form_chain[OF reach first_commit(1) second_commit(1)]
   show ?thesis
   proof
     assume "ancestor_of first_committed second_committed"

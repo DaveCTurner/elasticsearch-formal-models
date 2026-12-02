@@ -40,7 +40,7 @@ begin
 
 text \<open>
   A proof aid with no counterpart in Java: an abstract state that the reachable Java state is linked
-  to (\<open>java_dynamic_refinement\<close>), chosen arbitrarily. The Java state does not record the
+  to (\<open>java_refinement\<close>), chosen arbitrarily. The Java state does not record the
   publication histories or the election certificates of the abstract model, so the theorems below
   that need them are proved about this abstract state.
 \<close>
@@ -56,7 +56,7 @@ lemma linked_abstract_state:
 proof -
   have "\<exists>abstract_state. abstract_model.abstract_reachable initial_configuration abstract_state
                          \<and> linked initial_configuration state abstract_state"
-    using java_dynamic_refinement[OF reach] by blast
+    using java_refinement[OF reach] by blast
   then have "abstract_model.abstract_reachable initial_configuration linked_abstract_state
              \<and> linked initial_configuration state linked_abstract_state"
     unfolding linked_abstract_state_def by (rule someI_ex)
@@ -122,7 +122,7 @@ proof -
     "elections_won linked_abstract_state (node_2, current_term node_state_1) = Some election_2"
     using first second by blast
   then show ?thesis
-    by (rule single_state.dynamic_one_election_candidate_per_term[OF linked_abstract_state(1)])
+    by (rule single_state.one_election_candidate_per_term[OF linked_abstract_state(1)])
 qed
 
 theorem one_publisher_per_term:
@@ -153,7 +153,7 @@ proof -
     using single_state.published_after_election[OF single_state.published_after_election_invariant[OF linked_abstract_state(1)] histories(1)]
       single_state.published_after_election[OF single_state.published_after_election_invariant[OF linked_abstract_state(1)] histories(2)] same_term by auto
   then show ?thesis
-    by (rule single_state.dynamic_one_election_candidate_per_term[OF linked_abstract_state(1)])
+    by (rule single_state.one_election_candidate_per_term[OF linked_abstract_state(1)])
 qed
 
 theorem publications_agree:
@@ -198,7 +198,7 @@ proof -
   have sent: "committed_history \<in> publications_sent linked_abstract_state"
     by (rule single_state.committed_published[OF single_state.committed_published_invariant[OF linked_abstract_state(1)] committed_history])
   have "committed_history = request # parent"
-    by (rule single_state.dynamic_unique_publication[OF linked_abstract_state(1) sent parent_history])
+    by (rule single_state.unique_publication[OF linked_abstract_state(1) sent parent_history])
        (simp add: committed_position)
   with committed_history have "request # parent \<in> publications_committed linked_abstract_state" by simp
   from this parent_history show thesis by (rule that) simp
@@ -225,7 +225,7 @@ next
     "position_of_tip_of history_2 = publication_position publication_2"
     using committed_request_link[of publication_2] published_2 committed_2 by blast
   have comparable: "ancestor_of history_1 history_2 \<or> ancestor_of history_2 history_1"
-    by (rule single_state.dynamic_committed_states_form_chain
+    by (rule single_state.committed_states_form_chain
         [OF linked_abstract_state(1) history_1(1) history_2(1)])
   have different: "history_1 \<noteq> history_2" "history_2 \<noteq> history_1"
     using False history_1(3) history_2(3) by auto
@@ -273,7 +273,7 @@ proof -
   obtain parent where later_history: "later_publication # parent \<in> publications_sent linked_abstract_state"
     by auto
   have ancestor: "ancestor_of committed_history (later_publication # parent)"
-    by (rule single_state.dynamic_leader_completeness[OF linked_abstract_state(1) committed_history(1) later_history])
+    by (rule single_state.leader_completeness[OF linked_abstract_state(1) committed_history(1) later_history])
        (use later committed_history(3) in simp)
   have different: "committed_history \<noteq> later_publication # parent"
     using later committed_history(3) by auto

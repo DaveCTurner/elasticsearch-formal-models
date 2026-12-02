@@ -6,7 +6,7 @@ begin
 section \<open>Relating the Java transcription to the abstract model\<close>
 
 text \<open>
-  The Java transcription of \<open>Model\<close> refines the dynamic model of the abstract theories (\<open>State\<close> and the theories that import it).
+  The Java transcription of \<open>Model\<close> refines the abstract model of the abstract theories (\<open>State\<close> and the theories that import it).
   The relation \<open>linked initial_configuration state abstract_state\<close> holds between a Java state
   \<open>state\<close> and an abstract state \<open>abstract_state\<close> when the abstract state describes each node
   (\<open>node_link\<close>), the in-memory state and the disk of each node that is not master-eligible are related
@@ -20,7 +20,7 @@ text \<open>
   a restart makes the abstract node catch up with the disk that is read (\<open>simulate_restart_node\<close>).
 
   Every Java call is simulated by at most one abstract transition, or by a chain of silent
-  transitions (\<open>abstract_moves\<close>), so the safety properties of the dynamic model hold in the Java
+  transitions (\<open>abstract_moves\<close>), so the safety properties of the abstract model hold in the Java
   model.
   Everything in this theory is a proof aid with no counterpart in the Java code.
 \<close>
@@ -1367,7 +1367,7 @@ proof -
     using single_state.published_after_election[OF single_state.published_after_election_invariant[OF reach] published] active same_term
     unfolding abstract_model.active_leader_def by auto
   show "owner_of_tip_of history = node"
-    by (rule single_state.dynamic_one_election_candidate_per_term[OF reach votes])
+    by (rule single_state.one_election_candidate_per_term[OF reach votes])
   with single_state.published_ancestor_of_last_published[OF single_state.finite_publications_invariant[OF reach] single_state.published_chain_invariant[OF reach] single_state.published_after_election_invariant[OF reach] published] same_term
   show "ancestor_of history (abstract_model.current_published_history abstract_state node)" by simp
 qed

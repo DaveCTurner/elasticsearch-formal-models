@@ -211,7 +211,7 @@ qed
 
 end
 
-theorem java_dynamic_refinement:
+theorem java_refinement:
   assumes reach: "java_reachable initial_configuration state"
   shows "\<exists>abstract_state. abstract_model.abstract_reachable initial_configuration abstract_state
                           \<and> linked initial_configuration state abstract_state"

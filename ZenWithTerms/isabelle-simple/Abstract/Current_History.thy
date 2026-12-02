@@ -288,7 +288,7 @@ proof -
   let ?first_history = "publications_accepted current_state node"
   obtain election other_election where certs: "elections_won current_state (node,?vote_term) = Some election" "elections_won current_state (owner_of_tip_of publication_history,?vote_term) = Some other_election"
     using active published_after_election[OF published_after_election_invariant[OF reach] pub] same unfolding active_leader_def by auto
-  have node_fact: "node = owner_of_tip_of publication_history" by (rule dynamic_one_election_candidate_per_term[OF reach certs])
+  have node_fact: "node = owner_of_tip_of publication_history" by (rule one_election_candidate_per_term[OF reach certs])
   have pref: "ancestor_of publication_history ?tip" using published_ancestor_of_last_published[OF finite_publications_invariant[OF reach] published_chain_invariant[OF reach] published_after_election_invariant[OF reach] pub] node_fact same by simp
   have accepted: "?first_history = ?tip \<or> ?first_history = tl ?tip"
     by (rule current_published_history_accepted[OF local published])

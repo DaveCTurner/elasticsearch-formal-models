@@ -127,7 +127,7 @@ proof -
         assume "supporter \<in> ?new_votes"
         from linkedD(3)[OF link replies[rule_format, OF this]]
         obtain acknowledged_history where acknowledged_history: "acknowledged_history \<in> publications_sent abstract_state" "(supporter,acknowledged_history) \<in> publish_responses_sent abstract_state" "position_of_tip_of acknowledged_history = position" by auto
-        have "acknowledged_history = ?published_history" by (rule single_state.dynamic_unique_publication[OF reach acknowledged_history(1) tip(1)]) (simp add: acknowledged_history(3) tip(2))
+        have "acknowledged_history = ?published_history" by (rule single_state.unique_publication[OF reach acknowledged_history(1) tip(1)]) (simp add: acknowledged_history(3) tip(2))
         with acknowledged_history(2) show "(supporter,?published_history) \<in> publish_responses_sent abstract_state" by simp
       qed
       let ?next_abstract_state = "abstract_state\<lparr>publications_committed := insert ?published_history (publications_committed abstract_state)\<rparr>"
@@ -276,7 +276,7 @@ next
           have match: "position_of_tip_of ?accepted_history = position"
             using node_linkD(4)[OF nl] position pos unfolding normalized_def by simp
           have mem: "?accepted_history \<in> publications_sent abstract_state" using single_state.accepted_history_published[OF single_state.accepted_history_published_invariant[OF reach], of node] match pos by auto
-          have same_h: "?accepted_history = committed_history" by (rule single_state.dynamic_unique_publication[OF reach mem pub]) (simp add: hk match)
+          have same_h: "?accepted_history = committed_history" by (rule single_state.unique_publication[OF reach mem pub]) (simp add: hk match)
           have ack: "?accepted_history \<in> publications_committed abstract_state" using same_h committed by simp
           have cur: "term_of_tip_of ?accepted_history = current_term_of abstract_state node" using match term_matches by simp
           have own: "election_won ?node_state \<Longrightarrow> ?accepted_history = abstract_model.current_published_history abstract_state node"

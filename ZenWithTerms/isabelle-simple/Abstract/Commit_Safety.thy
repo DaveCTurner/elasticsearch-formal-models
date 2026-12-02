@@ -396,14 +396,14 @@ lemma safe_term_invariant:
     election_votes_fresh_invariant[OF assms]
   by (blast intro: every_term_safe)
 
-theorem dynamic_one_election_candidate_per_term:
+theorem one_election_candidate_per_term:
   assumes "abstract_reachable current_state"
     "elections_won current_state (candidate,vote_term) = Some election" "elections_won current_state (other_candidate,vote_term) = Some other_election"
   shows "candidate = other_candidate"
   using safe_term_invariant[OF assms(1), of vote_term] assms(2,3)
   unfolding safe_term_def unique_leader_def by blast
 
-theorem dynamic_unique_publication:
+theorem unique_publication:
   assumes reach: "abstract_reachable current_state"
   assumes pub: "first_history \<in> publications_sent current_state" "second_history \<in> publications_sent current_state"
   assumes position: "position_of_tip_of first_history = position_of_tip_of second_history"
@@ -417,7 +417,7 @@ proof -
   show ?thesis by auto
 qed
 
-theorem dynamic_committed_states_form_chain:
+theorem committed_states_form_chain:
   assumes reach: "abstract_reachable current_state"
   assumes commits: "first_history \<in> publications_committed current_state" "second_history \<in> publications_committed current_state"
   shows "ancestor_of first_history second_history \<or> ancestor_of second_history first_history"
@@ -442,7 +442,7 @@ proof -
   qed
 qed
 
-theorem dynamic_leader_completeness:
+theorem leader_completeness:
   assumes reach: "abstract_reachable current_state"
   assumes committed: "committed_history \<in> publications_committed current_state"
   assumes published: "published_history \<in> publications_sent current_state"

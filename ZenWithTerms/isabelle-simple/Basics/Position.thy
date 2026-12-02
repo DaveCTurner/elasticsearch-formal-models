@@ -7,7 +7,7 @@ section \<open>Positions\<close>
 text \<open>
   A position is a term together with a version. It orders published states by how recent they are,
   and in any execution of the protocol it identifies a published state: no two publications have
-  the same position (\<open>dynamic_unique_publication\<close>).
+  the same position (\<open>unique_publication\<close>).
 \<close>
 
 record position =

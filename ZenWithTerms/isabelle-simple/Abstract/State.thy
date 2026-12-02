@@ -60,7 +60,7 @@ text \<open>
   define the reachable states, and an induction principle for them (\<open>abstract_reachable_induct_steps\<close>). \<open>Invariants\<close>
   defines the invariants, which are named clauses about messages and node state, about published histories, and about elections,
   and shows that each clause holds in every reachable state, next to its definition (the \<open>_invariant\<close> lemmas).
-  \<open>Commit_Safety\<close> proves the safety properties that follow (\<open>every_term_safe\<close> and the \<open>dynamic_\<close> theorems).
+  \<open>Commit_Safety\<close> proves the safety properties that follow (\<open>every_term_safe\<close> and the theorems that follow it).
   \<open>Current_History\<close> proves a further invariant about the history that a leader is extending
   (\<open>current_published_history_ok\<close>), from which \<open>first_commit_quorums_agree\<close> follows.
 \<close>

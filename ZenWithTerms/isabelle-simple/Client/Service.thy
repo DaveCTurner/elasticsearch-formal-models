@@ -194,7 +194,7 @@ lemma unique_by_position:
   assumes "first_history \<in> publications_sent abstract_state" "second_history \<in> publications_sent abstract_state"
   assumes "position_of_tip_of first_history = position_of_tip_of second_history"
   shows "first_history = second_history"
-  using single_state.dynamic_unique_publication[OF assms(1)] assms(2-4) by blast
+  using single_state.unique_publication[OF assms(1)] assms(2-4) by blast
 
 text \<open>
   What holds of every reachable service. The Java state is linked to the abstract state, which is reachable. The
