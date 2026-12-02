@@ -137,9 +137,9 @@ proof -
         last_committed_configuration_of := (last_committed_configuration_of abstract_state)(node := previous_config_of_tip_of initial_configuration ?new_history),
         publish_responses_sent          := insert (node,?new_history) (publish_responses_sent abstract_state)
       \<rparr>"
-      have positive_term: "0 < position_term (publication_position request)" using publication_positive[OF single_state.reachable_empty_history_unpublished[OF reach] single_state.reachable_published_terms_positive[OF reach] history_sent] by simp
+      have positive_term: "0 < position_term (publication_position request)" using publication_positive[OF single_state.empty_history_unpublished_invariant[OF reach] single_state.published_terms_positive_invariant[OF reach] history_sent] by simp
       have term_bound: "position_term (last_accepted_position ?old_memory) \<le> position_term (publication_position request)"
-        using single_state.accepted_term_current[OF single_state.reachable_accepted_term_current[OF reach], of node] node_linkD(4)[OF old_node_link] same_term
+        using single_state.accepted_term_current[OF single_state.accepted_term_current_invariant[OF reach], of node] node_linkD(4)[OF old_node_link] same_term
         by (metis normalized_term)
       obtain accepted_term accepted_version where position: "last_accepted_position ?old_memory = \<lparr>
         position_term    = accepted_term,
@@ -179,7 +179,7 @@ proof -
         then have published: "single_state.has_published_in_current_term abstract_state node"
           using active[OF won] unfolding single_state.has_published_in_current_term_def by simp
         then show ?thesis using single_state.accept_at_current_published_history[OF reach
-            single_state.current_published_history_ok_current_published_history_accepted[OF single_state.reachable_current_published_history_ok[OF reach]]
+            single_state.current_published_history_ok_current_published_history_accepted[OF single_state.current_published_history_ok_invariant[OF reach]]
             published history_sent new_term_matches position_increases] by simp
       qed
       have leader: "java_is_election_quorum ?updated_memory (join_votes ?updated_memory)
@@ -348,7 +348,7 @@ proof -
                             startup_term = current_term ?node_disk_view
                           \<and> startup_position = last_accepted_position ?node_disk_view"
           unfolding memory_link_def by auto
-        have positive_term: "0 < position_term (publication_position request)" using publication_positive[OF single_state.reachable_empty_history_unpublished[OF reach] single_state.reachable_published_terms_positive[OF reach] history_sent] by simp
+        have positive_term: "0 < position_term (publication_position request)" using publication_positive[OF single_state.empty_history_unpublished_invariant[OF reach] single_state.published_terms_positive_invariant[OF reach] history_sent] by simp
         have new_greater: "normalized (last_accepted_position ?node_memory) \<le> publication_position request"
         proof (cases "position_term (last_accepted_position ?node_memory) = 0")
           case True

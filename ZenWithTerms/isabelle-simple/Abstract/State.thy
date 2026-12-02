@@ -57,9 +57,9 @@ text \<open>
   \<^item> \<open>apply_commit\<close>: \<open>node\<close> applies a commit of its accepted history.
 
   The abstract model is split over four theories. This one defines the state and the \<open>transition\<close> relation, which
-  define the reachable states, and an induction principle for them (\<open>dynamic_reachable_induct_steps\<close>). \<open>Invariants\<close>
+  define the reachable states, and an induction principle for them (\<open>abstract_reachable_induct_steps\<close>). \<open>Invariants\<close>
   defines the invariants, which are named clauses about messages and node state, about published histories, and about elections,
-  and shows that each clause holds in every reachable state, next to its definition (the \<open>reachable_\<close> lemmas).
+  and shows that each clause holds in every reachable state, next to its definition (the \<open>_invariant\<close> lemmas).
   \<open>Commit_Safety\<close> proves the safety properties that follow (\<open>every_term_safe\<close> and the \<open>dynamic_\<close> theorems).
   \<open>Current_History\<close> proves a further invariant about the history that a leader is extending
   (\<open>current_published_history_ok\<close>), from which \<open>first_commit_quorums_agree\<close> follows.
@@ -358,20 +358,20 @@ lemma bootstrapped_publish_responses_sent [simp]: "publish_responses_sent bootst
 lemma bootstrapped_publications_committed [simp]: "publications_committed bootstrapped = {}"
   by (simp add: bootstrapped_def)
 
-inductive dynamic_reachable :: "abstract_state \<Rightarrow> bool" where
-  boot: "initial_configuration \<noteq> {} \<Longrightarrow> dynamic_reachable bootstrapped"
-| advance: "dynamic_reachable abstract_state \<Longrightarrow> transition 
+inductive abstract_reachable :: "abstract_state \<Rightarrow> bool" where
+  boot: "initial_configuration \<noteq> {} \<Longrightarrow> abstract_reachable bootstrapped"
+| advance: "abstract_reachable abstract_state \<Longrightarrow> transition 
                                                                          abstract_state
                                                                          next_abstract \<Longrightarrow>
-    dynamic_reachable next_abstract"
+    abstract_reachable next_abstract"
 
-lemma dynamic_reachable_nonempty: "dynamic_reachable abstract_state \<Longrightarrow> initial_configuration \<noteq> {}"
-  by (induction rule: dynamic_reachable.induct) auto
+lemma abstract_reachable_nonempty: "abstract_reachable abstract_state \<Longrightarrow> initial_configuration \<noteq> {}"
+  by (induction rule: abstract_reachable.induct) auto
 
 subsection \<open>Induction over the steps of a reachable state\<close>
 
 text \<open>
-  The induction principle for \<open>dynamic_reachable\<close> that splits into the base case and one case for each kind of
+  The induction principle for \<open>abstract_reachable\<close> that splits into the base case and one case for each kind of
   transition, so a proof by induction does not have to do a case analysis of \<open>transition\<close> itself. A step case has the
   state before the step (\<open>old_state\<close>), which is reachable and has the property, the guard of the transition, and the
   state after the step (\<open>new_state\<close>), given by the update that the transition makes, which is also reachable. These
@@ -379,13 +379,13 @@ text \<open>
   proof about a clause that needs another clause can use that clause of the new state as well as of the old.
 \<close>
 
-lemma dynamic_reachable_induct_steps
+lemma abstract_reachable_induct_steps
   [consumes 1, case_names boot start_join win_election publish accept commit apply_commit]:
-  assumes reachable: "dynamic_reachable state"
-  assumes on_boot: "\<lbrakk>initial_configuration \<noteq> {}; dynamic_reachable bootstrapped\<rbrakk> \<Longrightarrow> P bootstrapped"
+  assumes reachable: "abstract_reachable state"
+  assumes on_boot: "\<lbrakk>initial_configuration \<noteq> {}; abstract_reachable bootstrapped\<rbrakk> \<Longrightarrow> P bootstrapped"
   assumes on_start_join: "\<And>old_state new_state node candidate vote_term.
-    \<lbrakk>dynamic_reachable old_state;
-     dynamic_reachable new_state;
+    \<lbrakk>abstract_reachable old_state;
+     abstract_reachable new_state;
      P old_state;
      current_term_of old_state node < vote_term;
      new_state = old_state\<lparr>
@@ -395,8 +395,8 @@ lemma dynamic_reachable_induct_steps
                             (joins_sent old_state)
      \<rparr>\<rbrakk> \<Longrightarrow> P new_state"
   assumes on_win_election: "\<And>old_state new_state candidate voters.
-    \<lbrakk>dynamic_reachable old_state;
-     dynamic_reachable new_state;
+    \<lbrakk>abstract_reachable old_state;
+     abstract_reachable new_state;
      P old_state;
      0 < current_term_of old_state candidate;
      elections_won old_state (candidate, current_term_of old_state candidate) = None;
@@ -417,8 +417,8 @@ lemma dynamic_reachable_induct_steps
          \<rparr>)
      \<rparr>\<rbrakk> \<Longrightarrow> P new_state"
   assumes on_publish: "\<And>old_state new_state leader version new_config voters new_publication_history.
-    \<lbrakk>dynamic_reachable old_state;
-     dynamic_reachable new_state;
+    \<lbrakk>abstract_reachable old_state;
+     abstract_reachable new_state;
      P old_state;
      active_leader old_state leader;
      last_published_history_of old_state (leader, current_term_of old_state leader) = publications_accepted old_state leader;
@@ -444,8 +444,8 @@ lemma dynamic_reachable_induct_steps
      new_state = old_state\<lparr>publications_sent := insert new_publication_history (publications_sent old_state)\<rparr>\<rbrakk>
     \<Longrightarrow> P new_state"
   assumes on_accept: "\<And>old_state new_state node publication_history.
-    \<lbrakk>dynamic_reachable old_state;
-     dynamic_reachable new_state;
+    \<lbrakk>abstract_reachable old_state;
+     abstract_reachable new_state;
      P old_state;
      publication_history \<in> publications_sent old_state;
      term_of_tip_of publication_history = current_term_of old_state node;
@@ -457,8 +457,8 @@ lemma dynamic_reachable_induct_steps
        publish_responses_sent          := insert (node, publication_history) (publish_responses_sent old_state)
      \<rparr>\<rbrakk> \<Longrightarrow> P new_state"
   assumes on_commit: "\<And>old_state new_state leader publication_history.
-    \<lbrakk>dynamic_reachable old_state;
-     dynamic_reachable new_state;
+    \<lbrakk>abstract_reachable old_state;
+     abstract_reachable new_state;
      P old_state;
      active_leader old_state leader;
      publication_history = last_published_history_of old_state (leader, current_term_of old_state leader);
@@ -469,8 +469,8 @@ lemma dynamic_reachable_induct_steps
      new_state = old_state\<lparr>publications_committed := insert publication_history (publications_committed old_state)\<rparr>\<rbrakk>
     \<Longrightarrow> P new_state"
   assumes on_apply_commit: "\<And>old_state new_state node.
-    \<lbrakk>dynamic_reachable old_state;
-     dynamic_reachable new_state;
+    \<lbrakk>abstract_reachable old_state;
+     abstract_reachable new_state;
      P old_state;
      publications_accepted old_state node \<in> publications_committed old_state;
      term_of_tip_of (publications_accepted old_state node) = current_term_of old_state node;
@@ -480,11 +480,11 @@ lemma dynamic_reachable_induct_steps
      \<rparr>\<rbrakk> \<Longrightarrow> P new_state"
   shows "P state"
   using reachable
-proof (induction rule: dynamic_reachable.induct)
-  case boot with on_boot dynamic_reachable.boot show ?case by blast
+proof (induction rule: abstract_reachable.induct)
+  case boot with on_boot abstract_reachable.boot show ?case by blast
 next
   case (advance old_state new_state)
-  hence new_reachable: "dynamic_reachable new_state" by (blast intro: dynamic_reachable.advance)
+  hence new_reachable: "abstract_reachable new_state" by (blast intro: abstract_reachable.advance)
   from `transition old_state new_state` advance new_reachable on_start_join on_win_election on_publish on_accept on_commit on_apply_commit
   show ?case
     by (cases rule: transition.cases) metis+

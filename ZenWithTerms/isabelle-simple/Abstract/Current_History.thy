@@ -40,11 +40,11 @@ definition elections_term_bounded :: bool where
   "elections_term_bounded \<longleftrightarrow>
     (\<forall>node term. elections_won current_state (node, term) \<noteq> None \<longrightarrow> term \<le> current_term_of current_state node)"
 
-lemma reachable_elections_term_bounded:
-  assumes "dynamic_reachable current_state"
+lemma elections_term_bounded_invariant:
+  assumes "abstract_reachable current_state"
   shows "elections_term_bounded"
   using assms
-proof (induction rule: dynamic_reachable_induct_steps)
+proof (induction rule: abstract_reachable_induct_steps)
   case start_join
   thus ?case unfolding single_state.elections_term_bounded_def
     by (fastforce split: if_splits intro: order_trans less_imp_le)
@@ -59,8 +59,8 @@ definition current_published_history_published :: bool where
         current_published_history current_state node \<in> publications_sent current_state)"
 
 lemma current_published_history_publish:
-  assumes old_reachable: "dynamic_reachable old_state"
-  assumes new_reachable: "dynamic_reachable new_state"
+  assumes old_reachable: "abstract_reachable old_state"
+  assumes new_reachable: "abstract_reachable new_state"
   assumes tip: "last_published_history_of old_state (leader, current_term_of old_state leader) = parent"
   assumes new: "new_history = request # parent"
   assumes sent: "publications_sent new_state = insert new_history (publications_sent old_state)"
@@ -70,12 +70,12 @@ lemma current_published_history_publish:
   shows "current_published_history new_state leader = new_history"
 proof -
   have finite: "single_state.finite_publications old_state" and next_finite: "single_state.finite_publications new_state"
-    using old_reachable new_reachable by (blast dest: single_state.reachable_finite_publications)+
+    using old_reachable new_reachable by (blast dest: single_state.finite_publications_invariant)+
   have chain: "single_state.published_chain old_state" and next_chain: "single_state.published_chain new_state"
     and elected: "single_state.published_after_election old_state"
     and next_elected: "single_state.published_after_election new_state"
     using old_reachable new_reachable
-    by (blast dest: single_state.reachable_published_chain single_state.reachable_published_after_election)+
+    by (blast dest: single_state.published_chain_invariant single_state.published_after_election_invariant)+
   have extends: "\<And>history. ancestor_of history parent \<Longrightarrow> ancestor_of history new_history"
     using new by (simp add: suffix_Cons)
   have new_in: "new_history \<in> published_by new_state leader (current_term_of old_state leader)"
@@ -102,14 +102,14 @@ proof -
     using single_state.last_published_history_eq[OF next_finite next_chain next_elected new_in greatest] by (simp add: terms)
 qed
 
-lemma reachable_current_published_history_published:
-  assumes "dynamic_reachable current_state"
+lemma current_published_history_published_invariant:
+  assumes "abstract_reachable current_state"
   shows "current_published_history_published"
   using assms
-proof (induction rule: dynamic_reachable_induct_steps)
+proof (induction rule: abstract_reachable_induct_steps)
   case (start_join old_state new_state node candidate vote_term)
   have bounded: "single_state.elections_term_bounded old_state"
-    using start_join by (blast dest: single_state.reachable_elections_term_bounded)
+    using start_join by (blast dest: single_state.elections_term_bounded_invariant)
   have not_won: "elections_won old_state (node, vote_term) = None"
     using bounded start_join unfolding single_state.elections_term_bounded_def by fastforce
   have terms: "current_term_of new_state = (current_term_of old_state)(node := vote_term)"
@@ -140,12 +140,12 @@ proof (induction rule: dynamic_reachable_induct_steps)
 next
   case (win_election old_state new_state candidate voters)
   have elected: "single_state.published_after_election old_state"
-    using win_election by (blast dest: single_state.reachable_published_after_election)
+    using win_election by (blast dest: single_state.published_after_election_invariant)
   have base: "term_of_tip_of (publications_accepted old_state candidate) < current_term_of old_state candidate"
     using win_election
-    by (metis single_state.accepted_term_before_current_term single_state.reachable_accepted_history_published
-              single_state.reachable_accepted_term_current single_state.reachable_join_one_candidate_per_term
-              single_state.reachable_published_voted_quorum single_state.reachable_published_after_election)
+    by (metis single_state.accepted_term_before_current_term single_state.accepted_history_published_invariant
+              single_state.accepted_term_current_invariant single_state.join_one_candidate_per_term_invariant
+              single_state.published_voted_quorum_invariant single_state.published_after_election_invariant)
   have empty: "published_by old_state candidate (current_term_of old_state candidate) = {}"
     using elected win_election unfolding single_state.published_after_election_def published_by_def by fastforce
   have terms: "current_term_of new_state = current_term_of old_state" "publications_sent new_state = publications_sent old_state"
@@ -272,7 +272,7 @@ text \<open>
 \<close>
 
 lemma accept_at_current_published_history:
-  assumes reach: "dynamic_reachable current_state"
+  assumes reach: "abstract_reachable current_state"
   assumes local: "current_published_history_accepted"
   assumes published: "has_published_in_current_term node"
   assumes pub: "publication_history \<in> publications_sent current_state"
@@ -287,9 +287,9 @@ proof -
   let ?tip = "current_published_history current_state node"
   let ?first_history = "publications_accepted current_state node"
   obtain election other_election where certs: "elections_won current_state (node,?vote_term) = Some election" "elections_won current_state (owner_of_tip_of publication_history,?vote_term) = Some other_election"
-    using active published_after_election[OF reachable_published_after_election[OF reach] pub] same unfolding active_leader_def by auto
+    using active published_after_election[OF published_after_election_invariant[OF reach] pub] same unfolding active_leader_def by auto
   have node_fact: "node = owner_of_tip_of publication_history" by (rule dynamic_one_election_candidate_per_term[OF reach certs])
-  have pref: "ancestor_of publication_history ?tip" using published_ancestor_of_last_published[OF reachable_finite_publications[OF reach] reachable_published_chain[OF reach] reachable_published_after_election[OF reach] pub] node_fact same by simp
+  have pref: "ancestor_of publication_history ?tip" using published_ancestor_of_last_published[OF finite_publications_invariant[OF reach] published_chain_invariant[OF reach] published_after_election_invariant[OF reach] pub] node_fact same by simp
   have accepted: "?first_history = ?tip \<or> ?first_history = tl ?tip"
     by (rule current_published_history_accepted[OF local published])
   show ?thesis
@@ -298,19 +298,19 @@ proof -
     have "ancestor_of publication_history (tl ?tip)"
       using pref ne by (cases ?tip) (auto simp: suffix_Cons)
     with pref accepted have "ancestor_of publication_history ?first_history" by auto
-    from ancestor_of_sent[OF reachable_publications_parent_closed[OF reach] reachable_published_positions_advance[OF reach] accepted_history_published[OF reachable_accepted_history_published[OF reach], of node] this] inc
+    from ancestor_of_sent[OF publications_parent_closed_invariant[OF reach] published_positions_advance_invariant[OF reach] accepted_history_published[OF accepted_history_published_invariant[OF reach], of node] this] inc
     show False by auto
   qed
 qed
 
-lemma reachable_current_published_history_accepted:
-  assumes "dynamic_reachable current_state"
+lemma current_published_history_accepted_invariant:
+  assumes "abstract_reachable current_state"
   shows "current_published_history_accepted"
   using assms
-proof (induction rule: dynamic_reachable_induct_steps)
+proof (induction rule: abstract_reachable_induct_steps)
   case (start_join old_state new_state node candidate vote_term)
   have bounded: "single_state.elections_term_bounded old_state"
-    using start_join by (blast dest: single_state.reachable_elections_term_bounded)
+    using start_join by (blast dest: single_state.elections_term_bounded_invariant)
   have not_won: "elections_won old_state (node, vote_term) = None"
     using bounded start_join unfolding single_state.elections_term_bounded_def by fastforce
   have terms: "current_term_of new_state = (current_term_of old_state)(node := vote_term)"
@@ -343,12 +343,12 @@ proof (induction rule: dynamic_reachable_induct_steps)
 next
   case (win_election old_state new_state candidate voters)
   have elected: "single_state.published_after_election old_state"
-    using win_election by (blast dest: single_state.reachable_published_after_election)
+    using win_election by (blast dest: single_state.published_after_election_invariant)
   have base: "term_of_tip_of (publications_accepted old_state candidate) < current_term_of old_state candidate"
     using win_election
-    by (metis single_state.accepted_term_before_current_term single_state.reachable_accepted_history_published
-              single_state.reachable_accepted_term_current single_state.reachable_join_one_candidate_per_term
-              single_state.reachable_published_voted_quorum single_state.reachable_published_after_election)
+    by (metis single_state.accepted_term_before_current_term single_state.accepted_history_published_invariant
+              single_state.accepted_term_current_invariant single_state.join_one_candidate_per_term_invariant
+              single_state.published_voted_quorum_invariant single_state.published_after_election_invariant)
   have empty: "published_by old_state candidate (current_term_of old_state candidate) = {}"
     using elected win_election unfolding single_state.published_after_election_def published_by_def by fastforce
   have terms: "current_term_of new_state = current_term_of old_state" "publications_accepted new_state = publications_accepted old_state"
@@ -453,15 +453,15 @@ next
 qed (auto simp: single_state.current_published_history_accepted_def single_state.has_published_in_current_term_def
             active_leader_def)
 
-lemma reachable_current_published_history_ok:
-  assumes "dynamic_reachable current_state"
+lemma current_published_history_ok_invariant:
+  assumes "abstract_reachable current_state"
   shows "current_published_history_ok"
   unfolding current_published_history_ok_def
-  using reachable_elections_term_bounded[OF assms] reachable_current_published_history_published[OF assms]
-    reachable_current_published_history_accepted[OF assms] by blast
+  using elections_term_bounded_invariant[OF assms] current_published_history_published_invariant[OF assms]
+    current_published_history_accepted_invariant[OF assms] by blast
 
 theorem first_commit_quorums_agree:
-  assumes reach: "dynamic_reachable current_state"
+  assumes reach: "abstract_reachable current_state"
   assumes effective: "effective_config
                           (publications_committed current_state)
                           publication_history

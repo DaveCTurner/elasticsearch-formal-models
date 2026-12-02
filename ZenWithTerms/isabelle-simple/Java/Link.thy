@@ -258,14 +258,14 @@ text \<open>
 lemma durable_position:
   assumes "node_link initial_configuration abstract_state node node_memory_state"
     "publications_accepted abstract_state node \<noteq> []"
-    "abstract_model.dynamic_reachable initial_configuration abstract_state"
+    "abstract_model.abstract_reachable initial_configuration abstract_state"
   shows "last_accepted_position node_memory_state = position_of_tip_of (publications_accepted abstract_state node)"
 proof -
   have sent: "publications_accepted abstract_state node \<in> publications_sent abstract_state"
-    using single_state.accepted_history_published[OF single_state.reachable_accepted_history_published[OF assms(3)], of node] assms(2) by simp
+    using single_state.accepted_history_published[OF single_state.accepted_history_published_invariant[OF assms(3)], of node] assms(2) by simp
   have positive: "0 < term_of_tip_of (publications_accepted abstract_state node)"
-    by (rule publication_positive[OF single_state.reachable_empty_history_unpublished[OF assms(3)]
-          single_state.reachable_published_terms_positive[OF assms(3)] sent])
+    by (rule publication_positive[OF single_state.empty_history_unpublished_invariant[OF assms(3)]
+          single_state.published_terms_positive_invariant[OF assms(3)] sent])
   with node_linkD(4)[OF assms(1)] show ?thesis by (auto simp: normalized_def split: if_splits)
 qed
 
@@ -606,14 +606,14 @@ qed
 text \<open>No election has been won in a term that a node has not reached.\<close>
 
 lemma certificate_future:
-  assumes reaches: "abstract_model.dynamic_reachable initial_configuration abstract_state"
+  assumes reaches: "abstract_model.abstract_reachable initial_configuration abstract_state"
   assumes newer: "current_term_of abstract_state node < vote_term"
   shows "elections_won abstract_state (node, vote_term) = None"
 proof (rule ccontr)
   assume "elections_won abstract_state (node, vote_term) \<noteq> None"
   then have "vote_term \<le> current_term_of abstract_state node"
     using single_state.elections_term_bounded[OF single_state.current_published_history_ok_elections_term_bounded[OF
-        single_state.reachable_current_published_history_ok[OF reaches]]] by blast
+        single_state.current_published_history_ok_invariant[OF reaches]]] by blast
   with newer show False by simp
 qed
 
@@ -771,7 +771,7 @@ text \<open>
 locale simulation =
   fixes initial_configuration :: config and state :: "'v java_state" and abstract_state :: abstract_state
   assumes boot: "initial_configuration \<noteq> {}"
-  assumes reach: "abstract_model.dynamic_reachable initial_configuration abstract_state"
+  assumes reach: "abstract_model.abstract_reachable initial_configuration abstract_state"
   assumes link: "linked initial_configuration state abstract_state"
 
 context simulation
@@ -792,11 +792,11 @@ proof -
   obtain owner_election leader_election where votes:
     "elections_won abstract_state (owner_of_tip_of history, current_term_of abstract_state node) = Some owner_election"
     "elections_won abstract_state (node, current_term_of abstract_state node) = Some leader_election"
-    using single_state.published_after_election[OF single_state.reachable_published_after_election[OF reach] published] active same_term
+    using single_state.published_after_election[OF single_state.published_after_election_invariant[OF reach] published] active same_term
     unfolding abstract_model.active_leader_def by auto
   show "owner_of_tip_of history = node"
     by (rule single_state.dynamic_one_election_candidate_per_term[OF reach votes])
-  with single_state.published_ancestor_of_last_published[OF single_state.reachable_finite_publications[OF reach] single_state.reachable_published_chain[OF reach] single_state.reachable_published_after_election[OF reach] published] same_term
+  with single_state.published_ancestor_of_last_published[OF single_state.finite_publications_invariant[OF reach] single_state.published_chain_invariant[OF reach] single_state.published_after_election_invariant[OF reach] published] same_term
   show "ancestor_of history (abstract_model.current_published_history abstract_state node)" by simp
 qed
 
@@ -817,11 +817,11 @@ lemma older_tip_impossible:
 proof -
   have member: "abstract_model.current_published_history abstract_state node
                 \<in> insert [] (publications_sent abstract_state)"
-    using base single_state.accepted_history_published[OF single_state.reachable_accepted_history_published[OF reach], of node] by simp
+    using base single_state.accepted_history_published[OF single_state.accepted_history_published_invariant[OF reach], of node] by simp
   have "position_of_tip_of history
         \<le> position_of_tip_of (abstract_model.current_published_history abstract_state node)"
-    using single_state.ancestor_of_sent[OF single_state.reachable_publications_parent_closed[OF reach]
-        single_state.reachable_published_positions_advance[OF reach] member
+    using single_state.ancestor_of_sent[OF single_state.publications_parent_closed_invariant[OF reach]
+        single_state.published_positions_advance_invariant[OF reach] member
         current_publication_ancestor(2)[OF active published same_term]] by auto
   from position_term_mono[OF this] older same_term
   show False by simp

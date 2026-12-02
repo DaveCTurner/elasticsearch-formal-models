@@ -121,7 +121,7 @@ proof -
       have joint: "abstract_model.acknowledged_by_joint_quorum initial_configuration abstract_state ?published_history"
       proof (cases "?published_history \<in> publications_committed abstract_state")
         case True
-        from single_state.committed_acknowledged[OF single_state.reachable_committed_acknowledged[OF reach] True]
+        from single_state.committed_acknowledged[OF single_state.committed_acknowledged_invariant[OF reach] True]
         show ?thesis .
       next
         case False
@@ -259,12 +259,12 @@ proof -
           case real: True
           obtain committed_history where committed: "committed_history \<in> publications_committed abstract_state" and hk: "position_of_tip_of committed_history = position"
             using linkedD(3)[OF link sent] by auto
-          have pub: "committed_history \<in> publications_sent abstract_state" by (rule single_state.committed_published[OF single_state.reachable_committed_published[OF reach] committed])
-          have pos: "0 < position_term position" using publication_positive[OF single_state.reachable_empty_history_unpublished[OF reach] single_state.reachable_published_terms_positive[OF reach] pub] hk by simp
+          have pub: "committed_history \<in> publications_sent abstract_state" by (rule single_state.committed_published[OF single_state.committed_published_invariant[OF reach] committed])
+          have pos: "0 < position_term position" using publication_positive[OF single_state.empty_history_unpublished_invariant[OF reach] single_state.published_terms_positive_invariant[OF reach] pub] hk by simp
           have term_matches: "position_term position = current_term_of abstract_state node" using t0 node_linkD(1)[OF nl] by simp
           have match: "position_of_tip_of ?accepted_history = position"
             using node_linkD(4)[OF nl] position pos unfolding normalized_def by simp
-          have mem: "?accepted_history \<in> publications_sent abstract_state" using single_state.accepted_history_published[OF single_state.reachable_accepted_history_published[OF reach], of node] match pos by auto
+          have mem: "?accepted_history \<in> publications_sent abstract_state" using single_state.accepted_history_published[OF single_state.accepted_history_published_invariant[OF reach], of node] match pos by auto
           have same_h: "?accepted_history = committed_history" by (rule single_state.dynamic_unique_publication[OF reach mem pub]) (simp add: hk match)
           have ack: "?accepted_history \<in> publications_committed abstract_state" using same_h committed by simp
           have cur: "term_of_tip_of ?accepted_history = current_term_of abstract_state node" using match term_matches by simp
@@ -273,7 +273,7 @@ proof -
           have step: "abstract_model.transition initial_configuration abstract_state ?next_abstract_state"
             by (rule abstract_model.transition.apply_commit[OF ack cur])
           have nonempty: "last_accepted_configuration ?node_state \<noteq> {}"
-            using node_linkD(5)[OF nl] mem single_state.empty_history_unpublished[OF single_state.reachable_empty_history_unpublished[OF reach]] by auto
+            using node_linkD(5)[OF nl] mem single_state.empty_history_unpublished[OF single_state.empty_history_unpublished_invariant[OF reach]] by auto
           have cfg: "last_accepted_configuration ?node_state = config_of_tip_of initial_configuration ?accepted_history"
             by (rule node_linkD(6)[OF nl nonempty real])
           have known: "election_won ?node_state \<Longrightarrow> known_tip initial_configuration ?next_abstract_state node (?node_state\<lparr>last_committed_configuration := last_accepted_configuration ?node_state\<rparr>)"

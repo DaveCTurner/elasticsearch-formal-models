@@ -145,12 +145,12 @@ qed
 text \<open>
   \<open>unique_leader term\<close>: at most one node has won an election in \<open>term\<close>. Elections need a quorum of
   joins and a node only joins one candidate per term (\<open>join_one_candidate_per_term\<close>), so two winners in one term would need
-  an overlapping voter to have joined both; this is proved from that (\<open>reachable_term_safe\<close>).
+  an overlapping voter to have joined both; this is proved from that (\<open>safe_term_invariant\<close>).
 
   \<open>safe_term term\<close>: \<open>term\<close> cannot lose anything that has been committed in an earlier term. It has a
   unique leader, and every history published in \<open>term\<close> extends every history committed in an earlier term.
   This is the property that the main safety argument establishes for every term by strong induction on
-  the term (\<open>reachable_term_safe\<close>), and it is what \<open>earlier_ancestor\<close> assumes for all lower terms.
+  the term (\<open>safe_term_invariant\<close>), and it is what \<open>earlier_ancestor\<close> assumes for all lower terms.
 \<close>
 
 definition unique_leader :: "nat \<Rightarrow> bool" where
@@ -375,69 +375,69 @@ qed
 
 section \<open>Safety for reachable executions\<close>
 
-lemma reachable_term_safe:
-  assumes "dynamic_reachable current_state"
+lemma safe_term_invariant:
+  assumes "abstract_reachable current_state"
   shows "safe_term vote_term"
-  using reachable_join_position_covers_responses[OF assms]
-    reachable_join_one_candidate_per_term[OF assms]
-    reachable_publications_parent_closed[OF assms]
-    reachable_published_positions_advance[OF assms]
-    reachable_published_configurations_handed_over[OF assms]
-    reachable_committed_published[OF assms]
-    reachable_committed_acknowledged[OF assms]
-    reachable_finite_publications[OF assms]
-    reachable_published_chain[OF assms]
-    reachable_published_after_election[OF assms]
-    reachable_election_history_published[OF assms]
-    reachable_election_history_older[OF assms]
-    reachable_election_committed_configuration_effective[OF assms]
-    reachable_election_votes_committed_quorum[OF assms]
-    reachable_election_votes_accepted_quorum[OF assms]
-    reachable_election_votes_fresh[OF assms]
+  using join_position_covers_responses_invariant[OF assms]
+    join_one_candidate_per_term_invariant[OF assms]
+    publications_parent_closed_invariant[OF assms]
+    published_positions_advance_invariant[OF assms]
+    published_configurations_handed_over_invariant[OF assms]
+    committed_published_invariant[OF assms]
+    committed_acknowledged_invariant[OF assms]
+    finite_publications_invariant[OF assms]
+    published_chain_invariant[OF assms]
+    published_after_election_invariant[OF assms]
+    election_history_published_invariant[OF assms]
+    election_history_older_invariant[OF assms]
+    election_committed_configuration_effective_invariant[OF assms]
+    election_votes_committed_quorum_invariant[OF assms]
+    election_votes_accepted_quorum_invariant[OF assms]
+    election_votes_fresh_invariant[OF assms]
   by (blast intro: every_term_safe)
 
 theorem dynamic_one_election_candidate_per_term:
-  assumes "dynamic_reachable current_state"
+  assumes "abstract_reachable current_state"
     "elections_won current_state (candidate,vote_term) = Some election" "elections_won current_state (other_candidate,vote_term) = Some other_election"
   shows "candidate = other_candidate"
-  using reachable_term_safe[OF assms(1), of vote_term] assms(2,3)
+  using safe_term_invariant[OF assms(1), of vote_term] assms(2,3)
   unfolding safe_term_def unique_leader_def by blast
 
 theorem dynamic_unique_publication:
-  assumes reach: "dynamic_reachable current_state"
+  assumes reach: "abstract_reachable current_state"
   assumes pub: "first_history \<in> publications_sent current_state" "second_history \<in> publications_sent current_state"
   assumes position: "position_of_tip_of first_history = position_of_tip_of second_history"
   shows "first_history = second_history"
 proof -
-  have unique: "unique_leader (term_of_tip_of first_history)" using reachable_term_safe[OF reach, of "term_of_tip_of first_history"]
+  have unique: "unique_leader (term_of_tip_of first_history)" using safe_term_invariant[OF reach, of "term_of_tip_of first_history"]
     unfolding safe_term_def by simp
-  from same_term_comparable[OF reachable_finite_publications[OF reach] reachable_published_chain[OF reach] reachable_published_after_election[OF reach] unique pub] position
+  from same_term_comparable[OF finite_publications_invariant[OF reach] published_chain_invariant[OF reach] published_after_election_invariant[OF reach] unique pub] position
   have "ancestor_of first_history second_history \<or> ancestor_of second_history first_history" by simp
-  with ancestor_of_sent[OF reachable_publications_parent_closed[OF reach] reachable_published_positions_advance[OF reach], of first_history second_history] ancestor_of_sent[OF reachable_publications_parent_closed[OF reach] reachable_published_positions_advance[OF reach], of second_history first_history] pub position
+  with ancestor_of_sent[OF publications_parent_closed_invariant[OF reach] published_positions_advance_invariant[OF reach], of first_history second_history] ancestor_of_sent[OF publications_parent_closed_invariant[OF reach] published_positions_advance_invariant[OF reach], of second_history first_history] pub position
   show ?thesis by auto
 qed
 
 theorem dynamic_committed_states_form_chain:
-  assumes reach: "dynamic_reachable current_state"
+  assumes reach: "abstract_reachable current_state"
   assumes commits: "first_history \<in> publications_committed current_state" "second_history \<in> publications_committed current_state"
   shows "ancestor_of first_history second_history \<or> ancestor_of second_history first_history"
 proof -
   have pub: "first_history \<in> publications_sent current_state" "second_history \<in> publications_sent current_state"
-    using committed_published[OF reachable_committed_published[OF reach] commits(1)] committed_published[OF reachable_committed_published[OF reach] commits(2)] by auto
+    using committed_published[OF committed_published_invariant[OF reach] commits(1)] committed_published[OF committed_published_invariant[OF reach] commits(2)] by auto
   consider (earlier) "term_of_tip_of first_history < term_of_tip_of second_history" | (same) "term_of_tip_of first_history = term_of_tip_of second_history" | (later) "term_of_tip_of second_history < term_of_tip_of first_history" by linarith
   then show ?thesis
   proof cases
     case earlier
-    then show ?thesis using reachable_term_safe[OF reach, of "term_of_tip_of second_history"] commits(1) pub(2)
+    then show ?thesis using safe_term_invariant[OF reach, of "term_of_tip_of second_history"] commits(1) pub(2)
       unfolding safe_term_def by blast
   next
     case same
-    have "unique_leader (term_of_tip_of first_history)" using reachable_term_safe[OF reach, of "term_of_tip_of first_history"]
+    have "unique_leader (term_of_tip_of first_history)" using safe_term_invariant[OF reach, of "term_of_tip_of first_history"]
       unfolding safe_term_def by simp
-    then show ?thesis by (rule same_term_comparable[OF reachable_finite_publications[OF reach] reachable_published_chain[OF reach] reachable_published_after_election[OF reach] _ pub same])
+    then show ?thesis by (rule same_term_comparable[OF finite_publications_invariant[OF reach] published_chain_invariant[OF reach] published_after_election_invariant[OF reach] _ pub same])
   next
     case later
-    then show ?thesis using reachable_term_safe[OF reach, of "term_of_tip_of first_history"] commits(2) pub(1)
+    then show ?thesis using safe_term_invariant[OF reach, of "term_of_tip_of first_history"] commits(2) pub(1)
       unfolding safe_term_def by blast
   qed
 qed

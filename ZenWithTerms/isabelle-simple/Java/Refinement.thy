@@ -164,17 +164,17 @@ end
 
 theorem java_dynamic_refinement:
   assumes reach: "java_reachable initial_configuration initial_value versions state"
-  shows "\<exists>abstract_state. abstract_model.dynamic_reachable initial_configuration abstract_state
+  shows "\<exists>abstract_state. abstract_model.abstract_reachable initial_configuration abstract_state
                           \<and> linked initial_configuration state abstract_state"
   using reach
 proof (induction rule: java_reachable.induct)
   case init
   show ?case by (intro exI[of _ "abstract_model.bootstrapped initial_configuration"] conjI)
-      (rule abstract_model.dynamic_reachable.boot[OF init.hyps(2)], rule linked_initial)
+      (rule abstract_model.abstract_reachable.boot[OF init.hyps(2)], rule linked_initial)
 next
   case (advance state action)
   then obtain abstract_state where abstract_state:
-    "abstract_model.dynamic_reachable initial_configuration abstract_state"
+    "abstract_model.abstract_reachable initial_configuration abstract_state"
     "linked initial_configuration state abstract_state" by blast
   show ?case
   proof (cases "java_call state action = state")
@@ -183,15 +183,15 @@ next
   next
     case False
     have nonempty: "initial_configuration \<noteq> {}"
-      using abstract_state(1) abstract_model.dynamic_reachable_nonempty by blast
+      using abstract_state(1) abstract_model.abstract_reachable_nonempty by blast
     interpret simulation initial_configuration state abstract_state by (unfold_locales; fact)
     from simulate_call[OF advance.hyps(2)[rule_format, OF False]]
     obtain next_abstract_state where
       step: "next_abstract_state = abstract_state
              \<or> abstract_model.transition initial_configuration abstract_state next_abstract_state"
       and link: "linked initial_configuration (java_call state action) next_abstract_state" by blast
-    have "abstract_model.dynamic_reachable initial_configuration next_abstract_state"
-      using abstract_state(1) step by (auto intro: abstract_model.dynamic_reachable.advance)
+    have "abstract_model.abstract_reachable initial_configuration next_abstract_state"
+      using abstract_state(1) step by (auto intro: abstract_model.abstract_reachable.advance)
     with link show ?thesis by blast
   qed
 qed

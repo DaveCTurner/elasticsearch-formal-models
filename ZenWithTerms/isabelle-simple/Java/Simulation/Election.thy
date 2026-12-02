@@ -509,11 +509,11 @@ proof -
           < current_term_of abstract_state candidate"
       proof -
         show ?thesis
-          by (rule single_state.accepted_term_before_current_term[OF single_state.reachable_accepted_history_published[OF reach]
-            single_state.reachable_accepted_term_current[OF reach]
-            single_state.reachable_join_one_candidate_per_term[OF reach]
-            single_state.reachable_published_voted_quorum[OF reach]
-            single_state.reachable_published_after_election[OF reach]
+          by (rule single_state.accepted_term_before_current_term[OF single_state.accepted_history_published_invariant[OF reach]
+            single_state.accepted_term_current_invariant[OF reach]
+            single_state.join_one_candidate_per_term_invariant[OF reach]
+            single_state.published_voted_quorum_invariant[OF reach]
+            single_state.published_after_election_invariant[OF reach]
             started none quorums(2) votes])
       qed
       have nothing_published:
@@ -523,7 +523,7 @@ proof -
              (current_term_of abstract_state candidate)
          =
           {}"
-        using single_state.published_after_election[OF single_state.reachable_published_after_election[OF reach]]
+        using single_state.published_after_election[OF single_state.published_after_election_invariant[OF reach]]
           none
         unfolding abstract_model.published_by_def by fastforce
       have next_tip: "abstract_model.last_published_history_of
@@ -555,7 +555,7 @@ proof -
                            (publications_committed ?next_abstract_state)
                            (abstract_model.current_published_history ?next_abstract_state candidate)
                            (last_committed_configuration_of ?next_abstract_state candidate)"
-        using single_state.committed_configuration_effective[OF single_state.reachable_committed_configuration_effective[OF reach], of candidate] next_tip by simp
+        using single_state.committed_configuration_effective[OF single_state.committed_configuration_effective_invariant[OF reach], of candidate] next_tip by simp
       have new_candidate_link: "node_link initial_configuration ?next_abstract_state candidate ?new_candidate_state"
       proof -
         have persisted: "persisted_link initial_configuration ?next_abstract_state candidate ?new_candidate_state"
@@ -592,7 +592,7 @@ proof -
           history: "history \<in> publications_sent abstract_state" "owner_of_tip_of history = candidate"
             "position_of_tip_of history = last_published_position ?candidate_state"
           by auto
-        from single_state.published_after_election[OF single_state.reachable_published_after_election[OF reach] history(1)] history(2,3) none
+        from single_state.published_after_election[OF single_state.published_after_election_invariant[OF reach] history(1)] history(2,3) none
           node_linkD(1)[OF candidate_link]
         show False by auto
       qed

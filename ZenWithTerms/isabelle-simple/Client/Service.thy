@@ -193,7 +193,7 @@ inductive service_reachable :: "('task, 'v) service_state \<Rightarrow> bool" wh
                            task)"
 
 lemma unique_by_position:
-  assumes "dynamic_reachable abstract_state"
+  assumes "abstract_reachable abstract_state"
   assumes "first_history \<in> publications_sent abstract_state" "second_history \<in> publications_sent abstract_state"
   assumes "position_of_tip_of first_history = position_of_tip_of second_history"
   shows "first_history = second_history"
@@ -207,7 +207,7 @@ text \<open>
 definition service_invariant :: "('task, 'v) service_state \<Rightarrow> bool" where
   "service_invariant service \<longleftrightarrow>
     linked initial_configuration (service_java service) (service_abstract service)
-    \<and> dynamic_reachable (service_abstract service)
+    \<and> abstract_reachable (service_abstract service)
     \<and> client_reachable (client_of service)"
 
 lemma move_task_at[simp]: "service_task_at (service_move service next_java next_abstract) position = service_task_at service position"
@@ -304,7 +304,7 @@ proof -
   show ?thesis unfolding service_invariant_def service_state.select_convs
   proof (intro conjI)
     show "linked initial_configuration (java_initial initial_value versions) bootstrapped" by (rule linked_initial)
-    show "dynamic_reachable bootstrapped" by (rule dynamic_reachable.boot[OF assms])
+    show "abstract_reachable bootstrapped" by (rule abstract_reachable.boot[OF assms])
     show "client_reachable (client_of \<lparr>
       service_java       = java_initial initial_value versions,
       service_abstract   = bootstrapped,
@@ -390,10 +390,10 @@ proof (cases "next_abstract = service_abstract service")
 next
   case False
   with step have step: "transition (service_abstract service) next_abstract" by simp
-  from inv have reach: "dynamic_reachable (service_abstract service)"
+  from inv have reach: "abstract_reachable (service_abstract service)"
     and client_ok: "client_reachable (client_of service)"
     unfolding service_invariant_def by blast+
-  have next_reach: "dynamic_reachable next_abstract" by (rule dynamic_reachable.advance[OF reach step])
+  have next_reach: "abstract_reachable next_abstract" by (rule abstract_reachable.advance[OF reach step])
   have "client_step (client_of service) (client_of (service_move service next_java next_abstract))"
   proof (rule client_step.step_system)
     show "transition (system (client_of service)) (system (client_of (service_move
@@ -600,11 +600,11 @@ lemma service_invariant_publish:
                                 base
                                 task)"
 proof -
-  from inv have reach: "dynamic_reachable (service_abstract service)"
+  from inv have reach: "abstract_reachable (service_abstract service)"
     and client_ok: "client_reachable (client_of service)"
     unfolding service_invariant_def by blast+
   have changed: "next_abstract \<noteq> service_abstract service" using new sent by auto
-  have next_reach: "dynamic_reachable next_abstract" by (rule dynamic_reachable.advance[OF reach step])
+  have next_reach: "abstract_reachable next_abstract" by (rule abstract_reachable.advance[OF reach step])
   let ?next = "service_publish service next_java next_abstract new_term version new_value base task"
   have sent_new: "publications_sent next_abstract - publications_sent (service_abstract service) = {new_history}"
     using new sent by auto
@@ -762,11 +762,11 @@ proof (cases "java_call (service_java service) action = service_java service")
 next
   case False
   from service_reachable_invariant[OF running] have inv: "service_invariant service" .
-  then have reach_abstract: "dynamic_reachable (service_abstract service)"
+  then have reach_abstract: "abstract_reachable (service_abstract service)"
     and link: "linked initial_configuration (service_java service) (service_abstract service)"
     unfolding service_invariant_def by blast+
   interpret simulation initial_configuration "service_java service" "service_abstract service"
-    by (unfold_locales) (use dynamic_reachable_nonempty[OF reach_abstract] reach_abstract link in auto)
+    by (unfold_locales) (use abstract_reachable_nonempty[OF reach_abstract] reach_abstract link in auto)
   from simulate_call[OF contract[rule_format, OF False]]
   obtain next_abstract where
     all: "(next_abstract = service_abstract service
@@ -831,11 +831,11 @@ theorem service_call_publish_possible:
                         \<and> service_java next_service = java_call (service_java service) action"
 proof -
   from service_reachable_invariant[OF running] have inv: "service_invariant service" .
-  then have reach_abstract: "dynamic_reachable (service_abstract service)"
+  then have reach_abstract: "abstract_reachable (service_abstract service)"
     and link: "linked initial_configuration (service_java service) (service_abstract service)"
     unfolding service_invariant_def by blast+
   interpret simulation initial_configuration "service_java service" "service_abstract service"
-    by (unfold_locales) (use dynamic_reachable_nonempty[OF reach_abstract] reach_abstract link in auto)
+    by (unfold_locales) (use abstract_reachable_nonempty[OF reach_abstract] reach_abstract link in auto)
   from simulate_handle_client_value[OF contract[unfolded action]] changed action
   obtain next_abstract new_history where
     step: "next_abstract = service_abstract service
@@ -861,22 +861,22 @@ text \<open>
 \<close>
 
 lemma sent_positive:
-  assumes reach: "dynamic_reachable abstract_state"
+  assumes reach: "abstract_reachable abstract_state"
   assumes sent: "history \<in> publications_sent abstract_state"
   shows "0 < term_of_tip_of history"
 proof -
   show ?thesis
-    by (rule publication_positive[OF single_state.reachable_empty_history_unpublished[OF reach]
-          single_state.reachable_published_terms_positive[OF reach] sent])
+    by (rule publication_positive[OF single_state.empty_history_unpublished_invariant[OF reach]
+          single_state.published_terms_positive_invariant[OF reach] sent])
 qed
 
 lemma accepted_sent:
-  assumes reach: "dynamic_reachable abstract_state"
+  assumes reach: "abstract_reachable abstract_state"
   assumes accepted: "publications_accepted abstract_state node \<noteq> []"
   shows "publications_accepted abstract_state node \<in> publications_sent abstract_state"
 proof -
   show ?thesis
-    using single_state.accepted_history_published[OF single_state.reachable_accepted_history_published[OF reach],
+    using single_state.accepted_history_published[OF single_state.accepted_history_published_invariant[OF reach],
         of node] accepted by simp
 qed
 
@@ -889,7 +889,7 @@ text \<open>
 
 lemma node_value:
   assumes link: "linked initial_configuration java abstract_state"
-  assumes reach: "dynamic_reachable abstract_state"
+  assumes reach: "abstract_reachable abstract_state"
   assumes published: "values_published initial_value java"
   assumes zero: "value_at position_zero = initial_value"
   assumes messages: "\<forall>destination request published_value.
@@ -1177,9 +1177,9 @@ proof -
                    (last_accepted_value ?leader_memory)
                    task"
   from inv have old_link: "linked initial_configuration ?java ?abstract"
-    and old_reach: "dynamic_reachable ?abstract"
+    and old_reach: "abstract_reachable ?abstract"
     unfolding service_invariant_def by blast+
-  have next_reach: "dynamic_reachable next_abstract" by (rule dynamic_reachable.advance[OF old_reach step])
+  have next_reach: "abstract_reachable next_abstract" by (rule abstract_reachable.advance[OF old_reach step])
   from value_inv have published: "values_published initial_value ?java"
     and zero: "service_value_at service position_zero = initial_value"
     and messages: "message_values service" unfolding value_invariant_def by blast+
@@ -1260,7 +1260,7 @@ proof -
         have request_differs: "publication_position request \<noteq> ?position"
           using others_differ[of "request # parent"] facts(3) by simp
         have closed: "parent_closed (publications_sent ?abstract)"
-          by (rule single_state.publications_parent_closed[OF single_state.reachable_publications_parent_closed[OF old_reach]])
+          by (rule single_state.publications_parent_closed[OF single_state.publications_parent_closed_invariant[OF old_reach]])
         have parent_member: "parent \<in> insert [] (publications_sent ?abstract)"
           using closed facts(3) unfolding parent_closed_def by blast
         have parent_differs: "position_of_tip_of parent \<noteq> ?position" by (rule others_differ[OF parent_member])
@@ -1378,7 +1378,7 @@ theorem service_published_value:
          = apply_updates update (tasks_of (client_of service) (request # parent)) initial_value"
 proof -
   from service_reachable_invariant[OF running] have inv: "service_invariant service" .
-  then have reach: "dynamic_reachable (service_abstract service)" unfolding service_invariant_def by blast
+  then have reach: "abstract_reachable (service_abstract service)" unfolding service_invariant_def by blast
   from service_reachable_value_invariant[OF running]
   have zero: "service_value_at service position_zero = initial_value"
     and messages: "message_values service" unfolding value_invariant_def by blast+
@@ -1432,7 +1432,7 @@ proof -
           have parent_sent: "parent \<in> publications_sent (service_abstract service)"
           proof -
             have closed: "parent_closed (publications_sent (service_abstract service))"
-              by (rule single_state.publications_parent_closed[OF single_state.reachable_publications_parent_closed[OF reach]])
+              by (rule single_state.publications_parent_closed[OF single_state.publications_parent_closed_invariant[OF reach]])
             from closed sent have "parent \<in> insert [] (publications_sent (service_abstract service))"
               unfolding parent_closed_def by blast
             with nonempty show ?thesis by simp
@@ -1471,7 +1471,7 @@ theorem service_node_value:
         initial_value"
 proof -
   from service_reachable_invariant[OF running] have inv: "service_invariant service" .
-  then have reach: "dynamic_reachable (service_abstract service)"
+  then have reach: "abstract_reachable (service_abstract service)"
     and link: "linked initial_configuration (service_java service) (service_abstract service)"
     unfolding service_invariant_def by blast+
   from service_reachable_value_invariant[OF running]

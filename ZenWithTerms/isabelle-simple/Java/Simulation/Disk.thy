@@ -176,14 +176,14 @@ proof -
       with key have "position_of_tip_of (publications_accepted abstract_state node) = last_accepted_position ?disk_node_state" by simp
       moreover have "publications_accepted abstract_state node \<noteq> []"
         using False key by (auto simp: normalized_def split: if_splits)
-      ultimately show ?thesis using single_state.accepted_history_published[OF single_state.reachable_accepted_history_published[OF reach], of node] by auto
+      ultimately show ?thesis using single_state.accepted_history_published[OF single_state.accepted_history_published_invariant[OF reach], of node] by auto
     qed
     moreover have "position_term (last_accepted_position ?disk_node_state) \<le> current_term ?disk_node_state"
     proof -
       have "position_term (last_accepted_position ?disk_node_state) = term_of_tip_of (publications_accepted abstract_state node)"
         using arg_cong[where f = position_term, OF key] by simp
       then show ?thesis
-        using single_state.accepted_term_current[OF single_state.reachable_accepted_term_current[OF reach], of node] node_linkD(1)[OF disk] by auto
+        using single_state.accepted_term_current[OF single_state.accepted_term_current_invariant[OF reach], of node] node_linkD(1)[OF disk] by auto
     qed
     ultimately show "memory_link abstract_state ?disk_node_state ?disk_node_state" using new_role unfolding memory_link_def
       by (simp add: memory_of_disk_def)

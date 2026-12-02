@@ -49,20 +49,20 @@ text \<open>
 
 definition linked_abstract_state :: abstract_state where
   "linked_abstract_state =
-    (SOME abstract_state. abstract_model.dynamic_reachable initial_configuration abstract_state
+    (SOME abstract_state. abstract_model.abstract_reachable initial_configuration abstract_state
      \<and> linked initial_configuration state abstract_state)"
 
 lemma linked_abstract_state:
-  shows "abstract_model.dynamic_reachable initial_configuration linked_abstract_state"
+  shows "abstract_model.abstract_reachable initial_configuration linked_abstract_state"
     and "linked initial_configuration state linked_abstract_state"
 proof -
-  have "\<exists>abstract_state. abstract_model.dynamic_reachable initial_configuration abstract_state
+  have "\<exists>abstract_state. abstract_model.abstract_reachable initial_configuration abstract_state
                          \<and> linked initial_configuration state abstract_state"
     using java_dynamic_refinement[OF reach] by blast
-  then have "abstract_model.dynamic_reachable initial_configuration linked_abstract_state
+  then have "abstract_model.abstract_reachable initial_configuration linked_abstract_state
              \<and> linked initial_configuration state linked_abstract_state"
     unfolding linked_abstract_state_def by (rule someI_ex)
-  then show "abstract_model.dynamic_reachable initial_configuration linked_abstract_state"
+  then show "abstract_model.abstract_reachable initial_configuration linked_abstract_state"
     "linked initial_configuration state linked_abstract_state" by simp_all
 qed
 
@@ -144,8 +144,8 @@ proof -
   obtain election_1 election_2 where
     "elections_won linked_abstract_state (publication_owner publication_1, position_term (publication_position publication_1)) = Some election_1"
     "elections_won linked_abstract_state (publication_owner publication_2, position_term (publication_position publication_1)) = Some election_2"
-    using single_state.published_after_election[OF single_state.reachable_published_after_election[OF linked_abstract_state(1)] histories(1)]
-      single_state.published_after_election[OF single_state.reachable_published_after_election[OF linked_abstract_state(1)] histories(2)] same_term by auto
+    using single_state.published_after_election[OF single_state.published_after_election_invariant[OF linked_abstract_state(1)] histories(1)]
+      single_state.published_after_election[OF single_state.published_after_election_invariant[OF linked_abstract_state(1)] histories(2)] same_term by auto
   then show ?thesis
     by (rule single_state.dynamic_one_election_candidate_per_term[OF linked_abstract_state(1)])
 qed
@@ -186,7 +186,7 @@ proof -
   obtain committed_history where committed_history: "committed_history \<in> publications_committed linked_abstract_state"
     and committed_position: "position_of_tip_of committed_history = publication_position request" by auto
   have sent: "committed_history \<in> publications_sent linked_abstract_state"
-    by (rule single_state.committed_published[OF single_state.reachable_committed_published[OF linked_abstract_state(1)] committed_history])
+    by (rule single_state.committed_published[OF single_state.committed_published_invariant[OF linked_abstract_state(1)] committed_history])
   have "committed_history = request # parent"
     by (rule single_state.dynamic_unique_publication[OF linked_abstract_state(1) sent parent_history])
        (simp add: committed_position)
