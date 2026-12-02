@@ -8,7 +8,7 @@ the entry's trace and is not kept as a separate model.
 
 The table below is the summary; the entries follow. Entries marked *candidate* are suspicions
 or traces from the model, checked against the Java by reading only (never run). JAVA-6, JAVA-8, JAVA-9,
-JAVA-10, JAVA-15 and JAVA-16 are confirmed by the maintainer or reported upstream. Which of them the proofs depend on
+JAVA-10, JAVA-14, JAVA-15, JAVA-16 and JAVA-17 are confirmed by the maintainer or reported upstream. Which of them the proofs depend on
 is the third column of the table (the assumption number is in the README, section 5), and the questions
 for the maintainer are `doc/questions-for-maintainer.md`.
 
@@ -27,10 +27,10 @@ for the maintainer are `doc/questions-for-maintainer.md`.
 | JAVA-11 | A delete survives loss and regain of mastership | not an issue (maintainer: intentional) | none | takeover |
 | JAVA-12 | Create data not checked against the repository metadata | candidate, maintainer confirms genuine; not reported | A25: Java fix assumed | A11, DC-G2, DC-G6 |
 | JAVA-13 | A restore starts on data a failed delete superseded | candidate (Q4) | A13 | in-use rule RS-G2 |
-| JAVA-14 | Snapshot name checked at start, not at finalize | candidate (Q5) | A14 | unique names in the data |
+| JAVA-14 | Snapshot name checked at start, not at finalize | confirmed (maintainer), raised on #168223 (Q5) | A14 | unique names in the data |
 | JAVA-15 | A root generation re-created with other content | confirmed, reported upstream, #168440 | A18: Java fix assumed (the reader re-lists after its read) | RR-G2, remote reader |
 | JAVA-16 | Takeover during a finalize resets a shard generation | reported upstream with a reproducing test, #168223 (Q8) | A21 | every snapshot stays restorable |
-| JAVA-17 | Finalize rewrites `snap-S`/`meta-S`; file-store overwrite deletes first | candidate (Q9) | A23 | restorability on the file store |
+| JAVA-17 | Finalize rewrites `snap-S`/`meta-S`; file-store overwrite deletes first | confirmed (maintainer), raised on #168223 (Q9) | A23 | restorability on the file store |
 | JAVA-18 | A create or clone keeps an older repository format across a delete | candidate (Q10), reading only | A24 | root faithful to what snapshots wrote |
 
 Elasticsearch commit examined: `305a80f1d289cbe341f93bd2719ffbc873b6b5ce` (2026-11-27, branch `reviews/2026/11/27/lkts/fix_166034`; snapshot code identical to `main` at `0fe71f7576f302c7f66259efcbbf91cc71c7f7f0`).
@@ -212,12 +212,12 @@ Elasticsearch commit examined: `305a80f1d289cbe341f93bd2719ffbc873b6b5ce` (2026-
 
 ### JAVA-14: The snapshot name is checked when a create starts and not when it finalizes, so two snapshots of one name can reach the repository data after an ambiguous finalize
 
-- Status: candidate, found by the model in M7.1 and checked against the Java by reading (not run, not reported upstream, not confirmed by the maintainers). Related to JAVA-6 and Q1, Q3, Q5 in `doc/questions-for-maintainer.md`.
+- Status: confirmed by the maintainer and raised upstream in a comment on #168223 (https://github.com/elastic/elasticsearch/issues/168223#issuecomment-7350783359); not filed as its own issue. Found by the model in M7.1 and checked against the Java by reading (not run). Related to JAVA-6 and Q1, Q3, Q5 in `doc/questions-for-maintainer.md`.
 - Property affected: unique snapshot names in the repository data (`inj_on snapshot_name_of (snapshots data)`, used by `delete_data_sound`); a delete by name; `created_snapshot_restorable` is not affected (each snapshot stays restorable).
 - Java location (checkout `0fe71f7576f3`): `SnapshotsServiceUtils.ensureSnapshotNameAvailableInRepo` (line 133) is called from `SnapshotsService.createSnapshot` (lines 457 and 2132), against the `RepositoryData` captured with the create task and the entries of `SnapshotsInProgress` (`ensureSnapshotNameNotRunning`, line 96). `RepositoryData.addSnapshot` (line 351) is idempotent by snapshot UUID only (line 358) and checks no name. Nothing in the finalize path rechecks the name against the data it is about to extend.
 - Trace: (1) a create of name `N` finalizes; its root write lands but reports failure (an ambiguous write), the finalize fails and the entry is removed; the safe generation stays `g`. (2) A second create of name `N` is admitted: `N` is not in the safe data and no entry has it. (3) The next root write resolves the generation (JAVA-6) and adopts the first create's root, whose data contains `N`. The second create's entry is re-based onto the adopted generation. (4) The second create finalizes: `addSnapshot` adds its snapshot (a different UUID) to the data that already contains the first `N`. The data holds two snapshots named `N`.
 - Why it matters: a repository with two snapshots of one name: deleting or restoring by name is ambiguous (the Java resolves a name to the snapshot ids that match it), and the model's `delete_data_sound` fails. Not a loss of data.
-- Proposed fix: check the name against the data when the finalize builds the new data (fail the finalize if a snapshot of that name exists), or make the create refuse a name that an unresolved root may adopt.
+- Proposed fix (as raised on #168223): the finalize validates against the latest `RepositoryData` it read, and fails if that data already contains a snapshot with the same name and a different UUID (the same UUID is the idempotent case and must not fail). The alternative, making the create refuse a name that an unresolved root may adopt, is what the model assumes (A14).
 - Model: assumption A14 (README section 5): `create_name_ok` also refuses the name of a snapshot in `system_unresolved` (the data of a root blob above the safe generation). Candidate fix on the Java side is the second proposal above.
 
 ### JAVA-15: A root generation number can be re-created with different content after its blob was removed, so a remote reader can read data that its listing did not show
@@ -243,12 +243,12 @@ Elasticsearch commit examined: `305a80f1d289cbe341f93bd2719ffbc873b6b5ce` (2026-
 
 ### JAVA-17: The finalize rewrites `snap-S` and `meta-S` before it looks at whether the data already lists S, and the file store's overwrite deletes before it writes, so a listed snapshot can lose its blobs
 
-- Status: candidate, found by the model in M12.2 and checked against the Java by reading (not run, not reported upstream, not confirmed by the maintainers). Related to JAVA-4 (partial blobs under a final name), JAVA-5 (overwrite on the file store), JAVA-6 and Q9 in `doc/questions-for-maintainer.md`. File-system container only; the cloud stores replace an object atomically.
+- Status: confirmed by the maintainer and raised upstream in a comment on #168223 (https://github.com/elastic/elasticsearch/issues/168223#issuecomment-7350783359); not filed as its own issue. Found by the model in M12.2 and checked against the Java by reading (not run). Related to JAVA-4 (partial blobs under a final name), JAVA-5 (overwrite on the file store), JAVA-6 and Q9 in `doc/questions-for-maintainer.md`. File-system container only; the cloud stores replace an object atomically.
 - Property affected: every snapshot of the repository data stays restorable (`repository_never_corrupted`, restore guarantee RS-G2): a snapshot listed in the data whose `snap-S` or `meta-S` blob is missing or short cannot be restored.
 - Java location (checkout `305a80f1d289`; files unchanged at `0fe71f7576f3`): `ChecksumBlobStoreFormat.write` (356-366: `writeMetadataBlob` with `failIfAlreadyExists=false`, `atomic=false`), `FsBlobContainer.writeToPath` (289-308: opens the final path with `CREATE_NEW`; on `FileAlreadyExistsException` with `failIfAlreadyExists=false` it deletes the blob and writes a new one under the final name, no temporary file), `BlobStoreRepository.finalizeSnapshot` (1974-2100: reads the repository data at 1974, writes `meta-S` at 2015 and `snap-S` at 2085, then `writeIndexGen` at 2100; `RepositoryData.addSnapshot` returns the data unchanged for a listed id only after the writes).
 - Trace: (1) a master finalizes S; its root write `index-N` lands late, after the master was deposed. (2) The new master starts unclean; the data it reads or the JAVA-6 resolution adopts is the generation `N`, which lists S. (3) The cluster state still has S's entry, so the new master finalizes S again: it rewrites `snap-S` and `meta-S` first, each as delete then write under the final name. (4) A restore or a remote read of S in that window finds the blob absent or short and fails; a write that fails after the delete (I/O error, node stop) leaves the blob missing or short for good. S is listed in the data and cannot be restored.
 - Why it matters: the data is not corrupted by the rewrite itself on the cloud stores, but on the file store a failure in the window destroys a blob of a snapshot that clients can already see, with no copy to recover from.
-- Proposed fix: write these blobs through a temporary file and an atomic move, or skip the writes when the data the finalize read already lists S.
+- Proposed fix (as raised on #168223): after a failover the finalize re-reads `RepositoryData`; if S is already finalized in the latest root and its shard generations match the entry's, it does no repository writes and finishes the `ClusterState` updates (the entry removal and the response). Where the shard generations differ, that is JAVA-16 (#168223 itself). Alternative, a smaller change: write `snap-S` and `meta-S` through `writeMetadataBlob(..., atomic = true)` (a temporary file and an atomic move) so the rewrite is never visible half-done; `ChecksumBlobStoreFormat.write` currently passes `atomic = false`.
 - UPDATE (final review): the re-run of a finalize that a takeover or a restart dropped (A22) rewrites `snap-S` and `meta-S` under a running restore of S. With A23 this is a failed read of the restore (`restore_read_fails`), not corruption and not a missing object; without A23 (file store, failure after the delete) the blobs stay lost.
 - Model: assumption A23 (README section 5): `finalize_write_metadata_blob_failed` accepts, for a blob that exists, only the outcomes that leave it present with its content (the `write_blob_overwriting` guard). The window itself (a read that fails while the blob is rewritten) is modelled (A9, `Read_failed`).
 
