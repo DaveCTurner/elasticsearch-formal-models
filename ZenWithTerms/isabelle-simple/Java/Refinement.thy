@@ -127,7 +127,13 @@ next
       by (rule linked_part)
   next
     assume "\<forall>leader new_term version new_value new_config previous_config.
-              action = Java_Handle_Client_Value leader new_term version new_value new_config previous_config
+              action = Java_Handle_Client_Value
+                           leader
+                           new_term
+                           version
+                           new_value
+                           new_config
+                           previous_config
               \<longrightarrow> java_call state action = state"
     then have "java_call state action = state" using Java_Handle_Client_Value by blast
     then show "publications_sent next_abstract_state = publications_sent abstract_state"
