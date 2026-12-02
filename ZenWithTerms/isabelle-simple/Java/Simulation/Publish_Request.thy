@@ -42,15 +42,14 @@ next
     last_accepted_configuration  := publication_config request,
     last_committed_configuration := publication_previous_config request
   \<rparr>)"
-  let ?msg = "Response_Msg
-                  node
-                  (node_role ?node_memory)
-                  (publication_owner request)
-                  (publication_position request)"
+  let ?msgs = "{Response_Msg node (node_role ?node_memory) sender (publication_position request)
+                | sender. Publish_Msg sender (address_of state node) request new_value \<in> java_messages state
+                  \<and> address_node sender = publication_owner request}"
   let ?cond = "position_term (publication_position request) = current_term ?node_memory
                \<and> \<not> (position_term (publication_position request) = position_term (last_accepted_position ?node_memory)
                     \<and> position_version (publication_position request) \<le> position_version (last_accepted_position ?node_memory))"
-  from contract have sent: "Publish_Msg node request new_value \<in> java_messages state" by simp
+  from contract obtain sender where
+    sent: "Publish_Msg sender (address_of state node) request new_value \<in> java_messages state" by auto
   show ?thesis
   proof (cases ?cond)
     case False
@@ -73,7 +72,7 @@ next
              node
              (if node_role ?new_node_memory = Master_Eligible then disk_of ?new_node_memory else java_disk state node)
              ?new_node_memory)
-          \<lparr>java_messages := java_messages state \<union> {?msg}\<rparr>"
+          \<lparr>java_messages := java_messages state \<union> ?msgs\<rparr>"
       unfolding java_call.simps Let_def java_put_def by (rule if_P) (rule conjI[OF started True])
     have same_mem: "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_memory (java_call state (Java_Handle_Publish_Request
                                                                                        node
@@ -100,10 +99,10 @@ next
                                                               request
                                                               new_value))
                           =
-                           insert ?msg (java_messages state)"
+                           java_messages state \<union> ?msgs"
       unfolding call_result by simp
-    have unique: "wire_unique (insert ?msg (java_messages state))"
-      using wire_unique_control[OF linkedD(4)[OF link], of "{?msg}"] by simp
+    have unique: "wire_unique (java_messages state \<union> ?msgs)"
+      by (rule wire_unique_control[OF linkedD(4)[OF link]]) simp
     have frame: "other_node \<noteq> node \<Longrightarrow> node_frame abstract_state abstract_state other_node" for other_node by simp
     show ?thesis
     proof (cases "node_role ?node_memory = Master_Eligible")
@@ -118,12 +117,10 @@ next
       have new_memory_eq: "?new_node_memory = ?updated_memory" using master by (simp add: queue_state_def)
       have old_node_link: "node_link initial_configuration abstract_state node ?old_memory"
         by (rule linkedD(1)[OF link alive master])
-      let ?msg' = "Response_Msg
-                       node
-                       Master_Eligible
-                       (publication_owner request)
-                       (publication_position request)"
-      have msg_eq: "?msg = ?msg'" using master by simp
+      let ?msgs' = "{Response_Msg node Master_Eligible sender (publication_position request)
+                     | sender. Publish_Msg sender (address_of state node) request new_value \<in> java_messages state
+                       \<and> address_node sender = publication_owner request}"
+      have msg_eq: "?msgs = ?msgs'" using master by simp
       have same_term: "position_term (publication_position request) = current_term_of abstract_state node"
         using term_eq node_linkD(1)[OF old_node_link] by simp
       let ?new_history = "request # base"
@@ -208,7 +205,8 @@ next
           unfolding transient_link_def by simp
         show ?thesis using persisted transient unfolding node_link_def by blast
       qed
-      have response_wire_link: "wire_link ?next_abstract_state ?msg'" using history_sent by (auto intro!: bexI[of _ ?new_history])
+      have response_wire_link: "\<And>message. message \<in> ?msgs' \<Longrightarrow> wire_link ?next_abstract_state message"
+        using history_sent by (auto intro!: bexI[of _ ?new_history])
       have publish_votes_eq: "publish_votes ?updated_memory = publish_votes ?old_memory" by simp
       have frame': "\<And>other_node. other_node \<noteq> node \<Longrightarrow> node_frame abstract_state ?next_abstract_state other_node"
         unfolding node_frame_def abstract_model.active_leader_def by auto
@@ -267,7 +265,7 @@ next
               Response_Msg
                   voter
                   Master_Eligible
-                  node
+                  (address_of (java_call state (Java_Handle_Publish_Request node request new_value)) node)
                   (last_published_position (java_memory (java_call state (Java_Handle_Publish_Request
                                                                               node
                                                                               request
@@ -415,7 +413,7 @@ next
               Response_Msg
                   voter
                   Master_Eligible
-                  node
+                  (address_of ?after node)
                   (last_published_position (java_memory ?after node)) \<in> java_messages ?after"
           unfolding call_result using nonmaster role' by simp
         show "node_role (java_memory ?after node) = Data_Only \<Longrightarrow> memory_link

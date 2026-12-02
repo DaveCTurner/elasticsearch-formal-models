@@ -568,7 +568,7 @@ proof (cases "java_decommissioned state node")
 next
   case alive: False
   let ?old_disk = "if java_started state node then java_disk state node else empty_disk"
-  let ?new_memory = "memory_of_disk new_role ?old_disk"
+  let ?new_memory = "(memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>"
   have call_result: "java_call state (Java_Restart node new_role) = java_set state node ?old_disk ?new_memory"
     using alive by (simp add: Let_def)
   obtain new_state where new_state_def: "new_state = java_call state (Java_Restart node new_role)" by simp
@@ -642,7 +642,7 @@ next
                                                       initial_configuration
                                                       next_abstract_state
                                                       node ?new_memory"
-    using persisted_next[of new_role] transient unfolding node_link_def by blast
+    using persisted_next[of new_role] transient by (simp add: node_link_def)
   have refl: "disk_catch_up initial_configuration next_abstract_state node ?old_disk"
     by (rule disk_catch_up_refl[OF reach_next persisted_next[of new_role]])
   have memory_link_holds: "new_role = Data_Only \<Longrightarrow> memory_link next_abstract_state node ?new_memory"
@@ -699,7 +699,7 @@ next
           Response_Msg
               voter
               Master_Eligible
-              node
+              (address_of new_state node)
               (last_published_position (java_memory new_state node))
             \<in> java_messages new_state"
       by (simp add: new_state_eq)
@@ -834,7 +834,7 @@ next
           Response_Msg
               voter
               Master_Eligible
-              node
+              (address_of new_state node)
               (last_published_position (java_memory new_state node)) \<in> java_messages new_state"
       by (simp add: new_state_eq data)
     show "node_role (java_memory new_state node) = Data_Only \<Longrightarrow> memory_link
@@ -946,7 +946,7 @@ next
           Response_Msg
               voter
               Master_Eligible
-              node
+              (address_of new_state node)
               (last_published_position (java_memory new_state node)) \<in> java_messages new_state"
       by (simp add: new_state_eq data)
     show "node_role (java_memory new_state node) = Data_Only \<Longrightarrow> memory_link
@@ -1082,7 +1082,7 @@ next
           Response_Msg
               voter
               Master_Eligible
-              node
+              (address_of new_state node)
               (last_published_position (java_memory new_state node)) \<in> java_messages new_state"
       by (simp add: new_state_eq data)
     show "node_role (java_memory new_state node) = Data_Only \<Longrightarrow> memory_link

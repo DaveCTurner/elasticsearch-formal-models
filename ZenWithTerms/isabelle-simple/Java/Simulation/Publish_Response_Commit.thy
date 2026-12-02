@@ -39,13 +39,17 @@ lemma simulate_handle_publish_response:
 proof -
   let ?leader_state = "java_memory state leader"
   from contract have master: "node_role ?leader_state = Master_Eligible"
-    and sent: "Response_Msg voter voter_role leader position \<in> java_messages state" by simp_all
+    and sent: "Response_Msg voter voter_role (address_of state leader) position \<in> java_messages state" by simp_all
   have leader_started: "java_started state leader" by (rule java_started_of_role) (simp add: master)
   then have alive: "\<not> java_decommissioned state leader" by simp
   have nl: "node_link initial_configuration abstract_state leader ?leader_state"
     by (rule linkedD(1)[OF link alive master])
   have sr: "\<And>supporter. supporter \<in> publish_votes ?leader_state \<Longrightarrow>
-      Response_Msg supporter Master_Eligible leader (last_published_position ?leader_state) \<in> java_messages state"
+      Response_Msg
+          supporter
+          Master_Eligible
+          (address_of state leader)
+          (last_published_position ?leader_state) \<in> java_messages state"
     using linkedD(2)[OF link alive master] by simp
   let ?published_history = "abstract_model.current_published_history abstract_state leader"
   let ?new_votes = "if voter_role = Master_Eligible then insert voter (publish_votes ?leader_state) else publish_votes ?leader_state"
@@ -63,17 +67,33 @@ proof -
     let ?new_messages = "if java_is_publish_quorum ?leader_state ?new_votes then {Commit_Msg
                                                                                       leader
                                                                                       destination
-                                                                                      position | destination. True} else {}"
+                                                                                      position
+                                                                                  | destination.
+                                                                                    \<exists>request payload. Publish_Msg
+                                                                                                          (address_of state leader)
+                                                                                                          destination
+                                                                                                          request
+                                                                                                          payload
+                                                                                                         \<in> java_messages state
+                                                                                                      \<and> publication_position request = position} else {}"
     let ?new_state = "(java_set state leader (disk_of ?new_leader_state) (?new_leader_state))\<lparr>java_messages := java_messages state \<union> ?new_messages\<rparr>"
     have jc: "java_call state (Java_Handle_Publish_Response voter voter_role leader position) = ?new_state"
       using True master' leader_started by (simp add: Let_def java_put_def)
     have active: "abstract_model.active_leader abstract_state leader"
       using won node_linkD(3)[OF nl master] by simp
     have term_match: "position_term position = current_term_of abstract_state leader" using position node_linkD(1)[OF nl] by simp
-    have replies: "\<forall>supporter\<in>?new_votes. Response_Msg supporter Master_Eligible leader position \<in> java_messages state"
+    have replies: "\<forall>supporter\<in>?new_votes. Response_Msg
+                                              supporter
+                                              Master_Eligible
+                                              (address_of state leader)
+                                              position \<in> java_messages state"
       using sent position sr by (cases "voter_role = Master_Eligible") auto
     have local_replies: "\<forall>supporter\<in>publish_votes ?new_leader_state.
-        Response_Msg supporter Master_Eligible leader (last_published_position ?new_leader_state) \<in> java_messages state \<union> ?new_messages"
+        Response_Msg
+            supporter
+            Master_Eligible
+            (address_of state leader)
+            (last_published_position ?new_leader_state) \<in> java_messages state \<union> ?new_messages"
       using replies position by auto
     show ?thesis
     proof (cases "java_is_publish_quorum ?leader_state ?new_votes")
@@ -86,7 +106,11 @@ proof -
       with jc show ?thesis by (intro exI[of _ abstract_state]) simp
     next
       case True
-      have no_new_messages: "?new_messages = {Commit_Msg leader destination position | destination. True}" using True by simp
+      have no_new_messages: "\<And>message. message \<in> ?new_messages \<Longrightarrow> \<exists>destination. message = Commit_Msg
+                                                                                             leader
+                                                                                             destination
+                                                                                             position"
+        using True by auto
       have "?new_votes \<noteq> {}" using True quorum_votes_nonempty unfolding java_is_publish_quorum_def has_quorum_eq by blast
       then obtain p0 where "p0 \<in> ?new_votes" by blast
       from linkedD(3)[OF link replies[rule_format, OF this]]
@@ -133,12 +157,16 @@ proof -
         unfolding node_frame_def abstract_model.active_leader_def by simp
       have new: "wire_link ?next_abstract_state message" if "message \<in> java_messages ?new_state" "message \<notin> java_messages state" for message
       proof -
-        have ex: "\<exists>destination. message = Commit_Msg leader destination position" using that True by auto
+        have ex: "\<exists>destination. message = Commit_Msg leader destination position" using that no_new_messages by auto
         then obtain destination where "message = Commit_Msg leader destination position" by blast
         then show ?thesis using tip by (auto intro!: bexI[of _ ?published_history])
       qed
       have unique: "wire_unique (java_messages ?new_state)"
-        using wire_unique_control[OF linkedD(4)[OF link], of "?new_messages"] no_new_messages by auto
+      proof -
+        have "wire_unique (java_messages state \<union> ?new_messages)"
+          by (rule wire_unique_control[OF linkedD(4)[OF link]]) (use no_new_messages in blast)
+        then show ?thesis by simp
+      qed
       have "linked initial_configuration ?new_state ?next_abstract_state"
         by (rule master_node_update[OF transition_grows[OF step] master' master nl' frame local_replies])
            (use new unique in \<open>auto simp: master'\<close>)
@@ -172,7 +200,7 @@ next
   case started: True
   then have alive: "\<not> java_decommissioned state node" by simp
   let ?node_state = "java_memory state node"
-  from contract have sent: "Commit_Msg leader node position \<in> java_messages state"
+  from contract have sent: "Commit_Msg leader (address_of state node) position \<in> java_messages state"
     and late: "election_won ?node_state
                \<and> position_version position \<noteq> last_published_version ?node_state \<longrightarrow>
         last_committed_configuration ?node_state = last_accepted_configuration ?node_state"
@@ -196,7 +224,11 @@ next
       case master: True
       have nl: "node_link initial_configuration abstract_state node ?node_state" by (rule linkedD(1)[OF link alive master])
       have sr: "\<And>supporter. supporter \<in> publish_votes ?node_state \<Longrightarrow>
-          Response_Msg supporter Master_Eligible node (last_published_position ?node_state) \<in> java_messages state"
+          Response_Msg
+              supporter
+              Master_Eligible
+              (address_of state node)
+              (last_published_position ?node_state) \<in> java_messages state"
         using linkedD(2)[OF link alive master] by simp
       have ydef: "?new_node_state = ?node_state\<lparr>last_committed_configuration := last_accepted_configuration ?node_state\<rparr>"
         using master by (simp add: queue_state_def)
@@ -210,7 +242,11 @@ next
       have msg_same: "?new_state\<lparr>java_messages := java_messages state\<rparr> = ?new_state"
         by (rule java_state.equality) simp_all
       have replies: "\<forall>supporter\<in>publish_votes ?new_node_state.
-          Response_Msg supporter Master_Eligible node (last_published_position ?new_node_state) \<in> java_messages state"
+          Response_Msg
+              supporter
+              Master_Eligible
+              (address_of state node)
+              (last_published_position ?new_node_state) \<in> java_messages state"
         using sr by (auto simp: ydef)
       show ?thesis
       proof (cases "election_won ?node_state

@@ -308,15 +308,15 @@ text \<open>
 fun wire_link :: "abstract_state \<Rightarrow> message \<Rightarrow> bool" where
   "wire_link abstract_state (Join_Msg voter voter_role candidate join_term voter_position) =
     (voter_role = Master_Eligible \<longrightarrow>
-      (voter, candidate, join_term, normalized voter_position) \<in> joins_sent abstract_state)"
-| "wire_link abstract_state (Publish_Msg destination request new_value) =
+      (voter, address_node candidate, join_term, normalized voter_position) \<in> joins_sent abstract_state)"
+| "wire_link abstract_state (Publish_Msg sender destination request new_value) =
     (publication_config request \<noteq> {}
      \<and> publication_previous_config request \<noteq> {}
      \<and> (\<exists>parent. request # parent \<in> publications_sent abstract_state))"
 | "wire_link abstract_state (Response_Msg voter voter_role leader position) =
     (voter_role = Master_Eligible \<longrightarrow>
       (\<exists>publication_history\<in>publications_sent abstract_state. (voter, publication_history) \<in> publish_responses_sent abstract_state
-                                                              \<and> owner_of_tip_of publication_history = leader
+                                                              \<and> owner_of_tip_of publication_history = address_node leader
                                                               \<and> position_of_tip_of publication_history = position))"
 | "wire_link abstract_state (Commit_Msg leader destination position) =
     (\<exists>publication_history\<in>publications_committed abstract_state. owner_of_tip_of publication_history = leader
@@ -329,15 +329,16 @@ text \<open>
 
 definition wire_unique :: "message set \<Rightarrow> bool" where
   "wire_unique msgs \<longleftrightarrow>
-    (\<forall>destination destination'
+    (\<forall>destination sender destination' sender'
                       request
                       request'
                       new_value
                       new_value'.
-                      Publish_Msg destination request new_value \<in> msgs \<longrightarrow> Publish_Msg
-                                                                             destination'
-                                                                             request'
-                                                                             new_value' \<in> msgs \<longrightarrow>
+                      Publish_Msg sender destination request new_value \<in> msgs \<longrightarrow> Publish_Msg
+                                                                                    sender'
+                                                                                    destination'
+                                                                                    request'
+                                                                                    new_value' \<in> msgs \<longrightarrow>
       publication_position request = publication_position request' \<longrightarrow> request = request'
                                                                      \<and> new_value = new_value')"
 
@@ -513,6 +514,59 @@ definition disk_link ::
         \<and> claimed_state_link abstract_state node memory_node disk_node)"
 
 text \<open>
+  The ephemeral ID of a node is not something that the abstract model describes, so none of the links to a node's
+  in-memory state depends on it.
+\<close>
+
+lemma ephemeral_id_fields[simp]:
+  "current_term (memory\<lparr>ephemeral_id := i\<rparr>) = current_term memory"
+  "term_queued (memory\<lparr>ephemeral_id := i\<rparr>) = term_queued memory"
+  "state_queued (memory\<lparr>ephemeral_id := i\<rparr>) = state_queued memory"
+  "claimed_term (memory\<lparr>ephemeral_id := i\<rparr>) = claimed_term memory"
+  "claimed_state (memory\<lparr>ephemeral_id := i\<rparr>) = claimed_state memory"
+  "last_accepted_position (memory\<lparr>ephemeral_id := i\<rparr>) = last_accepted_position memory"
+  "startup_persisted (memory\<lparr>ephemeral_id := i\<rparr>) = startup_persisted memory"
+  "node_role (memory\<lparr>ephemeral_id := i\<rparr>) = node_role memory"
+  by simp_all
+
+lemma disk_of_ephemeral_id[simp]: "disk_of (memory\<lparr>ephemeral_id := i\<rparr>) = disk_of memory"
+  by (simp add: disk_of_def)
+
+lemma persisted_link_ephemeral_id[simp]:
+  "persisted_link initial_configuration abstract_state node (memory\<lparr>ephemeral_id := i\<rparr>)
+   = persisted_link initial_configuration abstract_state node memory"
+  by (simp add: persisted_link_def)
+
+lemma transient_link_ephemeral_id[simp]:
+  "transient_link initial_configuration abstract_state node (memory\<lparr>ephemeral_id := i\<rparr>)
+   = transient_link initial_configuration abstract_state node memory"
+  unfolding transient_link_def known_tip_def java_is_election_quorum_def by (simp add: Let_def)
+
+lemma node_link_ephemeral_id[simp]:
+  "node_link initial_configuration abstract_state node (memory\<lparr>ephemeral_id := i\<rparr>)
+   = node_link initial_configuration abstract_state node memory"
+  by (simp add: node_link_def)
+
+lemma memory_link_ephemeral_id[simp]:
+  "memory_link abstract_state node (memory\<lparr>ephemeral_id := i\<rparr>)
+   = memory_link abstract_state node memory"
+  by (simp add: memory_link_def)
+
+lemma claimed_term_link_ephemeral_id[simp]:
+  "claimed_term_link (memory\<lparr>ephemeral_id := i\<rparr>) disk = claimed_term_link memory disk"
+  by (simp add: claimed_term_link_def split: option.splits)
+
+lemma claimed_state_link_ephemeral_id[simp]:
+  "claimed_state_link abstract_state node (memory\<lparr>ephemeral_id := i\<rparr>) disk
+   = claimed_state_link abstract_state node memory disk"
+  by (simp add: claimed_state_link_def split: option.splits prod.splits)
+
+lemma disk_link_ephemeral_id[simp]:
+  "disk_link initial_configuration abstract_state node (memory\<lparr>ephemeral_id := i\<rparr>) disk
+   = disk_link initial_configuration abstract_state node memory disk"
+  by (simp add: disk_link_def split: option.splits prod.splits)
+
+text \<open>
   The relation between a Java state and an abstract state. The abstract model describes every node
   that has not been decommissioned. A node that has not started is described as a node that has
   accepted nothing: its abstract node is the one of the bootstrapped state. A decommissioned node
@@ -539,7 +593,7 @@ definition linked :: "config \<Rightarrow> java_state \<Rightarrow> abstract_sta
         Response_Msg
             voter
             Master_Eligible
-            leader
+            (address_of state leader)
             (last_published_position (java_memory state leader))
           \<in> java_messages state)
     \<and> (\<forall>node. \<not> java_decommissioned state node \<longrightarrow> node_role (java_memory state node) = Master_Eligible \<longrightarrow>
@@ -566,7 +620,11 @@ lemma linkedD:
       node_link initial_configuration abstract_state node (java_memory state node)"
     "\<not> java_decommissioned state node \<Longrightarrow> node_role (java_memory state node) = Master_Eligible \<Longrightarrow>
       voter \<in> publish_votes (java_memory state node) \<Longrightarrow>
-      Response_Msg voter Master_Eligible node (last_published_position (java_memory state node))
+      Response_Msg
+          voter
+          Master_Eligible
+          (address_of state node)
+          (last_published_position (java_memory state node))
         \<in> java_messages state"
     "message \<in> java_messages state \<Longrightarrow> wire_link abstract_state message"
     "wire_unique (java_messages state)"
@@ -927,10 +985,11 @@ lemma node_frame_refl[simp]: "node_frame abstract_state abstract_state node"
   by (simp add: node_frame_def)
 
 lemma wire_unique_control:
-  assumes "wire_unique messages" "\<And>destination publication payload_value. Publish_Msg
-                                                                              destination
-                                                                              publication
-                                                                              payload_value \<notin> new_messages"
+  assumes "wire_unique messages" "\<And>destination sender publication payload_value. Publish_Msg
+                                                                                     sender
+                                                                                     destination
+                                                                                     publication
+                                                                                     payload_value \<notin> new_messages"
   shows "wire_unique (messages \<union> new_messages)"
   using assms unfolding wire_unique_def by blast
 
@@ -982,24 +1041,65 @@ lemma known_tip_insert_join:
 
 lemma no_wire_collision:
   assumes unique: "wire_unique messages"
-  assumes fresh: "\<And>destination publication payload_value.
-    Publish_Msg destination publication payload_value \<in> messages \<Longrightarrow>
+  assumes fresh: "\<And>destination sender publication payload_value.
+    Publish_Msg sender destination publication payload_value \<in> messages \<Longrightarrow>
     publication_position publication \<noteq> publication_position new_publication"
-  shows "wire_unique (messages \<union> {Publish_Msg destination new_publication new_value | destination. True})"
+  assumes new: "\<And>message. message \<in> new_messages \<Longrightarrow> \<exists>destination sender. message = Publish_Msg
+                                                                                      sender
+                                                                                      destination
+                                                                                      new_publication
+                                                                                      new_value"
+  shows "wire_unique (messages \<union> new_messages)"
   unfolding wire_unique_def
 proof (intro allI impI)
-  fix destination other_destination publication other_publication payload_value other_payload_value
-  let ?messages = "messages \<union> {Publish_Msg destination new_publication new_value | destination. True}"
-  assume first: "Publish_Msg destination publication payload_value \<in> ?messages"
-    and second: "Publish_Msg other_destination other_publication other_payload_value \<in> ?messages"
+  fix destination sender other_destination other_sender publication other_publication payload_value other_payload_value
+  let ?messages = "messages \<union> new_messages"
+  assume first: "Publish_Msg sender destination publication payload_value \<in> ?messages"
+    and second: "Publish_Msg other_sender other_destination other_publication other_payload_value \<in> ?messages"
     and position: "publication_position publication = publication_position other_publication"
-  from first have first': "Publish_Msg destination publication payload_value \<in> messages
-                           \<or> publication = new_publication \<and> payload_value = new_value" by auto
-  from second have second': "Publish_Msg other_destination other_publication other_payload_value \<in> messages
-                             \<or> other_publication = new_publication \<and> other_payload_value = new_value" by auto
-  from first' second' position unique fresh[of destination publication payload_value]
-    fresh[of other_destination other_publication other_payload_value]
-  show "publication = other_publication \<and> payload_value = other_payload_value" unfolding wire_unique_def by auto
+  from first new have first': "Publish_Msg sender destination publication payload_value \<in> messages
+                               \<or> publication = new_publication \<and> payload_value = new_value" by auto
+  from second new have second': "Publish_Msg
+                                     other_sender
+                                     other_destination
+                                     other_publication
+                                     other_payload_value \<in> messages
+                                 \<or> other_publication = new_publication
+                                   \<and> other_payload_value = new_value" by auto
+  have uniq: "\<And>destination sender destination' sender' request request' value value'.
+      Publish_Msg sender destination request value \<in> messages \<Longrightarrow> Publish_Msg
+                                                                    sender'
+                                                                    destination'
+                                                                    request'
+                                                                    value' \<in> messages \<Longrightarrow>
+      publication_position request = publication_position request' \<Longrightarrow> request = request'
+                                                                     \<and> value = value'"
+    using unique unfolding wire_unique_def by blast
+  show "publication = other_publication \<and> payload_value = other_payload_value"
+  proof (cases "Publish_Msg sender destination publication payload_value \<in> messages")
+    case old1: True
+    show ?thesis
+    proof (cases "Publish_Msg other_sender other_destination other_publication other_payload_value \<in> messages")
+      case old2: True
+      then show ?thesis using uniq[OF old1 old2 position] by simp
+    next
+      case False
+      with second' have "other_publication = new_publication \<and> other_payload_value = new_value" by blast
+      with fresh[OF old1] position show ?thesis by simp
+    qed
+  next
+    case False
+    with first' have n1: "publication = new_publication \<and> payload_value = new_value" by blast
+    show ?thesis
+    proof (cases "Publish_Msg other_sender other_destination other_publication other_payload_value \<in> messages")
+      case old2: True
+      with fresh[OF old2] position n1 show ?thesis by simp
+    next
+      case False
+      with second' have "other_publication = new_publication \<and> other_payload_value = new_value" by blast
+      with n1 show ?thesis by simp
+    qed
+  qed
 qed
 
 text \<open>
@@ -1024,7 +1124,11 @@ lemma link_update:
     java_disk new_state node = disk_of (java_memory new_state node)"
   assumes replies: "node_role (java_memory new_state node) = Master_Eligible \<Longrightarrow>
     \<forall>voter\<in>publish_votes (java_memory new_state node).
-      Response_Msg voter Master_Eligible node (last_published_position (java_memory new_state node))
+      Response_Msg
+          voter
+          Master_Eligible
+          (address_of new_state node)
+          (last_published_position (java_memory new_state node))
         \<in> java_messages new_state"
   assumes mem_link: "node_role (java_memory new_state node) = Data_Only \<Longrightarrow>
     memory_link next_abstract_state node (java_memory new_state node)"
@@ -1071,7 +1175,7 @@ proof -
       Response_Msg
           voter
           Master_Eligible
-          leader
+          (address_of new_state leader)
           (last_published_position (java_memory new_state leader))
         \<in> java_messages new_state" for voter leader
   proof (cases "leader = node")
@@ -1213,11 +1317,17 @@ lemma master_node_update:
                                                        next_abstract_state
                                                        other_node"
   assumes replies: "\<forall>publish_voter\<in>publish_votes new_node_state.
-    Response_Msg publish_voter Master_Eligible node (last_published_position new_node_state) \<in> new_messages"
+    Response_Msg
+        publish_voter
+        Master_Eligible
+        (address_of state node)
+        (last_published_position new_node_state)
+      \<in> new_messages"
   assumes messages: "java_messages state \<subseteq> new_messages"
   assumes news: "\<And>message. message \<in> new_messages \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow>
     wire_link next_abstract_state message"
   assumes unique: "wire_unique new_messages"
+  assumes same_ephemeral_id: "ephemeral_id new_node_state = ephemeral_id (java_memory state node)"
   shows "linked
              initial_configuration
              ((java_set state node (disk_of new_node_state) new_node_state)\<lparr>java_messages := new_messages\<rparr>)
@@ -1237,7 +1347,7 @@ proof (rule link_update[OF link grown _ _ frame])
             node
             (java_memory ((java_set state node (disk_of new_node_state) new_node_state)\<lparr>java_messages := new_messages\<rparr>) node)"
     using node_linked master(1) by simp
-qed (use master replies messages news unique in \<open>simp_all\<close>)
+qed (use master replies messages news unique same_ephemeral_id in \<open>simp_all\<close>)
 
 text \<open>
   A publication history that was published in the current term of an active leader was published

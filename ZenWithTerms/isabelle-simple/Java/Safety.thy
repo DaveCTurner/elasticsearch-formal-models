@@ -71,7 +71,7 @@ text \<open>
 
 definition is_Published :: "publication \<Rightarrow> cluster_state \<Rightarrow> bool" where
   "is_Published request value \<longleftrightarrow>
-    (\<exists>destination. Publish_Msg destination request value \<in> java_messages state)"
+    (\<exists>destination sender. Publish_Msg sender destination request value \<in> java_messages state)"
 
 text \<open>
   A proof aid with no counterpart in Java: the positions of published states, related to the
@@ -131,9 +131,17 @@ theorem one_publisher_per_term:
   assumes same_term: "position_term (publication_position publication_1) = position_term (publication_position publication_2)"
   shows "publication_owner publication_1 = publication_owner publication_2"
 proof -
-  obtain destination_1 value_1 where message_1: "Publish_Msg destination_1 publication_1 value_1 \<in> java_messages state"
+  obtain destination_1 sender_1 value_1 where message_1: "Publish_Msg
+                                                              sender_1
+                                                              destination_1
+                                                              publication_1
+                                                              value_1 \<in> java_messages state"
     using published_1 unfolding is_Published_def by blast
-  obtain destination_2 value_2 where message_2: "Publish_Msg destination_2 publication_2 value_2 \<in> java_messages state"
+  obtain destination_2 sender_2 value_2 where message_2: "Publish_Msg
+                                                              sender_2
+                                                              destination_2
+                                                              publication_2
+                                                              value_2 \<in> java_messages state"
     using published_2 unfolding is_Published_def by blast
   obtain parent_1 parent_2 where
     histories: "publication_1 # parent_1 \<in> publications_sent linked_abstract_state"
@@ -154,9 +162,13 @@ theorem publications_agree:
   assumes same_position: "publication_position publication_1 = publication_position publication_2"
   shows "publication_1 = publication_2 \<and> value_1 = value_2"
 proof -
-  obtain destination_1 where "Publish_Msg destination_1 publication_1 value_1 \<in> java_messages state"
+  obtain destination_1 sender_1 where "Publish_Msg sender_1 destination_1 publication_1 value_1 \<in> java_messages state"
     using published_1 unfolding is_Published_def by blast
-  moreover obtain destination_2 where "Publish_Msg destination_2 publication_2 value_2 \<in> java_messages state"
+  moreover obtain destination_2 sender_2 where "Publish_Msg
+                                                    sender_2
+                                                    destination_2
+                                                    publication_2
+                                                    value_2 \<in> java_messages state"
     using published_2 unfolding is_Published_def by blast
   ultimately show ?thesis using linkedD(4)[OF linked_abstract_state(2)] same_position
     unfolding wire_unique_def by blast
@@ -173,7 +185,7 @@ lemma committed_request_link:
     "history \<in> publications_sent linked_abstract_state"
     "position_of_tip_of history = publication_position request"
 proof -
-  obtain destination where publish_message: "Publish_Msg destination request value \<in> java_messages state"
+  obtain destination sender where publish_message: "Publish_Msg sender destination request value \<in> java_messages state"
     using published unfolding is_Published_def by blast
   obtain parent where parent_history: "request # parent \<in> publications_sent linked_abstract_state"
     using linkedD(3)[OF linked_abstract_state(2) publish_message] by auto

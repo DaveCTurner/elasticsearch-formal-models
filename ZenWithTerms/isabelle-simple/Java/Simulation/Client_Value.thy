@@ -99,7 +99,8 @@ next
     last_published_configuration := new_config,
     publish_votes                := {}
   \<rparr>"
-  let ?new_messages = "{Publish_Msg destination ?request new_value | destination. True}"
+  let ?new_messages = "{Publish_Msg (address_of state leader) (address_of state destination) ?request new_value
+                        | destination. True}"
   let ?next_state = "(java_set state leader (disk_of ?next_leader_state) (?next_leader_state))\<lparr>java_messages := java_messages state \<union> ?new_messages\<rparr>"
   from checks have won: "election_won ?leader_state"
     and published_version: "last_published_version ?leader_state = position_version (last_accepted_position ?leader_state)"
@@ -154,9 +155,10 @@ next
     from single_state.published_ancestor_of_last_published[OF single_state.finite_publications_invariant[OF reach] single_state.published_chain_invariant[OF reach] single_state.published_after_election_invariant[OF reach] this] new_position new_owner abstract_term_matches current_history
     show False by (auto dest: suffix_length_le)
   qed
+  have newm: "\<And>message. message \<in> ?new_messages \<Longrightarrow> \<exists>destination sender. message = Publish_Msg sender destination ?request new_value" by blast
   have no_collision: "publication_position prior_request \<noteq> publication_position ?request"
-    if prior: "Publish_Msg destination prior_request prior_value \<in> java_messages state"
-    for destination prior_request prior_value
+    if prior: "Publish_Msg sender destination prior_request prior_value \<in> java_messages state"
+    for destination sender prior_request prior_value
   proof
     assume positions: "publication_position prior_request = publication_position ?request"
     obtain parent where prior_history: "prior_request # parent \<in> publications_sent abstract_state"
@@ -239,7 +241,7 @@ next
         Response_Msg
             voter
             Master_Eligible
-            leader
+            (address_of ?next_state leader)
             (last_published_position (java_memory ?next_state leader))
           \<in> java_messages ?next_state"
       by simp
@@ -263,7 +265,11 @@ next
     show "\<And>message. message \<in> java_messages ?next_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow>
       wire_link ?next_abstract_state message" by (rule wires)
     show "wire_unique (java_messages ?next_state)"
-      using no_wire_collision[OF linkedD(4)[OF link] no_collision] by simp
+    proof -
+      have "wire_unique (java_messages state \<union> ?new_messages)"
+        by (rule no_wire_collision[OF linkedD(4)[OF link] no_collision newm])
+      then show ?thesis by simp
+    qed
     show "\<And>other_node. other_node \<noteq> leader \<Longrightarrow> java_node ?next_state other_node = java_node state other_node" by simp
     show "\<not> java_decommissioned ?next_state leader" by simp
   qed

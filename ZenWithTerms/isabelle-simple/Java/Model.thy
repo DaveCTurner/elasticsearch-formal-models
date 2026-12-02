@@ -77,7 +77,8 @@ definition unstarted_memory :: "node_memory_state" where
       state_queued                   = False,
       claimed_term                   = None,
       claimed_state                  = None,
-      startup_persisted              = None
+      startup_persisted              = None,
+      ephemeral_id                   = 0
     \<rparr>"
 
 definition java_memory :: "java_state \<Rightarrow> node \<Rightarrow> node_memory_state" where
@@ -93,6 +94,24 @@ definition java_started :: "java_state \<Rightarrow> node \<Rightarrow> bool" wh
 
 definition java_decommissioned :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
   "java_decommissioned state node \<longleftrightarrow> java_node state node = Decommissioned"
+
+text \<open>
+  The ephemeral ID of a node is that of its in-memory state. A node that has not started has ephemeral ID 0, and
+  its first start gives it ephemeral ID 1.
+\<close>
+
+abbreviation java_ephemeral_id :: "java_state \<Rightarrow> node \<Rightarrow> nat" where
+  "java_ephemeral_id state node \<equiv> ephemeral_id (java_memory state node)"
+
+text \<open>
+  The address of a node is made of its current ephemeral ID.
+\<close>
+
+abbreviation address_of :: "java_state \<Rightarrow> node \<Rightarrow> address" where
+  "address_of state node \<equiv> \<lparr>
+    address_node         = node,
+    address_ephemeral_id = java_ephemeral_id state node
+  \<rparr>"
 
 text \<open>
   \<open>java_set state node disk memory\<close> is \<open>state\<close> with \<open>node\<close> started with the given disk and
@@ -170,9 +189,9 @@ text \<open>
     while it had role \<open>voter_role\<close>.
   \<^item> \<open>Java_Handle_Commit node leader position\<close>: \<open>handleCommit\<close> on \<open>node\<close> for the
     \<open>ApplyCommitRequest\<close> with position \<open>position\<close> from \<open>leader\<close>.
-  \<^item> \<open>Java_Restart node new_role\<close>: a new incarnation of \<open>node\<close> with the role
+  \<^item> \<open>Java_Restart node new_role\<close>: a restart of \<open>node\<close>, with a new ephemeral ID and the role
     \<open>new_role\<close>, in which \<open>CoordinationState\<close> is rebuilt from the persisted state. The first
-    incarnation of a node reads an empty disk, which has the value \<open>initial_value\<close> and the zero position.
+    start of a node reads an empty disk, which has the value \<open>initial_value\<close> and the zero position.
   \<^item> \<open>Java_Decommission node\<close>: the node is removed from the cluster for good. Whatever it has is gone,
     and it is never restarted.
   \<^item> \<open>Java_Claim_Persist node\<close>, \<open>Java_Persist_Term node\<close> and \<open>Java_Persist_State node\<close>: the
@@ -292,7 +311,8 @@ definition memory_of_disk :: "role \<Rightarrow> node_disk_state \<Rightarrow> n
       claimed_state                  = None,
       startup_persisted              = (if new_role = Coordinating_Only
                                         then Some (disk_term node_disk_state, disk_position node_disk_state)
-                                        else None)
+                                        else None),
+      ephemeral_id                   = 0
     \<rparr>"
 
 text \<open>
@@ -390,7 +410,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
             {Join_Msg
                  voter
                  (node_role voter_state)
-                 candidate
+                 (address_of state candidate)
                  new_term
                  (last_accepted_position voter_state)})"
 
@@ -441,7 +461,8 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
               last_published_configuration := new_config,
               publish_votes                := {}
             \<rparr>)
-            {Publish_Msg destination request new_value | destination. True})"
+            {Publish_Msg (address_of state leader) (address_of state destination) request new_value
+             | destination. True})"
 | "java_call state (Java_Handle_Publish_Request node request new_value) =
     (let node_memory_state = java_memory state node
      in java_put
@@ -456,11 +477,9 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
               last_accepted_configuration  := publication_config request,
               last_committed_configuration := publication_previous_config request
             \<rparr>))
-            {Response_Msg
-                 node
-                 (node_role node_memory_state)
-                 (publication_owner request)
-                 (publication_position request)})"
+            {Response_Msg node (node_role node_memory_state) sender (publication_position request)
+             | sender. Publish_Msg sender (address_of state node) request new_value \<in> java_messages state
+               \<and> address_node sender = publication_owner request})"
 | "java_call state (Java_Handle_Publish_Response voter voter_role leader position) =
     (let leader_state = java_memory state leader;
          new_votes = (if voter_role = Master_Eligible
@@ -472,7 +491,15 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
             (election_won leader_state \<and> position = last_published_position leader_state)
             (leader_state\<lparr>publish_votes := new_votes\<rparr>)
             (if java_is_publish_quorum leader_state new_votes
-             then {Commit_Msg leader destination position | destination. True}
+             then {Commit_Msg leader destination position
+                   | destination.
+                       \<exists>request payload. Publish_Msg
+                                             (address_of state leader)
+                                             destination
+                                             request
+                                             payload
+                                            \<in> java_messages state
+                                         \<and> publication_position request = position}
              else {}))"
 | "java_call state (Java_Handle_Commit node leader position) =
     (let node_memory_state = java_memory state node;
@@ -499,7 +526,11 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
        let old_disk = (if java_started state node
                        then java_disk state node
                        else empty_disk)
-       in java_set state node old_disk (memory_of_disk new_role old_disk))"
+       in java_set
+              state
+              node
+              old_disk
+              ((memory_of_disk new_role old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>))"
 | "java_call state (Java_Decommission node) = state\<lparr>java_node := (java_node state)(node := Decommissioned)\<rparr>"
 (* The worker of an AsyncPersistedState runs one task (doRun) at a time, on a single thread. The task
    claims the queued term and the queued state together, under the mutex, which clears the flags
@@ -581,8 +612,8 @@ text \<open>
 
   \<^item> Configurations are made of node IDs (the stale marker excepted, and only the
     configurations that the caller supplies must be free of it). A node can change its roles across
-    restarts (\<open>Java_Restart\<close>), so any ID may be master-eligible in some
-    incarnation and there is no separate set of eligible IDs.
+    restarts (\<open>Java_Restart\<close>), so any ID may be master-eligible after
+    some restart and there is no separate set of eligible IDs.
   \<^item> The \<open>Coordinator\<close> asserts that only a master-eligible node runs \<open>setInitialState\<close>,
     \<open>handleJoin\<close>, \<open>handleClientValue\<close> and \<open>handlePublishResponse\<close>. A node of any role runs
     \<open>handleStartJoin\<close>, \<open>handlePublishRequest\<close> and \<open>handleCommit\<close>. The worker of an
@@ -638,7 +669,7 @@ fun caller_contract ::
        (Java_Handle_Join voter voter_role candidate join_term voter_position)
    =
     (node_role (java_memory state candidate) = Master_Eligible
-     \<and> Join_Msg voter voter_role candidate join_term voter_position \<in> java_messages state)"
+     \<and> Join_Msg voter voter_role (address_of state candidate) join_term voter_position \<in> java_messages state)"
 | "caller_contract
        initial_configuration
        state
@@ -649,7 +680,7 @@ fun caller_contract ::
      \<and> previous_config = last_committed_configuration (java_memory state leader))"
 | "caller_contract initial_configuration state (Java_Handle_Publish_Request node request new_value)
    =
-    (Publish_Msg node request new_value \<in> java_messages state
+    ((\<exists>sender. Publish_Msg sender (address_of state node) request new_value \<in> java_messages state)
      \<and> publication_config request \<subseteq> range ConfigNode
      \<and> publication_previous_config request \<subseteq> range ConfigNode)"
 | "caller_contract
@@ -658,11 +689,11 @@ fun caller_contract ::
        (Java_Handle_Publish_Response voter voter_role leader position)
    =
     (node_role (java_memory state leader) = Master_Eligible
-     \<and> Response_Msg voter voter_role leader position \<in> java_messages state)"
+     \<and> Response_Msg voter voter_role (address_of state leader) position \<in> java_messages state)"
 | "caller_contract initial_configuration state (Java_Handle_Commit node leader position)
    =
     (let node_memory_state = java_memory state node
-     in Commit_Msg leader node position \<in> java_messages state
+     in Commit_Msg leader (address_of state node) position \<in> java_messages state
         \<and> (election_won node_memory_state
            \<and> position_version position \<noteq> last_published_version node_memory_state \<longrightarrow>
             last_committed_configuration node_memory_state = last_accepted_configuration node_memory_state))"

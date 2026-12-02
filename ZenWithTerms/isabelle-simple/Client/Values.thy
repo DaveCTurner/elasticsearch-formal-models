@@ -21,8 +21,8 @@ text \<open>
 definition published_pair :: "message set \<Rightarrow> position \<Rightarrow> cluster_state \<Rightarrow> bool" where
   "published_pair messages position value \<longleftrightarrow>
     (position_term position = 0 \<and> value = initial_value)
-    \<or> (\<exists>destination request. Publish_Msg destination request value \<in> messages
-                             \<and> publication_position request = position)"
+    \<or> (\<exists>destination sender request. Publish_Msg sender destination request value \<in> messages
+                                    \<and> publication_position request = position)"
 
 definition held_pair :: "message set \<Rightarrow> position \<Rightarrow> cluster_state \<Rightarrow> config \<Rightarrow> bool" where
   "held_pair messages position value accepted_config \<longleftrightarrow>
@@ -305,7 +305,11 @@ next
       by (rule java_put_values[OF ok]; ((simp, rule held_pair_mono[OF old[THEN conjunct1]], blast+) | simp))
   next
     case (Java_Handle_Publish_Request node request new_value)
-    with contract have message: "Publish_Msg node request new_value \<in> java_messages state" by simp
+    with contract obtain sender where message: "Publish_Msg
+                                                    sender
+                                                    (address_of state node)
+                                                    request
+                                                    new_value \<in> java_messages state" by auto
     show ?thesis unfolding Java_Handle_Publish_Request java_call.simps Let_def
       by (rule java_put_values[OF ok]; ((simp add: held_pair_def published_pair_def, blast intro: message) | simp))
   next
@@ -346,7 +350,8 @@ next
                           (disk_value ?old_disk)
                           (disk_accepted_configuration ?old_disk)"
         using old by (cases "java_started state node") (auto simp: empty_disk_def held_pair_def published_pair_def)
-      have eq: "java_call state action = java_set state node ?old_disk (memory_of_disk new_role ?old_disk)"
+      have eq: "java_call state action = java_set state node ?old_disk
+          ((memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>)"
         using alive by (simp add: Java_Restart Let_def)
       show ?thesis unfolding eq
         by (rule values_published_set[OF ok _ old_pair])
@@ -496,8 +501,8 @@ lemma call_no_publish_messages:
   assumes not_publish: "\<And>leader new_term version new_value new_config previous_config.
     action = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<Longrightarrow>
     java_call state action = state"
-  assumes sent: "Publish_Msg destination request value \<in> java_messages (java_call state action)"
-  shows "Publish_Msg destination request value \<in> java_messages state"
+  assumes sent: "Publish_Msg sender destination request value \<in> java_messages (java_call state action)"
+  shows "Publish_Msg sender destination request value \<in> java_messages state"
   using sent
 proof (cases action)
   case (Java_Handle_Client_Value leader new_term version new_value new_config previous_config)
@@ -522,18 +527,19 @@ lemma call_client_value_messages:
   assumes message: "message \<in> java_messages (java_call state
     (Java_Handle_Client_Value leader new_term version new_value new_config previous_config))"
   shows "message \<in> java_messages state
-         \<or> (\<exists>destination. message = Publish_Msg
-                                        destination
-                                        \<lparr>
-                                          publication_position        = \<lparr>
-                                            position_term    = new_term,
-                                            position_version = version
-                                          \<rparr>,
-                                          publication_owner           = leader,
-                                          publication_config          = new_config,
-                                          publication_previous_config = previous_config
-                                        \<rparr>
-                                        new_value)"
+         \<or> (\<exists>destination sender. message = Publish_Msg
+                                               sender
+                                               destination
+                                               \<lparr>
+                                                 publication_position        = \<lparr>
+                                                   position_term    = new_term,
+                                                   position_version = version
+                                                 \<rparr>,
+                                                 publication_owner           = leader,
+                                                 publication_config          = new_config,
+                                                 publication_previous_config = previous_config
+                                               \<rparr>
+                                               new_value)"
   using changed message by (auto simp: java_put_def Let_def split: if_splits)
 
 end

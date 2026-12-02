@@ -29,26 +29,35 @@ text \<open>
   \<open>Join_Msg\<close> to \<open>Join\<close>, \<open>Publish_Msg\<close> to \<open>PublishRequest\<close>,
   \<open>Response_Msg\<close> to \<open>PublishResponse\<close> and \<open>Commit_Msg\<close> to
   \<open>ApplyCommitRequest\<close>. The Java objects do not carry their destination, so it
-  is added here. A \<open>Join\<close> and a \<open>PublishResponse\<close> are votes. The receiver counts a vote
+  is added here, as an address: a node together with an ephemeral ID of it. A message is delivered to a
+  node by the ephemeral ID that it was sent to, so a message that was sent to one ephemeral ID of a node never
+  reaches another (see \<open>java_ephemeral_id\<close>). A \<open>Join\<close> and a \<open>PublishResponse\<close> are votes. The receiver counts a vote
   only if the sender is master-eligible (\<open>VoteCollection.addVote\<close>), so a vote carries the role of
-  the incarnation that sent it, as the \<open>DiscoveryNode\<close> of the sender does.
+  the ephemeral ID that sent it, as the \<open>DiscoveryNode\<close> of the sender does.
 
   \<^item> \<open>Join_Msg voter voter_role candidate join_term voter_position\<close> is a vote by \<open>voter\<close> for
-    \<open>candidate\<close> in \<open>join_term\<close>, from last accepted position \<open>voter_position\<close>.
-  \<^item> \<open>Publish_Msg destination request new_value\<close> is for node \<open>destination\<close>.
-  \<^item> \<open>Response_Msg voter voter_role leader position\<close> is the response of \<open>voter\<close> to \<open>leader\<close>.
-  \<^item> \<open>Commit_Msg leader destination position\<close> is the commit of \<open>leader\<close> for node
+    the address \<open>candidate\<close> in \<open>join_term\<close>, from last accepted position
+    \<open>voter_position\<close>.
+  \<^item> \<open>Publish_Msg sender destination request new_value\<close> is for the address \<open>destination\<close>,
+    from the address \<open>sender\<close> of the leader, which is where the response goes.
+  \<^item> \<open>Response_Msg voter voter_role leader position\<close> is the response of \<open>voter\<close> to the address
+    \<open>leader\<close>.
+  \<^item> \<open>Commit_Msg leader destination position\<close> is the commit of node \<open>leader\<close> for the address
     \<open>destination\<close>.
 
   The publication metadata reuses the abstract record. The value being published is a
   separate message field and is never changed by message delivery. A position is a term and a version.
 \<close>
 
+record address =
+  address_node :: node
+  address_ephemeral_id :: nat
+
 datatype message =
-    Join_Msg node role node nat position
-  | Publish_Msg node publication cluster_state
-  | Response_Msg node role node position
-  | Commit_Msg node node position
+    Join_Msg node role address nat position
+  | Publish_Msg address address publication cluster_state
+  | Response_Msg node role address position
+  | Commit_Msg node address position
 
 text \<open>
   What a node has written to disk: its term and its last accepted state, as in the Lucene index
@@ -82,6 +91,10 @@ text \<open>
   coordinating-only node read from its disk when it started, which is all that it needs to remember
   of it. It is \<open>None\<close> once the node has no more to write: it writes its disk once, and then never
   again (see \<open>Model\<close>). A node of any other role has \<open>None\<close>.
+
+  The field \<open>ephemeral_id\<close> is the ephemeral ID of the node that this state belongs to, as a number that
+  each restart increases. Messages are addressed to an ephemeral ID, so a message that was sent to an earlier
+  ephemeral ID never reaches this one.
 \<close>
 
 record node_memory_state =
@@ -102,6 +115,7 @@ record node_memory_state =
   claimed_term :: "nat option"
   claimed_state :: "(position \<times> cluster_state) option"
   startup_persisted :: "(nat \<times> position) option"
+  ephemeral_id :: nat
 
 text \<open>
   A node that is not master-eligible but holds data persists its term and its last accepted state
@@ -154,6 +168,8 @@ lemma queue_fields[simp]:
   "node_role (queue_term node_memory_state) = node_role node_memory_state"
   "node_role (queue_state node_memory_state) = node_role node_memory_state"
   "startup_persisted (queue_term node_memory_state) = startup_persisted node_memory_state"
+  "ephemeral_id (queue_term node_memory_state) = ephemeral_id node_memory_state"
+  "ephemeral_id (queue_state node_memory_state) = ephemeral_id node_memory_state"
   "claimed_term (queue_term node_memory_state) = claimed_term node_memory_state"
   "claimed_term (queue_state node_memory_state) = claimed_term node_memory_state"
   "claimed_state (queue_term node_memory_state) = claimed_state node_memory_state"

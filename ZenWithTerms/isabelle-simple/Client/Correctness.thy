@@ -271,7 +271,7 @@ text \<open>
 
 theorem register_published_values:
   assumes "service_reachable run"
-  assumes "Publish_Msg destination request published_value \<in> java_messages (service_java run)"
+  assumes "Publish_Msg sender destination request published_value \<in> java_messages (service_java run)"
   assumes "request # parent \<in> publications_sent (service_abstract run)"
   shows "published_value
          = apply_updates update (tasks_of (client_of run) (request # parent)) initial_value"

@@ -1014,18 +1014,19 @@ lemma node_value:
   assumes reach: "abstract_reachable abstract_state"
   assumes published: "values_published java"
   assumes zero: "value_at position_zero = initial_value"
-  assumes messages: "\<forall>destination request published_value.
-    Publish_Msg destination request published_value \<in> java_messages java \<longrightarrow>
+  assumes messages: "\<forall>destination sender request published_value.
+    Publish_Msg sender destination request published_value \<in> java_messages java \<longrightarrow>
     value_at (publication_position request) = published_value
     \<and> (\<exists>parent. request # parent \<in> publications_sent abstract_state)"
   assumes master: "node_role (java_memory java node) = Master_Eligible"
   assumes real: "last_accepted_configuration (java_memory java node) \<noteq> stale_config"
   shows "last_accepted_value (java_memory java node) = value_at (position_of_tip_of (publications_accepted abstract_state node))"
     "publications_accepted abstract_state node = []
-     \<or> (\<exists>destination value. Publish_Msg
-                                destination
-                                (hd (publications_accepted abstract_state node))
-                                value
+     \<or> (\<exists>destination sender value. Publish_Msg
+                                       sender
+                                       destination
+                                       (hd (publications_accepted abstract_state node))
+                                       value
                                \<in> java_messages java)"
 proof -
   let ?memory = "java_memory java node"
@@ -1043,7 +1044,7 @@ proof -
     using published started held_pair_published[OF _ real] unfolding values_published_def by blast
   have both: "last_accepted_value ?memory = value_at (position_of_tip_of ?accepted)
               \<and> (?accepted = []
-                 \<or> (\<exists>destination value. Publish_Msg destination (hd ?accepted) value \<in> java_messages java))"
+                 \<or> (\<exists>destination sender value. Publish_Msg sender destination (hd ?accepted) value \<in> java_messages java))"
   proof (cases "position_term (last_accepted_position ?memory) = 0
                 \<and> last_accepted_value ?memory = initial_value")
     case True
@@ -1057,8 +1058,8 @@ proof -
     with True zero show ?thesis by simp
   next
     case False
-    with pair obtain destination request where
-      message: "Publish_Msg destination request (last_accepted_value ?memory) \<in> java_messages java"
+    with pair obtain destination sender request where
+      message: "Publish_Msg sender destination request (last_accepted_value ?memory) \<in> java_messages java"
       and position: "publication_position request = last_accepted_position ?memory"
       unfolding published_pair_def by blast
     from messages[rule_format, OF message] obtain parent where
@@ -1083,7 +1084,7 @@ proof -
   qed
   from both show "last_accepted_value ?memory = value_at (position_of_tip_of ?accepted)"
     "?accepted = []
-     \<or> (\<exists>destination value. Publish_Msg destination (hd ?accepted) value \<in> java_messages java)"
+     \<or> (\<exists>destination sender value. Publish_Msg sender destination (hd ?accepted) value \<in> java_messages java)"
     by simp_all
 qed
 
@@ -1094,8 +1095,8 @@ text \<open>
 
 definition message_values :: "'task service_state \<Rightarrow> bool" where
   "message_values service \<longleftrightarrow>
-    (\<forall>destination request value.
-      Publish_Msg destination request value \<in> java_messages (service_java service) \<longrightarrow>
+    (\<forall>destination sender request value.
+      Publish_Msg sender destination request value \<in> java_messages (service_java service) \<longrightarrow>
         service_value_at service (publication_position request) = value
         \<and> value = update (service_task_at service (publication_position request))
                       (service_base_at service (publication_position request))
@@ -1103,8 +1104,8 @@ definition message_values :: "'task service_state \<Rightarrow> bool" where
                     \<and> service_base_at service (publication_position request)
                         = service_value_at service (position_of_tip_of parent)
                     \<and> (parent = []
-                       \<or> (\<exists>other_destination other_value.
-              Publish_Msg other_destination (hd parent) other_value \<in> java_messages (service_java service)))))"
+                       \<or> (\<exists>other_destination other_sender other_value.
+              Publish_Msg other_sender other_destination (hd parent) other_value \<in> java_messages (service_java service)))))"
 
 definition value_invariant :: "'task service_state \<Rightarrow> bool" where
   "value_invariant service \<longleftrightarrow>
@@ -1184,13 +1185,13 @@ proof -
                               next_abstract)"
       unfolding message_values_def
     proof (intro allI impI)
-      fix destination request published_value
-      assume "Publish_Msg destination request published_value
+      fix destination sender request published_value
+      assume "Publish_Msg sender destination request published_value
         \<in> java_messages (service_java (service_move
                                            service
                                            (java_call (service_java service) action)
                                            next_abstract))"
-      then have old: "Publish_Msg destination request published_value \<in> java_messages (service_java service)"
+      then have old: "Publish_Msg sender destination request published_value \<in> java_messages (service_java service)"
         using call_no_publish_messages[OF not_publish] by simp
       from messages old obtain parent where facts:
         "service_value_at service (publication_position request) = published_value"
@@ -1199,8 +1200,8 @@ proof -
         "request # parent \<in> publications_sent (service_abstract service)"
         "service_base_at service (publication_position request) = service_value_at service (position_of_tip_of parent)"
         "parent = []
-         \<or> (\<exists>other_destination other_value.
-Publish_Msg other_destination (hd parent) other_value \<in> java_messages (service_java service))"unfolding message_values_def by blast
+         \<or> (\<exists>other_destination other_sender other_value.
+Publish_Msg other_sender other_destination (hd parent) other_value \<in> java_messages (service_java service))"unfolding message_values_def by blast
       then show "service_value_at (service_move
                                        service
                                        (java_call (service_java service) action)
@@ -1235,8 +1236,8 @@ Publish_Msg other_destination (hd parent) other_value \<in> java_messages (servi
                                                       next_abstract)
                                    (position_of_tip_of parent)
                              \<and> (parent = []
-                                \<or> (\<exists>other_destination other_value.
-                     Publish_Msg other_destination (hd parent) other_value
+                                \<or> (\<exists>other_destination other_sender other_value.
+                     Publish_Msg other_sender other_destination (hd parent) other_value
                        \<in> java_messages (service_java
                            (service_move
                                 service
@@ -1335,17 +1336,18 @@ proof -
       show False by blast
     qed
   qed
-  have old_messages: "\<forall>destination request published_value.
-      Publish_Msg destination request published_value \<in> java_messages ?java \<longrightarrow>
+  have old_messages: "\<forall>destination sender request published_value.
+      Publish_Msg sender destination request published_value \<in> java_messages ?java \<longrightarrow>
       service_value_at service (publication_position request) = published_value
       \<and> (\<exists>parent. request # parent \<in> publications_sent ?abstract)"
     using messages unfolding message_values_def by blast
   have leader_value: "last_accepted_value ?leader_memory = service_value_at service (position_of_tip_of ?accepted)"
     and leader_message: "?accepted = []
-                         \<or> (\<exists>destination published_value. Publish_Msg
-                                                              destination
-                                                              (hd ?accepted)
-                                                              published_value \<in> java_messages ?java)"
+                         \<or> (\<exists>destination sender published_value. Publish_Msg
+                                                                     sender
+                                                                     destination
+                                                                     (hd ?accepted)
+                                                                     published_value \<in> java_messages ?java)"
     using node_value[where value_at = "service_value_at service", OF old_link old_reach published zero old_messages master real] by blast+
   have accepted_member: "?accepted \<in> insert [] (publications_sent ?abstract)"
     using accepted_sent[OF old_reach] by auto
@@ -1357,9 +1359,9 @@ proof -
     show "service_value_at ?next position_zero = initial_value" using zero not_zero by simp
     show "message_values ?next" unfolding message_values_def
     proof (intro allI impI)
-      fix destination request published_value
-      assume message: "Publish_Msg destination request published_value \<in> java_messages (service_java ?next)"
-      then have message': "Publish_Msg destination request published_value \<in> java_messages (java_call ?java action)"
+      fix destination sender request published_value
+      assume message: "Publish_Msg sender destination request published_value \<in> java_messages (service_java ?next)"
+      then have message': "Publish_Msg sender destination request published_value \<in> java_messages (java_call ?java action)"
         by simp
       from call_client_value_messages[OF changed[unfolded action] message'[unfolded action]]
       show "service_value_at ?next (publication_position request) = published_value
@@ -1368,10 +1370,10 @@ proof -
             \<and> (\<exists>parent. request # parent \<in> publications_sent (service_abstract ?next)
                         \<and> service_base_at ?next (publication_position request) = service_value_at ?next (position_of_tip_of parent)
                         \<and> (parent = []
-                           \<or> (\<exists>other_destination other_value.
-                  Publish_Msg other_destination (hd parent) other_value \<in> java_messages (service_java ?next))))"
+                           \<or> (\<exists>other_destination other_sender other_value.
+                  Publish_Msg other_sender other_destination (hd parent) other_value \<in> java_messages (service_java ?next))))"
       proof (rule disjE)
-        assume old: "Publish_Msg destination request published_value \<in> java_messages ?java"
+        assume old: "Publish_Msg sender destination request published_value \<in> java_messages ?java"
         from messages old obtain parent where facts:
           "service_value_at service (publication_position request) = published_value"
           "published_value = update (service_task_at service (publication_position request))
@@ -1379,8 +1381,8 @@ proof -
           "request # parent \<in> publications_sent ?abstract"
           "service_base_at service (publication_position request) = service_value_at service (position_of_tip_of parent)"
           "parent = []
-           \<or> (\<exists>other_destination other_value.
-  Publish_Msg other_destination (hd parent) other_value \<in> java_messages ?java)"
+           \<or> (\<exists>other_destination other_sender other_value.
+  Publish_Msg other_sender other_destination (hd parent) other_value \<in> java_messages ?java)"
           unfolding message_values_def by blast
         have request_differs: "publication_position request \<noteq> ?position"
           using others_differ[of "request # parent"] facts(3) by simp
@@ -1397,21 +1399,27 @@ proof -
         have third: "\<exists>parent. request # parent \<in> publications_sent (service_abstract ?next)
                               \<and> service_base_at ?next (publication_position request) = service_value_at ?next (position_of_tip_of parent)
                               \<and> (parent = []
-                                 \<or> (\<exists>other_destination other_value.
-                        Publish_Msg other_destination (hd parent) other_value \<in> java_messages (service_java ?next)))"
+                                 \<or> (\<exists>other_destination other_sender other_value.
+                        Publish_Msg other_sender other_destination (hd parent) other_value \<in> java_messages (service_java ?next)))"
           proof (intro exI[of _ parent] conjI)
             show "request # parent \<in> publications_sent (service_abstract ?next)" using facts(3) sent by simp
             show "service_base_at ?next (publication_position request) = service_value_at ?next (position_of_tip_of parent)"
               using facts(4) request_differs parent_differs by simp
             show "parent = []
-                  \<or> (\<exists>other_destination other_value.
-        Publish_Msg other_destination (hd parent) other_value \<in> java_messages (service_java ?next))"
+                  \<or> (\<exists>other_destination other_sender other_value.
+        Publish_Msg other_sender other_destination (hd parent) other_value \<in> java_messages (service_java ?next))"
               using facts(5) mono by auto
           qed
         show ?thesis using first second third by blast
       next
-        assume "\<exists>other_destination. Publish_Msg destination request published_value =
+        assume "\<exists>other_destination other_sender. Publish_Msg
+                                                     sender
+                                                     destination
+                                                     request
+                                                     published_value
+                                                 =
           Publish_Msg
+              other_sender
               other_destination
               \<lparr>
                 publication_position        = \<lparr>position_term = new_term, position_version = version\<rparr>,
@@ -1428,7 +1436,7 @@ proof -
         \<rparr>" and same_value: "published_value = new_value" by auto
         have request_position: "publication_position request = ?position"
           using request by (simp add: publish_position_def)
-        have wire: "wire_link next_abstract (Publish_Msg destination request published_value)"
+        have wire: "wire_link next_abstract (Publish_Msg sender destination request published_value)"
           by (rule linkedD(3)[OF link message'])
         then obtain parent where request_sent: "request # parent \<in> publications_sent next_abstract"
           by (simp only: wire_link.simps) blast
@@ -1445,16 +1453,16 @@ proof -
         have third: "\<exists>parent. request # parent \<in> publications_sent (service_abstract ?next)
                               \<and> service_base_at ?next (publication_position request) = service_value_at ?next (position_of_tip_of parent)
                               \<and> (parent = []
-                                 \<or> (\<exists>other_destination other_value.
-                        Publish_Msg other_destination (hd parent) other_value \<in> java_messages (service_java ?next)))"
+                                 \<or> (\<exists>other_destination other_sender other_value.
+                        Publish_Msg other_sender other_destination (hd parent) other_value \<in> java_messages (service_java ?next)))"
           proof (intro exI[of _ ?accepted] conjI)
             show "request # ?accepted \<in> publications_sent (service_abstract ?next)"
               using request_sent parent_is by simp
             show "service_base_at ?next (publication_position request) = service_value_at ?next (position_of_tip_of ?accepted)"
               using request_position leader_value accepted_differs by simp
             show "?accepted = []
-                  \<or> (\<exists>other_destination other_value.
-     Publish_Msg other_destination (hd ?accepted) other_value \<in> java_messages (service_java ?next))"
+                  \<or> (\<exists>other_destination other_sender other_value.
+     Publish_Msg other_sender other_destination (hd ?accepted) other_value \<in> java_messages (service_java ?next))"
               using leader_message mono by auto
           qed
         show ?thesis using first second third by blast
@@ -1497,7 +1505,7 @@ text \<open>
 
 theorem service_published_value:
   assumes running: "service_reachable service"
-  assumes message: "Publish_Msg destination request published_value \<in> java_messages (service_java service)"
+  assumes message: "Publish_Msg sender destination request published_value \<in> java_messages (service_java service)"
   assumes sent: "request # parent \<in> publications_sent (service_abstract service)"
   shows "published_value
          = apply_updates update (tasks_of (client_of service) (request # parent)) initial_value"
@@ -1507,22 +1515,22 @@ proof -
   from service_reachable_value_invariant[OF running]
   have zero: "service_value_at service position_zero = initial_value"
     and messages: "message_values service" unfolding value_invariant_def by blast+
-  have "\<forall>destination request published_value parent.
-      Publish_Msg destination request published_value \<in> java_messages (service_java service)
+  have "\<forall>destination sender request published_value parent.
+      Publish_Msg sender destination request published_value \<in> java_messages (service_java service)
       \<longrightarrow> request # parent \<in> publications_sent (service_abstract service)
       \<longrightarrow> published_value
         = apply_updates update (tasks_of (client_of service) (request # parent)) initial_value"
   proof (intro allI)
-    fix destination request published_value parent
-    show "Publish_Msg destination request published_value \<in> java_messages (service_java service)
+    fix destination sender request published_value parent
+    show "Publish_Msg sender destination request published_value \<in> java_messages (service_java service)
       \<longrightarrow> request # parent \<in> publications_sent (service_abstract service)
       \<longrightarrow> published_value
         = apply_updates update (tasks_of (client_of service) (request # parent)) initial_value"
-    proof (induction "length parent" arbitrary: destination request published_value parent rule: less_induct)
+    proof (induction "length parent" arbitrary: sender destination request published_value parent rule: less_induct)
       case less
       show ?case
       proof (intro impI)
-        assume message: "Publish_Msg destination request published_value \<in> java_messages (service_java service)"
+        assume message: "Publish_Msg sender destination request published_value \<in> java_messages (service_java service)"
         assume sent: "request # parent \<in> publications_sent (service_abstract service)"
         from messages message obtain parent0 where facts:
           "service_value_at service (publication_position request) = published_value"
@@ -1531,8 +1539,8 @@ proof -
           "request # parent0 \<in> publications_sent (service_abstract service)"
           "service_base_at service (publication_position request) = service_value_at service (position_of_tip_of parent0)"
           "parent0 = []
-           \<or> (\<exists>other_destination other_value.
- Publish_Msg other_destination (hd parent0) other_value \<in> java_messages (service_java service))"
+           \<or> (\<exists>other_destination other_sender other_value.
+ Publish_Msg other_sender other_destination (hd parent0) other_value \<in> java_messages (service_java service))"
           unfolding message_values_def by blast
         have same: "request # parent0 = request # parent"
           by (rule unique_by_position[OF reach facts(3) sent]) simp
@@ -1549,8 +1557,8 @@ proof -
           with facts(2,4) parent_is zero tasks show ?thesis by simp
         next
           case nonempty: False
-          from nonempty facts(5) parent_is obtain other_destination other_value where
-            parent_message: "Publish_Msg other_destination (hd parent) other_value \<in> java_messages (service_java service)"
+          from nonempty facts(5) parent_is obtain other_sender other_destination other_value where
+            parent_message: "Publish_Msg other_sender other_destination (hd parent) other_value \<in> java_messages (service_java service)"
             by auto
           obtain parent_request grandparent where parent_form: "parent = parent_request # grandparent"
             using nonempty by (cases parent) auto
@@ -1563,8 +1571,8 @@ proof -
             with nonempty show ?thesis by simp
           qed
           from parent_message parent_form have parent_message':
-            "Publish_Msg other_destination parent_request other_value \<in> java_messages (service_java service)" by simp
-          from less[of grandparent other_destination parent_request other_value] parent_form parent_message' parent_sent
+            "Publish_Msg other_sender other_destination parent_request other_value \<in> java_messages (service_java service)" by simp
+          from less[of grandparent other_sender other_destination parent_request other_value] parent_form parent_message' parent_sent
           have previous: "other_value
                           = apply_updates update (tasks_of (client_of service) parent) initial_value" by simp
           from messages parent_message' obtain grandparent0 where
@@ -1603,8 +1611,8 @@ proof -
   have published: "values_published (service_java service)"
     and zero: "service_value_at service position_zero = initial_value"
     and messages: "message_values service" unfolding value_invariant_def by blast+
-  have old_messages: "\<forall>destination request published_value.
-      Publish_Msg destination request published_value \<in> java_messages (service_java service) \<longrightarrow>
+  have old_messages: "\<forall>destination sender request published_value.
+      Publish_Msg sender destination request published_value \<in> java_messages (service_java service) \<longrightarrow>
       service_value_at service (publication_position request) = published_value
       \<and> (\<exists>parent. request # parent \<in> publications_sent (service_abstract service))"
     using messages unfolding message_values_def by blast
@@ -1612,10 +1620,11 @@ proof -
   have accepted_value: "last_accepted_value (java_memory (service_java service) node)
       = service_value_at service (position_of_tip_of ?accepted)"
     and message: "?accepted = []
-                  \<or> (\<exists>destination published_value. Publish_Msg
-                                                       destination
-                                                       (hd ?accepted)
-                                                       published_value
+                  \<or> (\<exists>destination sender published_value. Publish_Msg
+                                                              sender
+                                                              destination
+                                                              (hd ?accepted)
+                                                              published_value
                         \<in> java_messages (service_java service))"
     using node_value[where value_at = "service_value_at service", OF link reach published zero old_messages master real] by blast+
   show ?thesis
@@ -1624,8 +1633,8 @@ proof -
     then show ?thesis using accepted_value zero by simp
   next
     case False
-    with message obtain destination published_value where
-      published_message: "Publish_Msg destination (hd ?accepted) published_value \<in> java_messages (service_java service)"
+    with message obtain destination sender published_value where
+      published_message: "Publish_Msg sender destination (hd ?accepted) published_value \<in> java_messages (service_java service)"
       by blast
     obtain request parent where form: "?accepted = request # parent" using False by (cases ?accepted) auto
     have sent: "?accepted \<in> publications_sent (service_abstract service)" by (rule accepted_sent[OF reach False])

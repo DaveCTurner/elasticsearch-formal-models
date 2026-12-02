@@ -16,9 +16,14 @@ text \<open>
 lemma join_message_wire_link:
   assumes "node_link initial_configuration abstract_state voter voter_state"
   shows "wire_link (abstract_state\<lparr>joins_sent := insert
-                        (voter, candidate, join_term, position_of_tip_of (publications_accepted abstract_state voter))
+                        (voter, address_node candidate_address, join_term, position_of_tip_of (publications_accepted abstract_state voter))
                         (joins_sent abstract_state)\<rparr>)
-           (Join_Msg voter Master_Eligible candidate join_term (last_accepted_position voter_state))"
+           (Join_Msg
+                voter
+                Master_Eligible
+                candidate_address
+                join_term
+                (last_accepted_position voter_state))"
   using node_linkD(4)[OF assms] by simp
 
 text \<open>
@@ -71,7 +76,7 @@ next
   let ?join_message = "Join_Msg
                            voter
                            (node_role ?voter_state)
-                           candidate
+                           (address_of state candidate)
                            new_term
                            (last_accepted_position ?voter_state)"
   have new_role: "node_role ?new_voter_state = node_role ?voter_state" by (simp add: queue_term_def)
@@ -117,7 +122,7 @@ next
       unfolding node_frame_def abstract_model.active_leader_def by auto
     have news: "\<And>message. message \<in> ?messages_after \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow>
         wire_link ?next_abstract_state message"
-      using join_message_wire_link[OF voter_link, of candidate new_term] True by auto
+      using join_message_wire_link[OF voter_link, of "address_of state candidate" new_term] True by auto
     have unique: "wire_unique ?messages_after"
       using wire_unique_control[OF linkedD(4)[OF link], of "{?join_message}"] by simp
     have "linked initial_configuration
@@ -156,7 +161,7 @@ next
             Response_Msg
                 publish_voter
                 Master_Eligible
-                voter
+                (address_of ?new_state voter)
                 (last_published_position (java_memory ?new_state voter))
               \<in> java_messages ?new_state"
         using False new_role by simp
@@ -238,7 +243,7 @@ proof -
                      \<and> voter_position \<le> last_accepted_position ?candidate_state
                      \<and> last_accepted_configuration ?candidate_state \<noteq> {}"
   from contract have role: "node_role ?candidate_state = Master_Eligible"
-    and sent: "Join_Msg voter voter_role candidate join_term voter_position \<in> java_messages state"
+    and sent: "Join_Msg voter voter_role (address_of state candidate) join_term voter_position \<in> java_messages state"
     by simp_all
   have candidate_started: "java_started state candidate" by (rule java_started_of_role) (simp add: role)
   then have alive: "\<not> java_decommissioned state candidate" by simp
@@ -248,7 +253,7 @@ proof -
       Response_Msg
           publish_voter
           Master_Eligible
-          candidate
+          (address_of state candidate)
           (last_published_position ?candidate_state)
         \<in> java_messages state"
     using linkedD(2)[OF link alive role] by simp
