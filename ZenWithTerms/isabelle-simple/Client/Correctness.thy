@@ -160,9 +160,9 @@ lemma register_call:
     action = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<Longrightarrow>
     java_call (service_java run) action = service_java run"
   assumes "java_call (service_java run) action \<noteq> service_java run \<longrightarrow>
-    caller_contract initial_configuration initial_value (service_java run) action"
+    caller_contract initial_configuration (service_java run) action"
   assumes "linked initial_configuration (java_call (service_java run) action) next_abstract"
-  assumes "next_abstract = service_abstract run \<or> transition (service_abstract run) next_abstract"
+  assumes "abstract_moves initial_configuration (service_abstract run) next_abstract"
   assumes "publications_sent next_abstract = publications_sent (service_abstract run)"
   obtains next_run where
     "service_reachable next_run"
@@ -184,7 +184,7 @@ lemma register_publish:
   assumes "action
            = Java_Handle_Client_Value leader new_term version new_value new_config previous_config"
   assumes "java_call (service_java run) action \<noteq> service_java run"
-  assumes "caller_contract initial_configuration initial_value (service_java run) action"
+  assumes "caller_contract initial_configuration (service_java run) action"
   assumes "linked initial_configuration (java_call (service_java run) action) next_abstract"
   assumes "transition (service_abstract run) next_abstract"
   assumes "new_history \<notin> publications_sent (service_abstract run)"
@@ -271,7 +271,7 @@ text \<open>
 
 theorem register_published_values:
   assumes "service_reachable run"
-  assumes "Publish_Msg destination request published_value \<in> java_messages (service_java run)"
+  assumes "Publish_Msg sender destination request published_value \<in> java_messages (service_java run)"
   assumes "request # parent \<in> publications_sent (service_abstract run)"
   shows "published_value
          = apply_updates update (tasks_of (client_of run) (request # parent)) initial_value"
@@ -280,6 +280,7 @@ theorem register_published_values:
 theorem register_node_values:
   assumes "service_reachable run"
   assumes "node_role (java_memory (service_java run) node) = Master_Eligible"
+  assumes "last_accepted_configuration (java_memory (service_java run) node) \<noteq> stale_config"
   shows "last_accepted_value (java_memory (service_java run) node) =
     apply_updates
         update

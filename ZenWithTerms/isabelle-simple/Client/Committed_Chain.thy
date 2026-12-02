@@ -65,7 +65,7 @@ text \<open>
 \<close>
 
 theorem effectively_committed_chain:
-  assumes reach: "dynamic_reachable current_state"
+  assumes reach: "abstract_reachable current_state"
   assumes first: "effectively_committed current_state first_history"
   assumes second: "effectively_committed current_state second_history"
   shows "ancestor_of first_history second_history \<or> ancestor_of second_history first_history"

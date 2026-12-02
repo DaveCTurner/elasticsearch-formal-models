@@ -7,7 +7,6 @@ session Zen_With_Terms = HOL +
     "Basics/Publication"
     "Abstract/State"
     "Abstract/Invariants"
-    "Abstract/Preservation"
     "Abstract/Commit_Safety"
     "Abstract/Current_History"
     "Java/Base"

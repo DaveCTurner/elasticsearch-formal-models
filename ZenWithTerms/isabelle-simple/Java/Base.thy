@@ -15,30 +15,62 @@ text \<open>
 datatype role = Master_Eligible | Data_Only | Coordinating_Only
 
 text \<open>
+  The cluster states that nodes accept and publish, which the protocol never inspects, and the
+  state with which every node starts: the empty cluster state that a node that reads an empty disk
+  has. The type is opaque, and nothing is known about its values except that this one exists.
+\<close>
+
+typedecl cluster_state
+
+axiomatization initial_value :: cluster_state
+
+text \<open>
   The messages that nodes exchange. Each corresponds to a Java object:
   \<open>Join_Msg\<close> to \<open>Join\<close>, \<open>Publish_Msg\<close> to \<open>PublishRequest\<close>,
   \<open>Response_Msg\<close> to \<open>PublishResponse\<close> and \<open>Commit_Msg\<close> to
   \<open>ApplyCommitRequest\<close>. The Java objects do not carry their destination, so it
-  is added here. A \<open>Join\<close> and a \<open>PublishResponse\<close> are votes. The receiver counts a vote
+  is added here, as an address: a node together with an ephemeral ID of it. A message is delivered to a
+  node by the ephemeral ID that it was sent to, so a message that was sent to one ephemeral ID of a node never
+  reaches another (see \<open>java_ephemeral_id\<close>). A \<open>Join\<close> and a \<open>PublishResponse\<close> are votes. The receiver counts a vote
   only if the sender is master-eligible (\<open>VoteCollection.addVote\<close>), so a vote carries the role of
-  the incarnation that sent it, as the \<open>DiscoveryNode\<close> of the sender does.
+  the ephemeral ID that sent it, as the \<open>DiscoveryNode\<close> of the sender does.
 
   \<^item> \<open>Join_Msg voter voter_role candidate join_term voter_position\<close> is a vote by \<open>voter\<close> for
-    \<open>candidate\<close> in \<open>join_term\<close>, from last accepted position \<open>voter_position\<close>.
-  \<^item> \<open>Publish_Msg destination request new_value\<close> is for node \<open>destination\<close>.
-  \<^item> \<open>Response_Msg voter voter_role leader position\<close> is the response of \<open>voter\<close> to \<open>leader\<close>.
-  \<^item> \<open>Commit_Msg leader destination position\<close> is the commit of \<open>leader\<close> for node
+    the address \<open>candidate\<close> in \<open>join_term\<close>, from last accepted position
+    \<open>voter_position\<close>.
+  \<^item> \<open>Publish_Msg sender destination request new_value\<close> is for the address \<open>destination\<close>,
+    from the address \<open>sender\<close> of the leader, which is where the response goes.
+  \<^item> \<open>Response_Msg voter voter_role leader position\<close> is the response of \<open>voter\<close> to the address
+    \<open>leader\<close>.
+  \<^item> \<open>Commit_Msg leader destination position\<close> is the commit of node \<open>leader\<close> for the address
     \<open>destination\<close>.
 
   The publication metadata reuses the abstract record. The value being published is a
   separate message field and is never changed by message delivery. A position is a term and a version.
 \<close>
 
-datatype 'v message =
-    Join_Msg node role node nat position
-  | Publish_Msg node publication 'v
-  | Response_Msg node role node position
-  | Commit_Msg node node position
+record address =
+  address_node :: node
+  address_ephemeral_id :: nat
+
+datatype message =
+    Join_Msg node role address nat position
+  | Publish_Msg address address publication cluster_state
+  | Response_Msg node role address position
+  | Commit_Msg node address position
+
+text \<open>
+  What a node has written to disk: its term and its last accepted state, as in the Lucene index
+  (\<open>PersistedClusterStateService\<close>). A restart reads this state back. The disk is not
+  affected by the transient fields of \<open>CoordinationState\<close>.
+\<close>
+
+record node_disk_state =
+  disk_term :: nat
+  disk_position :: position
+  disk_value :: cluster_state
+  disk_accepted_configuration :: config
+  disk_committed_configuration :: config
 
 text \<open>
   The in-memory state of one node: the fields of \<open>PersistedState\<close> as the node's
@@ -48,12 +80,27 @@ text \<open>
   are the \<open>newCurrentTermQueued\<close> and \<open>newStateQueued\<close> flags of \<open>AsyncPersistedState\<close>, which say
   that the term, or the accepted state, is waiting to be written to disk. They are only ever set
   on a data node that is not master-eligible.
+
+  The fields \<open>claimed_term\<close> and \<open>claimed_state\<close> are the term and the last accepted state (position and
+  value) that the worker of \<open>AsyncPersistedState\<close> has claimed, in \<open>doRun\<close>, and has not yet written. They are
+  the local variables \<open>term\<close> and \<open>clusterState\<close> of that method, which the worker reads under the mutex, and
+  they are only ever set on a data node that is not master-eligible. The worker writes what it claimed, even if the
+  node has moved on since, and it writes the term before the state.
+
+  The field \<open>startup_persisted\<close> is the current term and the position of the last accepted state that a
+  coordinating-only node read from its disk when it started, which is all that it needs to remember
+  of it. It is \<open>None\<close> once the node has no more to write: it writes its disk once, and then never
+  again (see \<open>Model\<close>). A node of any other role has \<open>None\<close>.
+
+  The field \<open>ephemeral_id\<close> is the ephemeral ID of the node that this state belongs to, as a number that
+  each restart increases. Messages are addressed to an ephemeral ID, so a message that was sent to an earlier
+  ephemeral ID never reaches this one.
 \<close>
 
-record 'v node_memory_state =
+record node_memory_state =
   current_term :: nat
   last_accepted_position :: position
-  last_accepted_value :: 'v
+  last_accepted_value :: cluster_state
   last_accepted_configuration :: config
   last_committed_configuration :: config
   join_votes :: "node set"
@@ -65,6 +112,10 @@ record 'v node_memory_state =
   node_role :: role
   term_queued :: bool
   state_queued :: bool
+  claimed_term :: "nat option"
+  claimed_state :: "(position \<times> cluster_state) option"
+  startup_persisted :: "(nat \<times> position) option"
+  ephemeral_id :: nat
 
 text \<open>
   A node that is not master-eligible but holds data persists its term and its last accepted state
@@ -84,20 +135,7 @@ definition stale_config :: config where
 lemma stale_config_nonempty[simp]: "stale_config \<noteq> {}" "{} \<noteq> stale_config"
   by (simp_all add: stale_config_def)
 
-text \<open>
-  What a node has written to disk: its term and its last accepted state, as in the Lucene index
-  (\<open>PersistedClusterStateService\<close>). A restart reads this state back. The disk is not
-  affected by the transient fields of \<open>CoordinationState\<close>.
-\<close>
-
-record 'v node_disk_state =
-  disk_term :: nat
-  disk_position :: position
-  disk_value :: 'v
-  disk_accepted_configuration :: config
-  disk_committed_configuration :: config
-
-definition disk_of :: "'v node_memory_state \<Rightarrow> 'v node_disk_state" where
+definition disk_of :: "node_memory_state \<Rightarrow> node_disk_state" where
   "disk_of node_memory_state =
     \<lparr>
       disk_term                    = current_term node_memory_state,
@@ -114,13 +152,44 @@ text \<open>
   state is only queued if the commit changes the metadata, and the model has no cluster UUID.
 \<close>
 
-definition queue_term :: "'v node_memory_state \<Rightarrow> 'v node_memory_state" where
+definition queue_term :: "node_memory_state \<Rightarrow> node_memory_state" where
   "queue_term node_memory_state =
     (if node_role node_memory_state = Data_Only then node_memory_state\<lparr>term_queued := True\<rparr> else node_memory_state)"
 
-definition queue_state :: "'v node_memory_state \<Rightarrow> 'v node_memory_state" where
+definition queue_state :: "node_memory_state \<Rightarrow> node_memory_state" where
   "queue_state node_memory_state =
     (if node_role node_memory_state = Data_Only then node_memory_state\<lparr>state_queued := True\<rparr> else node_memory_state)"
+
+text \<open>
+  Queueing a write changes only the flags.
+\<close>
+
+lemma queue_fields[simp]:
+  "node_role (queue_term node_memory_state) = node_role node_memory_state"
+  "node_role (queue_state node_memory_state) = node_role node_memory_state"
+  "startup_persisted (queue_term node_memory_state) = startup_persisted node_memory_state"
+  "ephemeral_id (queue_term node_memory_state) = ephemeral_id node_memory_state"
+  "ephemeral_id (queue_state node_memory_state) = ephemeral_id node_memory_state"
+  "claimed_term (queue_term node_memory_state) = claimed_term node_memory_state"
+  "claimed_term (queue_state node_memory_state) = claimed_term node_memory_state"
+  "claimed_state (queue_term node_memory_state) = claimed_state node_memory_state"
+  "claimed_state (queue_state node_memory_state) = claimed_state node_memory_state"
+  "term_queued (queue_term node_memory_state) = (term_queued node_memory_state
+                                                 \<or> node_role node_memory_state = Data_Only)"
+  "state_queued (queue_state node_memory_state) = (state_queued node_memory_state
+                                                   \<or> node_role node_memory_state = Data_Only)"
+  "term_queued (queue_state node_memory_state) = term_queued node_memory_state"
+  "state_queued (queue_term node_memory_state) = state_queued node_memory_state"
+  "startup_persisted (queue_state node_memory_state) = startup_persisted node_memory_state"
+  "current_term (queue_term node_memory_state) = current_term node_memory_state"
+  "current_term (queue_state node_memory_state) = current_term node_memory_state"
+  "election_won (queue_term node_memory_state) = election_won node_memory_state"
+  "election_won (queue_state node_memory_state) = election_won node_memory_state"
+  "join_votes (queue_term node_memory_state) = join_votes node_memory_state"
+  "join_votes (queue_state node_memory_state) = join_votes node_memory_state"
+  "publish_votes (queue_term node_memory_state) = publish_votes node_memory_state"
+  "publish_votes (queue_state node_memory_state) = publish_votes node_memory_state"
+  by (simp_all add: queue_term_def queue_state_def)
 
 text \<open>
   The position of the last published state is the current term together with the
@@ -128,7 +197,7 @@ text \<open>
   publication request is its term and version.
 \<close>
 
-abbreviation last_published_position :: "'v node_memory_state \<Rightarrow> position" where
+abbreviation last_published_position :: "node_memory_state \<Rightarrow> position" where
   "last_published_position node_memory_state \<equiv>
     \<lparr>
       position_term    = current_term node_memory_state,

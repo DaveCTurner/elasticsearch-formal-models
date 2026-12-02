@@ -29,17 +29,17 @@ text \<open>
   is unsafe: the master may have been superseded.
 \<close>
 
-record ('task, 'v) service_state =
-  service_java :: "'v java_state"
+record 'task service_state =
+  service_java :: "java_state"
   service_abstract :: abstract_state
   service_events :: "'task client_event set"
   service_before :: "('task client_event \<times> 'task client_event) set"
   service_task_at :: "position \<Rightarrow> 'task"
-  service_value_at :: "position \<Rightarrow> 'v"
-  service_base_at :: "position \<Rightarrow> 'v"
+  service_value_at :: "position \<Rightarrow> cluster_state"
+  service_base_at :: "position \<Rightarrow> cluster_state"
   service_depends_on :: "'task \<Rightarrow> 'task set"
 
-definition apply_updates :: "('task \<Rightarrow> 'v \<Rightarrow> 'v) \<Rightarrow> 'task list \<Rightarrow> 'v \<Rightarrow> 'v" where
+definition apply_updates :: "('task \<Rightarrow> cluster_state \<Rightarrow> cluster_state) \<Rightarrow> 'task list \<Rightarrow> cluster_state \<Rightarrow> cluster_state" where
   "apply_updates update tasks value = foldl (\<lambda>current task. update task current) value tasks"
 
 lemma apply_updates_Nil[simp]: "apply_updates update [] value = value"
@@ -53,16 +53,14 @@ lemma apply_updates_append: "apply_updates update (first @ second) value
   by (simp add: apply_updates_def)
 
 locale service = abstract_model +
-  fixes initial_value :: 'v
-  fixes versions :: "node \<Rightarrow> nat"
-  fixes update :: "'task \<Rightarrow> 'v \<Rightarrow> 'v"
+  fixes update :: "'task \<Rightarrow> cluster_state \<Rightarrow> cluster_state"
 begin
 
 text \<open>
   The view of the client layer. The task of a history that has not been published is irrelevant.
 \<close>
 
-definition client_of :: "('task, 'v) service_state \<Rightarrow> 'task client_state" where
+definition client_of :: "'task service_state \<Rightarrow> 'task client_state" where
   "client_of service =
     \<lparr>
       system     = service_abstract service,
@@ -81,7 +79,7 @@ text \<open>
 \<close>
 
 definition service_move ::
-  "('task, 'v) service_state \<Rightarrow> 'v java_state \<Rightarrow> abstract_state \<Rightarrow> ('task, 'v) service_state" where
+  "'task service_state \<Rightarrow> java_state \<Rightarrow> abstract_state \<Rightarrow> 'task service_state" where
   "service_move service next_java next_abstract =
     service\<lparr>
       service_java     := next_java,
@@ -110,8 +108,8 @@ text \<open>
 \<close>
 
 definition service_publish ::
-  "('task, 'v) service_state \<Rightarrow> 'v java_state \<Rightarrow> abstract_state \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> 'v \<Rightarrow> 'v \<Rightarrow> 'task \<Rightarrow>
-    ('task, 'v) service_state" where
+  "'task service_state \<Rightarrow> java_state \<Rightarrow> abstract_state \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> cluster_state \<Rightarrow> cluster_state \<Rightarrow> 'task \<Rightarrow>
+    'task service_state" where
   "service_publish service next_java next_abstract new_term version new_value base task =
     service_move
         (service\<lparr>
@@ -122,10 +120,10 @@ definition service_publish ::
         next_java
         next_abstract"
 
-inductive service_reachable :: "('task, 'v) service_state \<Rightarrow> bool" where
+inductive service_reachable :: "'task service_state \<Rightarrow> bool" where
   boot: "\<lbrakk>initial_configuration \<subseteq> range ConfigNode; initial_configuration \<noteq> {}\<rbrakk> \<Longrightarrow>
     service_reachable \<lparr>
-      service_java       = java_initial initial_value versions,
+      service_java       = java_initial,
       service_abstract   = bootstrapped,
       service_events     = {},
       service_before     = {},
@@ -161,10 +159,9 @@ inductive service_reachable :: "('task, 'v) service_state \<Rightarrow> bool" wh
         = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<Longrightarrow>
         java_call (service_java service) action = service_java service;
       java_call (service_java service) action \<noteq> service_java service \<longrightarrow>
-        caller_contract initial_configuration initial_value (service_java service) action;
+        caller_contract initial_configuration (service_java service) action;
       linked initial_configuration (java_call (service_java service) action) next_abstract;
-      next_abstract = service_abstract service
-        \<or> transition (service_abstract service) next_abstract;
+      abstract_moves initial_configuration (service_abstract service) next_abstract;
       publications_sent next_abstract = publications_sent (service_abstract service)
     \<rbrakk> \<Longrightarrow>
     service_reachable (service_move service (java_call (service_java service) action) next_abstract)"
@@ -172,7 +169,7 @@ inductive service_reachable :: "('task, 'v) service_state \<Rightarrow> bool" wh
       service_reachable service;
       action = Java_Handle_Client_Value leader new_term version new_value new_config previous_config;
       java_call (service_java service) action \<noteq> service_java service;
-      caller_contract initial_configuration initial_value (service_java service) action;
+      caller_contract initial_configuration (service_java service) action;
       linked initial_configuration (java_call (service_java service) action) next_abstract;
       transition (service_abstract service) next_abstract;
       new_history \<notin> publications_sent (service_abstract service);
@@ -193,7 +190,7 @@ inductive service_reachable :: "('task, 'v) service_state \<Rightarrow> bool" wh
                            task)"
 
 lemma unique_by_position:
-  assumes "dynamic_reachable abstract_state"
+  assumes "abstract_reachable abstract_state"
   assumes "first_history \<in> publications_sent abstract_state" "second_history \<in> publications_sent abstract_state"
   assumes "position_of_tip_of first_history = position_of_tip_of second_history"
   shows "first_history = second_history"
@@ -204,10 +201,10 @@ text \<open>
   events and tasks form a client in the sense of \<open>Linearizability\<close>.
 \<close>
 
-definition service_invariant :: "('task, 'v) service_state \<Rightarrow> bool" where
+definition service_invariant :: "'task service_state \<Rightarrow> bool" where
   "service_invariant service \<longleftrightarrow>
     linked initial_configuration (service_java service) (service_abstract service)
-    \<and> dynamic_reachable (service_abstract service)
+    \<and> abstract_reachable (service_abstract service)
     \<and> client_reachable (client_of service)"
 
 lemma move_task_at[simp]: "service_task_at (service_move service next_java next_abstract) position = service_task_at service position"
@@ -273,7 +270,7 @@ lemma client_of_move:
 lemma service_invariant_boot:
   assumes "initial_configuration \<noteq> {}"
   shows "service_invariant \<lparr>
-    service_java       = java_initial initial_value versions,
+    service_java       = java_initial,
     service_abstract   = bootstrapped,
     service_events     = {},
     service_before     = {},
@@ -284,7 +281,7 @@ lemma service_invariant_boot:
   \<rparr>"
 proof -
   have "client_of \<lparr>
-    service_java       = java_initial initial_value versions,
+    service_java       = java_initial,
     service_abstract   = bootstrapped,
     service_events     = {},
     service_before     = {},
@@ -303,10 +300,10 @@ proof -
   note client = this
   show ?thesis unfolding service_invariant_def service_state.select_convs
   proof (intro conjI)
-    show "linked initial_configuration (java_initial initial_value versions) bootstrapped" by (rule linked_initial)
-    show "dynamic_reachable bootstrapped" by (rule dynamic_reachable.boot[OF assms])
+    show "linked initial_configuration (java_initial) bootstrapped" by (rule linked_initial)
+    show "abstract_reachable bootstrapped" by (rule abstract_reachable.boot[OF assms])
     show "client_reachable (client_of \<lparr>
-      service_java       = java_initial initial_value versions,
+      service_java       = java_initial,
       service_abstract   = bootstrapped,
       service_events     = {},
       service_before     = {},
@@ -371,15 +368,132 @@ proof -
 qed
 
 text \<open>
+  A chain of silent transitions publishes and commits nothing, so each is a step of the client, which sees no
+  new events. This is how a restart looks to the client: the abstract node of a node that is not master-eligible
+  catches up with its disk.
+\<close>
+
+lemma client_reachable_silent_chain:
+  assumes client_ok: "client_reachable (client_of service)"
+  assumes chain: "(silent_transition initial_configuration)\<^sup>*\<^sup>* (service_abstract service) next_abstract"
+  shows "client_reachable (client_of (service_move service next_java next_abstract))"
+  using chain
+proof (induction rule: rtranclp_induct)
+  case base
+  have "client_of (service_move service next_java (service_abstract service)) = client_of service"
+    by (simp add: client_of_def service_move_def fun_eq_iff)
+  then show ?case using client_ok by simp
+next
+  case (step middle_state next_state)
+  from silent_transitions_unchanged[OF step.hyps(1)]
+  have sent_middle: "publications_sent middle_state = publications_sent (service_abstract service)"
+    and committed_middle: "publications_committed middle_state = publications_committed (service_abstract service)" by blast+
+  from step.hyps(2) have transition_step: "transition middle_state next_state"
+    and sent_next: "publications_sent next_state = publications_sent middle_state"
+    and committed_next: "publications_committed next_state = publications_committed middle_state"
+    unfolding silent_transition_def by blast+
+  have "client_step (client_of (service_move service next_java middle_state)) (client_of (service_move
+                                                                                              service
+                                                                                              next_java
+                                                                                              next_state))"
+  proof (rule client_step.step_system)
+    show "transition (system (client_of (service_move service next_java middle_state)))
+                     (system (client_of (service_move service next_java next_state)))"
+      using transition_step by (simp add: client_of_def service_move_def)
+    show "depends_on (client_of (service_move service next_java next_state))
+          = depends_on (client_of (service_move service next_java middle_state))"
+      by (simp add: client_of_def service_move_def)
+    show "events (client_of (service_move service next_java next_state))
+          = events (client_of (service_move service next_java middle_state))
+            \<union> {Publish history | history.
+                history \<in> publications_sent (system (client_of (service_move
+                                                                    service
+                                                                    next_java
+                                                                    next_state)))
+                          - publications_sent (system (client_of (service_move
+                                                                      service
+                                                                      next_java
+                                                                      middle_state)))}
+            \<union> {Commit history | history.
+                history \<in> publications_committed (system (client_of (service_move
+                                                                         service
+                                                                         next_java
+                                                                         next_state)))
+                          - publications_committed (system (client_of (service_move
+                                                                           service
+                                                                           next_java
+                                                                           middle_state)))}"
+      using sent_middle sent_next committed_middle committed_next by (simp add: client_of_def service_move_def)
+    show "before (client_of (service_move service next_java next_state))
+          = before (client_of (service_move service next_java middle_state))
+            \<union> {(Invoke (task_of (client_of (service_move service next_java next_state)) history), Publish history) | history.
+                history \<in> publications_sent (system (client_of (service_move
+                                                                    service
+                                                                    next_java
+                                                                    next_state)))
+                          - publications_sent (system (client_of (service_move
+                                                                      service
+                                                                      next_java
+                                                                      middle_state)))}
+            \<union> {(Publish (tl history), Publish history) | history.
+                history \<in> publications_sent (system (client_of (service_move
+                                                                    service
+                                                                    next_java
+                                                                    next_state)))
+                          - publications_sent (system (client_of (service_move
+                                                                      service
+                                                                      next_java
+                                                                      middle_state)))
+                                                         \<and> tl history \<noteq> []}
+            \<union> {(Publish history, Commit history) | history.
+                history \<in> publications_committed (system (client_of (service_move
+                                                                         service
+                                                                         next_java
+                                                                         next_state)))
+                          - publications_committed (system (client_of (service_move
+                                                                           service
+                                                                           next_java
+                                                                           middle_state)))}"
+      using sent_middle sent_next committed_middle committed_next by (simp add: client_of_def service_move_def)
+    fix history
+    assume "history \<in> publications_sent (system (client_of (service_move
+                                                                service
+                                                                next_java
+                                                                next_state)))
+                         - publications_sent (system (client_of (service_move
+                                                                     service
+                                                                     next_java
+                                                                     middle_state)))"
+    with sent_middle sent_next show "task_of (client_of (service_move service next_java next_state)) history
+        \<in> invoked (client_of (service_move service next_java middle_state))
+           - executed (client_of (service_move service next_java middle_state))"
+      by (simp add: client_of_def service_move_def)
+  next
+    fix history
+    assume "history \<notin> publications_sent (system (client_of (service_move
+                                                                service
+                                                                next_java
+                                                                next_state)))
+                          - publications_sent (system (client_of (service_move
+                                                                      service
+                                                                      next_java
+                                                                      middle_state)))"
+    show "task_of (client_of (service_move service next_java next_state)) history
+        = task_of (client_of (service_move service next_java middle_state)) history"
+      using sent_middle sent_next by (simp add: client_of_def service_move_def fun_eq_iff)
+  qed
+  from client_reachable.advance[OF step.IH this] show ?case .
+qed
+
+text \<open>
   A step of the Java model that does not publish. The abstract model publishes nothing either, so the tasks of the
-  published histories are unchanged.
+  published histories are unchanged. The step is a stutter, one transition, or a chain of silent transitions.
 \<close>
 
 lemma service_invariant_move:
   assumes inv: "service_invariant service"
   assumes link: "linked initial_configuration next_java next_abstract"
-  assumes step: "next_abstract = service_abstract service
-                 \<or> transition (service_abstract service) next_abstract"
+  assumes step: "abstract_moves initial_configuration (service_abstract service) next_abstract"
   assumes same_sent: "publications_sent next_abstract = publications_sent (service_abstract service)"
   shows "service_invariant (service_move service next_java next_abstract)"
 proof (cases "next_abstract = service_abstract service")
@@ -389,11 +503,21 @@ proof (cases "next_abstract = service_abstract service")
   show ?thesis using inv link True client unfolding service_invariant_def by simp
 next
   case False
-  with step have step: "transition (service_abstract service) next_abstract" by simp
-  from inv have reach: "dynamic_reachable (service_abstract service)"
+  from inv have reach: "abstract_reachable (service_abstract service)"
     and client_ok: "client_reachable (client_of service)"
     unfolding service_invariant_def by blast+
-  have next_reach: "dynamic_reachable next_abstract" by (rule dynamic_reachable.advance[OF reach step])
+  have next_reach: "abstract_reachable next_abstract" by (rule abstract_moves_reachable[OF reach step])
+  from step False have moves: "transition (service_abstract service) next_abstract
+                               \<or> (silent_transition initial_configuration)\<^sup>*\<^sup>* (service_abstract service) next_abstract"
+    unfolding abstract_moves_def by simp
+  show ?thesis
+  proof (cases "transition (service_abstract service) next_abstract")
+    case chain: False
+    with moves have "(silent_transition initial_configuration)\<^sup>*\<^sup>* (service_abstract service) next_abstract" by simp
+    from client_reachable_silent_chain[OF client_ok this]
+    show ?thesis unfolding service_invariant_def using link next_reach by simp
+  next
+    case step: True
   have "client_step (client_of service) (client_of (service_move service next_java next_abstract))"
   proof (rule client_step.step_system)
     show "transition (system (client_of service)) (system (client_of (service_move
@@ -462,6 +586,7 @@ next
   qed
   from client_reachable.advance[OF client_ok this]
   show ?thesis unfolding service_invariant_def using link next_reach by simp
+  qed
 qed
 
 lemma publish_abstract[simp]: "service_abstract (service_publish
@@ -600,11 +725,11 @@ lemma service_invariant_publish:
                                 base
                                 task)"
 proof -
-  from inv have reach: "dynamic_reachable (service_abstract service)"
+  from inv have reach: "abstract_reachable (service_abstract service)"
     and client_ok: "client_reachable (client_of service)"
     unfolding service_invariant_def by blast+
   have changed: "next_abstract \<noteq> service_abstract service" using new sent by auto
-  have next_reach: "dynamic_reachable next_abstract" by (rule dynamic_reachable.advance[OF reach step])
+  have next_reach: "abstract_reachable next_abstract" by (rule abstract_reachable.advance[OF reach step])
   let ?next = "service_publish service next_java next_abstract new_term version new_value base task"
   have sent_new: "publications_sent next_abstract - publications_sent (service_abstract service) = {new_history}"
     using new sent by auto
@@ -719,7 +844,7 @@ text \<open>
 
 theorem service_java_reachable:
   assumes "service_reachable service"
-  shows "java_reachable initial_configuration initial_value versions (service_java service)"
+  shows "java_reachable initial_configuration (service_java service)"
   using assms
 proof induction
   case boot
@@ -753,7 +878,7 @@ theorem service_call_other_possible:
     action = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<Longrightarrow>
     java_call (service_java service) action = service_java service"
   assumes contract: "java_call (service_java service) action \<noteq> service_java service \<longrightarrow>
-    caller_contract initial_configuration initial_value (service_java service) action"
+    caller_contract initial_configuration (service_java service) action"
   shows "\<exists>next_service. service_reachable next_service
                         \<and> service_java next_service = java_call (service_java service) action"
 proof (cases "java_call (service_java service) action = service_java service")
@@ -762,15 +887,14 @@ proof (cases "java_call (service_java service) action = service_java service")
 next
   case False
   from service_reachable_invariant[OF running] have inv: "service_invariant service" .
-  then have reach_abstract: "dynamic_reachable (service_abstract service)"
+  then have reach_abstract: "abstract_reachable (service_abstract service)"
     and link: "linked initial_configuration (service_java service) (service_abstract service)"
     unfolding service_invariant_def by blast+
   interpret simulation initial_configuration "service_java service" "service_abstract service"
-    by (unfold_locales) (use dynamic_reachable_nonempty[OF reach_abstract] reach_abstract link in auto)
+    by (unfold_locales) (use abstract_reachable_nonempty[OF reach_abstract] reach_abstract link in auto)
   from simulate_call[OF contract[rule_format, OF False]]
   obtain next_abstract where
-    all: "(next_abstract = service_abstract service
-           \<or> transition (service_abstract service) next_abstract)
+    all: "abstract_moves initial_configuration (service_abstract service) next_abstract
           \<and> linked initial_configuration (java_call (service_java service) action) next_abstract
           \<and> ((\<forall>leader new_term version new_value new_config previous_config.
                 action = Java_Handle_Client_Value
@@ -783,8 +907,7 @@ next
                 java_call (service_java service) action = service_java service) \<longrightarrow>
               publications_sent next_abstract = publications_sent (service_abstract service))"
     by (rule exE)
-  from all have step: "next_abstract = service_abstract service
-                       \<or> transition (service_abstract service) next_abstract"
+  from all have step: "abstract_moves initial_configuration (service_abstract service) next_abstract"
     and next_link: "linked
                         initial_configuration
                         (java_call (service_java service) action)
@@ -820,22 +943,18 @@ theorem service_call_publish_possible:
                                 new_config
                                 previous_config"
   assumes changed: "java_call (service_java service) action \<noteq> service_java service"
-  assumes contract: "caller_contract
-                         initial_configuration
-                         initial_value
-                         (service_java service)
-                         action"
+  assumes contract: "caller_contract initial_configuration (service_java service) action"
   assumes fresh: "task \<in> invoked (client_of service) - executed (client_of service)"
   assumes applied: "new_value = update task (last_accepted_value (java_memory (service_java service) leader))"
   shows "\<exists>next_service. service_reachable next_service
                         \<and> service_java next_service = java_call (service_java service) action"
 proof -
   from service_reachable_invariant[OF running] have inv: "service_invariant service" .
-  then have reach_abstract: "dynamic_reachable (service_abstract service)"
+  then have reach_abstract: "abstract_reachable (service_abstract service)"
     and link: "linked initial_configuration (service_java service) (service_abstract service)"
     unfolding service_invariant_def by blast+
   interpret simulation initial_configuration "service_java service" "service_abstract service"
-    by (unfold_locales) (use dynamic_reachable_nonempty[OF reach_abstract] reach_abstract link in auto)
+    by (unfold_locales) (use abstract_reachable_nonempty[OF reach_abstract] reach_abstract link in auto)
   from simulate_handle_client_value[OF contract[unfolded action]] changed action
   obtain next_abstract new_history where
     step: "next_abstract = service_abstract service
@@ -861,69 +980,71 @@ text \<open>
 \<close>
 
 lemma sent_positive:
-  assumes reach: "dynamic_reachable abstract_state"
+  assumes reach: "abstract_reachable abstract_state"
   assumes sent: "history \<in> publications_sent abstract_state"
   shows "0 < term_of_tip_of history"
 proof -
-  have publications_ok: "single_state.publications_ok initial_configuration abstract_state"
-    using dynamic_invariants[OF reach] by auto
   show ?thesis
-    by (rule publication_positive[OF single_state.publications_ok_empty_history_unpublished[OF publications_ok]
-          single_state.publications_ok_published_terms_positive[OF publications_ok] sent])
+    by (rule publication_positive[OF single_state.empty_history_unpublished_invariant[OF reach]
+          single_state.published_terms_positive_invariant[OF reach] sent])
 qed
 
 lemma accepted_sent:
-  assumes reach: "dynamic_reachable abstract_state"
+  assumes reach: "abstract_reachable abstract_state"
   assumes accepted: "publications_accepted abstract_state node \<noteq> []"
   shows "publications_accepted abstract_state node \<in> publications_sent abstract_state"
 proof -
-  have messages_ok: "single_state.messages_ok initial_configuration abstract_state"
-    using dynamic_invariants[OF reach] by auto
   show ?thesis
-    using single_state.accepted_history_published[OF single_state.messages_ok_accepted_history_published[OF messages_ok],
+    using single_state.accepted_history_published[OF single_state.accepted_history_published_invariant[OF reach],
         of node] accepted by simp
 qed
 
 text \<open>
-  The value of a master-eligible node is the value of the history that the abstract model says it has accepted, and
-  that history is the empty one or has a publish request in the messages. This is where the value that a leader
+  The value of a master-eligible node whose accepted configuration is not the stale marker is the value of the history
+  that the abstract model says it has accepted, and that history is the empty one or has a publish request in the
+  messages. (A node that is restarted from the disk that a coordinating-only node replaced holds a placeholder
+  value, together with the stale marker. Such a node can neither win an election nor lead.)
+  This is where the value that a leader
   computes an update from is tied to the history that its publication extends. The published values are those of
   \<open>service_value_at\<close>.
 \<close>
 
 lemma node_value:
   assumes link: "linked initial_configuration java abstract_state"
-  assumes reach: "dynamic_reachable abstract_state"
-  assumes published: "values_published initial_value java"
+  assumes reach: "abstract_reachable abstract_state"
+  assumes published: "values_published java"
   assumes zero: "value_at position_zero = initial_value"
-  assumes messages: "\<forall>destination request published_value.
-    Publish_Msg destination request published_value \<in> java_messages java \<longrightarrow>
+  assumes messages: "\<forall>destination sender request published_value.
+    Publish_Msg sender destination request published_value \<in> java_messages java \<longrightarrow>
     value_at (publication_position request) = published_value
     \<and> (\<exists>parent. request # parent \<in> publications_sent abstract_state)"
   assumes master: "node_role (java_memory java node) = Master_Eligible"
+  assumes real: "last_accepted_configuration (java_memory java node) \<noteq> stale_config"
   shows "last_accepted_value (java_memory java node) = value_at (position_of_tip_of (publications_accepted abstract_state node))"
     "publications_accepted abstract_state node = []
-     \<or> (\<exists>destination value. Publish_Msg
-                                destination
-                                (hd (publications_accepted abstract_state node))
-                                value
+     \<or> (\<exists>destination sender value. Publish_Msg
+                                       sender
+                                       destination
+                                       (hd (publications_accepted abstract_state node))
+                                       value
                                \<in> java_messages java)"
 proof -
   let ?memory = "java_memory java node"
   let ?accepted = "publications_accepted abstract_state node"
+  have started: "java_started java node" by (rule java_started_of_role) (simp add: master)
+  then have alive: "\<not> java_decommissioned java node" by simp
   have node_link: "node_link initial_configuration abstract_state node ?memory"
-    using linkedD(1)[OF link, of node] disk_view_master[OF master] by simp
+    by (rule linkedD(1)[OF link alive master])
   have tip: "normalized (last_accepted_position ?memory) = position_of_tip_of ?accepted"
     by (rule node_linkD(4)[OF node_link])
   from published have pair: "published_pair
-                                 initial_value
                                  (java_messages java)
                                  (last_accepted_position ?memory)
                                  (last_accepted_value ?memory)"
-    unfolding values_published_def by blast
+    using published started held_pair_published[OF _ real] unfolding values_published_def by blast
   have both: "last_accepted_value ?memory = value_at (position_of_tip_of ?accepted)
               \<and> (?accepted = []
-                 \<or> (\<exists>destination value. Publish_Msg destination (hd ?accepted) value \<in> java_messages java))"
+                 \<or> (\<exists>destination sender value. Publish_Msg sender destination (hd ?accepted) value \<in> java_messages java))"
   proof (cases "position_term (last_accepted_position ?memory) = 0
                 \<and> last_accepted_value ?memory = initial_value")
     case True
@@ -937,8 +1058,8 @@ proof -
     with True zero show ?thesis by simp
   next
     case False
-    with pair obtain destination request where
-      message: "Publish_Msg destination request (last_accepted_value ?memory) \<in> java_messages java"
+    with pair obtain destination sender request where
+      message: "Publish_Msg sender destination request (last_accepted_value ?memory) \<in> java_messages java"
       and position: "publication_position request = last_accepted_position ?memory"
       unfolding published_pair_def by blast
     from messages[rule_format, OF message] obtain parent where
@@ -963,7 +1084,7 @@ proof -
   qed
   from both show "last_accepted_value ?memory = value_at (position_of_tip_of ?accepted)"
     "?accepted = []
-     \<or> (\<exists>destination value. Publish_Msg destination (hd ?accepted) value \<in> java_messages java)"
+     \<or> (\<exists>destination sender value. Publish_Msg sender destination (hd ?accepted) value \<in> java_messages java)"
     by simp_all
 qed
 
@@ -972,10 +1093,10 @@ text \<open>
   to the value that the leader computed it from, and that value is the value of the history that the request extends.
 \<close>
 
-definition message_values :: "('task, 'v) service_state \<Rightarrow> bool" where
+definition message_values :: "'task service_state \<Rightarrow> bool" where
   "message_values service \<longleftrightarrow>
-    (\<forall>destination request value.
-      Publish_Msg destination request value \<in> java_messages (service_java service) \<longrightarrow>
+    (\<forall>destination sender request value.
+      Publish_Msg sender destination request value \<in> java_messages (service_java service) \<longrightarrow>
         service_value_at service (publication_position request) = value
         \<and> value = update (service_task_at service (publication_position request))
                       (service_base_at service (publication_position request))
@@ -983,18 +1104,18 @@ definition message_values :: "('task, 'v) service_state \<Rightarrow> bool" wher
                     \<and> service_base_at service (publication_position request)
                         = service_value_at service (position_of_tip_of parent)
                     \<and> (parent = []
-                       \<or> (\<exists>other_destination other_value.
-              Publish_Msg other_destination (hd parent) other_value \<in> java_messages (service_java service)))))"
+                       \<or> (\<exists>other_destination other_sender other_value.
+              Publish_Msg other_sender other_destination (hd parent) other_value \<in> java_messages (service_java service)))))"
 
-definition value_invariant :: "('task, 'v) service_state \<Rightarrow> bool" where
+definition value_invariant :: "'task service_state \<Rightarrow> bool" where
   "value_invariant service \<longleftrightarrow>
-    values_published initial_value (service_java service)
+    values_published (service_java service)
     \<and> service_value_at service position_zero = initial_value
     \<and> message_values service"
 
 lemma value_invariant_boot:
   "value_invariant \<lparr>
-    service_java       = java_initial initial_value versions,
+    service_java       = java_initial,
     service_abstract   = bootstrapped,
     service_events     = {},
     service_before     = {},
@@ -1004,7 +1125,7 @@ lemma value_invariant_boot:
     service_depends_on = (\<lambda>_. {})
   \<rparr>"
   unfolding value_invariant_def message_values_def
-  using values_published_initial[of initial_value versions] by (simp add: java_initial_def)
+  using values_published_initial by (simp add: java_initial_def)
 
 lemma value_invariant_invoke:
   assumes "value_invariant service"
@@ -1030,27 +1151,26 @@ lemma value_invariant_move:
     action = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<Longrightarrow>
     java_call (service_java service) action = service_java service"
   assumes contract: "java_call (service_java service) action \<noteq> service_java service \<longrightarrow>
-    caller_contract initial_configuration initial_value (service_java service) action"
-  assumes step: "next_abstract = service_abstract service
-                 \<or> transition (service_abstract service) next_abstract"
+    caller_contract initial_configuration (service_java service) action"
+  assumes step: "abstract_moves initial_configuration (service_abstract service) next_abstract"
   shows "value_invariant (service_move
                               service
                               (java_call (service_java service) action)
                               next_abstract)"
 proof -
   have grows: "publications_sent (service_abstract service) \<subseteq> publications_sent next_abstract"
-    using step transition_grows_sent by blast
+    using abstract_moves_grows[OF step] unfolding grows_def by blast
   have mono: "java_messages (service_java service) \<subseteq> java_messages (java_call (service_java service) action)"
     by (rule call_messages_mono)
-  from value_inv have published: "values_published initial_value (service_java service)"
+  from value_inv have published: "values_published (service_java service)"
     and zero: "service_value_at service position_zero = initial_value"
     and messages: "message_values service" unfolding value_invariant_def by blast+
   show ?thesis unfolding value_invariant_def
   proof (intro conjI)
-    show "values_published initial_value (service_java (service_move
-                                                            service
-                                                            (java_call (service_java service) action)
-                                                            next_abstract))"
+    show "values_published (service_java (service_move
+                                              service
+                                              (java_call (service_java service) action)
+                                              next_abstract))"
       using values_published_call[OF published contract] by simp
     show "service_value_at (service_move
                                 service
@@ -1065,13 +1185,13 @@ proof -
                               next_abstract)"
       unfolding message_values_def
     proof (intro allI impI)
-      fix destination request published_value
-      assume "Publish_Msg destination request published_value
+      fix destination sender request published_value
+      assume "Publish_Msg sender destination request published_value
         \<in> java_messages (service_java (service_move
                                            service
                                            (java_call (service_java service) action)
                                            next_abstract))"
-      then have old: "Publish_Msg destination request published_value \<in> java_messages (service_java service)"
+      then have old: "Publish_Msg sender destination request published_value \<in> java_messages (service_java service)"
         using call_no_publish_messages[OF not_publish] by simp
       from messages old obtain parent where facts:
         "service_value_at service (publication_position request) = published_value"
@@ -1080,8 +1200,8 @@ proof -
         "request # parent \<in> publications_sent (service_abstract service)"
         "service_base_at service (publication_position request) = service_value_at service (position_of_tip_of parent)"
         "parent = []
-         \<or> (\<exists>other_destination other_value.
-Publish_Msg other_destination (hd parent) other_value \<in> java_messages (service_java service))"unfolding message_values_def by blast
+         \<or> (\<exists>other_destination other_sender other_value.
+Publish_Msg other_sender other_destination (hd parent) other_value \<in> java_messages (service_java service))"unfolding message_values_def by blast
       then show "service_value_at (service_move
                                        service
                                        (java_call (service_java service) action)
@@ -1116,8 +1236,8 @@ Publish_Msg other_destination (hd parent) other_value \<in> java_messages (servi
                                                       next_abstract)
                                    (position_of_tip_of parent)
                              \<and> (parent = []
-                                \<or> (\<exists>other_destination other_value.
-                     Publish_Msg other_destination (hd parent) other_value
+                                \<or> (\<exists>other_destination other_sender other_value.
+                     Publish_Msg other_sender other_destination (hd parent) other_value
                        \<in> java_messages (service_java
                            (service_move
                                 service
@@ -1139,11 +1259,7 @@ lemma value_invariant_publish:
                                 new_config
                                 previous_config"
   assumes changed: "java_call (service_java service) action \<noteq> service_java service"
-  assumes contract: "caller_contract
-                         initial_configuration
-                         initial_value
-                         (service_java service)
-                         action"
+  assumes contract: "caller_contract initial_configuration (service_java service) action"
   assumes link: "linked
                      initial_configuration
                      (java_call (service_java service) action)
@@ -1180,13 +1296,25 @@ proof -
                    (last_accepted_value ?leader_memory)
                    task"
   from inv have old_link: "linked initial_configuration ?java ?abstract"
-    and old_reach: "dynamic_reachable ?abstract"
+    and old_reach: "abstract_reachable ?abstract"
     unfolding service_invariant_def by blast+
-  have next_reach: "dynamic_reachable next_abstract" by (rule dynamic_reachable.advance[OF old_reach step])
-  from value_inv have published: "values_published initial_value ?java"
+  have next_reach: "abstract_reachable next_abstract" by (rule abstract_reachable.advance[OF old_reach step])
+  from value_inv have published: "values_published ?java"
     and zero: "service_value_at service position_zero = initial_value"
     and messages: "message_values service" unfolding value_invariant_def by blast+
   have master: "node_role ?leader_memory = Master_Eligible" using contract action by (simp add: Let_def)
+  have won: "election_won ?leader_memory"
+  proof (rule ccontr)
+    assume "\<not> election_won ?leader_memory"
+    then have "java_call ?java action = ?java"
+      unfolding action java_call.simps Let_def java_put_def by simp
+    with changed show False by blast
+  qed
+  have real: "last_accepted_configuration ?leader_memory \<noteq> stale_config"
+  proof -
+    have alive: "\<not> java_decommissioned ?java leader" using won java_started_of_won by simp
+    show ?thesis by (rule node_link_won_configurations(1)[OF linkedD(1)[OF old_link alive master] won])
+  qed
   have new_sent: "new_history \<in> publications_sent next_abstract" using sent by simp
   have positive: "0 < new_term"
     using sent_positive[OF next_reach new_sent] position by (simp add: publish_position_def)
@@ -1208,31 +1336,32 @@ proof -
       show False by blast
     qed
   qed
-  have old_messages: "\<forall>destination request published_value.
-      Publish_Msg destination request published_value \<in> java_messages ?java \<longrightarrow>
+  have old_messages: "\<forall>destination sender request published_value.
+      Publish_Msg sender destination request published_value \<in> java_messages ?java \<longrightarrow>
       service_value_at service (publication_position request) = published_value
       \<and> (\<exists>parent. request # parent \<in> publications_sent ?abstract)"
     using messages unfolding message_values_def by blast
   have leader_value: "last_accepted_value ?leader_memory = service_value_at service (position_of_tip_of ?accepted)"
     and leader_message: "?accepted = []
-                         \<or> (\<exists>destination published_value. Publish_Msg
-                                                              destination
-                                                              (hd ?accepted)
-                                                              published_value \<in> java_messages ?java)"
-    using node_value[where value_at = "service_value_at service", OF old_link old_reach published zero old_messages master] by blast+
+                         \<or> (\<exists>destination sender published_value. Publish_Msg
+                                                                     sender
+                                                                     destination
+                                                                     (hd ?accepted)
+                                                                     published_value \<in> java_messages ?java)"
+    using node_value[where value_at = "service_value_at service", OF old_link old_reach published zero old_messages master real] by blast+
   have accepted_member: "?accepted \<in> insert [] (publications_sent ?abstract)"
     using accepted_sent[OF old_reach] by auto
   have mono: "java_messages ?java \<subseteq> java_messages (java_call ?java action)" by (rule call_messages_mono)
   show ?thesis unfolding value_invariant_def
   proof (intro conjI)
-    show "values_published initial_value (service_java ?next)"
+    show "values_published (service_java ?next)"
       using values_published_call[OF published, of action initial_configuration] contract by simp
     show "service_value_at ?next position_zero = initial_value" using zero not_zero by simp
     show "message_values ?next" unfolding message_values_def
     proof (intro allI impI)
-      fix destination request published_value
-      assume message: "Publish_Msg destination request published_value \<in> java_messages (service_java ?next)"
-      then have message': "Publish_Msg destination request published_value \<in> java_messages (java_call ?java action)"
+      fix destination sender request published_value
+      assume message: "Publish_Msg sender destination request published_value \<in> java_messages (service_java ?next)"
+      then have message': "Publish_Msg sender destination request published_value \<in> java_messages (java_call ?java action)"
         by simp
       from call_client_value_messages[OF changed[unfolded action] message'[unfolded action]]
       show "service_value_at ?next (publication_position request) = published_value
@@ -1241,10 +1370,10 @@ proof -
             \<and> (\<exists>parent. request # parent \<in> publications_sent (service_abstract ?next)
                         \<and> service_base_at ?next (publication_position request) = service_value_at ?next (position_of_tip_of parent)
                         \<and> (parent = []
-                           \<or> (\<exists>other_destination other_value.
-                  Publish_Msg other_destination (hd parent) other_value \<in> java_messages (service_java ?next))))"
+                           \<or> (\<exists>other_destination other_sender other_value.
+                  Publish_Msg other_sender other_destination (hd parent) other_value \<in> java_messages (service_java ?next))))"
       proof (rule disjE)
-        assume old: "Publish_Msg destination request published_value \<in> java_messages ?java"
+        assume old: "Publish_Msg sender destination request published_value \<in> java_messages ?java"
         from messages old obtain parent where facts:
           "service_value_at service (publication_position request) = published_value"
           "published_value = update (service_task_at service (publication_position request))
@@ -1252,15 +1381,13 @@ proof -
           "request # parent \<in> publications_sent ?abstract"
           "service_base_at service (publication_position request) = service_value_at service (position_of_tip_of parent)"
           "parent = []
-           \<or> (\<exists>other_destination other_value.
-  Publish_Msg other_destination (hd parent) other_value \<in> java_messages ?java)"
+           \<or> (\<exists>other_destination other_sender other_value.
+  Publish_Msg other_sender other_destination (hd parent) other_value \<in> java_messages ?java)"
           unfolding message_values_def by blast
         have request_differs: "publication_position request \<noteq> ?position"
           using others_differ[of "request # parent"] facts(3) by simp
-        have publications_ok: "single_state.publications_ok initial_configuration ?abstract"
-          using dynamic_invariants[OF old_reach] by auto
         have closed: "parent_closed (publications_sent ?abstract)"
-          by (rule single_state.publications_parent_closed[OF single_state.publications_ok_publications_parent_closed[OF publications_ok]])
+          by (rule single_state.publications_parent_closed[OF single_state.publications_parent_closed_invariant[OF old_reach]])
         have parent_member: "parent \<in> insert [] (publications_sent ?abstract)"
           using closed facts(3) unfolding parent_closed_def by blast
         have parent_differs: "position_of_tip_of parent \<noteq> ?position" by (rule others_differ[OF parent_member])
@@ -1272,21 +1399,27 @@ proof -
         have third: "\<exists>parent. request # parent \<in> publications_sent (service_abstract ?next)
                               \<and> service_base_at ?next (publication_position request) = service_value_at ?next (position_of_tip_of parent)
                               \<and> (parent = []
-                                 \<or> (\<exists>other_destination other_value.
-                        Publish_Msg other_destination (hd parent) other_value \<in> java_messages (service_java ?next)))"
+                                 \<or> (\<exists>other_destination other_sender other_value.
+                        Publish_Msg other_sender other_destination (hd parent) other_value \<in> java_messages (service_java ?next)))"
           proof (intro exI[of _ parent] conjI)
             show "request # parent \<in> publications_sent (service_abstract ?next)" using facts(3) sent by simp
             show "service_base_at ?next (publication_position request) = service_value_at ?next (position_of_tip_of parent)"
               using facts(4) request_differs parent_differs by simp
             show "parent = []
-                  \<or> (\<exists>other_destination other_value.
-        Publish_Msg other_destination (hd parent) other_value \<in> java_messages (service_java ?next))"
+                  \<or> (\<exists>other_destination other_sender other_value.
+        Publish_Msg other_sender other_destination (hd parent) other_value \<in> java_messages (service_java ?next))"
               using facts(5) mono by auto
           qed
         show ?thesis using first second third by blast
       next
-        assume "\<exists>other_destination. Publish_Msg destination request published_value =
+        assume "\<exists>other_destination other_sender. Publish_Msg
+                                                     sender
+                                                     destination
+                                                     request
+                                                     published_value
+                                                 =
           Publish_Msg
+              other_sender
               other_destination
               \<lparr>
                 publication_position        = \<lparr>position_term = new_term, position_version = version\<rparr>,
@@ -1303,7 +1436,7 @@ proof -
         \<rparr>" and same_value: "published_value = new_value" by auto
         have request_position: "publication_position request = ?position"
           using request by (simp add: publish_position_def)
-        have wire: "wire_link next_abstract (Publish_Msg destination request published_value)"
+        have wire: "wire_link next_abstract (Publish_Msg sender destination request published_value)"
           by (rule linkedD(3)[OF link message'])
         then obtain parent where request_sent: "request # parent \<in> publications_sent next_abstract"
           by (simp only: wire_link.simps) blast
@@ -1320,16 +1453,16 @@ proof -
         have third: "\<exists>parent. request # parent \<in> publications_sent (service_abstract ?next)
                               \<and> service_base_at ?next (publication_position request) = service_value_at ?next (position_of_tip_of parent)
                               \<and> (parent = []
-                                 \<or> (\<exists>other_destination other_value.
-                        Publish_Msg other_destination (hd parent) other_value \<in> java_messages (service_java ?next)))"
+                                 \<or> (\<exists>other_destination other_sender other_value.
+                        Publish_Msg other_sender other_destination (hd parent) other_value \<in> java_messages (service_java ?next)))"
           proof (intro exI[of _ ?accepted] conjI)
             show "request # ?accepted \<in> publications_sent (service_abstract ?next)"
               using request_sent parent_is by simp
             show "service_base_at ?next (publication_position request) = service_value_at ?next (position_of_tip_of ?accepted)"
               using request_position leader_value accepted_differs by simp
             show "?accepted = []
-                  \<or> (\<exists>other_destination other_value.
-     Publish_Msg other_destination (hd ?accepted) other_value \<in> java_messages (service_java ?next))"
+                  \<or> (\<exists>other_destination other_sender other_value.
+     Publish_Msg other_sender other_destination (hd ?accepted) other_value \<in> java_messages (service_java ?next))"
               using leader_message mono by auto
           qed
         show ?thesis using first second third by blast
@@ -1372,32 +1505,32 @@ text \<open>
 
 theorem service_published_value:
   assumes running: "service_reachable service"
-  assumes message: "Publish_Msg destination request published_value \<in> java_messages (service_java service)"
+  assumes message: "Publish_Msg sender destination request published_value \<in> java_messages (service_java service)"
   assumes sent: "request # parent \<in> publications_sent (service_abstract service)"
   shows "published_value
          = apply_updates update (tasks_of (client_of service) (request # parent)) initial_value"
 proof -
   from service_reachable_invariant[OF running] have inv: "service_invariant service" .
-  then have reach: "dynamic_reachable (service_abstract service)" unfolding service_invariant_def by blast
+  then have reach: "abstract_reachable (service_abstract service)" unfolding service_invariant_def by blast
   from service_reachable_value_invariant[OF running]
   have zero: "service_value_at service position_zero = initial_value"
     and messages: "message_values service" unfolding value_invariant_def by blast+
-  have "\<forall>destination request published_value parent.
-      Publish_Msg destination request published_value \<in> java_messages (service_java service)
+  have "\<forall>destination sender request published_value parent.
+      Publish_Msg sender destination request published_value \<in> java_messages (service_java service)
       \<longrightarrow> request # parent \<in> publications_sent (service_abstract service)
       \<longrightarrow> published_value
         = apply_updates update (tasks_of (client_of service) (request # parent)) initial_value"
   proof (intro allI)
-    fix destination request published_value parent
-    show "Publish_Msg destination request published_value \<in> java_messages (service_java service)
+    fix destination sender request published_value parent
+    show "Publish_Msg sender destination request published_value \<in> java_messages (service_java service)
       \<longrightarrow> request # parent \<in> publications_sent (service_abstract service)
       \<longrightarrow> published_value
         = apply_updates update (tasks_of (client_of service) (request # parent)) initial_value"
-    proof (induction "length parent" arbitrary: destination request published_value parent rule: less_induct)
+    proof (induction "length parent" arbitrary: sender destination request published_value parent rule: less_induct)
       case less
       show ?case
       proof (intro impI)
-        assume message: "Publish_Msg destination request published_value \<in> java_messages (service_java service)"
+        assume message: "Publish_Msg sender destination request published_value \<in> java_messages (service_java service)"
         assume sent: "request # parent \<in> publications_sent (service_abstract service)"
         from messages message obtain parent0 where facts:
           "service_value_at service (publication_position request) = published_value"
@@ -1406,8 +1539,8 @@ proof -
           "request # parent0 \<in> publications_sent (service_abstract service)"
           "service_base_at service (publication_position request) = service_value_at service (position_of_tip_of parent0)"
           "parent0 = []
-           \<or> (\<exists>other_destination other_value.
- Publish_Msg other_destination (hd parent0) other_value \<in> java_messages (service_java service))"
+           \<or> (\<exists>other_destination other_sender other_value.
+ Publish_Msg other_sender other_destination (hd parent0) other_value \<in> java_messages (service_java service))"
           unfolding message_values_def by blast
         have same: "request # parent0 = request # parent"
           by (rule unique_by_position[OF reach facts(3) sent]) simp
@@ -1424,24 +1557,22 @@ proof -
           with facts(2,4) parent_is zero tasks show ?thesis by simp
         next
           case nonempty: False
-          from nonempty facts(5) parent_is obtain other_destination other_value where
-            parent_message: "Publish_Msg other_destination (hd parent) other_value \<in> java_messages (service_java service)"
+          from nonempty facts(5) parent_is obtain other_sender other_destination other_value where
+            parent_message: "Publish_Msg other_sender other_destination (hd parent) other_value \<in> java_messages (service_java service)"
             by auto
           obtain parent_request grandparent where parent_form: "parent = parent_request # grandparent"
             using nonempty by (cases parent) auto
           have parent_sent: "parent \<in> publications_sent (service_abstract service)"
           proof -
-            have publications_ok: "single_state.publications_ok initial_configuration (service_abstract service)"
-              using dynamic_invariants[OF reach] by auto
             have closed: "parent_closed (publications_sent (service_abstract service))"
-              by (rule single_state.publications_parent_closed[OF single_state.publications_ok_publications_parent_closed[OF publications_ok]])
+              by (rule single_state.publications_parent_closed[OF single_state.publications_parent_closed_invariant[OF reach]])
             from closed sent have "parent \<in> insert [] (publications_sent (service_abstract service))"
               unfolding parent_closed_def by blast
             with nonempty show ?thesis by simp
           qed
           from parent_message parent_form have parent_message':
-            "Publish_Msg other_destination parent_request other_value \<in> java_messages (service_java service)" by simp
-          from less[of grandparent other_destination parent_request other_value] parent_form parent_message' parent_sent
+            "Publish_Msg other_sender other_destination parent_request other_value \<in> java_messages (service_java service)" by simp
+          from less[of grandparent other_sender other_destination parent_request other_value] parent_form parent_message' parent_sent
           have previous: "other_value
                           = apply_updates update (tasks_of (client_of service) parent) initial_value" by simp
           from messages parent_message' obtain grandparent0 where
@@ -1458,13 +1589,14 @@ proof -
 qed
 
 text \<open>
-  The value that a master-eligible node holds is the result of applying the updates of the history that it has accepted,
-  in the order of the linearization, to the initial value.
+  The value that a master-eligible node holds, when its accepted configuration is not the stale marker, is the result of
+  applying the updates of the history that it has accepted, in the order of the linearization, to the initial value.
 \<close>
 
 theorem service_node_value:
   assumes running: "service_reachable service"
   assumes master: "node_role (java_memory (service_java service) node) = Master_Eligible"
+  assumes real: "last_accepted_configuration (java_memory (service_java service) node) \<noteq> stale_config"
   shows "last_accepted_value (java_memory (service_java service) node) =
     apply_updates
         update
@@ -1472,15 +1604,15 @@ theorem service_node_value:
         initial_value"
 proof -
   from service_reachable_invariant[OF running] have inv: "service_invariant service" .
-  then have reach: "dynamic_reachable (service_abstract service)"
+  then have reach: "abstract_reachable (service_abstract service)"
     and link: "linked initial_configuration (service_java service) (service_abstract service)"
     unfolding service_invariant_def by blast+
   from service_reachable_value_invariant[OF running]
-  have published: "values_published initial_value (service_java service)"
+  have published: "values_published (service_java service)"
     and zero: "service_value_at service position_zero = initial_value"
     and messages: "message_values service" unfolding value_invariant_def by blast+
-  have old_messages: "\<forall>destination request published_value.
-      Publish_Msg destination request published_value \<in> java_messages (service_java service) \<longrightarrow>
+  have old_messages: "\<forall>destination sender request published_value.
+      Publish_Msg sender destination request published_value \<in> java_messages (service_java service) \<longrightarrow>
       service_value_at service (publication_position request) = published_value
       \<and> (\<exists>parent. request # parent \<in> publications_sent (service_abstract service))"
     using messages unfolding message_values_def by blast
@@ -1488,20 +1620,21 @@ proof -
   have accepted_value: "last_accepted_value (java_memory (service_java service) node)
       = service_value_at service (position_of_tip_of ?accepted)"
     and message: "?accepted = []
-                  \<or> (\<exists>destination published_value. Publish_Msg
-                                                       destination
-                                                       (hd ?accepted)
-                                                       published_value
+                  \<or> (\<exists>destination sender published_value. Publish_Msg
+                                                              sender
+                                                              destination
+                                                              (hd ?accepted)
+                                                              published_value
                         \<in> java_messages (service_java service))"
-    using node_value[where value_at = "service_value_at service", OF link reach published zero old_messages master] by blast+
+    using node_value[where value_at = "service_value_at service", OF link reach published zero old_messages master real] by blast+
   show ?thesis
   proof (cases "?accepted = []")
     case True
     then show ?thesis using accepted_value zero by simp
   next
     case False
-    with message obtain destination published_value where
-      published_message: "Publish_Msg destination (hd ?accepted) published_value \<in> java_messages (service_java service)"
+    with message obtain destination sender published_value where
+      published_message: "Publish_Msg sender destination (hd ?accepted) published_value \<in> java_messages (service_java service)"
       by blast
     obtain request parent where form: "?accepted = request # parent" using False by (cases ?accepted) auto
     have sent: "?accepted \<in> publications_sent (service_abstract service)" by (rule accepted_sent[OF reach False])

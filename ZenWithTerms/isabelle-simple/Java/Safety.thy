@@ -27,17 +27,15 @@ text \<open>
   The theorems are in the locale \<open>java_run\<close>, which fixes a reachable Java state \<open>state\<close>.
 \<close>
 
-definition java_committed :: "'v java_state \<Rightarrow> publication \<Rightarrow> bool" where
+definition java_committed :: "java_state \<Rightarrow> publication \<Rightarrow> bool" where
   "java_committed state request \<longleftrightarrow>
     (\<exists>leader destination.
       Commit_Msg leader destination (publication_position request) \<in> java_messages state)"
 
 locale java_run =
   fixes initial_configuration :: config
-  fixes initial_value :: 'v
-  fixes versions :: "node \<Rightarrow> nat"
-  fixes state :: "'v java_state"
-  assumes reach: "java_reachable initial_configuration initial_value versions state"
+  fixes state :: "java_state"
+  assumes reach: "java_reachable initial_configuration state"
 begin
 
 text \<open>
@@ -49,20 +47,20 @@ text \<open>
 
 definition linked_abstract_state :: abstract_state where
   "linked_abstract_state =
-    (SOME abstract_state. abstract_model.dynamic_reachable initial_configuration abstract_state
+    (SOME abstract_state. abstract_model.abstract_reachable initial_configuration abstract_state
      \<and> linked initial_configuration state abstract_state)"
 
 lemma linked_abstract_state:
-  shows "abstract_model.dynamic_reachable initial_configuration linked_abstract_state"
+  shows "abstract_model.abstract_reachable initial_configuration linked_abstract_state"
     and "linked initial_configuration state linked_abstract_state"
 proof -
-  have "\<exists>abstract_state. abstract_model.dynamic_reachable initial_configuration abstract_state
+  have "\<exists>abstract_state. abstract_model.abstract_reachable initial_configuration abstract_state
                          \<and> linked initial_configuration state abstract_state"
     using java_dynamic_refinement[OF reach] by blast
-  then have "abstract_model.dynamic_reachable initial_configuration linked_abstract_state
+  then have "abstract_model.abstract_reachable initial_configuration linked_abstract_state
              \<and> linked initial_configuration state linked_abstract_state"
     unfolding linked_abstract_state_def by (rule someI_ex)
-  then show "abstract_model.dynamic_reachable initial_configuration linked_abstract_state"
+  then show "abstract_model.abstract_reachable initial_configuration linked_abstract_state"
     "linked initial_configuration state linked_abstract_state" by simp_all
 qed
 
@@ -71,9 +69,9 @@ text \<open>
   some node.
 \<close>
 
-definition is_Published :: "publication \<Rightarrow> 'v \<Rightarrow> bool" where
+definition is_Published :: "publication \<Rightarrow> cluster_state \<Rightarrow> bool" where
   "is_Published request value \<longleftrightarrow>
-    (\<exists>destination. Publish_Msg destination request value \<in> java_messages state)"
+    (\<exists>destination sender. Publish_Msg sender destination request value \<in> java_messages state)"
 
 text \<open>
   A proof aid with no counterpart in Java: the positions of published states, related to the
@@ -106,13 +104,13 @@ proof -
                   \<and> elections_won linked_abstract_state (node, current_term (java_memory state node)) \<noteq> None"
     if "election_won (java_memory state node)" for node
   proof -
+    have alive: "\<not> java_decommissioned state node" using java_started_of_won[OF that] by simp
     have master: "node_role (java_memory state node) = Master_Eligible"
-      using linkedD(7)[OF linked, of node] that by blast
-    then have view: "disk_view state node = java_memory state node" by (rule disk_view_master)
+      using linkedD(7)[OF linked alive] that by blast
     have "abstract_model.active_leader linked_abstract_state node"
-      using node_linkD(3)[OF linkedD(1)[OF linked, of node]] that master view by simp
+      using node_linkD(3)[OF linkedD(1)[OF linked alive master]] that master by simp
     moreover have "current_term (java_memory state node) = current_term_of linked_abstract_state node"
-      using node_linkD(1)[OF linkedD(1)[OF linked, of node]] view by simp
+      using node_linkD(1)[OF linkedD(1)[OF linked alive master]] by simp
     ultimately show ?thesis using master by (simp add: abstract_model.active_leader_def)
   qed
   have first: "elections_won linked_abstract_state (node_1, current_term node_state_1) \<noteq> None"
@@ -133,21 +131,27 @@ theorem one_publisher_per_term:
   assumes same_term: "position_term (publication_position publication_1) = position_term (publication_position publication_2)"
   shows "publication_owner publication_1 = publication_owner publication_2"
 proof -
-  obtain destination_1 value_1 where message_1: "Publish_Msg destination_1 publication_1 value_1 \<in> java_messages state"
+  obtain destination_1 sender_1 value_1 where message_1: "Publish_Msg
+                                                              sender_1
+                                                              destination_1
+                                                              publication_1
+                                                              value_1 \<in> java_messages state"
     using published_1 unfolding is_Published_def by blast
-  obtain destination_2 value_2 where message_2: "Publish_Msg destination_2 publication_2 value_2 \<in> java_messages state"
+  obtain destination_2 sender_2 value_2 where message_2: "Publish_Msg
+                                                              sender_2
+                                                              destination_2
+                                                              publication_2
+                                                              value_2 \<in> java_messages state"
     using published_2 unfolding is_Published_def by blast
   obtain parent_1 parent_2 where
     histories: "publication_1 # parent_1 \<in> publications_sent linked_abstract_state"
     "publication_2 # parent_2 \<in> publications_sent linked_abstract_state"
     using linkedD(3)[OF linked_abstract_state(2) message_1] linkedD(3)[OF linked_abstract_state(2) message_2] by auto
-  have leadership: "single_state.leadership_ok initial_configuration linked_abstract_state"
-    using abstract_model.dynamic_invariants[OF linked_abstract_state(1)] by auto
   obtain election_1 election_2 where
     "elections_won linked_abstract_state (publication_owner publication_1, position_term (publication_position publication_1)) = Some election_1"
     "elections_won linked_abstract_state (publication_owner publication_2, position_term (publication_position publication_1)) = Some election_2"
-    using single_state.published_after_election[OF single_state.leadership_ok_published_after_election[OF leadership] histories(1)]
-      single_state.published_after_election[OF single_state.leadership_ok_published_after_election[OF leadership] histories(2)] same_term by auto
+    using single_state.published_after_election[OF single_state.published_after_election_invariant[OF linked_abstract_state(1)] histories(1)]
+      single_state.published_after_election[OF single_state.published_after_election_invariant[OF linked_abstract_state(1)] histories(2)] same_term by auto
   then show ?thesis
     by (rule single_state.dynamic_one_election_candidate_per_term[OF linked_abstract_state(1)])
 qed
@@ -158,9 +162,13 @@ theorem publications_agree:
   assumes same_position: "publication_position publication_1 = publication_position publication_2"
   shows "publication_1 = publication_2 \<and> value_1 = value_2"
 proof -
-  obtain destination_1 where "Publish_Msg destination_1 publication_1 value_1 \<in> java_messages state"
+  obtain destination_1 sender_1 where "Publish_Msg sender_1 destination_1 publication_1 value_1 \<in> java_messages state"
     using published_1 unfolding is_Published_def by blast
-  moreover obtain destination_2 where "Publish_Msg destination_2 publication_2 value_2 \<in> java_messages state"
+  moreover obtain destination_2 sender_2 where "Publish_Msg
+                                                    sender_2
+                                                    destination_2
+                                                    publication_2
+                                                    value_2 \<in> java_messages state"
     using published_2 unfolding is_Published_def by blast
   ultimately show ?thesis using linkedD(4)[OF linked_abstract_state(2)] same_position
     unfolding wire_unique_def by blast
@@ -177,7 +185,7 @@ lemma committed_request_link:
     "history \<in> publications_sent linked_abstract_state"
     "position_of_tip_of history = publication_position request"
 proof -
-  obtain destination where publish_message: "Publish_Msg destination request value \<in> java_messages state"
+  obtain destination sender where publish_message: "Publish_Msg sender destination request value \<in> java_messages state"
     using published unfolding is_Published_def by blast
   obtain parent where parent_history: "request # parent \<in> publications_sent linked_abstract_state"
     using linkedD(3)[OF linked_abstract_state(2) publish_message] by auto
@@ -187,10 +195,8 @@ proof -
   from linkedD(3)[OF linked_abstract_state(2) this]
   obtain committed_history where committed_history: "committed_history \<in> publications_committed linked_abstract_state"
     and committed_position: "position_of_tip_of committed_history = publication_position request" by auto
-  have publications_ok: "single_state.publications_ok initial_configuration linked_abstract_state"
-    using abstract_model.dynamic_invariants[OF linked_abstract_state(1)] by auto
   have sent: "committed_history \<in> publications_sent linked_abstract_state"
-    by (rule single_state.committed_published[OF single_state.publications_ok_committed_published[OF publications_ok] committed_history])
+    by (rule single_state.committed_published[OF single_state.committed_published_invariant[OF linked_abstract_state(1)] committed_history])
   have "committed_history = request # parent"
     by (rule single_state.dynamic_unique_publication[OF linked_abstract_state(1) sent parent_history])
        (simp add: committed_position)
@@ -237,6 +243,44 @@ next
       by (intro CollectI exI[of _ history_2] exI[of _ history_1]) (simp add: history_1(3) history_2(3))
     then show ?thesis by blast
   qed
+qed
+
+text \<open>
+  \<^item> Anything published after a commit builds on it (\<open>leader_completeness\<close>). A publication whose position
+    is later than that of a committed publication was published as a descendant of it. A leader
+    therefore never publishes on top of a state that lacks a committed update.
+\<close>
+
+theorem leader_completeness:
+  assumes committed_published: "\<exists>value. is_Published committed_publication value"
+  assumes committed: "java_committed state committed_publication"
+  assumes published: "\<exists>value. is_Published later_publication value"
+  assumes later: "publication_position committed_publication < publication_position later_publication"
+  shows "(publication_position committed_publication, publication_position later_publication) \<in> descends"
+proof -
+  obtain committed_history where committed_history:
+    "committed_history \<in> publications_committed linked_abstract_state"
+    "committed_history \<in> publications_sent linked_abstract_state"
+    "position_of_tip_of committed_history = publication_position committed_publication"
+    using committed_request_link[of committed_publication] committed_published committed by blast
+  obtain later_value destination sender where "Publish_Msg
+                                                   sender
+                                                   destination
+                                                   later_publication
+                                                   later_value \<in> java_messages state"
+    using published unfolding is_Published_def by blast
+  from linkedD(3)[OF linked_abstract_state(2) this]
+  obtain parent where later_history: "later_publication # parent \<in> publications_sent linked_abstract_state"
+    by auto
+  have ancestor: "ancestor_of committed_history (later_publication # parent)"
+    by (rule single_state.dynamic_leader_completeness[OF linked_abstract_state(1) committed_history(1) later_history])
+       (use later committed_history(3) in simp)
+  have different: "committed_history \<noteq> later_publication # parent"
+    using later committed_history(3) by auto
+  show ?thesis unfolding descends_def
+    using committed_history later_history ancestor different
+    by (intro CollectI exI[of _ committed_history] exI[of _ "later_publication # parent"])
+       (simp add: committed_history(3))
 qed
 
 end

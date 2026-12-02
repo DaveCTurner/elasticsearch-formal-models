@@ -14,7 +14,6 @@ begin
 lemma simulate_handle_client_value:
   assumes contract: "caller_contract
                          initial_configuration
-                         initial_value
                          state
                          (Java_Handle_Client_Value
                               leader
@@ -82,9 +81,10 @@ next
   from contract have master: "node_role ?leader_state = Master_Eligible"
     and previous: "previous_config = last_committed_configuration ?leader_state"
     by (simp_all add: Let_def)
-  have leader_view: "disk_view state leader = ?leader_state" by (rule disk_view_master[OF master])
+  have leader_started: "java_started state leader" by (rule java_started_of_role) (simp add: master)
+  then have alive: "\<not> java_decommissioned state leader" by simp
   have leader_link: "node_link initial_configuration abstract_state leader ?leader_state"
-    using linkedD(1)[OF link, of leader] leader_view by simp
+    by (rule linkedD(1)[OF link alive master])
   let ?accepted_history = "publications_accepted abstract_state leader"
   let ?request = "\<lparr>
     publication_position        = \<lparr>position_term = new_term, position_version = version\<rparr>,
@@ -99,12 +99,9 @@ next
     last_published_configuration := new_config,
     publish_votes                := {}
   \<rparr>"
-  let ?new_messages = "{Publish_Msg destination ?request new_value | destination. True}"
-  let ?next_state = "state\<lparr>
-    java_memory   := (java_memory state)(leader := ?next_leader_state),
-    java_disk     := (java_disk state)(leader := disk_of ?next_leader_state),
-    java_messages := java_messages state \<union> ?new_messages
-  \<rparr>"
+  let ?new_messages = "{Publish_Msg (address_of state leader) (address_of state destination) ?request new_value
+                        | destination. True}"
+  let ?next_state = "(java_set state leader (disk_of ?next_leader_state) (?next_leader_state))\<lparr>java_messages := java_messages state \<union> ?new_messages\<rparr>"
   from checks have won: "election_won ?leader_state"
     and published_version: "last_published_version ?leader_state = position_version (last_accepted_position ?leader_state)"
     and term_matches: "new_term = current_term ?leader_state"
@@ -144,10 +141,8 @@ next
     by (rule abstract_model.transition.publish[OF active current_history abstract_version_increases _ proposed
           node_linkD(8)[OF leader_link]])
        (use config_change_allowed accepted_config committed_config abstract_term_matches in \<open>auto\<close>)
-  have after: "abstract_model.dynamic_reachable initial_configuration ?next_abstract_state"
-    by (rule abstract_model.dynamic_reachable.advance[OF reach step])
-  have leadership: "single_state.leadership_ok initial_configuration abstract_state"
-    using abstract_model.dynamic_invariants[OF reach] by auto
+  have after: "abstract_model.abstract_reachable initial_configuration ?next_abstract_state"
+    by (rule abstract_model.abstract_reachable.advance[OF reach step])
   have new_position: "position_of_tip_of ?new_history = \<lparr>
     position_term    = new_term,
     position_version = version
@@ -157,12 +152,13 @@ next
   have new: "?new_history \<notin> publications_sent abstract_state"
   proof
     assume "?new_history \<in> publications_sent abstract_state"
-    from single_state.published_ancestor_of_last_published[OF single_state.leadership_ok_finite_publications[OF leadership] single_state.leadership_ok_published_chain[OF leadership] single_state.leadership_ok_published_after_election[OF leadership] this] new_position new_owner abstract_term_matches current_history
+    from single_state.published_ancestor_of_last_published[OF single_state.finite_publications_invariant[OF reach] single_state.published_chain_invariant[OF reach] single_state.published_after_election_invariant[OF reach] this] new_position new_owner abstract_term_matches current_history
     show False by (auto dest: suffix_length_le)
   qed
+  have newm: "\<And>message. message \<in> ?new_messages \<Longrightarrow> \<exists>destination sender. message = Publish_Msg sender destination ?request new_value" by blast
   have no_collision: "publication_position prior_request \<noteq> publication_position ?request"
-    if prior: "Publish_Msg destination prior_request prior_value \<in> java_messages state"
-    for destination prior_request prior_value
+    if prior: "Publish_Msg sender destination prior_request prior_value \<in> java_messages state"
+    for destination sender prior_request prior_value
   proof
     assume positions: "publication_position prior_request = publication_position ?request"
     obtain parent where prior_history: "prior_request # parent \<in> publications_sent abstract_state"
@@ -171,8 +167,6 @@ next
       by (rule single_state.dynamic_unique_publication[OF after]) (simp_all add: prior_history positions)
     with prior_history new show False by simp
   qed
-  have next_leadership: "single_state.leadership_ok initial_configuration ?next_abstract_state"
-    using abstract_model.dynamic_invariants[OF after] by auto
   have current_history_of_term:
     "abstract_model.last_published_history_of abstract_state (leader, new_term) = ?accepted_history"
     using current_history abstract_term_matches by simp
@@ -180,7 +174,7 @@ next
     "abstract_model.last_published_history_of ?next_abstract_state (leader, new_term) = ?new_history"
     by (rule single_state.last_published_history_publish_new[where candidate=leader and vote_term=new_term
           and parent="?accepted_history" and publication="?request",
-          OF single_state.leadership_ok_finite_publications[OF leadership] single_state.leadership_ok_published_chain[OF leadership] single_state.leadership_ok_published_after_election[OF leadership] single_state.leadership_ok_finite_publications[OF next_leadership] single_state.leadership_ok_published_chain[OF next_leadership] single_state.leadership_ok_published_after_election[OF next_leadership] _ _ refl current_history_of_term])
+          OF single_state.finite_publications_invariant[OF reach] single_state.published_chain_invariant[OF reach] single_state.published_after_election_invariant[OF reach] single_state.finite_publications_invariant[OF after] single_state.published_chain_invariant[OF after] single_state.published_after_election_invariant[OF after] _ _ refl current_history_of_term])
        simp_all
   have next_history: "abstract_model.last_published_history_of ?next_abstract_state
                         (leader, current_term_of abstract_state leader) = ?new_history"
@@ -230,37 +224,54 @@ next
     using that quorum_nonempty[OF committed_quorum] quorum_nonempty[OF proposed]
     by auto
   have next_leader_master: "node_role ?next_leader_state = Master_Eligible" using master by simp
-  have next_view: "disk_view ?next_state leader = ?next_leader_state" by (simp add: disk_view_def master)
   have "linked initial_configuration ?next_state ?next_abstract_state"
   proof (rule link_update[OF link transition_grows[OF step], where new_state = ?next_state and node = leader])
     show "\<And>other_node. other_node \<noteq> leader \<Longrightarrow>
       java_memory ?next_state other_node = java_memory state other_node
       \<and> java_disk ?next_state other_node = java_disk state other_node" by simp
-    show "node_link initial_configuration ?next_abstract_state leader (disk_view ?next_state leader)"
-      using next_view new_link by simp
+    show "node_role (java_memory ?next_state leader) = Master_Eligible \<Longrightarrow>
+      node_link initial_configuration ?next_abstract_state leader (java_memory ?next_state leader)"
+      using new_link by simp
     show "\<And>other_node. other_node \<noteq> leader \<Longrightarrow> node_frame abstract_state ?next_abstract_state other_node"
       by (rule frame)
     show "node_role (java_memory ?next_state leader) = Master_Eligible \<Longrightarrow>
       java_disk ?next_state leader = disk_of (java_memory ?next_state leader)" by simp
-    show "\<forall>voter\<in>publish_votes (disk_view ?next_state leader).
+    show "node_role (java_memory ?next_state leader) = Master_Eligible \<Longrightarrow>
+      \<forall>voter\<in>publish_votes (java_memory ?next_state leader).
         Response_Msg
             voter
             Master_Eligible
-            leader
-            (last_published_position (disk_view ?next_state leader))
+            (address_of ?next_state leader)
+            (last_published_position (java_memory ?next_state leader))
           \<in> java_messages ?next_state"
-      using next_view by simp
+      by simp
     show "node_role (java_memory ?next_state leader) = Data_Only \<Longrightarrow>
-      memory_link ?next_abstract_state (disk_view ?next_state leader) (java_memory ?next_state leader)"
+      memory_link ?next_abstract_state leader (java_memory ?next_state leader)"
       using master by simp
     show "node_role (java_memory ?next_state leader) \<noteq> Master_Eligible \<Longrightarrow>
-      \<not> election_won (java_memory ?next_state leader)"
+      \<not> election_won (java_memory ?next_state leader)
+      \<and> join_votes (java_memory ?next_state leader) = {}
+      \<and> publish_votes (java_memory ?next_state leader) = {}"
+      using master by simp
+    show "node_role (java_memory ?next_state leader) \<noteq> Master_Eligible \<Longrightarrow>
+      disk_link
+          initial_configuration
+          ?next_abstract_state
+          leader
+          (java_memory ?next_state leader)
+          (java_disk ?next_state leader)"
       using master by simp
     show "java_messages state \<subseteq> java_messages ?next_state" by simp
     show "\<And>message. message \<in> java_messages ?next_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow>
       wire_link ?next_abstract_state message" by (rule wires)
     show "wire_unique (java_messages ?next_state)"
-      using no_wire_collision[OF linkedD(4)[OF link] no_collision] by simp
+    proof -
+      have "wire_unique (java_messages state \<union> ?new_messages)"
+        by (rule no_wire_collision[OF linkedD(4)[OF link] no_collision newm])
+      then show ?thesis by simp
+    qed
+    show "\<And>other_node. other_node \<noteq> leader \<Longrightarrow> java_node ?next_state other_node = java_node state other_node" by simp
+    show "\<not> java_decommissioned ?next_state leader" by simp
   qed
   note next_linked = this
   have extra: "\<exists>new_history. new_history \<notin> publications_sent abstract_state

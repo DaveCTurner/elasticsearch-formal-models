@@ -6,8 +6,8 @@ section \<open>Method-boundary model of CoordinationState.java\<close>
 
 text \<open>
   A transcription of \<open>CoordinationState.java\<close> at the boundaries of its method
-  calls, each of which is assumed to run to completion without interleaving. Each node has two
-  states.
+  calls, each of which is assumed to run to completion without interleaving. A node is not started,
+  started or decommissioned (\<open>node_lifecycle\<close>). A started node has two states.
 
   \<^item> \<open>java_memory\<close> is its in-memory state: its \<open>CoordinationState\<close> and the \<open>PersistedState\<close> that
     this state reads and writes (see \<open>Base\<close>). A vote collection is
@@ -16,17 +16,160 @@ text \<open>
   \<^item> \<open>java_disk\<close> is what the node has written to disk. A master-eligible node uses a
     \<open>LucenePersistedState\<close>, which writes every change to disk before it returns. A data node
     that is not master-eligible uses an \<open>AsyncPersistedState\<close>, whose worker writes the term and
-    the last accepted state later. A coordinating-only node uses an \<open>InMemoryPersistedState\<close>,
-    and writes nothing. A restart reads the state back from disk.
+    the last accepted state later. A coordinating-only node uses an \<open>InMemoryPersistedState\<close>, which
+    writes nothing, but Java starts it from an empty state and overwrites its disk with it. The model
+    gives a coordinating-only node the fix described at \<open>replaced_disk\<close>: it starts from its disk, and
+    replaces its disk once, when it first commits a state. A restart reads the state back from disk.
 
-  The messages set contains the messages that calls have returned and that are therefore available for
-  delivery. A returned publication or commit is addressed to every node.
+  The messages set contains every message that calls have returned. A message is addressed to a node
+  at an ephemeral ID (\<open>address\<close>), and is only delivered to the node while it has that ephemeral ID, which
+  every restart changes (\<open>java_ephemeral_id\<close>). So a message that was sent to a node before it
+  restarted is never delivered afterwards, although it stays in the set. A publication is addressed to
+  the current ephemeral ID of every node, and a commit to the ephemeral IDs that were sent the
+  publication.
 \<close>
 
-record 'v java_state =
-  java_memory :: "node \<Rightarrow> 'v node_memory_state"
-  java_disk :: "node \<Rightarrow> 'v node_disk_state"
-  java_messages :: "'v message set"
+text \<open>
+  The lifecycle of a node. A node that has never started has no state: it has no disk and no
+  in-memory state, and no call except \<open>Java_Restart\<close> or \<open>Java_Decommission\<close> does anything to it.
+  The first \<open>Java_Restart\<close> starts it, from an empty disk. A started node has what it has written to disk
+  and its in-memory state, and a restart replaces its in-memory state with what it reads back from
+  its disk. A decommissioned node has no state any more, and is never started again: nothing
+  restarts it, and nothing else does anything to it. Each start gives the node a new ephemeral ID.
+\<close>
+
+datatype node_lifecycle =
+    Never_Started
+  | Started "node_disk_state" "node_memory_state"
+  | Decommissioned
+
+record java_state =
+  java_node :: "node \<Rightarrow> node_lifecycle"
+  java_messages :: "message set"
+
+text \<open>
+  A node that has not started has the state of a node that has not accepted anything, as far as these
+  accessors are concerned. A node that is decommissioned also has this state, which means nothing. Nothing
+  reads the state of such a node except proof aids that quantify over every node, which say what they
+  need to about \<open>java_started\<close> and \<open>java_decommissioned\<close>.
+\<close>
+
+definition unstarted_disk :: "node_disk_state" where
+  "unstarted_disk =
+    \<lparr>
+      disk_term                    = 0,
+      disk_position                = position_zero,
+      disk_value                   = undefined,
+      disk_accepted_configuration  = {},
+      disk_committed_configuration = {}
+    \<rparr>"
+
+definition unstarted_memory :: "node_memory_state" where
+  "unstarted_memory =
+    \<lparr>
+      current_term                   = 0,
+      last_accepted_position         = position_zero,
+      last_accepted_value            = undefined,
+      last_accepted_configuration    = {},
+      last_committed_configuration   = {},
+      join_votes                     = {},
+      started_join_since_last_reboot = False,
+      election_won                   = False,
+      last_published_version         = 0,
+      last_published_configuration   = {},
+      publish_votes                  = {},
+      node_role                      = Coordinating_Only,
+      term_queued                    = False,
+      state_queued                   = False,
+      claimed_term                   = None,
+      claimed_state                  = None,
+      startup_persisted              = None,
+      ephemeral_id                   = 0
+    \<rparr>"
+
+definition java_memory :: "java_state \<Rightarrow> node \<Rightarrow> node_memory_state" where
+  "java_memory state node =
+    (case java_node state node of Started _ memory \<Rightarrow> memory | _ \<Rightarrow> unstarted_memory)"
+
+definition java_disk :: "java_state \<Rightarrow> node \<Rightarrow> node_disk_state" where
+  "java_disk state node =
+    (case java_node state node of Started disk _ \<Rightarrow> disk | _ \<Rightarrow> unstarted_disk)"
+
+definition java_started :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
+  "java_started state node \<longleftrightarrow> (\<exists>disk memory. java_node state node = Started disk memory)"
+
+definition java_decommissioned :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
+  "java_decommissioned state node \<longleftrightarrow> java_node state node = Decommissioned"
+
+text \<open>
+  The ephemeral ID of a node is that of its in-memory state. A node that has not started has ephemeral ID 0, and
+  its first start gives it ephemeral ID 1.
+\<close>
+
+abbreviation java_ephemeral_id :: "java_state \<Rightarrow> node \<Rightarrow> nat" where
+  "java_ephemeral_id state node \<equiv> ephemeral_id (java_memory state node)"
+
+text \<open>
+  The address of a node is made of its current ephemeral ID.
+\<close>
+
+abbreviation address_of :: "java_state \<Rightarrow> node \<Rightarrow> address" where
+  "address_of state node \<equiv> \<lparr>
+    address_node         = node,
+    address_ephemeral_id = java_ephemeral_id state node
+  \<rparr>"
+
+text \<open>
+  \<open>java_set state node disk memory\<close> is \<open>state\<close> with \<open>node\<close> started with the given disk and
+  in-memory state.
+\<close>
+
+definition java_set ::
+  "java_state \<Rightarrow> node \<Rightarrow> node_disk_state \<Rightarrow> node_memory_state \<Rightarrow> java_state" where
+  "java_set state node disk memory = state\<lparr>java_node := (java_node state)(node := Started disk memory)\<rparr>"
+
+lemma java_set_simps[simp]:
+  "java_memory (java_set state node disk memory) node = memory"
+  "java_disk (java_set state node disk memory) node = disk"
+  "other \<noteq> node \<Longrightarrow> java_memory (java_set state node disk memory) other = java_memory state other"
+  "other \<noteq> node \<Longrightarrow> java_disk (java_set state node disk memory) other = java_disk state other"
+  "java_messages (java_set state node disk memory) = java_messages state"
+  "java_started (java_set state node disk memory) node"
+  "other \<noteq> node \<Longrightarrow> java_started (java_set state node disk memory) other = java_started state other"
+  "\<not> java_decommissioned (java_set state node disk memory) node"
+  "other \<noteq> node \<Longrightarrow> java_decommissioned (java_set state node disk memory) other = java_decommissioned state other"
+  "other \<noteq> node \<Longrightarrow> java_node (java_set state node disk memory) other = java_node state other"
+  by (simp_all add: java_set_def java_memory_def java_disk_def java_started_def java_decommissioned_def)
+
+lemma java_set_same:
+  "java_started state node \<Longrightarrow> java_set state node (java_disk state node) (java_memory state node) = state"
+  by (cases "java_node state node")
+     (auto simp: java_set_def java_started_def java_memory_def java_disk_def fun_upd_idem_iff)
+
+lemma java_set_messages[simp]:
+  "java_memory (state\<lparr>java_messages := new_messages\<rparr>) node = java_memory state node"
+  "java_disk (state\<lparr>java_messages := new_messages\<rparr>) node = java_disk state node"
+  "java_started (state\<lparr>java_messages := new_messages\<rparr>) node = java_started state node"
+  "java_decommissioned (state\<lparr>java_messages := new_messages\<rparr>) node = java_decommissioned state node"
+  "java_node (state\<lparr>java_messages := new_messages\<rparr>) node = java_node state node"
+  by (simp_all add: java_memory_def java_disk_def java_started_def java_decommissioned_def)
+
+text \<open>
+  A node that has not started, or that is decommissioned, has the role of a coordinating-only
+  node, as far as the accessors go. So a node with any other role has started.
+\<close>
+
+lemma java_started_of_role:
+  "node_role (java_memory state node) \<noteq> Coordinating_Only \<Longrightarrow> java_started state node"
+  by (cases "java_node state node") (simp_all add: java_memory_def java_started_def unstarted_memory_def)
+
+lemma java_started_of_won:
+  "election_won (java_memory state node) \<Longrightarrow> java_started state node"
+  by (cases "java_node state node") (simp_all add: java_memory_def java_started_def unstarted_memory_def)
+
+lemma java_started_memory[simp]:
+  "java_started state node \<Longrightarrow> \<not> java_decommissioned state node"
+  by (auto simp: java_started_def java_decommissioned_def)
 
 text \<open>
   One action for each call of \<open>CoordinationState\<close> from its caller, one for a restart, and
@@ -51,23 +194,29 @@ text \<open>
     \<open>leader\<close> for the \<open>PublishResponse\<close> with position \<open>position\<close> from \<open>voter\<close>, which was sent
     while it had role \<open>voter_role\<close>.
   \<^item> \<open>Java_Handle_Commit node leader position\<close>: \<open>handleCommit\<close> on \<open>node\<close> for the
-    \<open>ApplyCommitRequest\<close> with position \<open>position\<close> from \<open>leader\<close>.
-  \<^item> \<open>Java_Restart node new_role new_value\<close>: a new incarnation of \<open>node\<close> with the role
-    \<open>new_role\<close>, in which \<open>CoordinationState\<close> is rebuilt from the persisted state. See
-    \<open>java_restart\<close>.
-  \<^item> \<open>Java_Persist_Term node\<close> and \<open>Java_Persist_State node\<close>: a write of the worker of
-    \<open>node\<close>'s \<open>AsyncPersistedState\<close>.
+    \<open>ApplyCommitRequest\<close> with position \<open>position\<close> from \<open>leader\<close>. The first commit of a
+    coordinating-only node also replaces its disk (see \<open>replaced_disk\<close>).
+  \<^item> \<open>Java_Restart node new_role\<close>: a restart of \<open>node\<close>, with a new ephemeral ID and the role
+    \<open>new_role\<close>, in which \<open>CoordinationState\<close> is rebuilt from the persisted state. The first
+    start of a node reads an empty disk, which has the value \<open>initial_value\<close> and the zero position.
+  \<^item> \<open>Java_Decommission node\<close>: the node is removed from the cluster for good. Whatever it has is gone,
+    and it is never restarted.
+  \<^item> \<open>Java_Claim_Persist node\<close>, \<open>Java_Persist_Term node\<close> and \<open>Java_Persist_State node\<close>: the
+    steps of one run of the worker of \<open>node\<close>'s \<open>AsyncPersistedState\<close> (\<open>doRun\<close>). It claims the
+    queued term and state, under the mutex, and then writes the term and the state that it claimed.
 \<close>
 
-datatype 'v java_action =
-    Java_Set_Initial_State node position 'v config config
+datatype java_action =
+    Java_Set_Initial_State node position cluster_state config config
   | Java_Handle_Start_Join node node nat
   | Java_Handle_Join node role node nat position
-  | Java_Handle_Client_Value node nat nat 'v config config
-  | Java_Handle_Publish_Request node publication 'v
+  | Java_Handle_Client_Value node nat nat cluster_state config config
+  | Java_Handle_Publish_Request node publication cluster_state
   | Java_Handle_Publish_Response node role node position
   | Java_Handle_Commit node node position
-  | Java_Restart node role 'v
+  | Java_Restart node role
+  | Java_Decommission node
+  | Java_Claim_Persist node
   | Java_Persist_Term node
   | Java_Persist_State node
 
@@ -86,27 +235,47 @@ definition has_quorum :: "config \<Rightarrow> node set \<Rightarrow> bool" wher
     finite (voting_nodes_of configuration)
     \<and> card (voting_nodes_of configuration) div 2 < card (voting_nodes_of configuration \<inter> votes)"
 
-definition java_is_election_quorum :: "'v node_memory_state \<Rightarrow> node set \<Rightarrow> bool" where
+definition java_is_election_quorum :: "node_memory_state \<Rightarrow> node set \<Rightarrow> bool" where
   "java_is_election_quorum node_memory_state votes \<longleftrightarrow>
     has_quorum (last_committed_configuration node_memory_state) votes
     \<and> has_quorum (last_accepted_configuration node_memory_state) votes"
 
-definition java_is_publish_quorum :: "'v node_memory_state \<Rightarrow> node set \<Rightarrow> bool" where
+definition java_is_publish_quorum :: "node_memory_state \<Rightarrow> node set \<Rightarrow> bool" where
   "java_is_publish_quorum node_memory_state votes \<longleftrightarrow>
     has_quorum (last_committed_configuration node_memory_state) votes
     \<and> has_quorum (last_published_configuration node_memory_state) votes"
 
 text \<open>
-  A restart with the given new role. The node's disk, and, for a node that is master-eligible
-  or holds data, its in-memory state, are read back from disk. The state is the initial value,
-  and the zero position, if the disk is empty. A coordinating-only node starts with an empty
-  in-memory state, and where its persisted term is zero it replaces the state on disk by an
-  empty state: this is what
-  \<open>PersistedClusterStateService.persistNodeIdWithoutOverwritingState\<close> does.
+  A restart with the given new role. The node's in-memory state is read back from its disk, whatever
+  its role, and the disk is not changed. The state is the initial value, and the zero position, if the
+  disk is empty. The node has a new ephemeral ID, one more than its last.
+
+  \<^bold>\<open>The fix for coordinating-only nodes.\<close> Java does not read the disk of a coordinating-only node, and
+  writes an empty state over it (\<open>createInMemoryPersistedState\<close>). The term and the position of the
+  last accepted state, which a node that was master-eligible voted from, are lost, and the node may
+  vote again in terms in which it already voted. An operator who gives a node the wrong role by mistake
+  cannot put it right either. The fix is this:
+
+  \<^item> A coordinating-only node reads the term and the last accepted state of its disk, like any other
+    node, and writes nothing when it starts, so nothing is destroyed.
+  \<^item> The first time that it commits a state, it replaces its disk once (\<open>replaced_disk\<close>). A commit
+    is always ahead of the position that the node started with, because it only reaches an ephemeral ID
+    that was sent the publication, and that publication was made after the node started. So a quorum of
+    masters elsewhere holds a state that is newer than the disk. The new disk has the term and the
+    position of the last accepted state that the node read at startup, an empty value and the stale
+    marker in both configurations. The term and the position are what constrain the messages that the
+    node could send if it were master-eligible. The stale marker means that the disk can never be used
+    to win an election. The messages that the node sends as a node that is not master-eligible do not
+    matter.
+  \<^item> It writes nothing after that, so its disk stays as that stale, empty state.
+
+  A coordinating-only node remembers, in \<open>startup_persisted\<close>, the term and the position that it read, until
+  it has replaced its disk, so it does so only once. A node that is restarted from the replaced disk, in any
+  role, reads the stale configurations and the empty value, and so can never win an election from it.
 \<close>
 
-definition empty_disk :: "'v \<Rightarrow> 'v node_disk_state" where
-  "empty_disk initial_value =
+definition empty_disk :: "node_disk_state" where
+  "empty_disk =
     \<lparr>
       disk_term                    = 0,
       disk_position                = position_zero,
@@ -115,7 +284,28 @@ definition empty_disk :: "'v \<Rightarrow> 'v node_disk_state" where
       disk_committed_configuration = {}
     \<rparr>"
 
-definition memory_of_disk :: "role \<Rightarrow> 'v node_disk_state \<Rightarrow> 'v node_memory_state" where
+text \<open>
+  The disk that a coordinating-only node leaves behind when it replaces its disk (see above): the term and
+  the position of the disk that it started with, the initial value, and the stale marker as both
+  configurations.
+\<close>
+
+definition replaced_disk :: "nat \<Rightarrow> position \<Rightarrow> node_disk_state" where
+  "replaced_disk term position =
+    \<lparr>
+      disk_term                    = term,
+      disk_position                = position,
+      disk_value                   = initial_value,
+      disk_accepted_configuration  = stale_config,
+      disk_committed_configuration = stale_config
+    \<rparr>"
+
+text \<open>
+  The in-memory state that a node has just after it reads its disk. Its ephemeral ID is a placeholder:
+  \<open>Java_Restart\<close> gives the node its new one.
+\<close>
+
+definition memory_of_disk :: "role \<Rightarrow> node_disk_state \<Rightarrow> node_memory_state" where
   "memory_of_disk new_role node_disk_state =
     \<lparr>
       current_term                   = disk_term node_disk_state,
@@ -131,81 +321,64 @@ definition memory_of_disk :: "role \<Rightarrow> 'v node_disk_state \<Rightarrow
       publish_votes                  = {},
       node_role                      = new_role,
       term_queued                    = False,
-      state_queued                   = False
+      state_queued                   = False,
+      claimed_term                   = None,
+      claimed_state                  = None,
+      startup_persisted              = (if new_role = Coordinating_Only
+                                        then Some (disk_term node_disk_state, disk_position node_disk_state)
+                                        else None),
+      ephemeral_id                   = 0
     \<rparr>"
 
 text \<open>
-  The only ways that a call changes the state. \<open>java_put\<close>: if the condition holds the node's
+  The only ways that a call changes the state. \<open>java_put\<close>: if the node has started and the condition holds the node's
   in-memory state is replaced and the messages are added to the messages set. Otherwise nothing
   changes: this is a call that \<open>CoordinationState\<close> rejects with a
   \<open>CoordinationStateRejectedException\<close>. A master-eligible node's persisted state writes through
   to the disk before the call returns. Each call below passes the conditions that it checks, which
   exclude the Java assertions. The caller contract states those assertions that constrain the
-  caller. \<open>java_persist\<close> is a write of the worker of an \<open>AsyncPersistedState\<close>: it changes the
-  disk and the flags of the in-memory state.
+  caller. \<open>java_persist\<close> is a write to the disk of a node that is not master-eligible: a step of the
+  worker of an \<open>AsyncPersistedState\<close>, or the replacement of the disk of a coordinating-only node (see
+  \<open>replaced_disk\<close>). It changes the disk and the in-memory state, and adds no messages.
 \<close>
 
 definition java_put ::
-  "'v java_state \<Rightarrow> node \<Rightarrow> bool \<Rightarrow> 'v node_memory_state \<Rightarrow> 'v message set \<Rightarrow> 'v java_state" where
+  "java_state \<Rightarrow> node \<Rightarrow> bool \<Rightarrow> node_memory_state \<Rightarrow> message set \<Rightarrow> java_state" where
   "java_put state node condition new_node_memory_state new_messages =
-    (if condition
-     then state\<lparr>
-       java_memory   := (java_memory state)(node := new_node_memory_state),
-       java_disk     := (if node_role new_node_memory_state = Master_Eligible
-                         then (java_disk state)(node := disk_of new_node_memory_state)
-                         else java_disk state),
-       java_messages := java_messages state \<union> new_messages
-     \<rparr>
+    (if java_started state node \<and> condition
+     then (java_set
+               state
+               node
+               (if node_role new_node_memory_state = Master_Eligible
+                then disk_of new_node_memory_state
+                else java_disk state node)
+               new_node_memory_state)
+            \<lparr>java_messages := java_messages state \<union> new_messages\<rparr>
      else state)"
 
 lemma java_put_changed:
-  "java_put state node condition new_node_memory_state new_messages \<noteq> state \<Longrightarrow> condition"
-  by (cases condition) (simp_all add: java_put_def)
+  "java_put state node condition new_node_memory_state new_messages \<noteq> state \<Longrightarrow> java_started state node
+                                                                              \<and> condition"
+  by (cases "java_started state node \<and> condition") (simp_all add: java_put_def)
 
 definition java_persist ::
-  "'v java_state \<Rightarrow> node \<Rightarrow> bool \<Rightarrow> 'v node_memory_state \<Rightarrow> 'v node_disk_state \<Rightarrow> 'v java_state" where
+  "java_state \<Rightarrow> node \<Rightarrow> bool \<Rightarrow> node_memory_state \<Rightarrow> node_disk_state \<Rightarrow> java_state" where
   "java_persist state node condition new_node_memory_state new_node_disk_state =
-    (if condition
-     then state\<lparr>
-       java_memory := (java_memory state)(node := new_node_memory_state),
-       java_disk   := (java_disk state)(node := new_node_disk_state)
-     \<rparr>
+    (if java_started state node \<and> condition
+     then java_set state node new_node_disk_state new_node_memory_state
      else state)"
 
 lemma java_persist_changed:
-  "java_persist state node condition new_node_memory_state new_node_disk_state \<noteq> state \<Longrightarrow> condition"
-  by (cases condition) (simp_all add: java_persist_def)
+  "java_persist state node condition new_node_memory_state new_node_disk_state \<noteq> state \<Longrightarrow>
+    java_started state node \<and> condition"
+  by (cases "java_started state node \<and> condition") (simp_all add: java_persist_def)
 
-definition java_initial :: "'v \<Rightarrow> (node \<Rightarrow> nat) \<Rightarrow> 'v java_state" where
-  "java_initial initial_value versions =
-    \<lparr>
-      java_memory   = (\<lambda>node.
-          \<lparr>
-            current_term                   = 0,
-            last_accepted_position         = \<lparr>position_term = 0, position_version = versions node\<rparr>,
-            last_accepted_value            = initial_value,
-            last_accepted_configuration    = {},
-            last_committed_configuration   = {},
-            join_votes                     = {},
-            started_join_since_last_reboot = False,
-            election_won                   = False,
-            last_published_version         = 0,
-            last_published_configuration   = {},
-            publish_votes                  = {},
-            node_role                      = Master_Eligible,
-            term_queued                    = False,
-            state_queued                   = False
-          \<rparr>),
-      java_disk     = (\<lambda>node.
-          \<lparr>
-            disk_term                    = 0,
-            disk_position                = \<lparr>position_term = 0, position_version = versions node\<rparr>,
-            disk_value                   = initial_value,
-            disk_accepted_configuration  = {},
-            disk_committed_configuration = {}
-          \<rparr>),
-      java_messages = {}
-    \<rparr>"
+text \<open>
+  Initially no node has started.
+\<close>
+
+definition java_initial :: "java_state" where
+  "java_initial = \<lparr>java_node = (\<lambda>_. Never_Started), java_messages = {}\<rparr>"
 
 text \<open>
   Each call, with the condition that it checks, the new state of the node that it updates and the
@@ -214,7 +387,7 @@ text \<open>
   \<open>VoteCollection.addVote\<close>.
 \<close>
 
-fun java_call :: "'v java_state \<Rightarrow> 'v java_action \<Rightarrow> 'v java_state" where
+fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state" where
   "java_call
        state
        (Java_Set_Initial_State
@@ -253,7 +426,7 @@ fun java_call :: "'v java_state \<Rightarrow> 'v java_action \<Rightarrow> 'v ja
             {Join_Msg
                  voter
                  (node_role voter_state)
-                 candidate
+                 (address_of state candidate)
                  new_term
                  (last_accepted_position voter_state)})"
 
@@ -304,7 +477,8 @@ fun java_call :: "'v java_state \<Rightarrow> 'v java_action \<Rightarrow> 'v ja
               last_published_configuration := new_config,
               publish_votes                := {}
             \<rparr>)
-            {Publish_Msg destination request new_value | destination. True})"
+            {Publish_Msg (address_of state leader) (address_of state destination) request new_value
+             | destination. True})"
 | "java_call state (Java_Handle_Publish_Request node request new_value) =
     (let node_memory_state = java_memory state node
      in java_put
@@ -319,11 +493,9 @@ fun java_call :: "'v java_state \<Rightarrow> 'v java_action \<Rightarrow> 'v ja
               last_accepted_configuration  := publication_config request,
               last_committed_configuration := publication_previous_config request
             \<rparr>))
-            {Response_Msg
-                 node
-                 (node_role node_memory_state)
-                 (publication_owner request)
-                 (publication_position request)})"
+            {Response_Msg node (node_role node_memory_state) sender (publication_position request)
+             | sender. Publish_Msg sender (address_of state node) request new_value \<in> java_messages state
+               \<and> address_node sender = publication_owner request})"
 | "java_call state (Java_Handle_Publish_Response voter voter_role leader position) =
     (let leader_state = java_memory state leader;
          new_votes = (if voter_role = Master_Eligible
@@ -335,56 +507,121 @@ fun java_call :: "'v java_state \<Rightarrow> 'v java_action \<Rightarrow> 'v ja
             (election_won leader_state \<and> position = last_published_position leader_state)
             (leader_state\<lparr>publish_votes := new_votes\<rparr>)
             (if java_is_publish_quorum leader_state new_votes
-             then {Commit_Msg leader destination position | destination. True}
+             then {Commit_Msg leader destination position
+                   | destination.
+                       \<exists>request payload. Publish_Msg
+                                             (address_of state leader)
+                                             destination
+                                             request
+                                             payload
+                                            \<in> java_messages state
+                                         \<and> publication_position request = position}
              else {}))"
+(* A coordinating-only node replaces its disk at its first commit, whatever the position: there is no
+   check that the position is ahead of the one that it started with, because it always is. A commit only
+   reaches the ephemeral ID that it was addressed to, the leader only addresses it to ephemeral IDs that it
+   sent the publication to, and a publication is sent once, so the commit is for a publication that was sent
+   after this ephemeral ID started, which is later than the state that the node read from its disk. (The model
+   does not prove this: nothing below depends on it. The replaced disk keeps the term and the position that the
+   node started with, so it constrains the node's votes in the same way whether or not the commit is ahead.) *)
 | "java_call state (Java_Handle_Commit node leader position) =
+    (let node_memory_state = java_memory state node;
+         committed_memory_state = queue_state (node_memory_state\<lparr>
+           last_committed_configuration := last_accepted_configuration node_memory_state
+         \<rparr>);
+         accepted = (position_term position = current_term node_memory_state
+                     \<and> position = last_accepted_position node_memory_state)
+     in case startup_persisted node_memory_state of
+          Some (startup_term, startup_position) \<Rightarrow>
+            if node_role node_memory_state = Coordinating_Only
+            then java_persist
+                     state
+                     node
+                     accepted
+                     (committed_memory_state\<lparr>startup_persisted := None\<rparr>)
+                     (replaced_disk startup_term startup_position)
+            else java_put state node accepted committed_memory_state {}
+        | None \<Rightarrow> java_put state node accepted committed_memory_state {})"
+| "java_call state (Java_Restart node new_role) =
+    (if java_decommissioned state node
+     then state
+     else
+       let old_disk = (if java_started state node
+                       then java_disk state node
+                       else empty_disk)
+       in java_set
+              state
+              node
+              old_disk
+              ((memory_of_disk new_role old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>))"
+| "java_call state (Java_Decommission node) = state\<lparr>java_node := (java_node state)(node := Decommissioned)\<rparr>"
+(* The worker of an AsyncPersistedState runs one task (doRun) at a time, on a single thread. The task
+   claims the queued term and the queued state together, under the mutex, which clears the flags
+   and reads the current term and last accepted state (Java_Claim_Persist). Then it writes the term
+   that it claimed, and then the state that it claimed (Java_Persist_Term and Java_Persist_State),
+   without the mutex, so the node moves on in the meantime, and the next call that queues a write
+   schedules the next task. It writes what it claimed, even if the node has moved on since.
+
+   A task writes the term before the state. This is what keeps the term on disk from falling below
+   the term of the position on disk. Nothing else restricts when the state is written. In
+   particular the term on disk may already have moved beyond the term of the position that is
+   written, for a node that accepted a publication and then joined a later term before its worker
+   ran. The abstract model has no transition for that write, which is why the link treats the
+   acceptances of a node that is not master-eligible as invisible until its next restart (see
+   Link.thy).
+
+   Scheduling. setCurrentTerm and setLastAcceptedState schedule a task only when they set a flag
+   while the other flag is clear, that is, when no write was queued before. The executor has one
+   thread and room for one waiting task (createAsyncPersistedStateExecutor). Only a task's claim
+   clears the flags, so a task is waiting exactly when at least one flag is set, and there is never
+   a second waiting task: a call that sets a flag while the other is set joins the waiting task, and
+   a call that sets a flag after a claim schedules the next task, which waits for the running one
+   to finish its writes. A waiting task therefore never finds both flags clear, and the executor
+   never rejects a task (apart from at shutdown, which a restart models by dropping the claims).
+   This is why Java_Claim_Persist needs no state of its own for the scheduler: its guard, that a
+   flag is set and that the previous task has written everything that it claimed (so its claims
+   are clear), says that a task is waiting and that the thread is free.
+
+   Not modelled: a write that fails, in which case the worker logs the exception, and the task ends
+   without writing what it still has to write. *)
+| "java_call state (Java_Claim_Persist node) =
     (let node_memory_state = java_memory state node
      in java_put
             state
             node
-            (position_term position = current_term node_memory_state
-             \<and> position = last_accepted_position node_memory_state)
-            (queue_state (node_memory_state\<lparr>last_committed_configuration := last_accepted_configuration node_memory_state\<rparr>))
+            (node_role node_memory_state = Data_Only
+             \<and> claimed_term node_memory_state = None
+             \<and> claimed_state node_memory_state = None
+             \<and> (term_queued node_memory_state \<or> state_queued node_memory_state))
+            (node_memory_state\<lparr>
+              term_queued   := False,
+              state_queued  := False,
+              claimed_term  := (if term_queued node_memory_state then Some (current_term node_memory_state) else None),
+              claimed_state := (if state_queued node_memory_state
+                                then Some (last_accepted_position node_memory_state, last_accepted_value node_memory_state)
+                                else None)
+            \<rparr>)
             {})"
-| "java_call state (Java_Restart node new_role new_value) =
-    (let new_node_disk_state = (if disk_term (java_disk state node) = 0
-                                   \<and> new_role = Coordinating_Only
-                     then empty_disk new_value
-                     else java_disk state node)
-     in state\<lparr>
-       java_memory := (java_memory state)
-         (node := memory_of_disk
-                      new_role
-                      (if new_role = Coordinating_Only then empty_disk new_value else new_node_disk_state)),
-       java_disk   := (java_disk state)(node := new_node_disk_state)
-     \<rparr>)"
-(* TODO This doesn't quite capture AsyncPersistedState's worker, which claims both queued
-   flags and reads the current term and last accepted state together, under the mutex, and then
-   writes the term followed by the state. Here each write reads the in-memory value when it
-   happens, so it can persist a newer value than the one the worker claimed. The
-   term-before-state ordering is already enforced by the guard of Java_Persist_State. *)
 | "java_call state (Java_Persist_Term node) =
     (let node_memory_state = java_memory state node
      in java_persist
             state
             node
-            (node_role node_memory_state = Data_Only
-             \<and> term_queued node_memory_state
-             \<and> disk_term (java_disk state node) < current_term node_memory_state)
-            (node_memory_state\<lparr>term_queued := False\<rparr>)
-            ((java_disk state node)\<lparr>disk_term := current_term node_memory_state\<rparr>))"
+            (node_role node_memory_state = Data_Only \<and> claimed_term node_memory_state \<noteq> None)
+            (node_memory_state\<lparr>claimed_term := None\<rparr>)
+            ((java_disk state node)\<lparr>disk_term := the (claimed_term node_memory_state)\<rparr>))"
 | "java_call state (Java_Persist_State node) =
     (let node_memory_state = java_memory state node
      in java_persist
             state
             node
             (node_role node_memory_state = Data_Only
-             \<and> state_queued node_memory_state
-             \<and> disk_term (java_disk state node) = position_term (last_accepted_position node_memory_state))
-            (node_memory_state\<lparr>state_queued := False\<rparr>)
+             \<and> claimed_term node_memory_state = None
+             \<and> claimed_state node_memory_state \<noteq> None)
+            (node_memory_state\<lparr>claimed_state := None\<rparr>)
             ((java_disk state node)\<lparr>
-              disk_position                := last_accepted_position node_memory_state,
-              disk_value                   := last_accepted_value node_memory_state,
+              disk_position                := fst (the (claimed_state node_memory_state)),
+              disk_value                   := snd (the (claimed_state node_memory_state)),
               disk_accepted_configuration  := stale_config,
               disk_committed_configuration := stale_config
             \<rparr>))"
@@ -398,8 +635,8 @@ text \<open>
 
   \<^item> Configurations are made of node IDs (the stale marker excepted, and only the
     configurations that the caller supplies must be free of it). A node can change its roles across
-    restarts (\<open>Java_Restart\<close>), so any ID may be master-eligible in some
-    incarnation and there is no separate set of eligible IDs.
+    restarts (\<open>Java_Restart\<close>), so any ID may be master-eligible after
+    some restart and there is no separate set of eligible IDs.
   \<^item> The \<open>Coordinator\<close> asserts that only a master-eligible node runs \<open>setInitialState\<close>,
     \<open>handleJoin\<close>, \<open>handleClientValue\<close> and \<open>handlePublishResponse\<close>. A node of any role runs
     \<open>handleStartJoin\<close>, \<open>handlePublishRequest\<close> and \<open>handleCommit\<close>. The worker of an
@@ -411,8 +648,9 @@ text \<open>
     has the leader's last committed configuration (an assertion of
     \<open>handleClientValue\<close>).
   \<^item> Inputs are authentic: a join, publish request, publish response or commit is
-    only supplied if the corresponding message was returned by an earlier call
-    (it is in the messages).
+    only supplied if the corresponding message was returned by an earlier call (it is in the
+    messages), and was addressed to the ephemeral ID that the receiving node has now. The
+    network never delivers a message to a node that has restarted since the message was sent.
   \<^item> A commit that reaches a leader late, for a version other than its last
     published one, is only supplied if it would change nothing, because the leader's
     last committed configuration already equals its last accepted configuration.
@@ -422,10 +660,9 @@ text \<open>
 \<close>
 
 fun caller_contract ::
-  "config \<Rightarrow> 'v \<Rightarrow> 'v java_state \<Rightarrow> 'v java_action \<Rightarrow> bool" where
+  "config \<Rightarrow> java_state \<Rightarrow> java_action \<Rightarrow> bool" where
   "caller_contract
        initial_configuration
-       initial_value
        state
        (Java_Set_Initial_State
             node
@@ -447,63 +684,48 @@ fun caller_contract ::
         \<and> \<not> election_won node_memory_state
         \<and> join_votes node_memory_state = {}
         \<and> publish_votes node_memory_state = {})"
-| "caller_contract
-       initial_configuration
-       initial_value
-       state
-       (Java_Handle_Start_Join voter candidate new_term)
+| "caller_contract initial_configuration state (Java_Handle_Start_Join voter candidate new_term)
    =
     True"
 | "caller_contract
        initial_configuration
-       initial_value
        state
        (Java_Handle_Join voter voter_role candidate join_term voter_position)
    =
     (node_role (java_memory state candidate) = Master_Eligible
-     \<and> Join_Msg voter voter_role candidate join_term voter_position \<in> java_messages state)"
+     \<and> Join_Msg voter voter_role (address_of state candidate) join_term voter_position \<in> java_messages state)"
 | "caller_contract
        initial_configuration
-       initial_value
        state
        (Java_Handle_Client_Value leader new_term version new_value new_config previous_config)
    =
     (node_role (java_memory state leader) = Master_Eligible
      \<and> new_config \<subseteq> range ConfigNode
      \<and> previous_config = last_committed_configuration (java_memory state leader))"
-| "caller_contract
-       initial_configuration
-       initial_value
-       state
-       (Java_Handle_Publish_Request node request new_value)
+| "caller_contract initial_configuration state (Java_Handle_Publish_Request node request new_value)
    =
-    (Publish_Msg node request new_value \<in> java_messages state
+    ((\<exists>sender. Publish_Msg sender (address_of state node) request new_value \<in> java_messages state)
      \<and> publication_config request \<subseteq> range ConfigNode
      \<and> publication_previous_config request \<subseteq> range ConfigNode)"
 | "caller_contract
        initial_configuration
-       initial_value
        state
        (Java_Handle_Publish_Response voter voter_role leader position)
    =
     (node_role (java_memory state leader) = Master_Eligible
-     \<and> Response_Msg voter voter_role leader position \<in> java_messages state)"
-| "caller_contract
-       initial_configuration
-       initial_value
-       state
-       (Java_Handle_Commit node leader position)
+     \<and> Response_Msg voter voter_role (address_of state leader) position \<in> java_messages state)"
+| "caller_contract initial_configuration state (Java_Handle_Commit node leader position)
    =
     (let node_memory_state = java_memory state node
-     in Commit_Msg leader node position \<in> java_messages state
+     in Commit_Msg leader (address_of state node) position \<in> java_messages state
         \<and> (election_won node_memory_state
            \<and> position_version position \<noteq> last_published_version node_memory_state \<longrightarrow>
             last_committed_configuration node_memory_state = last_accepted_configuration node_memory_state))"
-| "caller_contract initial_configuration initial_value state (Java_Restart node new_role new_value)
-   =
-    (new_value = initial_value)"
-| "caller_contract initial_configuration initial_value state (Java_Persist_Term node) = True"
-| "caller_contract initial_configuration initial_value state (Java_Persist_State node) = True"
+| "caller_contract initial_configuration state (Java_Restart node new_role) = True"
+| "caller_contract initial_configuration state (Java_Decommission node) = True"
+| "caller_contract initial_configuration state (Java_Claim_Persist node) = True"
+| "caller_contract initial_configuration state (Java_Persist_Term node) = True"
+| "caller_contract initial_configuration state (Java_Persist_State node) = True"
 
 text \<open>
   The reachable states are those of a caller that respects the contract. A call that
@@ -511,21 +733,12 @@ text \<open>
 \<close>
 
 inductive java_reachable ::
-  "config \<Rightarrow> 'v \<Rightarrow>
-    (node \<Rightarrow> nat) \<Rightarrow> 'v java_state \<Rightarrow> bool"
-  for initial_configuration initial_value versions where
+  "config \<Rightarrow> java_state \<Rightarrow> bool"
+  for initial_configuration where
   init: "initial_configuration \<subseteq> range ConfigNode \<Longrightarrow> initial_configuration \<noteq> {} \<Longrightarrow>
-    java_reachable
-        initial_configuration
-        initial_value
-        versions
-        (java_initial initial_value versions)"
-| advance: "java_reachable initial_configuration initial_value versions state \<Longrightarrow>
-    (java_call state action \<noteq> state \<longrightarrow> caller_contract
-                                          initial_configuration
-                                          initial_value
-                                          state
-                                          action) \<Longrightarrow>
-    java_reachable initial_configuration initial_value versions (java_call state action)"
+    java_reachable initial_configuration java_initial"
+| advance: "java_reachable initial_configuration state \<Longrightarrow>
+    (java_call state action \<noteq> state \<longrightarrow> caller_contract initial_configuration state action) \<Longrightarrow>
+    java_reachable initial_configuration (java_call state action)"
 
 end

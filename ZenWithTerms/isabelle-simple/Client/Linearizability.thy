@@ -193,19 +193,18 @@ lemma transition_new_committed_sent:
   using assms by (cases rule: transition.cases) auto
 
 lemma transition_new_sent_parent:
-  assumes reach: "dynamic_reachable abstract_state"
+  assumes reach: "abstract_reachable abstract_state"
   assumes step: "transition abstract_state next_abstract_state"
   assumes new: "history \<in> publications_sent next_abstract_state - publications_sent abstract_state"
   shows "history \<noteq> [] \<and> tl history \<in> insert [] (publications_sent abstract_state)"
 proof -
   interpret now: single_state initial_configuration abstract_state .
-  from dynamic_invariants[OF reach] have messages_ok_fact: "now.messages_ok" by auto
   from step new show ?thesis
   proof (cases rule: transition.cases)
     case (publish leader version new_config voters new_publication_history)
     with new have history: "history = new_publication_history" by auto
     have "publications_accepted abstract_state leader \<in> insert [] (publications_sent abstract_state)"
-      using now.accepted_history_published[OF now.messages_ok_accepted_history_published[OF messages_ok_fact], of leader] .
+      using now.accepted_history_published[OF now.accepted_history_published_invariant[OF reach], of leader] .
     with publish(8) history show ?thesis by simp
   qed auto
 qed
@@ -266,7 +265,7 @@ definition commits_after_publications :: "'task client_state \<Rightarrow> bool"
 
 definition client_invariant :: "'task client_state \<Rightarrow> bool" where
   "client_invariant client \<longleftrightarrow>
-    dynamic_reachable (system client)
+    abstract_reachable (system client)
     \<and> edges_in_events client
     \<and> causality_acyclic client
     \<and> events_match client
@@ -277,7 +276,7 @@ definition client_invariant :: "'task client_state \<Rightarrow> bool" where
     \<and> commits_after_publications client"
 
 lemma client_invariantI:
-  assumes "dynamic_reachable (system client)"
+  assumes "abstract_reachable (system client)"
   assumes "edges_in_events client"
   assumes "causality_acyclic client"
   assumes "events_match client"
@@ -291,7 +290,7 @@ lemma client_invariantI:
 
 lemma client_invariant_clauses:
   assumes "client_invariant client"
-  shows invariant_reach: "dynamic_reachable (system client)"
+  shows invariant_reach: "abstract_reachable (system client)"
     and invariant_edges: "edges_in_events client"
     and invariant_acyclic: "causality_acyclic client"
     and invariant_match: "events_match client"
@@ -311,7 +310,7 @@ lemma client_invariant_boot:
     task_of    = (\<lambda>_. undefined),
     depends_on = (\<lambda>_. {})
   \<rparr>"
-  using assms dynamic_reachable.boot unfolding client_invariant_def edges_in_events_def causality_acyclic_def
+  using assms abstract_reachable.boot unfolding client_invariant_def edges_in_events_def causality_acyclic_def
     events_match_def tasks_invoked_def tasks_distinct_def parents_first_def responses_after_commits_def
     commits_after_publications_def
   by (auto simp: bootstrapped_def)
@@ -337,7 +336,7 @@ lemma client_invariant_extend:
                                                      \<and> (Commit history, Respond task) \<in> new_edges"
   shows "client_invariant client'"
 proof (rule client_invariantI)
-  show "dynamic_reachable (system client')" using invariant_reach[OF inv] system by simp
+  show "abstract_reachable (system client')" using invariant_reach[OF inv] system by simp
   show "edges_in_events client'"
     using invariant_edges[OF inv] placed events edges unfolding edges_in_events_def by blast
   show "causality_acyclic client'"
@@ -474,16 +473,15 @@ lemma client_invariant_system:
         task_of client' history = task_of client history"
   shows "client_invariant client'"
 proof -
-  have reach: "dynamic_reachable (system client)" using invariant_reach[OF inv] .
+  have reach: "abstract_reachable (system client)" using invariant_reach[OF inv] .
   interpret now: single_state initial_configuration "system client" .
-  from dynamic_invariants[OF reach] have publications_ok_fact: "now.publications_ok" by auto
   have sent_grows: "publications_sent (system client) \<subseteq> publications_sent (system client')"
     using transition_grows_sent[OF tr] .
   have committed_grows: "publications_committed (system client) \<subseteq> publications_committed (system client')"
     using transition_grows_committed[OF tr] .
   have committed_sent: "\<And>history. history \<in> publications_committed (system client) \<Longrightarrow>
       history \<in> publications_sent (system client)"
-    using now.committed_published[OF now.publications_ok_committed_published[OF publications_ok_fact]] by blast
+    using now.committed_published[OF now.committed_published_invariant[OF reach]] by blast
   from invariant_match[OF inv] have
     published_events: "\<And>history. Publish history \<in> events client \<longleftrightarrow> history \<in> publications_sent (system client)"
     and committed_events: "\<And>history. Commit history \<in> events client \<longleftrightarrow> history \<in> publications_committed (system client)"
@@ -540,7 +538,7 @@ proof -
   qed
   show ?thesis
   proof (rule client_invariantI)
-    show "dynamic_reachable (system client')" using dynamic_reachable.advance[OF reach tr] .
+    show "abstract_reachable (system client')" using abstract_reachable.advance[OF reach tr] .
     show "edges_in_events client'"
       unfolding edges_in_events_def
     proof (intro allI impI)
@@ -950,15 +948,14 @@ theorem linearizable:
                  \<and> (\<forall>history. effectively_committed (system client) history \<longrightarrow> (\<exists>rest. order = tasks_of client history @ rest))"
 proof -
   note inv = client_reachable_invariant[OF reach]
-  have system_reach: "dynamic_reachable (system client)" using invariant_reach[OF inv] .
+  have system_reach: "abstract_reachable (system client)" using invariant_reach[OF inv] .
   interpret now: single_state initial_configuration "system client" .
-  from dynamic_invariants[OF system_reach] have publications_ok_fact: "now.publications_ok" by auto
   have committed_sent: "\<And>history. history \<in> publications_committed (system client) \<Longrightarrow> history \<in> publications_sent (system client)"
-    using now.committed_published[OF now.publications_ok_committed_published[OF publications_ok_fact]] by blast
+    using now.committed_published[OF now.committed_published_invariant[OF system_reach]] by blast
   have finite_sent: "finite (publications_sent (system client))"
-    using now.finite_publications[OF now.publications_ok_finite_publications[OF publications_ok_fact]] .
+    using now.finite_publications[OF now.finite_publications_invariant[OF system_reach]] .
   have no_empty: "[] \<notin> publications_sent (system client)"
-    using now.empty_history_unpublished[OF now.publications_ok_empty_history_unpublished[OF publications_ok_fact]] .
+    using now.empty_history_unpublished[OF now.empty_history_unpublished_invariant[OF system_reach]] .
   have closed: "\<forall>history\<in>publications_sent (system client). tl history \<in> insert [] (publications_sent (system client))"
     using invariant_parents[OF inv, unfolded parents_first_def] by blast
   let ?effective = "{history. effectively_committed (system client) history}"
