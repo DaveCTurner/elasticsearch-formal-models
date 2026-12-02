@@ -112,9 +112,27 @@ next
     by (rule exE)
   have moves: "abstract_moves initial_configuration abstract_state next_abstract_state"
     using conjunct1[OF all] by (auto simp: abstract_moves_def)
+  have linked_part:
+    "linked initial_configuration (java_call state action) next_abstract_state"
+    unfolding Java_Handle_Client_Value using all by (rule conjunct2[THEN conjunct1])
+  have stutter_part:
+    "java_call state action = state \<longrightarrow>
+     publications_sent next_abstract_state = publications_sent abstract_state"
+    unfolding Java_Handle_Client_Value using all
+    by (rule conjunct2[THEN conjunct2, THEN conjunct2])
   show ?thesis
-    by (rule exI[of _ next_abstract_state])
-       (use all moves Java_Handle_Client_Value in \<open>simp only: Java_Handle_Client_Value; blast\<close>)
+  proof (rule exI[of _ next_abstract_state], intro conjI impI)
+    show "abstract_moves initial_configuration abstract_state next_abstract_state" by (rule moves)
+    show "linked initial_configuration (java_call state action) next_abstract_state"
+      by (rule linked_part)
+  next
+    assume "\<forall>leader new_term version new_value new_config previous_config.
+              action = Java_Handle_Client_Value leader new_term version new_value new_config previous_config
+              \<longrightarrow> java_call state action = state"
+    then have "java_call state action = state" using Java_Handle_Client_Value by blast
+    then show "publications_sent next_abstract_state = publications_sent abstract_state"
+      using stutter_part by (rule mp[rotated])
+  qed
 next
   case (Java_Handle_Publish_Request node request new_value)
   then have contract_for_case:
