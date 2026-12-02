@@ -62,6 +62,12 @@ text \<open>
   that the term, or the accepted state, is waiting to be written to disk. They are only ever set
   on a data node that is not master-eligible.
 
+  The fields \<open>claimed_term\<close> and \<open>claimed_state\<close> are the term and the last accepted state (position and
+  value) that the worker of \<open>AsyncPersistedState\<close> has claimed, in \<open>doRun\<close>, and has not yet written. They are
+  the local variables \<open>term\<close> and \<open>clusterState\<close> of that method, which the worker reads under the mutex, and
+  they are only ever set on a data node that is not master-eligible. The worker writes what it claimed, even if the
+  node has moved on since, and it writes the term before the state.
+
   The field \<open>startup_disk\<close> is a proof aid with no counterpart in the Java code. It is the state that
   the node read from its disk when it started. It never changes during the life of a node,
   whereas the disk of a data node that is not master-eligible does, as its worker writes to it.
@@ -86,6 +92,8 @@ record 'v node_memory_state =
   node_role :: role
   term_queued :: bool
   state_queued :: bool
+  claimed_term :: "nat option"
+  claimed_state :: "(position \<times> 'v) option"
   startup_disk :: "'v node_disk_state"
 
 text \<open>
@@ -139,6 +147,16 @@ lemma queue_fields[simp]:
   "node_role (queue_term node_memory_state) = node_role node_memory_state"
   "node_role (queue_state node_memory_state) = node_role node_memory_state"
   "startup_disk (queue_term node_memory_state) = startup_disk node_memory_state"
+  "claimed_term (queue_term node_memory_state) = claimed_term node_memory_state"
+  "claimed_term (queue_state node_memory_state) = claimed_term node_memory_state"
+  "claimed_state (queue_term node_memory_state) = claimed_state node_memory_state"
+  "claimed_state (queue_state node_memory_state) = claimed_state node_memory_state"
+  "term_queued (queue_term node_memory_state) = (term_queued node_memory_state
+                                                 \<or> node_role node_memory_state = Data_Only)"
+  "state_queued (queue_state node_memory_state) = (state_queued node_memory_state
+                                                   \<or> node_role node_memory_state = Data_Only)"
+  "term_queued (queue_state node_memory_state) = term_queued node_memory_state"
+  "state_queued (queue_term node_memory_state) = state_queued node_memory_state"
   "startup_disk (queue_state node_memory_state) = startup_disk node_memory_state"
   "current_term (queue_term node_memory_state) = current_term node_memory_state"
   "current_term (queue_state node_memory_state) = current_term node_memory_state"

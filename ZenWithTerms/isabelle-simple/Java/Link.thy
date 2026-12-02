@@ -449,7 +449,46 @@ text \<open>
   A coordinating-only node does not write to its disk after startup. The disk of a data node
   catches up with its state at startup (\<open>disk_catch_up\<close>), and is not ahead of the node's in-memory
   state in term or position, which is where the worker gets what it writes.
+
+  The worker claims the term and the state that it writes (\<open>Java_Claim_Persist\<close>), so the disk also
+  relates to the claims, which are snapshots of the in-memory state that the node has moved on from.
+
+  \<^item> A claimed term is not behind the term on disk, and not ahead of the term in memory. If the node has
+    not joined a later term since then, the term in memory is the claimed term.
+  \<^item> If the worker has no claimed term then every term that the node has joined has been written, unless
+    the node has queued a write of the term since.
+  \<^item> A claimed state is not behind the position on disk and not ahead of the position in memory. The term
+    of its position is not ahead of the term that will be on disk when it is written: the claimed term,
+    if there is one, because the worker writes it first, and otherwise the term on disk. It is
+    the position of a publication that was sent, or has term zero, and, if it is not the position at
+    startup, it is from a term that is no earlier than the term at startup.
 \<close>
+
+definition claimed_term_link :: "'v node_memory_state \<Rightarrow> 'v node_disk_state \<Rightarrow> bool" where
+  "claimed_term_link memory_node disk_node \<longleftrightarrow>
+    (case claimed_term memory_node of
+       None \<Rightarrow> True
+     | Some claimed \<Rightarrow> disk_term disk_node \<le> claimed
+       \<and> claimed \<le> current_term memory_node
+       \<and> (\<not> term_queued memory_node \<longrightarrow> current_term memory_node \<le> claimed))
+    \<and> (claimed_term memory_node = None \<and> \<not> term_queued memory_node \<longrightarrow>
+        current_term memory_node \<le> disk_term disk_node)"
+
+definition claimed_state_link ::
+  "abstract_state \<Rightarrow> 'v node_memory_state \<Rightarrow> 'v node_disk_state \<Rightarrow> bool" where
+  "claimed_state_link abstract_state memory_node disk_node \<longleftrightarrow>
+    (case claimed_state memory_node of
+       None \<Rightarrow> True
+     | Some (claimed_position, claimed_value) \<Rightarrow>
+         normalized (disk_position disk_node) \<le> normalized claimed_position
+       \<and> normalized claimed_position \<le> normalized (last_accepted_position memory_node)
+       \<and> position_term claimed_position
+         \<le> (case claimed_term memory_node of None \<Rightarrow> disk_term disk_node | Some claimed \<Rightarrow> claimed)
+       \<and> (position_term claimed_position = 0
+          \<or> (\<exists>publication_history\<in>publications_sent abstract_state.
+                 position_of_tip_of publication_history = claimed_position))
+       \<and> (normalized claimed_position = normalized (disk_position (startup_disk memory_node))
+          \<or> disk_term (startup_disk memory_node) \<le> position_term claimed_position))"
 
 definition disk_link :: "abstract_state \<Rightarrow> 'v node_memory_state \<Rightarrow> 'v node_disk_state \<Rightarrow> bool" where
   "disk_link abstract_state memory_node disk_node \<longleftrightarrow>
@@ -457,7 +496,9 @@ definition disk_link :: "abstract_state \<Rightarrow> 'v node_memory_state \<Rig
     \<and> (node_role memory_node = Data_Only \<longrightarrow>
         disk_catch_up abstract_state (startup_disk memory_node) disk_node
         \<and> disk_term disk_node \<le> current_term memory_node
-        \<and> normalized (disk_position disk_node) \<le> normalized (last_accepted_position memory_node))"
+        \<and> normalized (disk_position disk_node) \<le> normalized (last_accepted_position memory_node)
+        \<and> claimed_term_link memory_node disk_node
+        \<and> claimed_state_link abstract_state memory_node disk_node)"
 
 text \<open>
   The relation between a Java state and an abstract state. The conjuncts are, in order:
@@ -522,31 +563,81 @@ lemma memory_link_frame:
     memory_link next_abstract_state disk_node memory_node"
   unfolding memory_link_def grows_def by blast
 
-lemma disk_link_frame:
-  "disk_link abstract_state memory_node disk_node \<Longrightarrow> grows abstract_state next_abstract_state \<Longrightarrow>
-    disk_link next_abstract_state memory_node disk_node"
-  unfolding disk_link_def disk_catch_up_def grows_def by blast
 
 text \<open>
   A call that changes the in-memory state of a node that is not master-eligible, but not its role,
-  its state at startup or its disk, keeps \<open>disk_link\<close> if a data node's term and position do not
-  go backwards.
+  its state at startup, its claims or its disk, keeps \<open>disk_link\<close> if a data node's term and position
+  do not go backwards, and if its term only changes when it queues a write of the term.
 \<close>
+
+lemma claimed_term_link_update:
+  assumes "claimed_term_link memory_node disk_node"
+    "claimed_term new_memory_node = claimed_term memory_node"
+    "current_term memory_node \<le> current_term new_memory_node"
+    "\<not> term_queued new_memory_node \<longrightarrow> \<not> term_queued memory_node
+                                     \<and> current_term new_memory_node = current_term memory_node"
+  shows "claimed_term_link new_memory_node disk_node"
+  using assms unfolding claimed_term_link_def by (cases "claimed_term memory_node") (auto intro: order_trans)
+
+lemma claimed_state_link_update:
+  assumes "claimed_state_link abstract_state memory_node disk_node"
+    "claimed_state new_memory_node = claimed_state memory_node"
+    "claimed_term new_memory_node = claimed_term memory_node"
+    "startup_disk new_memory_node = startup_disk memory_node"
+    "normalized (last_accepted_position memory_node) \<le> normalized (last_accepted_position new_memory_node)"
+  shows "claimed_state_link abstract_state new_memory_node disk_node"
+  using assms unfolding claimed_state_link_def
+  by (cases "claimed_state memory_node") (auto split: prod.splits intro: order_trans)
 
 lemma disk_link_memory_update:
   assumes "disk_link abstract_state memory_node disk_node"
     "node_role new_memory_node = node_role memory_node"
     "startup_disk new_memory_node = startup_disk memory_node"
+    "claimed_term new_memory_node = claimed_term memory_node"
+    "claimed_state new_memory_node = claimed_state memory_node"
     "node_role memory_node = Data_Only \<Longrightarrow>
       current_term memory_node \<le> current_term new_memory_node
-      \<and> normalized (last_accepted_position memory_node) \<le> normalized (last_accepted_position new_memory_node)"
+      \<and> normalized (last_accepted_position memory_node) \<le> normalized (last_accepted_position new_memory_node)
+      \<and> (\<not> term_queued new_memory_node \<longrightarrow> \<not> term_queued memory_node
+                                         \<and> current_term new_memory_node = current_term memory_node)"
   shows "disk_link abstract_state new_memory_node disk_node"
-  using assms unfolding disk_link_def by (auto intro: order_trans)
+proof (cases "node_role memory_node = Data_Only")
+  case False
+  then show ?thesis using assms(1-3) unfolding disk_link_def by simp
+next
+  case True
+  note facts = assms(6)[OF True]
+  from assms(1) True have old: "disk_catch_up abstract_state (startup_disk memory_node) disk_node"
+    "disk_term disk_node \<le> current_term memory_node"
+    "normalized (disk_position disk_node) \<le> normalized (last_accepted_position memory_node)"
+    "claimed_term_link memory_node disk_node"
+    "claimed_state_link abstract_state memory_node disk_node"
+    unfolding disk_link_def by simp_all
+  have "claimed_term_link new_memory_node disk_node"
+    by (rule claimed_term_link_update[OF old(4) assms(4)]) (use facts in blast)+
+  moreover have "claimed_state_link abstract_state new_memory_node disk_node"
+    by (rule claimed_state_link_update[OF old(5) assms(5,4,3)]) (use facts in blast)
+  moreover have "disk_term disk_node \<le> current_term new_memory_node"
+    using old(2) facts by (blast intro: order_trans)
+  moreover have "normalized (disk_position disk_node) \<le> normalized (last_accepted_position new_memory_node)"
+    using old(3) facts by (blast intro: order_trans)
+  ultimately show ?thesis using old(1) assms(2,3) True unfolding disk_link_def by simp
+qed
 
 lemma disk_catch_up_frame:
   "disk_catch_up abstract_state startup disk_node \<Longrightarrow> grows abstract_state next_abstract_state \<Longrightarrow>
     disk_catch_up next_abstract_state startup disk_node"
   unfolding disk_catch_up_def grows_def by blast
+
+lemma claimed_state_link_frame:
+  "claimed_state_link abstract_state memory_node disk_node \<Longrightarrow> grows abstract_state next_abstract_state \<Longrightarrow>
+    claimed_state_link next_abstract_state memory_node disk_node"
+  unfolding claimed_state_link_def grows_def by (cases "claimed_state memory_node") (auto split: prod.splits)
+
+lemma disk_link_frame:
+  "disk_link abstract_state memory_node disk_node \<Longrightarrow> grows abstract_state next_abstract_state \<Longrightarrow>
+    disk_link next_abstract_state memory_node disk_node"
+  unfolding disk_link_def using disk_catch_up_frame claimed_state_link_frame by blast
 
 lemma wire_frame:
   "grows abstract_state next_abstract_state \<Longrightarrow> wire_link abstract_state message \<Longrightarrow>

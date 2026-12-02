@@ -55,8 +55,9 @@ text \<open>
   \<^item> \<open>Java_Restart node new_role new_value\<close>: a new incarnation of \<open>node\<close> with the role
     \<open>new_role\<close>, in which \<open>CoordinationState\<close> is rebuilt from the persisted state. See
     \<open>java_restart\<close>.
-  \<^item> \<open>Java_Persist_Term node\<close> and \<open>Java_Persist_State node\<close>: a write of the worker of
-    \<open>node\<close>'s \<open>AsyncPersistedState\<close>.
+  \<^item> \<open>Java_Claim_Persist node\<close>, \<open>Java_Persist_Term node\<close> and \<open>Java_Persist_State node\<close>: the
+    steps of one run of the worker of \<open>node\<close>'s \<open>AsyncPersistedState\<close> (\<open>doRun\<close>). It claims the
+    queued term and state, under the mutex, and then writes the term and the state that it claimed.
 \<close>
 
 datatype 'v java_action =
@@ -68,6 +69,7 @@ datatype 'v java_action =
   | Java_Handle_Publish_Response node role node position
   | Java_Handle_Commit node node position
   | Java_Restart node role 'v
+  | Java_Claim_Persist node
   | Java_Persist_Term node
   | Java_Persist_State node
 
@@ -135,6 +137,8 @@ definition memory_of_disk :: "role \<Rightarrow> 'v node_disk_state \<Rightarrow
       node_role                      = new_role,
       term_queued                    = False,
       state_queued                   = False,
+      claimed_term                   = None,
+      claimed_state                  = None,
       startup_disk                   = node_disk_state
     \<rparr>"
 
@@ -199,6 +203,8 @@ definition java_initial :: "'v \<Rightarrow> (node \<Rightarrow> nat) \<Rightarr
             node_role                      = Master_Eligible,
             term_queued                    = False,
             state_queued                   = False,
+            claimed_term                   = None,
+            claimed_state                  = None,
             startup_disk                   = \<lparr>
               disk_term                    = 0,
               disk_position                = \<lparr>position_term = 0, position_version = versions node\<rparr>,
@@ -370,40 +376,61 @@ fun java_call :: "'v java_state \<Rightarrow> 'v java_action \<Rightarrow> 'v ja
                   \<lparr>startup_disk := new_node_disk_state\<rparr>),
        java_disk   := (java_disk state)(node := new_node_disk_state)
      \<rparr>)"
-(* TODO This doesn't quite capture AsyncPersistedState's worker, which claims both queued
-   flags and reads the current term and last accepted state together, under the mutex, and then
-   writes the term followed by the state. Here each write reads the in-memory value when it
-   happens, so it can persist a newer value than the one the worker claimed.
+(* The worker of an AsyncPersistedState runs one task (doRun) at a time, on a single thread. The task
+   claims the queued term and the queued state together, under the mutex, which clears the flags
+   and reads the current term and last accepted state (Java_Claim_Persist). Then it writes the term
+   that it claimed, and then the state that it claimed (Java_Persist_Term and Java_Persist_State),
+   without the mutex, so the node moves on in the meantime, and the next call that queues a write
+   schedules the next task. It writes what it claimed, even if the node has moved on since.
 
-   The guard of Java_Persist_State is the ordering that the worker maintains: it writes the
-   term before the state, so the term on disk is never below the term of the position on disk.
-   Nothing else restricts when the state is written. In particular the term on disk may already
-   have moved beyond the term of the position that is written, for a node that accepted a
-   publication and then joined a later term before its worker ran. The abstract model has no
-   transition for that write, which is why the link treats the acceptances of a node that is not
-   master-eligible as invisible until its next restart (see Link.thy). *)
+   A task writes the term before the state. This is what keeps the term on disk from falling below
+   the term of the position on disk. Nothing else restricts when the state is written. In
+   particular the term on disk may already have moved beyond the term of the position that is
+   written, for a node that accepted a publication and then joined a later term before its worker
+   ran. The abstract model has no transition for that write, which is why the link treats the
+   acceptances of a node that is not master-eligible as invisible until its next restart (see
+   Link.thy).
+
+   Not modelled: a write that fails, in which case the worker logs the exception, and the task ends
+   without writing what it still has to write. *)
+| "java_call state (Java_Claim_Persist node) =
+    (let node_memory_state = java_memory state node
+     in java_put
+            state
+            node
+            (node_role node_memory_state = Data_Only
+             \<and> claimed_term node_memory_state = None
+             \<and> claimed_state node_memory_state = None
+             \<and> (term_queued node_memory_state \<or> state_queued node_memory_state))
+            (node_memory_state\<lparr>
+              term_queued   := False,
+              state_queued  := False,
+              claimed_term  := (if term_queued node_memory_state then Some (current_term node_memory_state) else None),
+              claimed_state := (if state_queued node_memory_state
+                                then Some (last_accepted_position node_memory_state, last_accepted_value node_memory_state)
+                                else None)
+            \<rparr>)
+            {})"
 | "java_call state (Java_Persist_Term node) =
     (let node_memory_state = java_memory state node
      in java_persist
             state
             node
-            (node_role node_memory_state = Data_Only
-             \<and> term_queued node_memory_state
-             \<and> disk_term (java_disk state node) < current_term node_memory_state)
-            (node_memory_state\<lparr>term_queued := False\<rparr>)
-            ((java_disk state node)\<lparr>disk_term := current_term node_memory_state\<rparr>))"
+            (node_role node_memory_state = Data_Only \<and> claimed_term node_memory_state \<noteq> None)
+            (node_memory_state\<lparr>claimed_term := None\<rparr>)
+            ((java_disk state node)\<lparr>disk_term := the (claimed_term node_memory_state)\<rparr>))"
 | "java_call state (Java_Persist_State node) =
     (let node_memory_state = java_memory state node
      in java_persist
             state
             node
             (node_role node_memory_state = Data_Only
-             \<and> state_queued node_memory_state
-             \<and> position_term (last_accepted_position node_memory_state) \<le> disk_term (java_disk state node))
-            (node_memory_state\<lparr>state_queued := False\<rparr>)
+             \<and> claimed_term node_memory_state = None
+             \<and> claimed_state node_memory_state \<noteq> None)
+            (node_memory_state\<lparr>claimed_state := None\<rparr>)
             ((java_disk state node)\<lparr>
-              disk_position                := last_accepted_position node_memory_state,
-              disk_value                   := last_accepted_value node_memory_state,
+              disk_position                := fst (the (claimed_state node_memory_state)),
+              disk_value                   := snd (the (claimed_state node_memory_state)),
               disk_accepted_configuration  := stale_config,
               disk_committed_configuration := stale_config
             \<rparr>))"
@@ -521,6 +548,7 @@ fun caller_contract ::
 | "caller_contract initial_configuration initial_value state (Java_Restart node new_role new_value)
    =
     (new_value = initial_value)"
+| "caller_contract initial_configuration initial_value state (Java_Claim_Persist node) = True"
 | "caller_contract initial_configuration initial_value state (Java_Persist_Term node) = True"
 | "caller_contract initial_configuration initial_value state (Java_Persist_State node) = True"
 

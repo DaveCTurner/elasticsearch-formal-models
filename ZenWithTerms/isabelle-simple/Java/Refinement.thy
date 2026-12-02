@@ -163,6 +163,12 @@ next
     using contract by simp
   then show ?thesis using simulate_restart_node[OF contract_for_case] Java_Restart by (auto simp: abstract_moves_def)
 next
+  case (Java_Claim_Persist node)
+  then have contract_for_case:
+    "caller_contract initial_configuration initial_value state (Java_Claim_Persist node)"
+    using contract by simp
+  then show ?thesis using simulate_claim_persist[OF contract_for_case] Java_Claim_Persist by (auto simp: abstract_moves_def)
+next
   case (Java_Persist_Term node)
   then have contract_for_case:
     "caller_contract initial_configuration initial_value state (Java_Persist_Term node)"

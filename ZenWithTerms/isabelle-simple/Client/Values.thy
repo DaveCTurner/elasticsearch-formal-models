@@ -28,7 +28,9 @@ definition values_published :: "'v \<Rightarrow> 'v java_state \<Rightarrow> boo
                   initial_value
                   (java_messages state)
                   (disk_position (java_disk state node))
-                  (disk_value (java_disk state node)))"
+                  (disk_value (java_disk state node))
+            \<and> (\<forall>position value. claimed_state (java_memory state node) = Some (position, value) \<longrightarrow>
+                  published_pair initial_value (java_messages state) position value))"
 
 lemma published_pair_mono:
   assumes "published_pair initial_value messages position value"
@@ -43,6 +45,7 @@ lemma java_put_values:
                     (java_messages state \<union> new_messages)
                     (last_accepted_position new_memory)
                     (last_accepted_value new_memory)"
+  assumes claims: "claimed_state new_memory = claimed_state (java_memory state node)"
   shows "values_published initial_value (java_put state node condition new_memory new_messages)"
 proof (cases condition)
   case False
@@ -62,8 +65,13 @@ next
                              initial_value
                              (java_messages state)
                              (disk_position (java_disk state other))
-                             (disk_value (java_disk state other))"
+                             (disk_value (java_disk state other))
+                       \<and> (\<forall>position value. claimed_state (java_memory state other) = Some (position, value) \<longrightarrow>
+                             published_pair initial_value (java_messages state) position value)"
       unfolding values_published_def by blast
+    have old_claims: "\<forall>position value. claimed_state (java_memory state other) = Some (position, value) \<longrightarrow>
+        published_pair initial_value (java_messages state \<union> new_messages) position value"
+      using old by (blast intro: published_pair_mono[OF _ mono])
     have disk_new: "published_pair
                         initial_value
                         (java_messages state \<union> new_messages)
@@ -89,9 +97,22 @@ next
                 initial_value
                 (java_messages (java_put state node condition new_memory new_messages))
                 (disk_position (java_disk (java_put state node condition new_memory new_messages) other))
-                (disk_value (java_disk (java_put state node condition new_memory new_messages) other))"
-      using True old new disk_new published_pair_mono[OF _ mono]
-      by (cases "other = node") (simp_all add: java_put_def)
+                (disk_value (java_disk (java_put state node condition new_memory new_messages) other))
+          \<and> (\<forall>position value. claimed_state (java_memory (java_put
+                                                              state
+                                                              node
+                                                              condition
+                                                              new_memory
+                                                              new_messages) other)
+                              =
+                               Some (position, value) \<longrightarrow>
+                published_pair
+                    initial_value
+                    (java_messages (java_put state node condition new_memory new_messages))
+                    position
+                    value)"
+      using True old new disk_new claims old_claims published_pair_mono[OF _ mono]
+      by (cases "other = node") (auto simp: java_put_def)
   qed
 qed
 
@@ -142,37 +163,47 @@ next
     then have "position_term initial_position = 0" "new_value = initial_value"
       using contract by (auto simp: Let_def)
     then show ?thesis unfolding Java_Set_Initial_State java_call.simps Let_def
-      by (intro java_put_values[OF ok]) (simp add: published_pair_def)
+      by (intro java_put_values[OF ok]; (simp add: published_pair_def | simp))
   next
     case (Java_Handle_Start_Join voter candidate new_term)
     show ?thesis unfolding Java_Handle_Start_Join java_call.simps Let_def
-      by (rule java_put_values[OF ok]) (simp, rule published_pair_mono[OF old[THEN conjunct1]], blast)
+      by (rule java_put_values[OF ok]; ((simp, rule published_pair_mono[OF old[THEN conjunct1]], blast) | simp))
   next
     case (Java_Handle_Join voter voter_role candidate join_term voter_position)
     show ?thesis unfolding Java_Handle_Join java_call.simps Let_def
-      by (rule java_put_values[OF ok]) (simp, rule published_pair_mono[OF old[THEN conjunct1]], blast)
+      by (rule java_put_values[OF ok]; ((simp, rule published_pair_mono[OF old[THEN conjunct1]], blast) | simp))
   next
     case (Java_Handle_Client_Value leader new_term version new_value new_config previous_config)
     show ?thesis unfolding Java_Handle_Client_Value java_call.simps Let_def
-      by (rule java_put_values[OF ok]) (simp, rule published_pair_mono[OF old[THEN conjunct1]], blast)
+      by (rule java_put_values[OF ok]; ((simp, rule published_pair_mono[OF old[THEN conjunct1]], blast) | simp))
   next
     case (Java_Handle_Publish_Request node request new_value)
     with contract have message: "Publish_Msg node request new_value \<in> java_messages state" by simp
     show ?thesis unfolding Java_Handle_Publish_Request java_call.simps Let_def
-      by (rule java_put_values[OF ok]) (simp add: published_pair_def, blast intro: message)
+      by (rule java_put_values[OF ok]; ((simp add: published_pair_def, blast intro: message) | simp))
   next
     case (Java_Handle_Publish_Response voter voter_role leader position)
     show ?thesis unfolding Java_Handle_Publish_Response java_call.simps Let_def
-      by (rule java_put_values[OF ok]) (simp split del: if_split, rule published_pair_mono[OF old[THEN conjunct1]], rule Un_upper1)
+      by (rule java_put_values[OF ok]; ((simp split del: if_split, rule published_pair_mono[OF old[THEN conjunct1]], rule Un_upper1) | simp))
   next
     case (Java_Handle_Commit node leader position)
     show ?thesis unfolding Java_Handle_Commit java_call.simps Let_def
-      by (rule java_put_values[OF ok]) (simp, rule published_pair_mono[OF old[THEN conjunct1]], blast)
+      by (rule java_put_values[OF ok]; ((simp, rule published_pair_mono[OF old[THEN conjunct1]], blast) | simp))
   next
     case (Java_Restart node new_role new_value)
     with contract have new_value: "new_value = initial_value" by simp
     show ?thesis unfolding Java_Restart java_call.simps Let_def
       using ok new_value by (auto simp: values_published_def published_pair_def memory_of_disk_def empty_disk_def)
+  next
+    case (Java_Claim_Persist node)
+    from old have memory_pair: "published_pair
+                                    initial_value
+                                    (java_messages state)
+                                    (last_accepted_position (java_memory state node))
+                                    (last_accepted_value (java_memory state node))" by blast
+    show ?thesis unfolding Java_Claim_Persist java_call.simps Let_def java_put_def
+      using ok memory_pair unfolding values_published_def
+      by (auto split: if_splits simp: values_published_def)
   next
     case (Java_Persist_Term node)
     show ?thesis unfolding Java_Persist_Term java_call.simps Let_def
@@ -180,7 +211,7 @@ next
   next
     case (Java_Persist_State node)
     show ?thesis unfolding Java_Persist_State java_call.simps Let_def
-      using ok by (simp add: java_persist_def values_published_def)
+      using ok old by (auto simp: java_persist_def values_published_def)
   qed
 qed
 
