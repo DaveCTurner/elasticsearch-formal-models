@@ -982,35 +982,35 @@ proof -
 qed
 
 lemma election_accepted_history_older:
-  assumes accepted_published: "single_state.accepted_history_published old_state"
-  assumes accepted_current: "single_state.accepted_term_current old_state"
-  assumes one_candidate: "single_state.join_one_candidate_per_term old_state"
-  assumes voted_quorum: "single_state.published_voted_quorum initial_configuration old_state"
-  assumes elected: "single_state.published_after_election old_state"
-  assumes started: "0 < current_term_of old_state candidate"
-  assumes none: "elections_won old_state (candidate, current_term_of old_state candidate) = None"
-  assumes accepted_quorum: "quorum (config_of_tip_of (publications_accepted old_state candidate)) voters"
+  assumes accepted_published: "accepted_history_published"
+  assumes accepted_current: "accepted_term_current"
+  assumes one_candidate: "join_one_candidate_per_term"
+  assumes voted_quorum: "published_voted_quorum"
+  assumes elected: "published_after_election"
+  assumes started: "0 < current_term_of current_state candidate"
+  assumes none: "elections_won current_state (candidate, current_term_of current_state candidate) = None"
+  assumes accepted_quorum: "quorum (config_of_tip_of (publications_accepted current_state candidate)) voters"
   assumes fresh: "fresh_votes
-                      old_state
+                      current_state
                       candidate
-                      (current_term_of old_state candidate)
-                      (publications_accepted old_state candidate)
+                      (current_term_of current_state candidate)
+                      (publications_accepted current_state candidate)
                       voters"
-  shows "term_of_tip_of (publications_accepted old_state candidate) < current_term_of old_state candidate"
+  shows "term_of_tip_of (publications_accepted current_state candidate) < current_term_of current_state candidate"
 proof (rule ccontr)
-  let ?publication_history = "publications_accepted old_state candidate"
-  let ?vote_term = "current_term_of old_state candidate"
+  let ?publication_history = "publications_accepted current_state candidate"
+  let ?vote_term = "current_term_of current_state candidate"
   assume "\<not> term_of_tip_of ?publication_history < ?vote_term"
   then have eq: "term_of_tip_of ?publication_history = ?vote_term"
-    using single_state.accepted_term_current[OF accepted_current, of candidate] by simp
-  have pub: "?publication_history \<in> publications_sent old_state"
-    using single_state.accepted_history_published[OF accepted_published, of candidate] started eq by auto
+    using accepted_term_current[OF accepted_current, of candidate] by simp
+  have pub: "?publication_history \<in> publications_sent current_state"
+    using accepted_history_published[OF accepted_published, of candidate] started eq by auto
   obtain other_voters where "quorum (config_of_tip_of ?publication_history) other_voters"
-    "voted old_state (owner_of_tip_of ?publication_history) ?vote_term other_voters"
-    using single_state.published_voted_quorum[OF voted_quorum pub] eq by auto
+    "voted current_state (owner_of_tip_of ?publication_history) ?vote_term other_voters"
+    using published_voted_quorum[OF voted_quorum pub] eq by auto
   then have "candidate = owner_of_tip_of ?publication_history"
-    by (rule single_state.same_config_vote[OF one_candidate accepted_quorum _ fresh_votes_voted[OF fresh]])
-  with single_state.published_after_election[OF elected pub] eq none
+    by (rule same_config_vote[OF one_candidate accepted_quorum _ fresh_votes_voted[OF fresh]])
+  with published_after_election[OF elected pub] eq none
   show False by auto
 qed
 
@@ -1022,7 +1022,7 @@ proof (induction rule: dynamic_reachable_induct_steps)
   case (win_election old_state new_state candidate voters)
   have base: "term_of_tip_of (publications_accepted old_state candidate) < current_term_of old_state candidate"
     using win_election
-    by (metis election_accepted_history_older single_state.reachable_accepted_history_published single_state.reachable_accepted_term_current
+    by (metis single_state.election_accepted_history_older single_state.reachable_accepted_history_published single_state.reachable_accepted_term_current
               single_state.reachable_join_one_candidate_per_term single_state.reachable_published_voted_quorum single_state.reachable_published_after_election)
   from win_election base show ?case unfolding single_state.election_history_older_def
     by (fastforce split: if_splits)
