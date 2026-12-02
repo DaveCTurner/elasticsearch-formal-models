@@ -391,6 +391,18 @@ fun java_call :: "'v java_state \<Rightarrow> 'v java_action \<Rightarrow> 'v ja
    acceptances of a node that is not master-eligible as invisible until its next restart (see
    Link.thy).
 
+   Scheduling. setCurrentTerm and setLastAcceptedState schedule a task only when they set a flag
+   while the other flag is clear, that is, when no write was queued before. The executor has one
+   thread and room for one waiting task (createAsyncPersistedStateExecutor). Only a task's claim
+   clears the flags, so a task is waiting exactly when at least one flag is set, and there is never
+   a second waiting task: a call that sets a flag while the other is set joins the waiting task, and
+   a call that sets a flag after a claim schedules the next task, which waits for the running one
+   to finish its writes. A waiting task therefore never finds both flags clear, and the executor
+   never rejects a task (apart from at shutdown, which a restart models by dropping the claims).
+   This is why Java_Claim_Persist needs no state of its own for the scheduler: its guard, that a
+   flag is set and that the previous task has written everything that it claimed (so its claims
+   are clear), says that a task is waiting and that the thread is free.
+
    Not modelled: a write that fails, in which case the worker logs the exception, and the task ends
    without writing what it still has to write. *)
 | "java_call state (Java_Claim_Persist node) =
