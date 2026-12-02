@@ -103,6 +103,9 @@ text \<open>
   in-memory state, and where its persisted term is zero it replaces the state on disk by an
   empty state: this is what
   \<open>PersistedClusterStateService.persistNodeIdWithoutOverwritingState\<close> does.
+
+  The restarted node also records, in \<open>startup_disk\<close>, the disk that it read. That field is a proof
+  aid, which the link to the abstract model uses and which no call reads.
 \<close>
 
 definition empty_disk :: "'v \<Rightarrow> 'v node_disk_state" where
@@ -131,7 +134,8 @@ definition memory_of_disk :: "role \<Rightarrow> 'v node_disk_state \<Rightarrow
       publish_votes                  = {},
       node_role                      = new_role,
       term_queued                    = False,
-      state_queued                   = False
+      state_queued                   = False,
+      startup_disk                   = node_disk_state
     \<rparr>"
 
 text \<open>
@@ -194,7 +198,14 @@ definition java_initial :: "'v \<Rightarrow> (node \<Rightarrow> nat) \<Rightarr
             publish_votes                  = {},
             node_role                      = Master_Eligible,
             term_queued                    = False,
-            state_queued                   = False
+            state_queued                   = False,
+            startup_disk                   = \<lparr>
+              disk_term                    = 0,
+              disk_position                = \<lparr>position_term = 0, position_version = versions node\<rparr>,
+              disk_value                   = initial_value,
+              disk_accepted_configuration  = {},
+              disk_committed_configuration = {}
+            \<rparr>
           \<rparr>),
       java_disk     = (\<lambda>node.
           \<lparr>
@@ -353,16 +364,24 @@ fun java_call :: "'v java_state \<Rightarrow> 'v java_action \<Rightarrow> 'v ja
                      else java_disk state node)
      in state\<lparr>
        java_memory := (java_memory state)
-         (node := memory_of_disk
-                      new_role
-                      (if new_role = Coordinating_Only then empty_disk new_value else new_node_disk_state)),
+         (node := (memory_of_disk
+                       new_role
+                       (if new_role = Coordinating_Only then empty_disk new_value else new_node_disk_state))
+                  \<lparr>startup_disk := new_node_disk_state\<rparr>),
        java_disk   := (java_disk state)(node := new_node_disk_state)
      \<rparr>)"
 (* TODO This doesn't quite capture AsyncPersistedState's worker, which claims both queued
    flags and reads the current term and last accepted state together, under the mutex, and then
    writes the term followed by the state. Here each write reads the in-memory value when it
-   happens, so it can persist a newer value than the one the worker claimed. The
-   term-before-state ordering is already enforced by the guard of Java_Persist_State. *)
+   happens, so it can persist a newer value than the one the worker claimed.
+
+   The guard of Java_Persist_State is the ordering that the worker maintains: it writes the
+   term before the state, so the term on disk is never below the term of the position on disk.
+   Nothing else restricts when the state is written. In particular the term on disk may already
+   have moved beyond the term of the position that is written, for a node that accepted a
+   publication and then joined a later term before its worker ran. The abstract model has no
+   transition for that write, which is why the link treats the acceptances of a node that is not
+   master-eligible as invisible until its next restart (see Link.thy). *)
 | "java_call state (Java_Persist_Term node) =
     (let node_memory_state = java_memory state node
      in java_persist
@@ -380,7 +399,7 @@ fun java_call :: "'v java_state \<Rightarrow> 'v java_action \<Rightarrow> 'v ja
             node
             (node_role node_memory_state = Data_Only
              \<and> state_queued node_memory_state
-             \<and> disk_term (java_disk state node) = position_term (last_accepted_position node_memory_state))
+             \<and> position_term (last_accepted_position node_memory_state) \<le> disk_term (java_disk state node))
             (node_memory_state\<lparr>state_queued := False\<rparr>)
             ((java_disk state node)\<lparr>
               disk_position                := last_accepted_position node_memory_state,

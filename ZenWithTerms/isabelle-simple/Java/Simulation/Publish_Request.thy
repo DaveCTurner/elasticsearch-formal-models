@@ -287,6 +287,10 @@ proof -
                                                               request
                                                               new_value)) node)"
           unfolding call_result using master role' by (simp)
+        show "disk_link ?next_abstract_state
+                (java_memory (java_call state (Java_Handle_Publish_Request node request new_value)) node)
+                (java_disk (java_call state (Java_Handle_Publish_Request node request new_value)) node)"
+          unfolding call_result using master role' by (simp add: disk_link_def)
         show "java_messages state \<subseteq> java_messages (java_call state (Java_Handle_Publish_Request
                                                                         node
                                                                         request
@@ -308,7 +312,7 @@ proof -
     next
       case nonmaster: False
       let ?node_disk_view = "disk_view state node"
-      have disk_view_before: "?node_disk_view = memory_of_disk (node_role ?node_memory) (java_disk state node)" using nonmaster by (rule disk_view_other)
+      have disk_view_before: "?node_disk_view = memory_of_disk (node_role ?node_memory) (startup_disk ?node_memory)" using nonmaster by (rule disk_view_other)
       have disk_view_after: "disk_view (java_call state (Java_Handle_Publish_Request
                                                              node
                                                              request
@@ -316,12 +320,13 @@ proof -
                              =
                               ?node_disk_view"
       proof -
-        have disk_n: "java_disk (java_call state (Java_Handle_Publish_Request node request new_value)) node = java_disk state node"
-          unfolding call_result using nonmaster role' by simp
         have role_condition: "node_role ?new_node_memory \<noteq> Master_Eligible" using nonmaster role' by simp
-        show ?thesis unfolding disk_view_def memory_after disk_n if_not_P[OF role_condition] using role' disk_view_before nonmaster by simp
+        show ?thesis unfolding disk_view_def memory_after if_not_P[OF role_condition] using role' disk_view_before nonmaster
+          by (simp add: queue_state_def)
       qed
-      have mem_link: "node_role ?node_memory = Data_Only \<Longrightarrow> memory_link abstract_state ?node_disk_view ?new_node_memory"
+      have mem_link: "node_role ?node_memory = Data_Only \<Longrightarrow>
+          memory_link abstract_state ?node_disk_view ?new_node_memory
+          \<and> normalized (last_accepted_position ?node_memory) \<le> normalized (last_accepted_position ?new_node_memory)"
       proof -
         assume data: "node_role ?node_memory = Data_Only"
         from linkedD(6)[OF link data]
@@ -329,6 +334,7 @@ proof -
                      \<or> (\<exists>publication_history\<in>publications_sent abstract_state. position_of_tip_of publication_history = last_accepted_position ?node_memory)"
           and disk_not_behind: "normalized (last_accepted_position ?node_disk_view) \<le> normalized (last_accepted_position ?node_memory)"
           and term_bounded: "position_term (last_accepted_position ?node_memory) \<le> current_term ?node_memory"
+          and startup_term: "current_term ?node_disk_view \<le> current_term ?node_memory"
           unfolding memory_link_def by auto
         have positive_term: "0 < position_term (publication_position request)" using publication_positive[OF single_state.empty_history_unpublished_invariant[OF reach] single_state.published_terms_positive_invariant[OF reach] history_sent] by simp
         have new_greater: "normalized (last_accepted_position ?node_memory) \<le> publication_position request"
@@ -344,8 +350,9 @@ proof -
         qed
         have published_position: "\<exists>publication_history\<in>publications_sent abstract_state. position_of_tip_of publication_history = publication_position request"
           using history_sent by (intro bexI[of _ "request # base"]) simp_all
-        then show "memory_link abstract_state ?node_disk_view ?new_node_memory"
-          using disk_not_behind new_greater term_bounded term_eq positive_term
+        then show "memory_link abstract_state ?node_disk_view ?new_node_memory
+                   \<and> normalized (last_accepted_position ?node_memory) \<le> normalized (last_accepted_position ?new_node_memory)"
+          using disk_not_behind new_greater term_bounded term_eq positive_term startup_term
           unfolding memory_link_def queue_state_def by (auto simp: normalized_def split: if_splits)
       qed
       have linked_after: "linked
@@ -409,6 +416,16 @@ proof -
                 (disk_view (java_call state (Java_Handle_Publish_Request node request new_value)) node)
                 (java_memory (java_call state (Java_Handle_Publish_Request node request new_value)) node)"
           unfolding disk_view_after memory_after using role' mem_link by simp
+        show "disk_link
+                  abstract_state
+                  (java_memory (java_call state (Java_Handle_Publish_Request node request new_value)) node)
+                  (java_disk (java_call state (Java_Handle_Publish_Request node request new_value)) node)"
+        proof -
+          have "disk_link abstract_state ?new_node_memory (java_disk state node)"
+            by (rule disk_link_memory_update[OF linkedD(8)[OF link, of node]])
+               (use role' mem_link in \<open>simp_all add: queue_state_def\<close>)
+          then show ?thesis unfolding call_result using nonmaster role' by simp
+        qed
         show "node_role (java_memory (java_call state (Java_Handle_Publish_Request
                                                            node
                                                            request

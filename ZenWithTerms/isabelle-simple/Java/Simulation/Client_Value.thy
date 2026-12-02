@@ -252,6 +252,8 @@ next
     show "node_role (java_memory ?next_state leader) \<noteq> Master_Eligible \<Longrightarrow>
       \<not> election_won (java_memory ?next_state leader)"
       using master by simp
+    show "disk_link ?next_abstract_state (java_memory ?next_state leader) (java_disk ?next_state leader)"
+      using master by (simp add: disk_link_def)
     show "java_messages state \<subseteq> java_messages ?next_state" by simp
     show "\<And>message. message \<in> java_messages ?next_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow>
       wire_link ?next_abstract_state message" by (rule wires)

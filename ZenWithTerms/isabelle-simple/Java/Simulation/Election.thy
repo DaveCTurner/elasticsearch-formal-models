@@ -59,7 +59,7 @@ proof (rule link_update[OF link grown _ _ frame])
               java_messages := new_messages
             \<rparr>) node)"
     using node_linked master(1) by (simp add: disk_view_def)
-qed (use master replies messages news unique in \<open>simp_all add: disk_view_def\<close>)
+qed (use master replies messages news unique in \<open>simp_all add: disk_view_def disk_link_def\<close>)
 
 text \<open>
   A proof aid: the join that a master-eligible \<open>voter\<close> sends to \<open>candidate\<close> in \<open>join_term\<close> is
@@ -232,6 +232,12 @@ next
       show "node_role (java_memory ?new_state voter) \<noteq> Master_Eligible \<Longrightarrow>
           \<not> election_won (java_memory ?new_state voter)"
         using False new_role by (simp add: queue_term_def)
+      show "disk_link abstract_state (java_memory ?new_state voter) (java_disk ?new_state voter)"
+      proof -
+        have "disk_link abstract_state ?new_voter_state (java_disk state voter)"
+          by (rule disk_link_memory_update[OF linkedD(8)[OF link, of voter]]) (use newer_term in \<open>auto simp: queue_term_def\<close>)
+        then show ?thesis by simp
+      qed
       show "java_messages state \<subseteq> java_messages ?new_state" by auto
       show "\<And>message. message \<in> java_messages ?new_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow>
           wire_link abstract_state message"

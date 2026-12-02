@@ -162,7 +162,7 @@ lemma register_call:
   assumes "java_call (service_java run) action \<noteq> service_java run \<longrightarrow>
     caller_contract initial_configuration initial_value (service_java run) action"
   assumes "linked initial_configuration (java_call (service_java run) action) next_abstract"
-  assumes "next_abstract = service_abstract run \<or> transition (service_abstract run) next_abstract"
+  assumes "abstract_moves initial_configuration (service_abstract run) next_abstract"
   assumes "publications_sent next_abstract = publications_sent (service_abstract run)"
   obtains next_run where
     "service_reachable next_run"

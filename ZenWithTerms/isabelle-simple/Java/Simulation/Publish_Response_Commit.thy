@@ -93,7 +93,7 @@ proof -
       have nl': "node_link initial_configuration abstract_state leader (disk_view ?new_state leader)" using nl master dv' by simp
       have "linked initial_configuration ?new_state abstract_state"
         by (rule link_update[OF link grows_refl same nl' _ disk local_replies])
-           (use linkedD(4)[OF link] False master' in \<open>auto simp: node_frame_def\<close>)
+           (use linkedD(4)[OF link] False master' in \<open>auto simp: node_frame_def disk_link_def\<close>)
       with jc show ?thesis by (intro exI[of _ abstract_state]) simp
     next
       case True
@@ -151,8 +151,8 @@ proof -
       have unique: "wire_unique (java_messages ?new_state)"
         using wire_unique_control[OF linkedD(4)[OF link], of "?new_messages"] no_new_messages by auto
       have "linked initial_configuration ?new_state ?next_abstract_state"
-        by (rule link_update[OF link transition_grows[OF step] same nl' frame disk local_replies _ _ _ new unique])
-           (use master' in auto)
+        by (rule link_update[OF link transition_grows[OF step] same nl' frame disk local_replies _ _ _ _ new unique])
+           (use master' in \<open>auto simp: disk_link_def\<close>)
       with jc step show ?thesis by (intro exI[of _ ?next_abstract_state]) simp
     qed
   qed
@@ -209,7 +209,7 @@ proof -
         java_disk   := (java_disk state)(node := disk_of ?new_node_state)
       \<rparr>"
       have jc: "java_call state (Java_Handle_Commit node leader position) = ?new_state"
-        unfolding java_call.simps Let_def by (subst java_put_accepted[OF True]) (simp add: master')
+        unfolding java_call.simps Let_def by (subst java_put_accepted[OF True]) (simp add: master master')
       have dv': "disk_view ?new_state node = ?new_node_state" using master' by (simp add: disk_view_def)
       have same: "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_memory ?new_state other_node = java_memory state other_node
                                                    \<and> java_disk ?new_state other_node = java_disk state other_node" by simp
@@ -293,7 +293,7 @@ proof -
           have nl'': "node_link initial_configuration ?next_abstract_state node (disk_view ?new_state node)" using nl' dv' by simp
           have "linked initial_configuration ?new_state ?next_abstract_state"
             by (rule link_update[OF link transition_grows[OF step] same nl'' frame disk replies])
-               (use master' linkedD(4)[OF link] in simp_all)
+               (use master' linkedD(4)[OF link] in \<open>simp_all add: disk_link_def\<close>)
           with jc step show ?thesis by (intro exI[of _ ?next_abstract_state]) simp
         next
           case False
@@ -315,7 +315,7 @@ proof -
                           (disk_view ?new_state node)" using nl' dv' by simp
           have "linked initial_configuration ?new_state abstract_state"
             by (rule link_update[OF link grows_refl same nl'' _ disk replies])
-               (use master' linkedD(4)[OF link] in simp_all)
+               (use master' linkedD(4)[OF link] in \<open>simp_all add: disk_link_def\<close>)
           with jc show ?thesis by (intro exI[of _ abstract_state]) simp
         qed
       qed
@@ -331,9 +331,11 @@ proof -
                                                    \<and> java_disk ?new_state other_node = java_disk state other_node" by simp
       have no_votes: "publish_votes (disk_view state node) = {}"
         using other by (simp add: disk_view_other memory_of_disk_def)
+      have disk_link_new: "disk_link abstract_state ?new_node_state (java_disk state node)"
+        by (rule disk_link_memory_update[OF linkedD(8)[OF link, of node]]) (simp_all add: queue_state_def)
       have "linked initial_configuration ?new_state abstract_state"
         by (rule link_update[OF link grows_refl same])
-           (use linkedD(4)[OF link] linkedD(1)[OF link, of node] linkedD(6)[OF link, of node] linkedD(7)[OF link, of node] other role' view no_votes
+           (use linkedD(4)[OF link] linkedD(1)[OF link, of node] linkedD(6)[OF link, of node] linkedD(7)[OF link, of node] other role' view no_votes disk_link_new
             in \<open>auto simp: node_frame_def queue_state_def memory_link_def\<close>)
       with jc show ?thesis by (intro exI[of _ abstract_state]) simp
     qed

@@ -2,6 +2,456 @@ theory Disk
   imports "../Link"
 begin
 
+section \<open>Catching up an abstract node\<close>
+
+text \<open>
+  The abstract node of a node that is not master-eligible is the state that the node read at
+  startup. It stays there, however far the worker of the node writes to disk, because nobody counts
+  the votes of such a node. When the node restarts, whatever its new role, it votes from what is on
+  its disk, so the abstract node must catch up: it takes up to three transitions of the abstract
+  model, because the term on disk may be ahead of the term of the position on disk. If the node
+  accepted a publication and then joined a later term before its worker ran, then the worker writes
+  the later term first. The abstract model cannot accept a publication of an earlier term, so it
+  accepts the publication first, in the earlier term, and then joins the later term. Nothing outside
+  the node can see the order of those writes.
+
+  \<open>advance_term\<close> is a join that raises the term of the node, if it has to. \<open>accept_publication\<close> is
+  the acceptance of a publication that was sent.
+\<close>
+
+definition advance_term :: "abstract_state \<Rightarrow> node \<Rightarrow> nat \<Rightarrow> abstract_state" where
+  "advance_term abstract_state node new_term =
+    (if current_term_of abstract_state node < new_term
+     then abstract_state\<lparr>
+       current_term_of := (current_term_of abstract_state)(node := new_term),
+       joins_sent      := insert (node, node, new_term, position_of_tip_of (publications_accepted abstract_state node))
+                                 (joins_sent abstract_state)
+     \<rparr>
+     else abstract_state)"
+
+definition accept_publication ::
+  "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> publication_history \<Rightarrow> abstract_state" where
+  "accept_publication initial_configuration abstract_state node publication_history =
+    abstract_state\<lparr>
+      publications_accepted           := (publications_accepted abstract_state)(node := publication_history),
+      last_committed_configuration_of := (last_committed_configuration_of abstract_state)
+                                           (node := previous_config_of_tip_of initial_configuration publication_history),
+      publish_responses_sent          := insert (node, publication_history) (publish_responses_sent abstract_state)
+    \<rparr>"
+
+lemma advance_term_steps:
+  "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state (advance_term
+                                                                     abstract_state
+                                                                     node
+                                                                     new_term)"
+proof (cases "current_term_of abstract_state node < new_term")
+  case True
+  have step: "abstract_model.transition
+                  initial_configuration
+                  abstract_state
+                  (abstract_state\<lparr>
+                    current_term_of := (current_term_of abstract_state)(node := new_term),
+                    joins_sent      := insert (node, node, new_term, position_of_tip_of (publications_accepted abstract_state node))
+                                              (joins_sent abstract_state)
+                  \<rparr>)"
+    by (rule abstract_model.transition.start_join[OF True])
+  have "silent_transition
+            initial_configuration
+            abstract_state
+            (advance_term abstract_state node new_term)"
+    using step True by (simp add: silent_transition_def advance_term_def)
+  then show ?thesis by (rule r_into_rtranclp)
+next
+  case False
+  then show ?thesis by (simp add: advance_term_def)
+qed
+
+lemma advance_term_fields:
+  "current_term_of (advance_term abstract_state node new_term) node = max (current_term_of abstract_state node) new_term"
+  "other_node \<noteq> node \<Longrightarrow>
+    current_term_of (advance_term abstract_state node new_term) other_node = current_term_of abstract_state other_node"
+  "publications_accepted (advance_term abstract_state node new_term) = publications_accepted abstract_state"
+  "publications_sent (advance_term abstract_state node new_term) = publications_sent abstract_state"
+  "publications_committed (advance_term abstract_state node new_term) = publications_committed abstract_state"
+  "last_committed_configuration_of (advance_term abstract_state node new_term) = last_committed_configuration_of abstract_state"
+  "elections_won (advance_term abstract_state node new_term) = elections_won abstract_state"
+  by (simp_all add: advance_term_def max_def)
+
+lemma accept_publication_step:
+  assumes "publication_history \<in> publications_sent abstract_state"
+    "term_of_tip_of publication_history = current_term_of abstract_state node"
+    "position_of_tip_of (publications_accepted abstract_state node) < position_of_tip_of publication_history"
+  shows "silent_transition
+             initial_configuration
+             abstract_state
+             (accept_publication initial_configuration abstract_state node publication_history)"
+  unfolding silent_transition_def accept_publication_def
+  using abstract_model.transition.accept[OF assms] by simp
+
+lemma accept_publication_fields:
+  "publications_accepted (accept_publication
+                              initial_configuration
+                              abstract_state
+                              node
+                              publication_history) node
+   =
+    publication_history"
+  "other_node \<noteq> node \<Longrightarrow>
+    publications_accepted (accept_publication
+                               initial_configuration
+                               abstract_state
+                               node
+                               publication_history) other_node
+    =
+     publications_accepted abstract_state other_node"
+  "other_node \<noteq> node \<Longrightarrow>
+    last_committed_configuration_of (accept_publication
+                                         initial_configuration
+                                         abstract_state
+                                         node
+                                         publication_history) other_node
+    =
+     last_committed_configuration_of abstract_state other_node"
+  "current_term_of (accept_publication initial_configuration abstract_state node publication_history) = current_term_of abstract_state"
+  "publications_sent (accept_publication
+                          initial_configuration
+                          abstract_state
+                          node
+                          publication_history)
+   =
+    publications_sent abstract_state"
+  "elections_won (accept_publication initial_configuration abstract_state node publication_history) = elections_won abstract_state"
+  by (simp_all add: accept_publication_def)
+
+text \<open>
+  Only \<open>position_zero\<close> normalizes to a position that is at most \<open>position_zero\<close>. This is a proof
+  aid with no Java counterpart.
+\<close>
+
+lemma normalized_zero_least:
+  assumes "normalized position \<le> position_zero"
+  shows "normalized position = position_zero"
+  using assms by (cases position) (auto simp: normalized_def position_le_iff)
+
+text \<open>
+  The fields of the state that a node reads back from its disk.
+\<close>
+
+lemma memory_of_disk_fields[simp]:
+  "current_term (memory_of_disk role node_disk_state) = disk_term node_disk_state"
+  "last_accepted_position (memory_of_disk role node_disk_state) = disk_position node_disk_state"
+  "last_accepted_value (memory_of_disk role node_disk_state) = disk_value node_disk_state"
+  "last_accepted_configuration (memory_of_disk role node_disk_state) = disk_accepted_configuration node_disk_state"
+  "last_committed_configuration (memory_of_disk role node_disk_state) = disk_committed_configuration node_disk_state"
+  "node_role (memory_of_disk role node_disk_state) = role"
+  "startup_disk (memory_of_disk role node_disk_state) = node_disk_state"
+  "join_votes (memory_of_disk role node_disk_state) = {}"
+  "publish_votes (memory_of_disk role node_disk_state) = {}"
+  "election_won (memory_of_disk role node_disk_state) = False"
+  "started_join_since_last_reboot (memory_of_disk role node_disk_state) = False"
+  by (simp_all add: memory_of_disk_def)
+
+lemma node_frame_trans:
+  "node_frame first second node \<Longrightarrow> node_frame second third node \<Longrightarrow> node_frame first third node"
+  unfolding node_frame_def by metis
+
+lemma grows_trans: "grows first second \<Longrightarrow> grows second third \<Longrightarrow> grows first third"
+  unfolding grows_def by blast
+
+lemma node_frame_advance_term:
+  "other_node \<noteq> node \<Longrightarrow> node_frame
+                           abstract_state
+                           (advance_term abstract_state node new_term)
+                           other_node"
+  unfolding node_frame_def advance_term_def abstract_model.active_leader_def by (auto split: if_splits)
+
+lemma node_frame_accept_publication:
+  "other_node \<noteq> node \<Longrightarrow>
+    node_frame
+        abstract_state
+        (accept_publication initial_configuration abstract_state node publication_history)
+        other_node"
+  unfolding node_frame_def accept_publication_def abstract_model.active_leader_def by auto
+
+
+text \<open>
+  A node whose abstract state is linked to a disk state is not ahead of that disk state in any way
+  that matters for catching up: the disk state is trivially caught up with itself.
+\<close>
+
+lemma disk_catch_up_refl:
+  assumes reach: "abstract_model.abstract_reachable initial_configuration abstract_state"
+    and persisted: "persisted_link
+                        initial_configuration
+                        abstract_state
+                        node
+                        (memory_of_disk role disk_node)"
+  shows "disk_catch_up abstract_state disk_node disk_node"
+proof -
+  have term_eq: "disk_term disk_node = current_term_of abstract_state node"
+    using persisted unfolding persisted_link_def by (simp add: memory_of_disk_def)
+  have tip: "normalized (disk_position disk_node) = position_of_tip_of (publications_accepted abstract_state node)"
+    using persisted unfolding persisted_link_def by (simp add: memory_of_disk_def)
+  have "position_term (disk_position disk_node) \<le> disk_term disk_node"
+  proof (cases "publications_accepted abstract_state node = []")
+    case True
+    then show ?thesis using tip by (auto simp: normalized_def split: if_splits)
+  next
+    case False
+    have "position_term (disk_position disk_node) = term_of_tip_of (publications_accepted abstract_state node)"
+      using arg_cong[where f = position_term, OF tip] by simp
+    then show ?thesis
+      using single_state.accepted_term_current[OF single_state.accepted_term_current_invariant[OF reach], of node] term_eq by simp
+  qed
+  then show ?thesis unfolding disk_catch_up_def by simp
+qed
+
+text \<open>
+  The abstract state to which a node catches up, from the state that it read at startup to the state
+  that is on its disk. If the position on disk is the one at startup, then the node only joins a
+  later term, if the term on disk is later. Otherwise the position on disk is that of a publication
+  that was sent, and the node joins the term of that publication, accepts it, and then joins the term
+  on disk.
+\<close>
+
+definition catch_up ::
+  "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> 'v node_disk_state \<Rightarrow> 'v node_disk_state \<Rightarrow> abstract_state" where
+  "catch_up initial_configuration abstract_state node startup disk_node =
+    (if normalized (disk_position disk_node) = normalized (disk_position startup)
+     then advance_term abstract_state node (disk_term disk_node)
+     else advance_term
+              (accept_publication
+                   initial_configuration
+                   (advance_term abstract_state node (position_term (disk_position disk_node)))
+                   node
+                   (SOME publication_history. publication_history \<in> publications_sent abstract_state
+                    \<and> position_of_tip_of publication_history = disk_position disk_node))
+              node
+              (disk_term disk_node))"
+
+lemma catch_up_correct:
+  assumes persisted: "persisted_link
+                          initial_configuration
+                          abstract_state
+                          node
+                          (memory_of_disk role startup)"
+    and catch_up: "disk_catch_up abstract_state startup disk_node"
+  shows "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state
+             (catch_up initial_configuration abstract_state node startup disk_node)
+         \<and> grows abstract_state (catch_up
+                                     initial_configuration
+                                     abstract_state
+                                     node
+                                     startup
+                                     disk_node)
+         \<and> (\<forall>other_node. other_node \<noteq> node \<longrightarrow>
+              node_frame
+                  abstract_state
+                  (catch_up initial_configuration abstract_state node startup disk_node)
+                  other_node)
+         \<and> publications_sent (catch_up initial_configuration abstract_state node startup disk_node) = publications_sent abstract_state
+         \<and> (\<forall>other_role. persisted_link
+                             initial_configuration
+                             (catch_up initial_configuration abstract_state node startup disk_node)
+                             node
+                             (memory_of_disk other_role disk_node))"
+proof -
+  have term_startup: "disk_term startup = current_term_of abstract_state node"
+    using persisted unfolding persisted_link_def by (simp add: memory_of_disk_def)
+  have tip_startup: "normalized (disk_position startup) = position_of_tip_of (publications_accepted abstract_state node)"
+    using persisted unfolding persisted_link_def by (simp add: memory_of_disk_def)
+  have startup_term_le: "disk_term startup \<le> disk_term disk_node"
+    and position_term_le: "position_term (disk_position disk_node) \<le> disk_term disk_node"
+    and position_le: "normalized (disk_position startup) \<le> normalized (disk_position disk_node)"
+    and position_cases: "normalized (disk_position disk_node) = normalized (disk_position startup)
+                         \<or> ((\<exists>publication_history\<in>publications_sent abstract_state.
+                                position_of_tip_of publication_history = disk_position disk_node)
+                            \<and> disk_term startup \<le> position_term (disk_position disk_node))"
+    and stale_if_moved: "normalized (disk_position disk_node) \<noteq> normalized (disk_position startup) \<Longrightarrow>
+        disk_accepted_configuration disk_node = stale_config
+        \<and> disk_committed_configuration disk_node = stale_config"
+    and config_cases: "(disk_accepted_configuration disk_node = disk_accepted_configuration startup
+                        \<and> disk_committed_configuration disk_node = disk_committed_configuration startup)
+                       \<or> (disk_accepted_configuration disk_node = stale_config
+                          \<and> disk_committed_configuration disk_node = stale_config)"
+    using catch_up unfolding disk_catch_up_def by blast+
+  show ?thesis
+  proof (cases "normalized (disk_position disk_node) = normalized (disk_position startup)")
+    case True
+    have next_def: "catch_up initial_configuration abstract_state node startup disk_node
+                    = advance_term abstract_state node (disk_term disk_node)"
+      using True by (simp add: catch_up_def)
+    have steps: "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state
+                   (catch_up initial_configuration abstract_state node startup disk_node)"
+      unfolding next_def by (rule advance_term_steps)
+    have frame: "\<And>other_node. other_node \<noteq> node \<Longrightarrow>
+      node_frame
+          abstract_state
+          (catch_up initial_configuration abstract_state node startup disk_node)
+          other_node"
+      unfolding next_def by (rule node_frame_advance_term)
+    have sent: "publications_sent (catch_up
+                                       initial_configuration
+                                       abstract_state
+                                       node
+                                       startup
+                                       disk_node)
+                =
+                 publications_sent abstract_state"
+      unfolding next_def by (rule advance_term_fields)
+    have accepted: "publications_accepted (catch_up
+                                               initial_configuration
+                                               abstract_state
+                                               node
+                                               startup
+                                               disk_node)
+                    =
+                     publications_accepted abstract_state"
+      and committed: "last_committed_configuration_of (catch_up
+                                                           initial_configuration
+                                                           abstract_state
+                                                           node
+                                                           startup
+                                                           disk_node)
+                      =
+                       last_committed_configuration_of abstract_state"
+      unfolding next_def by (simp_all add: advance_term_fields)
+    have current: "current_term_of (catch_up
+                                        initial_configuration
+                                        abstract_state
+                                        node
+                                        startup
+                                        disk_node) node
+                   =
+                    disk_term disk_node"
+      unfolding next_def using startup_term_le term_startup by (simp add: advance_term_fields max_def)
+    have link: "\<And>other_role. persisted_link
+                                 initial_configuration
+                                 (catch_up
+                                      initial_configuration
+                                      abstract_state
+                                      node
+                                      startup
+                                      disk_node)
+                                 node
+                                 (memory_of_disk other_role disk_node)"
+      using config_cases
+    proof
+      fix other_role
+      assume same: "disk_accepted_configuration disk_node = disk_accepted_configuration startup
+                    \<and> disk_committed_configuration disk_node = disk_committed_configuration startup"
+      show "persisted_link
+                initial_configuration
+                (catch_up initial_configuration abstract_state node startup disk_node)
+                node
+                (memory_of_disk other_role disk_node)"
+        using persisted same True tip_startup current accepted committed
+        unfolding persisted_link_def by (auto split: if_splits)
+    next
+      fix other_role
+      assume stale: "disk_accepted_configuration disk_node = stale_config
+                     \<and> disk_committed_configuration disk_node = stale_config"
+      show "persisted_link
+                initial_configuration
+                (catch_up initial_configuration abstract_state node startup disk_node)
+                node
+                (memory_of_disk other_role disk_node)"
+        unfolding persisted_link_def using stale True tip_startup current accepted
+        by (simp add: memory_of_disk_def)
+    qed
+    show ?thesis using steps silent_transition_grows[OF steps] frame sent link by blast
+  next
+    case False
+    from position_cases False
+    have published: "\<exists>publication_history\<in>publications_sent abstract_state.
+        position_of_tip_of publication_history = disk_position disk_node"
+      and start_le_position_term: "disk_term startup \<le> position_term (disk_position disk_node)" by blast+
+    let ?publication = "SOME publication_history. publication_history \<in> publications_sent abstract_state
+                        \<and> position_of_tip_of publication_history = disk_position disk_node"
+    have publication: "?publication \<in> publications_sent abstract_state"
+      "position_of_tip_of ?publication = disk_position disk_node"
+      using someI_ex[of "\<lambda>publication_history. publication_history \<in> publications_sent abstract_state
+                                               \<and> position_of_tip_of publication_history = disk_position disk_node"] published by blast+
+    let ?position_term = "position_term (disk_position disk_node)"
+    let ?joined = "advance_term abstract_state node ?position_term"
+    let ?accepted = "accept_publication initial_configuration ?joined node ?publication"
+    have next_def: "catch_up initial_configuration abstract_state node startup disk_node
+                    = advance_term ?accepted node (disk_term disk_node)"
+      using False by (simp add: catch_up_def)
+    have position_nonzero: "?position_term \<noteq> 0"
+    proof
+      assume zero: "?position_term = 0"
+      then have "normalized (disk_position disk_node) = position_zero" by (simp add: normalized_def)
+      with position_le have "normalized (disk_position startup) \<le> position_zero" by simp
+      from normalized_zero_least[OF this] \<open>normalized (disk_position disk_node) = position_zero\<close> False
+      show False by simp
+    qed
+    then have normalized_eq: "normalized (disk_position disk_node) = disk_position disk_node" by (simp add: normalized_def)
+    have joined_term: "current_term_of ?joined node = ?position_term"
+      using start_le_position_term term_startup by (simp add: advance_term_fields max_def)
+    have lt: "position_of_tip_of (publications_accepted ?joined node) < position_of_tip_of ?publication"
+      using position_le False tip_startup publication(2) normalized_eq by (simp add: advance_term_fields)
+    have accept_step: "silent_transition initial_configuration ?joined ?accepted"
+      by (rule accept_publication_step) (use publication joined_term lt advance_term_fields(4) in \<open>simp_all\<close>)
+    have steps: "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state
+                   (catch_up initial_configuration abstract_state node startup disk_node)"
+      unfolding next_def
+    proof (rule rtranclp_trans[where y = ?accepted])
+      show "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state ?accepted"
+        by (rule rtranclp_trans[where y = ?joined]) (rule advance_term_steps, rule r_into_rtranclp[of "silent_transition initial_configuration", OF accept_step])
+      show "(silent_transition initial_configuration)\<^sup>*\<^sup>* ?accepted (advance_term ?accepted node (disk_term disk_node))"
+        by (rule advance_term_steps)
+    qed
+    have frame: "\<And>other_node. other_node \<noteq> node \<Longrightarrow>
+      node_frame
+          abstract_state
+          (catch_up initial_configuration abstract_state node startup disk_node)
+          other_node"
+      unfolding next_def
+      by (intro node_frame_trans[OF node_frame_advance_term node_frame_trans[OF node_frame_accept_publication node_frame_advance_term]])
+    have sent: "publications_sent (catch_up
+                                       initial_configuration
+                                       abstract_state
+                                       node
+                                       startup
+                                       disk_node)
+                =
+                 publications_sent abstract_state"
+      unfolding next_def by (simp add: advance_term_fields accept_publication_fields)
+    have current: "current_term_of (catch_up
+                                        initial_configuration
+                                        abstract_state
+                                        node
+                                        startup
+                                        disk_node) node
+                   =
+                    disk_term disk_node"
+      unfolding next_def using position_term_le joined_term by (simp add: advance_term_fields accept_publication_fields max_def)
+    have accepted: "publications_accepted (catch_up
+                                               initial_configuration
+                                               abstract_state
+                                               node
+                                               startup
+                                               disk_node) node
+                    =
+                     ?publication"
+      unfolding next_def by (simp add: advance_term_fields accept_publication_fields)
+    have link: "\<And>other_role. persisted_link
+                                 initial_configuration
+                                 (catch_up
+                                      initial_configuration
+                                      abstract_state
+                                      node
+                                      startup
+                                      disk_node)
+                                 node
+                                 (memory_of_disk other_role disk_node)"
+      using stale_if_moved[OF False] current accepted publication(2) normalized_eq
+      unfolding persisted_link_def by (simp add: memory_of_disk_def)
+    show ?thesis using steps silent_transition_grows[OF steps] frame sent link by blast
+  qed
+qed
+
 context simulation
 begin
 
@@ -91,7 +541,7 @@ next
                                        initial_committed_config))
                  abstract_state"
     unfolding call_result
-    by (intro link_update[OF link grows_refl, where node = node]) (use master votes linkedD(4)[OF link] in \<open>auto simp: disk_view_def\<close>)
+    by (intro link_update[OF link grows_refl, where node = node]) (use master votes linkedD(4)[OF link] in \<open>auto simp: disk_view_def disk_link_def\<close>)
   then show ?thesis by (intro exI[of _ abstract_state]) simp
 qed
 
@@ -120,35 +570,48 @@ proof -
   then show ?thesis unfolding persisted_link_def by simp
 qed
 
+text \<open>
+  A restart. The node's disk is read back into its in-memory state, whatever its role, and the node
+  records the disk that it read in \<open>startup_disk\<close>.
+
+  The abstract node of a master-eligible node is its disk. The abstract node of any other node is
+  the state that it read at its last startup, so a restart is where it catches up with whatever the
+  worker has written since: it takes up to three silent transitions of the abstract model
+  (\<open>catch_up_correct\<close>), because \<open>disk_link\<close> says that the disk got to where it is by the writes of a
+  worker, which only move forward.
+
+  A coordinating-only node that restarts with a persisted term of zero replaces its disk by an empty
+  state. Its abstract node then has no history either, because its term is zero.
+\<close>
+
 lemma simulate_restart_node:
   assumes contract: "caller_contract
                          initial_configuration
                          initial_value
                          state
                          (Java_Restart node new_role new_value)"
-  shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state
-                                \<or> abstract_model.transition
-                                      initial_configuration
-                                      abstract_state
-                                      next_abstract_state)
+  shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
                                \<and> linked
                                      initial_configuration
                                      (java_call state (Java_Restart node new_role new_value))
                                      next_abstract_state
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof -
-  let ?node_state = "disk_view state node"
-  let ?new_disk = "if disk_term (java_disk state node) = 0 \<and> new_role = Coordinating_Only
-             then empty_disk initial_value else java_disk state node"
+  let ?old_view = "disk_view state node"
+  let ?old_disk = "java_disk state node"
+  let ?startup = "disk_of ?old_view"
+  let ?new_disk = "if disk_term ?old_disk = 0 \<and> new_role = Coordinating_Only
+             then empty_disk initial_value else ?old_disk"
   let ?disk_node_state = "memory_of_disk new_role ?new_disk"
-  let ?new_memory = "memory_of_disk new_role (if new_role = Coordinating_Only then empty_disk initial_value else ?new_disk)"
+  let ?new_memory = "(memory_of_disk new_role (if new_role = Coordinating_Only then empty_disk initial_value else ?new_disk))
+                     \<lparr>startup_disk := ?new_disk\<rparr>"
   from contract have new_value: "new_value = initial_value" by simp
   have call_result: "java_call state (Java_Restart node new_role new_value) =
       state\<lparr>
         java_memory := (java_memory state)(node := ?new_memory),
         java_disk   := (java_disk state)(node := ?new_disk)
       \<rparr>"
-    using new_value by (cases "disk_term (java_disk state node) = 0 \<and> new_role = Coordinating_Only") (auto simp: Let_def)
+    using new_value by (simp add: Let_def)
   obtain new_state where new_state_def: "new_state = java_call state (Java_Restart
                                                                           node
                                                                           new_role
@@ -158,22 +621,76 @@ proof -
     java_disk   := (java_disk state)(node := ?new_disk)
   \<rparr>"
     using call_result new_state_def by simp
-  have nl: "node_link initial_configuration abstract_state node ?node_state" by (rule linkedD(1)[OF link])
-  have disk_of_node_state: "disk_of ?node_state = java_disk state node" by (rule linked_disk_view_disk[OF link])
-  have disk: "node_link initial_configuration abstract_state node ?disk_node_state"
-  proof (cases "disk_term (java_disk state node) = 0 \<and> new_role = Coordinating_Only")
+  have nl: "node_link initial_configuration abstract_state node ?old_view" by (rule linkedD(1)[OF link])
+  have persisted_old: "persisted_link
+                           initial_configuration
+                           abstract_state
+                           node
+                           (memory_of_disk new_role ?startup)"
+    using nl persisted_link_depends_on_disk[of "memory_of_disk new_role ?startup" ?old_view] unfolding node_link_def by simp
+  have caught_up: "disk_catch_up abstract_state ?startup ?old_disk"
+  proof (cases "node_role (java_memory state node)")
+    case Master_Eligible
+    then have "?startup = ?old_disk"
+      using disk_view_master[OF Master_Eligible] linkedD(5)[OF link Master_Eligible] by simp
+    then show ?thesis using disk_catch_up_refl[OF reach persisted_old] by simp
+  next
+    case Data_Only
+    then have "?startup = startup_disk (java_memory state node)" using disk_view_other[of state node] by simp
+    then show ?thesis using linkedD(8)[OF link, of node] Data_Only by (simp add: disk_link_def)
+  next
+    case Coordinating_Only
+    then have "?startup = startup_disk (java_memory state node)" using disk_view_other[of state node] by simp
+    then have "?startup = ?old_disk" using linkedD(8)[OF link, of node] Coordinating_Only by (simp add: disk_link_def)
+    then show ?thesis using disk_catch_up_refl[OF reach persisted_old] by simp
+  qed
+  obtain next_abstract_state where next_def: "next_abstract_state
+                                              = catch_up initial_configuration abstract_state node ?startup ?old_disk" by simp
+  have cc: "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
+            \<and> grows abstract_state next_abstract_state
+            \<and> (\<forall>other_node. other_node \<noteq> node \<longrightarrow> node_frame
+                                                    abstract_state
+                                                    next_abstract_state
+                                                    other_node)
+            \<and> publications_sent next_abstract_state = publications_sent abstract_state
+            \<and> (\<forall>other_role. persisted_link
+                                initial_configuration
+                                next_abstract_state
+                                node
+                                (memory_of_disk other_role ?old_disk))"
+    unfolding next_def by (rule catch_up_correct[OF persisted_old caught_up])
+  then have steps: "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state"
+    and grown: "grows abstract_state next_abstract_state"
+    and frame: "\<And>other_node. other_node \<noteq> node \<Longrightarrow> node_frame
+                                                     abstract_state
+                                                     next_abstract_state
+                                                     other_node"
+    and sent: "publications_sent next_abstract_state = publications_sent abstract_state"
+    and persisted_next: "\<And>other_role. persisted_link
+                                          initial_configuration
+                                          next_abstract_state
+                                          node
+                                          (memory_of_disk other_role ?old_disk)"
+    by blast+
+  have reach_next: "abstract_model.abstract_reachable initial_configuration next_abstract_state"
+    by (rule silent_transitions_reachable[OF reach steps])
+  have disk: "node_link initial_configuration next_abstract_state node ?disk_node_state"
+  proof (cases "disk_term ?old_disk = 0 \<and> new_role = Coordinating_Only")
     case True
-    have current_term_zero: "current_term ?node_state = 0" using arg_cong[where f = disk_term, OF disk_of_node_state] True by (simp add: disk_of_def)
-    have term0: "current_term_of abstract_state node = 0" using node_linkD(1)[OF nl] current_term_zero by simp
-    have empty: "publications_accepted abstract_state node = []"
+    have term0: "current_term_of next_abstract_state node = 0"
+      using persisted_next[of new_role] True unfolding persisted_link_def by simp
+    have empty: "publications_accepted next_abstract_state node = []"
     proof (rule ccontr)
-      assume "publications_accepted abstract_state node \<noteq> []"
-      then have "publications_accepted abstract_state node \<in> publications_sent abstract_state" using single_state.accepted_history_published[OF single_state.accepted_history_published_invariant[OF reach], of node] by simp
-      from publication_positive[OF single_state.empty_history_unpublished_invariant[OF reach] single_state.published_terms_positive_invariant[OF reach] this] single_state.accepted_term_current[OF single_state.accepted_term_current_invariant[OF reach], of node] term0
+      assume "publications_accepted next_abstract_state node \<noteq> []"
+      then have "publications_accepted next_abstract_state node \<in> publications_sent next_abstract_state"
+        using single_state.accepted_history_published[OF single_state.accepted_history_published_invariant[OF reach_next], of node] by simp
+      from publication_positive[OF single_state.empty_history_unpublished_invariant[OF reach_next] single_state.published_terms_positive_invariant[OF reach_next] this]
+        single_state.accepted_term_current[OF single_state.accepted_term_current_invariant[OF reach_next], of node] term0
       show False by simp
     qed
-    have committed: "last_committed_configuration_of abstract_state node = initial_configuration"
-      using single_state.committed_configuration_effective[OF single_state.committed_configuration_effective_invariant[OF reach], of node] empty by (auto simp: abstract_model.effective_config_def)
+    have committed: "last_committed_configuration_of next_abstract_state node = initial_configuration"
+      using single_state.committed_configuration_effective[OF single_state.committed_configuration_effective_invariant[OF reach_next], of node] empty
+      by (auto simp: abstract_model.effective_config_def)
     show ?thesis
       using True term0 empty committed
       unfolding node_link_defs memory_of_disk_def empty_disk_def abstract_model.active_leader_def
@@ -181,31 +698,31 @@ proof -
       by (auto simp: normalized_def split: if_splits)
   next
     case False
-    then have new_disk_unchanged: "?new_disk = java_disk state node" by (rule if_not_P)
-    have node_persisted_link: "persisted_link initial_configuration abstract_state node ?node_state" using nl unfolding node_link_def by blast
-    have persisted: "persisted_link initial_configuration abstract_state node ?disk_node_state"
-      using persisted_link_depends_on_disk[of ?disk_node_state ?node_state] node_persisted_link disk_of_node_state new_disk_unchanged by simp
-    have transient: "transient_link initial_configuration abstract_state node ?disk_node_state"
+    then have new_disk_unchanged: "?new_disk = ?old_disk" by (rule if_not_P)
+    have transient: "transient_link initial_configuration next_abstract_state node ?disk_node_state"
       by (cases new_role) (simp_all add: transient_link_def memory_of_disk_def
           abstract_model.active_leader_def abstract_model.fresh_votes_def)
-    show ?thesis using persisted transient unfolding node_link_def by simp
+    show ?thesis using persisted_next[of new_role] transient new_disk_unchanged unfolding node_link_def by simp
   qed
   have view: "disk_view new_state node = ?disk_node_state"
-  proof (cases "new_role = Coordinating_Only")
-    case True
+  proof (cases new_role)
+    case Master_Eligible
     then show ?thesis by (simp add: new_state_eq disk_view_def memory_of_disk_def)
   next
-    case False
+    case Data_Only
+    then show ?thesis by (simp add: new_state_eq disk_view_def memory_of_disk_def)
+  next
+    case Coordinating_Only
     then show ?thesis by (simp add: new_state_eq disk_view_def memory_of_disk_def)
   qed
-  have memory_link_holds: "new_role = Data_Only \<Longrightarrow> memory_link abstract_state ?disk_node_state ?new_memory"
+  have memory_link_holds: "new_role = Data_Only \<Longrightarrow> memory_link next_abstract_state ?disk_node_state ?new_memory"
   proof -
     assume new_role: "new_role = Data_Only"
-    then have same_memory: "?new_memory = ?disk_node_state" by simp
-    have key: "normalized (last_accepted_position ?disk_node_state) = position_of_tip_of (publications_accepted abstract_state node)"
+    then have same_memory: "?new_memory = ?disk_node_state" by (simp add: memory_of_disk_def)
+    have key: "normalized (last_accepted_position ?disk_node_state) = position_of_tip_of (publications_accepted next_abstract_state node)"
       using node_linkD(4)[OF disk] by simp
     have "position_term (last_accepted_position ?disk_node_state) = 0
-          \<or> (\<exists>publication_history\<in>publications_sent abstract_state. position_of_tip_of publication_history = last_accepted_position ?disk_node_state)"
+          \<or> (\<exists>publication_history\<in>publications_sent next_abstract_state. position_of_tip_of publication_history = last_accepted_position ?disk_node_state)"
     proof (cases "position_term (last_accepted_position ?disk_node_state) = 0")
       case True
       then show ?thesis by simp
@@ -213,54 +730,82 @@ proof -
       case False
       then have "normalized (last_accepted_position ?disk_node_state) = last_accepted_position ?disk_node_state"
         by (simp add: normalized_def)
-      with key have "position_of_tip_of (publications_accepted abstract_state node) = last_accepted_position ?disk_node_state" by simp
-      moreover have "publications_accepted abstract_state node \<noteq> []"
+      with key have "position_of_tip_of (publications_accepted next_abstract_state node) = last_accepted_position ?disk_node_state" by simp
+      moreover have "publications_accepted next_abstract_state node \<noteq> []"
         using False key by (auto simp: normalized_def split: if_splits)
-      ultimately show ?thesis using single_state.accepted_history_published[OF single_state.accepted_history_published_invariant[OF reach], of node] by auto
+      ultimately show ?thesis using single_state.accepted_history_published[OF single_state.accepted_history_published_invariant[OF reach_next], of node] by auto
     qed
     moreover have "position_term (last_accepted_position ?disk_node_state) \<le> current_term ?disk_node_state"
     proof -
-      have "position_term (last_accepted_position ?disk_node_state) = term_of_tip_of (publications_accepted abstract_state node)"
+      have "position_term (last_accepted_position ?disk_node_state) = term_of_tip_of (publications_accepted next_abstract_state node)"
         using arg_cong[where f = position_term, OF key] by simp
       then show ?thesis
-        using single_state.accepted_term_current[OF single_state.accepted_term_current_invariant[OF reach], of node] node_linkD(1)[OF disk] by auto
+        using single_state.accepted_term_current[OF single_state.accepted_term_current_invariant[OF reach_next], of node] node_linkD(1)[OF disk] by auto
     qed
-    ultimately show "memory_link abstract_state ?disk_node_state ?new_memory" using same_memory unfolding memory_link_def by simp
+    ultimately show "memory_link next_abstract_state ?disk_node_state ?new_memory" using same_memory unfolding memory_link_def by simp
   qed
-  have "linked initial_configuration new_state abstract_state"
-  proof (rule link_update[OF link grows_refl, where node = node])
+  have disk_link_holds: "disk_link next_abstract_state ?new_memory ?new_disk"
+  proof (cases new_role)
+    case Master_Eligible
+    then show ?thesis by (simp add: disk_link_def memory_of_disk_def)
+  next
+    case Data_Only
+    have "persisted_link
+              initial_configuration
+              next_abstract_state
+              node
+              (memory_of_disk new_role ?new_disk)"
+      using disk unfolding node_link_def by blast
+    from disk_catch_up_refl[OF reach_next this] Data_Only
+    show ?thesis
+      by (simp add: disk_link_def memory_of_disk_def)
+  next
+    case Coordinating_Only
+    then show ?thesis by (simp add: disk_link_def memory_of_disk_def)
+  qed
+  have "linked initial_configuration new_state next_abstract_state"
+  proof (rule link_update[OF link grown, where node = node])
     show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_memory new_state other_node = java_memory state other_node
                                            \<and> java_disk new_state other_node = java_disk state other_node" by (simp add: new_state_eq)
-    show "node_link initial_configuration abstract_state node (disk_view new_state node)"
+    show "node_link initial_configuration next_abstract_state node (disk_view new_state node)"
       using disk view by simp
-    show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> node_frame abstract_state abstract_state other_node" by simp
+    show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> node_frame abstract_state next_abstract_state other_node" by (rule frame)
     show "node_role (java_memory new_state node) = Master_Eligible \<Longrightarrow>
         java_disk new_state node = disk_of (java_memory new_state node)"
-      by (cases "new_role = Coordinating_Only") (simp_all add: new_state_eq memory_of_disk_role)
+      by (cases new_role) (simp_all add: new_state_eq memory_of_disk_def disk_of_def)
     show "\<forall>voter\<in>publish_votes (disk_view new_state node).
         Response_Msg voter Master_Eligible node (last_published_position (disk_view new_state node))
           \<in> java_messages new_state"
-      using view by (simp add: memory_of_disk_def)
+      using view by simp
     show "node_role (java_memory new_state node) = Data_Only \<Longrightarrow>
-        memory_link abstract_state (disk_view new_state node) (java_memory new_state node)"
-      using memory_link_holds view by (simp add: new_state_eq memory_of_disk_def)
+        memory_link next_abstract_state (disk_view new_state node) (java_memory new_state node)"
+      using memory_link_holds view by (simp add: new_state_eq)
     show "node_role (java_memory new_state node) \<noteq> Master_Eligible \<Longrightarrow>
         \<not> election_won (java_memory new_state node)"
       by (simp add: new_state_eq memory_of_disk_def)
+    show "disk_link next_abstract_state (java_memory new_state node) (java_disk new_state node)"
+      using disk_link_holds by (simp add: new_state_eq)
     show "java_messages state \<subseteq> java_messages new_state" by (simp add: new_state_eq)
-    show "\<And>message. message \<in> java_messages new_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow> wire_link abstract_state message"
+    show "\<And>message. message \<in> java_messages new_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow> wire_link next_abstract_state message"
       by (simp add: new_state_eq)
     show "wire_unique (java_messages new_state)"
       using linkedD(4)[OF link] by (simp add: new_state_eq)
   qed
-  then show ?thesis unfolding new_state_def by (intro exI[of _ abstract_state]) simp
+  then show ?thesis unfolding new_state_def using steps sent by (intro exI[of _ next_abstract_state]) simp
 qed
 
 text \<open>
-  The writes of the worker of a data node that is not master-eligible. The state that it writes is
-  the disk state that the abstract model describes. A write of the term is a vote in a term, as
-  far as the abstract model is concerned, though nobody counts it, and a write of the last
-  accepted state is the acceptance of a publication.
+  The writes of the worker of a data node that is not master-eligible. The abstract node of such a
+  node is the state that it read at startup, so neither write changes the abstract state: they
+  only move the disk along the path that \<open>disk_link\<close> allows, and the next restart catches the
+  abstract node up (see \<open>simulate_restart_node\<close>). The votes and acceptances of this node were never
+  counted, so nothing else needs to know about them.
+
+  The write of the term needs the term at startup not to be ahead of the term in memory, which
+  \<open>memory_link\<close> says. The write of the state needs the term of the position not to be ahead of the
+  term on disk, which is the guard of the call, and, if the position is not the one at startup, a
+  publication that was sent from a term that is not before the term at startup, which \<open>memory_link\<close>
+  also says.
 \<close>
 
 lemma simulate_persist_term:
@@ -288,77 +833,49 @@ proof (cases "node_role (java_memory state node) = Data_Only
 next
   case True
   let ?memory_state = "java_memory state node"
-  let ?node_state = "disk_view state node"
-  let ?queued_term = "current_term ?memory_state"
-  let ?new_node_state = "?node_state\<lparr>current_term := ?queued_term\<rparr>"
   let ?new_memory_state = "?memory_state\<lparr>term_queued := False\<rparr>"
-  let ?next_abstract_state = "abstract_state\<lparr>
-    current_term_of := (current_term_of abstract_state)(node := ?queued_term),
-    joins_sent      := insert (node,node,?queued_term,position_of_tip_of (publications_accepted abstract_state node)) (joins_sent abstract_state)
-  \<rparr>"
+  let ?new_disk = "(java_disk state node)\<lparr>disk_term := current_term ?memory_state\<rparr>"
+  from True have data: "node_role ?memory_state = Data_Only" by simp_all
   obtain new_state where new_state_def: "new_state = java_call state (Java_Persist_Term node)" by simp
-  from True have data: "node_role ?memory_state = Data_Only" and disk_term_behind: "disk_term (java_disk state node) < ?queued_term" by simp_all
   have new_state_eq: "new_state = state\<lparr>
     java_memory := (java_memory state)(node := ?new_memory_state),
-    java_disk   := (java_disk state)(node := (java_disk state node)\<lparr>disk_term := ?queued_term\<rparr>)
+    java_disk   := (java_disk state)(node := ?new_disk)
   \<rparr>"
     using True new_state_def by (simp add: java_persist_def Let_def)
-  have not_master: "node_role ?memory_state \<noteq> Master_Eligible" using data by simp
-  have disk_view_as_memory_of_disk: "?node_state = memory_of_disk Data_Only (java_disk state node)" using disk_view_other[OF not_master] data by simp
-  have new_disk_view: "disk_view new_state node = ?new_node_state" using data by (simp add: new_state_eq disk_view_def disk_view_as_memory_of_disk memory_of_disk_def)
-  have nl: "node_link initial_configuration abstract_state node ?node_state" by (rule linkedD(1)[OF link])
-  have not_won: "\<not> election_won ?node_state" using disk_view_as_memory_of_disk by (simp add: memory_of_disk_def)
-  have no_votes: "join_votes ?node_state = {}" using disk_view_as_memory_of_disk by (simp add: memory_of_disk_def)
-  have no_publish_votes: "publish_votes ?node_state = {}" using disk_view_as_memory_of_disk by (simp add: memory_of_disk_def)
-  have inc: "current_term_of abstract_state node < ?queued_term"
-    using disk_term_behind node_linkD(1)[OF nl] disk_view_as_memory_of_disk by (simp add: memory_of_disk_def)
-  have step: "abstract_model.transition initial_configuration abstract_state ?next_abstract_state" by (rule abstract_model.transition.start_join[OF inc])
-  have grow: "grows abstract_state ?next_abstract_state" by (rule transition_grows[OF step])
-  have new_link: "node_link initial_configuration ?next_abstract_state node ?new_node_state"
-  proof -
-    have pl: "persisted_link initial_configuration ?next_abstract_state node ?new_node_state"
-      using nl[unfolded node_link_def, THEN conjunct1] unfolding persisted_link_def by (auto split: if_splits)
-    have tl: "transient_link initial_configuration ?next_abstract_state node ?new_node_state"
-      using not_won no_votes no_publish_votes data disk_view_as_memory_of_disk
-      unfolding transient_link_def abstract_model.fresh_votes_def by (simp add: memory_of_disk_def)
-    show ?thesis using pl tl unfolding node_link_def by blast
-  qed
-  have frame: "other_node \<noteq> node \<Longrightarrow> node_frame abstract_state ?next_abstract_state other_node" for other_node
-    unfolding node_frame_def abstract_model.active_leader_def by auto
-  have mem_link: "memory_link ?next_abstract_state ?new_node_state ?new_memory_state"
-    using linkedD(6)[OF link data] memory_link_frame[OF _ grow] by (auto simp: memory_link_def grows_def)
-  have "linked initial_configuration new_state ?next_abstract_state"
-  proof (rule link_update[OF link grow, where node = node])
+  have view: "disk_view new_state node = disk_view state node" by (simp add: new_state_eq disk_view_def data)
+  have memory_link_old: "memory_link abstract_state (disk_view state node) ?memory_state" by (rule linkedD(6)[OF link data])
+  have disk_link_old: "disk_link abstract_state ?memory_state (java_disk state node)" by (rule linkedD(8)[OF link])
+  have startup_term_le: "disk_term (startup_disk ?memory_state) \<le> current_term ?memory_state"
+    using memory_link_old data unfolding memory_link_def by (simp add: disk_view_def)
+  have "linked initial_configuration new_state abstract_state"
+  proof (rule link_update[OF link grows_refl, where node = node])
     show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_memory new_state other_node = java_memory state other_node
                                            \<and> java_disk new_state other_node = java_disk state other_node"
       by (simp add: new_state_eq)
-    show "node_link initial_configuration ?next_abstract_state node (disk_view new_state node)" using new_link new_disk_view by simp
-    show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> node_frame abstract_state ?next_abstract_state other_node" by (rule frame)
+    show "node_link initial_configuration abstract_state node (disk_view new_state node)" using linkedD(1)[OF link, of node] view by simp
+    show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> node_frame abstract_state abstract_state other_node" by simp
     show "node_role (java_memory new_state node) = Master_Eligible \<Longrightarrow> java_disk new_state node = disk_of (java_memory new_state node)"
-      using data by (simp add: new_state_eq)
+      by (simp add: new_state_eq data)
     show "\<forall>voter\<in>publish_votes (disk_view new_state node).
         Response_Msg voter Master_Eligible node (last_published_position (disk_view new_state node)) \<in> java_messages new_state"
-      using no_publish_votes new_disk_view by simp
-    show "node_role (java_memory new_state node) = Data_Only \<Longrightarrow> memory_link ?next_abstract_state (disk_view new_state node) (java_memory new_state node)"
-      using mem_link new_disk_view by (simp add: new_state_eq)
+      using data by (simp add: new_state_eq disk_view_def)
+    show "node_role (java_memory new_state node) = Data_Only \<Longrightarrow> memory_link
+                                                                   abstract_state
+                                                                   (disk_view new_state node)
+                                                                   (java_memory new_state node)"
+      using memory_link_old view unfolding memory_link_def by (simp add: new_state_eq)
     show "node_role (java_memory new_state node) \<noteq> Master_Eligible \<Longrightarrow> \<not> election_won (java_memory new_state node)"
-      using linkedD(7)[OF link, of node] not_master by (simp add: new_state_eq)
+      using linkedD(7)[OF link, of node] data by (simp add: new_state_eq)
+    show "disk_link abstract_state (java_memory new_state node) (java_disk new_state node)"
+      using disk_link_old startup_term_le data unfolding disk_link_def disk_catch_up_def
+      by (auto simp: new_state_eq intro: order_trans)
     show "java_messages state \<subseteq> java_messages new_state" by (simp add: new_state_eq)
-    show "\<And>message. message \<in> java_messages new_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow> wire_link ?next_abstract_state message" by (simp add: new_state_eq)
+    show "\<And>message. message \<in> java_messages new_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow> wire_link abstract_state message"
+      by (simp add: new_state_eq)
     show "wire_unique (java_messages new_state)" using linkedD(4)[OF link] by (simp add: new_state_eq)
   qed
-  with step show ?thesis unfolding new_state_def by (intro exI[of _ ?next_abstract_state]) simp
+  then show ?thesis unfolding new_state_def by (intro exI[of _ abstract_state]) simp
 qed
-
-text \<open>
-  Only \<open>position_zero\<close> normalizes to a position that is at most \<open>position_zero\<close>. This is a proof
-  aid with no Java counterpart.
-\<close>
-
-lemma normalized_zero_least:
-  assumes "normalized position \<le> position_zero"
-  shows "normalized position = position_zero"
-  using assms by (cases position) (auto simp: normalized_def position_le_iff)
 
 lemma simulate_persist_state:
   assumes contract: "caller_contract
@@ -378,144 +895,95 @@ lemma simulate_persist_state:
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof (cases "node_role (java_memory state node) = Data_Only
               \<and> state_queued (java_memory state node)
-              \<and> disk_term (java_disk state node) = position_term (last_accepted_position (java_memory state node))")
+              \<and> position_term (last_accepted_position (java_memory state node)) \<le> disk_term (java_disk state node)")
   case False
   then have "java_call state (Java_Persist_State node) = state" using False by (auto simp: java_persist_def Let_def)
   then show ?thesis using link by (intro exI[of _ abstract_state]) simp
 next
   case True
   let ?memory_state = "java_memory state node"
-  let ?node_state = "disk_view state node"
-  let ?new_node_state = "?node_state\<lparr>
-    last_accepted_position       := last_accepted_position ?memory_state,
-    last_accepted_value          := last_accepted_value ?memory_state,
-    last_accepted_configuration  := stale_config,
-    last_committed_configuration := stale_config,
-    last_published_configuration := stale_config
-  \<rparr>"
   let ?new_memory_state = "?memory_state\<lparr>state_queued := False\<rparr>"
-  obtain new_state where new_state_def: "new_state = java_call state (Java_Persist_State node)" by simp
+  let ?new_disk = "(java_disk state node)\<lparr>
+    disk_position                := last_accepted_position ?memory_state,
+    disk_value                   := last_accepted_value ?memory_state,
+    disk_accepted_configuration  := stale_config,
+    disk_committed_configuration := stale_config
+  \<rparr>"
   from True have data: "node_role ?memory_state = Data_Only"
-    and term_eq: "disk_term (java_disk state node) = position_term (last_accepted_position ?memory_state)" by simp_all
+    and guard: "position_term (last_accepted_position ?memory_state) \<le> disk_term (java_disk state node)" by simp_all
+  obtain new_state where new_state_def: "new_state = java_call state (Java_Persist_State node)" by simp
   have new_state_eq: "new_state = state\<lparr>
     java_memory := (java_memory state)(node := ?new_memory_state),
-    java_disk   := (java_disk state)(node := (java_disk state node)\<lparr>
-      disk_position                := last_accepted_position ?memory_state,
-      disk_value                   := last_accepted_value ?memory_state,
-      disk_accepted_configuration  := stale_config,
-      disk_committed_configuration := stale_config
-    \<rparr>)
+    java_disk   := (java_disk state)(node := ?new_disk)
   \<rparr>"
     using True new_state_def by (simp add: java_persist_def Let_def)
-  have not_master: "node_role ?memory_state \<noteq> Master_Eligible" using data by simp
-  have disk_view_as_memory_of_disk: "?node_state = memory_of_disk Data_Only (java_disk state node)" using disk_view_other[OF not_master] data by simp
-  have new_disk_view: "disk_view new_state node = ?new_node_state" using data by (simp add: new_state_eq disk_view_def disk_view_as_memory_of_disk memory_of_disk_def)
-  have nl: "node_link initial_configuration abstract_state node ?node_state" by (rule linkedD(1)[OF link])
-  have not_won: "\<not> election_won ?node_state" using disk_view_as_memory_of_disk by (simp add: memory_of_disk_def)
-  have no_votes: "join_votes ?node_state = {}" using disk_view_as_memory_of_disk by (simp add: memory_of_disk_def)
-  have no_publish_votes: "publish_votes ?node_state = {}" using disk_view_as_memory_of_disk by (simp add: memory_of_disk_def)
-  have term_eq': "current_term ?node_state = position_term (last_accepted_position ?memory_state)"
-    using term_eq disk_view_as_memory_of_disk by (simp add: memory_of_disk_def)
-  from linkedD(6)[OF link data]
-  have known: "position_term (last_accepted_position ?memory_state) = 0
-               \<or> (\<exists>publication_history\<in>publications_sent abstract_state. position_of_tip_of publication_history = last_accepted_position ?memory_state)"
-    and ge: "normalized (last_accepted_position ?node_state) \<le> normalized (last_accepted_position ?memory_state)"
-    and le: "position_term (last_accepted_position ?memory_state) \<le> current_term ?memory_state"
-    unfolding memory_link_def by auto
-  have disk_common: "node_role ?memory_state = Data_Only \<Longrightarrow> node_role (java_memory new_state node) = Data_Only"
-    by (simp add: new_state_eq)
-  have link_gen: "\<And>next_abstract_state. grows abstract_state next_abstract_state \<Longrightarrow> (\<And>other_node. other_node \<noteq> node \<Longrightarrow> node_frame
-                                                                                                                         abstract_state
-                                                                                                                         next_abstract_state
-                                                                                                                         other_node) \<Longrightarrow>
-      node_link initial_configuration next_abstract_state node ?new_node_state \<Longrightarrow> memory_link next_abstract_state ?new_node_state ?new_memory_state \<Longrightarrow>
-      linked initial_configuration new_state next_abstract_state"
-  proof -
-    fix next_abstract_state
-    assume grow: "grows abstract_state next_abstract_state" and frame: "\<And>other_node. other_node \<noteq> node \<Longrightarrow> node_frame
-                                                                                                             abstract_state
-                                                                                                             next_abstract_state
-                                                                                                             other_node"
-      and nlb: "node_link initial_configuration next_abstract_state node ?new_node_state" and ml: "memory_link next_abstract_state ?new_node_state ?new_memory_state"
-    show "linked initial_configuration new_state next_abstract_state"
-    proof (rule link_update[OF link grow, where node = node])
-      show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_memory new_state other_node = java_memory state other_node
-                                             \<and> java_disk new_state other_node = java_disk state other_node"
-        by (simp add: new_state_eq)
-      show "node_link initial_configuration next_abstract_state node (disk_view new_state node)" using nlb new_disk_view by simp
-      show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> node_frame
-                                                 abstract_state
-                                                 next_abstract_state
-                                                 other_node" by (rule frame)
-      show "node_role (java_memory new_state node) = Master_Eligible \<Longrightarrow> java_disk new_state node = disk_of (java_memory new_state node)"
-        using data by (simp add: new_state_eq)
-      show "\<forall>voter\<in>publish_votes (disk_view new_state node).
-          Response_Msg
-              voter
-              Master_Eligible
-              node
-              (last_published_position (disk_view new_state node)) \<in> java_messages new_state"
-        using no_publish_votes new_disk_view by simp
-      show "node_role (java_memory new_state node) = Data_Only \<Longrightarrow> memory_link
-                                                                     next_abstract_state
-                                                                     (disk_view new_state node)
-                                                                     (java_memory new_state node)"
-        using ml new_disk_view by (simp add: new_state_eq)
-      show "node_role (java_memory new_state node) \<noteq> Master_Eligible \<Longrightarrow> \<not> election_won (java_memory new_state node)"
-        using linkedD(7)[OF link, of node] not_master by (simp add: new_state_eq)
-      show "java_messages state \<subseteq> java_messages new_state" by (simp add: new_state_eq)
-      show "\<And>message. message \<in> java_messages new_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow> wire_link next_abstract_state message" by (simp add: new_state_eq)
-      show "wire_unique (java_messages new_state)" using linkedD(4)[OF link] by (simp add: new_state_eq)
-    qed
-  qed
-  show ?thesis
-  proof (cases "normalized (last_accepted_position ?node_state) = normalized (last_accepted_position ?memory_state)")
+  have view: "disk_view new_state node = disk_view state node" by (simp add: new_state_eq disk_view_def data)
+  have memory_link_old: "memory_link abstract_state (disk_view state node) ?memory_state" by (rule linkedD(6)[OF link data])
+  have disk_link_old: "disk_link abstract_state ?memory_state (java_disk state node)" by (rule linkedD(8)[OF link])
+  let ?startup = "startup_disk ?memory_state"
+  have view_fields: "disk_term ?startup = current_term (disk_view state node)"
+    "disk_position ?startup = last_accepted_position (disk_view state node)"
+    using data by (simp_all add: disk_view_def)
+  have ml: "(position_term (last_accepted_position ?memory_state) = 0
+             \<or> (\<exists>publication_history\<in>publications_sent abstract_state.
+                   position_of_tip_of publication_history = last_accepted_position ?memory_state))"
+    "normalized (disk_position ?startup) \<le> normalized (last_accepted_position ?memory_state)"
+    "normalized (disk_position ?startup) = normalized (last_accepted_position ?memory_state)
+     \<or> disk_term ?startup \<le> position_term (last_accepted_position ?memory_state)"
+    using memory_link_old unfolding memory_link_def by (simp_all add: view_fields)
+  have cu: "disk_catch_up abstract_state ?startup (java_disk state node)"
+    "disk_term (java_disk state node) \<le> current_term ?memory_state"
+    "normalized (disk_position (java_disk state node)) \<le> normalized (last_accepted_position ?memory_state)"
+    using disk_link_old data unfolding disk_link_def by simp_all
+  have new_catch_up: "disk_catch_up abstract_state ?startup ?new_disk"
+  proof (cases "normalized (last_accepted_position ?memory_state) = normalized (disk_position ?startup)")
     case True
-    have new_link: "node_link initial_configuration abstract_state node ?new_node_state"
-      using nl not_won no_votes data True disk_view_as_memory_of_disk
-      unfolding node_link_defs abstract_model.active_leader_def abstract_model.fresh_votes_def
-      by (auto simp: stale_config_def memory_of_disk_def split: if_splits)
-    have mem_link: "memory_link abstract_state ?new_node_state ?new_memory_state"
-      using known le True data unfolding memory_link_def by auto
-    have "linked initial_configuration new_state abstract_state" by (rule link_gen[OF grows_refl _ new_link mem_link]) simp
-    then show ?thesis unfolding new_state_def by (intro exI[of _ abstract_state]) simp
+    then show ?thesis using cu(1) guard ml(2) unfolding disk_catch_up_def by (auto simp: stale_config_def)
   next
     case False
-    with ge have lt: "normalized (last_accepted_position ?node_state) < normalized (last_accepted_position ?memory_state)" by simp
-    have term_pos: "position_term (last_accepted_position ?memory_state) \<noteq> 0"
-    proof
-      assume "position_term (last_accepted_position ?memory_state) = 0"
+    have start_le: "disk_term ?startup \<le> position_term (last_accepted_position ?memory_state)"
+      using ml(3) False by simp
+    have published: "\<exists>publication_history\<in>publications_sent abstract_state.
+        position_of_tip_of publication_history = last_accepted_position ?memory_state"
+    proof (cases "position_term (last_accepted_position ?memory_state) = 0")
+      case True
       then have "normalized (last_accepted_position ?memory_state) = position_zero" by (simp add: normalized_def)
-      with ge have "normalized (last_accepted_position ?node_state) \<le> position_zero" by simp
-      from normalized_zero_least[OF this] False \<open>normalized (last_accepted_position ?memory_state) = position_zero\<close>
-      show False by simp
+      with ml(2) have "normalized (disk_position ?startup) \<le> position_zero" by simp
+      from normalized_zero_least[OF this] \<open>normalized (last_accepted_position ?memory_state) = position_zero\<close> False
+      show ?thesis by simp
+    next
+      case False
+      then show ?thesis using ml(1) by simp
     qed
-    from known term_pos obtain publication_history where pub: "publication_history \<in> publications_sent abstract_state"
-      and hpos: "position_of_tip_of publication_history = last_accepted_position ?memory_state" by auto
-    have norm_m: "normalized (last_accepted_position ?memory_state) = last_accepted_position ?memory_state"
-      using term_pos by (simp add: normalized_def)
-    have inc: "position_of_tip_of (publications_accepted abstract_state node) < position_of_tip_of publication_history"
-      using lt norm_m hpos node_linkD(4)[OF nl] by simp
-    have term_h: "term_of_tip_of publication_history = current_term_of abstract_state node"
-      using hpos term_eq' node_linkD(1)[OF nl] by simp
-    let ?next_abstract_state = "abstract_state\<lparr>
-      publications_accepted           := (publications_accepted abstract_state)(node := publication_history),
-      last_committed_configuration_of := (last_committed_configuration_of abstract_state)(node := previous_config_of_tip_of initial_configuration publication_history),
-      publish_responses_sent          := insert (node,publication_history) (publish_responses_sent abstract_state)
-    \<rparr>"
-    have step: "abstract_model.transition initial_configuration abstract_state ?next_abstract_state" by (rule abstract_model.transition.accept[OF pub term_h inc])
-    have grow: "grows abstract_state ?next_abstract_state" by (rule transition_grows[OF step])
-    have new_link: "node_link initial_configuration ?next_abstract_state node ?new_node_state"
-      using nl not_won no_votes data norm_m hpos disk_view_as_memory_of_disk
-      unfolding node_link_defs abstract_model.active_leader_def abstract_model.fresh_votes_def
-      by (auto simp: stale_config_def memory_of_disk_def split: if_splits)
-    have frame: "other_node \<noteq> node \<Longrightarrow> node_frame abstract_state ?next_abstract_state other_node" for other_node
-      unfolding node_frame_def abstract_model.active_leader_def by auto
-    have mem_link: "memory_link ?next_abstract_state ?new_node_state ?new_memory_state"
-      using known le pub hpos data unfolding memory_link_def by (auto simp: normalized_def split: if_splits)
-    have "linked initial_configuration new_state ?next_abstract_state" by (rule link_gen[OF grow frame new_link mem_link])
-    with step show ?thesis unfolding new_state_def by (intro exI[of _ ?next_abstract_state]) simp
+    show ?thesis using cu(1) guard ml(2) start_le published False unfolding disk_catch_up_def by (auto simp: stale_config_def)
   qed
+  have "linked initial_configuration new_state abstract_state"
+  proof (rule link_update[OF link grows_refl, where node = node])
+    show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_memory new_state other_node = java_memory state other_node
+                                           \<and> java_disk new_state other_node = java_disk state other_node"
+      by (simp add: new_state_eq)
+    show "node_link initial_configuration abstract_state node (disk_view new_state node)" using linkedD(1)[OF link, of node] view by simp
+    show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> node_frame abstract_state abstract_state other_node" by simp
+    show "node_role (java_memory new_state node) = Master_Eligible \<Longrightarrow> java_disk new_state node = disk_of (java_memory new_state node)"
+      by (simp add: new_state_eq data)
+    show "\<forall>voter\<in>publish_votes (disk_view new_state node).
+        Response_Msg voter Master_Eligible node (last_published_position (disk_view new_state node)) \<in> java_messages new_state"
+      using data by (simp add: new_state_eq disk_view_def)
+    show "node_role (java_memory new_state node) = Data_Only \<Longrightarrow> memory_link
+                                                                   abstract_state
+                                                                   (disk_view new_state node)
+                                                                   (java_memory new_state node)"
+      using memory_link_old view unfolding memory_link_def by (simp add: new_state_eq)
+    show "node_role (java_memory new_state node) \<noteq> Master_Eligible \<Longrightarrow> \<not> election_won (java_memory new_state node)"
+      using linkedD(7)[OF link, of node] data by (simp add: new_state_eq)
+    show "disk_link abstract_state (java_memory new_state node) (java_disk new_state node)"
+      using new_catch_up cu(2) data unfolding disk_link_def by (simp add: new_state_eq)
+    show "java_messages state \<subseteq> java_messages new_state" by (simp add: new_state_eq)
+    show "\<And>message. message \<in> java_messages new_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow> wire_link abstract_state message"
+      by (simp add: new_state_eq)
+    show "wire_unique (java_messages new_state)" using linkedD(4)[OF link] by (simp add: new_state_eq)
+  qed
+  then show ?thesis unfolding new_state_def by (intro exI[of _ abstract_state]) simp
 qed
 
 end

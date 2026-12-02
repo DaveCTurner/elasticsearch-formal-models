@@ -7,9 +7,12 @@ section \<open>Every call is simulated\<close>
 
 text \<open>
   A Java call that respects the caller contract is simulated by at most one transition of the
-  abstract model. A call that changes the persisted state of a node, or that publishes or commits,
-  is a transition. A call that the class rejects, or that only changes the transient state of a
-  node, is a stutter: the abstract state does not change.
+  abstract model, or by a chain of silent transitions (\<open>abstract_moves\<close>). A call that changes the
+  persisted state of a master-eligible node, or that publishes or commits, is a transition. A call
+  that the class rejects, or that only changes the transient state of a node, is a stutter: the
+  abstract state does not change. A restart of a node is a chain of up to three silent transitions:
+  it catches up the abstract node, which does not follow what the worker of a node that is not
+  master-eligible writes to disk, with what is on its disk (\<open>simulate_restart_node\<close>).
 \<close>
 
 context simulation
@@ -18,8 +21,7 @@ begin
 theorem simulate_call:
   assumes contract: "caller_contract initial_configuration initial_value state action"
   shows "\<exists>next_abstract_state.
-           (next_abstract_state = abstract_state
-            \<or> abstract_model.transition initial_configuration abstract_state next_abstract_state)
+           abstract_moves initial_configuration abstract_state next_abstract_state
            \<and> linked initial_configuration (java_call state action) next_abstract_state
            \<and> ((\<forall>leader new_term version new_value new_config previous_config.
                  action = Java_Handle_Client_Value
@@ -45,7 +47,7 @@ proof (cases action)
               initial_accepted_config
               initial_committed_config)"
     using contract by simp
-  then show ?thesis using simulate_set_initial_state[OF contract_for_case] Java_Set_Initial_State by simp
+  then show ?thesis using simulate_set_initial_state[OF contract_for_case] Java_Set_Initial_State by (auto simp: abstract_moves_def)
 next
   case (Java_Handle_Start_Join voter candidate new_term)
   then have contract_for_case:
@@ -55,7 +57,7 @@ next
          state
          (Java_Handle_Start_Join voter candidate new_term)"
     using contract by simp
-  then show ?thesis using simulate_handle_start_join[OF contract_for_case] Java_Handle_Start_Join by simp
+  then show ?thesis using simulate_handle_start_join[OF contract_for_case] Java_Handle_Start_Join by (auto simp: abstract_moves_def)
 next
   case (Java_Handle_Join voter voter_role candidate join_term voter_position)
   then have contract_for_case:
@@ -65,7 +67,7 @@ next
          state
          (Java_Handle_Join voter voter_role candidate join_term voter_position)"
     using contract by simp
-  then show ?thesis using simulate_handle_join[OF contract_for_case] Java_Handle_Join by simp
+  then show ?thesis using simulate_handle_join[OF contract_for_case] Java_Handle_Join by (auto simp: abstract_moves_def)
 next
   case (Java_Handle_Client_Value leader new_term version new_value new_config previous_config)
   then have contract_for_case:
@@ -115,9 +117,11 @@ next
               state \<longrightarrow>
               publications_sent next_abstract_state = publications_sent abstract_state)"
     by (rule exE)
+  have moves: "abstract_moves initial_configuration abstract_state next_abstract_state"
+    using conjunct1[OF all] by (auto simp: abstract_moves_def)
   show ?thesis
     by (rule exI[of _ next_abstract_state])
-       (use all Java_Handle_Client_Value in \<open>simp only: Java_Handle_Client_Value; blast\<close>)
+       (use all moves Java_Handle_Client_Value in \<open>simp only: Java_Handle_Client_Value; blast\<close>)
 next
   case (Java_Handle_Publish_Request node request new_value)
   then have contract_for_case:
@@ -127,7 +131,7 @@ next
          state
          (Java_Handle_Publish_Request node request new_value)"
     using contract by simp
-  then show ?thesis using simulate_handle_publish_request[OF contract_for_case] Java_Handle_Publish_Request by simp
+  then show ?thesis using simulate_handle_publish_request[OF contract_for_case] Java_Handle_Publish_Request by (auto simp: abstract_moves_def)
 next
   case (Java_Handle_Publish_Response voter voter_role leader position)
   then have contract_for_case:
@@ -137,7 +141,7 @@ next
          state
          (Java_Handle_Publish_Response voter voter_role leader position)"
     using contract by simp
-  then show ?thesis using simulate_handle_publish_response[OF contract_for_case] Java_Handle_Publish_Response by simp
+  then show ?thesis using simulate_handle_publish_response[OF contract_for_case] Java_Handle_Publish_Response by (auto simp: abstract_moves_def)
 next
   case (Java_Handle_Commit node leader position)
   then have contract_for_case:
@@ -147,7 +151,7 @@ next
          state
          (Java_Handle_Commit node leader position)"
     using contract by simp
-  then show ?thesis using simulate_handle_commit[OF contract_for_case] Java_Handle_Commit by simp
+  then show ?thesis using simulate_handle_commit[OF contract_for_case] Java_Handle_Commit by (auto simp: abstract_moves_def)
 next
   case (Java_Restart node new_role new_value)
   then have contract_for_case:
@@ -157,19 +161,19 @@ next
          state
          (Java_Restart node new_role new_value)"
     using contract by simp
-  then show ?thesis using simulate_restart_node[OF contract_for_case] Java_Restart by simp
+  then show ?thesis using simulate_restart_node[OF contract_for_case] Java_Restart by (auto simp: abstract_moves_def)
 next
   case (Java_Persist_Term node)
   then have contract_for_case:
     "caller_contract initial_configuration initial_value state (Java_Persist_Term node)"
     using contract by simp
-  then show ?thesis using simulate_persist_term[OF contract_for_case] Java_Persist_Term by simp
+  then show ?thesis using simulate_persist_term[OF contract_for_case] Java_Persist_Term by (auto simp: abstract_moves_def)
 next
   case (Java_Persist_State node)
   then have contract_for_case:
     "caller_contract initial_configuration initial_value state (Java_Persist_State node)"
     using contract by simp
-  then show ?thesis using simulate_persist_state[OF contract_for_case] Java_Persist_State by simp
+  then show ?thesis using simulate_persist_state[OF contract_for_case] Java_Persist_State by (auto simp: abstract_moves_def)
 qed
 
 end
@@ -199,11 +203,10 @@ next
     interpret simulation initial_configuration state abstract_state by (unfold_locales; fact)
     from simulate_call[OF advance.hyps(2)[rule_format, OF False]]
     obtain next_abstract_state where
-      step: "next_abstract_state = abstract_state
-             \<or> abstract_model.transition initial_configuration abstract_state next_abstract_state"
+      step: "abstract_moves initial_configuration abstract_state next_abstract_state"
       and link: "linked initial_configuration (java_call state action) next_abstract_state" by blast
     have "abstract_model.abstract_reachable initial_configuration next_abstract_state"
-      using abstract_state(1) step by (auto intro: abstract_model.abstract_reachable.advance)
+      using abstract_state(1) step by (rule abstract_moves_reachable)
     with link show ?thesis by blast
   qed
 qed

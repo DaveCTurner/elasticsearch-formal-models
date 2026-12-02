@@ -163,8 +163,7 @@ inductive service_reachable :: "('task, 'v) service_state \<Rightarrow> bool" wh
       java_call (service_java service) action \<noteq> service_java service \<longrightarrow>
         caller_contract initial_configuration initial_value (service_java service) action;
       linked initial_configuration (java_call (service_java service) action) next_abstract;
-      next_abstract = service_abstract service
-        \<or> transition (service_abstract service) next_abstract;
+      abstract_moves initial_configuration (service_abstract service) next_abstract;
       publications_sent next_abstract = publications_sent (service_abstract service)
     \<rbrakk> \<Longrightarrow>
     service_reachable (service_move service (java_call (service_java service) action) next_abstract)"
@@ -371,15 +370,132 @@ proof -
 qed
 
 text \<open>
+  A chain of silent transitions publishes and commits nothing, so each is a step of the client, which sees no
+  new events. This is how a restart looks to the client: the abstract node of a node that is not master-eligible
+  catches up with its disk.
+\<close>
+
+lemma client_reachable_silent_chain:
+  assumes client_ok: "client_reachable (client_of service)"
+  assumes chain: "(silent_transition initial_configuration)\<^sup>*\<^sup>* (service_abstract service) next_abstract"
+  shows "client_reachable (client_of (service_move service next_java next_abstract))"
+  using chain
+proof (induction rule: rtranclp_induct)
+  case base
+  have "client_of (service_move service next_java (service_abstract service)) = client_of service"
+    by (simp add: client_of_def service_move_def fun_eq_iff)
+  then show ?case using client_ok by simp
+next
+  case (step middle_state next_state)
+  from silent_transitions_unchanged[OF step.hyps(1)]
+  have sent_middle: "publications_sent middle_state = publications_sent (service_abstract service)"
+    and committed_middle: "publications_committed middle_state = publications_committed (service_abstract service)" by blast+
+  from step.hyps(2) have transition_step: "transition middle_state next_state"
+    and sent_next: "publications_sent next_state = publications_sent middle_state"
+    and committed_next: "publications_committed next_state = publications_committed middle_state"
+    unfolding silent_transition_def by blast+
+  have "client_step (client_of (service_move service next_java middle_state)) (client_of (service_move
+                                                                                              service
+                                                                                              next_java
+                                                                                              next_state))"
+  proof (rule client_step.step_system)
+    show "transition (system (client_of (service_move service next_java middle_state)))
+                     (system (client_of (service_move service next_java next_state)))"
+      using transition_step by (simp add: client_of_def service_move_def)
+    show "depends_on (client_of (service_move service next_java next_state))
+          = depends_on (client_of (service_move service next_java middle_state))"
+      by (simp add: client_of_def service_move_def)
+    show "events (client_of (service_move service next_java next_state))
+          = events (client_of (service_move service next_java middle_state))
+            \<union> {Publish history | history.
+                history \<in> publications_sent (system (client_of (service_move
+                                                                    service
+                                                                    next_java
+                                                                    next_state)))
+                          - publications_sent (system (client_of (service_move
+                                                                      service
+                                                                      next_java
+                                                                      middle_state)))}
+            \<union> {Commit history | history.
+                history \<in> publications_committed (system (client_of (service_move
+                                                                         service
+                                                                         next_java
+                                                                         next_state)))
+                          - publications_committed (system (client_of (service_move
+                                                                           service
+                                                                           next_java
+                                                                           middle_state)))}"
+      using sent_middle sent_next committed_middle committed_next by (simp add: client_of_def service_move_def)
+    show "before (client_of (service_move service next_java next_state))
+          = before (client_of (service_move service next_java middle_state))
+            \<union> {(Invoke (task_of (client_of (service_move service next_java next_state)) history), Publish history) | history.
+                history \<in> publications_sent (system (client_of (service_move
+                                                                    service
+                                                                    next_java
+                                                                    next_state)))
+                          - publications_sent (system (client_of (service_move
+                                                                      service
+                                                                      next_java
+                                                                      middle_state)))}
+            \<union> {(Publish (tl history), Publish history) | history.
+                history \<in> publications_sent (system (client_of (service_move
+                                                                    service
+                                                                    next_java
+                                                                    next_state)))
+                          - publications_sent (system (client_of (service_move
+                                                                      service
+                                                                      next_java
+                                                                      middle_state)))
+                                                         \<and> tl history \<noteq> []}
+            \<union> {(Publish history, Commit history) | history.
+                history \<in> publications_committed (system (client_of (service_move
+                                                                         service
+                                                                         next_java
+                                                                         next_state)))
+                          - publications_committed (system (client_of (service_move
+                                                                           service
+                                                                           next_java
+                                                                           middle_state)))}"
+      using sent_middle sent_next committed_middle committed_next by (simp add: client_of_def service_move_def)
+    fix history
+    assume "history \<in> publications_sent (system (client_of (service_move
+                                                                service
+                                                                next_java
+                                                                next_state)))
+                         - publications_sent (system (client_of (service_move
+                                                                     service
+                                                                     next_java
+                                                                     middle_state)))"
+    with sent_middle sent_next show "task_of (client_of (service_move service next_java next_state)) history
+        \<in> invoked (client_of (service_move service next_java middle_state))
+           - executed (client_of (service_move service next_java middle_state))"
+      by (simp add: client_of_def service_move_def)
+  next
+    fix history
+    assume "history \<notin> publications_sent (system (client_of (service_move
+                                                                service
+                                                                next_java
+                                                                next_state)))
+                          - publications_sent (system (client_of (service_move
+                                                                      service
+                                                                      next_java
+                                                                      middle_state)))"
+    show "task_of (client_of (service_move service next_java next_state)) history
+        = task_of (client_of (service_move service next_java middle_state)) history"
+      using sent_middle sent_next by (simp add: client_of_def service_move_def fun_eq_iff)
+  qed
+  from client_reachable.advance[OF step.IH this] show ?case .
+qed
+
+text \<open>
   A step of the Java model that does not publish. The abstract model publishes nothing either, so the tasks of the
-  published histories are unchanged.
+  published histories are unchanged. The step is a stutter, one transition, or a chain of silent transitions.
 \<close>
 
 lemma service_invariant_move:
   assumes inv: "service_invariant service"
   assumes link: "linked initial_configuration next_java next_abstract"
-  assumes step: "next_abstract = service_abstract service
-                 \<or> transition (service_abstract service) next_abstract"
+  assumes step: "abstract_moves initial_configuration (service_abstract service) next_abstract"
   assumes same_sent: "publications_sent next_abstract = publications_sent (service_abstract service)"
   shows "service_invariant (service_move service next_java next_abstract)"
 proof (cases "next_abstract = service_abstract service")
@@ -389,11 +505,21 @@ proof (cases "next_abstract = service_abstract service")
   show ?thesis using inv link True client unfolding service_invariant_def by simp
 next
   case False
-  with step have step: "transition (service_abstract service) next_abstract" by simp
   from inv have reach: "abstract_reachable (service_abstract service)"
     and client_ok: "client_reachable (client_of service)"
     unfolding service_invariant_def by blast+
-  have next_reach: "abstract_reachable next_abstract" by (rule abstract_reachable.advance[OF reach step])
+  have next_reach: "abstract_reachable next_abstract" by (rule abstract_moves_reachable[OF reach step])
+  from step False have moves: "transition (service_abstract service) next_abstract
+                               \<or> (silent_transition initial_configuration)\<^sup>*\<^sup>* (service_abstract service) next_abstract"
+    unfolding abstract_moves_def by simp
+  show ?thesis
+  proof (cases "transition (service_abstract service) next_abstract")
+    case chain: False
+    with moves have "(silent_transition initial_configuration)\<^sup>*\<^sup>* (service_abstract service) next_abstract" by simp
+    from client_reachable_silent_chain[OF client_ok this]
+    show ?thesis unfolding service_invariant_def using link next_reach by simp
+  next
+    case step: True
   have "client_step (client_of service) (client_of (service_move service next_java next_abstract))"
   proof (rule client_step.step_system)
     show "transition (system (client_of service)) (system (client_of (service_move
@@ -462,6 +588,7 @@ next
   qed
   from client_reachable.advance[OF client_ok this]
   show ?thesis unfolding service_invariant_def using link next_reach by simp
+  qed
 qed
 
 lemma publish_abstract[simp]: "service_abstract (service_publish
@@ -769,8 +896,7 @@ next
     by (unfold_locales) (use abstract_reachable_nonempty[OF reach_abstract] reach_abstract link in auto)
   from simulate_call[OF contract[rule_format, OF False]]
   obtain next_abstract where
-    all: "(next_abstract = service_abstract service
-           \<or> transition (service_abstract service) next_abstract)
+    all: "abstract_moves initial_configuration (service_abstract service) next_abstract
           \<and> linked initial_configuration (java_call (service_java service) action) next_abstract
           \<and> ((\<forall>leader new_term version new_value new_config previous_config.
                 action = Java_Handle_Client_Value
@@ -783,8 +909,7 @@ next
                 java_call (service_java service) action = service_java service) \<longrightarrow>
               publications_sent next_abstract = publications_sent (service_abstract service))"
     by (rule exE)
-  from all have step: "next_abstract = service_abstract service
-                       \<or> transition (service_abstract service) next_abstract"
+  from all have step: "abstract_moves initial_configuration (service_abstract service) next_abstract"
     and next_link: "linked
                         initial_configuration
                         (java_call (service_java service) action)
@@ -1027,15 +1152,14 @@ lemma value_invariant_move:
     java_call (service_java service) action = service_java service"
   assumes contract: "java_call (service_java service) action \<noteq> service_java service \<longrightarrow>
     caller_contract initial_configuration initial_value (service_java service) action"
-  assumes step: "next_abstract = service_abstract service
-                 \<or> transition (service_abstract service) next_abstract"
+  assumes step: "abstract_moves initial_configuration (service_abstract service) next_abstract"
   shows "value_invariant (service_move
                               service
                               (java_call (service_java service) action)
                               next_abstract)"
 proof -
   have grows: "publications_sent (service_abstract service) \<subseteq> publications_sent next_abstract"
-    using step transition_grows_sent by blast
+    using abstract_moves_grows[OF step] unfolding grows_def by blast
   have mono: "java_messages (service_java service) \<subseteq> java_messages (java_call (service_java service) action)"
     by (rule call_messages_mono)
   from value_inv have published: "values_published initial_value (service_java service)"

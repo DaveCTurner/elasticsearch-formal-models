@@ -8,11 +8,19 @@ section \<open>Relating the Java transcription to the abstract model\<close>
 text \<open>
   The Java transcription of \<open>Model\<close> refines the dynamic model of the abstract theories (\<open>State\<close> and the theories that import it).
   The relation \<open>linked initial_configuration state abstract_state\<close> holds between a Java state
-  \<open>state\<close> and an abstract state \<open>abstract_state\<close> when each node's state on disk (\<open>node_link\<close>), the
-  in-memory state of each node that is not master-eligible (\<open>memory_link\<close>) and each message
-  (\<open>wire_link\<close>) correspond to the abstract state. Every Java call is simulated by at most one abstract
-  transition, so the safety properties of the dynamic model hold in the Java model.
+  \<open>state\<close> and an abstract state \<open>abstract_state\<close> when the abstract state describes each node
+  (\<open>node_link\<close>), the in-memory state and the disk of each node that is not master-eligible are related
+  to it (\<open>memory_link\<close>, \<open>disk_link\<close>), and each message (\<open>wire_link\<close>) corresponds to it.
 
+  The abstract node of a master-eligible node is its state on disk, which its in-memory state writes
+  through to. The abstract node of any other node is the state that it read when it last started
+  (\<open>startup_disk\<close>): nobody counts its votes or its acceptances, so the abstract model need not follow
+  what the worker of its \<open>AsyncPersistedState\<close> writes to disk. A restart makes the abstract node catch
+  up with the disk (\<open>simulate_restart_node\<close>), because a node votes from its disk after a restart.
+
+  Every Java call is simulated by at most one abstract transition, or by a chain of silent
+  transitions (\<open>abstract_moves\<close>), so the safety properties of the dynamic model hold in the Java
+  model.
   Everything in this theory is a proof aid with no counterpart in the Java code.
 \<close>
 
@@ -334,9 +342,13 @@ definition wire_unique :: "'v message set \<Rightarrow> bool" where
 
 text \<open>
   What the abstract model needs to know about the in-memory state of a data node that is not
-  master-eligible, because its worker will write that state to disk: the position that it has
-  accepted is that of a publication, is not behind the position on disk, and is no later than
-  its current term.
+  master-eligible, because its worker will write that state to disk. The \<open>disk_node\<close> is the node's
+  \<open>disk_view\<close>, the state that it read at startup, which the abstract node describes. The position
+  that the node has accepted is that of a publication, is not behind the position at startup, and
+  is no later than its current term. The node's term is not behind its term at startup, and if the
+  node has accepted a position other than the one that it started with, then that position is
+  from a term that is no earlier than the term at startup: the node accepts a publication only
+  in its current term, and its term only grows.
 \<close>
 
 definition memory_link :: "abstract_state \<Rightarrow> 'v node_memory_state \<Rightarrow> 'v node_memory_state \<Rightarrow> bool" where
@@ -344,21 +356,32 @@ definition memory_link :: "abstract_state \<Rightarrow> 'v node_memory_state \<R
     (position_term (last_accepted_position memory_node) = 0
      \<or> (\<exists>publication_history\<in>publications_sent abstract_state. position_of_tip_of publication_history = last_accepted_position memory_node))
     \<and> normalized (last_accepted_position disk_node) \<le> normalized (last_accepted_position memory_node)
-    \<and> position_term (last_accepted_position memory_node) \<le> current_term memory_node"
+    \<and> position_term (last_accepted_position memory_node) \<le> current_term memory_node
+    \<and> current_term disk_node \<le> current_term memory_node
+    \<and> (normalized (last_accepted_position disk_node) = normalized (last_accepted_position memory_node)
+       \<or> current_term disk_node \<le> position_term (last_accepted_position memory_node))"
 
 text \<open>
-  The state of a node that the abstract model describes is what the node would vote from after a
-  restart, that is, what is on disk. \<open>disk_view state node\<close> is that state in the form of an in-memory
-  state. For a master-eligible node it is the in-memory state, which is written through to the disk.
-  For any other node it is the state that is read back from the disk (\<open>memory_of_disk\<close>), with no
-  transient state.
+  The state of a node that the abstract model describes, in the form of an in-memory state:
+  \<open>disk_view state node\<close>.
+
+  For a master-eligible node it is the in-memory state, which is written through to the disk, so the
+  abstract node is what the node would vote from after a restart.
+
+  For any other node it is the state that the node read from its disk when it started
+  (\<open>startup_disk\<close>, through \<open>memory_of_disk\<close>), with no transient state. The abstract model does not
+  follow the acceptances of such a node after that: nobody counts the votes of a node that is not
+  master-eligible (\<open>VoteCollection.addVote\<close>), so they do not matter while it is not. They matter
+  again if the node restarts as master-eligible and votes from what its worker wrote, and the
+  restart simulation (\<open>simulate_restart_node\<close>) then makes the abstract node catch up. What the worker
+  may have written to disk since the startup is the business of \<open>disk_link\<close>.
 \<close>
 
 definition disk_view :: "'v java_state \<Rightarrow> node \<Rightarrow> 'v node_memory_state" where
   "disk_view state node =
     (if node_role (java_memory state node) = Master_Eligible
      then java_memory state node
-     else memory_of_disk (node_role (java_memory state node)) (java_disk state node))"
+     else memory_of_disk (node_role (java_memory state node)) (startup_disk (java_memory state node)))"
 
 lemma disk_view_master:
   "node_role (java_memory state node) = Master_Eligible \<Longrightarrow> disk_view state node = java_memory state node"
@@ -366,7 +389,7 @@ lemma disk_view_master:
 
 lemma disk_view_other:
   "node_role (java_memory state node) \<noteq> Master_Eligible \<Longrightarrow>
-    disk_view state node = memory_of_disk (node_role (java_memory state node)) (java_disk state node)"
+    disk_view state node = memory_of_disk (node_role (java_memory state node)) (startup_disk (java_memory state node))"
   by (simp add: disk_view_def)
 
 lemma disk_view_role[simp]: "node_role (disk_view state node) = node_role (java_memory state node)"
@@ -376,19 +399,77 @@ lemma disk_of_memory_of_disk[simp]: "disk_of (memory_of_disk role node_disk_stat
   by (cases node_disk_state) (simp add: disk_of_def memory_of_disk_def)
 
 lemma disk_view_same:
-  "java_memory new_state node = java_memory state node \<Longrightarrow> java_disk new_state node = java_disk state node \<Longrightarrow>
-    disk_view new_state node = disk_view state node"
+  "java_memory new_state node = java_memory state node \<Longrightarrow> disk_view new_state node = disk_view state node"
   by (simp add: disk_view_def)
+
+text \<open>
+  How the disk of a data node that is not master-eligible may differ from the state that the node
+  read at startup (\<open>startup_disk\<close>), which the abstract node describes:
+  \<open>disk_catch_up abstract_state startup disk\<close>. The restart simulation makes the abstract node catch
+  up from \<open>startup\<close> to \<open>disk\<close> using abstract transitions, and the conjuncts are what that needs: a
+  join raises a term, and an acceptance needs a publication that was sent, from the current term.
+
+  The worker of a data node writes its term and then its last accepted state, from its in-memory
+  state, which has only moved forward from the state at startup. So:
+
+  \<^item> The term on disk is not behind the term at startup.
+  \<^item> The term of the position on disk is not ahead of the term on disk: the worker writes the term
+    before the state.
+  \<^item> The position on disk is not behind the position at startup.
+  \<^item> Either the position on disk is the one at startup, or it is that of a publication that was
+    sent, from a term that is no earlier than the term at startup. A node that accepts a
+    publication is in its term, and its term does not go backwards.
+  \<^item> The state that the worker writes carries the stale configurations, so if the position on disk is
+    not the one at startup then both configurations on disk are the stale marker. Otherwise
+    the configurations on disk are still those at startup, or are both the stale marker (the worker
+    wrote the position at startup again).
+\<close>
+
+definition disk_catch_up :: "abstract_state \<Rightarrow> 'v node_disk_state \<Rightarrow> 'v node_disk_state \<Rightarrow> bool" where
+  "disk_catch_up abstract_state startup disk_node \<longleftrightarrow>
+    disk_term startup \<le> disk_term disk_node
+    \<and> position_term (disk_position disk_node) \<le> disk_term disk_node
+    \<and> normalized (disk_position startup) \<le> normalized (disk_position disk_node)
+    \<and> (normalized (disk_position disk_node) = normalized (disk_position startup)
+       \<or> ((\<exists>publication_history\<in>publications_sent abstract_state.
+              position_of_tip_of publication_history = disk_position disk_node)
+          \<and> disk_term startup \<le> position_term (disk_position disk_node)))
+    \<and> (normalized (disk_position disk_node) \<noteq> normalized (disk_position startup) \<longrightarrow>
+        disk_accepted_configuration disk_node = stale_config
+        \<and> disk_committed_configuration disk_node = stale_config)
+    \<and> ((disk_accepted_configuration disk_node = disk_accepted_configuration startup
+        \<and> disk_committed_configuration disk_node = disk_committed_configuration startup)
+       \<or> (disk_accepted_configuration disk_node = stale_config
+          \<and> disk_committed_configuration disk_node = stale_config))"
+
+text \<open>
+  What the disk of a node that is not master-eligible may hold. The disk of a master-eligible node
+  is what its in-memory state writes through to it, and \<open>linked\<close> says so separately.
+
+  A coordinating-only node does not write to its disk after startup. The disk of a data node
+  catches up with its state at startup (\<open>disk_catch_up\<close>), and is not ahead of the node's in-memory
+  state in term or position, which is where the worker gets what it writes.
+\<close>
+
+definition disk_link :: "abstract_state \<Rightarrow> 'v node_memory_state \<Rightarrow> 'v node_disk_state \<Rightarrow> bool" where
+  "disk_link abstract_state memory_node disk_node \<longleftrightarrow>
+    (node_role memory_node = Coordinating_Only \<longrightarrow> disk_node = startup_disk memory_node)
+    \<and> (node_role memory_node = Data_Only \<longrightarrow>
+        disk_catch_up abstract_state (startup_disk memory_node) disk_node
+        \<and> disk_term disk_node \<le> current_term memory_node
+        \<and> normalized (disk_position disk_node) \<le> normalized (last_accepted_position memory_node))"
 
 text \<open>
   The relation between a Java state and an abstract state. The conjuncts are, in order:
   \<^item> Every node's \<open>disk_view\<close> is linked to the abstract node (\<open>node_link\<close>).
   \<^item> A master-eligible node's publish votes were responses, which are in the messages.
   \<^item> A master-eligible node's disk is what its in-memory state writes through to it.
-  \<^item> A data node's in-memory state is linked to its disk (\<open>memory_link\<close>).
+  \<^item> A data node's in-memory state is linked to its state at startup (\<open>memory_link\<close>).
   \<^item> A node that is not master-eligible has not won an election.
   \<^item> Every message is linked to the abstract state (\<open>wire_link\<close>), and publish requests are unique
     by position (\<open>wire_unique\<close>).
+  \<^item> The disk of a node that is not master-eligible is related to its state at startup and to its
+    in-memory state (\<open>disk_link\<close>).
 \<close>
 
 definition linked :: "config \<Rightarrow> 'v java_state \<Rightarrow> abstract_state \<Rightarrow> bool" where
@@ -404,7 +485,8 @@ definition linked :: "config \<Rightarrow> 'v java_state \<Rightarrow> abstract_
     \<and> (\<forall>node. node_role (java_memory state node) \<noteq> Master_Eligible \<longrightarrow>
         \<not> election_won (java_memory state node))
     \<and> (\<forall>message\<in>java_messages state. wire_link abstract_state message)
-    \<and> wire_unique (java_messages state)"
+    \<and> wire_unique (java_messages state)
+    \<and> (\<forall>node. disk_link abstract_state (java_memory state node) (java_disk state node))"
 
 lemma linkedD:
   assumes "linked initial_configuration state abstract_state"
@@ -420,13 +502,8 @@ lemma linkedD:
       memory_link abstract_state (disk_view state node) (java_memory state node)"
     "node_role (java_memory state node) \<noteq> Master_Eligible \<Longrightarrow>
       \<not> election_won (java_memory state node)"
+    "disk_link abstract_state (java_memory state node) (java_disk state node)"
   using assms unfolding linked_def by auto
-
-lemma linked_disk_view_disk:
-  assumes "linked initial_configuration state abstract_state"
-  shows "disk_of (disk_view state node) = java_disk state node"
-  using linkedD(5)[OF assms, of node] by (cases "node_role (java_memory state node) = Master_Eligible")
-    (simp_all add: disk_view_master disk_view_other)
 
 text \<open>
   \<open>grows before after\<close>: the sets of messages that the abstract model records only gain elements. A
@@ -444,6 +521,32 @@ lemma memory_link_frame:
   "memory_link abstract_state disk_node memory_node \<Longrightarrow> grows abstract_state next_abstract_state \<Longrightarrow>
     memory_link next_abstract_state disk_node memory_node"
   unfolding memory_link_def grows_def by blast
+
+lemma disk_link_frame:
+  "disk_link abstract_state memory_node disk_node \<Longrightarrow> grows abstract_state next_abstract_state \<Longrightarrow>
+    disk_link next_abstract_state memory_node disk_node"
+  unfolding disk_link_def disk_catch_up_def grows_def by blast
+
+text \<open>
+  A call that changes the in-memory state of a node that is not master-eligible, but not its role,
+  its state at startup or its disk, keeps \<open>disk_link\<close> if a data node's term and position do not
+  go backwards.
+\<close>
+
+lemma disk_link_memory_update:
+  assumes "disk_link abstract_state memory_node disk_node"
+    "node_role new_memory_node = node_role memory_node"
+    "startup_disk new_memory_node = startup_disk memory_node"
+    "node_role memory_node = Data_Only \<Longrightarrow>
+      current_term memory_node \<le> current_term new_memory_node
+      \<and> normalized (last_accepted_position memory_node) \<le> normalized (last_accepted_position new_memory_node)"
+  shows "disk_link abstract_state new_memory_node disk_node"
+  using assms unfolding disk_link_def by (auto intro: order_trans)
+
+lemma disk_catch_up_frame:
+  "disk_catch_up abstract_state startup disk_node \<Longrightarrow> grows abstract_state next_abstract_state \<Longrightarrow>
+    disk_catch_up next_abstract_state startup disk_node"
+  unfolding disk_catch_up_def grows_def by blast
 
 lemma wire_frame:
   "grows abstract_state next_abstract_state \<Longrightarrow> wire_link abstract_state message \<Longrightarrow>
@@ -558,6 +661,58 @@ lemma transition_grows:
 lemma grows_refl[simp]: "grows abstract_state abstract_state"
   by (simp add: grows_def)
 
+text \<open>
+  A silent transition publishes and commits nothing. A node that restarts catches up with its disk by
+  a chain of silent transitions (\<open>simulate_restart_node\<close>). \<open>abstract_moves\<close> is how one Java call moves
+  the abstract state: not at all, by one transition, or by a chain of silent transitions.
+\<close>
+
+definition silent_transition :: "config \<Rightarrow> abstract_state \<Rightarrow> abstract_state \<Rightarrow> bool" where
+  "silent_transition initial_configuration abstract_state next_abstract_state \<longleftrightarrow>
+    abstract_model.transition initial_configuration abstract_state next_abstract_state
+    \<and> publications_sent next_abstract_state = publications_sent abstract_state
+    \<and> publications_committed next_abstract_state = publications_committed abstract_state"
+
+definition abstract_moves :: "config \<Rightarrow> abstract_state \<Rightarrow> abstract_state \<Rightarrow> bool" where
+  "abstract_moves initial_configuration abstract_state next_abstract_state \<longleftrightarrow>
+    next_abstract_state = abstract_state
+    \<or> abstract_model.transition initial_configuration abstract_state next_abstract_state
+    \<or> (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state"
+
+lemma silent_transition_grows:
+  "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state \<Longrightarrow> grows abstract_state next_abstract_state"
+proof (induction rule: rtranclp.induct)
+  case (rtrancl_refl a)
+  show ?case by simp
+next
+  case (rtrancl_into_rtrancl a b c)
+  then show ?case using transition_grows unfolding silent_transition_def grows_def by blast
+qed
+
+lemma silent_transitions_reachable:
+  assumes "abstract_model.abstract_reachable initial_configuration abstract_state"
+    "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state"
+  shows "abstract_model.abstract_reachable initial_configuration next_abstract_state"
+  using assms(2,1)
+  by (induction rule: rtranclp.induct) (auto intro: abstract_model.abstract_reachable.advance simp: silent_transition_def)
+
+lemma silent_transitions_unchanged:
+  "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state \<Longrightarrow>
+    publications_sent next_abstract_state = publications_sent abstract_state
+    \<and> publications_committed next_abstract_state = publications_committed abstract_state"
+  by (induction rule: rtranclp.induct) (auto simp: silent_transition_def)
+
+lemma abstract_moves_reachable:
+  assumes "abstract_model.abstract_reachable initial_configuration abstract_state"
+    "abstract_moves initial_configuration abstract_state next_abstract_state"
+  shows "abstract_model.abstract_reachable initial_configuration next_abstract_state"
+  using assms unfolding abstract_moves_def
+  by (auto intro: abstract_model.abstract_reachable.advance silent_transitions_reachable)
+
+lemma abstract_moves_grows:
+  "abstract_moves initial_configuration abstract_state next_abstract_state \<Longrightarrow> grows abstract_state next_abstract_state"
+  unfolding abstract_moves_def by (auto intro: transition_grows silent_transition_grows)
+
 lemma node_frame_refl[simp]: "node_frame abstract_state abstract_state node"
   by (simp add: node_frame_def)
 
@@ -667,6 +822,10 @@ lemma link_update:
     memory_link next_abstract_state (disk_view new_state node) (java_memory new_state node)"
   assumes no_won: "node_role (java_memory new_state node) \<noteq> Master_Eligible \<Longrightarrow>
     \<not> election_won (java_memory new_state node)"
+  assumes disk_link: "disk_link
+                          next_abstract_state
+                          (java_memory new_state node)
+                          (java_disk new_state node)"
   assumes messages: "java_messages state \<subseteq> java_messages new_state"
   assumes news: "\<And>message. message \<in> java_messages new_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow>
     wire_link next_abstract_state message"
@@ -708,6 +867,13 @@ proof -
   moreover have "node_role (java_memory new_state other_node) \<noteq> Master_Eligible \<Longrightarrow>
       \<not> election_won (java_memory new_state other_node)" for other_node
     using no_won linkedD(7)[OF old, of other_node] same[of other_node] by (cases "other_node = node") auto
+  moreover have "disk_link
+                     next_abstract_state
+                     (java_memory new_state other_node)
+                     (java_disk new_state other_node)"
+    for other_node
+    using disk_link disk_link_frame[OF linkedD(8)[OF old, of other_node] grown] same[of other_node]
+    by (cases "other_node = node") auto
   moreover have "wire_link next_abstract_state message" if "message \<in> java_messages new_state" for message
     using that news[of message] wire_frame[OF grown linkedD(3)[OF old, of message]] by blast
   ultimately show ?thesis using unique unfolding linked_def by blast
@@ -719,7 +885,7 @@ lemma linked_initial:
        (java_initial initial_value versions)
        (abstract_model.bootstrapped initial_configuration)"
   unfolding linked_def node_link_defs wire_unique_def abstract_model.fresh_votes_def abstract_model.active_leader_def
-  by (simp add: java_initial_def disk_view_def disk_of_def abstract_model.bootstrapped_def normalized_def memory_link_def)
+  by (simp add: java_initial_def disk_view_def disk_of_def abstract_model.bootstrapped_def normalized_def memory_link_def disk_link_def)
 
 text \<open>
   \<open>java_put\<close> unfolded for a condition that fails, and one that holds.

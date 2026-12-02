@@ -41,6 +41,19 @@ datatype 'v message =
   | Commit_Msg node node position
 
 text \<open>
+  What a node has written to disk: its term and its last accepted state, as in the Lucene index
+  (\<open>PersistedClusterStateService\<close>). A restart reads this state back. The disk is not
+  affected by the transient fields of \<open>CoordinationState\<close>.
+\<close>
+
+record 'v node_disk_state =
+  disk_term :: nat
+  disk_position :: position
+  disk_value :: 'v
+  disk_accepted_configuration :: config
+  disk_committed_configuration :: config
+
+text \<open>
   The in-memory state of one node: the fields of \<open>PersistedState\<close> as the node's
   \<open>CoordinationState\<close> sees them, and the transient fields of \<open>CoordinationState\<close>. Each field has
   the name of the Java field or getter that it models. The last accepted term and version form a
@@ -48,6 +61,14 @@ text \<open>
   are the \<open>newCurrentTermQueued\<close> and \<open>newStateQueued\<close> flags of \<open>AsyncPersistedState\<close>, which say
   that the term, or the accepted state, is waiting to be written to disk. They are only ever set
   on a data node that is not master-eligible.
+
+  The field \<open>startup_disk\<close> is a proof aid with no counterpart in the Java code. It is the state that
+  the node read from its disk when it started. It never changes during the life of a node,
+  whereas the disk of a data node that is not master-eligible does, as its worker writes to it.
+  The abstract model describes a node that is not master-eligible by the state that it read at
+  startup: the votes and acceptances of such a node are never counted, so nothing that it does
+  between a restart and the next one needs an abstract counterpart. The link in \<open>Link\<close> uses
+  \<open>startup_disk\<close> to say what the abstract node is, and says how the disk may advance beyond it.
 \<close>
 
 record 'v node_memory_state =
@@ -65,6 +86,7 @@ record 'v node_memory_state =
   node_role :: role
   term_queued :: bool
   state_queued :: bool
+  startup_disk :: "'v node_disk_state"
 
 text \<open>
   A node that is not master-eligible but holds data persists its term and its last accepted state
@@ -83,19 +105,6 @@ definition stale_config :: config where
 
 lemma stale_config_nonempty[simp]: "stale_config \<noteq> {}" "{} \<noteq> stale_config"
   by (simp_all add: stale_config_def)
-
-text \<open>
-  What a node has written to disk: its term and its last accepted state, as in the Lucene index
-  (\<open>PersistedClusterStateService\<close>). A restart reads this state back. The disk is not
-  affected by the transient fields of \<open>CoordinationState\<close>.
-\<close>
-
-record 'v node_disk_state =
-  disk_term :: nat
-  disk_position :: position
-  disk_value :: 'v
-  disk_accepted_configuration :: config
-  disk_committed_configuration :: config
 
 definition disk_of :: "'v node_memory_state \<Rightarrow> 'v node_disk_state" where
   "disk_of node_memory_state =
@@ -121,6 +130,25 @@ definition queue_term :: "'v node_memory_state \<Rightarrow> 'v node_memory_stat
 definition queue_state :: "'v node_memory_state \<Rightarrow> 'v node_memory_state" where
   "queue_state node_memory_state =
     (if node_role node_memory_state = Data_Only then node_memory_state\<lparr>state_queued := True\<rparr> else node_memory_state)"
+
+text \<open>
+  Queueing a write changes only the flags.
+\<close>
+
+lemma queue_fields[simp]:
+  "node_role (queue_term node_memory_state) = node_role node_memory_state"
+  "node_role (queue_state node_memory_state) = node_role node_memory_state"
+  "startup_disk (queue_term node_memory_state) = startup_disk node_memory_state"
+  "startup_disk (queue_state node_memory_state) = startup_disk node_memory_state"
+  "current_term (queue_term node_memory_state) = current_term node_memory_state"
+  "current_term (queue_state node_memory_state) = current_term node_memory_state"
+  "election_won (queue_term node_memory_state) = election_won node_memory_state"
+  "election_won (queue_state node_memory_state) = election_won node_memory_state"
+  "join_votes (queue_term node_memory_state) = join_votes node_memory_state"
+  "join_votes (queue_state node_memory_state) = join_votes node_memory_state"
+  "publish_votes (queue_term node_memory_state) = publish_votes node_memory_state"
+  "publish_votes (queue_state node_memory_state) = publish_votes node_memory_state"
+  by (simp_all add: queue_term_def queue_state_def)
 
 text \<open>
   The position of the last published state is the current term together with the
