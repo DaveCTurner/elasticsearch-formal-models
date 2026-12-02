@@ -251,9 +251,10 @@ text \<open>
 
   \<^item> A coordinating-only node reads the term and the last accepted state of its disk, like any other
     node, and writes nothing when it starts, so nothing is destroyed.
-  \<^item> The first time that it commits a state that is ahead of the position that it started with, which
-    means that a quorum of masters elsewhere holds a state at least that new, it replaces its disk once
-    (\<open>degraded_disk\<close>). The new disk has the term and the position of the last accepted state that it
+  \<^item> The first time that it commits a state, which is always ahead of the position that it started with
+    (a commit only reaches an ephemeral ID that was sent the publication, and the publication was made after
+    the node started, so it is ahead of what the node read), and so means that a quorum of masters elsewhere
+    holds a state that is newer than its disk, it replaces its disk once (\<open>replaced_disk\<close>). The new disk has the term and the position of the last accepted state that it
     read at startup, an empty value and the stale marker in both configurations. The term and the
     position are what constrain the messages that it could send if it were master-eligible. The stale
     marker means that the disk can never be used to win an election. The messages that it
@@ -501,6 +502,13 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
                                             \<in> java_messages state
                                          \<and> publication_position request = position}
              else {}))"
+(* A coordinating-only node replaces its disk at its first commit, whatever the position: there is no
+   check that the position is ahead of the one that it started with, because it always is. A commit only
+   reaches the ephemeral ID that it was addressed to, the leader only addresses it to ephemeral IDs that it
+   sent the publication to, and a publication is sent once, so the commit is for a publication that was sent
+   after this ephemeral ID started, which is later than the state that the node read from its disk. (The model
+   does not prove this: nothing below depends on it. The replaced disk keeps the term and the position that the
+   node started with, so it constrains the node's votes in the same way whether or not the commit is ahead.) *)
 | "java_call state (Java_Handle_Commit node leader position) =
     (let node_memory_state = java_memory state node;
          committed_memory_state = queue_state (node_memory_state\<lparr>
@@ -510,7 +518,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
                      \<and> position = last_accepted_position node_memory_state)
      in case startup_persisted node_memory_state of
           Some (startup_term, startup_position) \<Rightarrow>
-            if node_role node_memory_state = Coordinating_Only \<and> startup_position < position
+            if node_role node_memory_state = Coordinating_Only
             then java_persist
                      state
                      node

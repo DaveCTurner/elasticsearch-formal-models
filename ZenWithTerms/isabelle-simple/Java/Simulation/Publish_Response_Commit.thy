@@ -385,17 +385,17 @@ next
         using linkedD(6)[OF link alive] unfolding memory_link_def by (simp add: fields)
       show ?thesis
       proof (cases "node_role ?node_state = Coordinating_Only
-                    \<and> (\<exists>t p. startup_persisted ?node_state = Some (t, p) \<and> p < position)")
+                    \<and> (\<exists>t p. startup_persisted ?node_state = Some (t, p))")
         case replace: True
         then obtain t p where coord: "node_role ?node_state = Coordinating_Only"
-          and sp: "startup_persisted ?node_state = Some (t, p)" and lt: "p < position" by blast
+          and sp: "startup_persisted ?node_state = Some (t, p)" by blast
         let ?new_memory = "?new_node_state\<lparr>startup_persisted := None\<rparr>"
         have t0': "position_term (last_accepted_position ?node_state) = current_term ?node_state"
           using t0 position by metis
         have jc: "java_call state (Java_Handle_Commit node leader position)
                   = java_set state node (replaced_disk t p) ?new_memory"
           unfolding java_call.simps Let_def
-          using started True t0' sp coord lt by (simp add: java_persist_def)
+          using started True t0' sp coord by (simp add: java_persist_def)
         from old_link coord sp
         have eqs: "t = disk_term (java_disk state node)" "p = disk_position (java_disk state node)"
           "disk_term (java_disk state node) = current_term_of abstract_state node"
@@ -434,7 +434,7 @@ next
         next
           case (Some tp)
           then obtain t p where sp: "startup_persisted ?node_state = Some (t, p)" by (cases tp) simp
-          then have c: "\<not> (node_role ?node_state = Coordinating_Only \<and> p < position)" using not_replace by blast
+          then have c: "node_role ?node_state \<noteq> Coordinating_Only" using not_replace by blast
           show ?thesis
             unfolding java_call.simps Let_def using put sp c by (auto split: if_splits)
         qed
