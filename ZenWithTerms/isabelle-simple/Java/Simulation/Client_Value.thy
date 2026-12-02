@@ -83,9 +83,8 @@ next
     by (simp_all add: Let_def)
   have leader_started: "java_started state leader" by (rule java_started_of_role) (simp add: master)
   then have alive: "\<not> java_decommissioned state leader" by simp
-  have leader_view: "disk_view state leader = ?leader_state" by (rule disk_view_master[OF master])
   have leader_link: "node_link initial_configuration abstract_state leader ?leader_state"
-    using linkedD(1)[OF link alive] leader_view by simp
+    by (rule linkedD(1)[OF link alive master])
   let ?accepted_history = "publications_accepted abstract_state leader"
   let ?request = "\<lparr>
     publication_position        = \<lparr>position_term = new_term, position_version = version\<rparr>,
@@ -223,34 +222,43 @@ next
     using that quorum_nonempty[OF committed_quorum] quorum_nonempty[OF proposed]
     by auto
   have next_leader_master: "node_role ?next_leader_state = Master_Eligible" using master by simp
-  have next_view: "disk_view ?next_state leader = ?next_leader_state" by (simp add: disk_view_def master)
   have "linked initial_configuration ?next_state ?next_abstract_state"
   proof (rule link_update[OF link transition_grows[OF step], where new_state = ?next_state and node = leader])
     show "\<And>other_node. other_node \<noteq> leader \<Longrightarrow>
       java_memory ?next_state other_node = java_memory state other_node
       \<and> java_disk ?next_state other_node = java_disk state other_node" by simp
-    show "node_link initial_configuration ?next_abstract_state leader (disk_view ?next_state leader)"
-      using next_view new_link by simp
+    show "node_role (java_memory ?next_state leader) = Master_Eligible \<Longrightarrow>
+      node_link initial_configuration ?next_abstract_state leader (java_memory ?next_state leader)"
+      using new_link by simp
     show "\<And>other_node. other_node \<noteq> leader \<Longrightarrow> node_frame abstract_state ?next_abstract_state other_node"
       by (rule frame)
     show "node_role (java_memory ?next_state leader) = Master_Eligible \<Longrightarrow>
       java_disk ?next_state leader = disk_of (java_memory ?next_state leader)" by simp
-    show "\<forall>voter\<in>publish_votes (disk_view ?next_state leader).
+    show "node_role (java_memory ?next_state leader) = Master_Eligible \<Longrightarrow>
+      \<forall>voter\<in>publish_votes (java_memory ?next_state leader).
         Response_Msg
             voter
             Master_Eligible
             leader
-            (last_published_position (disk_view ?next_state leader))
+            (last_published_position (java_memory ?next_state leader))
           \<in> java_messages ?next_state"
-      using next_view by simp
+      by simp
     show "node_role (java_memory ?next_state leader) = Data_Only \<Longrightarrow>
-      memory_link ?next_abstract_state (disk_view ?next_state leader) (java_memory ?next_state leader)"
+      memory_link ?next_abstract_state leader (java_memory ?next_state leader)"
       using master by simp
     show "node_role (java_memory ?next_state leader) \<noteq> Master_Eligible \<Longrightarrow>
-      \<not> election_won (java_memory ?next_state leader)"
+      \<not> election_won (java_memory ?next_state leader)
+      \<and> join_votes (java_memory ?next_state leader) = {}
+      \<and> publish_votes (java_memory ?next_state leader) = {}"
       using master by simp
-    show "disk_link ?next_abstract_state (java_memory ?next_state leader) (java_disk ?next_state leader)"
-      using master by (simp add: disk_link_def)
+    show "node_role (java_memory ?next_state leader) \<noteq> Master_Eligible \<Longrightarrow>
+      disk_link
+          initial_configuration
+          ?next_abstract_state
+          leader
+          (java_memory ?next_state leader)
+          (java_disk ?next_state leader)"
+      using master by simp
     show "java_messages state \<subseteq> java_messages ?next_state" by simp
     show "\<And>message. message \<in> java_messages ?next_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow>
       wire_link ?next_abstract_state message" by (rule wires)

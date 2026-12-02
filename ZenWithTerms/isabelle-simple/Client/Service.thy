@@ -1000,8 +1000,11 @@ proof -
 qed
 
 text \<open>
-  The value of a master-eligible node is the value of the history that the abstract model says it has accepted, and
-  that history is the empty one or has a publish request in the messages. This is where the value that a leader
+  The value of a master-eligible node whose accepted configuration is not the stale marker is the value of the history
+  that the abstract model says it has accepted, and that history is the empty one or has a publish request in the
+  messages. (A node that is restarted from the disk that a coordinating-only node replaced holds a placeholder
+  value, together with the stale marker. Such a node can neither win an election nor lead.)
+  This is where the value that a leader
   computes an update from is tied to the history that its publication extends. The published values are those of
   \<open>service_value_at\<close>.
 \<close>
@@ -1016,6 +1019,7 @@ lemma node_value:
     value_at (publication_position request) = published_value
     \<and> (\<exists>parent. request # parent \<in> publications_sent abstract_state)"
   assumes master: "node_role (java_memory java node) = Master_Eligible"
+  assumes real: "last_accepted_configuration (java_memory java node) \<noteq> stale_config"
   shows "last_accepted_value (java_memory java node) = value_at (position_of_tip_of (publications_accepted abstract_state node))"
     "publications_accepted abstract_state node = []
      \<or> (\<exists>destination value. Publish_Msg
@@ -1029,14 +1033,14 @@ proof -
   have started: "java_started java node" by (rule java_started_of_role) (simp add: master)
   then have alive: "\<not> java_decommissioned java node" by simp
   have node_link: "node_link initial_configuration abstract_state node ?memory"
-    using linkedD(1)[OF link alive] disk_view_master[OF master] by simp
+    by (rule linkedD(1)[OF link alive master])
   have tip: "normalized (last_accepted_position ?memory) = position_of_tip_of ?accepted"
     by (rule node_linkD(4)[OF node_link])
   from published have pair: "published_pair
                                  (java_messages java)
                                  (last_accepted_position ?memory)
                                  (last_accepted_value ?memory)"
-    using published started unfolding values_published_def by blast
+    using published started held_pair_published[OF _ real] unfolding values_published_def by blast
   have both: "last_accepted_value ?memory = value_at (position_of_tip_of ?accepted)
               \<and> (?accepted = []
                  \<or> (\<exists>destination value. Publish_Msg destination (hd ?accepted) value \<in> java_messages java))"
@@ -1298,6 +1302,18 @@ proof -
     and zero: "service_value_at service position_zero = initial_value"
     and messages: "message_values service" unfolding value_invariant_def by blast+
   have master: "node_role ?leader_memory = Master_Eligible" using contract action by (simp add: Let_def)
+  have won: "election_won ?leader_memory"
+  proof (rule ccontr)
+    assume "\<not> election_won ?leader_memory"
+    then have "java_call ?java action = ?java"
+      unfolding action java_call.simps Let_def java_put_def by simp
+    with changed show False by blast
+  qed
+  have real: "last_accepted_configuration ?leader_memory \<noteq> stale_config"
+  proof -
+    have alive: "\<not> java_decommissioned ?java leader" using won java_started_of_won by simp
+    show ?thesis by (rule node_link_won_configurations(1)[OF linkedD(1)[OF old_link alive master] won])
+  qed
   have new_sent: "new_history \<in> publications_sent next_abstract" using sent by simp
   have positive: "0 < new_term"
     using sent_positive[OF next_reach new_sent] position by (simp add: publish_position_def)
@@ -1330,7 +1346,7 @@ proof -
                                                               destination
                                                               (hd ?accepted)
                                                               published_value \<in> java_messages ?java)"
-    using node_value[where value_at = "service_value_at service", OF old_link old_reach published zero old_messages master] by blast+
+    using node_value[where value_at = "service_value_at service", OF old_link old_reach published zero old_messages master real] by blast+
   have accepted_member: "?accepted \<in> insert [] (publications_sent ?abstract)"
     using accepted_sent[OF old_reach] by auto
   have mono: "java_messages ?java \<subseteq> java_messages (java_call ?java action)" by (rule call_messages_mono)
@@ -1565,13 +1581,14 @@ proof -
 qed
 
 text \<open>
-  The value that a master-eligible node holds is the result of applying the updates of the history that it has accepted,
-  in the order of the linearization, to the initial value.
+  The value that a master-eligible node holds, when its accepted configuration is not the stale marker, is the result of
+  applying the updates of the history that it has accepted, in the order of the linearization, to the initial value.
 \<close>
 
 theorem service_node_value:
   assumes running: "service_reachable service"
   assumes master: "node_role (java_memory (service_java service) node) = Master_Eligible"
+  assumes real: "last_accepted_configuration (java_memory (service_java service) node) \<noteq> stale_config"
   shows "last_accepted_value (java_memory (service_java service) node) =
     apply_updates
         update
@@ -1600,7 +1617,7 @@ proof -
                                                        (hd ?accepted)
                                                        published_value
                         \<in> java_messages (service_java service))"
-    using node_value[where value_at = "service_value_at service", OF link reach published zero old_messages master] by blast+
+    using node_value[where value_at = "service_value_at service", OF link reach published zero old_messages master real] by blast+
   show ?thesis
   proof (cases "?accepted = []")
     case True

@@ -77,7 +77,7 @@ definition unstarted_memory :: "node_memory_state" where
       state_queued                   = False,
       claimed_term                   = None,
       claimed_state                  = None,
-      startup_disk                   = unstarted_disk
+      startup_persisted              = None
     \<rparr>"
 
 definition java_memory :: "java_state \<Rightarrow> node \<Rightarrow> node_memory_state" where
@@ -220,15 +220,29 @@ definition java_is_publish_quorum :: "node_memory_state \<Rightarrow> node set \
     \<and> has_quorum (last_published_configuration node_memory_state) votes"
 
 text \<open>
-  A restart with the given new role. The node's disk, and, for a node that is master-eligible
-  or holds data, its in-memory state, are read back from disk. The state is the initial value,
-  and the zero position, if the disk is empty. A coordinating-only node starts with an empty
-  in-memory state, and where its persisted term is zero it replaces the state on disk by an
-  empty state: this is what
-  \<open>PersistedClusterStateService.persistNodeIdWithoutOverwritingState\<close> does.
+  A restart with the given new role. The node's in-memory state is read back from its disk, whatever
+  its role, and the disk is not changed. The state is the initial value, and the zero position, if the
+  disk is empty.
 
-  The restarted node also records, in \<open>startup_disk\<close>, the disk that it read. That field is a proof
-  aid, which the link to the abstract model uses and which no call reads.
+  \<^bold>\<open>The fix for coordinating-only nodes.\<close> Java does not read the disk of a coordinating-only node, and
+  writes an empty state over it (\<open>createInMemoryPersistedState\<close>). The term and the position of the
+  last accepted state, which a node that was master-eligible voted from, are lost, and the node may
+  vote again in terms in which it already voted. An operator who gives a node the wrong role by mistake
+  cannot put it right either. The fix is this:
+
+  \<^item> A coordinating-only node reads the term and the last accepted state of its disk, like any other
+    node, and writes nothing when it starts, so nothing is destroyed.
+  \<^item> The first time that it commits a state that is ahead of the position that it started with, which
+    means that a quorum of masters elsewhere holds a state at least that new, it replaces its disk once
+    (\<open>degraded_disk\<close>). The new disk has the term and the position of the last accepted state that it
+    read at startup, an empty value and the stale marker in both configurations. The term and the
+    position are what constrain the messages that it could send if it were master-eligible. The stale
+    marker means that the disk can never be used to win an election. The messages that it
+    sends as a node that is not master-eligible do not matter.
+  \<^item> It writes nothing after that, so its disk stays as that stale, empty state.
+
+  A coordinating-only node remembers, in \<open>startup_persisted\<close>, the term and the position that it read, until
+  it has replaced its disk.
 \<close>
 
 definition empty_disk :: "node_disk_state" where
@@ -239,6 +253,22 @@ definition empty_disk :: "node_disk_state" where
       disk_value                   = initial_value,
       disk_accepted_configuration  = {},
       disk_committed_configuration = {}
+    \<rparr>"
+
+text \<open>
+  The disk that a coordinating-only node leaves behind when it replaces its disk (see above): the term and
+  the position of the disk that it started with, the initial value, and the stale marker as both
+  configurations.
+\<close>
+
+definition replaced_disk :: "nat \<Rightarrow> position \<Rightarrow> node_disk_state" where
+  "replaced_disk term position =
+    \<lparr>
+      disk_term                    = term,
+      disk_position                = position,
+      disk_value                   = initial_value,
+      disk_accepted_configuration  = stale_config,
+      disk_committed_configuration = stale_config
     \<rparr>"
 
 definition memory_of_disk :: "role \<Rightarrow> node_disk_state \<Rightarrow> node_memory_state" where
@@ -260,7 +290,9 @@ definition memory_of_disk :: "role \<Rightarrow> node_disk_state \<Rightarrow> n
       state_queued                   = False,
       claimed_term                   = None,
       claimed_state                  = None,
-      startup_disk                   = node_disk_state
+      startup_persisted              = (if new_role = Coordinating_Only
+                                        then Some (disk_term node_disk_state, disk_position node_disk_state)
+                                        else None)
     \<rparr>"
 
 text \<open>
@@ -443,32 +475,31 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
              then {Commit_Msg leader destination position | destination. True}
              else {}))"
 | "java_call state (Java_Handle_Commit node leader position) =
-    (let node_memory_state = java_memory state node
-     in java_put
-            state
-            node
-            (position_term position = current_term node_memory_state
-             \<and> position = last_accepted_position node_memory_state)
-            (queue_state (node_memory_state\<lparr>last_committed_configuration := last_accepted_configuration node_memory_state\<rparr>))
-            {})"
+    (let node_memory_state = java_memory state node;
+         committed_memory_state = queue_state (node_memory_state\<lparr>
+           last_committed_configuration := last_accepted_configuration node_memory_state
+         \<rparr>);
+         accepted = (position_term position = current_term node_memory_state
+                     \<and> position = last_accepted_position node_memory_state)
+     in case startup_persisted node_memory_state of
+          Some (startup_term, startup_position) \<Rightarrow>
+            if node_role node_memory_state = Coordinating_Only \<and> startup_position < position
+            then java_persist
+                     state
+                     node
+                     accepted
+                     (committed_memory_state\<lparr>startup_persisted := None\<rparr>)
+                     (replaced_disk startup_term startup_position)
+            else java_put state node accepted committed_memory_state {}
+        | None \<Rightarrow> java_put state node accepted committed_memory_state {})"
 | "java_call state (Java_Restart node new_role) =
     (if java_decommissioned state node
      then state
      else
        let old_disk = (if java_started state node
                        then java_disk state node
-                       else empty_disk);
-           new_node_disk_state = (if disk_term old_disk = 0 \<and> new_role = Coordinating_Only
-                                  then empty_disk
-                                  else old_disk)
-       in java_set
-              state
-              node
-              new_node_disk_state
-              ((memory_of_disk
-                    new_role
-                    (if new_role = Coordinating_Only then empty_disk else new_node_disk_state))
-               \<lparr>startup_disk := new_node_disk_state\<rparr>))"
+                       else empty_disk)
+       in java_set state node old_disk (memory_of_disk new_role old_disk))"
 | "java_call state (Java_Decommission node) = state\<lparr>java_node := (java_node state)(node := Decommissioned)\<rparr>"
 (* The worker of an AsyncPersistedState runs one task (doRun) at a time, on a single thread. The task
    claims the queued term and the queued state together, under the mutex, which clears the flags

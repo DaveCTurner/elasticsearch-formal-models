@@ -151,7 +151,7 @@ next
   proof (rule exI[of _ abstract_state])
     have "linked initial_configuration (java_call state (Java_Decommission node)) abstract_state"
       using link unfolding linked_def Java_Decommission
-      by (auto simp: java_decommissioned_def java_memory_def java_disk_def disk_view_def split: if_splits)
+      by (auto simp: java_decommissioned_def java_memory_def java_disk_def split: if_splits)
     then show "abstract_moves initial_configuration abstract_state abstract_state
                \<and> linked initial_configuration (java_call state action) abstract_state
                \<and> ((\<forall>leader new_term version new_value new_config previous_config.

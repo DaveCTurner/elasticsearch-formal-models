@@ -116,18 +116,8 @@ next
         last_committed_configuration := publication_previous_config request
       \<rparr>"
       have new_memory_eq: "?new_node_memory = ?updated_memory" using master by (simp add: queue_state_def)
-      have disk_view_before: "disk_view state node = ?old_memory" using master by (rule disk_view_master)
-      have old_node_link: "node_link initial_configuration abstract_state node ?old_memory" using linkedD(1)[OF link alive] disk_view_before by simp
-      have disk_view_after: "disk_view (java_call state (Java_Handle_Publish_Request
-                                                             node
-                                                             request
-                                                             new_value)) node
-                             =
-                              ?updated_memory"
-        proof -
-          have role_condition: "node_role ?new_node_memory = Master_Eligible" using master role' by simp
-          show ?thesis unfolding disk_view_def memory_after if_P[OF role_condition] by (rule new_memory_eq)
-        qed
+      have old_node_link: "node_link initial_configuration abstract_state node ?old_memory"
+        by (rule linkedD(1)[OF link alive master])
       let ?msg' = "Response_Msg
                        node
                        Master_Eligible
@@ -240,11 +230,18 @@ next
                                                  =
                                                   java_disk state other_node"
           using same_mem same_disk by blast
-        show "node_link initial_configuration ?next_abstract_state node (disk_view (java_call state (Java_Handle_Publish_Request
-                                                                                                         node
-                                                                                                         request
-                                                                                                         new_value)) node)"
-          unfolding disk_view_after by (rule new_link)
+        show "node_role (java_memory (java_call state (Java_Handle_Publish_Request
+                                                           node
+                                                           request
+                                                           new_value)) node)
+              =
+               Master_Eligible \<Longrightarrow>
+            node_link
+                initial_configuration
+                ?next_abstract_state
+                node
+                (java_memory (java_call state (Java_Handle_Publish_Request node request new_value)) node)"
+          unfolding memory_after new_memory_eq by (intro impI new_link)
         show "node_role (java_memory (java_call state (Java_Handle_Publish_Request
                                                            node
                                                            request
@@ -257,31 +254,36 @@ next
                                                          request
                                                          new_value)) node)"
           unfolding call_result using master role' by (simp)
-        show "\<forall>voter\<in>publish_votes (disk_view (java_call state (Java_Handle_Publish_Request
+        show "node_role (java_memory (java_call state (Java_Handle_Publish_Request
+                                                           node
+                                                           request
+                                                           new_value)) node)
+              =
+               Master_Eligible \<Longrightarrow>
+            \<forall>voter\<in>publish_votes (java_memory (java_call state (Java_Handle_Publish_Request
                                                                     node
                                                                     request
                                                                     new_value)) node).
-            Response_Msg
-                voter
-                Master_Eligible
-                node
-                (last_published_position (disk_view (java_call state (Java_Handle_Publish_Request
-                                                                          node
-                                                                          request
-                                                                          new_value)) node))
-            \<in> java_messages (java_call state (Java_Handle_Publish_Request node request new_value))"
-          unfolding disk_view_after messages_after using linkedD(2)[OF link alive] disk_view_before by simp
+              Response_Msg
+                  voter
+                  Master_Eligible
+                  node
+                  (last_published_position (java_memory (java_call state (Java_Handle_Publish_Request
+                                                                              node
+                                                                              request
+                                                                              new_value)) node))
+              \<in> java_messages (java_call state (Java_Handle_Publish_Request node request new_value))"
+          unfolding memory_after new_memory_eq messages_after using linkedD(2)[OF link alive master] by simp
         show "node_role (java_memory (java_call state (Java_Handle_Publish_Request
                                                            node
                                                            request
                                                            new_value)) node)
               =
                Data_Only \<Longrightarrow>
-            memory_link ?next_abstract_state (disk_view (java_call state (Java_Handle_Publish_Request
-                                                                              node
-                                                                              request
-                                                                              new_value)) node)
-              (java_memory (java_call state (Java_Handle_Publish_Request node request new_value)) node)"
+            memory_link ?next_abstract_state node (java_memory (java_call state (Java_Handle_Publish_Request
+                                                                                     node
+                                                                                     request
+                                                                                     new_value)) node)"
           unfolding call_result using master role' by (simp)
         show "node_role (java_memory (java_call state (Java_Handle_Publish_Request
                                                            node
@@ -290,12 +292,31 @@ next
             \<not> election_won (java_memory (java_call state (Java_Handle_Publish_Request
                                                               node
                                                               request
-                                                              new_value)) node)"
+                                                              new_value)) node)
+            \<and> join_votes (java_memory (java_call state (Java_Handle_Publish_Request
+                                                            node
+                                                            request
+                                                            new_value)) node)
+              =
+               {}
+            \<and> publish_votes (java_memory (java_call state (Java_Handle_Publish_Request
+                                                               node
+                                                               request
+                                                               new_value)) node)
+              =
+               {}"
           unfolding call_result using master role' by (simp)
-        show "disk_link ?next_abstract_state
+        show "node_role (java_memory (java_call state (Java_Handle_Publish_Request
+                                                           node
+                                                           request
+                                                           new_value)) node) \<noteq> Master_Eligible \<Longrightarrow>
+            disk_link
+                initial_configuration
+                ?next_abstract_state
+                node
                 (java_memory (java_call state (Java_Handle_Publish_Request node request new_value)) node)
                 (java_disk (java_call state (Java_Handle_Publish_Request node request new_value)) node)"
-          unfolding call_result using master role' by (simp add: disk_link_def)
+          unfolding call_result using master role' by (simp)
         show "java_messages state \<subseteq> java_messages (java_call state (Java_Handle_Publish_Request
                                                                         node
                                                                         request
@@ -324,33 +345,15 @@ next
       show ?thesis using step linked_after by (intro exI[of _ ?next_abstract_state]) simp
     next
       case nonmaster: False
-      let ?node_disk_view = "disk_view state node"
-      have disk_view_before: "?node_disk_view = memory_of_disk (node_role ?node_memory) (startup_disk ?node_memory)" using nonmaster by (rule disk_view_other)
-      have disk_view_after: "disk_view (java_call state (Java_Handle_Publish_Request
-                                                             node
-                                                             request
-                                                             new_value)) node
-                             =
-                              ?node_disk_view"
+      let ?after = "java_call state (Java_Handle_Publish_Request node request new_value)"
+      have positive_term: "0 < position_term (publication_position request)"
+        using publication_positive[OF single_state.empty_history_unpublished_invariant[OF reach]
+            single_state.published_terms_positive_invariant[OF reach] history_sent] by simp
+      have new_greater: "position_term (last_accepted_position ?node_memory) \<le> current_term ?node_memory \<Longrightarrow>
+          normalized (last_accepted_position ?node_memory) \<le> publication_position request"
       proof -
-        have role_condition: "node_role ?new_node_memory \<noteq> Master_Eligible" using nonmaster role' by simp
-        show ?thesis unfolding disk_view_def memory_after if_not_P[OF role_condition] using role' disk_view_before nonmaster
-          by (simp add: queue_state_def)
-      qed
-      have mem_link: "node_role ?node_memory = Data_Only \<Longrightarrow>
-          memory_link abstract_state ?node_disk_view ?new_node_memory
-          \<and> normalized (last_accepted_position ?node_memory) \<le> normalized (last_accepted_position ?new_node_memory)"
-      proof -
-        assume data: "node_role ?node_memory = Data_Only"
-        from linkedD(6)[OF link alive data]
-        have known: "position_term (last_accepted_position ?node_memory) = 0
-                     \<or> (\<exists>publication_history\<in>publications_sent abstract_state. position_of_tip_of publication_history = last_accepted_position ?node_memory)"
-          and disk_not_behind: "normalized (last_accepted_position ?node_disk_view) \<le> normalized (last_accepted_position ?node_memory)"
-          and term_bounded: "position_term (last_accepted_position ?node_memory) \<le> current_term ?node_memory"
-          and startup_term: "current_term ?node_disk_view \<le> current_term ?node_memory"
-          unfolding memory_link_def by auto
-        have positive_term: "0 < position_term (publication_position request)" using publication_positive[OF single_state.empty_history_unpublished_invariant[OF reach] single_state.published_terms_positive_invariant[OF reach] history_sent] by simp
-        have new_greater: "normalized (last_accepted_position ?node_memory) \<le> publication_position request"
+        assume term_bounded: "position_term (last_accepted_position ?node_memory) \<le> current_term ?node_memory"
+        show ?thesis
         proof (cases "position_term (last_accepted_position ?node_memory) = 0")
           case True
           then show ?thesis using positive_term by (simp add: normalized_def position_le_iff)
@@ -361,117 +364,91 @@ next
             using term_bounded term_eq version_increases by (cases "last_accepted_position ?node_memory") (auto simp: position_le_iff)
           ultimately show ?thesis by simp
         qed
-        have published_position: "\<exists>publication_history\<in>publications_sent abstract_state. position_of_tip_of publication_history = publication_position request"
-          using history_sent by (intro bexI[of _ "request # base"]) simp_all
-        then show "memory_link abstract_state ?node_disk_view ?new_node_memory
-                   \<and> normalized (last_accepted_position ?node_memory) \<le> normalized (last_accepted_position ?new_node_memory)"
-          using disk_not_behind new_greater term_bounded term_eq positive_term startup_term
+      qed
+      have published_position: "\<exists>publication_history\<in>publications_sent abstract_state. position_of_tip_of publication_history = publication_position request"
+        using history_sent by (intro bexI[of _ "request # base"]) simp_all
+      have mem_link: "node_role ?node_memory = Data_Only \<Longrightarrow>
+          memory_link abstract_state node ?new_node_memory
+          \<and> normalized (last_accepted_position ?node_memory) \<le> normalized (last_accepted_position ?new_node_memory)"
+      proof -
+        assume data: "node_role ?node_memory = Data_Only"
+        from linkedD(6)[OF link alive data]
+        have tip_le: "position_of_tip_of (publications_accepted abstract_state node) \<le> normalized (last_accepted_position ?node_memory)"
+          and term_bounded: "position_term (last_accepted_position ?node_memory) \<le> current_term ?node_memory"
+          and startup_term: "current_term_of abstract_state node \<le> current_term ?node_memory"
+          unfolding memory_link_def by auto
+        have greater: "normalized (last_accepted_position ?node_memory) \<le> publication_position request" by (rule new_greater[OF term_bounded])
+        have tip_new: "position_of_tip_of (publications_accepted abstract_state node) \<le> publication_position request"
+          using tip_le greater by order
+        show "memory_link abstract_state node ?new_node_memory
+              \<and> normalized (last_accepted_position ?node_memory) \<le> normalized (last_accepted_position ?new_node_memory)"
+          using tip_new greater term_bounded term_eq positive_term startup_term published_position
           unfolding memory_link_def queue_state_def by (auto simp: normalized_def split: if_splits)
       qed
-      have linked_after: "linked
-                              initial_configuration
-                              (java_call state (Java_Handle_Publish_Request node request new_value))
-                              abstract_state"
+      have coord_facts: "node_role ?node_memory = Coordinating_Only \<Longrightarrow>
+          current_term ?node_memory \<le> current_term ?new_node_memory
+          \<and> normalized (last_accepted_position ?node_memory) \<le> normalized (last_accepted_position ?new_node_memory)
+          \<and> position_term (last_accepted_position ?new_node_memory) \<le> current_term ?new_node_memory"
+      proof -
+        assume coordinating: "node_role ?node_memory = Coordinating_Only"
+        have term_bounded: "position_term (last_accepted_position ?node_memory) \<le> current_term ?node_memory"
+          using linkedD(8)[OF link alive nonmaster] coordinating unfolding disk_link_def by simp
+        have greater: "normalized (last_accepted_position ?node_memory) \<le> publication_position request" by (rule new_greater[OF term_bounded])
+        show "current_term ?node_memory \<le> current_term ?new_node_memory
+              \<and> normalized (last_accepted_position ?node_memory) \<le> normalized (last_accepted_position ?new_node_memory)
+              \<and> position_term (last_accepted_position ?new_node_memory) \<le> current_term ?new_node_memory"
+          using greater term_eq positive_term unfolding queue_state_def by (auto simp: normalized_def split: if_splits)
+      qed
+      have linked_after: "linked initial_configuration ?after abstract_state"
       proof (rule link_update[OF link grows_refl _ _ frame])
-        show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_memory (java_call state (Java_Handle_Publish_Request
-                                                                                 node
-                                                                                 request
-                                                                                 new_value)) other_node
-                                               =
-                                                java_memory state other_node
-                                               \<and> java_disk (java_call state (Java_Handle_Publish_Request
-                                                                                 node
-                                                                                 request
-                                                                                 new_value)) other_node
-                                                 =
-                                                  java_disk state other_node"
+        show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_memory ?after other_node = java_memory state other_node
+                                               \<and> java_disk ?after other_node = java_disk state other_node"
           using same_mem same_disk by blast
-        show "node_link
-                  initial_configuration
-                  abstract_state
+        show "node_role (java_memory ?after node) = Master_Eligible \<Longrightarrow>
+            node_link initial_configuration abstract_state node (java_memory ?after node)"
+          unfolding call_result using nonmaster role' by simp
+        show "node_role (java_memory ?after node) = Master_Eligible \<Longrightarrow>
+            java_disk ?after node = disk_of (java_memory ?after node)"
+          unfolding call_result using nonmaster role' by simp
+        show "node_role (java_memory ?after node) = Master_Eligible \<Longrightarrow>
+            \<forall>voter\<in>publish_votes (java_memory ?after node).
+              Response_Msg
+                  voter
+                  Master_Eligible
                   node
-                  (disk_view (java_call state (Java_Handle_Publish_Request node request new_value)) node)"
-          unfolding disk_view_after by (rule linkedD(1)[OF link alive])
-        show "node_role (java_memory (java_call state (Java_Handle_Publish_Request
-                                                           node
-                                                           request
-                                                           new_value)) node)
-              =
-               Master_Eligible \<Longrightarrow>
-            java_disk (java_call state (Java_Handle_Publish_Request node request new_value)) node
-            = disk_of (java_memory (java_call state (Java_Handle_Publish_Request
-                                                         node
-                                                         request
-                                                         new_value)) node)"
-          unfolding call_result using nonmaster role' by (simp)
-        show "\<forall>voter\<in>publish_votes (disk_view (java_call state (Java_Handle_Publish_Request
+                  (last_published_position (java_memory ?after node)) \<in> java_messages ?after"
+          unfolding call_result using nonmaster role' by simp
+        show "node_role (java_memory ?after node) = Data_Only \<Longrightarrow> memory_link
+                                                                    abstract_state
                                                                     node
-                                                                    request
-                                                                    new_value)) node).
-            Response_Msg
-                voter
-                Master_Eligible
-                node
-                (last_published_position (disk_view (java_call state (Java_Handle_Publish_Request
-                                                                          node
-                                                                          request
-                                                                          new_value)) node))
-            \<in> java_messages (java_call state (Java_Handle_Publish_Request node request new_value))"
-          unfolding disk_view_after messages_after using disk_view_before by (simp add: memory_of_disk_def)
-        show "node_role (java_memory (java_call state (Java_Handle_Publish_Request
-                                                           node
-                                                           request
-                                                           new_value)) node)
-              =
-               Data_Only \<Longrightarrow>
-            memory_link
+                                                                    (java_memory ?after node)"
+          unfolding memory_after using role' mem_link by simp
+        show "node_role (java_memory ?after node) \<noteq> Master_Eligible \<Longrightarrow>
+            \<not> election_won (java_memory ?after node)
+            \<and> join_votes (java_memory ?after node) = {}
+            \<and> publish_votes (java_memory ?after node) = {}"
+          unfolding memory_after using linkedD(7)[OF link alive nonmaster] linkedD(9)[OF link alive nonmaster]
+            linkedD(10)[OF link alive nonmaster] by (simp add: queue_state_def)
+        show "node_role (java_memory ?after node) \<noteq> Master_Eligible \<Longrightarrow>
+            disk_link
+                initial_configuration
                 abstract_state
-                (disk_view (java_call state (Java_Handle_Publish_Request node request new_value)) node)
-                (java_memory (java_call state (Java_Handle_Publish_Request node request new_value)) node)"
-          unfolding disk_view_after memory_after using role' mem_link by simp
-        show "disk_link
-                  abstract_state
-                  (java_memory (java_call state (Java_Handle_Publish_Request node request new_value)) node)
-                  (java_disk (java_call state (Java_Handle_Publish_Request node request new_value)) node)"
+                node
+                (java_memory ?after node)
+                (java_disk ?after node)"
         proof -
-          have "disk_link abstract_state ?new_node_memory (java_disk state node)"
-            by (rule disk_link_memory_update[OF linkedD(8)[OF link alive]])
-               (use role' mem_link in \<open>simp_all add: queue_state_def\<close>)
-          then show ?thesis unfolding call_result using nonmaster role' by simp
+          have "disk_link initial_configuration abstract_state node ?new_node_memory (java_disk state node)"
+            by (rule disk_link_memory_update[OF linkedD(8)[OF link alive nonmaster]])
+               (use role' mem_link coord_facts in \<open>simp_all add: queue_state_def\<close>)
+          then show "node_role (java_memory ?after node) \<noteq> Master_Eligible \<Longrightarrow> ?thesis" unfolding call_result using nonmaster role' by simp
         qed
-        show "node_role (java_memory (java_call state (Java_Handle_Publish_Request
-                                                           node
-                                                           request
-                                                           new_value)) node) \<noteq> Master_Eligible \<Longrightarrow>
-            \<not> election_won (java_memory (java_call state (Java_Handle_Publish_Request
-                                                              node
-                                                              request
-                                                              new_value)) node)"
-          unfolding call_result using linkedD(7)[OF link alive nonmaster] by (simp add: queue_state_def)
-        show "java_messages state \<subseteq> java_messages (java_call state (Java_Handle_Publish_Request
-                                                                        node
-                                                                        request
-                                                                        new_value))"
-          unfolding messages_after by blast
-        show "\<And>message. message \<in> java_messages (java_call state (Java_Handle_Publish_Request
-                                                                      node
-                                                                      request
-                                                                      new_value)) \<Longrightarrow>
-            message \<notin> java_messages state \<Longrightarrow> wire_link abstract_state message"
+        show "java_messages state \<subseteq> java_messages ?after" unfolding messages_after by blast
+        show "\<And>message. message \<in> java_messages ?after \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow> wire_link abstract_state message"
           unfolding messages_after using nonmaster history_sent by auto
-        show "wire_unique (java_messages (java_call state (Java_Handle_Publish_Request
-                                                               node
-                                                               request
-                                                               new_value)))"
-          unfolding messages_after by (rule unique)
-        show "\<And>other_node. other_node \<noteq> node \<Longrightarrow>
-            java_node (java_call state (Java_Handle_Publish_Request node request new_value)) other_node = java_node state other_node"
+        show "wire_unique (java_messages ?after)" unfolding messages_after by (rule unique)
+        show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_node ?after other_node = java_node state other_node"
           unfolding call_result by simp
-        show "\<not> java_decommissioned (java_call state (Java_Handle_Publish_Request
-                                                          node
-                                                          request
-                                                          new_value)) node"
-          unfolding call_result by simp
+        show "\<not> java_decommissioned ?after node" unfolding call_result by simp
       qed
       show ?thesis using linked_after by (intro exI[of _ abstract_state]) simp
     qed

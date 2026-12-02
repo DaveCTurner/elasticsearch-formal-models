@@ -78,13 +78,10 @@ text \<open>
   they are only ever set on a data node that is not master-eligible. The worker writes what it claimed, even if the
   node has moved on since, and it writes the term before the state.
 
-  The field \<open>startup_disk\<close> is a proof aid with no counterpart in the Java code. It is the state that
-  the node read from its disk when it started. It never changes during the life of a node,
-  whereas the disk of a data node that is not master-eligible does, as its worker writes to it.
-  The abstract model describes a node that is not master-eligible by the state that it read at
-  startup: the votes and acceptances of such a node are never counted, so nothing that it does
-  between a restart and the next one needs an abstract counterpart. The link in \<open>Link\<close> uses
-  \<open>startup_disk\<close> to say what the abstract node is, and says how the disk may advance beyond it.
+  The field \<open>startup_persisted\<close> is the current term and the position of the last accepted state that a
+  coordinating-only node read from its disk when it started, which is all that it needs to remember
+  of it. It is \<open>None\<close> once the node has no more to write: it writes its disk once, and then never
+  again (see \<open>Model\<close>). A node of any other role has \<open>None\<close>.
 \<close>
 
 record node_memory_state =
@@ -104,7 +101,7 @@ record node_memory_state =
   state_queued :: bool
   claimed_term :: "nat option"
   claimed_state :: "(position \<times> cluster_state) option"
-  startup_disk :: "node_disk_state"
+  startup_persisted :: "(nat \<times> position) option"
 
 text \<open>
   A node that is not master-eligible but holds data persists its term and its last accepted state
@@ -156,7 +153,7 @@ text \<open>
 lemma queue_fields[simp]:
   "node_role (queue_term node_memory_state) = node_role node_memory_state"
   "node_role (queue_state node_memory_state) = node_role node_memory_state"
-  "startup_disk (queue_term node_memory_state) = startup_disk node_memory_state"
+  "startup_persisted (queue_term node_memory_state) = startup_persisted node_memory_state"
   "claimed_term (queue_term node_memory_state) = claimed_term node_memory_state"
   "claimed_term (queue_state node_memory_state) = claimed_term node_memory_state"
   "claimed_state (queue_term node_memory_state) = claimed_state node_memory_state"
@@ -167,7 +164,7 @@ lemma queue_fields[simp]:
                                                    \<or> node_role node_memory_state = Data_Only)"
   "term_queued (queue_state node_memory_state) = term_queued node_memory_state"
   "state_queued (queue_term node_memory_state) = state_queued node_memory_state"
-  "startup_disk (queue_state node_memory_state) = startup_disk node_memory_state"
+  "startup_persisted (queue_state node_memory_state) = startup_persisted node_memory_state"
   "current_term (queue_term node_memory_state) = current_term node_memory_state"
   "current_term (queue_state node_memory_state) = current_term node_memory_state"
   "election_won (queue_term node_memory_state) = election_won node_memory_state"

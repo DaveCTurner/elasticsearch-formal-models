@@ -107,11 +107,10 @@ proof -
     have alive: "\<not> java_decommissioned state node" using java_started_of_won[OF that] by simp
     have master: "node_role (java_memory state node) = Master_Eligible"
       using linkedD(7)[OF linked alive] that by blast
-    then have view: "disk_view state node = java_memory state node" by (rule disk_view_master)
     have "abstract_model.active_leader linked_abstract_state node"
-      using node_linkD(3)[OF linkedD(1)[OF linked alive]] that master view by simp
+      using node_linkD(3)[OF linkedD(1)[OF linked alive master]] that master by simp
     moreover have "current_term (java_memory state node) = current_term_of linked_abstract_state node"
-      using node_linkD(1)[OF linkedD(1)[OF linked alive]] view by simp
+      using node_linkD(1)[OF linkedD(1)[OF linked alive master]] by simp
     ultimately show ?thesis using master by (simp add: abstract_model.active_leader_def)
   qed
   have first: "elections_won linked_abstract_state (node_1, current_term node_state_1) \<noteq> None"
