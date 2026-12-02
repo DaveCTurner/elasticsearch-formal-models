@@ -30,7 +30,6 @@ text \<open>
 lemma simulate_handle_start_join:
   assumes contract: "caller_contract
                          initial_configuration
-                         initial_value
                          state
                          (Java_Handle_Start_Join voter candidate new_term)"
   shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state
@@ -200,7 +199,6 @@ text \<open>
 lemma simulate_handle_join:
   assumes contract: "caller_contract
                          initial_configuration
-                         initial_value
                          state
                          (Java_Handle_Join voter voter_role candidate join_term voter_position)"
   shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state

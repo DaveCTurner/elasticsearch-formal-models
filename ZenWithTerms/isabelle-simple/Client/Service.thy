@@ -29,17 +29,17 @@ text \<open>
   is unsafe: the master may have been superseded.
 \<close>
 
-record ('task, 'v) service_state =
-  service_java :: "'v java_state"
+record 'task service_state =
+  service_java :: "java_state"
   service_abstract :: abstract_state
   service_events :: "'task client_event set"
   service_before :: "('task client_event \<times> 'task client_event) set"
   service_task_at :: "position \<Rightarrow> 'task"
-  service_value_at :: "position \<Rightarrow> 'v"
-  service_base_at :: "position \<Rightarrow> 'v"
+  service_value_at :: "position \<Rightarrow> cluster_state"
+  service_base_at :: "position \<Rightarrow> cluster_state"
   service_depends_on :: "'task \<Rightarrow> 'task set"
 
-definition apply_updates :: "('task \<Rightarrow> 'v \<Rightarrow> 'v) \<Rightarrow> 'task list \<Rightarrow> 'v \<Rightarrow> 'v" where
+definition apply_updates :: "('task \<Rightarrow> cluster_state \<Rightarrow> cluster_state) \<Rightarrow> 'task list \<Rightarrow> cluster_state \<Rightarrow> cluster_state" where
   "apply_updates update tasks value = foldl (\<lambda>current task. update task current) value tasks"
 
 lemma apply_updates_Nil[simp]: "apply_updates update [] value = value"
@@ -53,15 +53,14 @@ lemma apply_updates_append: "apply_updates update (first @ second) value
   by (simp add: apply_updates_def)
 
 locale service = abstract_model +
-  fixes initial_value :: 'v
-  fixes update :: "'task \<Rightarrow> 'v \<Rightarrow> 'v"
+  fixes update :: "'task \<Rightarrow> cluster_state \<Rightarrow> cluster_state"
 begin
 
 text \<open>
   The view of the client layer. The task of a history that has not been published is irrelevant.
 \<close>
 
-definition client_of :: "('task, 'v) service_state \<Rightarrow> 'task client_state" where
+definition client_of :: "'task service_state \<Rightarrow> 'task client_state" where
   "client_of service =
     \<lparr>
       system     = service_abstract service,
@@ -80,7 +79,7 @@ text \<open>
 \<close>
 
 definition service_move ::
-  "('task, 'v) service_state \<Rightarrow> 'v java_state \<Rightarrow> abstract_state \<Rightarrow> ('task, 'v) service_state" where
+  "'task service_state \<Rightarrow> java_state \<Rightarrow> abstract_state \<Rightarrow> 'task service_state" where
   "service_move service next_java next_abstract =
     service\<lparr>
       service_java     := next_java,
@@ -109,8 +108,8 @@ text \<open>
 \<close>
 
 definition service_publish ::
-  "('task, 'v) service_state \<Rightarrow> 'v java_state \<Rightarrow> abstract_state \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> 'v \<Rightarrow> 'v \<Rightarrow> 'task \<Rightarrow>
-    ('task, 'v) service_state" where
+  "'task service_state \<Rightarrow> java_state \<Rightarrow> abstract_state \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> cluster_state \<Rightarrow> cluster_state \<Rightarrow> 'task \<Rightarrow>
+    'task service_state" where
   "service_publish service next_java next_abstract new_term version new_value base task =
     service_move
         (service\<lparr>
@@ -121,7 +120,7 @@ definition service_publish ::
         next_java
         next_abstract"
 
-inductive service_reachable :: "('task, 'v) service_state \<Rightarrow> bool" where
+inductive service_reachable :: "'task service_state \<Rightarrow> bool" where
   boot: "\<lbrakk>initial_configuration \<subseteq> range ConfigNode; initial_configuration \<noteq> {}\<rbrakk> \<Longrightarrow>
     service_reachable \<lparr>
       service_java       = java_initial,
@@ -160,7 +159,7 @@ inductive service_reachable :: "('task, 'v) service_state \<Rightarrow> bool" wh
         = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<Longrightarrow>
         java_call (service_java service) action = service_java service;
       java_call (service_java service) action \<noteq> service_java service \<longrightarrow>
-        caller_contract initial_configuration initial_value (service_java service) action;
+        caller_contract initial_configuration (service_java service) action;
       linked initial_configuration (java_call (service_java service) action) next_abstract;
       abstract_moves initial_configuration (service_abstract service) next_abstract;
       publications_sent next_abstract = publications_sent (service_abstract service)
@@ -170,7 +169,7 @@ inductive service_reachable :: "('task, 'v) service_state \<Rightarrow> bool" wh
       service_reachable service;
       action = Java_Handle_Client_Value leader new_term version new_value new_config previous_config;
       java_call (service_java service) action \<noteq> service_java service;
-      caller_contract initial_configuration initial_value (service_java service) action;
+      caller_contract initial_configuration (service_java service) action;
       linked initial_configuration (java_call (service_java service) action) next_abstract;
       transition (service_abstract service) next_abstract;
       new_history \<notin> publications_sent (service_abstract service);
@@ -202,7 +201,7 @@ text \<open>
   events and tasks form a client in the sense of \<open>Linearizability\<close>.
 \<close>
 
-definition service_invariant :: "('task, 'v) service_state \<Rightarrow> bool" where
+definition service_invariant :: "'task service_state \<Rightarrow> bool" where
   "service_invariant service \<longleftrightarrow>
     linked initial_configuration (service_java service) (service_abstract service)
     \<and> abstract_reachable (service_abstract service)
@@ -845,7 +844,7 @@ text \<open>
 
 theorem service_java_reachable:
   assumes "service_reachable service"
-  shows "java_reachable initial_configuration initial_value (service_java service)"
+  shows "java_reachable initial_configuration (service_java service)"
   using assms
 proof induction
   case boot
@@ -879,7 +878,7 @@ theorem service_call_other_possible:
     action = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<Longrightarrow>
     java_call (service_java service) action = service_java service"
   assumes contract: "java_call (service_java service) action \<noteq> service_java service \<longrightarrow>
-    caller_contract initial_configuration initial_value (service_java service) action"
+    caller_contract initial_configuration (service_java service) action"
   shows "\<exists>next_service. service_reachable next_service
                         \<and> service_java next_service = java_call (service_java service) action"
 proof (cases "java_call (service_java service) action = service_java service")
@@ -944,11 +943,7 @@ theorem service_call_publish_possible:
                                 new_config
                                 previous_config"
   assumes changed: "java_call (service_java service) action \<noteq> service_java service"
-  assumes contract: "caller_contract
-                         initial_configuration
-                         initial_value
-                         (service_java service)
-                         action"
+  assumes contract: "caller_contract initial_configuration (service_java service) action"
   assumes fresh: "task \<in> invoked (client_of service) - executed (client_of service)"
   assumes applied: "new_value = update task (last_accepted_value (java_memory (service_java service) leader))"
   shows "\<exists>next_service. service_reachable next_service
@@ -1014,7 +1009,7 @@ text \<open>
 lemma node_value:
   assumes link: "linked initial_configuration java abstract_state"
   assumes reach: "abstract_reachable abstract_state"
-  assumes published: "values_published initial_value java"
+  assumes published: "values_published java"
   assumes zero: "value_at position_zero = initial_value"
   assumes messages: "\<forall>destination request published_value.
     Publish_Msg destination request published_value \<in> java_messages java \<longrightarrow>
@@ -1038,7 +1033,6 @@ proof -
   have tip: "normalized (last_accepted_position ?memory) = position_of_tip_of ?accepted"
     by (rule node_linkD(4)[OF node_link])
   from published have pair: "published_pair
-                                 initial_value
                                  (java_messages java)
                                  (last_accepted_position ?memory)
                                  (last_accepted_value ?memory)"
@@ -1094,7 +1088,7 @@ text \<open>
   to the value that the leader computed it from, and that value is the value of the history that the request extends.
 \<close>
 
-definition message_values :: "('task, 'v) service_state \<Rightarrow> bool" where
+definition message_values :: "'task service_state \<Rightarrow> bool" where
   "message_values service \<longleftrightarrow>
     (\<forall>destination request value.
       Publish_Msg destination request value \<in> java_messages (service_java service) \<longrightarrow>
@@ -1108,9 +1102,9 @@ definition message_values :: "('task, 'v) service_state \<Rightarrow> bool" wher
                        \<or> (\<exists>other_destination other_value.
               Publish_Msg other_destination (hd parent) other_value \<in> java_messages (service_java service)))))"
 
-definition value_invariant :: "('task, 'v) service_state \<Rightarrow> bool" where
+definition value_invariant :: "'task service_state \<Rightarrow> bool" where
   "value_invariant service \<longleftrightarrow>
-    values_published initial_value (service_java service)
+    values_published (service_java service)
     \<and> service_value_at service position_zero = initial_value
     \<and> message_values service"
 
@@ -1126,7 +1120,7 @@ lemma value_invariant_boot:
     service_depends_on = (\<lambda>_. {})
   \<rparr>"
   unfolding value_invariant_def message_values_def
-  using values_published_initial[of initial_value] by (simp add: java_initial_def)
+  using values_published_initial by (simp add: java_initial_def)
 
 lemma value_invariant_invoke:
   assumes "value_invariant service"
@@ -1152,7 +1146,7 @@ lemma value_invariant_move:
     action = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<Longrightarrow>
     java_call (service_java service) action = service_java service"
   assumes contract: "java_call (service_java service) action \<noteq> service_java service \<longrightarrow>
-    caller_contract initial_configuration initial_value (service_java service) action"
+    caller_contract initial_configuration (service_java service) action"
   assumes step: "abstract_moves initial_configuration (service_abstract service) next_abstract"
   shows "value_invariant (service_move
                               service
@@ -1163,15 +1157,15 @@ proof -
     using abstract_moves_grows[OF step] unfolding grows_def by blast
   have mono: "java_messages (service_java service) \<subseteq> java_messages (java_call (service_java service) action)"
     by (rule call_messages_mono)
-  from value_inv have published: "values_published initial_value (service_java service)"
+  from value_inv have published: "values_published (service_java service)"
     and zero: "service_value_at service position_zero = initial_value"
     and messages: "message_values service" unfolding value_invariant_def by blast+
   show ?thesis unfolding value_invariant_def
   proof (intro conjI)
-    show "values_published initial_value (service_java (service_move
-                                                            service
-                                                            (java_call (service_java service) action)
-                                                            next_abstract))"
+    show "values_published (service_java (service_move
+                                              service
+                                              (java_call (service_java service) action)
+                                              next_abstract))"
       using values_published_call[OF published contract] by simp
     show "service_value_at (service_move
                                 service
@@ -1260,11 +1254,7 @@ lemma value_invariant_publish:
                                 new_config
                                 previous_config"
   assumes changed: "java_call (service_java service) action \<noteq> service_java service"
-  assumes contract: "caller_contract
-                         initial_configuration
-                         initial_value
-                         (service_java service)
-                         action"
+  assumes contract: "caller_contract initial_configuration (service_java service) action"
   assumes link: "linked
                      initial_configuration
                      (java_call (service_java service) action)
@@ -1304,7 +1294,7 @@ proof -
     and old_reach: "abstract_reachable ?abstract"
     unfolding service_invariant_def by blast+
   have next_reach: "abstract_reachable next_abstract" by (rule abstract_reachable.advance[OF old_reach step])
-  from value_inv have published: "values_published initial_value ?java"
+  from value_inv have published: "values_published ?java"
     and zero: "service_value_at service position_zero = initial_value"
     and messages: "message_values service" unfolding value_invariant_def by blast+
   have master: "node_role ?leader_memory = Master_Eligible" using contract action by (simp add: Let_def)
@@ -1346,7 +1336,7 @@ proof -
   have mono: "java_messages ?java \<subseteq> java_messages (java_call ?java action)" by (rule call_messages_mono)
   show ?thesis unfolding value_invariant_def
   proof (intro conjI)
-    show "values_published initial_value (service_java ?next)"
+    show "values_published (service_java ?next)"
       using values_published_call[OF published, of action initial_configuration] contract by simp
     show "service_value_at ?next position_zero = initial_value" using zero not_zero by simp
     show "message_values ?next" unfolding message_values_def
@@ -1593,7 +1583,7 @@ proof -
     and link: "linked initial_configuration (service_java service) (service_abstract service)"
     unfolding service_invariant_def by blast+
   from service_reachable_value_invariant[OF running]
-  have published: "values_published initial_value (service_java service)"
+  have published: "values_published (service_java service)"
     and zero: "service_value_at service position_zero = initial_value"
     and messages: "message_values service" unfolding value_invariant_def by blast+
   have old_messages: "\<forall>destination request published_value.

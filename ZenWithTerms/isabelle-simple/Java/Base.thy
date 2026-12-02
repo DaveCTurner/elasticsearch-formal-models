@@ -15,6 +15,16 @@ text \<open>
 datatype role = Master_Eligible | Data_Only | Coordinating_Only
 
 text \<open>
+  The cluster states that nodes accept and publish, which the protocol never inspects, and the
+  state with which every node starts: the empty cluster state that a node that reads an empty disk
+  has. The type is opaque, and nothing is known about its values except that this one exists.
+\<close>
+
+typedecl cluster_state
+
+axiomatization initial_value :: cluster_state
+
+text \<open>
   The messages that nodes exchange. Each corresponds to a Java object:
   \<open>Join_Msg\<close> to \<open>Join\<close>, \<open>Publish_Msg\<close> to \<open>PublishRequest\<close>,
   \<open>Response_Msg\<close> to \<open>PublishResponse\<close> and \<open>Commit_Msg\<close> to
@@ -34,9 +44,9 @@ text \<open>
   separate message field and is never changed by message delivery. A position is a term and a version.
 \<close>
 
-datatype 'v message =
+datatype message =
     Join_Msg node role node nat position
-  | Publish_Msg node publication 'v
+  | Publish_Msg node publication cluster_state
   | Response_Msg node role node position
   | Commit_Msg node node position
 
@@ -46,10 +56,10 @@ text \<open>
   affected by the transient fields of \<open>CoordinationState\<close>.
 \<close>
 
-record 'v node_disk_state =
+record node_disk_state =
   disk_term :: nat
   disk_position :: position
-  disk_value :: 'v
+  disk_value :: cluster_state
   disk_accepted_configuration :: config
   disk_committed_configuration :: config
 
@@ -77,10 +87,10 @@ text \<open>
   \<open>startup_disk\<close> to say what the abstract node is, and says how the disk may advance beyond it.
 \<close>
 
-record 'v node_memory_state =
+record node_memory_state =
   current_term :: nat
   last_accepted_position :: position
-  last_accepted_value :: 'v
+  last_accepted_value :: cluster_state
   last_accepted_configuration :: config
   last_committed_configuration :: config
   join_votes :: "node set"
@@ -93,8 +103,8 @@ record 'v node_memory_state =
   term_queued :: bool
   state_queued :: bool
   claimed_term :: "nat option"
-  claimed_state :: "(position \<times> 'v) option"
-  startup_disk :: "'v node_disk_state"
+  claimed_state :: "(position \<times> cluster_state) option"
+  startup_disk :: "node_disk_state"
 
 text \<open>
   A node that is not master-eligible but holds data persists its term and its last accepted state
@@ -114,7 +124,7 @@ definition stale_config :: config where
 lemma stale_config_nonempty[simp]: "stale_config \<noteq> {}" "{} \<noteq> stale_config"
   by (simp_all add: stale_config_def)
 
-definition disk_of :: "'v node_memory_state \<Rightarrow> 'v node_disk_state" where
+definition disk_of :: "node_memory_state \<Rightarrow> node_disk_state" where
   "disk_of node_memory_state =
     \<lparr>
       disk_term                    = current_term node_memory_state,
@@ -131,11 +141,11 @@ text \<open>
   state is only queued if the commit changes the metadata, and the model has no cluster UUID.
 \<close>
 
-definition queue_term :: "'v node_memory_state \<Rightarrow> 'v node_memory_state" where
+definition queue_term :: "node_memory_state \<Rightarrow> node_memory_state" where
   "queue_term node_memory_state =
     (if node_role node_memory_state = Data_Only then node_memory_state\<lparr>term_queued := True\<rparr> else node_memory_state)"
 
-definition queue_state :: "'v node_memory_state \<Rightarrow> 'v node_memory_state" where
+definition queue_state :: "node_memory_state \<Rightarrow> node_memory_state" where
   "queue_state node_memory_state =
     (if node_role node_memory_state = Data_Only then node_memory_state\<lparr>state_queued := True\<rparr> else node_memory_state)"
 
@@ -174,7 +184,7 @@ text \<open>
   publication request is its term and version.
 \<close>
 
-abbreviation last_published_position :: "'v node_memory_state \<Rightarrow> position" where
+abbreviation last_published_position :: "node_memory_state \<Rightarrow> position" where
   "last_published_position node_memory_state \<equiv>
     \<lparr>
       position_term    = current_term node_memory_state,

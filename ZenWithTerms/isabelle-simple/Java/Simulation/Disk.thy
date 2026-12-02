@@ -219,7 +219,7 @@ text \<open>
 \<close>
 
 definition catch_up ::
-  "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> 'v node_disk_state \<Rightarrow> 'v node_disk_state \<Rightarrow> abstract_state" where
+  "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> abstract_state" where
   "catch_up initial_configuration abstract_state node startup disk_node =
     (if normalized (disk_position disk_node) = normalized (disk_position startup)
      then advance_term abstract_state node (disk_term disk_node)
@@ -462,7 +462,6 @@ begin
 lemma simulate_set_initial_state:
   assumes contract: "caller_contract
                          initial_configuration
-                         initial_value
                          state
                          (Java_Set_Initial_State
                               node
@@ -588,39 +587,33 @@ text \<open>
 \<close>
 
 lemma simulate_restart_node:
-  assumes contract: "caller_contract
-                         initial_configuration
-                         initial_value
-                         state
-                         (Java_Restart node new_role new_value)"
+  assumes contract: "caller_contract initial_configuration state (Java_Restart node new_role)"
   shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
                                \<and> linked
                                      initial_configuration
-                                     (java_call state (Java_Restart node new_role new_value))
+                                     (java_call state (Java_Restart node new_role))
                                      next_abstract_state
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof (cases "java_decommissioned state node")
   case True
-  then have "java_call state (Java_Restart node new_role new_value) = state" by simp
+  then have "java_call state (Java_Restart node new_role) = state" by simp
   then show ?thesis using link by (intro exI[of _ abstract_state]) simp
 next
   case alive: False
   let ?old_view = "disk_view state node"
-  let ?old_disk = "if java_started state node then java_disk state node else empty_disk initial_value"
+  let ?old_disk = "if java_started state node then java_disk state node else empty_disk"
   let ?startup = "disk_of ?old_view"
   let ?new_disk = "if disk_term ?old_disk = 0 \<and> new_role = Coordinating_Only
-             then empty_disk initial_value else ?old_disk"
+             then empty_disk else ?old_disk"
   let ?disk_node_state = "memory_of_disk new_role ?new_disk"
-  let ?new_memory = "(memory_of_disk new_role (if new_role = Coordinating_Only then empty_disk initial_value else ?new_disk))
+  let ?new_memory = "(memory_of_disk new_role (if new_role = Coordinating_Only then empty_disk else ?new_disk))
                      \<lparr>startup_disk := ?new_disk\<rparr>"
-  from contract have new_value: "new_value = initial_value" by simp
-  have call_result: "java_call state (Java_Restart node new_role new_value)
+  have call_result: "java_call state (Java_Restart node new_role)
                      = java_set state node (?new_disk) (?new_memory)"
-    using new_value alive by (simp add: Let_def)
+    using alive by (simp add: Let_def)
   obtain new_state where new_state_def: "new_state = java_call state (Java_Restart
                                                                           node
-                                                                          new_role
-                                                                          new_value)" by simp
+                                                                          new_role)" by simp
   have new_state_eq: "new_state = java_set state node (?new_disk) (?new_memory)"
     using call_result new_state_def by simp
   have nl: "node_link initial_configuration abstract_state node ?old_view" by (rule linkedD(1)[OF link alive])
@@ -828,11 +821,7 @@ text \<open>
 \<close>
 
 lemma simulate_claim_persist:
-  assumes contract: "caller_contract
-                         initial_configuration
-                         initial_value
-                         state
-                         (Java_Claim_Persist node)"
+  assumes contract: "caller_contract initial_configuration state (Java_Claim_Persist node)"
   shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state
                                 \<or> abstract_model.transition
                                       initial_configuration
@@ -935,11 +924,7 @@ next
 qed
 
 lemma simulate_persist_term:
-  assumes contract: "caller_contract
-                         initial_configuration
-                         initial_value
-                         state
-                         (Java_Persist_Term node)"
+  assumes contract: "caller_contract initial_configuration state (Java_Persist_Term node)"
   shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state
                                 \<or> abstract_model.transition
                                       initial_configuration
@@ -1019,11 +1004,7 @@ next
 qed
 
 lemma simulate_persist_state:
-  assumes contract: "caller_contract
-                         initial_configuration
-                         initial_value
-                         state
-                         (Java_Persist_State node)"
+  assumes contract: "caller_contract initial_configuration state (Java_Persist_State node)"
   shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state
                                 \<or> abstract_model.transition
                                       initial_configuration

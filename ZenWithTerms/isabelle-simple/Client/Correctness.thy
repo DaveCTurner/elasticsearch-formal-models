@@ -160,7 +160,7 @@ lemma register_call:
     action = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<Longrightarrow>
     java_call (service_java run) action = service_java run"
   assumes "java_call (service_java run) action \<noteq> service_java run \<longrightarrow>
-    caller_contract initial_configuration initial_value (service_java run) action"
+    caller_contract initial_configuration (service_java run) action"
   assumes "linked initial_configuration (java_call (service_java run) action) next_abstract"
   assumes "abstract_moves initial_configuration (service_abstract run) next_abstract"
   assumes "publications_sent next_abstract = publications_sent (service_abstract run)"
@@ -184,7 +184,7 @@ lemma register_publish:
   assumes "action
            = Java_Handle_Client_Value leader new_term version new_value new_config previous_config"
   assumes "java_call (service_java run) action \<noteq> service_java run"
-  assumes "caller_contract initial_configuration initial_value (service_java run) action"
+  assumes "caller_contract initial_configuration (service_java run) action"
   assumes "linked initial_configuration (java_call (service_java run) action) next_abstract"
   assumes "transition (service_abstract run) next_abstract"
   assumes "new_history \<notin> publications_sent (service_abstract run)"

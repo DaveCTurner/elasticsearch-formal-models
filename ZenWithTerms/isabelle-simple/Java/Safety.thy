@@ -27,16 +27,15 @@ text \<open>
   The theorems are in the locale \<open>java_run\<close>, which fixes a reachable Java state \<open>state\<close>.
 \<close>
 
-definition java_committed :: "'v java_state \<Rightarrow> publication \<Rightarrow> bool" where
+definition java_committed :: "java_state \<Rightarrow> publication \<Rightarrow> bool" where
   "java_committed state request \<longleftrightarrow>
     (\<exists>leader destination.
       Commit_Msg leader destination (publication_position request) \<in> java_messages state)"
 
 locale java_run =
   fixes initial_configuration :: config
-  fixes initial_value :: 'v
-  fixes state :: "'v java_state"
-  assumes reach: "java_reachable initial_configuration initial_value state"
+  fixes state :: "java_state"
+  assumes reach: "java_reachable initial_configuration state"
 begin
 
 text \<open>
@@ -70,7 +69,7 @@ text \<open>
   some node.
 \<close>
 
-definition is_Published :: "publication \<Rightarrow> 'v \<Rightarrow> bool" where
+definition is_Published :: "publication \<Rightarrow> cluster_state \<Rightarrow> bool" where
   "is_Published request value \<longleftrightarrow>
     (\<exists>destination. Publish_Msg destination request value \<in> java_messages state)"
 

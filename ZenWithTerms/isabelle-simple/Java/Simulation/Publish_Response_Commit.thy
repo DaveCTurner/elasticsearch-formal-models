@@ -20,7 +20,6 @@ lemma quorum_votes_nonempty:
 lemma simulate_handle_publish_response:
   assumes contract: "caller_contract
                          initial_configuration
-                         initial_value
                          state
                          (Java_Handle_Publish_Response voter voter_role leader position)"
   shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state
@@ -159,7 +158,6 @@ qed
 lemma simulate_handle_commit:
   assumes contract: "caller_contract
                          initial_configuration
-                         initial_value
                          state
                          (Java_Handle_Commit node leader position)"
   shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state

@@ -88,7 +88,7 @@ text \<open>
   its last published position and configuration.
 \<close>
 
-definition known_tip :: "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> 'v node_memory_state \<Rightarrow> bool" where
+definition known_tip :: "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> node_memory_state \<Rightarrow> bool" where
   "known_tip initial_configuration abstract_state node node_memory_state \<longleftrightarrow>
     (term_of_tip_of (abstract_model.current_published_history abstract_state node) < current_term node_memory_state
      \<and> abstract_model.current_published_history abstract_state node = publications_accepted abstract_state node
@@ -128,7 +128,7 @@ text \<open>
   transient state of the node.
 \<close>
 
-definition persisted_link :: "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> 'v node_memory_state \<Rightarrow> bool" where
+definition persisted_link :: "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> node_memory_state \<Rightarrow> bool" where
   "persisted_link initial_configuration abstract_state node node_memory_state \<longleftrightarrow>
     current_term node_memory_state = current_term_of abstract_state node
     \<and> normalized (last_accepted_position node_memory_state) = position_of_tip_of (publications_accepted abstract_state node)
@@ -143,7 +143,7 @@ definition persisted_link :: "config \<Rightarrow> abstract_state \<Rightarrow> 
            (if last_committed_configuration node_memory_state = {} then initial_configuration
             else last_committed_configuration node_memory_state))"
 
-definition transient_link :: "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> 'v node_memory_state \<Rightarrow> bool" where
+definition transient_link :: "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> node_memory_state \<Rightarrow> bool" where
   "transient_link initial_configuration abstract_state node node_memory_state \<longleftrightarrow>
     (node_role node_memory_state = Master_Eligible \<longrightarrow>
       (started_join_since_last_reboot node_memory_state \<longrightarrow> 0 < current_term_of abstract_state node
@@ -167,7 +167,7 @@ definition transient_link :: "config \<Rightarrow> abstract_state \<Rightarrow> 
     \<and> (node_role node_memory_state = Master_Eligible
        \<or> join_votes node_memory_state = {} \<and> publish_votes node_memory_state = {})"
 
-definition node_link :: "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> 'v node_memory_state \<Rightarrow> bool" where
+definition node_link :: "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> node_memory_state \<Rightarrow> bool" where
   "node_link initial_configuration abstract_state node node_memory_state \<longleftrightarrow>
     persisted_link initial_configuration abstract_state node node_memory_state
     \<and> transient_link initial_configuration abstract_state node node_memory_state"
@@ -304,7 +304,7 @@ text \<open>
   position (\<open>wire_unique\<close>).
 \<close>
 
-fun wire_link :: "abstract_state \<Rightarrow> 'v message \<Rightarrow> bool" where
+fun wire_link :: "abstract_state \<Rightarrow> message \<Rightarrow> bool" where
   "wire_link abstract_state (Join_Msg voter voter_role candidate join_term voter_position) =
     (voter_role = Master_Eligible \<longrightarrow>
       (voter, candidate, join_term, normalized voter_position) \<in> joins_sent abstract_state)"
@@ -326,7 +326,7 @@ text \<open>
   value.
 \<close>
 
-definition wire_unique :: "'v message set \<Rightarrow> bool" where
+definition wire_unique :: "message set \<Rightarrow> bool" where
   "wire_unique msgs \<longleftrightarrow>
     (\<forall>destination destination'
                       request
@@ -351,7 +351,7 @@ text \<open>
   in its current term, and its term only grows.
 \<close>
 
-definition memory_link :: "abstract_state \<Rightarrow> 'v node_memory_state \<Rightarrow> 'v node_memory_state \<Rightarrow> bool" where
+definition memory_link :: "abstract_state \<Rightarrow> node_memory_state \<Rightarrow> node_memory_state \<Rightarrow> bool" where
   "memory_link abstract_state disk_node memory_node \<longleftrightarrow>
     (position_term (last_accepted_position memory_node) = 0
      \<or> (\<exists>publication_history\<in>publications_sent abstract_state. position_of_tip_of publication_history = last_accepted_position memory_node))
@@ -377,7 +377,7 @@ text \<open>
   may have written to disk since the startup is the business of \<open>disk_link\<close>.
 \<close>
 
-definition disk_view :: "'v java_state \<Rightarrow> node \<Rightarrow> 'v node_memory_state" where
+definition disk_view :: "java_state \<Rightarrow> node \<Rightarrow> node_memory_state" where
   "disk_view state node =
     (if node_role (java_memory state node) = Master_Eligible
      then java_memory state node
@@ -425,7 +425,7 @@ text \<open>
     wrote the position at startup again).
 \<close>
 
-definition disk_catch_up :: "abstract_state \<Rightarrow> 'v node_disk_state \<Rightarrow> 'v node_disk_state \<Rightarrow> bool" where
+definition disk_catch_up :: "abstract_state \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
   "disk_catch_up abstract_state startup disk_node \<longleftrightarrow>
     disk_term startup \<le> disk_term disk_node
     \<and> position_term (disk_position disk_node) \<le> disk_term disk_node
@@ -464,7 +464,7 @@ text \<open>
     startup, it is from a term that is no earlier than the term at startup.
 \<close>
 
-definition claimed_term_link :: "'v node_memory_state \<Rightarrow> 'v node_disk_state \<Rightarrow> bool" where
+definition claimed_term_link :: "node_memory_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
   "claimed_term_link memory_node disk_node \<longleftrightarrow>
     (case claimed_term memory_node of
        None \<Rightarrow> True
@@ -475,7 +475,7 @@ definition claimed_term_link :: "'v node_memory_state \<Rightarrow> 'v node_disk
         current_term memory_node \<le> disk_term disk_node)"
 
 definition claimed_state_link ::
-  "abstract_state \<Rightarrow> 'v node_memory_state \<Rightarrow> 'v node_disk_state \<Rightarrow> bool" where
+  "abstract_state \<Rightarrow> node_memory_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
   "claimed_state_link abstract_state memory_node disk_node \<longleftrightarrow>
     (case claimed_state memory_node of
        None \<Rightarrow> True
@@ -490,7 +490,7 @@ definition claimed_state_link ::
        \<and> (normalized claimed_position = normalized (disk_position (startup_disk memory_node))
           \<or> disk_term (startup_disk memory_node) \<le> position_term claimed_position))"
 
-definition disk_link :: "abstract_state \<Rightarrow> 'v node_memory_state \<Rightarrow> 'v node_disk_state \<Rightarrow> bool" where
+definition disk_link :: "abstract_state \<Rightarrow> node_memory_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
   "disk_link abstract_state memory_node disk_node \<longleftrightarrow>
     (node_role memory_node = Coordinating_Only \<longrightarrow> disk_node = startup_disk memory_node)
     \<and> (node_role memory_node = Data_Only \<longrightarrow>
@@ -518,7 +518,7 @@ text \<open>
     in-memory state (\<open>disk_link\<close>).
 \<close>
 
-definition linked :: "config \<Rightarrow> 'v java_state \<Rightarrow> abstract_state \<Rightarrow> bool" where
+definition linked :: "config \<Rightarrow> java_state \<Rightarrow> abstract_state \<Rightarrow> bool" where
   "linked initial_configuration state abstract_state \<longleftrightarrow>
     (\<forall>node. \<not> java_decommissioned state node \<longrightarrow>
         node_link initial_configuration abstract_state node (disk_view state node))
@@ -1071,7 +1071,7 @@ text \<open>
 \<close>
 
 locale simulation =
-  fixes initial_configuration :: config and state :: "'v java_state" and abstract_state :: abstract_state
+  fixes initial_configuration :: config and state :: "java_state" and abstract_state :: abstract_state
   assumes boot: "initial_configuration \<noteq> {}"
   assumes reach: "abstract_model.abstract_reachable initial_configuration abstract_state"
   assumes link: "linked initial_configuration state abstract_state"

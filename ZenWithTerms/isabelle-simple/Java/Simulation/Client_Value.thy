@@ -14,7 +14,6 @@ begin
 lemma simulate_handle_client_value:
   assumes contract: "caller_contract
                          initial_configuration
-                         initial_value
                          state
                          (Java_Handle_Client_Value
                               leader

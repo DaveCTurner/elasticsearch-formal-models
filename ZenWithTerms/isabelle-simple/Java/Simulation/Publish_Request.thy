@@ -14,7 +14,6 @@ text \<open>
 lemma publish_request_simulation:
   assumes contract: "caller_contract
                          initial_configuration
-                         initial_value
                          state
                          (Java_Handle_Publish_Request node request new_value)"
   shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state
@@ -482,7 +481,6 @@ qed
 lemma simulate_handle_publish_request:
   assumes "caller_contract
                initial_configuration
-               initial_value
                state
                (Java_Handle_Publish_Request node request new_value)"
   shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state
