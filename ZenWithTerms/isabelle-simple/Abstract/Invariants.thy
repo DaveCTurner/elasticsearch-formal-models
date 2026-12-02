@@ -981,7 +981,7 @@ proof -
   then show "published_after_election" "published_chain" by blast+
 qed
 
-lemma election_accepted_history_older:
+lemma accepted_term_before_current_term:
   assumes accepted_published: "accepted_history_published"
   assumes accepted_current: "accepted_term_current"
   assumes one_candidate: "join_one_candidate_per_term"
@@ -1022,7 +1022,7 @@ proof (induction rule: dynamic_reachable_induct_steps)
   case (win_election old_state new_state candidate voters)
   have base: "term_of_tip_of (publications_accepted old_state candidate) < current_term_of old_state candidate"
     using win_election
-    by (metis single_state.election_accepted_history_older single_state.reachable_accepted_history_published single_state.reachable_accepted_term_current
+    by (metis single_state.accepted_term_before_current_term single_state.reachable_accepted_history_published single_state.reachable_accepted_term_current
               single_state.reachable_join_one_candidate_per_term single_state.reachable_published_voted_quorum single_state.reachable_published_after_election)
   from win_election base show ?case unfolding single_state.election_history_older_def
     by (fastforce split: if_splits)

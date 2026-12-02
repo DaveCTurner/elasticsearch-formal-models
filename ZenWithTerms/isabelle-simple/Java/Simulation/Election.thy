@@ -509,7 +509,7 @@ proof -
           < current_term_of abstract_state candidate"
       proof -
         show ?thesis
-          by (rule single_state.election_accepted_history_older[OF single_state.reachable_accepted_history_published[OF reach]
+          by (rule single_state.accepted_term_before_current_term[OF single_state.reachable_accepted_history_published[OF reach]
             single_state.reachable_accepted_term_current[OF reach]
             single_state.reachable_join_one_candidate_per_term[OF reach]
             single_state.reachable_published_voted_quorum[OF reach]
