@@ -17,33 +17,18 @@ definition published_pair :: "'v \<Rightarrow> 'v message set \<Rightarrow> posi
     \<or> (\<exists>destination request. Publish_Msg destination request value \<in> messages
                              \<and> publication_position request = position)"
 
-text \<open>
-  A node that is not master-eligible replaces its state on disk by one that has the initial value at its old position,
-  with the stale marker in place of the configurations (\<open>java_replace_persisted\<close>). Nobody reads the value of a state
-  that has the stale marker as its last accepted configuration, because it cannot win an election, and it can only
-  stop having it by accepting a publication, whose value is published. So the invariant only constrains the states
-  that do not have the stale marker.
-\<close>
-
-definition published_unless_stale ::
-  "'v \<Rightarrow> 'v message set \<Rightarrow> position \<Rightarrow> 'v \<Rightarrow> config \<Rightarrow> bool" where
-  "published_unless_stale initial_value messages position value configuration \<longleftrightarrow>
-    published_pair initial_value messages position value \<or> configuration = stale_config"
-
 definition values_published :: "'v \<Rightarrow> 'v java_state \<Rightarrow> bool" where
   "values_published initial_value state \<longleftrightarrow>
-    (\<forall>node. published_unless_stale
+    (\<forall>node. published_pair
                 initial_value
                 (java_messages state)
                 (last_accepted_position (java_memory state node))
                 (last_accepted_value (java_memory state node))
-                (last_accepted_configuration (java_memory state node))
-            \<and> published_unless_stale
+            \<and> published_pair
                   initial_value
                   (java_messages state)
                   (disk_position (java_disk state node))
-                  (disk_value (java_disk state node))
-                  (disk_accepted_configuration (java_disk state node)))"
+                  (disk_value (java_disk state node)))"
 
 lemma published_pair_mono:
   assumes "published_pair initial_value messages position value"
@@ -51,52 +36,41 @@ lemma published_pair_mono:
   shows "published_pair initial_value more_messages position value"
   using assms unfolding published_pair_def by blast
 
-lemma published_unless_stale_mono:
-  assumes "published_unless_stale initial_value messages position value configuration"
-  assumes "messages \<subseteq> more_messages"
-  shows "published_unless_stale initial_value more_messages position value configuration"
-  using assms unfolding published_unless_stale_def by (blast intro: published_pair_mono)
-
 lemma java_put_values:
   assumes ok: "values_published initial_value state"
-  assumes new: "published_unless_stale
+  assumes new: "published_pair
                     initial_value
                     (java_messages state \<union> new_messages)
                     (last_accepted_position new_memory)
-                    (last_accepted_value new_memory)
-                    (last_accepted_configuration new_memory)"
+                    (last_accepted_value new_memory)"
   shows "values_published initial_value (java_put state node condition new_memory new_messages)"
 proof (cases condition)
   case False
   then show ?thesis using ok by (simp add: java_put_def)
 next
   case True
-  have mono: "java_messages state \<subseteq> java_messages state \<union> new_messages" by blast
   show ?thesis unfolding values_published_def
   proof
     fix other
-    have old_memory: "published_unless_stale
-                          initial_value
-                          (java_messages state \<union> new_messages)
-                          (last_accepted_position (java_memory state other))
-                          (last_accepted_value (java_memory state other))
-                          (last_accepted_configuration (java_memory state other))"
-      using ok unfolding values_published_def by (blast intro: published_unless_stale_mono[OF _ mono])
-    have old_disk: "published_unless_stale
-                        initial_value
-                        (java_messages state \<union> new_messages)
-                        (disk_position (java_disk state other))
-                        (disk_value (java_disk state other))
-                        (disk_accepted_configuration (java_disk state other))"
-      using ok unfolding values_published_def by (blast intro: published_unless_stale_mono[OF _ mono])
-    have new_disk: "published_unless_stale
+    have mono: "java_messages state \<subseteq> java_messages state \<union> new_messages" by blast
+    from ok have old: "published_pair
+                           initial_value
+                           (java_messages state)
+                           (last_accepted_position (java_memory state other))
+                           (last_accepted_value (java_memory state other))
+                       \<and> published_pair
+                             initial_value
+                             (java_messages state)
+                             (disk_position (java_disk state other))
+                             (disk_value (java_disk state other))"
+      unfolding values_published_def by blast
+    have disk_new: "published_pair
                         initial_value
                         (java_messages state \<union> new_messages)
                         (disk_position (disk_of new_memory))
-                        (disk_value (disk_of new_memory))
-                        (disk_accepted_configuration (disk_of new_memory))"
+                        (disk_value (disk_of new_memory))"
       using new by (simp add: disk_of_def)
-    show "published_unless_stale
+    show "published_pair
               initial_value
               (java_messages (java_put state node condition new_memory new_messages))
               (last_accepted_position (java_memory (java_put
@@ -111,45 +85,25 @@ next
                                                      condition
                                                      new_memory
                                                      new_messages) other))
-              (last_accepted_configuration (java_memory (java_put
-                                                             state
-                                                             node
-                                                             condition
-                                                             new_memory
-                                                             new_messages) other))
-          \<and> published_unless_stale
+          \<and> published_pair
                 initial_value
                 (java_messages (java_put state node condition new_memory new_messages))
                 (disk_position (java_disk (java_put state node condition new_memory new_messages) other))
-                (disk_value (java_disk (java_put state node condition new_memory new_messages) other))
-                (disk_accepted_configuration (java_disk (java_put
-                                                             state
-                                                             node
-                                                             condition
-                                                             new_memory
-                                                             new_messages) other))"
-      using True old_memory old_disk new new_disk
+                (disk_value (java_disk (java_put state node condition new_memory new_messages) other))"
+      using True old new disk_new published_pair_mono[OF _ mono]
       by (cases "other = node") (simp_all add: java_put_def)
   qed
 qed
 
-lemma values_published_replace:
-  assumes ok: "values_published initial_value state"
-  assumes new: "published_unless_stale
-                    initial_value
-                    (java_messages state)
-                    (last_accepted_position new_memory)
-                    (last_accepted_value new_memory)
-                    (last_accepted_configuration new_memory)"
-  shows "values_published
-             initial_value
-             (java_replace_persisted state node new_value startup_term startup_position new_memory)"
-  using ok new
-  unfolding values_published_def java_replace_persisted_def published_unless_stale_def
-  by (auto split: if_splits)
+lemma queue_accepted[simp]:
+  "last_accepted_position (queue_term node_memory_state) = last_accepted_position node_memory_state"
+  "last_accepted_value (queue_term node_memory_state) = last_accepted_value node_memory_state"
+  "last_accepted_position (queue_state node_memory_state) = last_accepted_position node_memory_state"
+  "last_accepted_value (queue_state node_memory_state) = last_accepted_value node_memory_state"
+  by (simp_all add: queue_term_def queue_state_def)
 
 lemma values_published_initial: "values_published initial_value (java_initial initial_value versions)"
-  by (simp add: values_published_def published_unless_stale_def published_pair_def java_initial_def)
+  by (simp add: values_published_def published_pair_def java_initial_def)
 
 lemma values_published_call:
   assumes ok: "values_published initial_value state"
@@ -165,70 +119,68 @@ proof (cases "java_call state action = state")
 next
   case False
   with contract have contract: "caller_contract initial_configuration initial_value state action" by simp
-  have old_memory: "\<And>node. published_unless_stale
-                               initial_value
-                               (java_messages state)
-                               (last_accepted_position (java_memory state node))
-                               (last_accepted_value (java_memory state node))
-                               (last_accepted_configuration (java_memory state node))"
-    and old_disk: "\<And>node. published_unless_stale
-                              initial_value
-                              (java_messages state)
-                              (disk_position (java_disk state node))
-                              (disk_value (java_disk state node))
-                              (disk_accepted_configuration (java_disk state node))"
-    using ok unfolding values_published_def by blast+
-  have unchanged: "\<And>node new_messages. published_unless_stale
-                                           initial_value
-                                           (java_messages state \<union> new_messages)
-                                           (last_accepted_position (java_memory state node))
-                                           (last_accepted_value (java_memory state node))
-                                           (last_accepted_configuration (java_memory state node))"
-    using old_memory by (blast intro: published_unless_stale_mono)
+  have old: "\<And>node. published_pair
+                        initial_value
+                        (java_messages state)
+                        (last_accepted_position (java_memory state node))
+                        (last_accepted_value (java_memory state node))
+                    \<and> published_pair
+                          initial_value
+                          (java_messages state)
+                          (disk_position (java_disk state node))
+                          (disk_value (java_disk state node))"
+    using ok unfolding values_published_def by blast
+  have oldu: "\<And>node new_messages. published_pair
+                                      initial_value
+                                      (java_messages state \<union> new_messages)
+                                      (last_accepted_position (java_memory state node))
+                                      (last_accepted_value (java_memory state node))"
+    using old by (blast intro: published_pair_mono)
   show ?thesis
   proof (cases action)
     case (Java_Set_Initial_State node initial_position new_value initial_accepted_config initial_committed_config)
     then have "position_term initial_position = 0" "new_value = initial_value"
       using contract by (auto simp: Let_def)
     then show ?thesis unfolding Java_Set_Initial_State java_call.simps Let_def
-      by (intro java_put_values[OF ok]) (simp add: published_unless_stale_def published_pair_def)
+      by (intro java_put_values[OF ok]) (simp add: published_pair_def)
   next
     case (Java_Handle_Start_Join voter candidate new_term)
     show ?thesis unfolding Java_Handle_Start_Join java_call.simps Let_def
-      by (rule java_put_values[OF ok]) (simp, rule published_unless_stale_mono[OF old_memory], blast)
+      by (rule java_put_values[OF ok]) (simp, rule published_pair_mono[OF old[THEN conjunct1]], blast)
   next
     case (Java_Handle_Join voter voter_role candidate join_term voter_position)
     show ?thesis unfolding Java_Handle_Join java_call.simps Let_def
-      by (rule java_put_values[OF ok]) (simp, rule published_unless_stale_mono[OF old_memory], blast)
+      by (rule java_put_values[OF ok]) (simp, rule published_pair_mono[OF old[THEN conjunct1]], blast)
   next
     case (Java_Handle_Client_Value leader new_term version new_value new_config previous_config)
     show ?thesis unfolding Java_Handle_Client_Value java_call.simps Let_def
-      by (rule java_put_values[OF ok]) (simp, rule published_unless_stale_mono[OF old_memory], blast)
+      by (rule java_put_values[OF ok]) (simp, rule published_pair_mono[OF old[THEN conjunct1]], blast)
   next
     case (Java_Handle_Publish_Request node request new_value)
     with contract have message: "Publish_Msg node request new_value \<in> java_messages state" by simp
     show ?thesis unfolding Java_Handle_Publish_Request java_call.simps Let_def
-      by (rule java_put_values[OF ok]) (simp add: published_unless_stale_def published_pair_def, blast intro: message)
+      by (rule java_put_values[OF ok]) (simp add: published_pair_def, blast intro: message)
   next
     case (Java_Handle_Publish_Response voter voter_role leader position)
     show ?thesis unfolding Java_Handle_Publish_Response java_call.simps Let_def
-      by (rule java_put_values[OF ok]) (simp split del: if_split, rule published_unless_stale_mono[OF old_memory], rule Un_upper1)
+      by (rule java_put_values[OF ok]) (simp split del: if_split, rule published_pair_mono[OF old[THEN conjunct1]], rule Un_upper1)
   next
-    case (Java_Handle_Commit node leader position new_value)
-    let ?node_memory = "java_memory state node"
-    let ?committed = "?node_memory\<lparr>last_committed_configuration := last_accepted_configuration ?node_memory\<rparr>"
-    have put: "\<And>condition. values_published initial_value (java_put state node condition ?committed {})"
-      by (rule java_put_values[OF ok]) (simp, rule published_unless_stale_mono[OF old_memory], blast)
-    have replace: "\<And>startup_term startup_position. values_published
-        initial_value
-        (java_replace_persisted state node new_value startup_term startup_position ?committed)"
-      by (rule values_published_replace[OF ok]) (simp add: old_memory)
+    case (Java_Handle_Commit node leader position)
     show ?thesis unfolding Java_Handle_Commit java_call.simps Let_def
-      using put replace by (cases "startup_persisted ?node_memory") (auto split: prod.splits)
+      by (rule java_put_values[OF ok]) (simp, rule published_pair_mono[OF old[THEN conjunct1]], blast)
   next
     case (Java_Restart node new_role new_value)
+    with contract have new_value: "new_value = initial_value" by simp
     show ?thesis unfolding Java_Restart java_call.simps Let_def
-      using ok unfolding values_published_def by (auto simp: memory_of_disk_def)
+      using ok new_value by (auto simp: values_published_def published_pair_def memory_of_disk_def empty_disk_def)
+  next
+    case (Java_Persist_Term node)
+    show ?thesis unfolding Java_Persist_Term java_call.simps Let_def
+      using ok by (simp add: java_persist_def values_published_def)
+  next
+    case (Java_Persist_State node)
+    show ?thesis unfolding Java_Persist_State java_call.simps Let_def
+      using ok by (simp add: java_persist_def values_published_def)
   qed
 qed
 
@@ -243,7 +195,7 @@ text \<open>
 \<close>
 
 lemma call_messages_mono: "java_messages state \<subseteq> java_messages (java_call state action)"
-  by (cases action) (auto simp: java_put_def java_replace_persisted_def Let_def split: if_splits option.splits prod.splits)
+  by (cases action) (auto simp: java_put_def java_persist_def Let_def split: if_splits)
 
 lemma call_no_publish_messages:
   assumes not_publish: "\<And>leader new_term version new_value new_config previous_config.
@@ -256,7 +208,7 @@ proof (cases action)
   case (Java_Handle_Client_Value leader new_term version new_value new_config previous_config)
   with not_publish have "java_call state action = state" by blast
   with sent show ?thesis by simp
-qed (auto simp: java_put_def java_replace_persisted_def Let_def split: if_splits option.splits prod.splits)
+qed (auto simp: java_put_def java_persist_def Let_def split: if_splits)
 
 text \<open>
   A call to \<open>handleClientValue\<close> that changes the state sends publish requests for one request and value, and nothing
@@ -287,6 +239,6 @@ lemma call_client_value_messages:
                                           publication_previous_config = previous_config
                                         \<rparr>
                                         new_value)"
-  using changed message by (auto simp: java_put_def java_replace_persisted_def Let_def split: if_splits option.splits prod.splits)
+  using changed message by (auto simp: java_put_def Let_def split: if_splits)
 
 end

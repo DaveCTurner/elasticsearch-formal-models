@@ -280,7 +280,6 @@ theorem register_published_values:
 theorem register_node_values:
   assumes "service_reachable run"
   assumes "node_role (java_memory (service_java run) node) = Master_Eligible"
-  assumes "last_accepted_configuration (java_memory (service_java run) node) \<noteq> stale_config"
   shows "last_accepted_value (java_memory (service_java run) node) =
     apply_updates
         update

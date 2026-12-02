@@ -32,7 +32,7 @@ lemma publish_request_simulation:
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof -
   let ?node_memory = "java_memory state node"
-  let ?new_node_memory = "(?node_memory\<lparr>
+  let ?new_node_memory = "queue_state (?node_memory\<lparr>
     last_accepted_position       := publication_position request,
     last_accepted_value          := new_value,
     last_accepted_configuration  := publication_config request,
@@ -62,7 +62,7 @@ proof -
       by auto
     obtain base where history_sent: "request # base \<in> publications_sent abstract_state" and nonempty_configs: "publication_config request \<noteq> {}" "publication_previous_config request \<noteq> {}"
       using linkedD(3)[OF link sent] by auto
-    have role': "node_role ?new_node_memory = node_role ?node_memory" by simp
+    have role': "node_role ?new_node_memory = node_role ?node_memory" by (simp add: queue_state_def)
     have call_result: "java_call state (Java_Handle_Publish_Request node request new_value) =
         state\<lparr>
           java_memory   := (java_memory state)(node := ?new_node_memory),
@@ -110,7 +110,7 @@ proof -
         last_accepted_configuration  := publication_config request,
         last_committed_configuration := publication_previous_config request
       \<rparr>"
-      have new_memory_eq: "?new_node_memory = ?updated_memory" using master by simp
+      have new_memory_eq: "?new_node_memory = ?updated_memory" using master by (simp add: queue_state_def)
       have disk_view_before: "disk_view state node = ?old_memory" using master by (rule disk_view_master)
       have old_node_link: "node_link initial_configuration abstract_state node ?old_memory" using linkedD(1)[OF link, of node] disk_view_before by simp
       have disk_view_after: "disk_view (java_call state (Java_Handle_Publish_Request
@@ -270,8 +270,8 @@ proof -
                                                            node
                                                            request
                                                            new_value)) node)
-              \<noteq>
-               Master_Eligible \<Longrightarrow>
+              =
+               Data_Only \<Longrightarrow>
             memory_link ?next_abstract_state (disk_view (java_call state (Java_Handle_Publish_Request
                                                                               node
                                                                               request
@@ -303,19 +303,6 @@ proof -
                                                                request
                                                                new_value)))"
           unfolding messages_after by (rule unique)
-        show "node_role (java_memory (java_call state (Java_Handle_Publish_Request
-                                                           node
-                                                           request
-                                                           new_value)) node)
-              =
-               Master_Eligible \<Longrightarrow>
-            startup_persisted (java_memory (java_call state (Java_Handle_Publish_Request
-                                                                 node
-                                                                 request
-                                                                 new_value)) node)
-            =
-             None"
-          unfolding call_result using linkedD(8)[OF link, of node] by simp
       qed
       show ?thesis using step linked_after by (intro exI[of _ ?next_abstract_state]) simp
     next
@@ -334,19 +321,14 @@ proof -
         have role_condition: "node_role ?new_node_memory \<noteq> Master_Eligible" using nonmaster role' by simp
         show ?thesis unfolding disk_view_def memory_after disk_n if_not_P[OF role_condition] using role' disk_view_before nonmaster by simp
       qed
-      have mem_link: "node_role ?node_memory \<noteq> Master_Eligible \<Longrightarrow> memory_link abstract_state ?node_disk_view ?new_node_memory"
+      have mem_link: "node_role ?node_memory = Data_Only \<Longrightarrow> memory_link abstract_state ?node_disk_view ?new_node_memory"
       proof -
-        assume data: "node_role ?node_memory \<noteq> Master_Eligible"
+        assume data: "node_role ?node_memory = Data_Only"
         from linkedD(6)[OF link data]
         have known: "position_term (last_accepted_position ?node_memory) = 0
                      \<or> (\<exists>publication_history\<in>publications_sent abstract_state. position_of_tip_of publication_history = last_accepted_position ?node_memory)"
           and disk_not_behind: "normalized (last_accepted_position ?node_disk_view) \<le> normalized (last_accepted_position ?node_memory)"
           and term_bounded: "position_term (last_accepted_position ?node_memory) \<le> current_term ?node_memory"
-          and startup: "case startup_persisted ?node_memory of
-                          None \<Rightarrow> True
-                        | Some (startup_term, startup_position) \<Rightarrow>
-                            startup_term = current_term ?node_disk_view
-                          \<and> startup_position = last_accepted_position ?node_disk_view"
           unfolding memory_link_def by auto
         have positive_term: "0 < position_term (publication_position request)" using publication_positive[OF single_state.empty_history_unpublished_invariant[OF reach] single_state.published_terms_positive_invariant[OF reach] history_sent] by simp
         have new_greater: "normalized (last_accepted_position ?node_memory) \<le> publication_position request"
@@ -363,8 +345,8 @@ proof -
         have published_position: "\<exists>publication_history\<in>publications_sent abstract_state. position_of_tip_of publication_history = publication_position request"
           using history_sent by (intro bexI[of _ "request # base"]) simp_all
         then show "memory_link abstract_state ?node_disk_view ?new_node_memory"
-          using disk_not_behind new_greater term_bounded term_eq positive_term startup
-          unfolding memory_link_def by (auto simp: normalized_def split: if_splits)
+          using disk_not_behind new_greater term_bounded term_eq positive_term
+          unfolding memory_link_def queue_state_def by (auto simp: normalized_def split: if_splits)
       qed
       have linked_after: "linked
                               initial_configuration
@@ -420,8 +402,8 @@ proof -
                                                            node
                                                            request
                                                            new_value)) node)
-              \<noteq>
-               Master_Eligible \<Longrightarrow>
+              =
+               Data_Only \<Longrightarrow>
             memory_link
                 abstract_state
                 (disk_view (java_call state (Java_Handle_Publish_Request node request new_value)) node)
@@ -435,7 +417,7 @@ proof -
                                                               node
                                                               request
                                                               new_value)) node)"
-          unfolding call_result using linkedD(7)[OF link nonmaster] by simp
+          unfolding call_result using linkedD(7)[OF link nonmaster] by (simp add: queue_state_def)
         show "java_messages state \<subseteq> java_messages (java_call state (Java_Handle_Publish_Request
                                                                         node
                                                                         request
@@ -452,19 +434,6 @@ proof -
                                                                request
                                                                new_value)))"
           unfolding messages_after by (rule unique)
-        show "node_role (java_memory (java_call state (Java_Handle_Publish_Request
-                                                           node
-                                                           request
-                                                           new_value)) node)
-              =
-               Master_Eligible \<Longrightarrow>
-            startup_persisted (java_memory (java_call state (Java_Handle_Publish_Request
-                                                                 node
-                                                                 request
-                                                                 new_value)) node)
-            =
-             None"
-          unfolding call_result using linkedD(8)[OF link, of node] by simp
       qed
       show ?thesis using linked_after by (intro exI[of _ abstract_state]) simp
     qed

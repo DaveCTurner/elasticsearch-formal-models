@@ -897,7 +897,6 @@ lemma node_value:
     value_at (publication_position request) = published_value
     \<and> (\<exists>parent. request # parent \<in> publications_sent abstract_state)"
   assumes master: "node_role (java_memory java node) = Master_Eligible"
-  assumes real: "last_accepted_configuration (java_memory java node) \<noteq> stale_config"
   shows "last_accepted_value (java_memory java node) = value_at (position_of_tip_of (publications_accepted abstract_state node))"
     "publications_accepted abstract_state node = []
      \<or> (\<exists>destination value. Publish_Msg
@@ -917,7 +916,7 @@ proof -
                                  (java_messages java)
                                  (last_accepted_position ?memory)
                                  (last_accepted_value ?memory)"
-    using real unfolding values_published_def published_unless_stale_def by blast
+    unfolding values_published_def by blast
   have both: "last_accepted_value ?memory = value_at (position_of_tip_of ?accepted)
               \<and> (?accepted = []
                  \<or> (\<exists>destination value. Publish_Msg destination (hd ?accepted) value \<in> java_messages java))"
@@ -1210,18 +1209,13 @@ proof -
       service_value_at service (publication_position request) = published_value
       \<and> (\<exists>parent. request # parent \<in> publications_sent ?abstract)"
     using messages unfolding message_values_def by blast
-  have won: "election_won ?leader_memory"
-    using java_put_changed[OF changed[unfolded action java_call.simps Let_def]] by simp
-  have real: "last_accepted_configuration ?leader_memory \<noteq> stale_config"
-    using node_link_won_configurations(1)[of initial_configuration ?abstract leader ?leader_memory]
-      linkedD(1)[OF old_link, of leader] won master by (simp add: disk_view_master)
   have leader_value: "last_accepted_value ?leader_memory = service_value_at service (position_of_tip_of ?accepted)"
     and leader_message: "?accepted = []
                          \<or> (\<exists>destination published_value. Publish_Msg
                                                               destination
                                                               (hd ?accepted)
                                                               published_value \<in> java_messages ?java)"
-    using node_value[where value_at = "service_value_at service", OF old_link old_reach published zero old_messages master real] by blast+
+    using node_value[where value_at = "service_value_at service", OF old_link old_reach published zero old_messages master] by blast+
   have accepted_member: "?accepted \<in> insert [] (publications_sent ?abstract)"
     using accepted_sent[OF old_reach] by auto
   have mono: "java_messages ?java \<subseteq> java_messages (java_call ?java action)" by (rule call_messages_mono)
@@ -1463,7 +1457,6 @@ text \<open>
 theorem service_node_value:
   assumes running: "service_reachable service"
   assumes master: "node_role (java_memory (service_java service) node) = Master_Eligible"
-  assumes real: "last_accepted_configuration (java_memory (service_java service) node) \<noteq> stale_config"
   shows "last_accepted_value (java_memory (service_java service) node) =
     apply_updates
         update
@@ -1492,7 +1485,7 @@ proof -
                                                        (hd ?accepted)
                                                        published_value
                         \<in> java_messages (service_java service))"
-    using node_value[where value_at = "service_value_at service", OF link reach published zero old_messages master real] by blast+
+    using node_value[where value_at = "service_value_at service", OF link reach published zero old_messages master] by blast+
   show ?thesis
   proof (cases "?accepted = []")
     case True

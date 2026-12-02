@@ -139,13 +139,13 @@ next
     using contract by simp
   then show ?thesis using simulate_handle_publish_response[OF contract_for_case] Java_Handle_Publish_Response by simp
 next
-  case (Java_Handle_Commit node leader position new_value)
+  case (Java_Handle_Commit node leader position)
   then have contract_for_case:
     "caller_contract
          initial_configuration
          initial_value
          state
-         (Java_Handle_Commit node leader position new_value)"
+         (Java_Handle_Commit node leader position)"
     using contract by simp
   then show ?thesis using simulate_handle_commit[OF contract_for_case] Java_Handle_Commit by simp
 next
@@ -158,6 +158,18 @@ next
          (Java_Restart node new_role new_value)"
     using contract by simp
   then show ?thesis using simulate_restart_node[OF contract_for_case] Java_Restart by simp
+next
+  case (Java_Persist_Term node)
+  then have contract_for_case:
+    "caller_contract initial_configuration initial_value state (Java_Persist_Term node)"
+    using contract by simp
+  then show ?thesis using simulate_persist_term[OF contract_for_case] Java_Persist_Term by simp
+next
+  case (Java_Persist_State node)
+  then have contract_for_case:
+    "caller_contract initial_configuration initial_value state (Java_Persist_State node)"
+    using contract by simp
+  then show ?thesis using simulate_persist_state[OF contract_for_case] Java_Persist_State by simp
 qed
 
 end
