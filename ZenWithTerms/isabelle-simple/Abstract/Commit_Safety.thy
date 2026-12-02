@@ -442,6 +442,42 @@ proof -
   qed
 qed
 
+theorem dynamic_leader_completeness:
+  assumes reach: "abstract_reachable current_state"
+  assumes committed: "committed_history \<in> publications_committed current_state"
+  assumes published: "published_history \<in> publications_sent current_state"
+  assumes later: "position_of_tip_of committed_history < position_of_tip_of published_history"
+  shows "ancestor_of committed_history published_history"
+proof -
+  have committed_sent: "committed_history \<in> publications_sent current_state"
+    using committed_published[OF committed_published_invariant[OF reach] committed] .
+  consider (earlier) "term_of_tip_of committed_history < term_of_tip_of published_history"
+    | (same) "term_of_tip_of committed_history = term_of_tip_of published_history"
+    using later unfolding position_less_iff by fastforce
+  then show ?thesis
+  proof cases
+    case earlier
+    then show ?thesis using safe_term_invariant[OF reach, of "term_of_tip_of published_history"] committed published
+      unfolding safe_term_def by blast
+  next
+    case same
+    have "unique_leader (term_of_tip_of committed_history)"
+      using safe_term_invariant[OF reach, of "term_of_tip_of committed_history"] unfolding safe_term_def by simp
+    from same_term_comparable[OF finite_publications_invariant[OF reach] published_chain_invariant[OF reach]
+        published_after_election_invariant[OF reach] this committed_sent published same]
+    show ?thesis
+    proof
+      assume "ancestor_of committed_history published_history"
+      then show ?thesis .
+    next
+      assume "ancestor_of published_history committed_history"
+      from ancestor_of_sent[OF publications_parent_closed_invariant[OF reach]
+          published_positions_advance_invariant[OF reach] _ this] committed_sent later
+      show ?thesis by auto
+    qed
+  qed
+qed
+
 end
 
 end

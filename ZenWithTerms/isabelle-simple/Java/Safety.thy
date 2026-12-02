@@ -245,6 +245,44 @@ next
   qed
 qed
 
+text \<open>
+  \<^item> Anything published after a commit builds on it (\<open>leader_completeness\<close>). A publication whose position
+    is later than that of a committed publication was published as a descendant of it. A leader
+    therefore never publishes on top of a state that lacks a committed update.
+\<close>
+
+theorem leader_completeness:
+  assumes committed_published: "\<exists>value. is_Published committed_publication value"
+  assumes committed: "java_committed state committed_publication"
+  assumes published: "\<exists>value. is_Published later_publication value"
+  assumes later: "publication_position committed_publication < publication_position later_publication"
+  shows "(publication_position committed_publication, publication_position later_publication) \<in> descends"
+proof -
+  obtain committed_history where committed_history:
+    "committed_history \<in> publications_committed linked_abstract_state"
+    "committed_history \<in> publications_sent linked_abstract_state"
+    "position_of_tip_of committed_history = publication_position committed_publication"
+    using committed_request_link[of committed_publication] committed_published committed by blast
+  obtain later_value destination sender where "Publish_Msg
+                                                   sender
+                                                   destination
+                                                   later_publication
+                                                   later_value \<in> java_messages state"
+    using published unfolding is_Published_def by blast
+  from linkedD(3)[OF linked_abstract_state(2) this]
+  obtain parent where later_history: "later_publication # parent \<in> publications_sent linked_abstract_state"
+    by auto
+  have ancestor: "ancestor_of committed_history (later_publication # parent)"
+    by (rule single_state.dynamic_leader_completeness[OF linked_abstract_state(1) committed_history(1) later_history])
+       (use later committed_history(3) in simp)
+  have different: "committed_history \<noteq> later_publication # parent"
+    using later committed_history(3) by auto
+  show ?thesis unfolding descends_def
+    using committed_history later_history ancestor different
+    by (intro CollectI exI[of _ committed_history] exI[of _ "later_publication # parent"])
+       (simp add: committed_history(3))
+qed
+
 end
 
 end
