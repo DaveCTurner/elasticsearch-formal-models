@@ -592,25 +592,21 @@ lemma simulate_restart_node:
                          initial_configuration
                          initial_value
                          state
-                         (Java_Restart node new_role new_value new_version)"
+                         (Java_Restart node new_role new_value)"
   shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
                                \<and> linked
                                      initial_configuration
-                                     (java_call state (Java_Restart
-                                                           node
-                                                           new_role
-                                                           new_value
-                                                           new_version))
+                                     (java_call state (Java_Restart node new_role new_value))
                                      next_abstract_state
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof (cases "java_decommissioned state node")
   case True
-  then have "java_call state (Java_Restart node new_role new_value new_version) = state" by simp
+  then have "java_call state (Java_Restart node new_role new_value) = state" by simp
   then show ?thesis using link by (intro exI[of _ abstract_state]) simp
 next
   case alive: False
   let ?old_view = "disk_view state node"
-  let ?old_disk = "if java_started state node then java_disk state node else first_disk initial_value new_version"
+  let ?old_disk = "if java_started state node then java_disk state node else empty_disk initial_value"
   let ?startup = "disk_of ?old_view"
   let ?new_disk = "if disk_term ?old_disk = 0 \<and> new_role = Coordinating_Only
              then empty_disk initial_value else ?old_disk"
@@ -618,14 +614,13 @@ next
   let ?new_memory = "(memory_of_disk new_role (if new_role = Coordinating_Only then empty_disk initial_value else ?new_disk))
                      \<lparr>startup_disk := ?new_disk\<rparr>"
   from contract have new_value: "new_value = initial_value" by simp
-  have call_result: "java_call state (Java_Restart node new_role new_value new_version)
+  have call_result: "java_call state (Java_Restart node new_role new_value)
                      = java_set state node (?new_disk) (?new_memory)"
     using new_value alive by (simp add: Let_def)
   obtain new_state where new_state_def: "new_state = java_call state (Java_Restart
                                                                           node
                                                                           new_role
-                                                                          new_value
-                                                                          new_version)" by simp
+                                                                          new_value)" by simp
   have new_state_eq: "new_state = java_set state node (?new_disk) (?new_memory)"
     using call_result new_state_def by simp
   have nl: "node_link initial_configuration abstract_state node ?old_view" by (rule linkedD(1)[OF link alive])
@@ -662,7 +657,7 @@ next
     then have "?startup = unstarted_disk"
       by (simp add: disk_view_def java_memory_def unstarted_memory_def)
     with False show ?thesis
-      by (simp add: disk_catch_up_def unstarted_disk_def first_disk_def normalized_def)
+      by (simp add: disk_catch_up_def unstarted_disk_def empty_disk_def normalized_def)
   qed
   obtain next_abstract_state where next_def: "next_abstract_state
                                               = catch_up initial_configuration abstract_state node ?startup ?old_disk" by simp

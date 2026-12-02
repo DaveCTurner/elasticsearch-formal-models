@@ -153,13 +153,13 @@ next
     using contract by simp
   then show ?thesis using simulate_handle_commit[OF contract_for_case] Java_Handle_Commit by (auto simp: abstract_moves_def)
 next
-  case (Java_Restart node new_role new_value new_version)
+  case (Java_Restart node new_role new_value)
   then have contract_for_case:
     "caller_contract
          initial_configuration
          initial_value
          state
-         (Java_Restart node new_role new_value new_version)"
+         (Java_Restart node new_role new_value)"
     using contract by simp
   then show ?thesis using simulate_restart_node[OF contract_for_case] Java_Restart by (auto simp: abstract_moves_def)
 next

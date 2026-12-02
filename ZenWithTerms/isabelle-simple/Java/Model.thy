@@ -170,10 +170,10 @@ text \<open>
     while it had role \<open>voter_role\<close>.
   \<^item> \<open>Java_Handle_Commit node leader position\<close>: \<open>handleCommit\<close> on \<open>node\<close> for the
     \<open>ApplyCommitRequest\<close> with position \<open>position\<close> from \<open>leader\<close>.
-  \<^item> \<open>Java_Restart node new_role new_value new_version\<close>: a new incarnation of \<open>node\<close> with the role
+  \<^item> \<open>Java_Restart node new_role initial_value\<close>: a new incarnation of \<open>node\<close> with the role
     \<open>new_role\<close>, in which \<open>CoordinationState\<close> is rebuilt from the persisted state. The first
-    incarnation of a node reads an empty disk, which has the value \<open>new_value\<close> and position
-    \<open>new_version\<close> in term zero. A later incarnation ignores \<open>new_value\<close> and \<open>new_version\<close>.
+    incarnation of a node reads an empty disk, which has the value \<open>initial_value\<close> and the zero position.
+    A later incarnation ignores \<open>initial_value\<close>.
   \<^item> \<open>Java_Decommission node\<close>: the node is removed from the cluster for good. Whatever it has is gone,
     and it is never restarted.
   \<^item> \<open>Java_Claim_Persist node\<close>, \<open>Java_Persist_Term node\<close> and \<open>Java_Persist_State node\<close>: the
@@ -189,7 +189,7 @@ datatype 'v java_action =
   | Java_Handle_Publish_Request node publication 'v
   | Java_Handle_Publish_Response node role node position
   | Java_Handle_Commit node node position
-  | Java_Restart node role 'v nat
+  | Java_Restart node role 'v
   | Java_Decommission node
   | Java_Claim_Persist node
   | Java_Persist_Term node
@@ -237,21 +237,6 @@ definition empty_disk :: "'v \<Rightarrow> 'v node_disk_state" where
     \<lparr>
       disk_term                    = 0,
       disk_position                = position_zero,
-      disk_value                   = initial_value,
-      disk_accepted_configuration  = {},
-      disk_committed_configuration = {}
-    \<rparr>"
-
-text \<open>
-  The disk of a node that starts for the first time: it holds the initial value, at the given version,
-  and no configuration.
-\<close>
-
-definition first_disk :: "'v \<Rightarrow> nat \<Rightarrow> 'v node_disk_state" where
-  "first_disk initial_value version =
-    \<lparr>
-      disk_term                    = 0,
-      disk_position                = \<lparr>position_term = 0, position_version = version\<rparr>,
       disk_value                   = initial_value,
       disk_accepted_configuration  = {},
       disk_committed_configuration = {}
@@ -467,15 +452,15 @@ fun java_call :: "'v java_state \<Rightarrow> 'v java_action \<Rightarrow> 'v ja
              \<and> position = last_accepted_position node_memory_state)
             (queue_state (node_memory_state\<lparr>last_committed_configuration := last_accepted_configuration node_memory_state\<rparr>))
             {})"
-| "java_call state (Java_Restart node new_role new_value new_version) =
+| "java_call state (Java_Restart node new_role initial_value) =
     (if java_decommissioned state node
      then state
      else
        let old_disk = (if java_started state node
                        then java_disk state node
-                       else first_disk new_value new_version);
+                       else empty_disk initial_value);
            new_node_disk_state = (if disk_term old_disk = 0 \<and> new_role = Coordinating_Only
-                                  then empty_disk new_value
+                                  then empty_disk initial_value
                                   else old_disk)
        in java_set
               state
@@ -483,7 +468,7 @@ fun java_call :: "'v java_state \<Rightarrow> 'v java_action \<Rightarrow> 'v ja
               new_node_disk_state
               ((memory_of_disk
                     new_role
-                    (if new_role = Coordinating_Only then empty_disk new_value else new_node_disk_state))
+                    (if new_role = Coordinating_Only then empty_disk initial_value else new_node_disk_state))
                \<lparr>startup_disk := new_node_disk_state\<rparr>))"
 | "java_call state (Java_Decommission node) = state\<lparr>java_node := (java_node state)(node := Decommissioned)\<rparr>"
 (* The worker of an AsyncPersistedState runs one task (doRun) at a time, on a single thread. The task
@@ -667,11 +652,7 @@ fun caller_contract ::
         \<and> (election_won node_memory_state
            \<and> position_version position \<noteq> last_published_version node_memory_state \<longrightarrow>
             last_committed_configuration node_memory_state = last_accepted_configuration node_memory_state))"
-| "caller_contract
-       initial_configuration
-       initial_value
-       state
-       (Java_Restart node new_role new_value new_version)
+| "caller_contract initial_configuration initial_value state (Java_Restart node new_role new_value)
    =
     (new_value = initial_value)"
 | "caller_contract initial_configuration initial_value state (Java_Decommission node) = True"

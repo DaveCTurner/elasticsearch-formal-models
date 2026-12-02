@@ -248,7 +248,7 @@ next
     show ?thesis unfolding Java_Handle_Commit java_call.simps Let_def
       by (rule java_put_values[OF ok]; ((simp, rule published_pair_mono[OF old[THEN conjunct1]], blast+) | simp))
   next
-    case (Java_Restart node new_role new_value new_version)
+    case (Java_Restart node new_role new_value)
     with contract have new_value: "new_value = initial_value" by simp
     show ?thesis
     proof (cases "java_decommissioned state node")
@@ -256,13 +256,13 @@ next
       then show ?thesis using ok by (simp add: Java_Restart)
     next
       case alive: False
-      let ?old_disk = "if java_started state node then java_disk state node else first_disk initial_value new_version"
+      let ?old_disk = "if java_started state node then java_disk state node else empty_disk initial_value"
       have old_pair: "published_pair
                           initial_value
                           (java_messages state)
                           (disk_position ?old_disk)
                           (disk_value ?old_disk)"
-        using old by (cases "java_started state node") (auto simp: first_disk_def published_pair_def)
+        using old by (cases "java_started state node") (auto simp: empty_disk_def published_pair_def)
       have empty_pair: "published_pair
                             initial_value
                             (java_messages state)
