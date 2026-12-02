@@ -7,8 +7,8 @@ model encodes the fixed behaviour. The unfixed behaviour is described by
 the entry's trace and is not kept as a separate model.
 
 The table below is the summary; the entries follow. Entries marked *candidate* are suspicions
-or traces from the model, checked against the Java by reading only (never run). JAVA-6, JAVA-8, JAVA-9
-and JAVA-10 are confirmed by the maintainer or reported upstream. Which of them the proofs depend on
+or traces from the model, checked against the Java by reading only (never run). JAVA-6, JAVA-8, JAVA-9,
+JAVA-10 and JAVA-15 are confirmed by the maintainer or reported upstream. Which of them the proofs depend on
 is the third column of the table (the assumption number is in the README, section 5), and the questions
 for the maintainer are `doc/questions-for-maintainer.md`.
 
@@ -28,7 +28,7 @@ for the maintainer are `doc/questions-for-maintainer.md`.
 | JAVA-12 | Create data not checked against the repository metadata | candidate, maintainer confirms genuine; not reported | A25: Java fix assumed | A11, DC-G2, DC-G6 |
 | JAVA-13 | A restore starts on data a failed delete superseded | candidate (Q4) | A13 | in-use rule RS-G2 |
 | JAVA-14 | Snapshot name checked at start, not at finalize | candidate (Q5) | A14 | unique names in the data |
-| JAVA-15 | A root generation re-created with other content | candidate (Q7) | A18 | RR-G2, remote reader |
+| JAVA-15 | A root generation re-created with other content | confirmed, reported upstream, #168440 | A18: Java fix assumed (the reader re-lists after its read) | RR-G2, remote reader |
 | JAVA-16 | Takeover during a finalize resets a shard generation | candidate (Q8) | A21 | every snapshot stays restorable |
 | JAVA-17 | Finalize rewrites `snap-S`/`meta-S`; file-store overwrite deletes first | candidate (Q9) | A23 | restorability on the file store |
 | JAVA-18 | A create or clone keeps an older repository format across a delete | candidate (Q10), reading only | A24 | root faithful to what snapshots wrote |
@@ -222,13 +222,13 @@ Elasticsearch commit examined: `305a80f1d289cbe341f93bd2719ffbc873b6b5ce` (2026-
 
 ### JAVA-15: A root generation number can be re-created with different content after its blob was removed, so a remote reader can read data that its listing did not show
 
-- Status: candidate, found by the model in M8.1 (not run against the Java, not reported upstream, not confirmed by the maintainers). Related to JAVA-4 (late and partial writes), JAVA-6, JAVA-3 (no retention window) and Q7 in `doc/questions-for-maintainer.md`. Only on object stores whose clients can complete a request after reporting it failed (cloud containers, M7.4); the file-system container is not affected.
+- Status: confirmed, reported upstream (https://github.com/elastic/elasticsearch/issues/168440). Found by the model in M8.1. Related to JAVA-4 (late and partial writes), JAVA-6, JAVA-3 (no retention window) and Q7 in `doc/questions-for-maintainer.md`. Only on object stores whose clients can complete a request after reporting it failed (cloud containers, M7.4); the file-system container is not affected. **The model assumes the fixed behaviour** (A18).
 - Property affected: RR-G2 (a snapshot the remote reader observed stays restorable), the write-once property of root generation names as seen by an outside reader (`index_blobs_write_once` is a property of what the writing cluster does and holds in the model).
 - Java location: `BlobStoreRepository.writeIndexGen` (the create-if-absent write of `index-<generation>`), the JAVA-6 resolution (copy-forward of the safe data to every generation in `(safe, pending]` with `failIfAlreadyExists`), the cleanup of old root generations after a successful write, and `getRepositoryData` of a read-only repository (best-effort mode: lists the root and takes the highest `index-<generation>`).
 - Trace: (1) a write of `index-g` (a failed finalize's data, which includes a snapshot `S2`) times out and is reported failed; the request is still in flight. (2) The next write resolves the generation (JAVA-6): the write has not landed, so it copies the safe data forward to `index-g` and adopts it. (3) A remote reader lists the root, takes the highest `index-g` and (4) a later successful write's cleanup removes `index-g`. (5) The failed write now lands: create-if-absent finds `index-g` absent and creates it with `S2`'s data, which was never committed and whose blobs were never kept. (6) The reader reads `index-g`: it gets `S2`'s data, not the safe data its listing showed. A restore of `S2` fails (the blobs are gone) or, if the blobs remain, restores a never-committed snapshot.
 - Why it matters: an outside reader can observe a snapshot that is in no committed generation. The writing cluster's own theorems are not affected (a root below the safe generation is never adopted).
-- Proposed fix: none designed. Candidates: do not remove an old root blob that an in-flight write may re-create (keep the roots), or a reader checks the data it reads against the commit it listed.
-- Model: assumption A18 (README section 5): the reader's read finds the data its listing showed, or fails. Alternatives: restate the theorem for a read atomic with the listing, or forbid a late landing below the safe generation.
+- Proposed fix (agreed with the maintainer, #168440): the reader validates its read by listing the root again after reading `index-<g>` and accepts the data only if `g` is still the highest generation; otherwise it discards the read and retries on the new highest. This is sound because a root is removed only after a higher generation has been written (the cleanup follows a successful write of `g+1`, and `g+1` is removed only after `g+2` exists), so a re-list that still shows `g` as highest proves `index-<g>` was never removed and re-created during the read. It needs a strongly consistent listing (the assumption #165731 already makes) and only protects readers that adopt it. Considered and not taken: retain the copy-forward blobs written by the JAVA-6 resolution (the create-if-absent then blocks a late landing), or delay the cleanup past the longest list-then-read; both need durable state (which generations are retained, or when a root was superseded) and the delay a time assumption on readers.
+- Model: assumption A18 (README section 5): a remote read counts only if the re-list shows the same highest generation, so the read finds the data its listing showed, or the reader retries. The fix is a Java change, as for JAVA-6, JAVA-8 and JAVA-10. `Remote_Reader_Contract.reader_step` still states it as a guard on `read_data`; encoding the re-list as a reader step is not done.
 
 ### JAVA-16: A new master that takes over while a finalize is in flight can reset a shard to an older generation, so a later snapshot's files are lost to the next delete
 
