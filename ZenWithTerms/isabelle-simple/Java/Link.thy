@@ -501,7 +501,12 @@ definition disk_link :: "abstract_state \<Rightarrow> 'v node_memory_state \<Rig
         \<and> claimed_state_link abstract_state memory_node disk_node)"
 
 text \<open>
-  The relation between a Java state and an abstract state. The conjuncts are, in order:
+  The relation between a Java state and an abstract state. The abstract model describes every node
+  that has not been decommissioned. A node that has not started is described as a node that has
+  accepted nothing: its abstract node is the one of the bootstrapped state. A decommissioned node
+  never does anything again, so the abstract node of a decommissioned node is whatever it was when
+  the node was decommissioned: its votes and acceptances stay in the abstract state, and the link says
+  nothing more about it. The conjuncts are, in order:
   \<^item> Every node's \<open>disk_view\<close> is linked to the abstract node (\<open>node_link\<close>).
   \<^item> A master-eligible node's publish votes were responses, which are in the messages.
   \<^item> A master-eligible node's disk is what its in-memory state writes through to it.
@@ -515,35 +520,39 @@ text \<open>
 
 definition linked :: "config \<Rightarrow> 'v java_state \<Rightarrow> abstract_state \<Rightarrow> bool" where
   "linked initial_configuration state abstract_state \<longleftrightarrow>
-    (\<forall>node. node_link initial_configuration abstract_state node (disk_view state node))
-    \<and> (\<forall>leader voter. voter \<in> publish_votes (disk_view state leader) \<longrightarrow>
+    (\<forall>node. \<not> java_decommissioned state node \<longrightarrow>
+        node_link initial_configuration abstract_state node (disk_view state node))
+    \<and> (\<forall>leader voter. \<not> java_decommissioned state leader \<longrightarrow> voter \<in> publish_votes (disk_view state leader) \<longrightarrow>
         Response_Msg voter Master_Eligible leader (last_published_position (disk_view state leader))
           \<in> java_messages state)
-    \<and> (\<forall>node. node_role (java_memory state node) = Master_Eligible \<longrightarrow>
+    \<and> (\<forall>node. \<not> java_decommissioned state node \<longrightarrow> node_role (java_memory state node) = Master_Eligible \<longrightarrow>
         java_disk state node = disk_of (java_memory state node))
-    \<and> (\<forall>node. node_role (java_memory state node) = Data_Only \<longrightarrow>
+    \<and> (\<forall>node. \<not> java_decommissioned state node \<longrightarrow> node_role (java_memory state node) = Data_Only \<longrightarrow>
         memory_link abstract_state (disk_view state node) (java_memory state node))
-    \<and> (\<forall>node. node_role (java_memory state node) \<noteq> Master_Eligible \<longrightarrow>
+    \<and> (\<forall>node. \<not> java_decommissioned state node \<longrightarrow> node_role (java_memory state node) \<noteq> Master_Eligible \<longrightarrow>
         \<not> election_won (java_memory state node))
     \<and> (\<forall>message\<in>java_messages state. wire_link abstract_state message)
     \<and> wire_unique (java_messages state)
-    \<and> (\<forall>node. disk_link abstract_state (java_memory state node) (java_disk state node))"
+    \<and> (\<forall>node. \<not> java_decommissioned state node \<longrightarrow>
+        disk_link abstract_state (java_memory state node) (java_disk state node))"
 
 lemma linkedD:
   assumes "linked initial_configuration state abstract_state"
-  shows "node_link initial_configuration abstract_state node (disk_view state node)"
-    "voter \<in> publish_votes (disk_view state node) \<Longrightarrow>
+  shows "\<not> java_decommissioned state node \<Longrightarrow>
+      node_link initial_configuration abstract_state node (disk_view state node)"
+    "\<not> java_decommissioned state node \<Longrightarrow> voter \<in> publish_votes (disk_view state node) \<Longrightarrow>
       Response_Msg voter Master_Eligible node (last_published_position (disk_view state node))
         \<in> java_messages state"
     "message \<in> java_messages state \<Longrightarrow> wire_link abstract_state message"
     "wire_unique (java_messages state)"
-    "node_role (java_memory state node) = Master_Eligible \<Longrightarrow>
+    "\<not> java_decommissioned state node \<Longrightarrow> node_role (java_memory state node) = Master_Eligible \<Longrightarrow>
       java_disk state node = disk_of (java_memory state node)"
-    "node_role (java_memory state node) = Data_Only \<Longrightarrow>
+    "\<not> java_decommissioned state node \<Longrightarrow> node_role (java_memory state node) = Data_Only \<Longrightarrow>
       memory_link abstract_state (disk_view state node) (java_memory state node)"
-    "node_role (java_memory state node) \<noteq> Master_Eligible \<Longrightarrow>
+    "\<not> java_decommissioned state node \<Longrightarrow> node_role (java_memory state node) \<noteq> Master_Eligible \<Longrightarrow>
       \<not> election_won (java_memory state node)"
-    "disk_link abstract_state (java_memory state node) (java_disk state node)"
+    "\<not> java_decommissioned state node \<Longrightarrow>
+      disk_link abstract_state (java_memory state node) (java_disk state node)"
   using assms unfolding linked_def by auto
 
 text \<open>
@@ -921,83 +930,135 @@ lemma link_update:
   assumes news: "\<And>message. message \<in> java_messages new_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow>
     wire_link next_abstract_state message"
   assumes unique: "wire_unique (java_messages new_state)"
+  assumes lifecycle: "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_node new_state other_node = java_node state other_node"
+  assumes alive: "\<not> java_decommissioned new_state node"
   shows "linked initial_configuration new_state next_abstract_state"
 proof -
+  have alive_other: "\<not> java_decommissioned new_state other_node \<Longrightarrow> \<not> java_decommissioned state other_node"
+    if "other_node \<noteq> node" for other_node
+    using lifecycle[OF that] by (simp add: java_decommissioned_def)
   have view: "other_node \<noteq> node \<Longrightarrow> disk_view new_state other_node = disk_view state other_node"
     for other_node
     using same[of other_node] by (blast intro: disk_view_same)
-  have "node_link
-            initial_configuration
-            next_abstract_state
-            other_node
-            (disk_view new_state other_node)"
+  have "\<not> java_decommissioned new_state other_node \<longrightarrow> node_link
+                                                         initial_configuration
+                                                         next_abstract_state
+                                                         other_node
+                                                         (disk_view new_state other_node)"
     for other_node
-    using linked_node node_link_frame[OF linkedD(1)[OF old, of other_node] grown]
-      frame[of other_node] view[of other_node] by (cases "other_node = node") auto
-  moreover have "voter \<in> publish_votes (disk_view new_state leader) \<Longrightarrow>
+  proof (cases "other_node = node")
+    case True
+    then show ?thesis using linked_node by simp
+  next
+    case False
+    then show ?thesis
+      using node_link_frame[OF linkedD(1)[OF old, of other_node] grown] frame[of other_node] view[of other_node]
+        alive_other[of other_node] by auto
+  qed
+  moreover have "\<not> java_decommissioned new_state leader \<longrightarrow> voter \<in> publish_votes (disk_view new_state leader) \<longrightarrow>
       Response_Msg
           voter
           Master_Eligible
           leader
           (last_published_position (disk_view new_state leader))
         \<in> java_messages new_state" for voter leader
-    using replies linkedD(2)[OF old, of voter leader] messages view[of leader]
-    by (cases "leader = node") auto
-  moreover have "node_role (java_memory new_state other_node) = Master_Eligible \<Longrightarrow>
+  proof (cases "leader = node")
+    case True
+    then show ?thesis using replies by simp
+  next
+    case False
+    then show ?thesis
+      using linkedD(2)[OF old, of leader voter] messages view[of leader] alive_other[of leader] by auto
+  qed
+  moreover have "\<not> java_decommissioned new_state other_node \<longrightarrow>
+      node_role (java_memory new_state other_node) = Master_Eligible \<longrightarrow>
       java_disk new_state other_node = disk_of (java_memory new_state other_node)" for other_node
-    using disk linkedD(5)[OF old, of other_node] same[of other_node] by (cases "other_node = node") auto
-  moreover have "node_role (java_memory new_state other_node) = Data_Only \<Longrightarrow>
+  proof (cases "other_node = node")
+    case True
+    then show ?thesis using disk by simp
+  next
+    case False
+    then show ?thesis using linkedD(5)[OF old, of other_node] same[of other_node] alive_other[of other_node] by auto
+  qed
+  moreover have "\<not> java_decommissioned new_state other_node \<longrightarrow>
+      node_role (java_memory new_state other_node) = Data_Only \<longrightarrow>
       memory_link
           next_abstract_state
           (disk_view new_state other_node)
           (java_memory new_state other_node)"
     for other_node
-    using mem_link linkedD(6)[OF old, of other_node]
-      memory_link_frame[OF _ grown, of "disk_view state other_node" "java_memory state other_node"]
-      same[of other_node] view[of other_node] by (cases "other_node = node") auto
-  moreover have "node_role (java_memory new_state other_node) \<noteq> Master_Eligible \<Longrightarrow>
+  proof (cases "other_node = node")
+    case True
+    then show ?thesis using mem_link by simp
+  next
+    case False
+    then show ?thesis
+      using linkedD(6)[OF old, of other_node]
+        memory_link_frame[OF _ grown, of "disk_view state other_node" "java_memory state other_node"]
+        same[of other_node] view[of other_node] alive_other[of other_node] by auto
+  qed
+  moreover have "\<not> java_decommissioned new_state other_node \<longrightarrow>
+      node_role (java_memory new_state other_node) \<noteq> Master_Eligible \<longrightarrow>
       \<not> election_won (java_memory new_state other_node)" for other_node
-    using no_won linkedD(7)[OF old, of other_node] same[of other_node] by (cases "other_node = node") auto
-  moreover have "disk_link
-                     next_abstract_state
-                     (java_memory new_state other_node)
-                     (java_disk new_state other_node)"
+  proof (cases "other_node = node")
+    case True
+    then show ?thesis using no_won by simp
+  next
+    case False
+    then show ?thesis using linkedD(7)[OF old, of other_node] same[of other_node] alive_other[of other_node] by auto
+  qed
+  moreover have "\<not> java_decommissioned new_state other_node \<longrightarrow> disk_link
+                                                                  next_abstract_state
+                                                                  (java_memory new_state other_node)
+                                                                  (java_disk new_state other_node)"
     for other_node
-    using disk_link disk_link_frame[OF linkedD(8)[OF old, of other_node] grown] same[of other_node]
-    by (cases "other_node = node") auto
+  proof (cases "other_node = node")
+    case True
+    then show ?thesis using disk_link by simp
+  next
+    case False
+    then show ?thesis
+      using disk_link_frame[OF linkedD(8)[OF old, of other_node] grown] same[of other_node] alive_other[of other_node] by auto
+  qed
   moreover have "wire_link next_abstract_state message" if "message \<in> java_messages new_state" for message
     using that news[of message] wire_frame[OF grown linkedD(3)[OF old, of message]] by blast
   ultimately show ?thesis using unique unfolding linked_def by blast
 qed
 
 lemma linked_initial:
-  "linked
-       initial_configuration
-       (java_initial initial_value versions)
-       (abstract_model.bootstrapped initial_configuration)"
+  "linked initial_configuration java_initial (abstract_model.bootstrapped initial_configuration)"
   unfolding linked_def node_link_defs wire_unique_def abstract_model.fresh_votes_def abstract_model.active_leader_def
-  by (simp add: java_initial_def disk_view_def disk_of_def abstract_model.bootstrapped_def normalized_def memory_link_def disk_link_def)
+  by (simp add: java_initial_def java_memory_def java_disk_def java_decommissioned_def disk_view_def unstarted_memory_def unstarted_disk_def
+      disk_of_def abstract_model.bootstrapped_def normalized_def memory_link_def disk_link_def memory_of_disk_def)
 
 text \<open>
   \<open>java_put\<close> unfolded for a condition that fails, and one that holds.
 \<close>
 
-lemma java_put_rejected: "\<not> condition \<Longrightarrow> java_put
-                                            state
-                                            node
-                                            condition
-                                            new_node_memory_state
-                                            new_messages
-                                        =
+lemma java_put_rejected: "\<not> (java_started state node \<and> condition) \<Longrightarrow> java_put
+                                                                        state
+                                                                        node
+                                                                        condition
+                                                                        new_node_memory_state
+                                                                        new_messages
+                                                                    =
                                          state"
-  by (simp add: java_put_def)
+  unfolding java_put_def by (rule if_not_P)
 
 lemma java_put_accepted:
-  "condition \<Longrightarrow> java_put state node condition new_node_memory_state new_messages = state\<lparr>
-    java_memory   := (java_memory state)(node := new_node_memory_state),
-    java_disk     := (if node_role new_node_memory_state = Master_Eligible then (java_disk state)(node := disk_of new_node_memory_state) else java_disk state),
-    java_messages := java_messages state \<union> new_messages
-  \<rparr>"
+  "java_started state node \<Longrightarrow> condition \<Longrightarrow> java_put
+                                             state
+                                             node
+                                             condition
+                                             new_node_memory_state
+                                             new_messages
+                                         =
+    (java_set
+         state
+         node
+         (if node_role new_node_memory_state = Master_Eligible then disk_of new_node_memory_state else java_disk state node)
+         new_node_memory_state)
+      \<lparr>java_messages := java_messages state \<union> new_messages\<rparr>"
   by (simp add: java_put_def)
 
 section \<open>Simulation of each call\<close>
@@ -1017,6 +1078,47 @@ locale simulation =
 
 context simulation
 begin
+
+text \<open>
+  A proof aid, which has no equivalent in Java: the update of one master-eligible node, which \<open>java_put\<close>
+  writes through to the disk. It specialises \<open>link_update\<close> to a new in-memory state
+  \<open>new_node_state\<close> for \<open>node\<close>, which has started and whose disk is \<open>disk_of new_node_state\<close>, and to a new set of messages
+  \<open>new_messages\<close>. \<open>next_abstract_state\<close> is the abstract state that the update is simulated by.
+\<close>
+
+lemma master_node_update:
+  assumes grown: "grows abstract_state next_abstract_state"
+  assumes master: "node_role new_node_state = Master_Eligible"
+    "node_role (java_memory state node) = Master_Eligible"
+  assumes node_linked: "node_link initial_configuration next_abstract_state node new_node_state"
+  assumes frame: "\<And>other_node. other_node \<noteq> node \<Longrightarrow> node_frame
+                                                       abstract_state
+                                                       next_abstract_state
+                                                       other_node"
+  assumes replies: "\<forall>publish_voter\<in>publish_votes new_node_state.
+    Response_Msg publish_voter Master_Eligible node (last_published_position new_node_state) \<in> new_messages"
+  assumes messages: "java_messages state \<subseteq> new_messages"
+  assumes news: "\<And>message. message \<in> new_messages \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow>
+    wire_link next_abstract_state message"
+  assumes unique: "wire_unique new_messages"
+  shows "linked
+             initial_configuration
+             ((java_set state node (disk_of new_node_state) new_node_state)\<lparr>java_messages := new_messages\<rparr>)
+             next_abstract_state"
+proof (rule link_update[OF link grown _ _ frame])
+  show "\<And>other_node. other_node \<noteq> node \<Longrightarrow>
+      java_memory ((java_set state node (disk_of new_node_state) new_node_state)\<lparr>java_messages := new_messages\<rparr>) other_node
+        = java_memory state other_node
+      \<and> java_disk ((java_set state node (disk_of new_node_state) new_node_state)\<lparr>java_messages := new_messages\<rparr>) other_node
+        = java_disk state other_node"
+    by simp
+  show "node_link
+            initial_configuration
+            next_abstract_state
+            node
+            (disk_view ((java_set state node (disk_of new_node_state) new_node_state)\<lparr>java_messages := new_messages\<rparr>) node)"
+    using node_linked master(1) by (simp add: disk_view_def)
+qed (use master replies messages news unique in \<open>simp_all add: disk_view_def disk_link_def\<close>)
 
 text \<open>
   A publication history that was published in the current term of an active leader was published

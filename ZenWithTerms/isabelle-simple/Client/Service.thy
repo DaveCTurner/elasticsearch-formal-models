@@ -54,7 +54,6 @@ lemma apply_updates_append: "apply_updates update (first @ second) value
 
 locale service = abstract_model +
   fixes initial_value :: 'v
-  fixes versions :: "node \<Rightarrow> nat"
   fixes update :: "'task \<Rightarrow> 'v \<Rightarrow> 'v"
 begin
 
@@ -125,7 +124,7 @@ definition service_publish ::
 inductive service_reachable :: "('task, 'v) service_state \<Rightarrow> bool" where
   boot: "\<lbrakk>initial_configuration \<subseteq> range ConfigNode; initial_configuration \<noteq> {}\<rbrakk> \<Longrightarrow>
     service_reachable \<lparr>
-      service_java       = java_initial initial_value versions,
+      service_java       = java_initial,
       service_abstract   = bootstrapped,
       service_events     = {},
       service_before     = {},
@@ -272,7 +271,7 @@ lemma client_of_move:
 lemma service_invariant_boot:
   assumes "initial_configuration \<noteq> {}"
   shows "service_invariant \<lparr>
-    service_java       = java_initial initial_value versions,
+    service_java       = java_initial,
     service_abstract   = bootstrapped,
     service_events     = {},
     service_before     = {},
@@ -283,7 +282,7 @@ lemma service_invariant_boot:
   \<rparr>"
 proof -
   have "client_of \<lparr>
-    service_java       = java_initial initial_value versions,
+    service_java       = java_initial,
     service_abstract   = bootstrapped,
     service_events     = {},
     service_before     = {},
@@ -302,10 +301,10 @@ proof -
   note client = this
   show ?thesis unfolding service_invariant_def service_state.select_convs
   proof (intro conjI)
-    show "linked initial_configuration (java_initial initial_value versions) bootstrapped" by (rule linked_initial)
+    show "linked initial_configuration (java_initial) bootstrapped" by (rule linked_initial)
     show "abstract_reachable bootstrapped" by (rule abstract_reachable.boot[OF assms])
     show "client_reachable (client_of \<lparr>
-      service_java       = java_initial initial_value versions,
+      service_java       = java_initial,
       service_abstract   = bootstrapped,
       service_events     = {},
       service_before     = {},
@@ -846,7 +845,7 @@ text \<open>
 
 theorem service_java_reachable:
   assumes "service_reachable service"
-  shows "java_reachable initial_configuration initial_value versions (service_java service)"
+  shows "java_reachable initial_configuration initial_value (service_java service)"
   using assms
 proof induction
   case boot
@@ -1032,8 +1031,10 @@ lemma node_value:
 proof -
   let ?memory = "java_memory java node"
   let ?accepted = "publications_accepted abstract_state node"
+  have started: "java_started java node" by (rule java_started_of_role) (simp add: master)
+  then have alive: "\<not> java_decommissioned java node" by simp
   have node_link: "node_link initial_configuration abstract_state node ?memory"
-    using linkedD(1)[OF link, of node] disk_view_master[OF master] by simp
+    using linkedD(1)[OF link alive] disk_view_master[OF master] by simp
   have tip: "normalized (last_accepted_position ?memory) = position_of_tip_of ?accepted"
     by (rule node_linkD(4)[OF node_link])
   from published have pair: "published_pair
@@ -1041,7 +1042,7 @@ proof -
                                  (java_messages java)
                                  (last_accepted_position ?memory)
                                  (last_accepted_value ?memory)"
-    unfolding values_published_def by blast
+    using published started unfolding values_published_def by blast
   have both: "last_accepted_value ?memory = value_at (position_of_tip_of ?accepted)
               \<and> (?accepted = []
                  \<or> (\<exists>destination value. Publish_Msg destination (hd ?accepted) value \<in> java_messages java))"
@@ -1115,7 +1116,7 @@ definition value_invariant :: "('task, 'v) service_state \<Rightarrow> bool" whe
 
 lemma value_invariant_boot:
   "value_invariant \<lparr>
-    service_java       = java_initial initial_value versions,
+    service_java       = java_initial,
     service_abstract   = bootstrapped,
     service_events     = {},
     service_before     = {},
@@ -1125,7 +1126,7 @@ lemma value_invariant_boot:
     service_depends_on = (\<lambda>_. {})
   \<rparr>"
   unfolding value_invariant_def message_values_def
-  using values_published_initial[of initial_value versions] by (simp add: java_initial_def)
+  using values_published_initial[of initial_value] by (simp add: java_initial_def)
 
 lemma value_invariant_invoke:
   assumes "value_invariant service"

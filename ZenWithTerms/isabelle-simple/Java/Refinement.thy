@@ -153,15 +153,35 @@ next
     using contract by simp
   then show ?thesis using simulate_handle_commit[OF contract_for_case] Java_Handle_Commit by (auto simp: abstract_moves_def)
 next
-  case (Java_Restart node new_role new_value)
+  case (Java_Restart node new_role new_value new_version)
   then have contract_for_case:
     "caller_contract
          initial_configuration
          initial_value
          state
-         (Java_Restart node new_role new_value)"
+         (Java_Restart node new_role new_value new_version)"
     using contract by simp
   then show ?thesis using simulate_restart_node[OF contract_for_case] Java_Restart by (auto simp: abstract_moves_def)
+next
+  case (Java_Decommission node)
+  show ?thesis
+  proof (rule exI[of _ abstract_state])
+    have "linked initial_configuration (java_call state (Java_Decommission node)) abstract_state"
+      using link unfolding linked_def Java_Decommission
+      by (auto simp: java_decommissioned_def java_memory_def java_disk_def disk_view_def split: if_splits)
+    then show "abstract_moves initial_configuration abstract_state abstract_state
+               \<and> linked initial_configuration (java_call state action) abstract_state
+               \<and> ((\<forall>leader new_term version new_value new_config previous_config.
+                     action = Java_Handle_Client_Value
+                                  leader
+                                  new_term
+                                  version
+                                  new_value
+                                  new_config
+                                  previous_config \<longrightarrow>
+                     java_call state action = state) \<longrightarrow> publications_sent abstract_state = publications_sent abstract_state)"
+      using Java_Decommission by (simp add: abstract_moves_def)
+  qed
 next
   case (Java_Claim_Persist node)
   then have contract_for_case:
@@ -185,7 +205,7 @@ qed
 end
 
 theorem java_dynamic_refinement:
-  assumes reach: "java_reachable initial_configuration initial_value versions state"
+  assumes reach: "java_reachable initial_configuration initial_value state"
   shows "\<exists>abstract_state. abstract_model.abstract_reachable initial_configuration abstract_state
                           \<and> linked initial_configuration state abstract_state"
   using reach

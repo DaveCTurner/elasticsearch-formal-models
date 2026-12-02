@@ -30,7 +30,12 @@ lemma publish_request_simulation:
                                                            new_value))
                                      next_abstract_state
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
-proof -
+proof (cases "java_started state node")
+  case False
+  then show ?thesis by (intro exI[of _ abstract_state]) (simp add: Let_def java_put_def link)
+next
+  case started: True
+  then have alive: "\<not> java_decommissioned state node" by simp
   let ?node_memory = "java_memory state node"
   let ?new_node_memory = "queue_state (?node_memory\<lparr>
     last_accepted_position       := publication_position request,
@@ -51,8 +56,8 @@ proof -
   proof (cases ?cond)
     case False
     note neg = this
-    then have "java_call state (Java_Handle_Publish_Request node request new_value) = state"
-      unfolding java_call.simps Let_def by (rule java_put_rejected)
+    have "java_call state (Java_Handle_Publish_Request node request new_value) = state"
+      unfolding java_call.simps Let_def by (rule java_put_rejected) (use False in simp)
     then show ?thesis using link by (intro exI[of _ abstract_state]) simp
   next
     case True
@@ -64,12 +69,13 @@ proof -
       using linkedD(3)[OF link sent] by auto
     have role': "node_role ?new_node_memory = node_role ?node_memory" by (simp add: queue_state_def)
     have call_result: "java_call state (Java_Handle_Publish_Request node request new_value) =
-        state\<lparr>
-          java_memory   := (java_memory state)(node := ?new_node_memory),
-          java_disk     := (if node_role ?new_node_memory = Master_Eligible then (java_disk state)(node := disk_of ?new_node_memory) else java_disk state),
-          java_messages := java_messages state \<union> {?msg}
-        \<rparr>"
-      unfolding java_call.simps Let_def java_put_def by (rule if_P[OF True])
+        (java_set
+             state
+             node
+             (if node_role ?new_node_memory = Master_Eligible then disk_of ?new_node_memory else java_disk state node)
+             ?new_node_memory)
+          \<lparr>java_messages := java_messages state \<union> {?msg}\<rparr>"
+      unfolding java_call.simps Let_def java_put_def by (rule if_P) (rule conjI[OF started True])
     have same_mem: "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_memory (java_call state (Java_Handle_Publish_Request
                                                                                        node
                                                                                        request
@@ -112,7 +118,7 @@ proof -
       \<rparr>"
       have new_memory_eq: "?new_node_memory = ?updated_memory" using master by (simp add: queue_state_def)
       have disk_view_before: "disk_view state node = ?old_memory" using master by (rule disk_view_master)
-      have old_node_link: "node_link initial_configuration abstract_state node ?old_memory" using linkedD(1)[OF link, of node] disk_view_before by simp
+      have old_node_link: "node_link initial_configuration abstract_state node ?old_memory" using linkedD(1)[OF link alive] disk_view_before by simp
       have disk_view_after: "disk_view (java_call state (Java_Handle_Publish_Request
                                                              node
                                                              request
@@ -265,7 +271,7 @@ proof -
                                                                           request
                                                                           new_value)) node))
             \<in> java_messages (java_call state (Java_Handle_Publish_Request node request new_value))"
-          unfolding disk_view_after messages_after using linkedD(2)[OF link, of _ node] disk_view_before by simp
+          unfolding disk_view_after messages_after using linkedD(2)[OF link alive] disk_view_before by simp
         show "node_role (java_memory (java_call state (Java_Handle_Publish_Request
                                                            node
                                                            request
@@ -307,6 +313,14 @@ proof -
                                                                request
                                                                new_value)))"
           unfolding messages_after by (rule unique)
+        show "\<And>other_node. other_node \<noteq> node \<Longrightarrow>
+            java_node (java_call state (Java_Handle_Publish_Request node request new_value)) other_node = java_node state other_node"
+          unfolding call_result by simp
+        show "\<not> java_decommissioned (java_call state (Java_Handle_Publish_Request
+                                                          node
+                                                          request
+                                                          new_value)) node"
+          unfolding call_result by simp
       qed
       show ?thesis using step linked_after by (intro exI[of _ ?next_abstract_state]) simp
     next
@@ -329,7 +343,7 @@ proof -
           \<and> normalized (last_accepted_position ?node_memory) \<le> normalized (last_accepted_position ?new_node_memory)"
       proof -
         assume data: "node_role ?node_memory = Data_Only"
-        from linkedD(6)[OF link data]
+        from linkedD(6)[OF link alive data]
         have known: "position_term (last_accepted_position ?node_memory) = 0
                      \<or> (\<exists>publication_history\<in>publications_sent abstract_state. position_of_tip_of publication_history = last_accepted_position ?node_memory)"
           and disk_not_behind: "normalized (last_accepted_position ?node_disk_view) \<le> normalized (last_accepted_position ?node_memory)"
@@ -378,7 +392,7 @@ proof -
                   abstract_state
                   node
                   (disk_view (java_call state (Java_Handle_Publish_Request node request new_value)) node)"
-          unfolding disk_view_after by (rule linkedD(1)[OF link])
+          unfolding disk_view_after by (rule linkedD(1)[OF link alive])
         show "node_role (java_memory (java_call state (Java_Handle_Publish_Request
                                                            node
                                                            request
@@ -422,7 +436,7 @@ proof -
                   (java_disk (java_call state (Java_Handle_Publish_Request node request new_value)) node)"
         proof -
           have "disk_link abstract_state ?new_node_memory (java_disk state node)"
-            by (rule disk_link_memory_update[OF linkedD(8)[OF link, of node]])
+            by (rule disk_link_memory_update[OF linkedD(8)[OF link alive]])
                (use role' mem_link in \<open>simp_all add: queue_state_def\<close>)
           then show ?thesis unfolding call_result using nonmaster role' by simp
         qed
@@ -434,7 +448,7 @@ proof -
                                                               node
                                                               request
                                                               new_value)) node)"
-          unfolding call_result using linkedD(7)[OF link nonmaster] by (simp add: queue_state_def)
+          unfolding call_result using linkedD(7)[OF link alive nonmaster] by (simp add: queue_state_def)
         show "java_messages state \<subseteq> java_messages (java_call state (Java_Handle_Publish_Request
                                                                         node
                                                                         request
@@ -451,6 +465,14 @@ proof -
                                                                request
                                                                new_value)))"
           unfolding messages_after by (rule unique)
+        show "\<And>other_node. other_node \<noteq> node \<Longrightarrow>
+            java_node (java_call state (Java_Handle_Publish_Request node request new_value)) other_node = java_node state other_node"
+          unfolding call_result by simp
+        show "\<not> java_decommissioned (java_call state (Java_Handle_Publish_Request
+                                                          node
+                                                          request
+                                                          new_value)) node"
+          unfolding call_result by simp
       qed
       show ?thesis using linked_after by (intro exI[of _ abstract_state]) simp
     qed

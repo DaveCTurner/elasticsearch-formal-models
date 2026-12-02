@@ -35,9 +35,8 @@ definition java_committed :: "'v java_state \<Rightarrow> publication \<Rightarr
 locale java_run =
   fixes initial_configuration :: config
   fixes initial_value :: 'v
-  fixes versions :: "node \<Rightarrow> nat"
   fixes state :: "'v java_state"
-  assumes reach: "java_reachable initial_configuration initial_value versions state"
+  assumes reach: "java_reachable initial_configuration initial_value state"
 begin
 
 text \<open>
@@ -106,13 +105,14 @@ proof -
                   \<and> elections_won linked_abstract_state (node, current_term (java_memory state node)) \<noteq> None"
     if "election_won (java_memory state node)" for node
   proof -
+    have alive: "\<not> java_decommissioned state node" using java_started_of_won[OF that] by simp
     have master: "node_role (java_memory state node) = Master_Eligible"
-      using linkedD(7)[OF linked, of node] that by blast
+      using linkedD(7)[OF linked alive] that by blast
     then have view: "disk_view state node = java_memory state node" by (rule disk_view_master)
     have "abstract_model.active_leader linked_abstract_state node"
-      using node_linkD(3)[OF linkedD(1)[OF linked, of node]] that master view by simp
+      using node_linkD(3)[OF linkedD(1)[OF linked alive]] that master view by simp
     moreover have "current_term (java_memory state node) = current_term_of linked_abstract_state node"
-      using node_linkD(1)[OF linkedD(1)[OF linked, of node]] view by simp
+      using node_linkD(1)[OF linkedD(1)[OF linked alive]] view by simp
     ultimately show ?thesis using master by (simp add: abstract_model.active_leader_def)
   qed
   have first: "elections_won linked_abstract_state (node_1, current_term node_state_1) \<noteq> None"

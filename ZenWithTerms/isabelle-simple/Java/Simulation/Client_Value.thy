@@ -82,9 +82,11 @@ next
   from contract have master: "node_role ?leader_state = Master_Eligible"
     and previous: "previous_config = last_committed_configuration ?leader_state"
     by (simp_all add: Let_def)
+  have leader_started: "java_started state leader" by (rule java_started_of_role) (simp add: master)
+  then have alive: "\<not> java_decommissioned state leader" by simp
   have leader_view: "disk_view state leader = ?leader_state" by (rule disk_view_master[OF master])
   have leader_link: "node_link initial_configuration abstract_state leader ?leader_state"
-    using linkedD(1)[OF link, of leader] leader_view by simp
+    using linkedD(1)[OF link alive] leader_view by simp
   let ?accepted_history = "publications_accepted abstract_state leader"
   let ?request = "\<lparr>
     publication_position        = \<lparr>position_term = new_term, position_version = version\<rparr>,
@@ -100,11 +102,7 @@ next
     publish_votes                := {}
   \<rparr>"
   let ?new_messages = "{Publish_Msg destination ?request new_value | destination. True}"
-  let ?next_state = "state\<lparr>
-    java_memory   := (java_memory state)(leader := ?next_leader_state),
-    java_disk     := (java_disk state)(leader := disk_of ?next_leader_state),
-    java_messages := java_messages state \<union> ?new_messages
-  \<rparr>"
+  let ?next_state = "(java_set state leader (disk_of ?next_leader_state) (?next_leader_state))\<lparr>java_messages := java_messages state \<union> ?new_messages\<rparr>"
   from checks have won: "election_won ?leader_state"
     and published_version: "last_published_version ?leader_state = position_version (last_accepted_position ?leader_state)"
     and term_matches: "new_term = current_term ?leader_state"
@@ -259,6 +257,8 @@ next
       wire_link ?next_abstract_state message" by (rule wires)
     show "wire_unique (java_messages ?next_state)"
       using no_wire_collision[OF linkedD(4)[OF link] no_collision] by simp
+    show "\<And>other_node. other_node \<noteq> leader \<Longrightarrow> java_node ?next_state other_node = java_node state other_node" by simp
+    show "\<not> java_decommissioned ?next_state leader" by simp
   qed
   note next_linked = this
   have extra: "\<exists>new_history. new_history \<notin> publications_sent abstract_state

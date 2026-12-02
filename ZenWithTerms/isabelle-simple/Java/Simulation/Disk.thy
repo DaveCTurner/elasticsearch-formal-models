@@ -509,6 +509,8 @@ next
     and off: "\<not> election_won ?node_state" and args: "initial_position = last_accepted_position ?node_state" "initial_accepted_config = initial_configuration"
     "initial_committed_config = initial_configuration" "new_value = initial_value"
     by (simp_all add: Let_def)
+  have started: "java_started state node" by (rule java_started_of_role) (simp add: master)
+  then have alive: "\<not> java_decommissioned state node" by simp
   have call_result: "java_call state (Java_Set_Initial_State
                                           node
                                           initial_position
@@ -516,17 +518,13 @@ next
                                           initial_accepted_config
                                           initial_committed_config)
                      =
-      state\<lparr>
-        java_memory   := (java_memory state)(node := ?new_node_state),
-        java_disk     := (java_disk state)(node := disk_of ?new_node_state),
-        java_messages := java_messages state
-      \<rparr>"
-    using cfg master by (simp add: java_put_def)
+      (java_set state node (disk_of ?new_node_state) ?new_node_state)\<lparr>java_messages := java_messages state\<rparr>"
+    using cfg master started by (simp add: java_put_def)
   have view: "disk_view state node = ?node_state" by (rule disk_view_master[OF master])
-  have node_linked: "node_link initial_configuration abstract_state node ?node_state" using linkedD(1)[OF link, of node] view by simp
+  have node_linked: "node_link initial_configuration abstract_state node ?node_state" using linkedD(1)[OF link alive] view by simp
   have empty: "publications_accepted abstract_state node = []" "last_committed_configuration ?node_state = {}"
     using node_linkD(5)[OF node_linked cfg] by simp_all
-  have "node_link initial_configuration abstract_state node ?new_node_state"
+  have node_new_link: "node_link initial_configuration abstract_state node ?new_node_state"
   proof -
     have node: "node_link initial_configuration abstract_state node ?node_state" by (rule node_linked)
     have "transient_link initial_configuration abstract_state node ?new_node_state"
@@ -535,17 +533,18 @@ next
       using node boot cfg empty args unfolding node_link_def persisted_link_def by (simp add: stale_config_def)
     ultimately show ?thesis unfolding node_link_def by blast
   qed
-  then have "linked
-                 initial_configuration
-                 (java_call state (Java_Set_Initial_State
-                                       node
-                                       initial_position
-                                       new_value
-                                       initial_accepted_config
-                                       initial_committed_config))
-                 abstract_state"
+  have "linked
+            initial_configuration
+            (java_call state (Java_Set_Initial_State
+                                  node
+                                  initial_position
+                                  new_value
+                                  initial_accepted_config
+                                  initial_committed_config))
+            abstract_state"
     unfolding call_result
-    by (intro link_update[OF link grows_refl, where node = node]) (use master votes linkedD(4)[OF link] in \<open>auto simp: disk_view_def disk_link_def\<close>)
+    by (rule master_node_update[OF grows_refl _ master node_new_link])
+       (use master votes linkedD(4)[OF link] in \<open>auto simp: node_frame_def\<close>)
   then show ?thesis by (intro exI[of _ abstract_state]) simp
 qed
 
@@ -593,16 +592,25 @@ lemma simulate_restart_node:
                          initial_configuration
                          initial_value
                          state
-                         (Java_Restart node new_role new_value)"
+                         (Java_Restart node new_role new_value new_version)"
   shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
                                \<and> linked
                                      initial_configuration
-                                     (java_call state (Java_Restart node new_role new_value))
+                                     (java_call state (Java_Restart
+                                                           node
+                                                           new_role
+                                                           new_value
+                                                           new_version))
                                      next_abstract_state
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
-proof -
+proof (cases "java_decommissioned state node")
+  case True
+  then have "java_call state (Java_Restart node new_role new_value new_version) = state" by simp
+  then show ?thesis using link by (intro exI[of _ abstract_state]) simp
+next
+  case alive: False
   let ?old_view = "disk_view state node"
-  let ?old_disk = "java_disk state node"
+  let ?old_disk = "if java_started state node then java_disk state node else first_disk initial_value new_version"
   let ?startup = "disk_of ?old_view"
   let ?new_disk = "if disk_term ?old_disk = 0 \<and> new_role = Coordinating_Only
              then empty_disk initial_value else ?old_disk"
@@ -610,22 +618,17 @@ proof -
   let ?new_memory = "(memory_of_disk new_role (if new_role = Coordinating_Only then empty_disk initial_value else ?new_disk))
                      \<lparr>startup_disk := ?new_disk\<rparr>"
   from contract have new_value: "new_value = initial_value" by simp
-  have call_result: "java_call state (Java_Restart node new_role new_value) =
-      state\<lparr>
-        java_memory := (java_memory state)(node := ?new_memory),
-        java_disk   := (java_disk state)(node := ?new_disk)
-      \<rparr>"
-    using new_value by (simp add: Let_def)
+  have call_result: "java_call state (Java_Restart node new_role new_value new_version)
+                     = java_set state node (?new_disk) (?new_memory)"
+    using new_value alive by (simp add: Let_def)
   obtain new_state where new_state_def: "new_state = java_call state (Java_Restart
                                                                           node
                                                                           new_role
-                                                                          new_value)" by simp
-  have new_state_eq: "new_state = state\<lparr>
-    java_memory := (java_memory state)(node := ?new_memory),
-    java_disk   := (java_disk state)(node := ?new_disk)
-  \<rparr>"
+                                                                          new_value
+                                                                          new_version)" by simp
+  have new_state_eq: "new_state = java_set state node (?new_disk) (?new_memory)"
     using call_result new_state_def by simp
-  have nl: "node_link initial_configuration abstract_state node ?old_view" by (rule linkedD(1)[OF link])
+  have nl: "node_link initial_configuration abstract_state node ?old_view" by (rule linkedD(1)[OF link alive])
   have persisted_old: "persisted_link
                            initial_configuration
                            abstract_state
@@ -633,20 +636,33 @@ proof -
                            (memory_of_disk new_role ?startup)"
     using nl persisted_link_depends_on_disk[of "memory_of_disk new_role ?startup" ?old_view] unfolding node_link_def by simp
   have caught_up: "disk_catch_up abstract_state ?startup ?old_disk"
-  proof (cases "node_role (java_memory state node)")
-    case Master_Eligible
-    then have "?startup = ?old_disk"
-      using disk_view_master[OF Master_Eligible] linkedD(5)[OF link Master_Eligible] by simp
-    then show ?thesis using disk_catch_up_refl[OF reach persisted_old] by simp
+  proof (cases "java_started state node")
+    case started: True
+    have goal: "disk_catch_up abstract_state ?startup (java_disk state node)"
+    proof (cases "node_role (java_memory state node)")
+      case Master_Eligible
+      then have "?startup = java_disk state node"
+        using disk_view_master[OF Master_Eligible] linkedD(5)[OF link alive Master_Eligible] by simp
+      then show ?thesis using disk_catch_up_refl[OF reach persisted_old] by simp
+    next
+      case Data_Only
+      then have "?startup = startup_disk (java_memory state node)" using disk_view_other[of state node] by simp
+      then show ?thesis using linkedD(8)[OF link alive] Data_Only by (simp add: disk_link_def)
+    next
+      case Coordinating_Only
+      then have "?startup = startup_disk (java_memory state node)" using disk_view_other[of state node] by simp
+      then have "?startup = java_disk state node" using linkedD(8)[OF link alive] Coordinating_Only by (simp add: disk_link_def)
+      then show ?thesis using disk_catch_up_refl[OF reach persisted_old] by simp
+    qed
+    show ?thesis using goal started by simp
   next
-    case Data_Only
-    then have "?startup = startup_disk (java_memory state node)" using disk_view_other[of state node] by simp
-    then show ?thesis using linkedD(8)[OF link, of node] Data_Only by (simp add: disk_link_def)
-  next
-    case Coordinating_Only
-    then have "?startup = startup_disk (java_memory state node)" using disk_view_other[of state node] by simp
-    then have "?startup = ?old_disk" using linkedD(8)[OF link, of node] Coordinating_Only by (simp add: disk_link_def)
-    then show ?thesis using disk_catch_up_refl[OF reach persisted_old] by simp
+    case False
+    then have never: "java_node state node = Never_Started" using alive
+      by (cases "java_node state node") (simp_all add: java_started_def java_decommissioned_def)
+    then have "?startup = unstarted_disk"
+      by (simp add: disk_view_def java_memory_def unstarted_memory_def)
+    with False show ?thesis
+      by (simp add: disk_catch_up_def unstarted_disk_def first_disk_def normalized_def)
   qed
   obtain next_abstract_state where next_def: "next_abstract_state
                                               = catch_up initial_configuration abstract_state node ?startup ?old_disk" by simp
@@ -794,6 +810,9 @@ proof -
       by (simp add: new_state_eq)
     show "wire_unique (java_messages new_state)"
       using linkedD(4)[OF link] by (simp add: new_state_eq)
+    show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_node new_state other_node = java_node state other_node"
+      by (simp add: new_state_eq)
+    show "\<not> java_decommissioned new_state node" by (simp add: new_state_eq)
   qed
   then show ?thesis unfolding new_state_def using steps sent by (intro exI[of _ next_abstract_state]) simp
 qed
@@ -834,8 +853,8 @@ proof (cases "node_role (java_memory state node) = Data_Only
               \<and> claimed_state (java_memory state node) = None
               \<and> (term_queued (java_memory state node) \<or> state_queued (java_memory state node))")
   case False
-  then have "java_call state (Java_Claim_Persist node) = state"
-    unfolding java_call.simps Let_def by (rule java_put_rejected)
+  have "java_call state (Java_Claim_Persist node) = state"
+    unfolding java_call.simps Let_def by (rule java_put_rejected) (use False in simp)
   then show ?thesis using link by (intro exI[of _ abstract_state]) simp
 next
   case True
@@ -850,12 +869,14 @@ next
   \<rparr>"
   from True have data: "node_role ?memory_state = Data_Only"
     and no_term: "claimed_term ?memory_state = None" and no_state: "claimed_state ?memory_state = None" by simp_all
+  have started: "java_started state node" by (rule java_started_of_role) (simp add: data)
+  then have alive: "\<not> java_decommissioned state node" by simp
   obtain new_state where new_state_def: "new_state = java_call state (Java_Claim_Persist node)" by simp
-  have new_state_eq: "new_state = state\<lparr>java_memory := (java_memory state)(node := ?new_memory_state)\<rparr>"
-    using True new_state_def by (simp add: java_put_def Let_def)
+  have new_state_eq: "new_state = java_set state node (java_disk state node) (?new_memory_state)"
+    using True started new_state_def by (simp add: java_put_def Let_def)
   have view: "disk_view new_state node = disk_view state node" by (simp add: new_state_eq disk_view_def data)
-  have memory_link_old: "memory_link abstract_state (disk_view state node) ?memory_state" by (rule linkedD(6)[OF link data])
-  have disk_link_old: "disk_link abstract_state ?memory_state (java_disk state node)" by (rule linkedD(8)[OF link])
+  have memory_link_old: "memory_link abstract_state (disk_view state node) ?memory_state" by (rule linkedD(6)[OF link alive data])
+  have disk_link_old: "disk_link abstract_state ?memory_state (java_disk state node)" by (rule linkedD(8)[OF link alive])
   from memory_link_old data have ml:
     "(position_term (last_accepted_position ?memory_state) = 0
       \<or> (\<exists>publication_history\<in>publications_sent abstract_state.
@@ -891,7 +912,7 @@ next
     show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_memory new_state other_node = java_memory state other_node
                                            \<and> java_disk new_state other_node = java_disk state other_node"
       by (simp add: new_state_eq)
-    show "node_link initial_configuration abstract_state node (disk_view new_state node)" using linkedD(1)[OF link, of node] view by simp
+    show "node_link initial_configuration abstract_state node (disk_view new_state node)" using linkedD(1)[OF link alive] view by simp
     show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> node_frame abstract_state abstract_state other_node" by simp
     show "node_role (java_memory new_state node) = Master_Eligible \<Longrightarrow> java_disk new_state node = disk_of (java_memory new_state node)"
       by (simp add: new_state_eq data)
@@ -904,13 +925,16 @@ next
                                                                    (java_memory new_state node)"
       using memory_link_old view unfolding memory_link_def by (simp add: new_state_eq)
     show "node_role (java_memory new_state node) \<noteq> Master_Eligible \<Longrightarrow> \<not> election_won (java_memory new_state node)"
-      using linkedD(7)[OF link, of node] data by (simp add: new_state_eq)
+      using linkedD(7)[OF link alive] data by (simp add: new_state_eq)
     show "disk_link abstract_state (java_memory new_state node) (java_disk new_state node)"
       using old new_term_link new_state_link data unfolding disk_link_def by (simp add: new_state_eq)
     show "java_messages state \<subseteq> java_messages new_state" by (simp add: new_state_eq)
     show "\<And>message. message \<in> java_messages new_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow> wire_link abstract_state message"
       by (simp add: new_state_eq)
     show "wire_unique (java_messages new_state)" using linkedD(4)[OF link] by (simp add: new_state_eq)
+    show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_node new_state other_node = java_node state other_node"
+      by (simp add: new_state_eq)
+    show "\<not> java_decommissioned new_state node" by (simp add: new_state_eq)
   qed
   then show ?thesis unfolding new_state_def by (intro exI[of _ abstract_state]) simp
 qed
@@ -943,15 +967,14 @@ next
   let ?new_memory_state = "?memory_state\<lparr>claimed_term := None\<rparr>"
   let ?new_disk = "(java_disk state node)\<lparr>disk_term := claimed\<rparr>"
   from True have data: "node_role ?memory_state = Data_Only" by simp
+  have started: "java_started state node" by (rule java_started_of_role) (simp add: data)
+  then have alive: "\<not> java_decommissioned state node" by simp
   obtain new_state where new_state_def: "new_state = java_call state (Java_Persist_Term node)" by simp
-  have new_state_eq: "new_state = state\<lparr>
-    java_memory := (java_memory state)(node := ?new_memory_state),
-    java_disk   := (java_disk state)(node := ?new_disk)
-  \<rparr>"
-    using True claimed new_state_def by (simp add: java_persist_def Let_def)
+  have new_state_eq: "new_state = java_set state node (?new_disk) (?new_memory_state)"
+    using True claimed started new_state_def by (simp add: java_persist_def Let_def)
   have view: "disk_view new_state node = disk_view state node" by (simp add: new_state_eq disk_view_def data)
-  have memory_link_old: "memory_link abstract_state (disk_view state node) ?memory_state" by (rule linkedD(6)[OF link data])
-  have disk_link_old: "disk_link abstract_state ?memory_state (java_disk state node)" by (rule linkedD(8)[OF link])
+  have memory_link_old: "memory_link abstract_state (disk_view state node) ?memory_state" by (rule linkedD(6)[OF link alive data])
+  have disk_link_old: "disk_link abstract_state ?memory_state (java_disk state node)" by (rule linkedD(8)[OF link alive])
   from disk_link_old data have old:
     "disk_catch_up abstract_state (startup_disk ?memory_state) (java_disk state node)"
     "disk_term (java_disk state node) \<le> current_term ?memory_state"
@@ -973,7 +996,7 @@ next
     show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_memory new_state other_node = java_memory state other_node
                                            \<and> java_disk new_state other_node = java_disk state other_node"
       by (simp add: new_state_eq)
-    show "node_link initial_configuration abstract_state node (disk_view new_state node)" using linkedD(1)[OF link, of node] view by simp
+    show "node_link initial_configuration abstract_state node (disk_view new_state node)" using linkedD(1)[OF link alive] view by simp
     show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> node_frame abstract_state abstract_state other_node" by simp
     show "node_role (java_memory new_state node) = Master_Eligible \<Longrightarrow> java_disk new_state node = disk_of (java_memory new_state node)"
       by (simp add: new_state_eq data)
@@ -986,13 +1009,16 @@ next
                                                                    (java_memory new_state node)"
       using memory_link_old view unfolding memory_link_def by (simp add: new_state_eq)
     show "node_role (java_memory new_state node) \<noteq> Master_Eligible \<Longrightarrow> \<not> election_won (java_memory new_state node)"
-      using linkedD(7)[OF link, of node] data by (simp add: new_state_eq)
+      using linkedD(7)[OF link alive] data by (simp add: new_state_eq)
     show "disk_link abstract_state (java_memory new_state node) (java_disk new_state node)"
       using new_catch_up c(2) old(3) new_term_link new_state_link data unfolding disk_link_def by (simp add: new_state_eq)
     show "java_messages state \<subseteq> java_messages new_state" by (simp add: new_state_eq)
     show "\<And>message. message \<in> java_messages new_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow> wire_link abstract_state message"
       by (simp add: new_state_eq)
     show "wire_unique (java_messages new_state)" using linkedD(4)[OF link] by (simp add: new_state_eq)
+    show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_node new_state other_node = java_node state other_node"
+      by (simp add: new_state_eq)
+    show "\<not> java_decommissioned new_state node" by (simp add: new_state_eq)
   qed
   then show ?thesis unfolding new_state_def by (intro exI[of _ abstract_state]) simp
 qed
@@ -1032,15 +1058,14 @@ next
     disk_committed_configuration := stale_config
   \<rparr>"
   from True have data: "node_role ?memory_state = Data_Only" and no_term: "claimed_term ?memory_state = None" by simp_all
+  have started: "java_started state node" by (rule java_started_of_role) (simp add: data)
+  then have alive: "\<not> java_decommissioned state node" by simp
   obtain new_state where new_state_def: "new_state = java_call state (Java_Persist_State node)" by simp
-  have new_state_eq: "new_state = state\<lparr>
-    java_memory := (java_memory state)(node := ?new_memory_state),
-    java_disk   := (java_disk state)(node := ?new_disk)
-  \<rparr>"
-    using True claimed new_state_def by (simp add: java_persist_def Let_def)
+  have new_state_eq: "new_state = java_set state node (?new_disk) (?new_memory_state)"
+    using True claimed started new_state_def by (simp add: java_persist_def Let_def)
   have view: "disk_view new_state node = disk_view state node" by (simp add: new_state_eq disk_view_def data)
-  have memory_link_old: "memory_link abstract_state (disk_view state node) ?memory_state" by (rule linkedD(6)[OF link data])
-  have disk_link_old: "disk_link abstract_state ?memory_state (java_disk state node)" by (rule linkedD(8)[OF link])
+  have memory_link_old: "memory_link abstract_state (disk_view state node) ?memory_state" by (rule linkedD(6)[OF link alive data])
+  have disk_link_old: "disk_link abstract_state ?memory_state (java_disk state node)" by (rule linkedD(8)[OF link alive])
   let ?startup = "startup_disk ?memory_state"
   from disk_link_old data have old:
     "disk_catch_up abstract_state ?startup (java_disk state node)"
@@ -1091,7 +1116,7 @@ next
     show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_memory new_state other_node = java_memory state other_node
                                            \<and> java_disk new_state other_node = java_disk state other_node"
       by (simp add: new_state_eq)
-    show "node_link initial_configuration abstract_state node (disk_view new_state node)" using linkedD(1)[OF link, of node] view by simp
+    show "node_link initial_configuration abstract_state node (disk_view new_state node)" using linkedD(1)[OF link alive] view by simp
     show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> node_frame abstract_state abstract_state other_node" by simp
     show "node_role (java_memory new_state node) = Master_Eligible \<Longrightarrow> java_disk new_state node = disk_of (java_memory new_state node)"
       by (simp add: new_state_eq data)
@@ -1104,13 +1129,16 @@ next
                                                                    (java_memory new_state node)"
       using memory_link_old view unfolding memory_link_def by (simp add: new_state_eq)
     show "node_role (java_memory new_state node) \<noteq> Master_Eligible \<Longrightarrow> \<not> election_won (java_memory new_state node)"
-      using linkedD(7)[OF link, of node] data by (simp add: new_state_eq)
+      using linkedD(7)[OF link alive] data by (simp add: new_state_eq)
     show "disk_link abstract_state (java_memory new_state node) (java_disk new_state node)"
       using new_catch_up old(2) c(2) new_term_link new_state_link data unfolding disk_link_def by (simp add: new_state_eq)
     show "java_messages state \<subseteq> java_messages new_state" by (simp add: new_state_eq)
     show "\<And>message. message \<in> java_messages new_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow> wire_link abstract_state message"
       by (simp add: new_state_eq)
     show "wire_unique (java_messages new_state)" using linkedD(4)[OF link] by (simp add: new_state_eq)
+    show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_node new_state other_node = java_node state other_node"
+      by (simp add: new_state_eq)
+    show "\<not> java_decommissioned new_state node" by (simp add: new_state_eq)
   qed
   then show ?thesis unfolding new_state_def by (intro exI[of _ abstract_state]) simp
 qed

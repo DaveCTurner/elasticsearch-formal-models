@@ -6,8 +6,8 @@ section \<open>Method-boundary model of CoordinationState.java\<close>
 
 text \<open>
   A transcription of \<open>CoordinationState.java\<close> at the boundaries of its method
-  calls, each of which is assumed to run to completion without interleaving. Each node has two
-  states.
+  calls, each of which is assumed to run to completion without interleaving. A node is not started,
+  started or decommissioned (\<open>node_lifecycle\<close>). A started node has two states.
 
   \<^item> \<open>java_memory\<close> is its in-memory state: its \<open>CoordinationState\<close> and the \<open>PersistedState\<close> that
     this state reads and writes (see \<open>Base\<close>). A vote collection is
@@ -23,10 +23,128 @@ text \<open>
   delivery. A returned publication or commit is addressed to every node.
 \<close>
 
+text \<open>
+  The lifecycle of a node. A node that has never started has no state: it has no disk and no
+  in-memory state, and no call except \<open>Java_Restart\<close> or \<open>Java_Decommission\<close> does anything to it.
+  The first \<open>Java_Restart\<close> starts it, from an empty disk. A started node has what it has written to disk
+  and its in-memory state, and a restart replaces its in-memory state with what it reads back from
+  its disk. A decommissioned node has no state any more, and is never started again: nothing
+  restarts it, and nothing else does anything to it.
+\<close>
+
+datatype 'v node_lifecycle =
+    Never_Started
+  | Started "'v node_disk_state" "'v node_memory_state"
+  | Decommissioned
+
 record 'v java_state =
-  java_memory :: "node \<Rightarrow> 'v node_memory_state"
-  java_disk :: "node \<Rightarrow> 'v node_disk_state"
+  java_node :: "node \<Rightarrow> 'v node_lifecycle"
   java_messages :: "'v message set"
+
+text \<open>
+  A node that has not started has the state of a node that has not accepted anything, as far as these
+  accessors are concerned. A node that is decommissioned also has this state, which means nothing. Nothing
+  reads the state of such a node except proof aids that quantify over every node, which say what they
+  need to about \<open>java_started\<close> and \<open>java_decommissioned\<close>.
+\<close>
+
+definition unstarted_disk :: "'v node_disk_state" where
+  "unstarted_disk =
+    \<lparr>
+      disk_term                    = 0,
+      disk_position                = position_zero,
+      disk_value                   = undefined,
+      disk_accepted_configuration  = {},
+      disk_committed_configuration = {}
+    \<rparr>"
+
+definition unstarted_memory :: "'v node_memory_state" where
+  "unstarted_memory =
+    \<lparr>
+      current_term                   = 0,
+      last_accepted_position         = position_zero,
+      last_accepted_value            = undefined,
+      last_accepted_configuration    = {},
+      last_committed_configuration   = {},
+      join_votes                     = {},
+      started_join_since_last_reboot = False,
+      election_won                   = False,
+      last_published_version         = 0,
+      last_published_configuration   = {},
+      publish_votes                  = {},
+      node_role                      = Coordinating_Only,
+      term_queued                    = False,
+      state_queued                   = False,
+      claimed_term                   = None,
+      claimed_state                  = None,
+      startup_disk                   = unstarted_disk
+    \<rparr>"
+
+definition java_memory :: "'v java_state \<Rightarrow> node \<Rightarrow> 'v node_memory_state" where
+  "java_memory state node =
+    (case java_node state node of Started _ memory \<Rightarrow> memory | _ \<Rightarrow> unstarted_memory)"
+
+definition java_disk :: "'v java_state \<Rightarrow> node \<Rightarrow> 'v node_disk_state" where
+  "java_disk state node =
+    (case java_node state node of Started disk _ \<Rightarrow> disk | _ \<Rightarrow> unstarted_disk)"
+
+definition java_started :: "'v java_state \<Rightarrow> node \<Rightarrow> bool" where
+  "java_started state node \<longleftrightarrow> (\<exists>disk memory. java_node state node = Started disk memory)"
+
+definition java_decommissioned :: "'v java_state \<Rightarrow> node \<Rightarrow> bool" where
+  "java_decommissioned state node \<longleftrightarrow> java_node state node = Decommissioned"
+
+text \<open>
+  \<open>java_set state node disk memory\<close> is \<open>state\<close> with \<open>node\<close> started with the given disk and
+  in-memory state.
+\<close>
+
+definition java_set ::
+  "'v java_state \<Rightarrow> node \<Rightarrow> 'v node_disk_state \<Rightarrow> 'v node_memory_state \<Rightarrow> 'v java_state" where
+  "java_set state node disk memory = state\<lparr>java_node := (java_node state)(node := Started disk memory)\<rparr>"
+
+lemma java_set_simps[simp]:
+  "java_memory (java_set state node disk memory) node = memory"
+  "java_disk (java_set state node disk memory) node = disk"
+  "other \<noteq> node \<Longrightarrow> java_memory (java_set state node disk memory) other = java_memory state other"
+  "other \<noteq> node \<Longrightarrow> java_disk (java_set state node disk memory) other = java_disk state other"
+  "java_messages (java_set state node disk memory) = java_messages state"
+  "java_started (java_set state node disk memory) node"
+  "other \<noteq> node \<Longrightarrow> java_started (java_set state node disk memory) other = java_started state other"
+  "\<not> java_decommissioned (java_set state node disk memory) node"
+  "other \<noteq> node \<Longrightarrow> java_decommissioned (java_set state node disk memory) other = java_decommissioned state other"
+  "other \<noteq> node \<Longrightarrow> java_node (java_set state node disk memory) other = java_node state other"
+  by (simp_all add: java_set_def java_memory_def java_disk_def java_started_def java_decommissioned_def)
+
+lemma java_set_same:
+  "java_started state node \<Longrightarrow> java_set state node (java_disk state node) (java_memory state node) = state"
+  by (cases "java_node state node")
+     (auto simp: java_set_def java_started_def java_memory_def java_disk_def fun_upd_idem_iff)
+
+lemma java_set_messages[simp]:
+  "java_memory (state\<lparr>java_messages := new_messages\<rparr>) node = java_memory state node"
+  "java_disk (state\<lparr>java_messages := new_messages\<rparr>) node = java_disk state node"
+  "java_started (state\<lparr>java_messages := new_messages\<rparr>) node = java_started state node"
+  "java_decommissioned (state\<lparr>java_messages := new_messages\<rparr>) node = java_decommissioned state node"
+  "java_node (state\<lparr>java_messages := new_messages\<rparr>) node = java_node state node"
+  by (simp_all add: java_memory_def java_disk_def java_started_def java_decommissioned_def)
+
+text \<open>
+  A node that has not started, or that is decommissioned, has the role of a coordinating-only
+  node, as far as the accessors go. So a node with any other role has started.
+\<close>
+
+lemma java_started_of_role:
+  "node_role (java_memory state node) \<noteq> Coordinating_Only \<Longrightarrow> java_started state node"
+  by (cases "java_node state node") (simp_all add: java_memory_def java_started_def unstarted_memory_def)
+
+lemma java_started_of_won:
+  "election_won (java_memory state node) \<Longrightarrow> java_started state node"
+  by (cases "java_node state node") (simp_all add: java_memory_def java_started_def unstarted_memory_def)
+
+lemma java_started_memory[simp]:
+  "java_started state node \<Longrightarrow> \<not> java_decommissioned state node"
+  by (auto simp: java_started_def java_decommissioned_def)
 
 text \<open>
   One action for each call of \<open>CoordinationState\<close> from its caller, one for a restart, and
@@ -52,9 +170,12 @@ text \<open>
     while it had role \<open>voter_role\<close>.
   \<^item> \<open>Java_Handle_Commit node leader position\<close>: \<open>handleCommit\<close> on \<open>node\<close> for the
     \<open>ApplyCommitRequest\<close> with position \<open>position\<close> from \<open>leader\<close>.
-  \<^item> \<open>Java_Restart node new_role new_value\<close>: a new incarnation of \<open>node\<close> with the role
-    \<open>new_role\<close>, in which \<open>CoordinationState\<close> is rebuilt from the persisted state. See
-    \<open>java_restart\<close>.
+  \<^item> \<open>Java_Restart node new_role new_value new_version\<close>: a new incarnation of \<open>node\<close> with the role
+    \<open>new_role\<close>, in which \<open>CoordinationState\<close> is rebuilt from the persisted state. The first
+    incarnation of a node reads an empty disk, which has the value \<open>new_value\<close> and position
+    \<open>new_version\<close> in term zero. A later incarnation ignores \<open>new_value\<close> and \<open>new_version\<close>.
+  \<^item> \<open>Java_Decommission node\<close>: the node is removed from the cluster for good. Whatever it has is gone,
+    and it is never restarted.
   \<^item> \<open>Java_Claim_Persist node\<close>, \<open>Java_Persist_Term node\<close> and \<open>Java_Persist_State node\<close>: the
     steps of one run of the worker of \<open>node\<close>'s \<open>AsyncPersistedState\<close> (\<open>doRun\<close>). It claims the
     queued term and state, under the mutex, and then writes the term and the state that it claimed.
@@ -68,7 +189,8 @@ datatype 'v java_action =
   | Java_Handle_Publish_Request node publication 'v
   | Java_Handle_Publish_Response node role node position
   | Java_Handle_Commit node node position
-  | Java_Restart node role 'v
+  | Java_Restart node role 'v nat
+  | Java_Decommission node
   | Java_Claim_Persist node
   | Java_Persist_Term node
   | Java_Persist_State node
@@ -120,6 +242,21 @@ definition empty_disk :: "'v \<Rightarrow> 'v node_disk_state" where
       disk_committed_configuration = {}
     \<rparr>"
 
+text \<open>
+  The disk of a node that starts for the first time: it holds the initial value, at the given version,
+  and no configuration.
+\<close>
+
+definition first_disk :: "'v \<Rightarrow> nat \<Rightarrow> 'v node_disk_state" where
+  "first_disk initial_value version =
+    \<lparr>
+      disk_term                    = 0,
+      disk_position                = \<lparr>position_term = 0, position_version = version\<rparr>,
+      disk_value                   = initial_value,
+      disk_accepted_configuration  = {},
+      disk_committed_configuration = {}
+    \<rparr>"
+
 definition memory_of_disk :: "role \<Rightarrow> 'v node_disk_state \<Rightarrow> 'v node_memory_state" where
   "memory_of_disk new_role node_disk_state =
     \<lparr>
@@ -143,7 +280,7 @@ definition memory_of_disk :: "role \<Rightarrow> 'v node_disk_state \<Rightarrow
     \<rparr>"
 
 text \<open>
-  The only ways that a call changes the state. \<open>java_put\<close>: if the condition holds the node's
+  The only ways that a call changes the state. \<open>java_put\<close>: if the node has started and the condition holds the node's
   in-memory state is replaced and the messages are added to the messages set. Otherwise nothing
   changes: this is a call that \<open>CoordinationState\<close> rejects with a
   \<open>CoordinationStateRejectedException\<close>. A master-eligible node's persisted state writes through
@@ -156,73 +293,40 @@ text \<open>
 definition java_put ::
   "'v java_state \<Rightarrow> node \<Rightarrow> bool \<Rightarrow> 'v node_memory_state \<Rightarrow> 'v message set \<Rightarrow> 'v java_state" where
   "java_put state node condition new_node_memory_state new_messages =
-    (if condition
-     then state\<lparr>
-       java_memory   := (java_memory state)(node := new_node_memory_state),
-       java_disk     := (if node_role new_node_memory_state = Master_Eligible
-                         then (java_disk state)(node := disk_of new_node_memory_state)
-                         else java_disk state),
-       java_messages := java_messages state \<union> new_messages
-     \<rparr>
+    (if java_started state node \<and> condition
+     then (java_set
+               state
+               node
+               (if node_role new_node_memory_state = Master_Eligible
+                then disk_of new_node_memory_state
+                else java_disk state node)
+               new_node_memory_state)
+            \<lparr>java_messages := java_messages state \<union> new_messages\<rparr>
      else state)"
 
 lemma java_put_changed:
-  "java_put state node condition new_node_memory_state new_messages \<noteq> state \<Longrightarrow> condition"
-  by (cases condition) (simp_all add: java_put_def)
+  "java_put state node condition new_node_memory_state new_messages \<noteq> state \<Longrightarrow> java_started state node
+                                                                              \<and> condition"
+  by (cases "java_started state node \<and> condition") (simp_all add: java_put_def)
 
 definition java_persist ::
   "'v java_state \<Rightarrow> node \<Rightarrow> bool \<Rightarrow> 'v node_memory_state \<Rightarrow> 'v node_disk_state \<Rightarrow> 'v java_state" where
   "java_persist state node condition new_node_memory_state new_node_disk_state =
-    (if condition
-     then state\<lparr>
-       java_memory := (java_memory state)(node := new_node_memory_state),
-       java_disk   := (java_disk state)(node := new_node_disk_state)
-     \<rparr>
+    (if java_started state node \<and> condition
+     then java_set state node new_node_disk_state new_node_memory_state
      else state)"
 
 lemma java_persist_changed:
-  "java_persist state node condition new_node_memory_state new_node_disk_state \<noteq> state \<Longrightarrow> condition"
-  by (cases condition) (simp_all add: java_persist_def)
+  "java_persist state node condition new_node_memory_state new_node_disk_state \<noteq> state \<Longrightarrow>
+    java_started state node \<and> condition"
+  by (cases "java_started state node \<and> condition") (simp_all add: java_persist_def)
 
-definition java_initial :: "'v \<Rightarrow> (node \<Rightarrow> nat) \<Rightarrow> 'v java_state" where
-  "java_initial initial_value versions =
-    \<lparr>
-      java_memory   = (\<lambda>node.
-          \<lparr>
-            current_term                   = 0,
-            last_accepted_position         = \<lparr>position_term = 0, position_version = versions node\<rparr>,
-            last_accepted_value            = initial_value,
-            last_accepted_configuration    = {},
-            last_committed_configuration   = {},
-            join_votes                     = {},
-            started_join_since_last_reboot = False,
-            election_won                   = False,
-            last_published_version         = 0,
-            last_published_configuration   = {},
-            publish_votes                  = {},
-            node_role                      = Master_Eligible,
-            term_queued                    = False,
-            state_queued                   = False,
-            claimed_term                   = None,
-            claimed_state                  = None,
-            startup_disk                   = \<lparr>
-              disk_term                    = 0,
-              disk_position                = \<lparr>position_term = 0, position_version = versions node\<rparr>,
-              disk_value                   = initial_value,
-              disk_accepted_configuration  = {},
-              disk_committed_configuration = {}
-            \<rparr>
-          \<rparr>),
-      java_disk     = (\<lambda>node.
-          \<lparr>
-            disk_term                    = 0,
-            disk_position                = \<lparr>position_term = 0, position_version = versions node\<rparr>,
-            disk_value                   = initial_value,
-            disk_accepted_configuration  = {},
-            disk_committed_configuration = {}
-          \<rparr>),
-      java_messages = {}
-    \<rparr>"
+text \<open>
+  Initially no node has started.
+\<close>
+
+definition java_initial :: "'v java_state" where
+  "java_initial = \<lparr>java_node = (\<lambda>_. Never_Started), java_messages = {}\<rparr>"
 
 text \<open>
   Each call, with the condition that it checks, the new state of the node that it updates and the
@@ -363,19 +467,25 @@ fun java_call :: "'v java_state \<Rightarrow> 'v java_action \<Rightarrow> 'v ja
              \<and> position = last_accepted_position node_memory_state)
             (queue_state (node_memory_state\<lparr>last_committed_configuration := last_accepted_configuration node_memory_state\<rparr>))
             {})"
-| "java_call state (Java_Restart node new_role new_value) =
-    (let new_node_disk_state = (if disk_term (java_disk state node) = 0
-                                   \<and> new_role = Coordinating_Only
-                     then empty_disk new_value
-                     else java_disk state node)
-     in state\<lparr>
-       java_memory := (java_memory state)
-         (node := (memory_of_disk
-                       new_role
-                       (if new_role = Coordinating_Only then empty_disk new_value else new_node_disk_state))
-                  \<lparr>startup_disk := new_node_disk_state\<rparr>),
-       java_disk   := (java_disk state)(node := new_node_disk_state)
-     \<rparr>)"
+| "java_call state (Java_Restart node new_role new_value new_version) =
+    (if java_decommissioned state node
+     then state
+     else
+       let old_disk = (if java_started state node
+                       then java_disk state node
+                       else first_disk new_value new_version);
+           new_node_disk_state = (if disk_term old_disk = 0 \<and> new_role = Coordinating_Only
+                                  then empty_disk new_value
+                                  else old_disk)
+       in java_set
+              state
+              node
+              new_node_disk_state
+              ((memory_of_disk
+                    new_role
+                    (if new_role = Coordinating_Only then empty_disk new_value else new_node_disk_state))
+               \<lparr>startup_disk := new_node_disk_state\<rparr>))"
+| "java_call state (Java_Decommission node) = state\<lparr>java_node := (java_node state)(node := Decommissioned)\<rparr>"
 (* The worker of an AsyncPersistedState runs one task (doRun) at a time, on a single thread. The task
    claims the queued term and the queued state together, under the mutex, which clears the flags
    and reads the current term and last accepted state (Java_Claim_Persist). Then it writes the term
@@ -557,9 +667,14 @@ fun caller_contract ::
         \<and> (election_won node_memory_state
            \<and> position_version position \<noteq> last_published_version node_memory_state \<longrightarrow>
             last_committed_configuration node_memory_state = last_accepted_configuration node_memory_state))"
-| "caller_contract initial_configuration initial_value state (Java_Restart node new_role new_value)
+| "caller_contract
+       initial_configuration
+       initial_value
+       state
+       (Java_Restart node new_role new_value new_version)
    =
     (new_value = initial_value)"
+| "caller_contract initial_configuration initial_value state (Java_Decommission node) = True"
 | "caller_contract initial_configuration initial_value state (Java_Claim_Persist node) = True"
 | "caller_contract initial_configuration initial_value state (Java_Persist_Term node) = True"
 | "caller_contract initial_configuration initial_value state (Java_Persist_State node) = True"
@@ -570,21 +685,16 @@ text \<open>
 \<close>
 
 inductive java_reachable ::
-  "config \<Rightarrow> 'v \<Rightarrow>
-    (node \<Rightarrow> nat) \<Rightarrow> 'v java_state \<Rightarrow> bool"
-  for initial_configuration initial_value versions where
+  "config \<Rightarrow> 'v \<Rightarrow> 'v java_state \<Rightarrow> bool"
+  for initial_configuration initial_value where
   init: "initial_configuration \<subseteq> range ConfigNode \<Longrightarrow> initial_configuration \<noteq> {} \<Longrightarrow>
-    java_reachable
-        initial_configuration
-        initial_value
-        versions
-        (java_initial initial_value versions)"
-| advance: "java_reachable initial_configuration initial_value versions state \<Longrightarrow>
+    java_reachable initial_configuration initial_value java_initial"
+| advance: "java_reachable initial_configuration initial_value state \<Longrightarrow>
     (java_call state action \<noteq> state \<longrightarrow> caller_contract
                                           initial_configuration
                                           initial_value
                                           state
                                           action) \<Longrightarrow>
-    java_reachable initial_configuration initial_value versions (java_call state action)"
+    java_reachable initial_configuration initial_value (java_call state action)"
 
 end

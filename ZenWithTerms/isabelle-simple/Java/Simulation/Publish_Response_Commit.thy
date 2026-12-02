@@ -41,11 +41,13 @@ proof -
   let ?leader_state = "java_memory state leader"
   from contract have master: "node_role ?leader_state = Master_Eligible"
     and sent: "Response_Msg voter voter_role leader position \<in> java_messages state" by simp_all
+  have leader_started: "java_started state leader" by (rule java_started_of_role) (simp add: master)
+  then have alive: "\<not> java_decommissioned state leader" by simp
   have dv: "disk_view state leader = ?leader_state" by (rule disk_view_master[OF master])
-  have nl: "node_link initial_configuration abstract_state leader ?leader_state" using linkedD(1)[OF link, of leader] dv by simp
+  have nl: "node_link initial_configuration abstract_state leader ?leader_state" using linkedD(1)[OF link alive] dv by simp
   have sr: "\<And>supporter. supporter \<in> publish_votes ?leader_state \<Longrightarrow>
       Response_Msg supporter Master_Eligible leader (last_published_position ?leader_state) \<in> java_messages state"
-    using linkedD(2)[OF link, of _ leader] dv by simp
+    using linkedD(2)[OF link alive] dv by simp
   let ?published_history = "abstract_model.current_published_history abstract_state leader"
   let ?new_votes = "if voter_role = Master_Eligible then insert voter (publish_votes ?leader_state) else publish_votes ?leader_state"
   let ?new_leader_state = "?leader_state\<lparr>publish_votes := ?new_votes\<rparr>"
@@ -53,8 +55,8 @@ proof -
   show ?thesis
   proof (cases "election_won ?leader_state \<and> position = last_published_position ?leader_state")
     case False
-    then have "java_call state (Java_Handle_Publish_Response voter voter_role leader position) = state"
-      unfolding java_call.simps Let_def by (rule java_put_rejected)
+    have "java_call state (Java_Handle_Publish_Response voter voter_role leader position) = state"
+      unfolding java_call.simps Let_def by (rule java_put_rejected) (use False in simp)
     with link show ?thesis by (intro exI[of _ abstract_state]) simp
   next
     case True
@@ -63,13 +65,9 @@ proof -
                                                                                       leader
                                                                                       destination
                                                                                       position | destination. True} else {}"
-    let ?new_state = "state\<lparr>
-      java_memory   := (java_memory state)(leader := ?new_leader_state),
-      java_disk     := (java_disk state)(leader := disk_of ?new_leader_state),
-      java_messages := java_messages state \<union> ?new_messages
-    \<rparr>"
+    let ?new_state = "(java_set state leader (disk_of ?new_leader_state) (?new_leader_state))\<lparr>java_messages := java_messages state \<union> ?new_messages\<rparr>"
     have jc: "java_call state (Java_Handle_Publish_Response voter voter_role leader position) = ?new_state"
-      using True master' by (simp add: Let_def java_put_def)
+      using True master' leader_started by (simp add: Let_def java_put_def)
     have dv': "disk_view ?new_state leader = ?new_leader_state" using master' by (simp add: disk_view_def)
     have active: "abstract_model.active_leader abstract_state leader"
       using won node_linkD(3)[OF nl master] by simp
@@ -174,7 +172,12 @@ lemma simulate_handle_commit:
                                      (java_call state (Java_Handle_Commit node leader position))
                                      next_abstract_state
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
-proof -
+proof (cases "java_started state node")
+  case False
+  then show ?thesis by (intro exI[of _ abstract_state]) (simp add: Let_def java_put_def link)
+next
+  case started: True
+  then have alive: "\<not> java_decommissioned state node" by simp
   let ?node_state = "java_memory state node"
   from contract have sent: "Commit_Msg leader node position \<in> java_messages state"
     and late: "election_won ?node_state
@@ -185,8 +188,8 @@ proof -
   proof (cases "position_term position = current_term ?node_state
                 \<and> position = last_accepted_position ?node_state")
     case False
-    then have "java_call state (Java_Handle_Commit node leader position) = state"
-      unfolding java_call.simps Let_def by (rule java_put_rejected)
+    have "java_call state (Java_Handle_Commit node leader position) = state"
+      unfolding java_call.simps Let_def by (rule java_put_rejected) (use False in simp)
     with link show ?thesis by (intro exI[of _ abstract_state]) simp
   next
     case True
@@ -197,19 +200,16 @@ proof -
     proof (cases "node_role ?node_state = Master_Eligible")
       case master: True
       have dv: "disk_view state node = ?node_state" by (rule disk_view_master[OF master])
-      have nl: "node_link initial_configuration abstract_state node ?node_state" using linkedD(1)[OF link, of node] dv by simp
+      have nl: "node_link initial_configuration abstract_state node ?node_state" using linkedD(1)[OF link alive] dv by simp
       have sr: "\<And>supporter. supporter \<in> publish_votes ?node_state \<Longrightarrow>
           Response_Msg supporter Master_Eligible node (last_published_position ?node_state) \<in> java_messages state"
-        using linkedD(2)[OF link, of _ node] dv by simp
+        using linkedD(2)[OF link alive] dv by simp
       have ydef: "?new_node_state = ?node_state\<lparr>last_committed_configuration := last_accepted_configuration ?node_state\<rparr>"
         using master by (simp add: queue_state_def)
       have master': "node_role ?new_node_state = Master_Eligible" using master by (simp add: ydef)
-      let ?new_state = "state\<lparr>
-        java_memory := (java_memory state)(node := ?new_node_state),
-        java_disk   := (java_disk state)(node := disk_of ?new_node_state)
-      \<rparr>"
+      let ?new_state = "java_set state node (disk_of ?new_node_state) (?new_node_state)"
       have jc: "java_call state (Java_Handle_Commit node leader position) = ?new_state"
-        unfolding java_call.simps Let_def by (subst java_put_accepted[OF True]) (simp add: master master')
+        unfolding java_call.simps Let_def by (subst java_put_accepted[OF started True]) (simp add: master master')
       have dv': "disk_view ?new_state node = ?new_node_state" using master' by (simp add: disk_view_def)
       have same: "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_memory ?new_state other_node = java_memory state other_node
                                                    \<and> java_disk ?new_state other_node = java_disk state other_node" by simp
@@ -231,7 +231,7 @@ proof -
           by (rule sym, cases ?node_state, use eq in simp)
         then have "?new_node_state = ?node_state" by (rule trans[OF ydef])
         then have "?new_state = state"
-          using linkedD(5)[OF link master] by (cases state) (auto simp: fun_upd_idem_iff fun_upd_def fun_eq_iff)
+          using linkedD(5)[OF link alive master, symmetric] java_set_same[OF started] by simp
         with jc link show ?thesis by (intro exI[of _ abstract_state]) simp
       next
         case nolate: False
@@ -321,10 +321,10 @@ proof -
       qed
     next
       case other: False
-      let ?new_state = "state\<lparr>java_memory := (java_memory state)(node := ?new_node_state)\<rparr>"
+      let ?new_state = "java_set state node (java_disk state node) (?new_node_state)"
       have role': "node_role ?new_node_state = node_role ?node_state" by (simp add: queue_state_def)
       have jc: "java_call state (Java_Handle_Commit node leader position) = ?new_state"
-        unfolding java_call.simps Let_def by (subst java_put_accepted[OF True]) (simp add: other role')
+        unfolding java_call.simps Let_def by (subst java_put_accepted[OF started True]) (simp add: other role')
       have view: "disk_view ?new_state node = disk_view state node"
         using other role' by (simp add: disk_view_def)
       have same: "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_memory ?new_state other_node = java_memory state other_node
@@ -332,10 +332,10 @@ proof -
       have no_votes: "publish_votes (disk_view state node) = {}"
         using other by (simp add: disk_view_other memory_of_disk_def)
       have disk_link_new: "disk_link abstract_state ?new_node_state (java_disk state node)"
-        by (rule disk_link_memory_update[OF linkedD(8)[OF link, of node]]) (simp_all add: queue_state_def)
+        by (rule disk_link_memory_update[OF linkedD(8)[OF link alive]]) (simp_all add: queue_state_def)
       have "linked initial_configuration ?new_state abstract_state"
         by (rule link_update[OF link grows_refl same])
-           (use linkedD(4)[OF link] linkedD(1)[OF link, of node] linkedD(6)[OF link, of node] linkedD(7)[OF link, of node] other role' view no_votes disk_link_new
+           (use linkedD(4)[OF link] linkedD(1)[OF link alive] linkedD(6)[OF link alive] linkedD(7)[OF link alive] other role' view no_votes disk_link_new
             in \<open>auto simp: node_frame_def queue_state_def memory_link_def\<close>)
       with jc show ?thesis by (intro exI[of _ abstract_state]) simp
     qed
