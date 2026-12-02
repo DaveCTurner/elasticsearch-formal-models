@@ -16,11 +16,17 @@ text \<open>
   \<^item> \<open>java_disk\<close> is what the node has written to disk. A master-eligible node uses a
     \<open>LucenePersistedState\<close>, which writes every change to disk before it returns. A data node
     that is not master-eligible uses an \<open>AsyncPersistedState\<close>, whose worker writes the term and
-    the last accepted state later. A coordinating-only node uses an \<open>InMemoryPersistedState\<close>,
-    and writes nothing. A restart reads the state back from disk.
+    the last accepted state later. A coordinating-only node uses an \<open>InMemoryPersistedState\<close>, which
+    writes nothing, but Java starts it from an empty state and overwrites its disk with it. The model
+    gives a coordinating-only node the fix described at \<open>replaced_disk\<close>: it starts from its disk, and
+    replaces its disk once, when it first commits a state. A restart reads the state back from disk.
 
-  The messages set contains the messages that calls have returned and that are therefore available for
-  delivery. A returned publication or commit is addressed to every node.
+  The messages set contains every message that calls have returned. A message is addressed to a node
+  at an ephemeral ID (\<open>address\<close>), and is only delivered to the node while it has that ephemeral ID, which
+  every restart changes (\<open>java_ephemeral_id\<close>). So a message that was sent to a node before it
+  restarted is never delivered afterwards, although it stays in the set. A publication is addressed to
+  the current ephemeral ID of every node, and a commit to the ephemeral IDs that were sent the
+  publication.
 \<close>
 
 text \<open>
@@ -29,7 +35,7 @@ text \<open>
   The first \<open>Java_Restart\<close> starts it, from an empty disk. A started node has what it has written to disk
   and its in-memory state, and a restart replaces its in-memory state with what it reads back from
   its disk. A decommissioned node has no state any more, and is never started again: nothing
-  restarts it, and nothing else does anything to it.
+  restarts it, and nothing else does anything to it. Each start gives the node a new ephemeral ID.
 \<close>
 
 datatype node_lifecycle =
@@ -188,7 +194,8 @@ text \<open>
     \<open>leader\<close> for the \<open>PublishResponse\<close> with position \<open>position\<close> from \<open>voter\<close>, which was sent
     while it had role \<open>voter_role\<close>.
   \<^item> \<open>Java_Handle_Commit node leader position\<close>: \<open>handleCommit\<close> on \<open>node\<close> for the
-    \<open>ApplyCommitRequest\<close> with position \<open>position\<close> from \<open>leader\<close>.
+    \<open>ApplyCommitRequest\<close> with position \<open>position\<close> from \<open>leader\<close>. The first commit of a
+    coordinating-only node also replaces its disk (see \<open>replaced_disk\<close>).
   \<^item> \<open>Java_Restart node new_role\<close>: a restart of \<open>node\<close>, with a new ephemeral ID and the role
     \<open>new_role\<close>, in which \<open>CoordinationState\<close> is rebuilt from the persisted state. The first
     start of a node reads an empty disk, which has the value \<open>initial_value\<close> and the zero position.
@@ -241,7 +248,7 @@ definition java_is_publish_quorum :: "node_memory_state \<Rightarrow> node set \
 text \<open>
   A restart with the given new role. The node's in-memory state is read back from its disk, whatever
   its role, and the disk is not changed. The state is the initial value, and the zero position, if the
-  disk is empty.
+  disk is empty. The node has a new ephemeral ID, one more than its last.
 
   \<^bold>\<open>The fix for coordinating-only nodes.\<close> Java does not read the disk of a coordinating-only node, and
   writes an empty state over it (\<open>createInMemoryPersistedState\<close>). The term and the position of the
@@ -251,18 +258,20 @@ text \<open>
 
   \<^item> A coordinating-only node reads the term and the last accepted state of its disk, like any other
     node, and writes nothing when it starts, so nothing is destroyed.
-  \<^item> The first time that it commits a state, which is always ahead of the position that it started with
-    (a commit only reaches an ephemeral ID that was sent the publication, and the publication was made after
-    the node started, so it is ahead of what the node read), and so means that a quorum of masters elsewhere
-    holds a state that is newer than its disk, it replaces its disk once (\<open>replaced_disk\<close>). The new disk has the term and the position of the last accepted state that it
-    read at startup, an empty value and the stale marker in both configurations. The term and the
-    position are what constrain the messages that it could send if it were master-eligible. The stale
-    marker means that the disk can never be used to win an election. The messages that it
-    sends as a node that is not master-eligible do not matter.
+  \<^item> The first time that it commits a state, it replaces its disk once (\<open>replaced_disk\<close>). A commit
+    is always ahead of the position that the node started with, because it only reaches an ephemeral ID
+    that was sent the publication, and that publication was made after the node started. So a quorum of
+    masters elsewhere holds a state that is newer than the disk. The new disk has the term and the
+    position of the last accepted state that the node read at startup, an empty value and the stale
+    marker in both configurations. The term and the position are what constrain the messages that the
+    node could send if it were master-eligible. The stale marker means that the disk can never be used
+    to win an election. The messages that the node sends as a node that is not master-eligible do not
+    matter.
   \<^item> It writes nothing after that, so its disk stays as that stale, empty state.
 
   A coordinating-only node remembers, in \<open>startup_persisted\<close>, the term and the position that it read, until
-  it has replaced its disk.
+  it has replaced its disk, so it does so only once. A node that is restarted from the replaced disk, in any
+  role, reads the stale configurations and the empty value, and so can never win an election from it.
 \<close>
 
 definition empty_disk :: "node_disk_state" where
@@ -290,6 +299,11 @@ definition replaced_disk :: "nat \<Rightarrow> position \<Rightarrow> node_disk_
       disk_accepted_configuration  = stale_config,
       disk_committed_configuration = stale_config
     \<rparr>"
+
+text \<open>
+  The in-memory state that a node has just after it reads its disk. Its ephemeral ID is a placeholder:
+  \<open>Java_Restart\<close> gives the node its new one.
+\<close>
 
 definition memory_of_disk :: "role \<Rightarrow> node_disk_state \<Rightarrow> node_memory_state" where
   "memory_of_disk new_role node_disk_state =
@@ -323,8 +337,9 @@ text \<open>
   \<open>CoordinationStateRejectedException\<close>. A master-eligible node's persisted state writes through
   to the disk before the call returns. Each call below passes the conditions that it checks, which
   exclude the Java assertions. The caller contract states those assertions that constrain the
-  caller. \<open>java_persist\<close> is a write of the worker of an \<open>AsyncPersistedState\<close>: it changes the
-  disk and the flags of the in-memory state.
+  caller. \<open>java_persist\<close> is a write to the disk of a node that is not master-eligible: a step of the
+  worker of an \<open>AsyncPersistedState\<close>, or the replacement of the disk of a coordinating-only node (see
+  \<open>replaced_disk\<close>). It changes the disk and the in-memory state, and adds no messages.
 \<close>
 
 definition java_put ::
@@ -633,8 +648,9 @@ text \<open>
     has the leader's last committed configuration (an assertion of
     \<open>handleClientValue\<close>).
   \<^item> Inputs are authentic: a join, publish request, publish response or commit is
-    only supplied if the corresponding message was returned by an earlier call
-    (it is in the messages).
+    only supplied if the corresponding message was returned by an earlier call (it is in the
+    messages), and was addressed to the ephemeral ID that the receiving node has now. The
+    network never delivers a message to a node that has restarted since the message was sent.
   \<^item> A commit that reaches a leader late, for a version other than its last
     published one, is only supplied if it would change nothing, because the leader's
     last committed configuration already equals its last accepted configuration.
