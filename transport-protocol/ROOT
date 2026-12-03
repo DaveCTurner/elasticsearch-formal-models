@@ -7,5 +7,5 @@ session Transport_Protocol = HOL +
     Stream_Output_Counting
     Stream_Output_Buffers
     Stream_Input
-    Stream_Roundtrip
+    Trunc
     Stream_Input_Fast_Path

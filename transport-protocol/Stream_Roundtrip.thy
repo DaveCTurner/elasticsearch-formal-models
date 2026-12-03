@@ -393,12 +393,154 @@ definition vint_buffer_last :: "byte \<Rightarrow> int32 option" where
 text \<open>The unrolled Java and the recursion are the same function.\<close>
 
 lemma base_read_vint_dec: "base_read_vint bytes = vint_dec vint_base_last 0 bytes"
-  by (auto simp: base_read_vint_def vint_base_last_def Let_def push_bit_or push_bit_push_bit or.assoc
-      split: list.splits)
+proof (cases bytes)
+  case Nil
+  then show ?thesis
+    by (simp add: base_read_vint_def vint_base_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+next
+  case (Cons b0 r0)
+  show ?thesis
+  proof (cases "continues b0")
+    case False
+    with Cons show ?thesis
+      by (simp add: base_read_vint_def vint_base_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+  next
+    case c0: True
+    show ?thesis
+    proof (cases r0)
+      case Nil
+      with Cons c0 show ?thesis
+        by (simp add: base_read_vint_def vint_base_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+    next
+      case (Cons b1 r1)
+      show ?thesis
+      proof (cases "continues b1")
+        case False
+        with \<open>bytes = _\<close> \<open>r0 = _\<close> c0 show ?thesis
+          by (simp add: base_read_vint_def vint_base_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+      next
+        case c1: True
+        show ?thesis
+        proof (cases r1)
+          case Nil
+          with \<open>bytes = _\<close> \<open>r0 = _\<close> c0 c1 show ?thesis
+            by (simp add: base_read_vint_def vint_base_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+        next
+          case (Cons b2 r2)
+          show ?thesis
+          proof (cases "continues b2")
+            case False
+            with \<open>bytes = _\<close> \<open>r0 = _\<close> \<open>r1 = _\<close> c0 c1 show ?thesis
+              by (simp add: base_read_vint_def vint_base_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+          next
+            case c2: True
+            show ?thesis
+            proof (cases r2)
+              case Nil
+              with \<open>bytes = _\<close> \<open>r0 = _\<close> \<open>r1 = _\<close> c0 c1 c2 show ?thesis
+                by (simp add: base_read_vint_def vint_base_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+            next
+              case (Cons b3 r3)
+              show ?thesis
+              proof (cases "continues b3")
+                case False
+                with \<open>bytes = _\<close> \<open>r0 = _\<close> \<open>r1 = _\<close> \<open>r2 = _\<close> c0 c1 c2 show ?thesis
+                  by (simp add: base_read_vint_def vint_base_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+              next
+                case c3: True
+                show ?thesis
+                proof (cases r3)
+                  case Nil
+                  with \<open>bytes = _\<close> \<open>r0 = _\<close> \<open>r1 = _\<close> \<open>r2 = _\<close> c0 c1 c2 c3 show ?thesis
+                    by (simp add: base_read_vint_def vint_base_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+                next
+                  case (Cons b4 r4)
+                  with \<open>bytes = _\<close> \<open>r0 = _\<close> \<open>r1 = _\<close> \<open>r2 = _\<close> c0 c1 c2 c3 show ?thesis
+                    by (simp add: base_read_vint_def vint_base_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
 
 lemma buffer_read_vint_dec: "buffer_read_vint bytes = vint_dec vint_buffer_last 0 bytes"
-  by (auto simp: buffer_read_vint_def vint_buffer_last_def Let_def push_bit_or push_bit_push_bit
-      or.assoc split: list.splits)
+proof (cases bytes)
+  case Nil
+  then show ?thesis
+    by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+next
+  case (Cons b0 r0)
+  show ?thesis
+  proof (cases "continues b0")
+    case False
+    with Cons show ?thesis
+      by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+  next
+    case c0: True
+    show ?thesis
+    proof (cases r0)
+      case Nil
+      with Cons c0 show ?thesis
+        by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+    next
+      case (Cons b1 r1)
+      show ?thesis
+      proof (cases "continues b1")
+        case False
+        with \<open>bytes = _\<close> \<open>r0 = _\<close> c0 show ?thesis
+          by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+      next
+        case c1: True
+        show ?thesis
+        proof (cases r1)
+          case Nil
+          with \<open>bytes = _\<close> \<open>r0 = _\<close> c0 c1 show ?thesis
+            by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+        next
+          case (Cons b2 r2)
+          show ?thesis
+          proof (cases "continues b2")
+            case False
+            with \<open>bytes = _\<close> \<open>r0 = _\<close> \<open>r1 = _\<close> c0 c1 show ?thesis
+              by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+          next
+            case c2: True
+            show ?thesis
+            proof (cases r2)
+              case Nil
+              with \<open>bytes = _\<close> \<open>r0 = _\<close> \<open>r1 = _\<close> c0 c1 c2 show ?thesis
+                by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+            next
+              case (Cons b3 r3)
+              show ?thesis
+              proof (cases "continues b3")
+                case False
+                with \<open>bytes = _\<close> \<open>r0 = _\<close> \<open>r1 = _\<close> \<open>r2 = _\<close> c0 c1 c2 show ?thesis
+                  by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+              next
+                case c3: True
+                show ?thesis
+                proof (cases r3)
+                  case Nil
+                  with \<open>bytes = _\<close> \<open>r0 = _\<close> \<open>r1 = _\<close> \<open>r2 = _\<close> c0 c1 c2 c3 show ?thesis
+                    by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+                next
+                  case (Cons b4 r4)
+                  with \<open>bytes = _\<close> \<open>r0 = _\<close> \<open>r1 = _\<close> \<open>r2 = _\<close> c0 c1 c2 c3 show ?thesis
+                    by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
 
 lemma vint_dec_loop:
   assumes "\<And>x. unat x < 16 \<Longrightarrow> final_byte (ucast x) = Some x"
@@ -411,17 +553,26 @@ proof (induction x arbitrary: index rule: vint_loop.induct)
     case True
     show ?thesis
     proof (cases "index = 4")
-      case True
-      with 1 have "unat input < 16"
-        by simp
-      then show ?thesis
-        using small_step[OF \<open>unat input < 128\<close>] True assms by (simp del: vint_loop.simps)
+      case index_four: True
+      have "unat input < 2 ^ (32 - 7 * index)"
+        using 1(3) .
+      then have "unat input < 16"
+        using index_four by simp
+      then have last: "final_byte (ucast input) = Some input"
+        by (rule assms)
+      have loop: "vint_loop input @ rest = ucast input # rest"
+        by (simp only: small_step[OF \<open>unat input < 128\<close>] append_Cons append_Nil)
+      show ?thesis
+        unfolding loop using index_four last by simp
     next
-      case False
-      then show ?thesis
-        using small_step[OF \<open>unat input < 128\<close>] small_not_continues[OF \<open>unat input < 128\<close>]
+      case index_other: False
+      have loop: "vint_loop input @ rest = ucast input # rest"
+        by (simp only: small_step[OF \<open>unat input < 128\<close>] append_Cons append_Nil)
+      show ?thesis
+        unfolding loop
+        using index_other small_not_continues[OF \<open>unat input < 128\<close>]
           small_low_seven[OF \<open>unat input < 128\<close>]
-        by (simp del: vint_loop.simps)
+        by simp
     qed
   next
     case False
@@ -441,22 +592,32 @@ proof (induction x arbitrary: index rule: vint_loop.induct)
       using large by (simp only: mask_zero_iff) simp
     have step: "unat (drop_bit 7 input) < 2 ^ (32 - 7 * Suc index)"
     proof -
-      have "7 \<le> 32 - 7 * index"
+      have enough: "7 \<le> 32 - 7 * index"
         using index_small by simp
-      then have "unat (drop_bit 7 input) < 2 ^ (32 - 7 * index - 7)"
-        using unat_drop_bit_less[OF 1(3)] by simp
+      have "unat (drop_bit 7 input) < 2 ^ (32 - 7 * index - 7)"
+        by (rule unat_drop_bit_less[OF 1(3) enough])
       moreover have "32 - 7 * index - 7 = 32 - 7 * Suc index"
         by simp
       ultimately show ?thesis
         by simp
     qed
-    have "vint_dec final_byte (Suc index) (vint_loop (drop_bit 7 input) @ rest)
+    have recursion: "vint_dec final_byte (Suc index) (vint_loop (drop_bit 7 input) @ rest)
         = Some (drop_bit 7 input, rest)"
-      using 1(1)[OF condition, of "Suc index"] index_small step by simp
-    then show ?thesis
-      using large_step[OF large] group_continues[of "input"] index_small low_seven_group[of "input"]
-        split_seven[of "input"]
-      by (simp del: vint_loop.simps)
+      by (rule 1(1)[OF condition]) (use index_small step in simp_all)
+    have continues_first: "continues (ucast (input AND 0x7F OR 0x80) :: byte)"
+      by (rule group_continues) simp
+    have "vint_dec final_byte index (vint_loop input @ rest)
+        = vint_dec final_byte index (ucast (input AND 0x7F OR 0x80) # (vint_loop (drop_bit 7 input) @ rest))"
+      by (simp only: large_step[OF large] append_Cons)
+    also have "\<dots> = prepend_group (ucast (input AND 0x7F OR 0x80))
+        (vint_dec final_byte (Suc index) (vint_loop (drop_bit 7 input) @ rest))"
+      using index_small continues_first by simp
+    also have "\<dots> = Some (low_seven (ucast (input AND 0x7F OR 0x80) :: byte)
+        OR push_bit 7 (drop_bit 7 input), rest)"
+      by (simp only: recursion) simp
+    also have "\<dots> = Some (input, rest)"
+      by (simp only: low_seven_group split_seven)
+    finally show ?thesis .
   qed
 qed
 
@@ -484,12 +645,15 @@ proof -
   proof -
     fix x :: int32
     assume small: "unat x < 16"
-    then have "unat (ucast x :: byte) < 16"
-      using unat_ucast_byte[of x] by simp
-    then have "(ucast x :: byte) AND 0xF0 = 0" "(ucast x :: byte) AND 0x0F = ucast x"
-      using byte_below_16 by auto
-    then show "vint_buffer_last (ucast x) = Some x"
-      using small ucast_ucast_small[of x] by (simp add: vint_buffer_last_def)
+    have small128: "unat x < 128"
+      using small by simp
+    have "unat (ucast x :: byte) < 16"
+      using unat_ucast_byte[of x] small by simp
+    then have facts: "(ucast x :: byte) AND 0xF0 = 0 \<and> (ucast x :: byte) AND 0x0F = ucast x"
+      using byte_below_16[rule_format, of "ucast x"] by simp
+    show "vint_buffer_last (ucast x) = Some x"
+      unfolding vint_buffer_last_def
+      using facts ucast_ucast_small[OF small128] by simp
   qed
   then show ?thesis
     using vint_dec_loop[of vint_buffer_last 0 "value" "rest"] unat_less_power[of "value"]
@@ -527,22 +691,29 @@ proof (induction x arbitrary: index rule: vlong_loop.induct)
     case True
     show ?thesis
     proof (cases "index = 9")
-      case True
-      with 1 have "unat input < 2"
-        by simp
+      case index_nine: True
+      have "unat input < 2 ^ (64 - 7 * index)"
+        using 1(3) .
+      then have "unat input < 2"
+        using index_nine by simp
       then have "unat (ucast input :: byte) < 2"
         using unat_ucast_byte[of input] by simp
-      then have "(ucast input :: byte) = 0 \<or> (ucast input :: byte) = 1"
+      then have byte_cases: "(ucast input :: byte) = 0 \<or> (ucast input :: byte) = 1"
         using byte_below_2 by auto
-      then show ?thesis
-        using small_step_long[OF \<open>unat input < 128\<close>] True ucast_ucast_small[OF \<open>unat input < 128\<close>]
-        by (simp del: vlong_loop.simps)
+      have loop: "vlong_loop input @ rest = ucast input # rest"
+        by (simp only: small_step_long[OF \<open>unat input < 128\<close>] append_Cons append_Nil)
+      show ?thesis
+        unfolding loop
+        using index_nine byte_cases ucast_ucast_small[OF \<open>unat input < 128\<close>] by simp
     next
-      case False
-      then show ?thesis
-        using small_step_long[OF \<open>unat input < 128\<close>] small_not_continues[OF \<open>unat input < 128\<close>]
+      case index_other: False
+      have loop: "vlong_loop input @ rest = ucast input # rest"
+        by (simp only: small_step_long[OF \<open>unat input < 128\<close>] append_Cons append_Nil)
+      show ?thesis
+        unfolding loop
+        using index_other small_not_continues[OF \<open>unat input < 128\<close>]
           small_low_seven[OF \<open>unat input < 128\<close>]
-        by (simp del: vlong_loop.simps)
+        by simp
     qed
   next
     case False
@@ -562,21 +733,32 @@ proof (induction x arbitrary: index rule: vlong_loop.induct)
       using large by (simp only: mask_zero_iff) simp
     have step: "unat (drop_bit 7 input) < 2 ^ (64 - 7 * Suc index)"
     proof -
-      have "7 \<le> 64 - 7 * index"
+      have enough: "7 \<le> 64 - 7 * index"
         using index_small by simp
-      then have "unat (drop_bit 7 input) < 2 ^ (64 - 7 * index - 7)"
-        using unat_drop_bit_less[OF 1(3)] by simp
+      have "unat (drop_bit 7 input) < 2 ^ (64 - 7 * index - 7)"
+        by (rule unat_drop_bit_less[OF 1(3) enough])
       moreover have "64 - 7 * index - 7 = 64 - 7 * Suc index"
         by simp
       ultimately show ?thesis
         by simp
     qed
-    have "vlong_dec (Suc index) (vlong_loop (drop_bit 7 input) @ rest) = Some (drop_bit 7 input, rest)"
-      using 1(1)[OF condition, of "Suc index"] index_small step by simp
-    then show ?thesis
-      using large_step_long[OF large] group_continues[of "input"] index_small low_seven_group[of "input"]
-        split_seven[of "input"]
-      by (simp del: vlong_loop.simps)
+    have recursion: "vlong_dec (Suc index) (vlong_loop (drop_bit 7 input) @ rest)
+        = Some (drop_bit 7 input, rest)"
+      by (rule 1(1)[OF condition]) (use index_small step in simp_all)
+    have continues_first: "continues (ucast (input AND 0x7F OR 0x80) :: byte)"
+      by (rule group_continues) simp
+    have "vlong_dec index (vlong_loop input @ rest)
+        = vlong_dec index (ucast (input AND 0x7F OR 0x80) # (vlong_loop (drop_bit 7 input) @ rest))"
+      by (simp only: large_step_long[OF large] append_Cons)
+    also have "\<dots> = prepend_group (ucast (input AND 0x7F OR 0x80))
+        (vlong_dec (Suc index) (vlong_loop (drop_bit 7 input) @ rest))"
+      using index_small continues_first by simp
+    also have "\<dots> = Some (low_seven (ucast (input AND 0x7F OR 0x80) :: byte)
+        OR push_bit 7 (drop_bit 7 input), rest)"
+      by (simp only: recursion) simp
+    also have "\<dots> = Some (input, rest)"
+      by (simp only: low_seven_group split_seven)
+    finally show ?thesis .
   qed
 qed
 
