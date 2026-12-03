@@ -1,7 +1,7 @@
 # Transport protocol: StreamOutput / StreamInput compatibility
 
-Build: `/Applications/Isabelle2025-2.app/bin/isabelle build -d . Transport_Protocol` (no `sorry`, about 40s).
-No single command takes more than about 2.5s (the 13-constructor `datatype` in `Stream_Output.thy`); the
+Build: `/Applications/Isabelle2025-2.app/bin/isabelle build -d . Transport_Protocol` (no `sorry`, about 1 minute).
+No single command takes more than about 3s; the
 build records command timings (`-o build_timing_threshold=1.0`) if you want to check.
 Note: `-o timeout=N` limits the whole run, not each command.
 
@@ -23,6 +23,9 @@ Java ints/longs/chars are machine words; a Java String is a list of 16-bit units
 | Stream_Input | decoders; `readVInt` base vs `ByteBuffer` |
 | Stream_Roundtrip | `read (write x) = x` for every modelled operation |
 | Stream_Input_Fast_Path | the `readString` fast-path scan, before and after commit 46127b72a905 |
+| Stream_Arrays | array overrides (`writeIntArray`, `writeVIntArray`, `writeIntsLE`, ...), `repeatLastBytes`, array read round trips, float/double canonicalisation |
+| Stream_Text | `writeText` with Lucene's exact `UnicodeUtil.UTF16toUTF8`, chunking, `readText` round trips |
+| Stream_Read_String | `doReadString`'s buffer-refilling loop equals per-character decoding |
 
 Pure forwarding wrappers (TermOverriding, PlanStreamOutput, FlushOnClose, FilterStreamInput and its
 subclasses, NamedWriteableAware...) add nothing to prove at this level.
@@ -46,8 +49,9 @@ What the proofs assume or transcribe (not machine-checked against the Java):
   zLong and string decoders are written directly in recursive form.
 * The fast-path result's string is not modelled, only the scan: `Scanned n` means the first `n` bytes
   go to the JDK decoder.
-* `doReadString` is modelled as per-character decoding (`decode_char`), not its buffer-refilling
-  loop. Showing the loop computes the same thing is not done.
+* `doReadString` is modelled both ways: per-character decoding (`decode_char`) and its
+  buffer-refilling loop (`Stream_Read_String`); `do_read_string_correct` shows the loop equals the
+  per-character decoder, `read_string_exact_roundtrip` the round trip through the loop.
 * `StreamInput` has **no** `readIntLE`/`readLongLE`. The little-endian writes are read with
   `ByteUtils.readIntLE`/`readLongLE` straight off byte arrays (e.g. `KeyValueReader`); the round trip is
   against those.
@@ -82,14 +86,23 @@ What the proofs assume or transcribe (not machine-checked against the Java):
 3. `BreakingTDigestHolder.BreakingBytesStreamOutput` throws `UnsupportedOperationException` for
    `writeString`/`writeOptionalString`/`writeGenericString` (by design, but not a full implementation).
 4. Assumes ByteBuffers passed to `ByteBufferStreamInput` are big-endian (`getInt` etc.).
-5. Not modelled: Java int overflow in guards such as `charCount * 3 + n` (only reachable for
-   strings of > ~715M chars), circuit breakers, memory limits.
+5. **int32 overflow in buffer guards.** `buffered_vint_array_guard_overflows` and
+   `buffered_string_guard_overflows` (Stream_Arrays) show the `Buffered` vInt-array and string room
+   checks can wrap around for huge lengths; only reachable for strings of > ~715M chars, and not
+   formalised for the `Text` path.
+6. **`readText` allocates before checking** (`read_text_allocates_before_checking`): the length
+   prefix drives the allocation before the bytes are known to be there.
+7. **Text and String wire formats differ** (`text_and_string_encodings_differ`): `writeText` uses
+   Lucene's encoder (lone surrogates become U+FFFD, length is bytes), `writeString` preserves them
+   (length is chars). Round trip holds for `readText` on well-formed text only.
+8. **NaN canonicalisation**: float/double array writes go through `canonical_float`/`canonical_double`,
+   so distinct NaN payloads do not round trip bit-for-bit.
+9. Not modelled: circuit breakers, memory limits.
 
 ## Not done yet
 
-* `writeText`, array overrides (`writeIntArray`, `writeVIntArray`, `writeIntsLE`, ...),
-  `repeatLastBytes`, `legacyWriteWithSizePrefix`.
-* Per-implementation decoders for the fixed-width reads and `readVLong`, and `doReadString`'s
-  buffer loop against `decode_char`.
+* `legacyWriteWithSizePrefix`; `ByteArrayStreamInput` limit checks versus `InputStreamStreamInput`.
+* Per-implementation decoders for the fixed-width reads and `readVLong`.
 * Slow-path model of the Recycler/Buffered string loops is per-character rather than the Java
   two-phase loop; same bytes and same safety condition (>= 3 bytes of room for a direct put).
+* Text int32 overflow is not formalised.

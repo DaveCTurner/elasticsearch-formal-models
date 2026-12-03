@@ -870,11 +870,19 @@ next
     "length fresh_bytes \<le> (width - length unprocessed_bytes) + remaining_chars - 1"
     by blast
   note bounds = lead_length_bounds[OF partial(2)]
+  have combined: "unprocessed_bytes @ fresh_bytes = lead # (rest @ fresh_bytes)"
+    using partial(1) by simp
   show ?thesis
   proof (cases "width - 1 \<le> length (rest @ fresh_bytes)")
     case short: False
+    have whole: "greedy (lead # (rest @ fresh_bytes)) = Greedy chars left failed"
+      using assms(1) by (simp only: combined)
+    have "greedy (lead # (rest @ fresh_bytes)) = Greedy [] (lead # (rest @ fresh_bytes)) False"
+      using partial(2) short by (simp add: greedy_cons)
+    then have "Greedy chars left failed = Greedy [] (lead # (rest @ fresh_bytes)) False"
+      using whole by simp
     then have "chars = []" "failed = False" "left \<noteq> []"
-      using assms(1) partial by (auto simp: greedy_cons)
+      by simp_all
     then show ?thesis
       using assms(2) by simp
   next
@@ -882,16 +890,25 @@ next
     obtain chars' left' failed' where inner:
       "greedy (drop (width - 1) (rest @ fresh_bytes)) = Greedy chars' left' failed'"
       by (cases "greedy (drop (width - 1) (rest @ fresh_bytes))")
-    have result: "chars = head_char width lead (rest @ fresh_bytes) # chars'" "left = left'"
+    have whole: "greedy (lead # (rest @ fresh_bytes)) = Greedy chars left failed"
+      using assms(1) by (simp only: combined)
+    have "greedy (lead # (rest @ fresh_bytes))
+        = Greedy (head_char width lead (rest @ fresh_bytes) # chars') left' failed'"
+      using partial(2) enough inner by (simp add: greedy_cons)
+    then have "Greedy chars left failed
+        = Greedy (head_char width lead (rest @ fresh_bytes) # chars') left' failed'"
+      using whole by simp
+    then have result: "chars = head_char width lead (rest @ fresh_bytes) # chars'" "left = left'"
       "failed = failed'"
-      using assms(1) partial enough inner by (auto simp: greedy_cons)
+      by simp_all
     have inner_count: "length chars' + (if failed' then 1 else if left' = [] then 0 else 1)
         \<le> length (drop (width - 1) (rest @ fresh_bytes))"
       using greedy_count[OF inner] .
     have "length (drop (width - 1) (rest @ fresh_bytes)) \<le> remaining_chars - 1"
       using partial enough by (simp add: length_drop)
     then show ?thesis
-      using result inner_count assms(2) by (cases failed'; cases "left' = []") simp_all
+      using result inner_count assms(2)
+      by (cases failed'; cases "left' = []"; simp only: if_True if_False length_Cons; arith)
   qed
 qed
 
