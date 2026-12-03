@@ -83,7 +83,7 @@ proof -
   have small: "5 + count * 3 < 2 ^ 31"
     using assms by (simp add: safe_char_count_def)
   show ?thesis
-    unfolding buffered_string_guard_def equal sint_of_nat_small[OF small] by simp
+    unfolding buffered_string_guard_def equal sint_of_nat_small[OF small] by arith
 qed
 
 lemma buffered_prefixed_guard_agrees:
@@ -95,7 +95,7 @@ proof -
   have small: "1 + 5 + count * 3 < 2 ^ 31"
     using assms by (simp add: safe_char_count_def)
   show ?thesis
-    unfolding buffered_prefixed_guard_def equal sint_of_nat_small[OF small] by simp
+    unfolding buffered_prefixed_guard_def equal sint_of_nat_small[OF small] by arith
 qed
 
 lemma recycler_slow_guard_agrees:
@@ -103,13 +103,13 @@ lemma recycler_slow_guard_agrees:
   shows "recycler_slow_guard count room
     \<longleftrightarrow> count * 3 + java_vint_length (of_nat count) > room"
 proof -
-  have equal: "of_nat count * 3 + of_nat (java_vint_length (of_nat count)) :: int32
+  have equal: "(of_nat count * 3 + of_nat (java_vint_length (of_nat count)) :: int32)
       = of_nat (count * 3 + java_vint_length (of_nat count))"
     by simp
   have small: "count * 3 + java_vint_length (of_nat count) < 2 ^ 31"
     using assms java_vint_length_le[of "of_nat count"] by (simp add: safe_char_count_def)
   show ?thesis
-    unfolding recycler_slow_guard_def equal sint_of_nat_small[OF small] by simp
+    unfolding recycler_slow_guard_def equal sint_of_nat_small[OF small] by arith
 qed
 
 lemma buffered_write_string_int32:
@@ -169,8 +169,10 @@ theorem recycler_write_string_limit_is_sharp:
   assumes "length str = Suc safe_char_count"
   shows "recycler_write_string_int32 page 1000 str = None"
 proof -
+  have closed: "java_vint_length (715827881 :: int32) = 5"
+    by eval
   have vint: "java_vint_length (of_nat (length str)) = 5"
-    using assms by (simp add: java_vint_length_def number_of_leading_zeros_def safe_char_count_def)
+    using assms closed by (simp add: safe_char_count_def)
   have guard: "\<not> recycler_slow_guard (length str) 1000"
     using assms vint by (simp add: recycler_slow_guard_def safe_char_count_def)
   have "length str \<le> length (concat (map char_utf8 str))"
@@ -307,7 +309,7 @@ proof -
   have small: "4 + byte_length < 2 ^ 31"
     using assms by (simp add: safe_text_bytes_def)
   show ?thesis
-    unfolding text_guard_def equal sint_of_nat_small[OF small] by simp
+    unfolding text_guard_def equal sint_of_nat_small[OF small] by arith
 qed
 
 theorem buffer_write_text_int32_spec:
