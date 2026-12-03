@@ -107,3 +107,25 @@ What the proofs assume or transcribe (not machine-checked against the Java):
 * Slow-path model of the Recycler/Buffered string loops is per-character rather than the Java
   two-phase loop; same bytes and same safety condition (>= 3 bytes of room for a direct put).
 * Text int32 overflow is not formalised.
+
+## Next steps on the round-trip theorems (side conditions)
+
+1. **Int32 guard overflow in the writers** (done, `Stream_Int32_Limits`): explicit size limits on strings
+   (715827880 chars), vInt arrays (429496728 elements) and `Text` (4 + byte length must fit in an int),
+   with the guards modelled in `int32`.
+2. **Unpaired surrogates in `Text_String`**: add a `Text` to string decoder and a string-level theorem
+   (decoding returns the string iff it has no unpaired surrogate, otherwise the string with each one
+   replaced by U+FFFD). The byte-level round trip is unaffected.
+3. **Reader is the reference decoder**: prove each `StreamInput` implementation's fixed-width reads and
+   `readVLong` equal to the reference decoders (only `readVInt` is compared so far), including the
+   big-endian assumption on `ByteBuffer`s (finding 4); the little-endian reads are `ByteUtils`, not
+   `StreamInput`.
+4. **Reader limit checks**: `readString`'s `ensureCanReadBytes` is modelled as in `ByteArrayStreamInput`;
+   `InputStreamStreamInput` checks a size limit instead and can reject a string that has enough bytes.
+5. **String fast path result**: the JDK decoder step of `tryReadUtf8StringFromBytes` is assumed faithful on
+   well-formed UTF-8 and the string it returns is not modelled; only the scan is proved.
+
+Gaps rather than side conditions: operations not in `write_op` (`writeFloat`, `writeDouble`,
+`writeBoolean`, `writeOptionalInt`, enums, collections, maps), assumed to be built on the modelled
+primitives, with scalar `writeFloat` having the same NaN canonicalisation as the arrays; reads across
+`BytesReference` page boundaries.

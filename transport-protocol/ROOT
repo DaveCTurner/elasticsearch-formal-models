@@ -13,4 +13,5 @@ session Transport_Protocol = HOL +
     Stream_Arrays
     Stream_Text
     Stream_Read_String
+    Stream_Int32_Limits
     Stream_API_Roundtrip
