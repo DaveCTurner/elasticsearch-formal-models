@@ -659,7 +659,10 @@ theorem base_write_text: "base_write_text item = text_spec item"
 
 text \<open>
   \<open>RecyclerBytesStreamOutput\<close> and \<open>BufferedStreamOutput\<close>: a \<open>Text\<close> with bytes uses the base class. A
-  string is encoded straight into the page if the length and the bytes fit, and otherwise written in
+  string is encoded straight into the page if \<open>byteLength <= room - Integer.BYTES\<close>, which is the same
+  as the length and the bytes fitting. Written this way the test cannot overflow. Both classes had
+  \<open>Integer.BYTES + byteLength <= room\<close>, which wraps for a byte length within 4 of the largest \<open>int\<close>,
+  until commits 0b7645369782 (Recycler) and 9c7e215a6eec (Buffered). Otherwise the string is written in
   pieces as above.
 \<close>
 

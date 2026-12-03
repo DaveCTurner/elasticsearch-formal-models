@@ -1,5 +1,5 @@
 theory Stream_API_Roundtrip
-  imports Stream_Arrays Stream_Text Stream_Read_String Stream_Int32_Limits
+  imports Stream_Arrays Stream_Text Stream_Read_String
 begin
 
 section \<open>Round trips at the StreamOutput / StreamInput level\<close>
@@ -69,23 +69,10 @@ fun api_valid :: "nat \<Rightarrow> api_call \<Rightarrow> bool" where
     (\<forall>text. item = Some text \<longrightarrow> length (text_bytes text) < 2 ^ 31)"
 
 
-text \<open>
-  A call is within the \<open>int32\<close> limits if no size guard of the buffer-writing implementations wraps
-  around for it, as described in the next section.
-\<close>
-
-fun api_within_int32 :: "api_call \<Rightarrow> bool" where
-  "api_within_int32 (Scalar_Call op) = within_int32 op"
-| "api_within_int32 (Array_Call (VInt_Array elements)) = (length elements \<le> safe_vint_array_count)"
-| "api_within_int32 (Array_Call _) = True"
-| "api_within_int32 (Text_Call item) = text_within_int32 item"
-| "api_within_int32 (Optional_Text_Call (Some item)) = text_within_int32 item"
-| "api_within_int32 (Optional_Text_Call None) = True"
-
 subsection \<open>The limits, spelled out\<close>
 
 text \<open>
-  Two kinds of condition appear in the theorems below, and every number in them is listed here.
+  The conditions in the theorems below, and every number in them, are listed here.
 
   \<^bold>\<open>1. Validity (\<open>api_valid\<close>): what a call must satisfy for any implementation to read it back.\<close>
   \<^item> \<open>writeVLong\<close> (and each element of \<open>writeVLongArray\<close>) takes a non-negative value, that is
@@ -99,31 +86,25 @@ text \<open>
     a signed int (\<open>Integer.MAX_VALUE\<close> is its largest value) and read back as a non-negative one. For a \<open>Text\<close> made from a string,
     the encoded length is that of the UTF-8 Lucene produces (\<open>writeText\<close>), not the length of the string.
 
-  \<^bold>\<open>2. No wrap-around (\<open>api_within_int32\<close>): what the buffer-writing implementations additionally need.\<close>
+  \<^bold>\<open>2. No size guard wraps around.\<close>
   \<open>RecyclerBytesStreamOutput\<close> and \<open>BufferedStreamOutput\<close> write straight into the current buffer when a
-  test, computed in Java \<open>int\<close> arithmetic, says that the worst case fits. For a long enough value the
-  arithmetic wraps to a negative number, the test passes whatever the room, and the write goes beyond
-  the buffer. The round trip theorems for those implementations therefore also need:
-  \<^item> a string, optional string or generic string has \<open>n \<le> (2 ^ 31 - 1 - 6) div 3\<close> UTF-16 units. The
-    tests are \<open>5 + 3 * n\<close>, \<open>1 + 5 + 3 * n\<close> (marker, length, and 3 bytes per unit) and
-    \<open>3 * n + vIntLength(n)\<close>, and each must not exceed the largest \<open>int\<close>, \<open>2 ^ 31 - 1\<close>. The
-    marker version is the tightest;
-  \<^item> \<open>BufferedStreamOutput.writeVIntArray\<close> takes \<open>n \<le> (2 ^ 31 - 1) div 5 - 1\<close> elements: the test is
-    \<open>5 * (n + 1)\<close>, five bytes for each element and for the length;
-  \<^item> \<open>writeText\<close> of a string has an encoded length \<open>b \<le> 2 ^ 31 - 1 - 4\<close>: the test is \<open>4 + b\<close>, four bytes
-    for the length. A \<open>Text\<close> that holds its own bytes is not tested, so only the previous bound,
-    \<open>2 ^ 31 - 1\<close>, applies to it.
-
-  Each of these limits is exact: with one more, the guard has wrapped, and the write fails
-  (\<open>buffered_write_string_limit_is_sharp\<close>, \<open>recycler_write_string_limit_is_sharp\<close>,
-  \<open>buffered_write_prefixed_string_limit_is_sharp\<close>, \<open>buffered_write_vint_array_limit_is_sharp\<close>,
-  \<open>buffer_write_text_limit_is_sharp\<close> in \<open>Stream_Int32_Limits\<close>). The output that counts bytes
-  (\<open>CountingStreamOutput\<close>) keeps its position in a \<open>long\<close> and has no such test.
+  test says that the worst case fits. If such a test is computed in Java \<open>int\<close> arithmetic then, for a
+  long enough value, it wraps to a negative number, the test passes whatever the room, and the write
+  goes beyond the buffer. Every such test is now immune, so no side condition appears:
+  \<^item> the tests for strings (\<open>(long) charCount * MAX_CHAR_BYTES\<close>) and for \<open>BufferedStreamOutput.writeVIntArray\<close>
+    (\<open>((long) values.length + 1) * MAX_VINT_BYTES\<close>) are computed in \<open>long\<close> since commit 6da3e70ccfd4.
+    No size here is above \<open>2 ^ 31\<close>, so no product is above \<open>2 ^ 31 * 5\<close>;
+  \<^item> the \<open>writeText\<close> tests of both classes are \<open>byteLength <= room - Integer.BYTES\<close> since commits
+    0b7645369782 and 9c7e215a6eec, which subtract a small constant from a non-negative room.
+  Before those commits the tests wrapped, for a string at \<open>(2 ^ 31 - 1 - 6) div 3 + 1\<close> units, a vInt array
+  at \<open>(2 ^ 31 - 1) div 5\<close> elements, and a \<open>Text\<close> with an encoded length above \<open>2 ^ 31 - 1 - 4\<close>.
+  The output that counts bytes (\<open>CountingStreamOutput\<close>) keeps its position in a \<open>long\<close> and has no
+  such test.
 
   Not limits, but conditions on what comes back: a float or double array reads back with every NaN
   canonical, and a \<open>Text\<close> reads back as its encoded bytes (see \<open>api_result\<close>).
 
-  The two predicates, with the numbers written out and nothing else assumed:
+  The predicate, with the numbers written out and nothing else assumed:
 \<close>
 
 theorem api_valid_spelled_out:
@@ -138,19 +119,6 @@ theorem api_valid_spelled_out:
   "api_valid max_length (Array_Call (Int_Array ints)) = (length ints \<le> max_length)"
   "api_valid max_length (Text_Call item) = (length (text_bytes item) \<le> 2 ^ 31 - 1)"
   by simp_all arith
-
-theorem api_within_int32_spelled_out:
-  "api_within_int32 (Scalar_Call (Write_String str)) = (length str \<le> (2 ^ 31 - 1 - 6) div 3)"
-  "api_within_int32 (Scalar_Call (Write_Generic_String str)) = (length str \<le> (2 ^ 31 - 1 - 6) div 3)"
-  "api_within_int32 (Scalar_Call (Write_Optional_String (Some str))) =
-    (length str \<le> (2 ^ 31 - 1 - 6) div 3)"
-  "api_within_int32 (Scalar_Call (Write_Int value)) = True"
-  "api_within_int32 (Array_Call (VInt_Array elements)) = (length elements \<le> (2 ^ 31 - 1) div 5 - 1)"
-  "api_within_int32 (Array_Call (Int_Array elements)) = True"
-  "api_within_int32 (Text_Call (Text_String str)) = (utf8_length str \<le> 2 ^ 31 - 1 - 4)"
-  "api_within_int32 (Text_Call (Text_Bytes bytes)) = True"
-  by (simp_all add: safe_char_count_def safe_vint_array_count_def safe_text_bytes_def)
-
 
 subsection \<open>One call\<close>
 
@@ -291,55 +259,49 @@ subsection \<open>Through each StreamOutput implementation\<close>
 
 text \<open>
   Each implementation's output was proved equal to the wire format (for every buffer state), so the
-  round trip holds for the bytes the implementation actually produces. The buffer-writing
-  implementations decide between fast and slow paths with guards computed in Java \<open>int\<close> arithmetic
-  (\<open>Stream_Int32_Limits\<close>), which wrap for very long values. So these statements carry the
-  limits as explicit side conditions: \<open>api_within_int32\<close> says that no guard of any implementation wraps.
-  The limits are sharp (\<open>buffered_write_string_limit_is_sharp\<close> and its siblings).
+  round trip holds for the bytes the implementation actually produces, with no condition beyond
+  validity.
 \<close>
 
 theorem recycler_roundtrip:
-  assumes "recycler_write_int32 page room op = Some bytes" "api_valid max_length (Scalar_Call op)"
-    "api_within_int32 (Scalar_Call op)" "max_length < 2 ^ 31"
+  assumes "recycler_write page room op = Some bytes" "api_valid max_length (Scalar_Call op)"
+    "max_length < 2 ^ 31"
   shows "read_like max_length op (bytes @ rest) = Some (op, rest)"
 proof -
   have "bytes = spec_bytes op"
-    using assms(1,3) recycler_write_int32_spec[of op page room] by simp
+    using assms(1) recycler_write_spec[of page room op] by simp
   then show ?thesis
     using assms read_like_roundtrip[of op max_length rest] by simp
 qed
 
 theorem buffered_roundtrip:
-  assumes "buffered_write_int32 page room op = Some bytes" "api_valid max_length (Scalar_Call op)"
-    "api_within_int32 (Scalar_Call op)" "max_length < 2 ^ 31"
+  assumes "buffered_write page room op = Some bytes" "api_valid max_length (Scalar_Call op)"
+    "max_length < 2 ^ 31"
   shows "read_like max_length op (bytes @ rest) = Some (op, rest)"
 proof -
   have "bytes = spec_bytes op"
-    using assms(1,2,3) buffered_write_int32_spec[of op page room] by simp
+    using assms(1,2) buffered_write_spec[of op page room] by simp
   then show ?thesis
     using assms read_like_roundtrip[of op max_length rest] by simp
 qed
 
 theorem buffered_vint_array_roundtrip:
   assumes "buffered_write_vint_array page room elements = Some bytes"
-    "length elements \<le> max_length" "length elements \<le> safe_vint_array_count" "max_length < 2 ^ 31"
+    "length elements \<le> max_length" "max_length < 2 ^ 31"
   shows "read_array_like max_length (VInt_Array elements) (bytes @ rest) = Some (VInt_Array elements, rest)"
 proof -
-  have small: "length elements < 429496729"
-    using assms(3) by (simp add: safe_vint_array_count_def)
   have "bytes = array_spec (VInt_Array elements)"
-    using assms(1) buffered_write_vint_array_spec[OF small, of page room] by simp
+    using assms(1) buffered_write_vint_array_spec[of page room elements] by simp
   then show ?thesis
     using assms read_array_roundtrip[of "VInt_Array elements" max_length rest] by simp
 qed
 
 theorem buffer_text_roundtrip:
-  assumes "buffer_write_text_int32 page room item = Some bytes" "length (text_bytes item) < 2 ^ 31"
-    "text_within_int32 item"
+  assumes "buffer_write_text page room item = Some bytes" "length (text_bytes item) < 2 ^ 31"
   shows "read_text (bytes @ rest) = Some (Text_Bytes (text_bytes item), rest)"
 proof -
   have "bytes = text_spec item"
-    using assms(1,3) buffer_write_text_int32_spec[of item page room] by simp
+    using assms(1) buffer_write_text[of page room item] by simp
   then show ?thesis
     using assms(2) read_text_roundtrip[of item rest] by simp
 qed

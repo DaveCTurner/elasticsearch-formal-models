@@ -183,8 +183,15 @@ next
     by (auto simp: fit_check_def)
 qed
 
+text \<open>
+  \<open>BufferedStreamOutput.writeVIntArray\<close> writes straight into the buffer when
+  \<open>((long) values.length + 1) * MAX_VINT_BYTES <= endPosition - position\<close>. The product is computed in
+  \<open>long\<close> (it was \<open>int\<close> until commit 6da3e70ccfd4, where it wrapped for 429496729 elements or more), and
+  at most \<open>(2 ^ 31) * 5\<close> fits easily, so it is exact.
+\<close>
+
 definition buffered_vint_array_guard :: "nat \<Rightarrow> nat \<Rightarrow> bool" where
-  "buffered_vint_array_guard count room = (sint ((of_nat count + 1) * 5 :: int32) \<le> int room)"
+  "buffered_vint_array_guard count room = ((count + 1) * 5 \<le> room)"
 
 definition buffered_write_vint_array :: "nat \<Rightarrow> nat \<Rightarrow> int32 list \<Rightarrow> byte list option" where
   "buffered_write_vint_array page room elements =
@@ -216,29 +223,15 @@ lemma length_concat_vint_bytes_ge: "length elements \<le> length (concat (map vi
   by (induction elements) (auto simp: vint_bytes_def)
 
 text \<open>
-  For arrays too short for \<open>(length + 1) * 5\<close> to overflow an \<open>int\<close>, the fast path never writes beyond the
-  room it checked, and the method writes the specification's bytes.
+  The fast path never writes beyond the room it checked, and the method writes the specification's
+  bytes.
 \<close>
 
-lemma sint_guard_no_overflow:
-  assumes "count < 429496729"
-  shows "sint ((of_nat count + 1) * 5 :: int32) = int ((count + 1) * 5)"
-proof -
-  have equal: "(of_nat count + 1) * 5 = (of_int (int ((count + 1) * 5)) :: int32)"
-    by simp
-  have "sint (of_int (int ((count + 1) * 5)) :: int32) = int ((count + 1) * 5)"
-    using assms
-    by (simp only: sint_sbintrunc') (intro signed_take_bit_int_eq_self; simp)
-  then show ?thesis
-    by (subst equal)
-qed
-
 theorem buffered_write_vint_array_spec:
-  assumes "length elements < 429496729"
-  shows "buffered_write_vint_array page room elements = Some (array_spec (VInt_Array elements))"
+  "buffered_write_vint_array page room elements = Some (array_spec (VInt_Array elements))"
 proof -
   have guard: "buffered_vint_array_guard (length elements) room \<longleftrightarrow> (length elements + 1) * 5 \<le> room"
-    unfolding buffered_vint_array_guard_def sint_guard_no_overflow[OF assms] by arith
+    unfolding buffered_vint_array_guard_def by simp
   have "length (array_length_bytes elements) \<le> 5"
     by (simp add: array_length_bytes_def length_vint_bytes_le)
   moreover have "length (concat (map vint_bytes elements)) \<le> 5 * length elements"
@@ -258,57 +251,6 @@ proof -
       by (simp add: slow_vints)
   qed
 qed
-
-text \<open>
-  But for 429496730 elements or more, \<open>(length + 1) * 5\<close> overflows to a negative number, the guard holds
-  whatever the room, and the fast path writes at least that many bytes into a buffer with no room
-  for them. Here the buffer has 1000 bytes left.
-\<close>
-
-theorem buffered_vint_array_guard_overflows:
-  assumes "length elements = 429496730"
-  shows "buffered_write_vint_array page 1000 elements = None"
-proof -
-  have guard: "buffered_vint_array_guard (length elements) 1000"
-    using assms by (simp add: buffered_vint_array_guard_def)
-  have "length elements \<le> length (concat (map vint_bytes elements))"
-    by (rule length_concat_vint_bytes_ge)
-  then have "\<not> length (array_length_bytes elements @ concat (map vint_bytes elements)) \<le> 1000"
-    using assms by simp
-  then show ?thesis
-    using guard by (simp add: buffered_write_vint_array_def fit_check_def)
-qed
-
-subsection \<open>The same overflow in the string guards\<close>
-
-text \<open>
-  \<open>BufferedStreamOutput.writeString\<close> tests \<open>MAX_VINT_BYTES + charCount * MAX_CHAR_BYTES <= room\<close> in
-  \<open>int\<close> arithmetic, and \<open>RecyclerBytesStreamOutput.writeString\<close> tests the same sum the other way round. For
-  a string of 715827883 characters the sum overflows to a negative number.
-\<close>
-
-definition buffered_string_guard :: "nat \<Rightarrow> nat \<Rightarrow> bool" where
-  "buffered_string_guard count room = (sint (5 + of_nat count * 3 :: int32) \<le> int room)"
-
-definition buffered_write_string_int32 :: "nat \<Rightarrow> nat \<Rightarrow> java_string \<Rightarrow> byte list option" where
-  "buffered_write_string_int32 page room str =
-    (if buffered_string_guard (length str) room then fit_check room (string_bytes str)
-     else slow_string page room str)"
-
-theorem buffered_string_guard_overflows:
-  assumes "length str = 715827883"
-  shows "buffered_write_string_int32 page 1000 str = None"
-proof -
-  have guard: "buffered_string_guard (length str) 1000"
-    using assms by (simp add: buffered_string_guard_def)
-  have "length str \<le> length (concat (map char_utf8 str))"
-    by (rule length_concat_char_utf8_ge)
-  then have "\<not> length (string_bytes str) \<le> 1000"
-    using assms by (simp add: string_bytes_def)
-  then show ?thesis
-    using guard by (simp add: buffered_write_string_int32_def fit_check_def)
-qed
-
 
 subsection \<open>RecyclerBytesStreamOutput.writeIntsLE and writeLongsLE\<close>
 

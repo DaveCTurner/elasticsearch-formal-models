@@ -26,7 +26,6 @@ Java ints/longs/chars are machine words; a Java String is a list of 16-bit units
 | Stream_Arrays | array overrides (`writeIntArray`, `writeVIntArray`, `writeIntsLE`, ...), `repeatLastBytes`, array read round trips, float/double canonicalisation |
 | Stream_Text | `writeText` with Lucene's exact `UnicodeUtil.UTF16toUTF8`, chunking, `readText` round trips |
 | Stream_Read_String | `doReadString`'s buffer-refilling loop equals per-character decoding |
-| Stream_Int32_Limits | the buffer writers' size guards in int32 arithmetic: each override equals the spec below an explicit limit, and each limit is sharp |
 | Stream_API_Roundtrip | all round trips restated at the API level: `api_roundtrip` (one call), `api_sequence_roundtrip` (a sequence of calls), one `writeX_readX` theorem per method, and the round trip through each implementation's output |
 
 Decoders and slow-path writers that run several steps in turn use `do` notation for `option`
@@ -92,14 +91,16 @@ What the proofs assume or transcribe (not machine-checked against the Java):
 3. `BreakingTDigestHolder.BreakingBytesStreamOutput` throws `UnsupportedOperationException` for
    `writeString`/`writeOptionalString`/`writeGenericString` (by design, but not a full implementation).
 4. Assumes ByteBuffers passed to `ByteBufferStreamInput` are big-endian (`getInt` etc.).
-5. **int32 overflow in buffer guards** (`Stream_Int32_Limits`). The room checks are computed in Java
-   `int` and wrap for huge values, after which the fast path is taken with no room for it. Limits
-   below which each override equals the spec, each proved sharp (one more and the write fails):
-   * strings, `Recycler` and `Buffered` (`writeString`, optional, generic): at most `(2^31 - 1 - 6) div 3` (= 715827880) chars;
-   * `Buffered.writeVIntArray`: at most `(2^31 - 1) div 5 - 1` (= 429496728) elements;
-   * `writeText` of a string, `Recycler` and `Buffered`: encoded length at most `2^31 - 1 - 4` (= 2147483643) bytes.
-   The API-level implementation theorems carry these as `api_within_int32`. The `Counting` output uses
-   `long` positions and has no such guard; the Text length itself must still fit in an int.
+5. **int32 overflow in buffer guards (fixed).** The room checks of the buffer writers were computed in
+   Java `int` and wrapped for huge values, after which the fast path was taken with no room for it.
+   Before the fixes the limits were: strings `(2^31 - 1 - 6) div 3` chars, vInt arrays
+   `(2^31 - 1) div 5 - 1` elements, `Text` an encoded length of `2^31 - 1 - 4` bytes, each sharp
+   (one more and the write failed). Fixed in elasticsearch-main 6da3e70ccfd4 (strings and
+   `Buffered.writeVIntArray`, now computed in `long`), 0b7645369782 (`Recycler.writeText`) and
+   9c7e215a6eec (`Buffered.writeText`), the last two as `byteLength <= room - Integer.BYTES`. The
+   model's unbounded-arithmetic guards are now exact, so the API-level theorems carry no size limit
+   beyond validity. (An earlier `Stream_Int32_Limits` theory modelled the guards in `int32` and proved the
+   limits sharp; it is in git history.)
 6. **`readText` allocates before checking** (`read_text_allocates_before_checking`): the length
    prefix drives the allocation before the bytes are known to be there.
 7. **Text and String wire formats differ** (`text_and_string_encodings_differ`): `writeText` uses
@@ -115,12 +116,11 @@ What the proofs assume or transcribe (not machine-checked against the Java):
 * Per-implementation decoders for the fixed-width reads and `readVLong`.
 * Slow-path model of the Recycler/Buffered string loops is per-character rather than the Java
   two-phase loop; same bytes and same safety condition (>= 3 bytes of room for a direct put).
-* Text int32 overflow is not formalised.
 
 ## Next steps on the round-trip theorems (side conditions)
 
-1. **Int32 guard overflow in the writers** (done, `Stream_Int32_Limits`): the guards are modelled in
-   `int32` with explicit limits (see finding 5). Not covered: reader-side int arithmetic.
+1. **Int32 guard overflow in the writers** (done): fixed in the production code (finding 5), so the
+   model needs no limit. Not covered: reader-side int arithmetic.
 2. **Unpaired surrogates in `Text_String`**: add a `Text` to string decoder and a string-level theorem
    (decoding returns the string iff it has no unpaired surrogate, otherwise the string with each one
    replaced by U+FFFD). The byte-level round trip is unaffected.
