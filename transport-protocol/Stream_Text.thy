@@ -763,7 +763,12 @@ next
     then have "unat (of_nat (length (text_bytes item)) :: int32) = unat (- 1 :: int32)"
       by simp
     moreover have "unat (- 1 :: int32) = 4294967295"
-      by eval
+    proof -
+      have minus_one: "(- 1 :: int32) = of_nat 4294967295"
+        by simp
+      show ?thesis
+        by (subst minus_one) (rule unat_of_nat_int32, simp)
+    qed
     ultimately show False
       using count small by simp
   qed
