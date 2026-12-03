@@ -294,7 +294,9 @@ proof -
       by auto
     have "last (take position chars) = chars ! (position - 1)"
     proof -
-      have nonempty: "take position chars \<noteq> []"
+      have "chars \<noteq> []"
+        using bounds by (cases chars) simp_all
+      then have nonempty: "take position chars \<noteq> []"
         using bounds by simp
       have "last (take position chars) = take position chars ! (length (take position chars) - 1)"
         by (rule last_conv_nth[OF nonempty])
@@ -401,33 +403,52 @@ proof (induction chars rule: length_induct)
     let ?count = "min limit (length chars)"
     let ?count' = "if ?count < length chars \<and> is_high_surrogate (chars ! (?count - 1))
         then ?count - 1 else ?count"
+    have nonempty_length: "0 < length chars"
+      using False by simp
     have positive: "0 < ?count'"
-      using False assms by (auto simp: min_def)
+    proof (cases "?count < length chars \<and> is_high_surrogate (chars ! (?count - 1))")
+      case True
+      then have "?count = limit"
+        by (simp add: min_def split: if_splits)
+      with True assms show ?thesis
+        by simp
+    next
+      case False
+      then show ?thesis
+        using assms nonempty_length by (simp add: min_def)
+    qed
     have no_split: "\<not> pair_split chars ?count'"
     proof
       assume split: "pair_split chars ?count'"
+      then have bounds: "?count' < length chars"
+        and high: "is_high_surrogate (chars ! (?count' - 1))"
+        and low: "is_low_surrogate (chars ! ?count')"
+        by (simp_all add: pair_split_def)
       show False
       proof (cases "?count < length chars \<and> is_high_surrogate (chars ! (?count - 1))")
-        case True
+        case condition: True
         then have "?count' = ?count - 1"
+          by (rule if_P)
+        with condition low not_high_and_low[of "chars ! (?count - 1)"] show False
           by simp
-        with split True show False
-          using not_high_and_low[of "chars ! (?count - 1)"] False assms
-          by (auto simp: pair_split_def min_def split: if_splits)
       next
-        case False
+        case condition: False
         then have "?count' = ?count"
+          by (rule if_not_P)
+        with condition high bounds show False
           by simp
-        with split False show False
-          using not_high_and_low
-          by (auto simp: pair_split_def min_def split: if_splits)
       qed
     qed
     have shorter: "length (drop ?count' chars) < length chars"
       using positive False by simp
-    show ?thesis
-      using positive no_split 1 shorter False
-      by (subst utf8_chunked.simps) (simp add: Let_def utf8_units_split[symmetric, where position = ?count'])
+    have unfolded: "utf8_chunked limit chars
+        = utf8_units (take ?count' chars) @ utf8_chunked limit (drop ?count' chars)"
+      using positive False
+      by (subst utf8_chunked.simps) (simp add: Let_def del: utf8_chunked.simps)
+    have "utf8_chunked limit (drop ?count' chars) = utf8_units (drop ?count' chars)"
+      using 1 shorter by blast
+    then show ?thesis
+      using unfolded utf8_units_split[OF no_split] by simp
   qed
 qed
 
