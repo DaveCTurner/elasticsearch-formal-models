@@ -1,5 +1,5 @@
 theory Stream_API_Roundtrip
-  imports Stream_Arrays Stream_Text Stream_Read_String
+  imports Stream_Arrays Stream_Text Stream_Read_String Stream_Int32_Limits
 begin
 
 section \<open>Round trips at the StreamOutput / StreamInput level\<close>
@@ -209,46 +209,71 @@ subsection \<open>Through each StreamOutput implementation\<close>
 
 text \<open>
   Each implementation's output was proved equal to the wire format (for every buffer state), so the
-  round trip holds for the bytes the implementation actually produces. These are the implementation
-  statements composed with \<open>api_roundtrip\<close>.
+  round trip holds for the bytes the implementation actually produces. The buffer-writing
+  implementations decide between fast and slow paths with guards computed in Java \<open>int\<close> arithmetic
+  (\<open>Stream_Int32_Limits\<close>), which wrap for very long values. So these statements carry the
+  limits as explicit side conditions: \<open>api_within_int32\<close> says that no guard of any implementation wraps.
+  The limits are sharp (\<open>buffered_write_string_limit_is_sharp\<close> and its siblings).
 \<close>
 
+fun api_within_int32 :: "api_call \<Rightarrow> bool" where
+  "api_within_int32 (Scalar_Call op) = within_int32 op"
+| "api_within_int32 (Array_Call (VInt_Array elements)) = (length elements \<le> safe_vint_array_count)"
+| "api_within_int32 (Array_Call _) = True"
+| "api_within_int32 (Text_Call item) = text_within_int32 item"
+| "api_within_int32 (Optional_Text_Call (Some item)) = text_within_int32 item"
+| "api_within_int32 (Optional_Text_Call None) = True"
+
 theorem recycler_roundtrip:
-  assumes "recycler_write page room op = Some bytes" "api_valid max_length (Scalar_Call op)"
-    "max_length < 2 ^ 31"
+  assumes "recycler_write_int32 page room op = Some bytes" "api_valid max_length (Scalar_Call op)"
+    "api_within_int32 (Scalar_Call op)" "max_length < 2 ^ 31"
   shows "read_like max_length op (bytes @ rest) = Some (op, rest)"
 proof -
   have "bytes = spec_bytes op"
-    using assms(1) recycler_write_spec[of page room op] by simp
+    using assms(1,3) recycler_write_int32_spec[of op page room] by simp
   then show ?thesis
     using assms read_like_roundtrip[of op max_length rest] by simp
 qed
 
 theorem buffered_roundtrip:
-  assumes "buffered_write page room op = Some bytes" "api_valid max_length (Scalar_Call op)"
-    "max_length < 2 ^ 31"
+  assumes "buffered_write_int32 page room op = Some bytes" "api_valid max_length (Scalar_Call op)"
+    "api_within_int32 (Scalar_Call op)" "max_length < 2 ^ 31"
   shows "read_like max_length op (bytes @ rest) = Some (op, rest)"
 proof -
   have "bytes = spec_bytes op"
-    using assms(1,2) buffered_write_spec[of op page room] by simp
+    using assms(1,2,3) buffered_write_int32_spec[of op page room] by simp
   then show ?thesis
     using assms read_like_roundtrip[of op max_length rest] by simp
+qed
+
+theorem buffered_vint_array_roundtrip:
+  assumes "buffered_write_vint_array page room elements = Some bytes"
+    "length elements \<le> max_length" "length elements \<le> safe_vint_array_count" "max_length < 2 ^ 31"
+  shows "read_array_like max_length (VInt_Array elements) (bytes @ rest) = Some (VInt_Array elements, rest)"
+proof -
+  have small: "length elements < 429496729"
+    using assms(3) by (simp add: safe_vint_array_count_def)
+  have "bytes = array_spec (VInt_Array elements)"
+    using assms(1) buffered_write_vint_array_spec[OF small, of page room] by simp
+  then show ?thesis
+    using assms read_array_roundtrip[of "VInt_Array elements" max_length rest] by simp
+qed
+
+theorem buffer_text_roundtrip:
+  assumes "buffer_write_text_int32 page room item = Some bytes" "length (text_bytes item) < 2 ^ 31"
+    "text_within_int32 item"
+  shows "read_text (bytes @ rest) = Some (Text_Bytes (text_bytes item), rest)"
+proof -
+  have "bytes = text_spec item"
+    using assms(1,3) buffer_write_text_int32_spec[of item page room] by simp
+  then show ?thesis
+    using assms(2) read_text_roundtrip[of item rest] by simp
 qed
 
 theorem base_text_roundtrip:
   assumes "length (text_bytes item) < 2 ^ 31"
   shows "read_text (base_write_text item @ rest) = Some (Text_Bytes (text_bytes item), rest)"
   using assms base_write_text read_text_roundtrip by simp
-
-theorem buffer_text_roundtrip:
-  assumes "buffer_write_text page room item = Some bytes" "length (text_bytes item) < 2 ^ 31"
-  shows "read_text (bytes @ rest) = Some (Text_Bytes (text_bytes item), rest)"
-proof -
-  have "bytes = text_spec item"
-    using assms(1) buffer_write_text[of page room item] by simp
-  then show ?thesis
-    using assms(2) read_text_roundtrip[of item rest] by simp
-qed
 
 theorem counting_matches_written_length:
   "counting_delta op = length (api_write (Scalar_Call op))"

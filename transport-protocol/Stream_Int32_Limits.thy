@@ -169,10 +169,20 @@ theorem recycler_write_string_limit_is_sharp:
   assumes "length str = Suc safe_char_count"
   shows "recycler_write_string_int32 page 1000 str = None"
 proof -
-  have closed: "java_vint_length (715827881 :: int32) = 5"
-    by eval
+  have count: "unat (of_nat (length str) :: int32) = length str"
+    using assms by (intro unat_of_nat_int32) (simp add: safe_char_count_def)
+  have high: "28 \<le> floor_log (length str)"
+  proof -
+    have "2 ^ 28 \<le> length str"
+      using assms by (simp add: safe_char_count_def)
+    then have "floor_log (2 ^ 28) \<le> floor_log (length str)"
+      by (rule floor_log_le_iff)
+    then show ?thesis
+      by (subst (asm) floor_log_power)
+  qed
   have vint: "java_vint_length (of_nat (length str)) = 5"
-    using assms closed by (simp add: safe_char_count_def)
+    using assms count high
+    by (simp add: java_vint_length_def number_of_leading_zeros_def Let_def safe_char_count_def)
   have guard: "\<not> recycler_slow_guard (length str) 1000"
     using assms vint by (simp add: recycler_slow_guard_def safe_char_count_def)
   have "length str \<le> length (concat (map char_utf8 str))"
@@ -232,23 +242,37 @@ next
     using assms recycler_write_spec[of page room op] recycler_write_string_int32 by auto
 qed (use recycler_write_spec in simp_all)
 
+lemma buffered_write_int32_other:
+  assumes "\<not> is_string_op op"
+  shows "buffered_write_int32 page room op = buffered_write page room op"
+  using assms
+  by (cases op) (simp_all only: buffered_write_int32.simps is_string_op.simps, simp_all)
+
 theorem buffered_write_int32_spec:
   assumes "valid_op op" "within_int32 op"
   shows "buffered_write_int32 page room op = Some (spec_bytes op)"
-proof (cases op)
-  case (Write_Optional_String str')
+proof (cases "is_string_op op")
+  case True
   then show ?thesis
-    using assms buffered_write_spec[of op page room] buffered_write_prefixed_string_int32
-    by (cases str') auto
+  proof (cases op)
+    case (Write_Optional_String str')
+    then show ?thesis
+      using assms buffered_write_spec[of op page room] buffered_write_prefixed_string_int32
+      by (cases str') auto
+  next
+    case (Write_Generic_String str)
+    then show ?thesis
+      using assms buffered_write_spec[of op page room] buffered_write_prefixed_string_int32 by auto
+  next
+    case (Write_String str)
+    then show ?thesis
+      using assms buffered_write_spec[of op page room] buffered_write_string_int32 by auto
+  qed (use True in simp_all)
 next
-  case (Write_Generic_String str)
+  case False
   then show ?thesis
-    using assms buffered_write_spec[of op page room] buffered_write_prefixed_string_int32 by auto
-next
-  case (Write_String str)
-  then show ?thesis
-    using assms buffered_write_spec[of op page room] buffered_write_string_int32 by auto
-qed (use assms buffered_write_spec in simp_all)
+    using assms buffered_write_int32_other buffered_write_spec by simp
+qed
 
 
 subsection \<open>vInt arrays\<close>
