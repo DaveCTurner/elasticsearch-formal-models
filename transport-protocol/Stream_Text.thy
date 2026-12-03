@@ -709,18 +709,17 @@ definition read_text_body :: "int32 \<Rightarrow> byte list \<Rightarrow> (text_
      else Some (Text_Bytes (take (unat byte_count) rest), drop (unat byte_count) rest))"
 
 definition read_text :: "text_value decoder" where
-  "read_text bytes =
-    (case read_int bytes of
-      None \<Rightarrow> None
-    | Some (byte_count, rest) \<Rightarrow> read_text_body byte_count rest)"
+  "read_text bytes = do {
+    (byte_count, rest) \<leftarrow> read_int bytes;
+    read_text_body byte_count rest }"
 
 definition read_optional_text :: "text_value option decoder" where
-  "read_optional_text bytes =
-    (case read_int bytes of
-      None \<Rightarrow> None
-    | Some (byte_count, rest) \<Rightarrow>
-        (if byte_count = - 1 then Some (None, rest)
-         else map_option (\<lambda>(item, after). (Some item, after)) (read_text_body byte_count rest)))"
+  "read_optional_text bytes = do {
+    (byte_count, rest) \<leftarrow> read_int bytes;
+    if byte_count = - 1 then Some (None, rest)
+    else do {
+      (item, after) \<leftarrow> read_text_body byte_count rest;
+      Some (Some item, after) } }"
 
 text \<open>
   A \<open>Text\<close> comes back as a \<open>Text\<close> holding the bytes that were written: its own bytes, or the encoding of
@@ -786,10 +785,9 @@ text \<open>
 \<close>
 
 definition read_text_allocation :: "byte list \<Rightarrow> nat option" where
-  "read_text_allocation bytes =
-    (case read_int bytes of
-      None \<Rightarrow> None
-    | Some (byte_count, _) \<Rightarrow> (if 2 ^ 31 \<le> unat byte_count then None else Some (unat byte_count)))"
+  "read_text_allocation bytes = do {
+    (byte_count, _) \<leftarrow> read_int bytes;
+    if 2 ^ 31 \<le> unat byte_count then None else Some (unat byte_count) }"
 
 theorem read_text_allocates_before_checking:
   "read_text_allocation [0x7F, 0xFF, 0xFF, 0xFF] = Some 2147483647"

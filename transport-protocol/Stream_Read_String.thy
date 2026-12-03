@@ -1379,16 +1379,14 @@ text \<open>
 \<close>
 
 definition read_string_exact :: "nat \<Rightarrow> byte list \<Rightarrow> (java_string \<times> byte list) option" where
-  "read_string_exact max_array_length bytes =
-    (case base_read_vint bytes of
-      None \<Rightarrow> None
-    | Some (count, rest) \<Rightarrow>
-        (if 2 ^ 31 \<le> unat count \<or> max_array_length < unat count \<or> length rest < unat count
-         then None
-         else
-           (case do_read_string (length rest + 1) (unat count) rest of
-             Done chars after \<Rightarrow> Some (chars, after)
-           | _ \<Rightarrow> None)))"
+  "read_string_exact max_array_length bytes = do {
+    (count, rest) \<leftarrow> base_read_vint bytes;
+    if 2 ^ 31 \<le> unat count \<or> max_array_length < unat count \<or> length rest < unat count
+    then None
+    else
+      (case do_read_string (length rest + 1) (unat count) rest of
+        Done chars after \<Rightarrow> Some (chars, after)
+      | _ \<Rightarrow> None) }"
 
 theorem read_string_exact: "read_string_exact max_array_length bytes = read_string max_array_length bytes"
 proof (cases "base_read_vint bytes")

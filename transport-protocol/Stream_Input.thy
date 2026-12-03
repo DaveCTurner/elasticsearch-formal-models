@@ -1,5 +1,5 @@
 theory Stream_Input
-  imports Stream_Output_Helper
+  imports Stream_Output_Helper "HOL-Library.Monad_Syntax"
 begin
 
 unbundle bit_operations_syntax
@@ -10,6 +10,9 @@ text \<open>
   As on the output side, we treat each read operation as a pure function, here from the bytes
   remaining in the stream to the value read and the bytes still remaining. \<open>None\<close> is a thrown
   exception (end of stream, or a malformed value).
+
+  A decoder that reads several things in turn is written with \<open>do\<close> notation for \<open>option\<close>: each
+  \<open>(value, rest) \<leftarrow> decoder bytes\<close> runs a decoder on what is left and passes on its failure.
 \<close>
 
 type_synonym 'a decoder = "byte list \<Rightarrow> ('a \<times> byte list) option"
@@ -17,6 +20,9 @@ type_synonym 'a decoder = "byte list \<Rightarrow> ('a \<times> byte list) optio
 fun read_byte :: "byte decoder" where
   "read_byte [] = None"
 | "read_byte (byte # rest) = Some (byte, rest)"
+
+lemma read_byte_case: "read_byte bytes = (case bytes of [] \<Rightarrow> None | byte # rest \<Rightarrow> Some (byte, rest))"
+  by (cases bytes) simp_all
 
 definition low_seven :: "byte \<Rightarrow> 'a::len word" where
   "low_seven byte = ucast (byte AND 0x7F)"
@@ -34,35 +40,21 @@ text \<open>
 \<close>
 
 definition base_read_vint :: "int32 decoder" where
-  "base_read_vint bytes =
-    (case bytes of
-      [] \<Rightarrow> None
-    | b0 # r0 \<Rightarrow>
-        (if \<not> continues b0 then Some (low_seven b0, r0)
-         else
-           (case r0 of
-             [] \<Rightarrow> None
-           | b1 # r1 \<Rightarrow>
-               (let acc1 = low_seven b0 OR push_bit 7 (low_seven b1) in
-                if \<not> continues b1 then Some (acc1, r1)
-                else
-                  (case r1 of
-                    [] \<Rightarrow> None
-                  | b2 # r2 \<Rightarrow>
-                      (let acc2 = acc1 OR push_bit 14 (low_seven b2) in
-                       if \<not> continues b2 then Some (acc2, r2)
-                       else
-                         (case r2 of
-                           [] \<Rightarrow> None
-                         | b3 # r3 \<Rightarrow>
-                             (let acc3 = acc2 OR push_bit 21 (low_seven b3) in
-                              if \<not> continues b3 then Some (acc3, r3)
-                              else
-                                (case r3 of
-                                  [] \<Rightarrow> None
-                                | b4 # r4 \<Rightarrow>
-                                    (if continues b4 then None
-                                     else Some (acc3 OR push_bit 28 (low_seven b4), r4)))))))))))"
+  "base_read_vint bytes = do {
+    (b0, r0) \<leftarrow> read_byte bytes;
+    if \<not> continues b0 then Some (low_seven b0, r0) else do {
+      (b1, r1) \<leftarrow> read_byte r0;
+      let acc1 = low_seven b0 OR push_bit 7 (low_seven b1);
+      if \<not> continues b1 then Some (acc1, r1) else do {
+        (b2, r2) \<leftarrow> read_byte r1;
+        let acc2 = acc1 OR push_bit 14 (low_seven b2);
+        if \<not> continues b2 then Some (acc2, r2) else do {
+          (b3, r3) \<leftarrow> read_byte r2;
+          let acc3 = acc2 OR push_bit 21 (low_seven b3);
+          if \<not> continues b3 then Some (acc3, r3) else do {
+            (b4, r4) \<leftarrow> read_byte r3;
+            if continues b4 then None
+            else Some (acc3 OR push_bit 28 (low_seven b4), r4) } } } } }"
 
 text \<open>
   \<open>ByteBufferStreamInput.readVInt(ByteBuffer)\<close>, used by \<open>ByteBufferStreamInput\<close> and by
@@ -72,35 +64,21 @@ text \<open>
 \<close>
 
 definition buffer_read_vint :: "int32 decoder" where
-  "buffer_read_vint bytes =
-    (case bytes of
-      [] \<Rightarrow> None
-    | b0 # r0 \<Rightarrow>
-        (if \<not> continues b0 then Some (low_seven b0, r0)
-         else
-           (case r0 of
-             [] \<Rightarrow> None
-           | b1 # r1 \<Rightarrow>
-               (let acc1 = low_seven b0 OR push_bit 7 (low_seven b1) in
-                if \<not> continues b1 then Some (acc1, r1)
-                else
-                  (case r1 of
-                    [] \<Rightarrow> None
-                  | b2 # r2 \<Rightarrow>
-                      (let acc2 = acc1 OR push_bit 14 (low_seven b2) in
-                       if \<not> continues b2 then Some (acc2, r2)
-                       else
-                         (case r2 of
-                           [] \<Rightarrow> None
-                         | b3 # r3 \<Rightarrow>
-                             (let acc3 = acc2 OR push_bit 21 (low_seven b3) in
-                              if \<not> continues b3 then Some (acc3, r3)
-                              else
-                                (case r3 of
-                                  [] \<Rightarrow> None
-                                | b4 # r4 \<Rightarrow>
-                                    (if b4 AND 0xF0 \<noteq> 0 then None
-                                     else Some (acc3 OR push_bit 28 (ucast (b4 AND 0x0F)), r4)))))))))))"
+  "buffer_read_vint bytes = do {
+    (b0, r0) \<leftarrow> read_byte bytes;
+    if \<not> continues b0 then Some (low_seven b0, r0) else do {
+      (b1, r1) \<leftarrow> read_byte r0;
+      let acc1 = low_seven b0 OR push_bit 7 (low_seven b1);
+      if \<not> continues b1 then Some (acc1, r1) else do {
+        (b2, r2) \<leftarrow> read_byte r1;
+        let acc2 = acc1 OR push_bit 14 (low_seven b2);
+        if \<not> continues b2 then Some (acc2, r2) else do {
+          (b3, r3) \<leftarrow> read_byte r2;
+          let acc3 = acc2 OR push_bit 21 (low_seven b3);
+          if \<not> continues b3 then Some (acc3, r3) else do {
+            (b4, r4) \<leftarrow> read_byte r3;
+            if b4 AND 0xF0 \<noteq> 0 then None
+            else Some (acc3 OR push_bit 28 (ucast (b4 AND 0x0F)), r4) } } } } }"
 
 text \<open>
   A byte is a fifth vInt byte that the base decoder accepts and the \<open>ByteBuffer\<close> one rejects when
@@ -155,8 +133,8 @@ proof (cases "\<exists>b0 b1 b2 b3 b4 rest. bytes = b0 # b1 # b2 # b3 # b4 # res
 next
   case False
   then show ?thesis
-    by (cases bytes; auto simp: base_read_vint_def buffer_read_vint_def Let_def
-        split: list.splits)
+    by (cases bytes; auto simp: base_read_vint_def buffer_read_vint_def Let_def read_byte_case
+        del: read_byte.simps split: list.splits)
 qed
 
 subsection \<open>readString\<close>

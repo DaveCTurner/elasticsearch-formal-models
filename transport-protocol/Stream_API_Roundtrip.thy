@@ -190,10 +190,10 @@ definition api_write_all :: "api_call list \<Rightarrow> byte list" where
 fun api_read_all :: "nat \<Rightarrow> api_call list \<Rightarrow> api_call list decoder" where
   "api_read_all max_length [] bytes = Some ([], bytes)"
 | "api_read_all max_length (call # calls) bytes =
-    (case api_read max_length call bytes of
-      None \<Rightarrow> None
-    | Some (read, rest) \<Rightarrow>
-        map_option (\<lambda>(reads, after). (read # reads, after)) (api_read_all max_length calls rest))"
+    do {
+      (read, rest) \<leftarrow> api_read max_length call bytes;
+      (reads, after) \<leftarrow> api_read_all max_length calls rest;
+      Some (read # reads, after) }"
 
 theorem api_sequence_roundtrip:
   assumes "\<forall>call \<in> set calls. api_valid max_length call" "max_length < 2 ^ 31"

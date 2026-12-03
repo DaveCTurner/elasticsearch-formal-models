@@ -29,6 +29,10 @@ Java ints/longs/chars are machine words; a Java String is a list of 16-bit units
 | Stream_Int32_Limits | the buffer writers' size guards in int32 arithmetic: each override equals the spec below an explicit limit, and each limit is sharp |
 | Stream_API_Roundtrip | all round trips restated at the API level: `api_roundtrip` (one call), `api_sequence_roundtrip` (a sequence of calls), one `writeX_readX` theorem per method, and the round trip through each implementation's output |
 
+Decoders and slow-path writers that run several steps in turn use `do` notation for `option`
+(`HOL-Library.Monad_Syntax`, imported by `Stream_Input` and `Stream_Output_Buffers`), so a failure
+passes through exactly as an exception does in Java.
+
 Pure forwarding wrappers (TermOverriding, PlanStreamOutput, FlushOnClose, FilterStreamInput and its
 subclasses, NamedWriteableAware...) add nothing to prove at this level.
 

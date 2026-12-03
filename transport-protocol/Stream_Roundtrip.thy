@@ -65,13 +65,10 @@ text \<open>
 \<close>
 
 definition read_long :: "int64 decoder" where
-  "read_long bytes =
-    (case read_int bytes of
-      None \<Rightarrow> None
-    | Some (high, rest) \<Rightarrow>
-        (case read_int rest of
-          None \<Rightarrow> None
-        | Some (low, rest') \<Rightarrow> Some (push_bit 32 (scast high) OR ucast low, rest')))"
+  "read_long bytes = do {
+    (high, rest) \<leftarrow> read_int bytes;
+    (low, after) \<leftarrow> read_int rest;
+    Some (push_bit 32 (scast high) OR ucast low, after) }"
 
 definition int_of_bytes_le :: "byte \<Rightarrow> byte \<Rightarrow> byte \<Rightarrow> byte \<Rightarrow> int32" where
   "int_of_bytes_le b0 b1 b2 b3 =
@@ -84,13 +81,10 @@ definition read_int_le :: "int32 decoder" where
     | _ \<Rightarrow> None)"
 
 definition read_long_le :: "int64 decoder" where
-  "read_long_le bytes =
-    (case read_int_le bytes of
-      None \<Rightarrow> None
-    | Some (low, rest) \<Rightarrow>
-        (case read_int_le rest of
-          None \<Rightarrow> None
-        | Some (high, rest') \<Rightarrow> Some (ucast low OR push_bit 32 (scast high), rest')))"
+  "read_long_le bytes = do {
+    (low, rest) \<leftarrow> read_int_le bytes;
+    (high, after) \<leftarrow> read_int_le rest;
+    Some (ucast low OR push_bit 32 (scast high), after) }"
 
 theorem read_short_roundtrip: "read_short (short_be value @ rest) = Some (value, rest)"
   using short_roundtrip by (simp add: read_short_def short_be_def)
@@ -978,30 +972,25 @@ text \<open>
 
 
 definition read_string :: "nat \<Rightarrow> byte list \<Rightarrow> (java_string \<times> byte list) option" where
-  "read_string max_array_length bytes =
-    (case base_read_vint bytes of
-      None \<Rightarrow> None
-    | Some (count, rest) \<Rightarrow>
-        (if 2 ^ 31 \<le> unat count \<or> max_array_length < unat count \<or> length rest < unat count
-         then None
-         else decode_chars (unat count) rest))"
+  "read_string max_array_length bytes = do {
+    (count, rest) \<leftarrow> base_read_vint bytes;
+    if 2 ^ 31 \<le> unat count \<or> max_array_length < unat count \<or> length rest < unat count
+    then None
+    else decode_chars (unat count) rest }"
 
 definition read_boolean :: "bool decoder" where
-  "read_boolean bytes =
-    (case bytes of
-      [] \<Rightarrow> None
-    | byte # rest \<Rightarrow>
-        (if byte = 0 then Some (False, rest) else if byte = 1 then Some (True, rest) else None))"
+  "read_boolean bytes = do {
+    (byte, rest) \<leftarrow> read_byte bytes;
+    if byte = 0 then Some (False, rest) else if byte = 1 then Some (True, rest) else None }"
 
 definition read_optional_string :: "nat \<Rightarrow> byte list \<Rightarrow> (java_string option \<times> byte list) option" where
-  "read_optional_string max_array_length bytes =
-    (case read_boolean bytes of
-      None \<Rightarrow> None
-    | Some (False, rest) \<Rightarrow> Some (None, rest)
-    | Some (True, rest) \<Rightarrow>
-        (case read_string max_array_length rest of
-          None \<Rightarrow> None
-        | Some (str, rest') \<Rightarrow> Some (Some str, rest')))"
+  "read_optional_string max_array_length bytes = do {
+    (present, rest) \<leftarrow> read_boolean bytes;
+    if present
+    then do {
+      (str, after) \<leftarrow> read_string max_array_length rest;
+      Some (Some str, after) }
+    else Some (None, rest) }"
 
 text \<open>
   \<open>readGenericValue\<close> reads a type byte and then a value of that type; 0 means a string. The other
@@ -1009,10 +998,9 @@ text \<open>
 \<close>
 
 definition read_generic_string :: "nat \<Rightarrow> byte list \<Rightarrow> (java_string \<times> byte list) option" where
-  "read_generic_string max_array_length bytes =
-    (case bytes of
-      [] \<Rightarrow> None
-    | byte # rest \<Rightarrow> (if byte = 0 then read_string max_array_length rest else None))"
+  "read_generic_string max_array_length bytes = do {
+    (byte, rest) \<leftarrow> read_byte bytes;
+    if byte = 0 then read_string max_array_length rest else None }"
 
 theorem read_string_roundtrip:
   assumes "length str \<le> max_array_length" "max_array_length < 2 ^ 31"

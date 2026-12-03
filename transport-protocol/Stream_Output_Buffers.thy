@@ -1,5 +1,5 @@
 theory Stream_Output_Buffers
-  imports Stream_Output
+  imports Stream_Output "HOL-Library.Monad_Syntax"
 begin
 
 section \<open>Buffer-writing fast paths\<close>
@@ -123,9 +123,10 @@ fun slow_chars :: "nat \<Rightarrow> nat \<Rightarrow> java_string \<Rightarrow>
 | "slow_chars page room (char # rest) =
     (let bytes = char_utf8 char in
       if 3 \<le> room
-      then (case fit_check room bytes of
-              None \<Rightarrow> None
-            | Some written \<Rightarrow> map_option ((@) written) (slow_chars page (room - length bytes) rest))
+      then do {
+        written \<leftarrow> fit_check room bytes;
+        later \<leftarrow> slow_chars page (room - length bytes) rest;
+        Some (written @ later) }
       else map_option ((@) bytes) (slow_chars page (consume page room (length bytes)) rest))"
 
 lemma slow_chars:

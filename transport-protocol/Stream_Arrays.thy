@@ -163,10 +163,10 @@ primrec slow_vints :: "nat \<Rightarrow> nat \<Rightarrow> int32 list \<Rightarr
   "slow_vints page room [] = Some []"
 | "slow_vints page room (element # rest) =
     (if 5 \<le> room
-     then (case fit_check room (vint_bytes element) of
-             None \<Rightarrow> None
-           | Some written \<Rightarrow>
-               map_option ((@) written) (slow_vints page (room - length written) rest))
+     then do {
+       written \<leftarrow> fit_check room (vint_bytes element);
+       later \<leftarrow> slow_vints page (room - length written) rest;
+       Some (written @ later) }
      else map_option ((@) (vint_bytes element))
             (slow_vints page (consume page room (length (vint_bytes element))) rest))"
 
@@ -325,11 +325,10 @@ function bulk_fit :: "nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> ('a 
       if fit = 0
       then map_option ((@) (encode element)) (bulk_fit width page (consume page room width) encode rest)
       else
-        (case fit_check room (concat (map encode (take fit (element # rest)))) of
-          None \<Rightarrow> None
-        | Some written \<Rightarrow>
-            map_option ((@) written)
-              (bulk_fit width page (room - width * fit) encode (drop fit (element # rest)))))"
+        do {
+          written \<leftarrow> fit_check room (concat (map encode (take fit (element # rest))));
+          later \<leftarrow> bulk_fit width page (room - width * fit) encode (drop fit (element # rest));
+          Some (written @ later) })"
   by pat_completeness auto
 termination
   by (relation "measure (\<lambda>(width, page, room, encode, elements). length elements)")
@@ -389,9 +388,10 @@ proof (induction elements arbitrary: room rule: length_induct)
           = Some (concat (map encode (take ?fit (element # rest))))"
         using fits written by (simp add: fit_check_def)
       have "bulk_fit width page room encode (element # rest)
-          = map_option ((@) (concat (map encode (take ?fit (element # rest)))))
-              (bulk_fit width page (room - width * ?fit) encode (drop ?fit (element # rest)))"
-        using False fit_ok by (simp only: bulk_fit.simps(2) Let_def if_False option.case(2))
+          = do {
+              later \<leftarrow> bulk_fit width page (room - width * ?fit) encode (drop ?fit (element # rest));
+              Some (concat (map encode (take ?fit (element # rest))) @ later) }"
+        using False fit_ok by (simp only: bulk_fit.simps(2) Let_def if_False fit_ok Option.bind.simps)
       also have "\<dots> = Some (concat (map encode (element # rest)))"
         using recursion concat_map_take_drop[of encode ?fit "element # rest"] by simp
       finally show ?thesis
@@ -525,13 +525,10 @@ text \<open>
 
 primrec read_items :: "'a decoder \<Rightarrow> nat \<Rightarrow> 'a list decoder" where
   "read_items item 0 bytes = Some ([], bytes)"
-| "read_items item (Suc count) bytes =
-    (case item bytes of
-      None \<Rightarrow> None
-    | Some (element, rest) \<Rightarrow>
-        (case read_items item count rest of
-          None \<Rightarrow> None
-        | Some (elements, rest') \<Rightarrow> Some (element # elements, rest')))"
+| "read_items item (Suc count) bytes = do {
+    (element, rest) \<leftarrow> item bytes;
+    (elements, after) \<leftarrow> read_items item count rest;
+    Some (element # elements, after) }"
 
 lemma read_items_encoded:
   assumes "\<And>element rest. item (encode element @ rest) = Some (decoded element, rest)"
@@ -540,12 +537,10 @@ lemma read_items_encoded:
   using assms by (induction elements) simp_all
 
 definition read_array :: "nat \<Rightarrow> 'a decoder \<Rightarrow> 'a list decoder" where
-  "read_array max_length item bytes =
-    (case base_read_vint bytes of
-      None \<Rightarrow> None
-    | Some (count, rest) \<Rightarrow>
-        (if 2 ^ 31 \<le> unat count \<or> max_length < unat count \<or> length rest < unat count then None
-         else read_items item (unat count) rest))"
+  "read_array max_length item bytes = do {
+    (count, rest) \<leftarrow> base_read_vint bytes;
+    if 2 ^ 31 \<le> unat count \<or> max_length < unat count \<or> length rest < unat count then None
+    else read_items item (unat count) rest }"
 
 lemma length_le_length_concat:
   assumes "\<forall>element. encode element \<noteq> []"
