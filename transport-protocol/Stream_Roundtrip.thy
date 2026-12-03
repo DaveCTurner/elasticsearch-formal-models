@@ -633,9 +633,11 @@ proof -
       using small_not_continues[OF small] small_low_seven[OF small]
       by (simp add: vint_base_last_def)
   qed
+  then have last_ok: "\<And>x :: int32. unat x < 16 \<Longrightarrow> vint_base_last (ucast x) = Some x" .
+  have "vint_dec vint_base_last 0 (vint_loop value @ rest) = Some (value, rest)"
+    by (rule vint_dec_loop[OF last_ok]) (use unat_less_power[of "value"] in simp_all)
   then show ?thesis
-    using vint_dec_loop[of vint_base_last 0 "value" "rest"] unat_less_power[of "value"]
-    by (simp add: base_read_vint_dec vint_bytes_def del: vint_loop.simps)
+    by (simp only: base_read_vint_dec vint_bytes_def)
 qed
 
 theorem read_vint_buffer_roundtrip:
@@ -655,9 +657,11 @@ proof -
       unfolding vint_buffer_last_def
       using facts ucast_ucast_small[OF small128] by simp
   qed
+  then have last_ok: "\<And>x :: int32. unat x < 16 \<Longrightarrow> vint_buffer_last (ucast x) = Some x" .
+  have "vint_dec vint_buffer_last 0 (vint_loop value @ rest) = Some (value, rest)"
+    by (rule vint_dec_loop[OF last_ok]) (use unat_less_power[of "value"] in simp_all)
   then show ?thesis
-    using vint_dec_loop[of vint_buffer_last 0 "value" "rest"] unat_less_power[of "value"]
-    by (simp add: buffer_read_vint_dec vint_bytes_def del: vint_loop.simps)
+    by (simp only: buffer_read_vint_dec vint_bytes_def)
 qed
 
 
