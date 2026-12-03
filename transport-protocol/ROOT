@@ -1,0 +1,9 @@
+session Transport_Protocol = HOL +
+  sessions "HOL-Library"
+  theories
+    Stream_Encoding
+    Stream_Output
+    Stream_Output_Helper
+    Stream_Output_Counting
+    Stream_Output_Buffers
+    Stream_Input
