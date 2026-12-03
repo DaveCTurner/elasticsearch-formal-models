@@ -211,7 +211,8 @@ proof (induction before rule: length_induct)
       then have "utf8_units (rest @ after) = utf8_units rest @ utf8_units after"
         using 1(1) Cons by simp
       then show ?thesis
-        using Cons plain by (simp add: utf8_units_plain)
+        using Cons utf8_units_plain[OF plain, of rest] utf8_units_plain[OF plain, of "rest @ after"]
+        by (simp del: utf8_units.simps)
     next
       case surrogate: False
       show ?thesis
@@ -227,9 +228,11 @@ proof (induction before rule: length_induct)
           have not_pair: "\<not> (code < 0xDC00 \<and> 0xDC00 \<le> low \<and> low \<le> 0xDFFF)"
             using 1(2) \<open>before = _\<close> Nil Cons surrogate
             by (auto simp: high_surrogate_iff low_surrogate_iff)
-          show ?thesis
-            using \<open>before = _\<close> Nil Cons surrogate not_pair
-            by (simp add: utf8_units_unpaired utf8_units_cons_surrogate_nil)
+          have "utf8_units ([code] @ low # after') = replacement_bytes @ utf8_units (low # after')"
+            using utf8_units_unpaired[OF surrogate not_pair] by (simp only: append_Cons append_Nil)
+          then show ?thesis
+            using \<open>before = _\<close> Nil Cons utf8_units_cons_surrogate_nil[OF surrogate]
+            by (simp only: append_Cons append_Nil)
         qed
       next
         case (Cons low rest')
@@ -244,8 +247,10 @@ proof (induction before rule: length_induct)
           then have "utf8_units (rest' @ after) = utf8_units rest' @ utf8_units after"
             using 1(1) \<open>before = _\<close> Cons by simp
           then show ?thesis
-            using \<open>before = _\<close> Cons surrogate paired
-            by (simp add: utf8_units_pair)
+            using \<open>before = _\<close> Cons
+              utf8_units_pair[OF surrogate, of low rest'] utf8_units_pair[OF surrogate, of low "rest' @ after"]
+              paired
+            by (simp del: utf8_units.simps)
         next
           case unpaired: False
           have "\<not> ((low # rest') \<noteq> [] \<and> after \<noteq> [] \<and> is_high_surrogate (last (low # rest'))
@@ -254,11 +259,175 @@ proof (induction before rule: length_induct)
           then have "utf8_units ((low # rest') @ after) = utf8_units (low # rest') @ utf8_units after"
             using 1(1) \<open>length (low # rest') < length before\<close> by blast
           then show ?thesis
-            using \<open>before = _\<close> Cons surrogate unpaired
-            by (simp add: utf8_units_unpaired)
+            using \<open>before = _\<close> Cons
+              utf8_units_unpaired[OF surrogate, of low rest'] utf8_units_unpaired[OF surrogate, of low "rest' @ after"]
+              unpaired
+            by (simp del: utf8_units.simps)
         qed
       qed
     qed
+  qed
+qed
+
+
+lemma not_high_and_low: "\<not> (is_high_surrogate char \<and> is_low_surrogate char)"
+  unfolding is_high_surrogate_def is_low_surrogate_def
+  by (auto simp: word_le_nat_alt)
+
+definition pair_split :: "char16 list \<Rightarrow> nat \<Rightarrow> bool" where
+  "pair_split chars position \<longleftrightarrow>
+    0 < position \<and> position < length chars
+    \<and> is_high_surrogate (chars ! (position - 1)) \<and> is_low_surrogate (chars ! position)"
+
+lemma utf8_units_split:
+  assumes "\<not> pair_split chars position"
+  shows "utf8_units chars = utf8_units (take position chars) @ utf8_units (drop position chars)"
+proof -
+  have "\<not> (take position chars \<noteq> [] \<and> drop position chars \<noteq> []
+      \<and> is_high_surrogate (last (take position chars)) \<and> is_low_surrogate (hd (drop position chars)))"
+  proof
+    assume "take position chars \<noteq> [] \<and> drop position chars \<noteq> []
+      \<and> is_high_surrogate (last (take position chars)) \<and> is_low_surrogate (hd (drop position chars))"
+    then have bounds: "0 < position" "position < length chars"
+      and high: "is_high_surrogate (last (take position chars))"
+      and low: "is_low_surrogate (hd (drop position chars))"
+      by auto
+    have "last (take position chars) = chars ! (position - 1)"
+    proof -
+      have nonempty: "take position chars \<noteq> []"
+        using bounds by simp
+      have "last (take position chars) = take position chars ! (length (take position chars) - 1)"
+        by (rule last_conv_nth[OF nonempty])
+      moreover have "length (take position chars) = position"
+        using bounds by simp
+      moreover have "take position chars ! (position - 1) = chars ! (position - 1)"
+        using bounds by (intro nth_take) simp
+      ultimately show ?thesis
+        by simp
+    qed
+    moreover have "hd (drop position chars) = chars ! position"
+      using bounds by (simp add: hd_drop_conv_nth)
+    ultimately show False
+      using assms high low bounds by (simp add: pair_split_def)
+  qed
+  then have "utf8_units (take position chars @ drop position chars)
+      = utf8_units (take position chars) @ utf8_units (drop position chars)"
+    by (rule utf8_units_append)
+  then show ?thesis
+    by simp
+qed
+
+lemma length_utf8_units_le: "length (utf8_units chars) \<le> 3 * length chars"
+proof (induction chars rule: length_induct)
+  case (1 chars)
+  show ?case
+  proof (cases chars)
+    case Nil
+    then show ?thesis
+      by simp
+  next
+    case (Cons code rest)
+    have rest_le: "length (utf8_units rest) \<le> 3 * length rest"
+      using 1 Cons by simp
+    show ?thesis
+    proof (cases "code < 0xD800 \<or> 0xDFFF < code")
+      case plain: True
+      have "length (one_to_three_bytes code) \<le> 3"
+        by (simp add: length_one_to_three_bytes)
+      then show ?thesis
+        using Cons plain rest_le utf8_units_plain[OF plain, of rest] by (simp del: utf8_units.simps)
+    next
+      case surrogate: False
+      show ?thesis
+      proof (cases rest)
+        case Nil
+        then show ?thesis
+          using Cons utf8_units_cons_surrogate_nil[OF surrogate] by (simp add: length_replacement_bytes)
+      next
+        case (Cons low rest')
+        have rest'_le: "length (utf8_units rest') \<le> 3 * length rest'"
+          using 1 \<open>chars = _\<close> Cons by simp
+        show ?thesis
+        proof (cases "code < 0xDC00 \<and> 0xDC00 \<le> low \<and> low \<le> 0xDFFF")
+          case paired: True
+          then show ?thesis
+            using \<open>chars = _\<close> Cons utf8_units_pair[OF surrogate] rest'_le
+            by (simp add: length_pair_bytes del: utf8_units.simps)
+        next
+          case unpaired: False
+          then show ?thesis
+            using \<open>chars = _\<close> Cons utf8_units_unpaired[OF surrogate] rest_le
+            by (simp add: length_replacement_bytes del: utf8_units.simps)
+        qed
+      qed
+    qed
+  qed
+qed
+
+subsection \<open>The base class: StreamOutputHelper.writeUtf8Chars\<close>
+
+text \<open>
+  \<open>StreamOutput.writeText\<close> for a string and every implementation that does not override it write the
+  length and then call \<open>writeUtf8Chars\<close>, which encodes at most \<open>buffer.length / 3\<close> (341) characters at a
+  time into the scratch buffer and writes it out, leaving a trailing high surrogate for the next
+  piece.
+\<close>
+
+function utf8_chunked :: "nat \<Rightarrow> char16 list \<Rightarrow> byte list" where
+  "utf8_chunked limit chars =
+    (if chars = [] then []
+     else
+       (let count = min limit (length chars);
+            count' = (if count < length chars \<and> is_high_surrogate (chars ! (count - 1))
+                      then count - 1 else count)
+        in if count' = 0 then []
+           else utf8_units (take count' chars) @ utf8_chunked limit (drop count' chars)))"
+  by pat_completeness auto
+termination
+  by (relation "measure (\<lambda>(limit, chars). length chars)") (auto simp: Let_def)
+
+theorem utf8_chunked:
+  assumes "2 \<le> limit"
+  shows "utf8_chunked limit chars = utf8_units chars"
+proof (induction chars rule: length_induct)
+  case (1 chars)
+  show ?case
+  proof (cases "chars = []")
+    case True
+    then show ?thesis
+      by (subst utf8_chunked.simps) simp
+  next
+    case False
+    let ?count = "min limit (length chars)"
+    let ?count' = "if ?count < length chars \<and> is_high_surrogate (chars ! (?count - 1))
+        then ?count - 1 else ?count"
+    have positive: "0 < ?count'"
+      using False assms by (auto simp: min_def)
+    have no_split: "\<not> pair_split chars ?count'"
+    proof
+      assume split: "pair_split chars ?count'"
+      show False
+      proof (cases "?count < length chars \<and> is_high_surrogate (chars ! (?count - 1))")
+        case True
+        then have "?count' = ?count - 1"
+          by simp
+        with split True show False
+          using not_high_and_low[of "chars ! (?count - 1)"] False assms
+          by (auto simp: pair_split_def min_def split: if_splits)
+      next
+        case False
+        then have "?count' = ?count"
+          by simp
+        with split False show False
+          using not_high_and_low
+          by (auto simp: pair_split_def min_def split: if_splits)
+      qed
+    qed
+    have shorter: "length (drop ?count' chars) < length chars"
+      using positive False by simp
+    show ?thesis
+      using positive no_split 1 shorter False
+      by (subst utf8_chunked.simps) (simp add: Let_def utf8_units_split[symmetric, where position = ?count'])
   qed
 qed
 
