@@ -1,5 +1,5 @@
 theory Stream_Roundtrip
-  imports Stream_Input
+  imports Stream_Input Stream_Char_Bits
 begin
 
 unbundle bit_operations_syntax
@@ -252,16 +252,6 @@ qed
 
 
 subsection \<open>Small values: a single byte\<close>
-
-lemma unat_ucast_mod:
-  "unat (ucast (x :: 'a::len word) :: 'b::len word) = unat x mod 2 ^ LENGTH('b)"
-  using unsigned_ucast_eq[of x, where 'c = 'b]
-  by (simp add: take_bit_eq_mod)
-
-lemma unat_ucast_byte:
-  assumes "unat (x :: 'a::len word) < 256"
-  shows "unat (ucast x :: byte) = unat x"
-  using assms by (simp add: unat_ucast_mod)
 
 lemma ucast_ucast_small:
   assumes "unat (x :: 'a::len word) < 128"
@@ -918,225 +908,49 @@ primrec decode_char :: "byte list \<Rightarrow> (char16 \<times> byte list) opti
       else None)"
 
 text \<open>
-  Every character, decoded after being encoded, comes back. There are only 65536 characters, so this
-  is decided by evaluating the encoder and decoder on each, in 16 chunks to keep each step short.
+  Every character, decoded after being encoded, comes back, whatever follows it. The three cases are
+  the three lengths of encoding. In each, the decoder classifies the lead byte by its top four bits and
+  recombines the pieces, which \<open>Stream_Char_Bits\<close> shows undoes what the encoder did.
 \<close>
 
-lemma decode_char_encode_chunk_0:
-  "\<forall>char :: char16. drop_bit 12 char = 0 \<longrightarrow> decode_char (char_utf8 char) = Some (char, [])"
-  unfolding char_utf8_def by eval
-
-lemma decode_char_encode_chunk_1:
-  "\<forall>char :: char16. drop_bit 12 char = 1 \<longrightarrow> decode_char (char_utf8 char) = Some (char, [])"
-  unfolding char_utf8_def by eval
-
-lemma decode_char_encode_chunk_2:
-  "\<forall>char :: char16. drop_bit 12 char = 2 \<longrightarrow> decode_char (char_utf8 char) = Some (char, [])"
-  unfolding char_utf8_def by eval
-
-lemma decode_char_encode_chunk_3:
-  "\<forall>char :: char16. drop_bit 12 char = 3 \<longrightarrow> decode_char (char_utf8 char) = Some (char, [])"
-  unfolding char_utf8_def by eval
-
-lemma decode_char_encode_chunk_4:
-  "\<forall>char :: char16. drop_bit 12 char = 4 \<longrightarrow> decode_char (char_utf8 char) = Some (char, [])"
-  unfolding char_utf8_def by eval
-
-lemma decode_char_encode_chunk_5:
-  "\<forall>char :: char16. drop_bit 12 char = 5 \<longrightarrow> decode_char (char_utf8 char) = Some (char, [])"
-  unfolding char_utf8_def by eval
-
-lemma decode_char_encode_chunk_6:
-  "\<forall>char :: char16. drop_bit 12 char = 6 \<longrightarrow> decode_char (char_utf8 char) = Some (char, [])"
-  unfolding char_utf8_def by eval
-
-lemma decode_char_encode_chunk_7:
-  "\<forall>char :: char16. drop_bit 12 char = 7 \<longrightarrow> decode_char (char_utf8 char) = Some (char, [])"
-  unfolding char_utf8_def by eval
-
-lemma decode_char_encode_chunk_8:
-  "\<forall>char :: char16. drop_bit 12 char = 8 \<longrightarrow> decode_char (char_utf8 char) = Some (char, [])"
-  unfolding char_utf8_def by eval
-
-lemma decode_char_encode_chunk_9:
-  "\<forall>char :: char16. drop_bit 12 char = 9 \<longrightarrow> decode_char (char_utf8 char) = Some (char, [])"
-  unfolding char_utf8_def by eval
-
-lemma decode_char_encode_chunk_10:
-  "\<forall>char :: char16. drop_bit 12 char = 10 \<longrightarrow> decode_char (char_utf8 char) = Some (char, [])"
-  unfolding char_utf8_def by eval
-
-lemma decode_char_encode_chunk_11:
-  "\<forall>char :: char16. drop_bit 12 char = 11 \<longrightarrow> decode_char (char_utf8 char) = Some (char, [])"
-  unfolding char_utf8_def by eval
-
-lemma decode_char_encode_chunk_12:
-  "\<forall>char :: char16. drop_bit 12 char = 12 \<longrightarrow> decode_char (char_utf8 char) = Some (char, [])"
-  unfolding char_utf8_def by eval
-
-lemma decode_char_encode_chunk_13:
-  "\<forall>char :: char16. drop_bit 12 char = 13 \<longrightarrow> decode_char (char_utf8 char) = Some (char, [])"
-  unfolding char_utf8_def by eval
-
-lemma decode_char_encode_chunk_14:
-  "\<forall>char :: char16. drop_bit 12 char = 14 \<longrightarrow> decode_char (char_utf8 char) = Some (char, [])"
-  unfolding char_utf8_def by eval
-
-lemma decode_char_encode_chunk_15:
-  "\<forall>char :: char16. drop_bit 12 char = 15 \<longrightarrow> decode_char (char_utf8 char) = Some (char, [])"
-  unfolding char_utf8_def by eval
-
-lemma drop_bit_12_cases:
-  obtains n where "n < 16" "drop_bit 12 (char :: char16) = of_nat n"
-proof -
-  have "unat (drop_bit 12 char) = unat char div 4096"
-    by (subst unat_drop_bit_eq) (simp add: drop_bit_eq_div)
-  moreover have "unat char < 65536"
-    using unat_less_power[of char] by simp
-  ultimately have "unat (drop_bit 12 char) < 16"
-    by simp
-  then show thesis
-    by (intro that[of "unat (drop_bit 12 char)"]) simp_all
-qed
-
-lemma decode_char_encode_exact: "\<forall>char. decode_char (char_utf8 char) = Some (char, [])"
-proof
-  fix char :: char16
-  obtain n where n: "n < 16" "drop_bit 12 char = of_nat n"
-    by (rule drop_bit_12_cases)
-  then consider "n = 0" | "n = 1" | "n = 2" | "n = 3" | "n = 4" | "n = 5" | "n = 6" | "n = 7" | "n = 8" | "n = 9" | "n = 10" | "n = 11" | "n = 12" | "n = 13" | "n = 14" | "n = 15"
-    by linarith
-  then show "decode_char (char_utf8 char) = Some (char, [])"
-  proof cases
-    case 1
-    then have "drop_bit 12 char = 0"
-      using n by simp
-    then show ?thesis
-      using decode_char_encode_chunk_0[rule_format, of char] by simp
-  next
-    case 2
-    then have "drop_bit 12 char = 1"
-      using n by simp
-    then show ?thesis
-      using decode_char_encode_chunk_1[rule_format, of char] by simp
-  next
-    case 3
-    then have "drop_bit 12 char = 2"
-      using n by simp
-    then show ?thesis
-      using decode_char_encode_chunk_2[rule_format, of char] by simp
-  next
-    case 4
-    then have "drop_bit 12 char = 3"
-      using n by simp
-    then show ?thesis
-      using decode_char_encode_chunk_3[rule_format, of char] by simp
-  next
-    case 5
-    then have "drop_bit 12 char = 4"
-      using n by simp
-    then show ?thesis
-      using decode_char_encode_chunk_4[rule_format, of char] by simp
-  next
-    case 6
-    then have "drop_bit 12 char = 5"
-      using n by simp
-    then show ?thesis
-      using decode_char_encode_chunk_5[rule_format, of char] by simp
-  next
-    case 7
-    then have "drop_bit 12 char = 6"
-      using n by simp
-    then show ?thesis
-      using decode_char_encode_chunk_6[rule_format, of char] by simp
-  next
-    case 8
-    then have "drop_bit 12 char = 7"
-      using n by simp
-    then show ?thesis
-      using decode_char_encode_chunk_7[rule_format, of char] by simp
-  next
-    case 9
-    then have "drop_bit 12 char = 8"
-      using n by simp
-    then show ?thesis
-      using decode_char_encode_chunk_8[rule_format, of char] by simp
-  next
-    case 10
-    then have "drop_bit 12 char = 9"
-      using n by simp
-    then show ?thesis
-      using decode_char_encode_chunk_9[rule_format, of char] by simp
-  next
-    case 11
-    then have "drop_bit 12 char = 10"
-      using n by simp
-    then show ?thesis
-      using decode_char_encode_chunk_10[rule_format, of char] by simp
-  next
-    case 12
-    then have "drop_bit 12 char = 11"
-      using n by simp
-    then show ?thesis
-      using decode_char_encode_chunk_11[rule_format, of char] by simp
-  next
-    case 13
-    then have "drop_bit 12 char = 12"
-      using n by simp
-    then show ?thesis
-      using decode_char_encode_chunk_12[rule_format, of char] by simp
-  next
-    case 14
-    then have "drop_bit 12 char = 13"
-      using n by simp
-    then show ?thesis
-      using decode_char_encode_chunk_13[rule_format, of char] by simp
-  next
-    case 15
-    then have "drop_bit 12 char = 14"
-      using n by simp
-    then show ?thesis
-      using decode_char_encode_chunk_14[rule_format, of char] by simp
-  next
-    case 16
-    then have "drop_bit 12 char = 15"
-      using n by simp
-    then show ?thesis
-      using decode_char_encode_chunk_15[rule_format, of char] by simp
-  qed
-qed
-
-lemma decode_char_append:
-  assumes "decode_char bytes = Some (char, [])"
-  shows "decode_char (bytes @ extra) = Some (char, extra)"
-proof (cases bytes)
-  case Nil
-  with assms show ?thesis
-    by simp
-next
-  case (Cons lead rest)
+lemma decode_char_encode: "decode_char (char_utf8 char @ extra) = Some (char, extra)"
+proof (cases "char \<le> 0x7F")
+  case ascii: True
+  have small: "unat char < 128"
+    using ascii by (simp add: word_le_nat_alt)
+  have top: "drop_bit 4 (ucast char :: byte) < 8"
+    by (rule ascii_top[OF ascii])
   show ?thesis
-  proof (cases rest)
-    case Nil
-    with Cons assms show ?thesis
-      by (auto simp: Let_def split: if_splits list.splits)
-  next
-    case (Cons b1 rest')
+    using ascii top ucast_ucast_small[OF small]
+    by (simp add: char_utf8_shapes)
+next
+  case not_ascii: False
+  show ?thesis
+  proof (cases "0x7FF < char")
+    case three: True
+    have top: "drop_bit 4 (lead_three char) = 14"
+      by (rule lead_three_top)
     show ?thesis
-    proof (cases rest')
-      case Nil
-      with \<open>bytes = _\<close> \<open>rest = _\<close> assms show ?thesis
-        by (auto simp: Let_def split: if_splits list.splits)
+      using not_ascii three top recombine_three[of char]
+      by (simp add: char_utf8_shapes)
+  next
+    case two: False
+    then have "char \<le> 0x7FF"
+      by (simp add: not_less)
+    then have small: "unat char < 2 ^ 11"
+      by (simp add: word_le_nat_alt)
+    from lead_two_top[of char] show ?thesis
+    proof
+      assume top: "drop_bit 4 (lead_two char) = 12"
+      show ?thesis
+        using not_ascii two top recombine_two[OF small] by (simp add: char_utf8_shapes)
     next
-      case (Cons b2 rest'')
-      with \<open>bytes = _\<close> \<open>rest = _\<close> assms show ?thesis
-        by (auto simp: Let_def split: if_splits list.splits)
+      assume top: "drop_bit 4 (lead_two char) = 13"
+      show ?thesis
+        using not_ascii two top recombine_two[OF small] by (simp add: char_utf8_shapes)
     qed
   qed
 qed
-
-lemma decode_char_encode: "decode_char (char_utf8 char @ extra) = Some (char, extra)"
-  using decode_char_encode_exact decode_char_append by blast
 
 primrec decode_chars :: "nat \<Rightarrow> byte list \<Rightarrow> (java_string \<times> byte list) option" where
   "decode_chars 0 bytes = Some ([], bytes)"

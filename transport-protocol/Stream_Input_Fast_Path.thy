@@ -1,5 +1,5 @@
 theory Stream_Input_Fast_Path
-  imports Stream_Encoding
+  imports Stream_Char_Bits
 begin
 
 unbundle bit_operations_syntax
@@ -20,9 +20,6 @@ text \<open>
   generally extend past the string, and the number of characters to read. A successful scan hands the
   bytes it passed over to \<open>new String(bytes, UTF_8)\<close>.
 \<close>
-
-definition is_surrogate :: "char16 \<Rightarrow> bool" where
-  "is_surrogate char \<longleftrightarrow> 0xD800 \<le> char \<and> char \<le> 0xDFFF"
 
 datatype scan_result =
     Scanned nat   \<comment> \<open>the bytes of that length are handed to the JDK decoder\<close>
@@ -108,30 +105,11 @@ definition fast_scan :: "bool \<Rightarrow> byte list \<Rightarrow> nat \<Righta
            (if fixed then scan_new (drop position region) (chars - position) position
             else scan_old (drop position region) (int (chars - position)) position)))"
 
-subsection \<open>Facts about the bytes the writer produces\<close>
-
-definition lead_two :: "char16 \<Rightarrow> byte" where
-  "lead_two char = ucast (0xC0 OR (drop_bit 6 char AND 0x1F))"
-
-definition lead_three :: "char16 \<Rightarrow> byte" where
-  "lead_three char = ucast (0xE0 OR (drop_bit 12 char AND 0x0F))"
-
-definition middle_three :: "char16 \<Rightarrow> byte" where
-  "middle_three char = ucast (0x80 OR (drop_bit 6 char AND 0x3F))"
-
-definition trailing :: "char16 \<Rightarrow> byte" where
-  "trailing char = ucast (0x80 OR (char AND 0x3F))"
-
-lemma char_utf8_shapes:
-  "char_utf8 char =
-    (if char \<le> 0x7F then [ucast char]
-     else if 0x7FF < char then [lead_three char, middle_three char, trailing char]
-     else [lead_two char, trailing char])"
-  by (simp add: char_utf8_def lead_two_def lead_three_def middle_three_def trailing_def)
+subsection \<open>Well-formed UTF-8\<close>
 
 text \<open>
-  The Unicode definition of a well-formed UTF-8 sequence for a single character (Table 3-7 of the
-  standard): this is what the JDK decoder accepts. Anything else it replaces with U+FFFD.
+  The JDK decoder accepts exactly the well-formed UTF-8 sequences (Table 3-7 of the Unicode standard)
+  and replaces anything else with U+FFFD. This is that definition for a single character's bytes.
 \<close>
 
 definition utf8_well_formed :: "byte list \<Rightarrow> bool" where
@@ -146,71 +124,57 @@ definition utf8_well_formed :: "byte list \<Rightarrow> bool" where
         \<and> 0x80 \<le> b2 \<and> b2 \<le> 0xBF
     | _ \<Rightarrow> False)"
 
-text \<open>
-  Everything the scan needs to know about one character's encoding. Each is a statement about a
-  16-bit word, decided by evaluating it at all 65536 of them.
-\<close>
-
-definition char_facts :: "char16 \<Rightarrow> bool" where
-  "char_facts char =
-    ((char \<le> 0x7F \<longrightarrow> drop_bit 4 (ucast char :: byte) < 8 \<and> (ucast char :: byte) AND 0x80 = 0)
-     \<and> (0x7F < char \<and> char \<le> 0x7FF \<longrightarrow>
-         (drop_bit 4 (lead_two char) = 12 \<or> drop_bit 4 (lead_two char) = 13)
-         \<and> lead_two char AND 0x80 \<noteq> 0)
-     \<and> (0x7FF < char \<longrightarrow>
-         drop_bit 4 (lead_three char) = 14 \<and> lead_three char AND 0x80 \<noteq> 0
-         \<and> ((lead_three char = 0xED \<and> middle_three char AND 0x20 \<noteq> 0) \<longleftrightarrow> is_surrogate char))
-     \<and> (utf8_well_formed (char_utf8 char) \<longleftrightarrow> \<not> is_surrogate char))"
-
-lemma all_char_facts: "\<forall>char. char_facts char"
-  unfolding char_facts_def char_utf8_shapes is_surrogate_def utf8_well_formed_def
-    lead_two_def lead_three_def middle_three_def trailing_def
-  by eval
-
 subsection \<open>The scan after the fix is correct on everything the writer produces\<close>
 
-lemma small_not_surrogate:
-  assumes "char \<le> 0x7FF"
-  shows "\<not> is_surrogate char"
-proof
-  assume "is_surrogate char"
-  then have lower: "(0xD800 :: char16) \<le> char"
-    by (simp add: is_surrogate_def)
-  have "(0xD800 :: char16) \<le> 0x7FF"
-    by (rule order_trans[OF lower assms])
-  moreover have "\<not> (0xD800 :: char16) \<le> 0x7FF"
-    by eval
-  ultimately show False
-    by blast
-qed
+lemma plus_two_three: "(n :: nat) + 2 = Suc (Suc n)" "n + 3 = Suc (Suc (Suc n))"
+  by simp_all
 
 lemma scan_new_char:
   "scan_new (char_utf8 char @ tail) (Suc chars) consumed =
     (if is_surrogate char then Fallback
      else scan_new tail chars (consumed + length (char_utf8 char)))"
-proof -
-  have facts: "char_facts char"
-    using all_char_facts by blast
+proof (cases "char \<le> 0x7F")
+  case ascii: True
+  then have "\<not> is_surrogate char"
+    by (intro small_not_surrogate) (simp add: word_le_nat_alt)
+  with ascii ascii_top[OF ascii] show ?thesis
+    by (simp add: char_utf8_shapes)
+next
+  case not_ascii: False
   show ?thesis
-  proof (cases "char \<le> 0x7F")
-    case True
-    then have "\<not> is_surrogate char"
-      by (intro small_not_surrogate) (auto intro: order_trans[of _ "0x7F"])
-    with True facts show ?thesis
-      by (simp add: char_utf8_shapes char_facts_def Let_def)
-  next
-    case False
+  proof (cases "0x7FF < char")
+    case three: True
+    have top: "drop_bit 4 (lead_three char) = 14"
+      by (rule lead_three_top)
     show ?thesis
-    proof (cases "0x7FF < char")
-      case True
-      with facts False show ?thesis
-        by (auto simp: char_utf8_shapes char_facts_def Let_def is_surrogate_def eval_nat_numeral)
+    proof (cases "is_surrogate char")
+      case surrogate: True
+      then have "lead_three char = 0xED \<and> middle_three char AND 0x20 \<noteq> 0"
+        by (simp add: surrogate_encoding)
+      with not_ascii three top surrogate show ?thesis
+        by (simp add: char_utf8_shapes)
     next
-      case small: False
-      then have "\<not> is_surrogate char"
-        by (intro small_not_surrogate) simp
-      with facts False small show ?thesis
-        by (auto simp: char_utf8_shapes char_facts_def Let_def eval_nat_numeral)
+      case plain: False
+      then have "\<not> (lead_three char = 0xED \<and> middle_three char AND 0x20 \<noteq> 0)"
+        by (simp add: surrogate_encoding)
+      with not_ascii three top plain show ?thesis
+        by (auto simp: char_utf8_shapes plus_two_three)
+    qed
+  next
+    case two: False
+    then have "char \<le> 0x7FF"
+      by (simp add: not_less)
+    then have plain: "\<not> is_surrogate char"
+      by (rule small_not_surrogate)
+    from lead_two_top[of char] show ?thesis
+    proof
+      assume top: "drop_bit 4 (lead_two char) = 12"
+      show ?thesis
+        using not_ascii two top plain by (simp add: char_utf8_shapes plus_two_three)
+    next
+      assume top: "drop_bit 4 (lead_two char) = 13"
+      show ?thesis
+        using not_ascii two top plain by (simp add: char_utf8_shapes plus_two_three)
     qed
   qed
 qed
@@ -237,6 +201,12 @@ next
     using Cons.IH by (auto simp: add.assoc)
 qed
 
+lemma ascii_not_surrogate:
+  fixes char :: char16
+  assumes "char \<le> 0x7F"
+  shows "\<not> is_surrogate char"
+  by (rule small_not_surrogate) (use assms in \<open>simp add: word_le_nat_alt\<close>)
+
 lemma first_high_prefix:
   assumes "\<forall>byte \<in> set prefix. byte AND 0x80 = 0" "lead AND 0x80 \<noteq> 0"
   shows "first_high (prefix @ lead # more) = Some (length prefix)"
@@ -250,19 +220,14 @@ lemma first_high_none:
 lemma length_concat_char_utf8_ge: "length str \<le> length (concat (map char_utf8 str))"
   by (induction str) (auto simp: length_char_utf8)
 
-text \<open>
-  The theorem for the fixed code. Given a string that the writer produced, followed by anything at
-  all, the fast path either gives up (which is always safe) or consumes exactly the string's bytes,
-  and gives up exactly when the string contains a surrogate. It never gives up for any other reason,
-  which is what the first part of the commit fixes.
-\<close>
-
 lemma ascii_encoding:
+  fixes str :: "char16 list"
   assumes "\<forall>char \<in> set str. char \<le> 0x7F"
   shows "concat (map char_utf8 str) = map ucast str"
   using assms by (induction str) (auto simp: char_utf8_shapes)
 
 lemma ascii_bytes_clear:
+  fixes str :: "char16 list"
   assumes "\<forall>char \<in> set str. char \<le> 0x7F"
   shows "\<forall>byte \<in> set (map ucast str :: byte list). byte AND 0x80 = 0"
 proof
@@ -270,27 +235,29 @@ proof
   assume "byte \<in> set (map ucast str)"
   then obtain char where "char \<in> set str" "byte = ucast char"
     by auto
-  with assms all_char_facts show "byte AND 0x80 = 0"
-    unfolding char_facts_def by blast
+  with assms show "byte AND 0x80 = 0"
+    by (auto intro: ascii_no_high_bit)
 qed
 
 lemma non_ascii_lead:
   assumes "\<not> char \<le> 0x7F"
   shows "\<exists>lead others. char_utf8 char = lead # others \<and> lead AND 0x80 \<noteq> 0"
-proof -
-  have facts: "char_facts char"
-    using all_char_facts by blast
-  show ?thesis
-  proof (cases "0x7FF < char")
-    case True
-    with facts assms show ?thesis
-      by (auto simp: char_utf8_shapes char_facts_def)
-  next
-    case False
-    with facts assms show ?thesis
-      by (auto simp: char_utf8_shapes char_facts_def)
-  qed
+proof (cases "0x7FF < char")
+  case True
+  with assms show ?thesis
+    by (auto simp: char_utf8_shapes lead_three_high)
+next
+  case False
+  with assms show ?thesis
+    by (auto simp: char_utf8_shapes lead_two_high)
 qed
+
+text \<open>
+  The theorem for the fixed code. Given a string that the writer produced, followed by anything at
+  all, the fast path either gives up (which is always safe) or consumes exactly the string's bytes,
+  and it gives up exactly when the string contains a surrogate. It never gives up for any other
+  reason, which is what the first part of the commit fixes.
+\<close>
 
 theorem fast_scan_fixed:
   "fast_scan True (concat (map char_utf8 str) @ rest) (length str) =
@@ -299,57 +266,86 @@ theorem fast_scan_fixed:
 proof (cases "\<forall>char \<in> set str. char \<le> 0x7F")
   case ascii: True
   have "\<not> (\<exists>char \<in> set str. is_surrogate char)"
-    using ascii by (auto simp: is_surrogate_def)
+    using ascii ascii_not_surrogate by blast
   moreover have "first_high (take (length str) (map ucast str @ rest)) = None"
     using ascii_bytes_clear[OF ascii] by (intro first_high_none) simp
   ultimately show ?thesis
-    using ascii_encoding[OF ascii]
-    by (simp add: fast_scan_def)
+    using ascii_encoding[OF ascii] by (simp add: fast_scan_def)
 next
   case False
+  then have "\<exists>char \<in> set str. \<not> char \<le> 0x7F"
+    by simp
   then obtain ascii non_ascii more where
     split: "str = ascii @ non_ascii # more"
     and ascii: "\<forall>char \<in> set ascii. char \<le> 0x7F"
     and non_ascii: "\<not> non_ascii \<le> 0x7F"
-  proof -
-    assume obtain_rule:
-      "\<And>ascii non_ascii more. str = ascii @ non_ascii # more
-        \<Longrightarrow> \<forall>char \<in> set ascii. char \<le> 0x7F \<Longrightarrow> \<not> non_ascii \<le> 0x7F \<Longrightarrow> thesis"
-    from False have "\<exists>char \<in> set str. \<not> char \<le> 0x7F"
-      by simp
-    then show thesis
-      by (auto dest!: split_list_first_prop intro: obtain_rule)
-  qed
+    by (auto dest!: split_list_first_prop)
   obtain lead others where non_ascii_bytes: "char_utf8 non_ascii = lead # others"
     and lead_high: "lead AND 0x80 \<noteq> 0"
     using non_ascii_lead[OF non_ascii] by blast
-  let ?region = "concat (map char_utf8 str) @ rest"
-  have region: "?region = map ucast ascii @ lead # (others @ concat (map char_utf8 more) @ rest)"
+  let ?tail = "others @ concat (map char_utf8 more) @ rest"
+  have region: "concat (map char_utf8 str) @ rest = map ucast ascii @ lead # ?tail"
     using split ascii_encoding[OF ascii] non_ascii_bytes by simp
-  have length_str: "length str - length ascii = Suc (length more)"
+  have length_str: "length str = length ascii + Suc (length more)"
     using split by simp
-  have take_region:
-    "take (length str) ?region = map ucast ascii @ take (Suc (length more))
-        (lead # (others @ concat (map char_utf8 more) @ rest))"
-    using region length_str by (simp add: take_append)
-  have "first_high (take (length str) ?region) = Some (length ascii)"
+  have "first_high (take (length str) (concat (map char_utf8 str) @ rest)) = Some (length ascii)"
   proof -
-    have "first_high (map ucast ascii @ take (Suc (length more))
-        (lead # (others @ concat (map char_utf8 more) @ rest))) = Some (length ascii)"
-      using first_high_prefix[OF ascii_bytes_clear[OF ascii] lead_high, of "take (length more) (others @ concat (map char_utf8 more) @ rest)"]
+    have "take (length str) (map ucast ascii @ lead # ?tail)
+        = map ucast ascii @ take (Suc (length more)) (lead # ?tail)"
+      using length_str by (simp add: take_append)
+    moreover have "first_high (map ucast ascii @ take (Suc (length more)) (lead # ?tail))
+        = Some (length ascii)"
+      using first_high_prefix[OF ascii_bytes_clear[OF ascii] lead_high,
+          of "take (length more) ?tail"]
       by simp
-    then show ?thesis
-      using take_region by simp
+    ultimately show ?thesis
+      using region by simp
   qed
-  moreover have "drop (length ascii) ?region = concat (map char_utf8 (non_ascii # more)) @ rest"
+  moreover have drop_region: "drop (length ascii) (concat (map char_utf8 str) @ rest)
+      = concat (map char_utf8 (non_ascii # more)) @ rest"
     using region non_ascii_bytes ascii_encoding[OF ascii] by simp
-  moreover have "length str - length ascii = length (non_ascii # more)"
+  moreover have remaining: "length str - length ascii = length (non_ascii # more)"
     using length_str by simp
-  moreover have "\<not> length ?region < length str"
+  moreover have enough: "\<not> length (concat (map char_utf8 str) @ rest) < length str"
     using length_concat_char_utf8_ge[of str] by simp
-  ultimately show ?thesis
-    using split ascii ascii_encoding[OF ascii]
-    by (simp add: fast_scan_def scan_new_encoded is_surrogate_def)
+  ultimately have unfolded:
+    "fast_scan True (concat (map char_utf8 str) @ rest) (length str)
+      = scan_new (concat (map char_utf8 (non_ascii # more)) @ rest) (length (non_ascii # more))
+          (length ascii)"
+    by (simp add: fast_scan_def)
+  have surrogates: "(\<exists>char \<in> set (non_ascii # more). is_surrogate char)
+      \<longleftrightarrow> (\<exists>char \<in> set str. is_surrogate char)"
+    using split ascii ascii_not_surrogate by auto
+  have total: "length ascii + length (concat (map char_utf8 (non_ascii # more)))
+      = length (concat (map char_utf8 str))"
+    using split ascii_encoding[OF ascii] by simp
+  show ?thesis
+    unfolding unfolded scan_new_encoded surrogates total by (rule refl)
 qed
+
+subsection \<open>The two defects of the old scan\<close>
+
+text \<open>
+  First, the old code returned \<open>null\<close> for a perfectly good string whenever it was followed by anything:
+  here a euro sign (three bytes) followed by one more byte. The fixed scan accepts it.
+\<close>
+
+theorem old_scan_spurious_fallback:
+  "fast_scan False (concat (map char_utf8 [0x20AC]) @ [0x41]) 1 = Fallback"
+  "fast_scan True (concat (map char_utf8 [0x20AC]) @ [0x41]) 1 = Scanned 3"
+  by eval+
+
+text \<open>
+  Second, the old code accepted the encoding of an unpaired low surrogate, here U+DC00, written as ED B0
+  80. That is not well-formed UTF-8, so the JDK decoder replaces it with U+FFFD, and the string read
+  is not the string written. The fixed scan refuses it, and \<open>doReadString\<close> reads it correctly.
+\<close>
+
+theorem old_scan_accepts_lone_low_surrogate:
+  "char_utf8 0xDC00 = [0xED, 0xB0, 0x80]"
+  "fast_scan False [0xED, 0xB0, 0x80] 1 = Scanned 3"
+  "\<not> utf8_well_formed [0xED, 0xB0, 0x80]"
+  "fast_scan True [0xED, 0xB0, 0x80] 1 = Fallback"
+  by (eval | simp add: utf8_well_formed_def)+
 
 end

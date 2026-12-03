@@ -167,8 +167,8 @@ text \<open>
   ASCII, hands the bytes to the JDK's UTF-8 decoder (\<open>new String(bytes, UTF_8)\<close>), and falls back to
   the base class's \<open>doReadString\<close>, which decodes each unit by hand, only if it sees a high surrogate.
 
-  This describes \<open>StreamInput\<close> before commit a47580188924 ("Fix \<open>tryReadUtf8StringFromBytes\<close>
-  fast-path"), which since widened the check to every surrogate. The writer encodes every UTF-16 unit
+  This describes \<open>StreamInput\<close> before commit 46127b72a905 ("Fix \<open>tryReadUtf8StringFromBytes\<close>
+  fast-path"), which since widened the check to every surrogate (see \<open>Stream_Input_Fast_Path\<close> for the scan before and after). The writer encodes every UTF-16 unit
   on its own, so an unpaired low surrogate U+DC00 is written as
   the three bytes ED B0 80. The JDK decoder does not accept those as UTF-8 and returns U+FFFD
   (checked against JDK 21 with \<open>new String(bytes, UTF_8)\<close>). The fast path's \<open>maybeHighSurrogate\<close> test
