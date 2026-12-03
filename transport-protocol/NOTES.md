@@ -91,9 +91,9 @@ What the proofs assume or transcribe (not machine-checked against the Java):
 5. **int32 overflow in buffer guards** (`Stream_Int32_Limits`). The room checks are computed in Java
    `int` and wrap for huge values, after which the fast path is taken with no room for it. Limits
    below which each override equals the spec, each proved sharp (one more and the write fails):
-   * strings, `Recycler` and `Buffered` (`writeString`, optional, generic): at most 715827880 chars;
-   * `Buffered.writeVIntArray`: at most 429496728 elements;
-   * `writeText` of a string, `Recycler` and `Buffered`: encoded length at most 2147483643 bytes.
+   * strings, `Recycler` and `Buffered` (`writeString`, optional, generic): at most `(2^31 - 1 - 6) div 3` (= 715827880) chars;
+   * `Buffered.writeVIntArray`: at most `(2^31 - 1) div 5 - 1` (= 429496728) elements;
+   * `writeText` of a string, `Recycler` and `Buffered`: encoded length at most `2^31 - 1 - 4` (= 2147483643) bytes.
    The API-level implementation theorems carry these as `api_within_int32`. The `Counting` output uses
    `long` positions and has no such guard; the Text length itself must still fit in an int.
 6. **`readText` allocates before checking** (`read_text_allocates_before_checking`): the length

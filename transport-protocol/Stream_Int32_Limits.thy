@@ -30,14 +30,25 @@ proof -
     by (subst equal)
 qed
 
+text \<open>
+  The largest value of a Java \<open>int\<close> is \<open>2 ^ 31 - 1\<close>. Each limit is the largest size for which the
+  guard's sum does not exceed that.
+  \<^item> A string of \<open>n\<close> characters is tested against \<open>1 + 5 + 3 * n\<close> (\<open>6\<close> bytes of marker and length, the
+    worst case), so \<open>n \<le> (2 ^ 31 - 1 - 6) div 3\<close>. The tests without the marker (\<open>5 + 3 * n\<close>, and the
+    \<open>3 * n + vIntLength(n)\<close> of the recycler) allow the same \<open>n\<close>.
+  \<^item> A vInt array of \<open>n\<close> elements is tested against \<open>5 * (n + 1)\<close>, so
+    \<open>n \<le> (2 ^ 31 - 1) div 5 - 1\<close>.
+  \<^item> A text of \<open>b\<close> encoded bytes is tested against \<open>4 + b\<close>, so \<open>b \<le> 2 ^ 31 - 1 - 4\<close>.
+\<close>
+
 definition safe_char_count :: nat where
-  "safe_char_count = 715827880"
+  "safe_char_count = (2 ^ 31 - 1 - 6) div 3"
 
 definition safe_vint_array_count :: nat where
-  "safe_vint_array_count = 429496728"
+  "safe_vint_array_count = (2 ^ 31 - 1) div 5 - 1"
 
 definition safe_text_bytes :: nat where
-  "safe_text_bytes = 2147483643"
+  "safe_text_bytes = 2 ^ 31 - 1 - 4"
 
 
 subsection \<open>Strings\<close>

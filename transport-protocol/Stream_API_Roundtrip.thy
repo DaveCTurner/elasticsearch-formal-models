@@ -57,9 +57,8 @@ fun api_result :: "api_call \<Rightarrow> api_call" where
 | "api_result (Optional_Text_Call item) = Optional_Text_Call (map_option (Text_Bytes \<circ> text_bytes) item)"
 
 text \<open>
-  A call is valid if Java lets it be made and the value is small enough to be read back: \<open>writeVLong\<close>
-  rejects negative values, no array or string may be longer than \<open>max_length\<close>, and the encoded
-  length of a \<open>Text\<close> must fit in a non-negative int.
+  A call is valid if Java lets it be made and the value is small enough to be read back. The next
+  section spells out exactly what that means, with every number.
 \<close>
 
 fun api_valid :: "nat \<Rightarrow> api_call \<Rightarrow> bool" where
@@ -68,6 +67,89 @@ fun api_valid :: "nat \<Rightarrow> api_call \<Rightarrow> bool" where
 | "api_valid max_length (Text_Call item) = (length (text_bytes item) < 2 ^ 31)"
 | "api_valid max_length (Optional_Text_Call item) =
     (\<forall>text. item = Some text \<longrightarrow> length (text_bytes text) < 2 ^ 31)"
+
+
+text \<open>
+  A call is within the \<open>int32\<close> limits if no size guard of the buffer-writing implementations wraps
+  around for it, as described in the next section.
+\<close>
+
+fun api_within_int32 :: "api_call \<Rightarrow> bool" where
+  "api_within_int32 (Scalar_Call op) = within_int32 op"
+| "api_within_int32 (Array_Call (VInt_Array elements)) = (length elements \<le> safe_vint_array_count)"
+| "api_within_int32 (Array_Call _) = True"
+| "api_within_int32 (Text_Call item) = text_within_int32 item"
+| "api_within_int32 (Optional_Text_Call (Some item)) = text_within_int32 item"
+| "api_within_int32 (Optional_Text_Call None) = True"
+
+subsection \<open>The limits, spelled out\<close>
+
+text \<open>
+  Two kinds of condition appear in the theorems below, and every number in them is listed here.
+
+  \<^bold>\<open>1. Validity (\<open>api_valid\<close>): what a call must satisfy for any implementation to read it back.\<close>
+  \<^item> \<open>writeVLong\<close> (and each element of \<open>writeVLongArray\<close>) takes a non-negative value, that is
+    bit 63 is clear. Java's \<open>writeVLong\<close> throws otherwise. \<open>writeZLong\<close> takes any value.
+  \<^item> A string (\<open>writeString\<close>, \<open>writeOptionalString\<close>, \<open>writeGenericString\<close>) has at most
+    \<open>max_length\<close> UTF-16 units, and an array has at most \<open>max_length\<close> elements. \<open>max_length\<close> is
+    \<open>ArrayUtil.MAX_ARRAY_LENGTH\<close>, which is \<open>Integer.MAX_VALUE - NUM_BYTES_ARRAY_HEADER\<close>, that is
+    \<open>2 ^ 31 - 1 - 16\<close> on a typical 64-bit JVM, where the header is 16 bytes. \<open>readArraySize\<close> rejects
+    anything longer. The theorems assume only \<open>max_length < 2 ^ 31\<close>.
+  \<^item> A \<open>Text\<close> has an encoded length of at most \<open>2 ^ 31 - 1\<close> bytes, because the length is written as
+    a signed int (\<open>Integer.MAX_VALUE\<close> is its largest value) and read back as a non-negative one. For a \<open>Text\<close> made from a string,
+    the encoded length is that of the UTF-8 Lucene produces (\<open>writeText\<close>), not the length of the string.
+
+  \<^bold>\<open>2. No wrap-around (\<open>api_within_int32\<close>): what the buffer-writing implementations additionally need.\<close>
+  \<open>RecyclerBytesStreamOutput\<close> and \<open>BufferedStreamOutput\<close> write straight into the current buffer when a
+  test, computed in Java \<open>int\<close> arithmetic, says that the worst case fits. For a long enough value the
+  arithmetic wraps to a negative number, the test passes whatever the room, and the write goes beyond
+  the buffer. The round trip theorems for those implementations therefore also need:
+  \<^item> a string, optional string or generic string has \<open>n \<le> (2 ^ 31 - 1 - 6) div 3\<close> UTF-16 units. The
+    tests are \<open>5 + 3 * n\<close>, \<open>1 + 5 + 3 * n\<close> (marker, length, and 3 bytes per unit) and
+    \<open>3 * n + vIntLength(n)\<close>, and each must not exceed the largest \<open>int\<close>, \<open>2 ^ 31 - 1\<close>. The
+    marker version is the tightest;
+  \<^item> \<open>BufferedStreamOutput.writeVIntArray\<close> takes \<open>n \<le> (2 ^ 31 - 1) div 5 - 1\<close> elements: the test is
+    \<open>5 * (n + 1)\<close>, five bytes for each element and for the length;
+  \<^item> \<open>writeText\<close> of a string has an encoded length \<open>b \<le> 2 ^ 31 - 1 - 4\<close>: the test is \<open>4 + b\<close>, four bytes
+    for the length. A \<open>Text\<close> that holds its own bytes is not tested, so only the previous bound,
+    \<open>2 ^ 31 - 1\<close>, applies to it.
+
+  Each of these limits is exact: with one more, the guard has wrapped, and the write fails
+  (\<open>buffered_write_string_limit_is_sharp\<close>, \<open>recycler_write_string_limit_is_sharp\<close>,
+  \<open>buffered_write_prefixed_string_limit_is_sharp\<close>, \<open>buffered_write_vint_array_limit_is_sharp\<close>,
+  \<open>buffer_write_text_limit_is_sharp\<close> in \<open>Stream_Int32_Limits\<close>). The output that counts bytes
+  (\<open>CountingStreamOutput\<close>) keeps its position in a \<open>long\<close> and has no such test.
+
+  Not limits, but conditions on what comes back: a float or double array reads back with every NaN
+  canonical, and a \<open>Text\<close> reads back as its encoded bytes (see \<open>api_result\<close>).
+
+  The two predicates, with the numbers written out and nothing else assumed:
+\<close>
+
+theorem api_valid_spelled_out:
+  "api_valid max_length (Scalar_Call (Write_VLong value)) = (\<not> bit value 63)"
+  "api_valid max_length (Scalar_Call (Write_ZLong value)) = True"
+  "api_valid max_length (Scalar_Call (Write_String str)) = (length str \<le> max_length)"
+  "api_valid max_length (Scalar_Call (Write_Generic_String str)) = (length str \<le> max_length)"
+  "api_valid max_length (Scalar_Call (Write_Optional_String None)) = True"
+  "api_valid max_length (Scalar_Call (Write_Optional_String (Some str))) = (length str \<le> max_length)"
+  "api_valid max_length (Array_Call (VLong_Array longs)) =
+    ((\<forall>value \<in> set longs. \<not> bit value 63) \<and> length longs \<le> max_length)"
+  "api_valid max_length (Array_Call (Int_Array ints)) = (length ints \<le> max_length)"
+  "api_valid max_length (Text_Call item) = (length (text_bytes item) \<le> 2 ^ 31 - 1)"
+  by simp_all arith
+
+theorem api_within_int32_spelled_out:
+  "api_within_int32 (Scalar_Call (Write_String str)) = (length str \<le> (2 ^ 31 - 1 - 6) div 3)"
+  "api_within_int32 (Scalar_Call (Write_Generic_String str)) = (length str \<le> (2 ^ 31 - 1 - 6) div 3)"
+  "api_within_int32 (Scalar_Call (Write_Optional_String (Some str))) =
+    (length str \<le> (2 ^ 31 - 1 - 6) div 3)"
+  "api_within_int32 (Scalar_Call (Write_Int value)) = True"
+  "api_within_int32 (Array_Call (VInt_Array elements)) = (length elements \<le> (2 ^ 31 - 1) div 5 - 1)"
+  "api_within_int32 (Array_Call (Int_Array elements)) = True"
+  "api_within_int32 (Text_Call (Text_String str)) = (utf8_length str \<le> 2 ^ 31 - 1 - 4)"
+  "api_within_int32 (Text_Call (Text_Bytes bytes)) = True"
+  by (simp_all add: safe_char_count_def safe_vint_array_count_def safe_text_bytes_def)
 
 
 subsection \<open>One call\<close>
@@ -215,14 +297,6 @@ text \<open>
   limits as explicit side conditions: \<open>api_within_int32\<close> says that no guard of any implementation wraps.
   The limits are sharp (\<open>buffered_write_string_limit_is_sharp\<close> and its siblings).
 \<close>
-
-fun api_within_int32 :: "api_call \<Rightarrow> bool" where
-  "api_within_int32 (Scalar_Call op) = within_int32 op"
-| "api_within_int32 (Array_Call (VInt_Array elements)) = (length elements \<le> safe_vint_array_count)"
-| "api_within_int32 (Array_Call _) = True"
-| "api_within_int32 (Text_Call item) = text_within_int32 item"
-| "api_within_int32 (Optional_Text_Call (Some item)) = text_within_int32 item"
-| "api_within_int32 (Optional_Text_Call None) = True"
 
 theorem recycler_roundtrip:
   assumes "recycler_write_int32 page room op = Some bytes" "api_valid max_length (Scalar_Call op)"
