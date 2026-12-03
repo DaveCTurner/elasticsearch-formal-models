@@ -11,3 +11,4 @@ session Transport_Protocol = HOL +
     Stream_Roundtrip
     Stream_Input_Fast_Path
     Stream_Arrays
+    Stream_Text

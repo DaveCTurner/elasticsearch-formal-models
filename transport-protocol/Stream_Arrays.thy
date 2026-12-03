@@ -194,10 +194,10 @@ definition buffered_write_vint_array :: "nat \<Rightarrow> nat \<Rightarrow> int
             (slow_vints page (consume page room (length (array_length_bytes elements))) elements))"
 
 lemma vint_bytes_nonempty: "vint_bytes value \<noteq> []"
-  using length_vint_bytes_le[of value] by (simp add: vint_bytes_def vint_loop.simps)
+  unfolding vint_bytes_def by (subst vint_loop.simps) simp
 
 lemma vlong_bytes_nonempty: "vlong_bytes value \<noteq> []"
-  by (simp add: vlong_bytes_def vlong_loop.simps)
+  unfolding vlong_bytes_def by (subst vlong_loop.simps) simp
 
 lemma length_concat_vint_bytes_le: "length (concat (map vint_bytes elements)) \<le> 5 * length elements"
 proof (induction elements)
@@ -535,8 +535,8 @@ primrec read_items :: "'a decoder \<Rightarrow> nat \<Rightarrow> 'a list decode
 
 lemma read_items_encoded:
   assumes "\<And>element rest. item (encode element @ rest) = Some (decoded element, rest)"
-  shows "read_items item (length elements) (concat (map encode elements) @ rest)
-    = Some (map decoded elements, rest)"
+  shows "read_items item (length elements) (concat (map encode elements) @ after)
+    = Some (map decoded elements, after)"
   using assms by (induction elements) simp_all
 
 definition read_array :: "nat \<Rightarrow> 'a decoder \<Rightarrow> 'a list decoder" where
@@ -546,6 +546,21 @@ definition read_array :: "nat \<Rightarrow> 'a decoder \<Rightarrow> 'a list dec
     | Some (count, rest) \<Rightarrow>
         (if 2 ^ 31 \<le> unat count \<or> max_length < unat count \<or> length rest < unat count then None
          else read_items item (unat count) rest))"
+
+lemma length_le_length_concat:
+  assumes "\<forall>element. encode element \<noteq> []"
+  shows "length elements \<le> length (concat (map encode elements))"
+proof (induction elements)
+  case Nil
+  then show ?case
+    by simp
+next
+  case (Cons element rest)
+  have "Suc 0 \<le> length (encode element)"
+    using assms by (cases "encode element") simp_all
+  with Cons show ?case
+    by simp
+qed
 
 lemma read_array_encoded:
   assumes "\<And>element rest. item (encode element @ rest) = Some (decoded element, rest)"
@@ -558,13 +573,15 @@ proof -
     using assms(3,4) by simp
   have count: "unat (of_nat (length elements) :: int32) = length elements"
     using small by (simp add: unat_of_nat take_bit_nat_eq_self_iff)
+  have nonempty: "\<forall>element. encode element \<noteq> []"
+    by (simp add: assms(2))
   have "length elements \<le> length (concat (map encode elements))"
-    using assms(2) by (induction elements) (auto simp: Suc_leI)
+    by (rule length_le_length_concat[OF nonempty])
   then have enough: "length elements \<le> length (concat (map encode elements) @ rest)"
     by simp
   show ?thesis
     using assms(3,4) count enough read_vint_roundtrip[of "of_nat (length elements)"
-        "concat (map encode elements) @ rest"] read_items_encoded[OF assms(1), of elements rest]
+        "concat (map encode elements) @ rest"] read_items_encoded[OF assms(1), where elements = elements and after = rest]
     by (simp add: read_array_def array_length_bytes_def vint_bytes_def del: vint_loop.simps)
 qed
 
@@ -601,6 +618,12 @@ fun array_length :: "array_op \<Rightarrow> nat" where
 | "array_length (Float_Array elements) = length elements"
 | "array_length (Double_Array elements) = length elements"
 
+lemma int_be_nonempty: "int_be value \<noteq> []"
+  by (simp add: int_be_def)
+
+lemma long_be_nonempty: "long_be value \<noteq> []"
+  by (simp add: long_be_def)
+
 theorem read_array_roundtrip:
   assumes "valid_array_op op" "array_length op \<le> max_length" "max_length < 2 ^ 31"
   shows "read_array_like max_length op (array_spec op @ rest) = Some (canonicalize_array op, rest)"
@@ -608,7 +631,7 @@ proof (cases op)
   case (Int_Array elements)
   then show ?thesis
     using assms read_array_encoded[of read_int int_be id elements max_length rest]
-    by (simp add: read_int_roundtrip)
+    by (simp add: read_int_roundtrip int_be_nonempty)
 next
   case (VInt_Array elements)
   then show ?thesis
@@ -618,7 +641,7 @@ next
   case (Long_Array elements)
   then show ?thesis
     using assms read_array_encoded[of read_long long_be id elements max_length rest]
-    by (simp add: read_long_roundtrip)
+    by (simp add: read_long_roundtrip long_be_nonempty)
 next
   case (VLong_Array elements)
   then show ?thesis
@@ -630,14 +653,14 @@ next
     using assms
       read_array_encoded[of read_int "\<lambda>bits. int_be (canonical_float bits)" canonical_float elements
         max_length rest]
-    by (simp add: read_int_roundtrip)
+    by (simp add: read_int_roundtrip int_be_nonempty)
 next
   case (Double_Array elements)
   then show ?thesis
     using assms
       read_array_encoded[of read_long "\<lambda>bits. long_be (canonical_double bits)" canonical_double elements
         max_length rest]
-    by (simp add: read_long_roundtrip)
+    by (simp add: read_long_roundtrip long_be_nonempty)
 qed
 
 text \<open>
