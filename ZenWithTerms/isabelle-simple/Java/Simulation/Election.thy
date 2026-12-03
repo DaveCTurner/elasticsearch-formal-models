@@ -57,153 +57,153 @@ next
   case started: True
   then have alive: "\<not> java_decommissioned state voter" by simp
   show ?thesis
-proof (cases "current_term (java_memory state voter) < new_term")
-  case False
-  then show ?thesis by (intro exI[of _ abstract_state]) (simp add: Let_def java_put_def link)
-next
-  case newer_term: True
-  let ?voter_state = "java_memory state voter"
-  let ?joined_voter_state = "?voter_state\<lparr>
-    current_term                   := new_term,
-    join_votes                     := {},
-    election_won                   := False,
-    last_published_version         := 0,
-    last_published_configuration   := last_accepted_configuration ?voter_state,
-    publish_votes                  := {},
-    started_join_since_last_reboot := True
-  \<rparr>"
-  let ?new_voter_state = "queue_term ?joined_voter_state"
-  let ?join_message = "Join_Msg
-                           voter
-                           (node_role ?voter_state)
-                           (address_of state candidate)
-                           new_term
-                           (last_accepted_position ?voter_state)"
-  have new_role: "node_role ?new_voter_state = node_role ?voter_state" by (simp add: queue_term_def)
-  show ?thesis
-  proof (cases "node_role ?voter_state = Master_Eligible")
-    case True
-    have unqueued: "?new_voter_state = ?joined_voter_state" using True by (simp add: queue_term_def)
-    have call_result: "java_call state (Java_Handle_Start_Join voter candidate new_term) =
-        (java_set state voter (disk_of ?joined_voter_state) (?joined_voter_state))\<lparr>java_messages := insert ?join_message (java_messages state)\<rparr>"
-      using newer_term True started by (simp add: java_put_def Let_def queue_term_def)
-    let ?next_abstract_state = "abstract_state\<lparr>
-      current_term_of := (current_term_of abstract_state)(voter := new_term),
-      joins_sent      := insert
-                           (voter, candidate, new_term, position_of_tip_of (publications_accepted abstract_state voter))
-                           (joins_sent abstract_state)
-    \<rparr>"
-    let ?messages_after = "insert ?join_message (java_messages state)"
-    have voter_link: "node_link initial_configuration abstract_state voter ?voter_state"
-      by (rule linkedD(1)[OF link alive True])
-    have abstract_newer_term: "current_term_of abstract_state voter < new_term"
-      using node_linkD(1)[OF voter_link] newer_term by simp
-    have step: "abstract_model.transition initial_configuration abstract_state ?next_abstract_state"
-      by (rule abstract_model.transition.start_join[OF abstract_newer_term])
-    have new_voter_link: "node_link initial_configuration ?next_abstract_state voter ?joined_voter_state"
-    proof -
-      have positive_term: "0 < new_term" using abstract_newer_term by simp
-      have "persisted_link initial_configuration ?next_abstract_state voter ?joined_voter_state"
-        using conjunct1[OF voter_link[unfolded node_link_def]] unfolding persisted_link_def
-        by (auto split: if_splits)
-      moreover have "transient_link initial_configuration ?next_abstract_state voter ?joined_voter_state"
-      proof -
-        have inactive: "\<not> abstract_model.active_leader ?next_abstract_state voter"
-          using certificate_future[OF reach abstract_newer_term] unfolding abstract_model.active_leader_def
-          by simp
-        show ?thesis
-          using inactive positive_term True
-          unfolding transient_link_def abstract_model.fresh_votes_def by simp
-      qed
-      ultimately show ?thesis unfolding node_link_def by blast
-    qed
-    have frame: "other_node \<noteq> voter \<Longrightarrow> node_frame abstract_state ?next_abstract_state other_node"
-      for other_node
-      unfolding node_frame_def abstract_model.active_leader_def by auto
-    have news: "\<And>message. message \<in> ?messages_after \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow>
-        wire_link ?next_abstract_state message"
-      using join_message_wire_link[OF voter_link, of "address_of state candidate" new_term] True by auto
-    have unique: "wire_unique ?messages_after"
-      using wire_unique_control[OF linkedD(4)[OF link], of "{?join_message}"] by simp
-    have "linked initial_configuration
-        ((java_set state voter (disk_of ?joined_voter_state) (?joined_voter_state))\<lparr>java_messages := ?messages_after\<rparr>) ?next_abstract_state"
-      by (rule master_node_update[OF transition_grows[OF step] _ True new_voter_link frame _ _ news unique])
-         (use True in \<open>auto\<close>)
-    then show ?thesis using step call_result by (intro exI[of _ ?next_abstract_state]) simp
-  next
+  proof (cases "current_term (java_memory state voter) < new_term")
     case False
-    have call_result: "java_call state (Java_Handle_Start_Join voter candidate new_term) =
-        (java_set state voter (java_disk state voter) (?new_voter_state))\<lparr>java_messages := insert ?join_message (java_messages state)\<rparr>"
-      using newer_term False new_role started by (simp add: java_put_def Let_def)
-    let ?messages_after = "insert ?join_message (java_messages state)"
-    let ?new_state = "(java_set state voter (java_disk state voter) (?new_voter_state))\<lparr>java_messages := ?messages_after\<rparr>"
-    have news: "\<And>message. message \<in> ?messages_after \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow>
-        wire_link abstract_state message"
-      using False by auto
-    have unique: "wire_unique ?messages_after"
-      using wire_unique_control[OF linkedD(4)[OF link], of "{?join_message}"] by simp
-    have "linked initial_configuration ?new_state abstract_state"
-    proof (rule link_update[OF link grows_refl])
-      show "\<And>other_node. other_node \<noteq> voter \<Longrightarrow>
-          java_memory ?new_state other_node = java_memory state other_node
-          \<and> java_disk ?new_state other_node = java_disk state other_node"
-        by simp
-      show "node_role (java_memory ?new_state voter) = Master_Eligible \<Longrightarrow>
-          node_link initial_configuration abstract_state voter (java_memory ?new_state voter)"
-        using False new_role by simp
-      show "\<And>other_node. other_node \<noteq> voter \<Longrightarrow> node_frame abstract_state abstract_state other_node"
-        by simp
-      show "node_role (java_memory ?new_state voter) = Master_Eligible \<Longrightarrow>
-          java_disk ?new_state voter = disk_of (java_memory ?new_state voter)"
-        using False new_role by simp
-      show "node_role (java_memory ?new_state voter) = Master_Eligible \<Longrightarrow>
-          \<forall>publish_voter\<in>publish_votes (java_memory ?new_state voter).
-            Response_Msg
-                publish_voter
-                Master_Eligible
-                (address_of ?new_state voter)
-                (last_published_position (java_memory ?new_state voter))
-              \<in> java_messages ?new_state"
-        using False new_role by simp
-      show "node_role (java_memory ?new_state voter) = Data_Only \<Longrightarrow>
-          memory_link abstract_state voter (java_memory ?new_state voter)"
-        using linkedD(6)[OF link alive] newer_term False new_role
-        by (auto simp: memory_link_def queue_term_def)
-      show "node_role (java_memory ?new_state voter) \<noteq> Master_Eligible \<Longrightarrow>
-          \<not> election_won (java_memory ?new_state voter)
-          \<and> join_votes (java_memory ?new_state voter) = {}
-          \<and> publish_votes (java_memory ?new_state voter) = {}"
-        using False new_role by (simp add: queue_term_def)
-      show "node_role (java_memory ?new_state voter) \<noteq> Master_Eligible \<Longrightarrow>
-          disk_link
-              initial_configuration
-              abstract_state
-              voter
-              (java_memory ?new_state voter)
-              (java_disk ?new_state voter)"
+    then show ?thesis by (intro exI[of _ abstract_state]) (simp add: Let_def java_put_def link)
+  next
+    case newer_term: True
+    let ?voter_state = "java_memory state voter"
+    let ?joined_voter_state = "?voter_state\<lparr>
+      current_term                   := new_term,
+      join_votes                     := {},
+      election_won                   := False,
+      last_published_version         := 0,
+      last_published_configuration   := last_accepted_configuration ?voter_state,
+      publish_votes                  := {},
+      started_join_since_last_reboot := True
+    \<rparr>"
+    let ?new_voter_state = "queue_term ?joined_voter_state"
+    let ?join_message = "Join_Msg
+                             voter
+                             (node_role ?voter_state)
+                             (address_of state candidate)
+                             new_term
+                             (last_accepted_position ?voter_state)"
+    have new_role: "node_role ?new_voter_state = node_role ?voter_state" by (simp add: queue_term_def)
+    show ?thesis
+    proof (cases "node_role ?voter_state = Master_Eligible")
+      case True
+      have unqueued: "?new_voter_state = ?joined_voter_state" using True by (simp add: queue_term_def)
+      have call_result: "java_call state (Java_Handle_Start_Join voter candidate new_term) =
+          (java_set state voter (disk_of ?joined_voter_state) (?joined_voter_state))\<lparr>java_messages := insert ?join_message (java_messages state)\<rparr>"
+        using newer_term True started by (simp add: java_put_def Let_def queue_term_def)
+      let ?next_abstract_state = "abstract_state\<lparr>
+        current_term_of := (current_term_of abstract_state)(voter := new_term),
+        joins_sent      := insert
+                             (voter, candidate, new_term, position_of_tip_of (publications_accepted abstract_state voter))
+                             (joins_sent abstract_state)
+      \<rparr>"
+      let ?messages_after = "insert ?join_message (java_messages state)"
+      have voter_link: "node_link initial_configuration abstract_state voter ?voter_state"
+        by (rule linkedD(1)[OF link alive True])
+      have abstract_newer_term: "current_term_of abstract_state voter < new_term"
+        using node_linkD(1)[OF voter_link] newer_term by simp
+      have step: "abstract_model.transition initial_configuration abstract_state ?next_abstract_state"
+        by (rule abstract_model.transition.start_join[OF abstract_newer_term])
+      have new_voter_link: "node_link initial_configuration ?next_abstract_state voter ?joined_voter_state"
       proof -
-        assume not_master: "node_role (java_memory ?new_state voter) \<noteq> Master_Eligible"
-        have old_disk_link: "disk_link initial_configuration abstract_state voter ?voter_state (java_disk state voter)"
-          by (rule linkedD(8)[OF link alive]) (use False in simp)
-        have coordinating_position: "node_role ?voter_state = Coordinating_Only \<Longrightarrow>
-            position_term (last_accepted_position ?voter_state) \<le> current_term ?voter_state"
-          using old_disk_link unfolding disk_link_def by simp
-        have "disk_link initial_configuration abstract_state voter ?new_voter_state (java_disk state voter)"
-          by (rule disk_link_memory_update[OF old_disk_link])
-             (use newer_term coordinating_position in \<open>auto simp: queue_term_def\<close>)
-        then show ?thesis by simp
+        have positive_term: "0 < new_term" using abstract_newer_term by simp
+        have "persisted_link initial_configuration ?next_abstract_state voter ?joined_voter_state"
+          using conjunct1[OF voter_link[unfolded node_link_def]] unfolding persisted_link_def
+          by (auto split: if_splits)
+        moreover have "transient_link initial_configuration ?next_abstract_state voter ?joined_voter_state"
+        proof -
+          have inactive: "\<not> abstract_model.active_leader ?next_abstract_state voter"
+            using certificate_future[OF reach abstract_newer_term] unfolding abstract_model.active_leader_def
+            by simp
+          show ?thesis
+            using inactive positive_term True
+            unfolding transient_link_def abstract_model.fresh_votes_def by simp
+        qed
+        ultimately show ?thesis unfolding node_link_def by blast
       qed
-      show "java_messages state \<subseteq> java_messages ?new_state" by auto
-      show "\<And>message. message \<in> java_messages ?new_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow>
+      have frame: "other_node \<noteq> voter \<Longrightarrow> node_frame abstract_state ?next_abstract_state other_node"
+        for other_node
+        unfolding node_frame_def abstract_model.active_leader_def by auto
+      have news: "\<And>message. message \<in> ?messages_after \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow>
+          wire_link ?next_abstract_state message"
+        using join_message_wire_link[OF voter_link, of "address_of state candidate" new_term] True by auto
+      have unique: "wire_unique ?messages_after"
+        using wire_unique_control[OF linkedD(4)[OF link], of "{?join_message}"] by simp
+      have "linked initial_configuration
+          ((java_set state voter (disk_of ?joined_voter_state) (?joined_voter_state))\<lparr>java_messages := ?messages_after\<rparr>) ?next_abstract_state"
+        by (rule master_node_update[OF transition_grows[OF step] _ True new_voter_link frame _ _ news unique])
+           (use True in \<open>auto\<close>)
+      then show ?thesis using step call_result by (intro exI[of _ ?next_abstract_state]) simp
+    next
+      case False
+      have call_result: "java_call state (Java_Handle_Start_Join voter candidate new_term) =
+          (java_set state voter (java_disk state voter) (?new_voter_state))\<lparr>java_messages := insert ?join_message (java_messages state)\<rparr>"
+        using newer_term False new_role started by (simp add: java_put_def Let_def)
+      let ?messages_after = "insert ?join_message (java_messages state)"
+      let ?new_state = "(java_set state voter (java_disk state voter) (?new_voter_state))\<lparr>java_messages := ?messages_after\<rparr>"
+      have news: "\<And>message. message \<in> ?messages_after \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow>
           wire_link abstract_state message"
-        using news by simp
-      show "wire_unique (java_messages ?new_state)" using unique by simp
-      show "\<And>other_node. other_node \<noteq> voter \<Longrightarrow> java_node ?new_state other_node = java_node state other_node" by simp
-      show "\<not> java_decommissioned ?new_state voter" by simp
+        using False by auto
+      have unique: "wire_unique ?messages_after"
+        using wire_unique_control[OF linkedD(4)[OF link], of "{?join_message}"] by simp
+      have "linked initial_configuration ?new_state abstract_state"
+      proof (rule link_update[OF link grows_refl])
+        show "\<And>other_node. other_node \<noteq> voter \<Longrightarrow>
+            java_memory ?new_state other_node = java_memory state other_node
+            \<and> java_disk ?new_state other_node = java_disk state other_node"
+          by simp
+        show "node_role (java_memory ?new_state voter) = Master_Eligible \<Longrightarrow>
+            node_link initial_configuration abstract_state voter (java_memory ?new_state voter)"
+          using False new_role by simp
+        show "\<And>other_node. other_node \<noteq> voter \<Longrightarrow> node_frame abstract_state abstract_state other_node"
+          by simp
+        show "node_role (java_memory ?new_state voter) = Master_Eligible \<Longrightarrow>
+            java_disk ?new_state voter = disk_of (java_memory ?new_state voter)"
+          using False new_role by simp
+        show "node_role (java_memory ?new_state voter) = Master_Eligible \<Longrightarrow>
+            \<forall>publish_voter\<in>publish_votes (java_memory ?new_state voter).
+              Response_Msg
+                  publish_voter
+                  Master_Eligible
+                  (address_of ?new_state voter)
+                  (last_published_position (java_memory ?new_state voter))
+                \<in> java_messages ?new_state"
+          using False new_role by simp
+        show "node_role (java_memory ?new_state voter) = Data_Only \<Longrightarrow>
+            memory_link abstract_state voter (java_memory ?new_state voter)"
+          using linkedD(6)[OF link alive] newer_term False new_role
+          by (auto simp: memory_link_def queue_term_def)
+        show "node_role (java_memory ?new_state voter) \<noteq> Master_Eligible \<Longrightarrow>
+            \<not> election_won (java_memory ?new_state voter)
+            \<and> join_votes (java_memory ?new_state voter) = {}
+            \<and> publish_votes (java_memory ?new_state voter) = {}"
+          using False new_role by (simp add: queue_term_def)
+        show "node_role (java_memory ?new_state voter) \<noteq> Master_Eligible \<Longrightarrow>
+            disk_link
+                initial_configuration
+                abstract_state
+                voter
+                (java_memory ?new_state voter)
+                (java_disk ?new_state voter)"
+        proof -
+          assume not_master: "node_role (java_memory ?new_state voter) \<noteq> Master_Eligible"
+          have old_disk_link: "disk_link initial_configuration abstract_state voter ?voter_state (java_disk state voter)"
+            by (rule linkedD(8)[OF link alive]) (use False in simp)
+          have coordinating_position: "node_role ?voter_state = Coordinating_Only \<Longrightarrow>
+              position_term (last_accepted_position ?voter_state) \<le> current_term ?voter_state"
+            using old_disk_link unfolding disk_link_def by simp
+          have "disk_link initial_configuration abstract_state voter ?new_voter_state (java_disk state voter)"
+            by (rule disk_link_memory_update[OF old_disk_link])
+               (use newer_term coordinating_position in \<open>auto simp: queue_term_def\<close>)
+          then show ?thesis by simp
+        qed
+        show "java_messages state \<subseteq> java_messages ?new_state" by auto
+        show "\<And>message. message \<in> java_messages ?new_state \<Longrightarrow> message \<notin> java_messages state \<Longrightarrow>
+            wire_link abstract_state message"
+          using news by simp
+        show "wire_unique (java_messages ?new_state)" using unique by simp
+        show "\<And>other_node. other_node \<noteq> voter \<Longrightarrow> java_node ?new_state other_node = java_node state other_node" by simp
+        show "\<not> java_decommissioned ?new_state voter" by simp
+      qed
+      then show ?thesis using call_result by (intro exI[of _ abstract_state]) simp
     qed
-    then show ?thesis using call_result by (intro exI[of _ abstract_state]) simp
   qed
-qed
 qed
 
 text \<open>

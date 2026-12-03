@@ -2,7 +2,7 @@
 """Whitespace-only layout of Isabelle theory files.
 
 Re-lays out the following constructs, aligning on rendered columns (an Isabelle symbol such as
-\\<lparr> counts as one column). Everything except the last item is inside double-quoted terms.
+\\<lparr> counts as one column). The first four items are inside double-quoted terms.
 
   * Record brackets \\<lparr> ... \\<rparr> with several fields (updates `:=` or constructions `=`):
     \\<lparr> ends the line on which the record starts, one field per line follows, indented two
@@ -32,6 +32,9 @@ Re-lays out the following constructs, aligning on rendered columns (an Isabelle 
   * In a proof, a `from`/`with`/`using` list of facts that is followed on the same line by `have`,
     `show`, `obtain`, `hence` or `thus`, where that keyword would start beyond FACT_BREAK_COL: the
     keyword moves to a line of its own, at the same indentation.
+
+  * A nested `proof` starting at column zero is moved inside its enclosing proof, and
+    its commands and their continuation lines are indented as needed.
 
 Everything else, including the author's own line breaks, is kept as written. The tool never
 changes anything but whitespace: the sequence of non-whitespace tokens of each file is compared
@@ -501,8 +504,84 @@ def significant(text):
     return [t.text for t in tokenize(text) if not t.is_ws()]
 
 
+QUOTED_TERM = r'"((?:[^"\\]|\\.)*)"'
+THEOREM_COMMANDS = ('lemma', 'theorem', 'corollary', 'proposition', 'schematic_goal')
+PROOF_COMMAND = re.compile(
+    QUOTED_TERM + r'|\(\*|\\<open>|‹|(?<![\w\'.?])'
+    r'(?P<command>proof|qed|next|oops|case|fix|assume|presume|define|let|'
+    r'have|hence|show|thus|obtain|guess|note|from|with|then|moreover|ultimately|'
+    r'also|finally|include|including|consider|' + '|'.join(THEOREM_COMMANDS) + r')\b(?![\'.])')
+CARTOUCHE_DELIMITERS = re.compile(r'\\<open>|\\<close>|‹|›')
+PROTECTED_DELIMITERS = {
+    '(*': re.compile(r'\(\*|\*\)'),
+    r'\<open>': CARTOUCHE_DELIMITERS,
+    '‹': CARTOUCHE_DELIMITERS,
+}
+
+
+def proof_commands(text):
+    """Find Isar commands outside quoted terms, comments and cartouches."""
+    pos = 0
+    while match := PROOF_COMMAND.search(text, pos):
+        pos = match.end()
+        command = match.group('command')
+        if command:
+            yield match.start(), command
+        elif delimiters := PROTECTED_DELIMITERS.get(match.group()):
+            depth = 1
+            for delimiter in delimiters.finditer(text, pos):
+                pos = delimiter.end()
+                depth += 1 if delimiter.group() in PROTECTED_DELIMITERS else -1
+                if depth == 0:
+                    break
+            else:
+                return
+
+
+def indent_nested_proofs(text):
+    """Use proof depth to repair underindented commands before splitting at column zero."""
+    proofs = []
+    shifts = {}
+    for start, command in proof_commands(text):
+        line = text.rfind('\n', 0, start) + 1
+        prefix = text[line:start]
+        starts_line = not prefix.strip()
+        indent = len(prefix) - len(prefix.lstrip(' '))
+        if command == 'proof':
+            target = indent + shifts.get(line, 0)
+            repair = False
+            if proofs:
+                parent_indent, parent_repaired = proofs[-1]
+                repair = parent_repaired or (starts_line and indent == 0)
+                if repair and starts_line:
+                    target = max(indent, parent_indent + 2)
+            proofs.append((target, repair))
+        elif command == 'oops' or (starts_line and command in THEOREM_COMMANDS):
+            proofs.clear()
+            target = indent
+        elif proofs:
+            proof_indent, repair = proofs[-1]
+            minimum = proof_indent if command in ('next', 'qed') else proof_indent + 2
+            target = max(indent, minimum) if repair else indent
+            if command == 'qed':
+                proofs.pop()
+        else:
+            target = indent
+        if starts_line:
+            shifts[line] = target - indent
+
+    # Move each continuation by the same amount as its command.
+    out, shift, pos = [], 0, 0
+    for line in text.splitlines(keepends=True):
+        shift = shifts.get(pos, shift)
+        out.append(' ' * shift + line if line.strip() else line)
+        pos += len(line)
+    return ''.join(out)
+
+
 def format_text(text):
-    """Reformat the quoted terms of every non-text command."""
+    """Reformat proof indentation and the quoted terms of every non-text command."""
+    text = indent_nested_proofs(text)
     parts = re.split(r'(?m)^(?=\S)', text)
     result = []
     for part in parts:
@@ -531,7 +610,7 @@ def break_fact_lines(part):
 def format_command(part):
     part = break_fact_lines(part)
     out, i = [], 0
-    for m in re.finditer(r'"((?:[^"\\]|\\.)*)"', part):
+    for m in re.finditer(QUOTED_TERM, part):
         body = m.group(1)
         out.append(part[i:m.start(1)])
         line_start = part.rfind('\n', 0, m.start(1)) + 1
