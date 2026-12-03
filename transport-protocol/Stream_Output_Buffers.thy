@@ -45,7 +45,37 @@ lemma vint_length_thresholds:
       else if 11 \<le> leading_zeros then 3
       else if 4 \<le> leading_zeros then 4
       else 5)"
-  using assms by (simp add: Let_def) presburger
+proof -
+  have group: "highest_bit div 7 = quotient" if "7 * quotient \<le> highest_bit" "highest_bit < 7 * quotient + 7"
+    for quotient
+    using that by (intro div_nat_eqI) simp_all
+  consider "highest_bit \<le> 6" | "7 \<le> highest_bit" "highest_bit \<le> 13"
+    | "14 \<le> highest_bit" "highest_bit \<le> 20" | "21 \<le> highest_bit" "highest_bit \<le> 27"
+    | "28 \<le> highest_bit"
+    by linarith
+  then show ?thesis
+  proof cases
+    case 1
+    then show ?thesis
+      using group[of 0] by (simp add: Let_def)
+  next
+    case 2
+    then show ?thesis
+      using group[of 1] by (simp add: Let_def) arith
+  next
+    case 3
+    then show ?thesis
+      using group[of 2] by (simp add: Let_def) arith
+  next
+    case 4
+    then show ?thesis
+      using group[of 3] by (simp add: Let_def) arith
+  next
+    case 5
+    then show ?thesis
+      using group[of 4] assms by (simp add: Let_def)
+  qed
+qed
 
 lemma vint_bytes_small:
   assumes "unat value < 128"

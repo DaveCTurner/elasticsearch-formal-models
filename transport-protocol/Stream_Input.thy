@@ -18,7 +18,7 @@ fun read_byte :: "byte decoder" where
   "read_byte [] = None"
 | "read_byte (byte # rest) = Some (byte, rest)"
 
-definition low_seven :: "byte \<Rightarrow> int32" where
+definition low_seven :: "byte \<Rightarrow> 'a::len word" where
   "low_seven byte = ucast (byte AND 0x7F)"
 
 definition continues :: "byte \<Rightarrow> bool" where
@@ -36,21 +36,33 @@ text \<open>
 definition base_read_vint :: "int32 decoder" where
   "base_read_vint bytes =
     (case bytes of
-      b0 # b1 # b2 # b3 # b4 # rest \<Rightarrow>
-        (if \<not> continues b0 then Some (low_seven b0, b1 # b2 # b3 # b4 # rest)
-         else if \<not> continues b1 then
-           Some (low_seven b0 OR push_bit 7 (low_seven b1), b2 # b3 # b4 # rest)
-         else if \<not> continues b2 then
-           Some (low_seven b0 OR push_bit 7 (low_seven b1) OR push_bit 14 (low_seven b2),
-                 b3 # b4 # rest)
-         else if \<not> continues b3 then
-           Some (low_seven b0 OR push_bit 7 (low_seven b1) OR push_bit 14 (low_seven b2)
-                   OR push_bit 21 (low_seven b3), b4 # rest)
-         else if continues b4 then None
+      [] \<Rightarrow> None
+    | b0 # r0 \<Rightarrow>
+        (if \<not> continues b0 then Some (low_seven b0, r0)
          else
-           Some (low_seven b0 OR push_bit 7 (low_seven b1) OR push_bit 14 (low_seven b2)
-                   OR push_bit 21 (low_seven b3) OR push_bit 28 (low_seven b4), rest))
-    | _ \<Rightarrow> None)"
+           (case r0 of
+             [] \<Rightarrow> None
+           | b1 # r1 \<Rightarrow>
+               (let acc1 = low_seven b0 OR push_bit 7 (low_seven b1) in
+                if \<not> continues b1 then Some (acc1, r1)
+                else
+                  (case r1 of
+                    [] \<Rightarrow> None
+                  | b2 # r2 \<Rightarrow>
+                      (let acc2 = acc1 OR push_bit 14 (low_seven b2) in
+                       if \<not> continues b2 then Some (acc2, r2)
+                       else
+                         (case r2 of
+                           [] \<Rightarrow> None
+                         | b3 # r3 \<Rightarrow>
+                             (let acc3 = acc2 OR push_bit 21 (low_seven b3) in
+                              if \<not> continues b3 then Some (acc3, r3)
+                              else
+                                (case r3 of
+                                  [] \<Rightarrow> None
+                                | b4 # r4 \<Rightarrow>
+                                    (if continues b4 then None
+                                     else Some (acc3 OR push_bit 28 (low_seven b4), r4)))))))))))"
 
 text \<open>
   \<open>ByteBufferStreamInput.readVInt(ByteBuffer)\<close>, used by \<open>ByteBufferStreamInput\<close> and by
@@ -62,21 +74,33 @@ text \<open>
 definition buffer_read_vint :: "int32 decoder" where
   "buffer_read_vint bytes =
     (case bytes of
-      b0 # b1 # b2 # b3 # b4 # rest \<Rightarrow>
-        (if \<not> continues b0 then Some (low_seven b0, b1 # b2 # b3 # b4 # rest)
-         else if \<not> continues b1 then
-           Some (low_seven b0 OR push_bit 7 (low_seven b1), b2 # b3 # b4 # rest)
-         else if \<not> continues b2 then
-           Some (low_seven b0 OR push_bit 7 (low_seven b1) OR push_bit 14 (low_seven b2),
-                 b3 # b4 # rest)
-         else if \<not> continues b3 then
-           Some (low_seven b0 OR push_bit 7 (low_seven b1) OR push_bit 14 (low_seven b2)
-                   OR push_bit 21 (low_seven b3), b4 # rest)
-         else if b4 AND 0xF0 \<noteq> 0 then None
+      [] \<Rightarrow> None
+    | b0 # r0 \<Rightarrow>
+        (if \<not> continues b0 then Some (low_seven b0, r0)
          else
-           Some (low_seven b0 OR push_bit 7 (low_seven b1) OR push_bit 14 (low_seven b2)
-                   OR push_bit 21 (low_seven b3) OR push_bit 28 (ucast (b4 AND 0x0F)), rest))
-    | _ \<Rightarrow> None)"
+           (case r0 of
+             [] \<Rightarrow> None
+           | b1 # r1 \<Rightarrow>
+               (let acc1 = low_seven b0 OR push_bit 7 (low_seven b1) in
+                if \<not> continues b1 then Some (acc1, r1)
+                else
+                  (case r1 of
+                    [] \<Rightarrow> None
+                  | b2 # r2 \<Rightarrow>
+                      (let acc2 = acc1 OR push_bit 14 (low_seven b2) in
+                       if \<not> continues b2 then Some (acc2, r2)
+                       else
+                         (case r2 of
+                           [] \<Rightarrow> None
+                         | b3 # r3 \<Rightarrow>
+                             (let acc3 = acc2 OR push_bit 21 (low_seven b3) in
+                              if \<not> continues b3 then Some (acc3, r3)
+                              else
+                                (case r3 of
+                                  [] \<Rightarrow> None
+                                | b4 # r4 \<Rightarrow>
+                                    (if b4 AND 0xF0 \<noteq> 0 then None
+                                     else Some (acc3 OR push_bit 28 (ucast (b4 AND 0x0F)), r4)))))))))))"
 
 text \<open>
   A byte is a fifth vInt byte that the base decoder accepts and the \<open>ByteBuffer\<close> one rejects when
@@ -110,58 +134,29 @@ theorem read_vint_decoders_agree_except_overlong:
         \<and> continues b0 \<and> continues b1 \<and> continues b2 \<and> continues b3
         \<and> overlong_final_byte b4
         \<and> base_read_vint bytes \<noteq> None \<and> buffer_read_vint bytes = None)"
-proof (cases bytes)
-  case Nil
-  then show ?thesis
-    by (simp add: base_read_vint_def buffer_read_vint_def)
-next
-  case (Cons b0 rest0)
+proof (cases "\<exists>b0 b1 b2 b3 b4 rest. bytes = b0 # b1 # b2 # b3 # b4 # rest
+      \<and> continues b0 \<and> continues b1 \<and> continues b2 \<and> continues b3")
+  case True
+  then obtain b0 b1 b2 b3 b4 rest where
+    bytes: "bytes = b0 # b1 # b2 # b3 # b4 # rest"
+    and continuing: "continues b0" "continues b1" "continues b2" "continues b3"
+    by blast
   show ?thesis
-  proof (cases rest0)
-    case Nil
-    with Cons show ?thesis
-      by (simp add: base_read_vint_def buffer_read_vint_def)
+  proof (cases "overlong_final_byte b4")
+    case True
+    with bytes continuing show ?thesis
+      by (auto simp: base_read_vint_def buffer_read_vint_def overlong_final_byte_def Let_def)
   next
-    case (Cons b1 rest1)
-    show ?thesis
-    proof (cases rest1)
-      case Nil
-      with \<open>bytes = _\<close> Cons show ?thesis
-        by (simp add: base_read_vint_def buffer_read_vint_def)
-    next
-      case (Cons b2 rest2)
-      show ?thesis
-      proof (cases rest2)
-        case Nil
-        with \<open>bytes = _\<close> \<open>rest0 = _\<close> \<open>rest1 = _\<close> show ?thesis
-          by (simp add: base_read_vint_def buffer_read_vint_def)
-      next
-        case (Cons b3 rest3)
-        show ?thesis
-        proof (cases rest3)
-          case Nil
-          with \<open>bytes = _\<close> \<open>rest0 = _\<close> \<open>rest1 = _\<close> \<open>rest2 = _\<close> show ?thesis
-            by (simp add: base_read_vint_def buffer_read_vint_def)
-        next
-          case (Cons b4 rest)
-          show ?thesis
-          proof (cases "continues b0 \<and> continues b1 \<and> continues b2 \<and> continues b3
-              \<and> \<not> continues b4 \<and> b4 AND 0xF0 \<noteq> 0")
-            case True
-            then show ?thesis
-              using \<open>bytes = _\<close> \<open>rest0 = _\<close> \<open>rest1 = _\<close> \<open>rest2 = _\<close> \<open>rest3 = _\<close>
-              by (auto simp: base_read_vint_def buffer_read_vint_def overlong_final_byte_def)
-          next
-            case False
-            then show ?thesis
-              using \<open>bytes = _\<close> \<open>rest0 = _\<close> \<open>rest1 = _\<close> \<open>rest2 = _\<close> \<open>rest3 = _\<close>
-              by (auto simp: base_read_vint_def buffer_read_vint_def low_seven_nibble
-                  continues_high_nibble' overlong_final_byte_def)
-          qed
-        qed
-      qed
-    qed
+    case False
+    with bytes continuing show ?thesis
+      by (auto simp: base_read_vint_def buffer_read_vint_def overlong_final_byte_def Let_def
+          low_seven_nibble continues_high_nibble')
   qed
+next
+  case False
+  then show ?thesis
+    by (cases bytes; auto simp: base_read_vint_def buffer_read_vint_def Let_def
+        split: list.splits)
 qed
 
 subsection \<open>readString\<close>
@@ -172,7 +167,9 @@ text \<open>
   ASCII, hands the bytes to the JDK's UTF-8 decoder (\<open>new String(bytes, UTF_8)\<close>), and falls back to
   the base class's \<open>doReadString\<close>, which decodes each unit by hand, only if it sees a high surrogate.
 
-  The writer encodes every UTF-16 unit on its own, so an unpaired low surrogate U+DC00 is written as
+  This describes \<open>StreamInput\<close> before commit a47580188924 ("Fix \<open>tryReadUtf8StringFromBytes\<close>
+  fast-path"), which since widened the check to every surrogate. The writer encodes every UTF-16 unit
+  on its own, so an unpaired low surrogate U+DC00 is written as
   the three bytes ED B0 80. The JDK decoder does not accept those as UTF-8 and returns U+FFFD
   (checked against JDK 21 with \<open>new String(bytes, UTF_8)\<close>). The fast path's \<open>maybeHighSurrogate\<close> test
   only looks for high surrogates, so it does not divert this string, and the fast path
