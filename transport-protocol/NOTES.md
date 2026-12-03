@@ -26,6 +26,7 @@ Java ints/longs/chars are machine words; a Java String is a list of 16-bit units
 | Stream_Arrays | array overrides (`writeIntArray`, `writeVIntArray`, `writeIntsLE`, ...), `repeatLastBytes`, array read round trips, float/double canonicalisation |
 | Stream_Text | `writeText` with Lucene's exact `UnicodeUtil.UTF16toUTF8`, chunking, `readText` round trips |
 | Stream_Read_String | `doReadString`'s buffer-refilling loop equals per-character decoding |
+| Stream_API_Roundtrip | all round trips restated at the API level: `api_roundtrip` (one call), `api_sequence_roundtrip` (a sequence of calls), one `writeX_readX` theorem per method, and the round trip through each implementation's output |
 
 Pure forwarding wrappers (TermOverriding, PlanStreamOutput, FlushOnClose, FilterStreamInput and its
 subclasses, NamedWriteableAware...) add nothing to prove at this level.
