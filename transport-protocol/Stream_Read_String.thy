@@ -1207,7 +1207,7 @@ proof -
   have fields: "unprocessed (refill char_count state)
         = unprocessed state @ take (bytes_to_read char_count state) (rest_of_stream state)"
     "offset (refill char_count state) \<le> length (window (refill char_count state))"
-    "missing (refill char_count state) = 0"
+    "missing (refill char_count state) = 0" "decoded (refill char_count state) = decoded state"
     using refill_fields[OF within] by blast+
   show "read_iteration char_count state = None \<Longrightarrow> decode_chars char_count bytes = None"
   proof -
@@ -1256,14 +1256,143 @@ proof -
       using eof fields decode_buffer_greedy[OF fields(2) fields(3)] by (simp add: read_iteration_def)
     have not_failed: "failed = False"
       using some decoded greedy fields(1) by (auto simp: apply_greedy_def split: if_splits)
+    have applied: "apply_greedy (refill char_count state) (Greedy chars left False) = Some state'"
+      using some decoded greedy fields(1) not_failed by simp
+    have direct: "apply_greedy (refill char_count state) (Greedy chars left False)
+        = Some ((refill char_count state)\<lparr>decoded := decoded state @ chars,
+            offset := length (window (refill char_count state)) - length left,
+            missing := (if left = [] then 0 else pending_missing left)\<rparr>)"
+      by (simp add: apply_greedy_def fields(3) fields(4))
     have "state' = (refill char_count state)\<lparr>decoded := decoded state @ chars,
           offset := length (window (refill char_count state)) - length left,
           missing := (if left = [] then 0 else pending_missing left)\<rparr>"
-      using some decoded greedy fields not_failed
-      by (simp add: apply_greedy_def refill_def)
+      by (metis applied direct option.inject)
     then show ?thesis
       using read_step_success[OF inv eof] greedy not_failed by simp
   qed
 qed
+
+
+subsection \<open>The loop\<close>
+
+text \<open>
+  What the character-by-character decoder gives, as a result of the loop.
+\<close>
+
+definition spec_result :: "nat \<Rightarrow> byte list \<Rightarrow> read_string_result" where
+  "spec_result char_count bytes =
+    (case decode_chars char_count bytes of None \<Rightarrow> Failed | Some (chars, after) \<Rightarrow> Done chars after)"
+
+lemma loop_finished:
+  assumes "read_invariant char_count bytes state" "\<not> length (decoded state) < char_count"
+  shows "Done (take char_count (decoded state)) (rest_of_stream state) = spec_result char_count bytes"
+proof -
+  have exact: "length (decoded state) = char_count"
+    using assms by (auto simp: read_invariant_def)
+  have empty: "unprocessed state = []"
+    using assms by (cases "unprocessed state") (auto simp: read_invariant_def)
+  have "decode_chars char_count bytes = Some (decoded state, rest_of_stream state)"
+    using assms exact empty by (simp add: read_invariant_def)
+  then show ?thesis
+    using exact by (simp add: spec_result_def)
+qed
+
+text \<open>
+  The loop agrees with the character-by-character decoder from any state satisfying the invariant,
+  given enough fuel. Each pass reads at least one byte of the stream, so more fuel than there are bytes
+  left is enough.
+\<close>
+
+lemma read_string_loop_correct:
+  assumes "read_invariant char_count bytes state" "length (rest_of_stream state) < fuel"
+  shows "read_string_loop fuel char_count state = spec_result char_count bytes"
+  using assms
+proof (induction fuel arbitrary: state)
+  case 0
+  then show ?case
+    by simp
+next
+  case (Suc fuel)
+  show ?case
+  proof (cases "length (decoded state) < char_count")
+    case unfinished: True
+    show ?thesis
+    proof (cases "read_iteration char_count state")
+      case None
+      then have "decode_chars char_count bytes = None"
+        using read_iteration_step(1)[OF Suc.prems(1) unfinished] by blast
+      then show ?thesis
+        using None unfinished by (simp add: spec_result_def)
+    next
+      case (Some state')
+      then have "read_invariant char_count bytes state'"
+        "length (rest_of_stream state') < length (rest_of_stream state)"
+        using read_iteration_step(2)[OF Suc.prems(1) unfinished] by blast+
+      then have "read_string_loop fuel char_count state' = spec_result char_count bytes"
+        using Suc.IH[of state'] Suc.prems(2) by simp
+      then show ?thesis
+        using Some unfinished by simp
+    qed
+  next
+    case finished: False
+    then show ?thesis
+      using loop_finished[OF Suc.prems(1)] by simp
+  qed
+qed
+
+text \<open>
+  The theorem: with more fuel than there are bytes in the stream, \<open>doReadString\<close> returns exactly what
+  the character-by-character decoder returns, whatever the bytes are: the same characters and the same
+  stream position when the decoder succeeds, and a failure when it fails. In particular it never reads
+  past the end of the string and never decodes a character that is not there.
+\<close>
+
+theorem do_read_string_correct:
+  assumes "length bytes < fuel"
+  shows "do_read_string fuel char_count bytes = spec_result char_count bytes"
+  unfolding do_read_string_def
+  by (rule read_string_loop_correct[OF read_invariant_initial]) (use assms in simp)
+
+
+subsection \<open>readString with the exact loop\<close>
+
+text \<open>
+  \<open>readString\<close> as in \<open>Stream_Roundtrip\<close> (the length through \<open>readArraySize\<close>, then the characters), but
+  with the characters read by the buffer-refilling loop.
+\<close>
+
+definition read_string_exact :: "nat \<Rightarrow> byte list \<Rightarrow> (java_string \<times> byte list) option" where
+  "read_string_exact max_array_length bytes =
+    (case base_read_vint bytes of
+      None \<Rightarrow> None
+    | Some (count, rest) \<Rightarrow>
+        (if 2 ^ 31 \<le> unat count \<or> max_array_length < unat count \<or> length rest < unat count
+         then None
+         else
+           (case do_read_string (length rest + 1) (unat count) rest of
+             Done chars after \<Rightarrow> Some (chars, after)
+           | _ \<Rightarrow> None)))"
+
+theorem read_string_exact: "read_string_exact max_array_length bytes = read_string max_array_length bytes"
+proof (cases "base_read_vint bytes")
+  case None
+  then show ?thesis
+    by (simp add: read_string_exact_def read_string_def)
+next
+  case (Some result)
+  obtain count rest where result: "result = (count, rest)"
+    by (cases result)
+  have "do_read_string (length rest + 1) (unat count) rest = spec_result (unat count) rest"
+    by (rule do_read_string_correct) simp
+  then show ?thesis
+    using Some result
+    by (cases "decode_chars (unat count) rest")
+      (auto simp: read_string_exact_def read_string_def spec_result_def split: prod.splits)
+qed
+
+theorem read_string_exact_roundtrip:
+  assumes "length str \<le> max_array_length" "max_array_length < 2 ^ 31"
+  shows "read_string_exact max_array_length (string_bytes str @ rest) = Some (str, rest)"
+  using assms by (simp add: read_string_exact read_string_roundtrip)
 
 end
