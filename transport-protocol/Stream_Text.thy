@@ -452,4 +452,360 @@ proof (induction chars rule: length_induct)
   qed
 qed
 
+
+subsection \<open>RecyclerBytesStreamOutput and BufferedStreamOutput: the slow path\<close>
+
+text \<open>
+  When the text does not fit in the rest of the page, both write the length and then encode the
+  string in pieces of at most \<open>room / 3\<close> characters straight into the page, a piece never ending on a
+  high surrogate unless it ends the string. When fewer than three bytes remain, or the piece shrinks to
+  nothing, they instead encode one code point (two characters if a high surrogate is followed by a low
+  one, else one) separately and write its bytes one at a time. \<open>consume\<close> is the room after that.
+\<close>
+
+definition chunk_size :: "nat \<Rightarrow> char16 list \<Rightarrow> nat" where
+  "chunk_size room chars =
+    (let count = min (room div 3) (length chars) in
+      if 0 < count \<and> count < length chars \<and> is_high_surrogate (chars ! (count - 1))
+      then count - 1 else count)"
+
+definition straddle_size :: "char16 list \<Rightarrow> nat" where
+  "straddle_size chars =
+    (case chars of
+      high # low # _ \<Rightarrow> if is_high_surrogate high \<and> is_low_surrogate low then 2 else 1
+    | _ \<Rightarrow> 1)"
+
+function text_slow :: "nat \<Rightarrow> nat \<Rightarrow> char16 list \<Rightarrow> byte list option" where
+  "text_slow page room chars =
+    (if chars = [] then Some []
+     else if 0 < chunk_size room chars
+     then
+       (let bytes = utf8_units (take (chunk_size room chars) chars) in
+         if length bytes \<le> room
+         then map_option ((@) bytes) (text_slow page (room - length bytes) (drop (chunk_size room chars) chars))
+         else None)
+     else
+       (let bytes = utf8_units (take (straddle_size chars) chars) in
+         map_option ((@) bytes)
+           (text_slow page (consume page room (length bytes)) (drop (straddle_size chars) chars))))"
+  by pat_completeness auto
+termination
+  by (relation "measure (\<lambda>(page, room, chars). length chars)")
+    (auto simp: Let_def straddle_size_def split: list.splits)
+
+lemma chunk_size_le: "chunk_size room chars \<le> room div 3"
+  unfolding chunk_size_def by (auto simp: Let_def min_def)
+
+lemma chunk_size_reduced:
+  assumes "0 < min (room div 3) (length chars)" "min (room div 3) (length chars) < length chars"
+    "is_high_surrogate (chars ! (min (room div 3) (length chars) - 1))"
+  shows "chunk_size room chars = min (room div 3) (length chars) - 1"
+  unfolding chunk_size_def Let_def using assms by simp
+
+lemma chunk_size_unreduced:
+  assumes "\<not> (0 < min (room div 3) (length chars) \<and> min (room div 3) (length chars) < length chars
+    \<and> is_high_surrogate (chars ! (min (room div 3) (length chars) - 1)))"
+  shows "chunk_size room chars = min (room div 3) (length chars)"
+  unfolding chunk_size_def Let_def using assms by (rule if_not_P)
+
+lemma chunk_size_no_split:
+  assumes "0 < chunk_size room chars"
+  shows "\<not> pair_split chars (chunk_size room chars)"
+proof
+  assume split: "pair_split chars (chunk_size room chars)"
+  let ?count = "min (room div 3) (length chars)"
+  have high: "is_high_surrogate (chars ! (chunk_size room chars - 1))"
+    and low: "is_low_surrogate (chars ! chunk_size room chars)"
+    and bounds: "chunk_size room chars < length chars"
+    using split by (simp_all add: pair_split_def)
+  show False
+  proof (cases "0 < ?count \<and> ?count < length chars \<and> is_high_surrogate (chars ! (?count - 1))")
+    case True
+    then have "chunk_size room chars = ?count - 1"
+      using chunk_size_reduced by blast
+    with True low not_high_and_low[of "chars ! (?count - 1)"] assms show False
+      by (simp add: Let_def)
+  next
+    case False
+    then have "chunk_size room chars = ?count"
+      by (rule chunk_size_unreduced)
+    with False high bounds assms show False
+      by (auto simp: Let_def)
+  qed
+qed
+
+lemma straddle_no_split:
+  assumes "chars \<noteq> []"
+  shows "\<not> pair_split chars (straddle_size chars)"
+proof (cases chars)
+  case Nil
+  with assms show ?thesis
+    by simp
+next
+  case (Cons first rest)
+  show ?thesis
+  proof (cases rest)
+    case Nil
+    with Cons show ?thesis
+      by (simp add: pair_split_def straddle_size_def)
+  next
+    case (Cons second rest')
+    show ?thesis
+    proof (cases "is_high_surrogate first \<and> is_low_surrogate second")
+      case True
+      with \<open>chars = _\<close> Cons show ?thesis
+        using not_high_and_low[of second]
+        by (auto simp: pair_split_def straddle_size_def)
+    next
+      case False
+      with \<open>chars = _\<close> Cons show ?thesis
+        by (auto simp: pair_split_def straddle_size_def)
+    qed
+  qed
+qed
+
+lemma straddle_size_positive: "chars \<noteq> [] \<Longrightarrow> 0 < straddle_size chars \<and> straddle_size chars \<le> length chars"
+  by (cases chars) (auto simp: straddle_size_def split: list.splits)
+
+theorem text_slow: "text_slow page room chars = Some (utf8_units chars)"
+proof (induction chars arbitrary: room rule: length_induct)
+  case (1 chars)
+  show ?case
+  proof (cases "chars = []")
+    case True
+    then show ?thesis
+      by (subst text_slow.simps) simp
+  next
+    case nonempty: False
+    show ?thesis
+    proof (cases "0 < chunk_size room chars")
+      case chunk: True
+      let ?count = "chunk_size room chars"
+      have fits: "length (utf8_units (take ?count chars)) \<le> room"
+      proof -
+        have "length (utf8_units (take ?count chars)) \<le> 3 * length (take ?count chars)"
+          by (rule length_utf8_units_le)
+        also have "\<dots> \<le> 3 * (room div 3)"
+          using chunk_size_le[of room chars] by simp
+        also have "\<dots> \<le> room"
+          by simp
+        finally show ?thesis .
+      qed
+      have shorter: "length (drop ?count chars) < length chars"
+        using chunk nonempty by simp
+      have "text_slow page (room - length (utf8_units (take ?count chars))) (drop ?count chars)
+          = Some (utf8_units (drop ?count chars))"
+        using 1 shorter by blast
+      then show ?thesis
+        using chunk nonempty fits utf8_units_split[OF chunk_size_no_split[OF chunk]]
+        by (subst text_slow.simps) (simp add: Let_def del: text_slow.simps)
+    next
+      case no_chunk: False
+      let ?count = "straddle_size chars"
+      have shorter: "length (drop ?count chars) < length chars"
+        using straddle_size_positive[OF nonempty] nonempty by simp
+      have "text_slow page (consume page room (length (utf8_units (take ?count chars)))) (drop ?count chars)
+          = Some (utf8_units (drop ?count chars))"
+        using 1 shorter by blast
+      then show ?thesis
+        using no_chunk nonempty utf8_units_split[OF straddle_no_split[OF nonempty]]
+        by (subst text_slow.simps) (simp add: Let_def del: text_slow.simps)
+    qed
+  qed
+qed
+
+
+subsection \<open>The specification\<close>
+
+datatype (plugins del: size) text_value = Text_Bytes "byte list" | Text_String java_string
+
+fun text_bytes :: "text_value \<Rightarrow> byte list" where
+  "text_bytes (Text_Bytes bytes) = bytes"
+| "text_bytes (Text_String str) = utf8_units str"
+
+fun text_byte_length :: "text_value \<Rightarrow> nat" where
+  "text_byte_length (Text_Bytes bytes) = length bytes"
+| "text_byte_length (Text_String str) = utf8_length str"
+
+lemma text_byte_length: "text_byte_length item = length (text_bytes item)"
+  by (cases item) (simp_all add: length_utf8_units)
+
+definition text_spec :: "text_value \<Rightarrow> byte list" where
+  "text_spec item = int_be (of_nat (text_byte_length item)) @ text_bytes item"
+
+text \<open>\<open>writeOptionalText\<close> writes the int \<open>-1\<close> for \<open>null\<close> and otherwise the item.\<close>
+
+definition optional_text_spec :: "text_value option \<Rightarrow> byte list" where
+  "optional_text_spec item =
+    (case item of None \<Rightarrow> int_be (- 1) | Some item \<Rightarrow> text_spec item)"
+
+subsection \<open>The implementations\<close>
+
+text \<open>
+  The base class: the length, then the bytes of a \<open>Text\<close> with bytes, or the string through
+  \<open>writeUtf8Chars\<close>, with the scratch buffer holding 1024 / 3 characters.
+\<close>
+
+definition base_write_text :: "text_value \<Rightarrow> byte list" where
+  "base_write_text item =
+    int_be (of_nat (text_byte_length item))
+      @ (case item of Text_Bytes bytes \<Rightarrow> bytes | Text_String str \<Rightarrow> utf8_chunked (1024 div 3) str)"
+
+lemma utf8_chunked_341: "utf8_chunked 341 str = utf8_units str"
+  by (rule utf8_chunked) simp
+
+theorem base_write_text: "base_write_text item = text_spec item"
+  by (cases item) (simp_all add: base_write_text_def text_spec_def utf8_chunked_341 del: utf8_chunked.simps)
+
+text \<open>
+  \<open>RecyclerBytesStreamOutput\<close> and \<open>BufferedStreamOutput\<close>: a \<open>Text\<close> with bytes uses the base class. A
+  string is encoded straight into the page if the length and the bytes fit, and otherwise written in
+  pieces as above.
+\<close>
+
+definition buffer_write_text :: "nat \<Rightarrow> nat \<Rightarrow> text_value \<Rightarrow> byte list option" where
+  "buffer_write_text page room item =
+    (case item of
+      Text_Bytes bytes \<Rightarrow> Some (base_write_text item)
+    | Text_String str \<Rightarrow>
+        (if 4 + utf8_length str \<le> room
+         then fit_check room (int_be (of_nat (utf8_length str)) @ utf8_units str)
+         else
+           map_option ((@) (int_be (of_nat (utf8_length str))))
+             (text_slow page (consume page room 4) str)))"
+
+theorem buffer_write_text: "buffer_write_text page room item = Some (text_spec item)"
+proof (cases item)
+  case (Text_Bytes bytes)
+  then show ?thesis
+    by (simp add: buffer_write_text_def base_write_text)
+next
+  case (Text_String str)
+  have "length (int_be (of_nat (utf8_length str)) @ utf8_units str) = 4 + utf8_length str"
+    by (simp add: length_utf8_units)
+  then show ?thesis
+    using Text_String
+    by (simp add: buffer_write_text_def text_spec_def text_slow fit_check_def del: text_slow.simps)
+qed
+
+text \<open>\<open>CountingStreamOutput.writeText\<close> adds 4 and the byte count, without encoding.\<close>
+
+definition counting_text_delta :: "text_value \<Rightarrow> nat" where
+  "counting_text_delta item = 4 + text_byte_length item"
+
+theorem counting_text_delta: "counting_text_delta item = length (text_spec item)"
+  by (simp add: counting_text_delta_def text_spec_def text_byte_length)
+
+subsection \<open>Reading a Text back\<close>
+
+text \<open>
+  \<open>readText\<close> reads an int length and then \<open>readText(length)\<close>, which holds that many bytes in a \<open>Text\<close>.
+  \<open>readOptionalText\<close> treats the length \<open>-1\<close> as \<open>null\<close>. A negative length throws.
+\<close>
+
+definition read_text_body :: "int32 \<Rightarrow> byte list \<Rightarrow> (text_value \<times> byte list) option" where
+  "read_text_body byte_count rest =
+    (if 2 ^ 31 \<le> unat byte_count \<or> length rest < unat byte_count then None
+     else Some (Text_Bytes (take (unat byte_count) rest), drop (unat byte_count) rest))"
+
+definition read_text :: "text_value decoder" where
+  "read_text bytes =
+    (case read_int bytes of
+      None \<Rightarrow> None
+    | Some (byte_count, rest) \<Rightarrow> read_text_body byte_count rest)"
+
+definition read_optional_text :: "text_value option decoder" where
+  "read_optional_text bytes =
+    (case read_int bytes of
+      None \<Rightarrow> None
+    | Some (byte_count, rest) \<Rightarrow>
+        (if byte_count = - 1 then Some (None, rest)
+         else map_option (\<lambda>(item, after). (Some item, after)) (read_text_body byte_count rest)))"
+
+text \<open>
+  A \<open>Text\<close> comes back as a \<open>Text\<close> holding the bytes that were written: its own bytes, or the encoding of
+  its string.
+\<close>
+
+lemma unat_of_nat_int32:
+  assumes "n < 2 ^ 32"
+  shows "unat (of_nat n :: int32) = n"
+  using assms by (simp add: unat_of_nat take_bit_nat_eq_self_iff)
+
+theorem read_text_roundtrip:
+  assumes "length (text_bytes item) < 2 ^ 31"
+  shows "read_text (text_spec item @ rest) = Some (Text_Bytes (text_bytes item), rest)"
+proof -
+  have count: "unat (of_nat (length (text_bytes item)) :: int32) = length (text_bytes item)"
+    using assms by (intro unat_of_nat_int32) simp
+  show ?thesis
+    using assms count read_int_roundtrip[of "of_nat (length (text_bytes item))"]
+    by (simp add: read_text_def read_text_body_def text_spec_def text_byte_length)
+qed
+
+theorem read_optional_text_roundtrip:
+  assumes "\<And>item. item' = Some item \<Longrightarrow> length (text_bytes item) < 2 ^ 31"
+  shows "read_optional_text (optional_text_spec item' @ rest)
+    = Some (map_option (Text_Bytes \<circ> text_bytes) item', rest)"
+proof (cases item')
+  case None
+  then show ?thesis
+    by (simp add: read_optional_text_def optional_text_spec_def read_int_roundtrip)
+next
+  case (Some item)
+  have small: "length (text_bytes item) < 2 ^ 31"
+    using assms Some by simp
+  have count: "unat (of_nat (length (text_bytes item)) :: int32) = length (text_bytes item)"
+    using small by (intro unat_of_nat_int32) simp
+  have not_null: "(of_nat (length (text_bytes item)) :: int32) \<noteq> - 1"
+  proof
+    assume "(of_nat (length (text_bytes item)) :: int32) = - 1"
+    then have "unat (of_nat (length (text_bytes item)) :: int32) = unat (- 1 :: int32)"
+      by simp
+    moreover have "unat (- 1 :: int32) = 4294967295"
+      by eval
+    ultimately show False
+      using count small by simp
+  qed
+  show ?thesis
+    using Some small count not_null read_int_roundtrip[of "of_nat (length (text_bytes item))"]
+    by (simp add: read_optional_text_def read_text_body_def optional_text_spec_def text_spec_def
+        text_byte_length)
+qed
+
+text \<open>
+  \<open>readText(length)\<close> allocates its \<open>byte[length]\<close> before it reads the bytes, and, unlike
+  \<open>readString\<close>, which goes through \<open>readArraySize\<close> and \<open>ensureCanReadBytes\<close>, never checks that the
+  stream has them. With the bytes \<open>7F FF FF FF\<close> and nothing after, \<open>readText\<close> allocates 2147483647 bytes
+  and only then fails.
+\<close>
+
+definition read_text_allocation :: "byte list \<Rightarrow> nat option" where
+  "read_text_allocation bytes =
+    (case read_int bytes of
+      None \<Rightarrow> None
+    | Some (byte_count, _) \<Rightarrow> (if 2 ^ 31 \<le> unat byte_count then None else Some (unat byte_count)))"
+
+theorem read_text_allocates_before_checking:
+  "read_text_allocation [0x7F, 0xFF, 0xFF, 0xFF] = Some 2147483647"
+  "read_text [0x7F, 0xFF, 0xFF, 0xFF] = None"
+  by (simp_all add: read_text_allocation_def read_text_def read_text_body_def read_int_def
+      int_of_bytes_be_def)
+
+subsection \<open>How a Text differs from a String on the wire\<close>
+
+text \<open>
+  \<open>writeString\<close> writes a surrogate pair as two three-byte sequences and an unpaired surrogate as itself.
+  \<open>writeText\<close> writes the pair as one four-byte sequence and replaces the unpaired surrogate with U+FFFD.
+  So the same Java string is written differently, and a \<open>Text\<close> loses the unpaired surrogate.
+\<close>
+
+theorem text_and_string_encodings_differ:
+  "length (utf8_units [0xD83D, 0xDCA9]) = 4"
+  "length (concat (map char_utf8 [0xD83D, 0xDCA9])) = 6"
+  "utf8_units [0xDC00] = [0xEF, 0xBF, 0xBD]"
+  "string_bytes [0xDC00] = [1, 0xED, 0xB0, 0x80]"
+  by (simp_all add: utf8_units.simps pair_bytes_def surrogate_offset_def replacement_bytes_def
+      string_bytes_def length_char_utf8 char_utf8_def vint_bytes_small)
+
 end
