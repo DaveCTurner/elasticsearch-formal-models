@@ -1,0 +1,788 @@
+theory Repository_Data
+  imports Identifiers Blob_Container
+begin
+
+section \<open>Repository data and the blob layout\<close>
+
+text \<open>
+  The contents of a repository as a blob store: the names of the blobs, the parsed value of a root
+  blob (@{text RepositoryData}), and the reference graph from that value to the blobs it needs.
+  On top of the graph the theory defines @{text intact} (every blob reachable from a root blob
+  is present) and @{text restorable} (every blob a restore of a snapshot reads is present),
+  which the safety theorems are about, and the lemmas that say they survive a store that only
+  grows.
+\<close>
+
+subsection \<open>Blob names\<close>
+
+text \<open>
+  A data file of a shard snapshot. The Java names a new file @{text "__<uuid>"} when it is uploaded
+  as a blob, or @{text "v__<uuid>"} when it is virtual: its content is carried in the shard
+  snapshot's metadata and no blob is ever written for it.
+\<close>
+
+datatype data_file = Stored_file uuid | Virtual_file uuid
+
+text \<open>The UUID in a data file's name.\<close>
+
+primrec data_file_uuid :: "data_file \<Rightarrow> uuid"
+  where "data_file_uuid (Stored_file uuid) = uuid"
+  | "data_file_uuid (Virtual_file uuid) = uuid"
+
+text \<open>
+  The names of the blobs in the repository:
+
+  \<^item> @{text "index-<generation>"} in the root container (@{text "index.latest"} is not modelled);
+  \<^item> @{text "snap-<snapshot uuid>.dat"} (the @{text SnapshotInfo}) and
+    @{text "meta-<snapshot uuid>.dat"} (the global metadata) in the root container;
+  \<^item> @{text "indices/<index id>/meta-<uuid>.dat"}, the metadata of an index;
+  \<^item> under @{text "indices/<index id>/<shard id>/"}: the shard generation blob
+    @{text "index-<shard generation>"}, the shard snapshot @{text "snap-<snapshot uuid>.dat"}
+    and the data blobs @{text "__<uuid>"}.
+
+  The model gives the snapshot-level and shard-level names by the snapshot id, and the others by
+  a UUID, as the Java does.
+\<close>
+
+datatype blob_name =
+    Index_generation_blob generation
+  | Snapshot_info_blob snapshot_id
+  | Global_metadata_blob snapshot_id
+  | Index_metadata_blob index_id uuid
+  | Shard_generation_blob index_id shard_id uuid
+  | Shard_snapshot_blob index_id shard_id snapshot_id
+  | Data_blob index_id shard_id uuid
+
+text \<open>The UUID a blob's name contains, if it is a name generated at write time.\<close>
+
+primrec blob_uuid :: "blob_name \<Rightarrow> uuid option"
+  where "blob_uuid (Index_generation_blob generation) = None"
+  | "blob_uuid (Snapshot_info_blob snapshot) = None"
+  | "blob_uuid (Global_metadata_blob snapshot) = None"
+  | "blob_uuid (Index_metadata_blob index uuid) = Some uuid"
+  | "blob_uuid (Shard_generation_blob index shard uuid) = Some uuid"
+  | "blob_uuid (Shard_snapshot_blob index shard snapshot) = None"
+  | "blob_uuid (Data_blob index shard uuid) = Some uuid"
+
+text \<open>
+  The shard container a blob lives in, @{text "indices/<index id>/<shard id>/"}: the shard generation
+  blob, the shard snapshot blob and the data blobs of one shard. The root blobs, the root
+  metadata blobs and the index metadata blobs are in no shard container.
+\<close>
+
+primrec blob_shard :: "blob_name \<Rightarrow> (index_id \<times> shard_id) option"
+  where "blob_shard (Index_generation_blob generation) = None"
+  | "blob_shard (Snapshot_info_blob snapshot) = None"
+  | "blob_shard (Global_metadata_blob snapshot) = None"
+  | "blob_shard (Index_metadata_blob index uuid) = None"
+  | "blob_shard (Shard_generation_blob index shard uuid) = Some (index, shard)"
+  | "blob_shard (Shard_snapshot_blob index shard snapshot) = Some (index, shard)"
+  | "blob_shard (Data_blob index shard uuid) = Some (index, shard)"
+
+subsection \<open>@{text RepositoryData}\<close>
+
+text \<open>
+  The parsed value of a root @{text "index-<generation>"} blob (@{text RepositoryData.java}). The
+  generation is not a field: the blob name carries it. The fields are:
+
+  \<^item> @{text snapshots}: the snapshots;
+  \<^item> @{text snapshot_shards}: the shards each snapshot covers. The Java derives these from the
+    number of shards in the snapshot's index metadata, and the model records them here instead of
+    parsing metadata;
+  \<^item> @{text shard_generations} (@{text ShardGenerations}): the latest generation of each shard.
+    It is cumulative across snapshots;
+  \<^item> @{text index_meta_data_generations} (@{text IndexMetaDataGenerations}): the blob that holds
+    each snapshot's metadata of each of its indices. Two snapshots may share a blob. The Java maps
+    the snapshot to an identifier and the identifier to the blob's UUID, and the model maps to the
+    UUID directly.
+\<close>
+
+record repository_data =
+  snapshots :: "snapshot_id set"
+  snapshot_shards :: "snapshot_id \<Rightarrow> (index_id \<times> shard_id) set"
+  shard_generations :: "index_id \<Rightarrow> shard_id \<Rightarrow> shard_generation option"
+  index_meta_data_generations :: "snapshot_id \<Rightarrow> index_id \<Rightarrow> uuid option"
+
+subsection \<open>Blob contents\<close>
+
+text \<open>
+  The content of a blob. The contents the model does not look inside are constants.
+
+  \<^item> a @{type repository_data} for @{text "index-<generation>"};
+  \<^item> @{text Snapshot_info}, @{text Global_metadata}, @{text Index_metadata}: opaque;
+  \<^item> @{text Shard_generation_content}: one entry per snapshot of the shard, keyed by the
+    snapshot's name, each holding the snapshot's data files
+    (@{text BlobStoreIndexShardSnapshots}, a list of @{text SnapshotFiles});
+  \<^item> @{text Shard_snapshot_content}: the data files of one shard snapshot
+    (@{text BlobStoreIndexShardSnapshot});
+  \<^item> @{text Data_content}: the bytes of a data blob, opaque.
+\<close>
+
+text \<open>
+  The entries of a shard generation blob (@{text BlobStoreIndexShardSnapshots}): for each snapshot
+  name the data files of that snapshot of the shard, absent for a name with no entry. The Java
+  holds a list of @{text SnapshotFiles} (name, files and shard-state identifier) and also a map
+  from file name to file info. The model keeps the entries as a map from name, because the Java
+  never lets a blob hold two entries of one name (it aborts when the name is present,
+  @{text "BlobStoreRepository.java:3586"}), and leaves out the shard-state identifier, which no
+  property here depends on. The file info map is the union of the entries' files and is derived by
+  @{text listed_files}.
+\<close>
+
+type_synonym shard_snapshot_files = "snapshot_name \<Rightarrow> data_file set option"
+
+datatype blob_content =
+    Repository_data_blob repository_data
+  | Snapshot_info
+  | Global_metadata
+  | Index_metadata
+  | Shard_generation_content shard_snapshot_files
+  | Shard_snapshot_content "data_file set"
+  | Data_content
+  | Partial_blob_content
+
+instantiation blob_content :: partial_blob
+begin
+
+definition partial_content_blob_content: "partial_content = Partial_blob_content"
+
+instance ..
+
+end
+
+lemma partial_content_simp [simp]: "partial_content = Partial_blob_content"
+  by (simp add: partial_content_blob_content)
+
+text \<open>
+  @{const Partial_blob_content} is what a write that failed part-way left under its final name
+  (@{text write_blob}, JAVA-4): no kind of blob name fits it (@{text content_fits}), so a reader
+  cannot use it, and it is not a complete blob: it is not counted among the present blobs.
+\<close>
+
+type_synonym repository_blob_store = "(blob_name, blob_content) blob_store"
+
+text \<open>
+  The data files that any entry of a shard generation blob lists: the files the blob knows. A
+  file may be reused by a new snapshot if it is listed by any entry.
+\<close>
+
+definition listed_files :: "shard_snapshot_files \<Rightarrow> data_file set"
+  where "listed_files entries = {file. \<exists>name files. entries name = Some files \<and> file \<in> files}"
+
+text \<open>
+  The blob with one snapshot's entry added (@{text BlobStoreIndexShardSnapshots.withAddedSnapshot}).
+  The Java appends to a list, which may then hold two entries of one name. The model replaces, and
+  never adds a name that is present: the Java aborts first.
+\<close>
+
+definition with_added_snapshot ::
+  "shard_snapshot_files \<Rightarrow> snapshot_name \<Rightarrow> data_file set \<Rightarrow> shard_snapshot_files"
+  where "with_added_snapshot entries name files = entries(name \<mapsto> files)"
+
+text \<open>The entry for a snapshot's name exists and includes the given files.\<close>
+
+definition entry_includes :: "shard_snapshot_files \<Rightarrow> snapshot_name \<Rightarrow> data_file set \<Rightarrow> bool"
+  where "entry_includes entries name files =
+    (\<exists>listed. entries name = Some listed \<and> files \<subseteq> listed)"
+
+lemma entry_includes_listed: "entry_includes entries name files \<Longrightarrow> files \<subseteq> listed_files entries"
+  by (auto simp: entry_includes_def listed_files_def)
+
+lemma listed_files_empty [simp]: "listed_files Map.empty = {}"
+  by (simp add: listed_files_def)
+
+lemma listed_files_no_entries [simp]: "listed_files (\<lambda>name. None) = {}"
+  by (simp add: listed_files_def)
+
+lemma listed_files_with_added_snapshot_files:
+  "files \<subseteq> listed_files (with_added_snapshot entries name files)"
+  by (auto simp: listed_files_def with_added_snapshot_def)
+
+lemma listed_files_with_added_snapshot_subset:
+  "listed_files (with_added_snapshot entries name files) \<subseteq> listed_files entries \<union> files"
+  by (auto simp: listed_files_def with_added_snapshot_def split: if_splits)
+
+text \<open>
+  The kind of content a blob name holds. A partial blob (@{const Partial_blob_content}) is the
+  content that a failed write left under a name, whatever the name: it fits every name, as the
+  kind of the content it should have had is lost, and it is never read as one (it is not present,
+  @{text present_blobs}).
+\<close>
+
+definition content_fits :: "blob_name \<Rightarrow> blob_content \<Rightarrow> bool"
+  where "content_fits blob_name content =
+    (content = Partial_blob_content
+     \<or> (case blob_name of
+         Index_generation_blob generation \<Rightarrow>
+           (case content of Repository_data_blob repository_data \<Rightarrow> True | _ \<Rightarrow> False)
+       | Snapshot_info_blob snapshot \<Rightarrow> content = Snapshot_info
+       | Global_metadata_blob snapshot \<Rightarrow> content = Global_metadata
+       | Index_metadata_blob index uuid \<Rightarrow> content = Index_metadata
+       | Shard_generation_blob index shard uuid \<Rightarrow>
+           (case content of Shard_generation_content entries \<Rightarrow> True | _ \<Rightarrow> False)
+       | Shard_snapshot_blob index shard snapshot \<Rightarrow>
+           (case content of Shard_snapshot_content files \<Rightarrow> True | _ \<Rightarrow> False)
+       | Data_blob index shard uuid \<Rightarrow> content = Data_content))"
+
+subsection \<open>The reference graph\<close>
+
+text \<open>
+  The names of the complete blobs a store holds: a blob that a failed write left partial is under
+  its name but is not present. A blob is referenced only after its writer was told success, so
+  the references of the model are to present blobs.
+\<close>
+
+definition present_blobs :: "('name, 'content::partial_blob) blob_store \<Rightarrow> 'name set"
+  where "present_blobs repository_store =
+    {blob_name. repository_store blob_name \<noteq> None
+     \<and> repository_store blob_name \<noteq> Some partial_content}"
+
+text \<open>
+  The names of every blob a store holds, complete or partial: what a listing of a container finds.
+\<close>
+
+definition stored_blobs :: "('name, 'content) blob_store \<Rightarrow> 'name set"
+  where "stored_blobs repository_store = {blob_name. repository_store blob_name \<noteq> None}"
+
+lemma present_blobs_stored: "present_blobs repository_store \<subseteq> stored_blobs repository_store"
+  by (auto simp: present_blobs_def stored_blobs_def)
+
+text \<open>The stored data blobs of a set of data files, which are the non-virtual ones.\<close>
+
+definition stored_data_blobs :: "index_id \<Rightarrow> shard_id \<Rightarrow> data_file set \<Rightarrow> blob_name set"
+  where "stored_data_blobs index shard files = {Data_blob index shard uuid | uuid. Stored_file uuid \<in> files}"
+
+text \<open>
+  The blobs a blob names in its content: a shard generation blob and a shard snapshot name the
+  data blobs they list. Virtual files have no blob. The blob is read from the store, so a missing
+  blob names nothing.
+\<close>
+
+definition blob_children :: "repository_blob_store \<Rightarrow> blob_name \<Rightarrow> blob_name set"
+  where "blob_children repository_store blob_name =
+    (case blob_name of
+       Shard_generation_blob index shard uuid \<Rightarrow>
+         (case repository_store blob_name of
+            Some (Shard_generation_content entries) \<Rightarrow>
+              stored_data_blobs index shard (listed_files entries)
+          | _ \<Rightarrow> {})
+     | Shard_snapshot_blob index shard snapshot \<Rightarrow>
+         (case repository_store blob_name of
+            Some (Shard_snapshot_content files) \<Rightarrow> stored_data_blobs index shard files
+          | _ \<Rightarrow> {})
+     | _ \<Rightarrow> {})"
+
+text \<open>
+  A shard blob names data blobs of its own shard only. A data file that a shard snapshot reuses
+  from the history it read is therefore a blob of the same shard container, and no shard's blobs
+  can name another shard's.
+\<close>
+
+lemma blob_children_own_shard:
+  assumes "blob_shard parent = Some key"
+    and "child \<in> blob_children repository_store parent"
+  shows "blob_shard child = Some key"
+  using assms
+  by (cases parent)
+    (auto simp: blob_children_def stored_data_blobs_def split: option.splits blob_content.splits)
+
+text \<open>The blobs a snapshot's own metadata blobs: the root and index metadata.\<close>
+
+definition snapshot_metadata_blobs :: "snapshot_id \<Rightarrow> (index_id \<Rightarrow> uuid option) \<Rightarrow> blob_name set"
+  where "snapshot_metadata_blobs snapshot metas =
+    {Snapshot_info_blob snapshot, Global_metadata_blob snapshot}
+    \<union> {Index_metadata_blob index uuid | index uuid. metas index = Some uuid}"
+
+text \<open>
+  The content a finalizing master writes for each of the snapshot's metadata blobs. The model
+  does not look inside any of them.
+\<close>
+
+definition metadata_blob_content :: "blob_name \<Rightarrow> blob_content"
+  where "metadata_blob_content blob_name =
+    (case blob_name of
+       Global_metadata_blob snapshot \<Rightarrow> Global_metadata
+     | Index_metadata_blob index uuid \<Rightarrow> Index_metadata
+     | _ \<Rightarrow> Snapshot_info)"
+
+lemma metadata_blob_content_complete [simp]:
+  "metadata_blob_content blob_name \<noteq> Partial_blob_content"
+  by (simp add: metadata_blob_content_def split: blob_name.splits)
+
+lemma snapshot_metadata_blobs_not_root:
+  "blob_name \<in> snapshot_metadata_blobs snapshot metas \<Longrightarrow> blob_name \<noteq> Index_generation_blob generation"
+  by (auto simp: snapshot_metadata_blobs_def)
+
+lemma metadata_blob_content_fits:
+  "blob_name \<in> snapshot_metadata_blobs snapshot metas
+    \<Longrightarrow> content_fits blob_name (metadata_blob_content blob_name)"
+  by (auto simp: snapshot_metadata_blobs_def metadata_blob_content_def content_fits_def)
+
+text \<open>The shard-level blobs a snapshot's successful shards wrote.\<close>
+
+definition snapshot_shard_blobs ::
+  "snapshot_id \<Rightarrow> (index_id \<times> shard_id \<Rightarrow> shard_generation option) \<Rightarrow> blob_name set"
+  where "snapshot_shard_blobs snapshot generations =
+    {Shard_snapshot_blob index shard snapshot | index shard. generations (index, shard) \<noteq> None}
+    \<union> {Shard_generation_blob index shard uuid
+       | index shard uuid. generations (index, shard) = Some (Shard_generation uuid)}"
+
+text \<open>
+  The blobs a @{type repository_data} names directly, for one snapshot: its root metadata, its
+  index metadata and its shard snapshots.
+\<close>
+
+definition snapshot_references :: "repository_data \<Rightarrow> snapshot_id \<Rightarrow> blob_name set"
+  where "snapshot_references repository_data snapshot =
+    {Snapshot_info_blob snapshot, Global_metadata_blob snapshot}
+    \<union> {Index_metadata_blob index uuid
+       | index uuid. index_meta_data_generations repository_data snapshot index = Some uuid}
+    \<union> {Shard_snapshot_blob index shard snapshot
+       | index shard. (index, shard) \<in> snapshot_shards repository_data snapshot}"
+
+text \<open>
+  The shard generation blobs a @{type repository_data} names. A shard has exactly one reachable
+  shard generation blob, the latest, which is why they are not per snapshot.
+\<close>
+
+definition shard_generation_blobs :: "repository_data \<Rightarrow> blob_name set"
+  where "shard_generation_blobs repository_data =
+    {Shard_generation_blob index shard uuid
+     | index shard uuid. shard_generations repository_data index shard = Some (Shard_generation uuid)}"
+
+definition referenced_blobs :: "repository_data \<Rightarrow> blob_name set"
+  where "referenced_blobs repository_data =
+    (\<Union>snapshot \<in> snapshots repository_data. snapshot_references repository_data snapshot)
+    \<union> shard_generation_blobs repository_data"
+
+text \<open>A set of blobs together with the data blobs their contents name.\<close>
+
+definition blob_closure :: "repository_blob_store \<Rightarrow> blob_name set \<Rightarrow> blob_name set"
+  where "blob_closure repository_store roots = roots \<union> (\<Union>root \<in> roots.
+                                                                    blob_children
+                                                                    repository_store
+                                                                    root)"
+
+text \<open>
+  The blobs a single snapshot references, with the data blobs of its shards. The reference graph
+  has depth two, so one step of @{const blob_children} gives the closure.
+\<close>
+
+definition snapshot_blobs :: "repository_blob_store \<Rightarrow> repository_data \<Rightarrow> snapshot_id \<Rightarrow> blob_name set"
+  where "snapshot_blobs repository_store repository_data snapshot =
+    blob_closure repository_store (snapshot_references repository_data snapshot)"
+
+text \<open>
+  The closure of the reference graph from a @{type repository_data}, which depends on the store
+  because the contents of the shard blobs name further blobs.
+\<close>
+
+definition reachable_blobs :: "repository_blob_store \<Rightarrow> repository_data \<Rightarrow> blob_name set"
+  where "reachable_blobs repository_store repository_data =
+    blob_closure repository_store (referenced_blobs repository_data)"
+
+text \<open>The empty @{type repository_data}.\<close>
+
+definition empty_repository_data :: repository_data
+  where "empty_repository_data =
+    \<lparr>
+      snapshots                   = {},
+      snapshot_shards             = \<lambda>snapshot. {},
+      shard_generations           = \<lambda>index shard. None,
+      index_meta_data_generations = \<lambda>snapshot index. None
+    \<rparr>"
+
+lemma reachable_blobs_empty: "reachable_blobs repository_store empty_repository_data = {}"
+  by (simp add: reachable_blobs_def blob_closure_def referenced_blobs_def
+      shard_generation_blobs_def empty_repository_data_def)
+
+subsection \<open>@{text RepositoryData.addSnapshot}\<close>
+
+text \<open>
+  The @{type repository_data} after a snapshot has been added (@{text "RepositoryData.java:351-402"}):
+  the snapshot with its shards and index metadata blobs, and the new shard generations replacing
+  the old ones. The Java returns the data unchanged if the snapshot is already present. The model
+  does not need that case, because a snapshot is finalized once. @{text generations} are the shard
+  generations reported by the successful shards, and @{text metas} the index metadata blob of each
+  of the snapshot's indices.
+\<close>
+
+definition add_snapshot ::
+  "snapshot_id \<Rightarrow> (index_id \<times> shard_id \<Rightarrow> shard_generation option)
+    \<Rightarrow> (index_id \<Rightarrow> uuid option) \<Rightarrow> repository_data \<Rightarrow> repository_data"
+  where "add_snapshot snapshot generations metas repository_data =
+    repository_data\<lparr>
+      snapshots                   := insert snapshot (snapshots repository_data),
+      snapshot_shards             := (snapshot_shards repository_data)
+                      (snapshot := {(index, shard). generations (index, shard) \<noteq> None}),
+      shard_generations           := (\<lambda>index shard.
+                    case generations (index, shard) of
+                      Some generation \<Rightarrow> Some generation
+                    | None \<Rightarrow> shard_generations repository_data index shard),
+      index_meta_data_generations := (index_meta_data_generations repository_data)(snapshot := metas)
+    \<rparr>"
+
+text \<open>Every blob the new data names is one the old data named or one the snapshot wrote.\<close>
+
+lemma referenced_blobs_add_snapshot:
+  "referenced_blobs (add_snapshot snapshot generations metas repository_data)
+    \<subseteq> referenced_blobs repository_data \<union> snapshot_metadata_blobs snapshot metas
+      \<union> snapshot_shard_blobs snapshot generations"
+  by (auto simp: referenced_blobs_def snapshot_references_def shard_generation_blobs_def
+      add_snapshot_def snapshot_metadata_blobs_def snapshot_shard_blobs_def split: if_splits option.splits)
+
+text \<open>
+  A @{type repository_data} keeps the snapshots of an older one: each snapshot of the older data is
+  in the newer, with the same shards and the same direct references. The older snapshots then
+  keep every blob they referenced.
+\<close>
+
+definition keeps_snapshots :: "repository_data \<Rightarrow> repository_data \<Rightarrow> bool"
+  where "keeps_snapshots old new =
+    (\<forall>other \<in> snapshots old.
+       other \<in> snapshots new
+       \<and> snapshot_shards new other = snapshot_shards old other
+       \<and> snapshot_references new other = snapshot_references old other)"
+
+text \<open>
+  Adding a snapshot whose id is new keeps every earlier snapshot. If the id were already in the
+  data, the new snapshot's shards and index metadata would replace the earlier ones.
+\<close>
+
+lemma add_snapshot_keeps_snapshots:
+  assumes "snapshot \<notin> snapshots repository_data"
+  shows "keeps_snapshots repository_data (add_snapshot snapshot generations metas repository_data)"
+  using assms
+  by (auto simp: keeps_snapshots_def add_snapshot_def snapshot_references_def)
+
+subsection \<open>Shard blobs that are complete\<close>
+
+text \<open>
+  The shard generation blob exists, lists data files, and every stored data blob it lists is
+  present.
+\<close>
+
+definition shard_generation_blob_ok ::
+  "repository_blob_store \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow> uuid \<Rightarrow> bool"
+  where "shard_generation_blob_ok repository_store index shard uuid =
+    (\<exists>entries. repository_store (Shard_generation_blob index shard uuid)
+                 = Some (Shard_generation_content entries)
+               \<and> stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs repository_store)"
+
+text \<open>The shard snapshot blob exists and every stored data blob it lists is present.\<close>
+
+definition shard_snapshot_blob_ok ::
+  "repository_blob_store \<Rightarrow> index_id \<Rightarrow> shard_id \<Rightarrow> snapshot_id \<Rightarrow> bool"
+  where "shard_snapshot_blob_ok repository_store index shard snapshot =
+    (\<exists>files. repository_store (Shard_snapshot_blob index shard snapshot) = Some (Shard_snapshot_content files)
+             \<and> stored_data_blobs index shard files \<subseteq> present_blobs repository_store)"
+
+lemma shard_generation_blob_ok_closure:
+  "shard_generation_blob_ok repository_store index shard uuid
+    \<Longrightarrow> insert (Shard_generation_blob index shard uuid)
+          (blob_children repository_store (Shard_generation_blob index shard uuid))
+        \<subseteq> present_blobs repository_store"
+  by (auto simp: shard_generation_blob_ok_def blob_children_def present_blobs_def)
+
+lemma shard_snapshot_blob_ok_closure:
+  "shard_snapshot_blob_ok repository_store index shard snapshot
+    \<Longrightarrow> insert (Shard_snapshot_blob index shard snapshot)
+          (blob_children repository_store (Shard_snapshot_blob index shard snapshot))
+        \<subseteq> present_blobs repository_store"
+  by (auto simp: shard_snapshot_blob_ok_def blob_children_def present_blobs_def)
+
+text \<open>
+  A snapshot that has been added references only present blobs, given that the old data's blobs
+  are present, the snapshot's metadata blobs are present, and its successful shards wrote
+  complete shard blobs.
+\<close>
+
+lemma reachable_blobs_add_snapshot:
+  assumes "reachable_blobs repository_store repository_data \<subseteq> present_blobs repository_store"
+    and "snapshot_metadata_blobs snapshot metas \<subseteq> present_blobs repository_store"
+    and "\<And>index shard generation.
+           generations (index, shard) = Some generation
+           \<Longrightarrow> shard_snapshot_blob_ok repository_store index shard snapshot
+             \<and> (\<forall>uuid. generation = Shard_generation uuid
+                  \<longrightarrow> shard_generation_blob_ok repository_store index shard uuid)"
+  shows "reachable_blobs repository_store (add_snapshot snapshot generations metas repository_data)
+          \<subseteq> present_blobs repository_store"
+proof
+  fix blob_name
+  assume "blob_name \<in> reachable_blobs repository_store
+                         (add_snapshot snapshot generations metas repository_data)"
+  then obtain root where
+    root: "root \<in> referenced_blobs (add_snapshot snapshot generations metas repository_data)"
+    and name: "blob_name = root \<or> blob_name \<in> blob_children repository_store root"
+    by (auto simp: reachable_blobs_def blob_closure_def)
+  from root referenced_blobs_add_snapshot
+  have "root \<in> referenced_blobs repository_data
+        \<or> root \<in> snapshot_metadata_blobs snapshot metas
+        \<or> root \<in> snapshot_shard_blobs snapshot generations"
+    by blast
+  then show "blob_name \<in> present_blobs repository_store"
+  proof (elim disjE)
+    assume "root \<in> referenced_blobs repository_data"
+    then show ?thesis
+      using assms(1) name by (auto simp: reachable_blobs_def blob_closure_def)
+  next
+    assume "root \<in> snapshot_metadata_blobs snapshot metas"
+    then show ?thesis
+      using assms(2) name
+      by (auto simp: snapshot_metadata_blobs_def blob_children_def split: blob_name.splits)
+  next
+    assume "root \<in> snapshot_shard_blobs snapshot generations"
+    then consider
+      index shard generation where "root = Shard_snapshot_blob index shard snapshot"
+        and "generations (index, shard) = Some generation"
+    | index shard uuid where "root = Shard_generation_blob index shard uuid"
+        and "generations (index, shard) = Some (Shard_generation uuid)"
+      by (auto simp: snapshot_shard_blobs_def)
+    then show ?thesis
+    proof cases
+      case (1 index shard generation)
+      from assms(3)[OF 1(2)] have "shard_snapshot_blob_ok repository_store index shard snapshot" by blast
+      from shard_snapshot_blob_ok_closure[OF this] name 1(1)
+      show ?thesis by auto
+    next
+      case (2 index shard uuid)
+      from assms(3)[OF 2(2)] have "shard_generation_blob_ok repository_store index shard uuid" by blast
+      from shard_generation_blob_ok_closure[OF this] name 2(1)
+      show ?thesis by auto
+    qed
+  qed
+qed
+
+text \<open>
+  A shard generation blob that the repository data names, whose store is intact, and whose content
+  has the right kind, is complete: it lists data files and every stored data blob it lists is
+  present.
+\<close>
+
+lemma shard_generation_blob_ok_reachable:
+  assumes "reachable_blobs repository_store repository_data \<subseteq> present_blobs repository_store"
+    and "shard_generations repository_data index shard = Some (Shard_generation uuid)"
+    and "\<forall>blob_name content. repository_store blob_name = Some content
+           \<longrightarrow> content_fits blob_name content"
+  shows "shard_generation_blob_ok repository_store index shard uuid"
+proof -
+  have root: "Shard_generation_blob index shard uuid \<in> referenced_blobs repository_data"
+    using assms(2) by (auto simp: referenced_blobs_def shard_generation_blobs_def)
+  then have present: "Shard_generation_blob index shard uuid \<in> present_blobs repository_store"
+    using assms(1) by (auto simp: reachable_blobs_def blob_closure_def)
+  then obtain content where
+    content: "repository_store (Shard_generation_blob index shard uuid) = Some content"
+    and complete: "content \<noteq> Partial_blob_content"
+    by (auto simp: present_blobs_def)
+  with assms(3) have "content_fits (Shard_generation_blob index shard uuid) content" by blast
+  then obtain entries where entries: "content = Shard_generation_content entries"
+    by (cases content) (use complete in \<open>auto simp: content_fits_def\<close>)
+  have "stored_data_blobs index shard (listed_files entries) \<subseteq> present_blobs repository_store"
+  proof
+    fix blob_name
+    assume "blob_name \<in> stored_data_blobs index shard (listed_files entries)"
+    then have "blob_name \<in> blob_children repository_store (Shard_generation_blob index shard uuid)"
+      using content entries by (simp add: blob_children_def)
+    with root assms(1) show "blob_name \<in> present_blobs repository_store"
+      by (auto simp: reachable_blobs_def blob_closure_def)
+  qed
+  with content entries show ?thesis by (auto simp: shard_generation_blob_ok_def)
+qed
+
+subsection \<open>@{text intact}\<close>
+
+text \<open>
+  The @{type repository_data} that reading the root blob of a generation returns. A repository whose
+  generation is @{const empty_repo_gen} has no root blob and reads as @{const empty_repository_data}
+  (@{text "BlobStoreRepository.getRepositoryData(long)"} returns @{text RepositoryData.EMPTY}). A
+  missing blob or a blob of the wrong kind reads as nothing.
+\<close>
+
+definition repository_data_at :: "repository_blob_store \<Rightarrow> generation \<Rightarrow> repository_data option"
+  where "repository_data_at repository_store generation =
+    (if generation = empty_repo_gen then Some empty_repository_data
+     else case repository_store (Index_generation_blob generation) of
+            Some (Repository_data_blob repository_data) \<Rightarrow> Some repository_data
+          | _ \<Rightarrow> None)"
+
+text \<open>
+  The root blob @{text "index-<generation>"} reads, and every blob it references, with the data
+  blobs they name, is present.
+\<close>
+
+definition intact :: "repository_blob_store \<Rightarrow> generation \<Rightarrow> bool"
+  where "intact repository_store generation =
+    (\<exists>repository_data.
+       repository_data_at repository_store generation = Some repository_data
+       \<and> reachable_blobs repository_store repository_data \<subseteq> present_blobs repository_store)"
+
+subsection \<open>@{text restorable}\<close>
+
+text \<open>
+  The blobs a restore of one snapshot reads are present, given the @{type repository_data} the
+  restore resolved the snapshot in. The snapshot is in the data, the blobs it references directly
+  are present (the root @{text "snap-"} and @{text "meta-"} blobs, the index metadata blobs found
+  through @{const index_meta_data_generations}), and for each of its shards the shard-level
+  @{text "snap-"} blob is present and every stored data blob it names is present. Virtual data
+  files have no blob. The shard generation blob is not read by a restore, so it is not required.
+\<close>
+
+definition restorable_data ::
+  "repository_blob_store \<Rightarrow> repository_data \<Rightarrow> snapshot_id \<Rightarrow> bool"
+  where "restorable_data repository_store repository_data snapshot =
+    (snapshot \<in> snapshots repository_data
+     \<and> snapshot_references repository_data snapshot \<subseteq> present_blobs repository_store
+     \<and> (\<forall>index shard. (index, shard) \<in> snapshot_shards repository_data snapshot
+          \<longrightarrow> shard_snapshot_blob_ok repository_store index shard snapshot))"
+
+text \<open>
+  A snapshot is restorable at a generation when it is in the data of that generation's root blob and
+  a restore resolving it there finds every blob it reads. This is a statement about the blobs: it
+  does not say that a restore succeeds (version compatibility, snapshots marked incompatible,
+  metadata transformation and the allocation of the restored shards are outside it). It differs
+  from @{const intact}, which requires the whole reference graph of the generation, including the
+  shard generation blobs and the other snapshots' blobs, to be present.
+\<close>
+
+definition restorable :: "repository_blob_store \<Rightarrow> generation \<Rightarrow> snapshot_id \<Rightarrow> bool"
+  where "restorable repository_store generation snapshot =
+    (\<exists>repository_data.
+       repository_data_at repository_store generation = Some repository_data
+       \<and> restorable_data repository_store repository_data snapshot)"
+
+text \<open>
+  An intact generation makes every snapshot in it restorable, provided every blob holds content of
+  the kind its name says, which is what lets the shard snapshot's content be read as a list of data
+  files.
+\<close>
+
+lemma intact_restorable:
+  assumes "intact repository_store generation"
+    and "repository_data_at repository_store generation = Some repository_data"
+    and "snapshot \<in> snapshots repository_data"
+    and "\<forall>blob_name content. repository_store blob_name = Some content
+           \<longrightarrow> content_fits blob_name content"
+  shows "restorable repository_store generation snapshot"
+proof -
+  from assms(1,2) have reachable:
+    "reachable_blobs repository_store repository_data \<subseteq> present_blobs repository_store"
+    by (auto simp: intact_def)
+  have references:
+    "snapshot_references repository_data snapshot \<subseteq> reachable_blobs repository_store repository_data"
+    using assms(3)
+    by (auto simp: reachable_blobs_def blob_closure_def referenced_blobs_def)
+  have "\<And>index shard. (index, shard) \<in> snapshot_shards repository_data snapshot
+          \<Longrightarrow> shard_snapshot_blob_ok repository_store index shard snapshot"
+  proof -
+    fix index shard
+    assume shard: "(index, shard) \<in> snapshot_shards repository_data snapshot"
+    then have root: "Shard_snapshot_blob index shard snapshot \<in> snapshot_references repository_data snapshot"
+      by (auto simp: snapshot_references_def)
+    with references reachable have present:
+      "Shard_snapshot_blob index shard snapshot \<in> present_blobs repository_store" by blast
+    then obtain content where
+      content: "repository_store (Shard_snapshot_blob index shard snapshot) = Some content"
+      and complete: "content \<noteq> Partial_blob_content"
+      by (auto simp: present_blobs_def)
+    with assms(4) have "content_fits (Shard_snapshot_blob index shard snapshot) content" by blast
+    then obtain files where files: "content = Shard_snapshot_content files"
+      by (cases content) (use complete in \<open>auto simp: content_fits_def\<close>)
+    have "stored_data_blobs index shard files \<subseteq> present_blobs repository_store"
+    proof
+      fix blob_name
+      assume "blob_name \<in> stored_data_blobs index shard files"
+      then have child: "blob_name \<in> blob_children repository_store (Shard_snapshot_blob
+                                                                        index
+                                                                        shard
+                                                                        snapshot)"
+        using content files by (simp add: blob_children_def)
+      have "Shard_snapshot_blob index shard snapshot \<in> referenced_blobs repository_data"
+        using root assms(3) by (auto simp: referenced_blobs_def)
+      with child reachable show "blob_name \<in> present_blobs repository_store"
+        by (auto simp: reachable_blobs_def blob_closure_def)
+    qed
+    with content files show "shard_snapshot_blob_ok repository_store index shard snapshot"
+      by (auto simp: shard_snapshot_blob_ok_def)
+  qed
+  with assms(2,3) references reachable show ?thesis
+    by (auto simp: restorable_def restorable_data_def)
+qed
+
+subsection \<open>Sanity checks\<close>
+
+text \<open>A repository with no snapshots and the empty generation is intact.\<close>
+
+lemma intact_empty_repo_gen: "intact repository_store empty_repo_gen"
+  by (simp add: intact_def repository_data_at_def reachable_blobs_empty)
+
+lemma intact_empty_repository:
+  "intact (Map.empty(Index_generation_blob 0 \<mapsto> Repository_data_blob empty_repository_data)) 0"
+  by (simp add: intact_def repository_data_at_def reachable_blobs_empty empty_repo_gen_def)
+
+text \<open>A repository with no root blob is not intact.\<close>
+
+lemma not_intact_missing_root:
+  "repository_store (Index_generation_blob generation) = None \<Longrightarrow> generation \<noteq> empty_repo_gen
+    \<Longrightarrow> \<not> intact repository_store generation"
+  by (simp add: intact_def repository_data_at_def)
+
+lemma not_intact_empty_store: "generation \<noteq> empty_repo_gen \<Longrightarrow> \<not> intact Map.empty generation"
+  by (simp add: not_intact_missing_root)
+
+text \<open>An intact generation other than the empty one has its root blob present.\<close>
+
+lemma intact_root_present:
+  "intact repository_store generation \<Longrightarrow> generation \<noteq> empty_repo_gen
+    \<Longrightarrow> repository_store (Index_generation_blob generation) \<noteq> None"
+  by (auto simp: intact_def repository_data_at_def split: option.splits blob_content.splits)
+
+text \<open>
+  A root blob can now point at a missing blob. If a snapshot's shard snapshot lists a data blob
+  that is not in the store, the generation is not intact, although the root blob and the shard
+  snapshot are present.
+\<close>
+
+lemma not_intact_missing_data_blob:
+  assumes "repository_store (Index_generation_blob generation) = Some (Repository_data_blob repository_data)"
+    and "generation \<noteq> empty_repo_gen"
+    and "snapshot \<in> snapshots repository_data"
+    and "(index, shard) \<in> snapshot_shards repository_data snapshot"
+    and "repository_store (Shard_snapshot_blob index shard snapshot) = Some (Shard_snapshot_content files)"
+    and "Stored_file uuid \<in> files"
+    and "repository_store (Data_blob index shard uuid) = None"
+  shows "\<not> intact repository_store generation"
+proof
+  assume "intact repository_store generation"
+  with assms(1,2) have "reachable_blobs repository_store repository_data \<subseteq> present_blobs repository_store"
+    by (auto simp: intact_def repository_data_at_def)
+  moreover have "Data_blob index shard uuid \<in> reachable_blobs repository_store repository_data"
+  proof -
+    have root: "Shard_snapshot_blob index shard snapshot \<in> referenced_blobs repository_data"
+      using assms(3,4) by (auto simp: referenced_blobs_def snapshot_references_def)
+    have "Data_blob index shard uuid
+            \<in> blob_children repository_store (Shard_snapshot_blob index shard snapshot)"
+      using assms(5,6) by (auto simp: blob_children_def stored_data_blobs_def)
+    with root show ?thesis by (auto simp: reachable_blobs_def blob_closure_def)
+  qed
+  ultimately show False using assms(7) by (auto simp: present_blobs_def)
+qed
+
+text \<open>The same for a missing shard generation blob that the repository data names.\<close>
+
+lemma not_intact_missing_shard_generation_blob:
+  assumes "repository_store (Index_generation_blob generation) = Some (Repository_data_blob repository_data)"
+    and "generation \<noteq> empty_repo_gen"
+    and "shard_generations repository_data index shard = Some (Shard_generation uuid)"
+    and "repository_store (Shard_generation_blob index shard uuid) = None"
+  shows "\<not> intact repository_store generation"
+proof
+  assume "intact repository_store generation"
+  with assms(1,2) have "reachable_blobs repository_store repository_data \<subseteq> present_blobs repository_store"
+    by (auto simp: intact_def repository_data_at_def)
+  moreover have "Shard_generation_blob index shard uuid \<in> reachable_blobs repository_store repository_data"
+    using assms(3)
+    by (auto simp: reachable_blobs_def blob_closure_def referenced_blobs_def shard_generation_blobs_def)
+  ultimately show False using assms(4) by (auto simp: present_blobs_def)
+qed
+
+end
