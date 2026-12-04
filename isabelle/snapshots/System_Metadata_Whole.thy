@@ -1,5 +1,5 @@
 theory System_Metadata_Whole
-  imports "Snapshots.System_Snapshot_Safety"
+  imports "Elasticsearch_Snapshots.System_Snapshot_Safety"
 begin
 
 section \<open>A snapshot with an entry has no partial metadata blob\<close>

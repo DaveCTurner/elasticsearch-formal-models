@@ -1,5 +1,5 @@
 theory System_Generation_Safety
-  imports "Snapshots.System_Restore_Safety"
+  imports "Elasticsearch_Snapshots.System_Restore_Safety"
 begin
 
 section \<open>The generations are ordered, the safe generation never decreases, and a finalized snapshot is immutable\<close>

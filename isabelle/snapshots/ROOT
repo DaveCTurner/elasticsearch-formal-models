@@ -1,4 +1,4 @@
-session Snapshots = HOL +
+session Elasticsearch_Snapshots = HOL +
   sessions "HOL-Library"
   theories
     "Identifiers"

@@ -1,5 +1,5 @@
 theory System_Sound_History_Names
-  imports "Snapshots.System_Create_Safety"
+  imports "Elasticsearch_Snapshots.System_Create_Safety"
 begin
 
 section \<open>The data at the safe generation is sound for a delete (the sound shard history, system level)\<close>

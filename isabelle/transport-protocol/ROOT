@@ -1,4 +1,4 @@
-session Transport_Protocol = HOL +
+session Elasticsearch_Transport_Protocol = HOL +
   sessions "HOL-Library"
   theories
     Stream_Encoding

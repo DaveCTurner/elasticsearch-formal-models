@@ -3,7 +3,7 @@
 Build from this directory using the shared settings.
 
 ```sh
-isabelle build -b -d . -o threads=8 -o parallel_proofs=1 -o quick_and_dirty=false Transport_Protocol
+isabelle build -b -d . -o threads=8 -o parallel_proofs=1 -o quick_and_dirty=false Elasticsearch_Transport_Protocol
 ```
 
 No single command takes more than about 3s; the

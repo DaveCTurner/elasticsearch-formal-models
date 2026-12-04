@@ -1,4 +1,4 @@
-session Zen_With_Terms = HOL +
+session Elasticsearch_Cluster_Coordination = HOL +
   sessions "HOL-Library"
   directories "Abstract" "Basics" "Java" "Java/Simulation" "Client"
   theories

@@ -1,5 +1,5 @@
 theory System_Data_Agreement
-  imports "Snapshots.System_Generation_Safety"
+  imports "Elasticsearch_Snapshots.System_Generation_Safety"
 begin
 
 section \<open>The finalize of a snapshot already in the data reads data that lists its shard generations\<close>

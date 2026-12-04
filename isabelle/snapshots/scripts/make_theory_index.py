@@ -75,7 +75,7 @@ def line_of(starts, offset):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--session", default="Snapshots")
+    parser.add_argument("--session", default="Elasticsearch_Snapshots")
     parser.add_argument("--dir", default=".", help="session directory (-d)")
     parser.add_argument("--build", action="store_true", help="rebuild the session with export_theory first")
     parser.add_argument("--out", default="doc", help="output directory")

@@ -32,7 +32,7 @@ and [DESIGN.md](DESIGN.md) for how the model is built.
 isabelle/snapshots/
   README.md               this plan, later the results and traceability tables
   JAVA_ISSUES.md          suspected and confirmed Java bugs the proofs depend on (section 4)
-  ROOT                    session Snapshots = HOL + sessions "HOL-Library", theories in dependency order
+  ROOT                    session Elasticsearch_Snapshots = HOL + sessions "HOL-Library", theories in dependency order
 
   Identifiers.thy         snapshot_id, index_id, shard_id, node_id, fresh UUID supply (A3)
   Transition_System.thy   generic locale: step relation, reachable, invariant-by-induction rule
@@ -240,7 +240,7 @@ line ranges. Search with `rg NAME doc/index` and refresh the index with
 For the `System_*` theories, start with the [system digest](doc/system-digest.md).
 
 Use the [shared `wip/` workflow](../CLAUDE.md#developing-a-new-theory-in-wip)
-with `Snapshots` as the session name. Follow the [unfinished work procedure](steps/COMMON.md#work-in-the-shared-tree-and-leave-unfinished-work-there-d45)
+with `Elasticsearch_Snapshots` as the session name. Follow the [unfinished work procedure](steps/COMMON.md#work-in-the-shared-tree-and-leave-unfinished-work-there-d45)
 if a theory still needs work.
 
 ## 3. Fidelity: how we know the model matches the code

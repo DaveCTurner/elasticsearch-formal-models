@@ -1,5 +1,5 @@
 theory System_Snapshot_Safety
-  imports "Snapshots.System_Sound_History"
+  imports "Elasticsearch_Snapshots.System_Sound_History"
 begin
 
 section \<open>The create use case at the system layer: a finalized snapshot is restorable and is never lost\<close>
