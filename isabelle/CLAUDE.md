@@ -43,10 +43,18 @@ and check that the running jEdit instance is configured for the model.
    while iterating. Start checking them only after the whole edited theory
    reports `checked`. An empty diagnostic list while checking is pending
    does not establish success.
-4. For a failed proof step, query `proof_state` with `at: "before"` to see its
-   goal and assumptions. For a slow step, look at the command range and
-   `running_ms` in `check`'s `running` list. If you abandon an attempt, cancel
-   its execution by ID and revise the proof.
+4. Start investigating the earliest reported error in the current revision
+   as soon as it appears in `check`'s diagnostics, even while later commands
+   are still running. For a failed proof step, query `proof_state` with
+   `at: "before"` to see its goal and assumptions. Apply the fix and check
+   the new revision. Use the command range and `running_ms` in `check`'s
+   `running` list to spot slow steps during both individual theory and
+   full-session checks. When a step runs for more than 5 seconds, inspect it
+   and consider reworking it. At 10 seconds or more, investigate immediately
+   and decide whether to revise it. If you abandon an attempt, cancel its
+   execution by ID and revise the proof. These thresholds do not apply to
+   `datatype` definitions, which can take longer while proving their generated
+   theorems.
 5. Once the whole theory is checked, use `save_theory` for that revision.
    If it returns `saving`, poll `read_theory` until the same revision is ready
    and clean. Resolve any disk conflict before saving.
@@ -63,9 +71,10 @@ call `check` without an `offset`. This marks all the session theories
 required, including independent theories that the one you were editing does
 not import. You can also mark them required in jEdit's **Theories** panel.
 
-Wait for all the theories to finish and resolve any errors. If you edit an
-imported theory, check its affected dependents again. Save the checked
-revisions and confirm they are clean before handing off or committing.
+Address errors as they are reported. If you edit an imported theory, check
+its affected dependents again once that theory reports `checked`. Before
+handing off or committing, confirm every theory reports `checked`, save the
+checked revisions, and confirm they are clean.
 After full-session checks, call `clear_required_theories` to return to
 perspective-based checking. This clears every Required flag in the shared
 jEdit session, including flags set manually.
