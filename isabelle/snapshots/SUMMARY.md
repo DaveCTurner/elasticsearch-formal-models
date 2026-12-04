@@ -35,7 +35,8 @@ cd isabelle/snapshots
 ```
 
 142 theories, about 2 minutes from scratch (8 threads), no warnings. Never use `-f` with a timeout (`isabelle/CLAUDE.md`). To find a definition: `grep -rn NAME doc/index`, then read that line range (`doc/theory-index.md`).
-To check that a theorem stands on nothing: a scratch theory in `wip/` with `thm_oracles Theory.name`, run with `process_theories` (`isabelle/CLAUDE.md`, 'The fast loop').
+To check a theorem's dependencies, run `thm_oracles Theory.name` in a scratch
+theory using the [shared `wip/` workflow](../CLAUDE.md#developing-a-new-theory-in-wip).
 
 ## 3. The theory session
 

@@ -11,7 +11,7 @@ The cluster coordination TLA+ model ensures the consistency of cluster state upd
 - [TLA+ specification](ZenWithTerms/tla/ZenWithTerms.tla) which has a [direct one-to-one implementation in Elasticsearch](https://github.com/elastic/elasticsearch/blob/master/server/src/main/java/org/elasticsearch/cluster/coordination/CoordinationState.java)
 - [TLC model checking configuration](ZenWithTerms/tla/ZenWithTerms.toolbox/ZenWithTerms___model.launch)
 
-The [working Isabelle model](isabelle/cluster-coordination/ROOT) covers coordination
+The [working Isabelle model](isabelle/cluster-coordination/README.md) covers coordination
 and client linearizability. The [larger Isabelle model](isabelle/cluster-coordination-everything/README.md)
 covers coordination safety and liveness.
 

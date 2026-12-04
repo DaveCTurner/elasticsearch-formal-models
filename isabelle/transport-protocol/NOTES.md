@@ -1,6 +1,11 @@
 # Transport protocol: StreamOutput / StreamInput compatibility
 
-Build: `/Applications/Isabelle2025-2.app/bin/isabelle build -d . Transport_Protocol` (no `sorry`, about 1 minute).
+Build from this directory using the shared settings.
+
+```sh
+isabelle build -b -d . -o threads=8 -o parallel_proofs=1 -o quick_and_dirty=false Transport_Protocol
+```
+
 No single command takes more than about 3s; the
 build records command timings (`-o build_timing_threshold=1.0`) if you want to check.
 Note: `-o timeout=N` limits the whole run, not each command.

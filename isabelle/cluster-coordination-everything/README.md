@@ -5,7 +5,8 @@
 Run this command from the repository root with Isabelle2025-2.
 
 ```sh
-isabelle build -D isabelle/cluster-coordination-everything -o quick_and_dirty=false
+isabelle build -b -D isabelle/cluster-coordination-everything \
+  -o threads=8 -o parallel_proofs=1 -o quick_and_dirty=false
 ```
 
 This document covers safety. Liveness is described separately in

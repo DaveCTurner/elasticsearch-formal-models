@@ -210,9 +210,6 @@ that belongs to one of these components.
   property family, `Safety.thy`) is deleted (M6.6); the tags `m2` and `m3` keep it.
   Cross-component clauses, such as the dedup-versus-delete invariant, live in the link family they belong to and
   import the component theories they mention.
-- Build from the repository root with Isabelle2025-2:
-  `isabelle build -D isabelle/snapshots -o quick_and_dirty=false`.
-  No `sorry` is allowed to be committed.
 - This is a standalone session. The [cluster coordination model's `ROOT`](../cluster-coordination/ROOT)
   is a template for the file layout. Use the [shared formatter](../scripts/format_isabelle.py)
   to format the theories.
@@ -223,6 +220,28 @@ that belongs to one of these components.
   state record to be a routine step, and failed proofs find wrong invariants. If a concurrency question needs
   exhaustive exploration, a small TLC model of just that rule set is a reasonable tool, and it can sit beside the
   Isabelle sources in `snapshots/tla/`.
+
+
+### Building and checking the snapshot session
+
+Read the [plan](README.md) and [design](DESIGN.md) before changing the model.
+The Elasticsearch source is a read-only reference. Follow the
+[shared Isabelle guide](../CLAUDE.md) and run these commands from the snapshot
+model directory before committing:
+
+```sh
+python3 -I ../scripts/format_isabelle.py *.thy
+isabelle build -b -o threads=8 -o parallel_proofs=1 -o timeout=300 -o quick_and_dirty=false -D .
+```
+
+The [theory index](doc/theory-index.md) and `doc/index/<Theory>.txt` give source
+line ranges. Search with `rg NAME doc/index` and refresh the index with
+`scripts/make_theory_index.py --build` as described in [steps/COMMON.md](steps/COMMON.md).
+For the `System_*` theories, start with the [system digest](doc/system-digest.md).
+
+Use the [shared `wip/` workflow](../CLAUDE.md#developing-a-new-theory-in-wip)
+with `Snapshots` as the session name. Follow the [unfinished work procedure](steps/COMMON.md#work-in-the-shared-tree-and-leave-unfinished-work-there-d45)
+if a theory still needs work.
 
 ## 3. Fidelity: how we know the model matches the code
 

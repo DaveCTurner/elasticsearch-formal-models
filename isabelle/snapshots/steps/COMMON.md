@@ -7,7 +7,7 @@ they point to. Do only your step. Other steps are done by other agents, in order
 ## Read first
 
 1. Your brief, `isabelle/snapshots/steps/<id>.md`.
-2. `isabelle/CLAUDE.md`: how to run Isabelle, format and build. Follow it exactly.
+2. The [shared Isabelle guide](../../CLAUDE.md) and the [snapshot build workflow](../CONVENTIONS.md#building-and-checking-the-snapshot-session).
 3. `isabelle/snapshots/README.md` sections 1 to 4 and the milestone your step belongs to
    (section 6).
 4. `isabelle/snapshots/DESIGN.md` sections 1 to 3 (rules for the model, boundaries, composition
@@ -53,8 +53,8 @@ they point to. Do only your step. Other steps are done by other agents, in order
 - **Proof effort.** If a proof is hard, first ask whether the invariant is wrong (it often is).
   If a proof of a lemma takes more than a few attempts, split the lemma. Do not weaken a headline
   theorem to make it go through: record the obstacle in `steps/<id>-notes.md` instead.
-- **Reformat, build, commit, every time.** Run the formatter and the full build as in
-  `isabelle/CLAUDE.md`. **Every successful build is followed by a commit** of the files that changed, before
+- **Reformat, build, commit, every time.** Follow the [snapshot build workflow](../CONVENTIONS.md#building-and-checking-the-snapshot-session).
+  **Every successful build is followed by a commit** of the files that changed, before
   you start the next edit. Do not accumulate several edits, theories or lemmas between commits:
   a build that passes is a checkpoint, and uncommitted work is at risk. A commit is cheap, so
   err towards more of them. The final commit of the step also contains the report.
@@ -113,8 +113,9 @@ For the System_* theories read `doc/system-digest.md` first: it says what each h
 
 ## Fast builds (D61)
 
-The full build now takes about 40 seconds with `-o threads=8 -o parallel_proofs=1 -o timeout=300` (`isabelle/CLAUDE.md` has the command, which needs `-b` so the heap is written), and a new theory can be checked in about 8 seconds with `process_theories` against the built
-heap (`isabelle/CLAUDE.md`, 'The fast loop'). Develop new theories in `wip/` (not listed in `ROOT`) with the fast loop, and run the full build before each commit. `process_theories` uses ONE thread (so a hang is the last line of the log); `threads`, `parallel_proofs` and `timeout` may differ between the tools, `quick_and_dirty=false` must always be passed and the build must use `-b` (`isabelle/CLAUDE.md`).
+Use the [shared `wip/` workflow](../../CLAUDE.md#developing-a-new-theory-in-wip) to
+check new theories against the saved heap. Run the [full snapshot build](../CONVENTIONS.md#building-and-checking-the-snapshot-session)
+before each commit.
 
 ## A WIP branch for a change that cannot be built in small green steps (D88)
 

@@ -66,7 +66,7 @@ Work through these in order of payoff, and stop when the value drops.
 - One kind of change at a time, one build, one commit. A rename is a commit, a theory split is a
   commit, a duplicate-removal is a commit. Never mix a rename with a proof rewrite. Commit after
   every successful build.
-- Run the formatter, the full build and the sorry check as in `isabelle/CLAUDE.md` before each commit.
+- Follow the [snapshot build workflow](../CONVENTIONS.md#building-and-checking-the-snapshot-session) before each commit.
 - Keep a short log of what you changed and measured as you go; it becomes the report.
 - Do not trim the earlier step reports or the plan to make them shorter. Update them only where they
   have become wrong.

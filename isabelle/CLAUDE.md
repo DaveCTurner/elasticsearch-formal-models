@@ -1,115 +1,87 @@
-# Working on the Isabelle theories
+# Working on Isabelle sessions
 
-Use Isabelle2025-2. The commands below use `isabelle` on `PATH`. On macOS the
-executable is `/Applications/Isabelle2025-2.app/bin/isabelle`.
+Use Isabelle2025-2. The commands use `isabelle` on `PATH`. On macOS the executable
+is `/Applications/Isabelle2025-2.app/bin/isabelle`.
 
-Edit the theories in place. Each model has its own `ROOT` file. From the repository
-root, build the model you are working on, for example:
+Edit theories in place. Start with the model's documentation and its `ROOT` file.
+The `session` declaration gives the session name and its parent logic. Keep
+model-specific build options and proof conventions with the model's documentation.
+
+## Building a session
+
+From the repository root, set `model_dir` to the directory containing the
+model's `ROOT` and `session` to the session name declared there. Use eight
+threads and parallel proofs for builds. The `-b` option saves the session heap
+for checking new theories.
 
 ```sh
-isabelle build -D isabelle/transport-protocol -o quick_and_dirty=false
+isabelle build -b -d "$model_dir" \
+  -o threads=8 -o parallel_proofs=1 -o quick_and_dirty=false -o skip_proofs=false \
+  "$session"
 ```
 
-`cluster-coordination` and `cluster-coordination-everything` both declare the session
-`Zen_With_Terms`. Load their session directories separately.
-
-## Naming and proof style
-
-- Follow Java names where applicable. Use `snake_case` for terms and `Camel_Case` for
-  theories and types. Give proof-only concepts descriptive names and document their definitions.
-- Use descriptive variables based on their types or roles. Avoid single-character variables
-  and Isabelle keywords such as `term` in unquoted binders.
-- If `blast` or `auto` loops on a conjunction or a large unfolded definition, extract
-  the needed conjunct or split the proof and use explicit facts.
-- Append conjuncts when existing proofs refer to them by position. Prefer named lemmas where possible.
-- Finish with a successful build with `quick_and_dirty=false` and proofs enabled. Never commit a `sorry`.
-- Keep forced rebuilds of an entire session tree separate from short timeout experiments.
-  A forced build with a short timeout can invalidate the HOL heaps.
+Add any dependency directories with additional `-d` options. Load sessions with
+the same name in separate invocations. Keep forced rebuilds of the entire
+dependency tree separate from short timeout experiments.
 
 ## Checking one theory
 
-Run from the model directory. Use the session-qualified theory name and a short
-timeout to locate slow proof steps. For example, in `cluster-coordination/`:
+For a theory already in the session, set `theory` to its declared theory name
+and `logic` to an appropriate base session for its imports, such as `HOL` or
+`HOL-Library`. Use the session-qualified name for the theory being edited.
 
 ```sh
-isabelle process_theories -d . -l HOL-Library \
-  -o threads=1 -o timeout=5 -o parallel_proofs=0 \
-  Zen_With_Terms.Invariants
+isabelle process_theories -d "$model_dir" -l "$logic" \
+  -o threads=1 -o parallel_proofs=0 -o timeout=5 -o quick_and_dirty=false \
+  "$session.$theory"
 ```
 
-Only the named theory and its dependencies are processed. Single-threaded checking
-makes it easier to find the failing command and line in the output. Use `-O` when
-you need all messages, including those from imports. If a timeout has no location,
-split the suspect proof into smaller steps. Let the current check finish before
-starting another. If you need to stop a stale Poly/ML process, stop only your own.
+This checks the named theory and the dependencies it needs beyond the base
+heap. Single-threaded checking and a short timeout help locate slow proof
+steps. Use `-O` to see messages from imported theories. If a timeout has no
+location, split the suspect proof into smaller steps and check again.
+
+## Developing a new theory in `wip/`
+
+Build the session once with the command above. Put new theories in a `wip/`
+subdirectory of the model and keep that directory out of `ROOT`. Import theories
+from the built session using qualified names such as `Session.Existing_Theory`.
+Set `wip_theory` to the new theory's declared name.
+
+```sh
+isabelle process_theories -d "$model_dir" -D "$model_dir/wip" -l "$session" \
+  -o threads=1 -o parallel_proofs=0 -o timeout=300 -o quick_and_dirty=false \
+  -O "$wip_theory"
+```
+
+This reuses the saved heap and checks the new theory. Pass more theory names
+if the new theories import one another. Run the check separately from any full
+build of the same session. If Isabelle starts rebuilding the session, its heap
+is missing or stale. After a new theory checks successfully, move it into the
+session's theory tree, add it to `ROOT`, and build the session again.
 
 ## Formatting
 
-From the repository root, pass theory files or model directories to the shared
-formatter. Directories are searched recursively. Use `--check` to report changes
-without writing them.
+Set `theory_file` to a changed theory file or a directory to search recursively.
+Pass it to the shared formatter from the repository root. Use `--check` to
+report proposed formatting changes without writing them.
 
 ```sh
-python3 -I isabelle/scripts/format_isabelle.py isabelle/cluster-coordination
-python3 -I isabelle/scripts/format_isabelle.py --check isabelle/snapshots/*.thy
+python3 -I isabelle/scripts/format_isabelle.py "$theory_file"
+python3 -I isabelle/scripts/format_isabelle.py --check "$theory_file"
 ```
 
-The formatter only changes whitespace. Review the diff and build after formatting.
+Review the whitespace diff and build the session after formatting.
 
-## Cluster coordination working model
+## Naming and proof style
 
-From `isabelle/cluster-coordination`:
-
-```sh
-python3 -I ../scripts/format_isabelle.py .
-isabelle build -o threads=1 -o timeout=60 -o quick_and_dirty=false -D .
-```
-
-For `node_linkD`, append new conjuncts so existing positional references such as
-`node_linkD(10)` still refer to the same facts. Splitting a link proof into
-`persisted_link` and `transient_link` can help keep automation bounded.
-
-## Snapshot model
-
-Start with the [plan](snapshots/README.md), [design](snapshots/DESIGN.md) and
-[conventions](snapshots/CONVENTIONS.md). Treat Elasticsearch source as read-only
-when modelling. Keep milestone history out of theory names and comments.
-
-Run these commands from `isabelle/snapshots` before committing:
-
-```sh
-python3 -I ../scripts/format_isabelle.py *.thy
-isabelle build -b -o threads=8 -o parallel_proofs=1 -o timeout=300 -o quick_and_dirty=false -D .
-```
-
-The `-b` option writes the Snapshots heap for the fast loop below. If you need a
-fresh check, rebuild the Snapshots session only. Use Nitpick and Quickcheck when
-you suspect a goal is false. The state record often falls outside their supported fragment.
-
-The [theory index](snapshots/doc/theory-index.md) and `doc/index/<Theory>.txt`
-give source line ranges. Search with `rg NAME doc/index`. Use
-`scripts/make_theory_index.py --build` to refresh them as described in
-[steps/COMMON.md](snapshots/steps/COMMON.md). For the `System_*` theories, start
-with the [system digest](snapshots/doc/system-digest.md).
-
-### The fast loop for a new theory (about 8 seconds): `process_theories` on top of the built heap
-
-Do not rebuild the whole session to check a new theory. Build the session once (see above), then check the new theory against its heap, in a directory that is NOT listed in `ROOT`
-(use `wip/`), importing the session's theories with the `Snapshots.` prefix. Use ONE thread here, so that a looping command is the last thing in the log and you can see which command it is:
-
-```sh
-timeout 300 /Applications/Isabelle2025-2.app/bin/isabelle process_theories \
-  -d . -D wip -l Snapshots \
-  -o threads=1 -o parallel_proofs=0 -o timeout=300 -o quick_and_dirty=false \
-  -O Wip_Theory 2>&1 | tail -60
-```
-
-- `theory Wip_Theory imports "Snapshots.System_Closure" begin ... end` (the heap supplies every theory of `Snapshots`, so only the new theory is checked: about 1 second plus about 7 seconds to load
-  the heap). Name several theories on the command line if they import each other. Do not filter the output hard (`tail`, not a narrow `grep`): a looping command shows as a missing `Finished`.
-- Why the `-b`: `isabelle build -b` writes the session's heap image (about 78 MB), which `process_theories -l Snapshots` loads. Without `-b` there is no heap and `process_theories` builds one (printing
-  `Building Snapshots`, 2.5 minutes at one thread). `threads`, `parallel_proofs` and `timeout` may differ freely between `build` and `process_theories`; none of them causes a rebuild (measured, D62).
-  If `process_theories` prints `Building Snapshots`, the heap is missing or stale: let it finish, or run the build command above first.
-- The heap does not exist while a full build is running (Isabelle removes it at the start), so do not run this concurrently with a build.
-- If the full build times out, it does not say which command looped: rerun the failing theory with the command above (one thread) and read the end of the log.
-- Editing a theory that is already in `Snapshots` needs the full rebuild. When a `wip/` theory builds, move it to the session directory, list it in `ROOT` and commit. An unfinished one stays in `wip/`, is committed
-  as `<step id>: WIP ...` and is listed in your hand-back (D45).
+- Follow Java names where applicable. Use `snake_case` for terms and `Camel_Case`
+  for theories and types. Give proof-only concepts descriptive names and
+  document their definitions.
+- Use descriptive variables based on their types or roles. Avoid single-character
+  variables and Isabelle keywords such as `term` in unquoted binders.
+- If `blast` or `auto` loops on a conjunction or a large unfolded definition,
+  extract the needed conjunct or split the proof and use explicit facts.
+- Append conjuncts when existing proofs refer to them by position. Prefer named
+  lemmas where possible.
+- Finish with a successful build with proofs enabled. Never commit a `sorry`.
