@@ -27,16 +27,14 @@ Every restorability statement means: the blobs a restore reads are present and w
 
 The full list, with the lifted names, is in README.md section 4 ('The headline theorems as built').
 
-## 2. How to build and check
+## 2. How to develop and verify
 
-```sh
-cd isabelle/snapshots
-/Applications/Isabelle2025-2.app/bin/isabelle build -b -o threads=8 -o parallel_proofs=1 -o timeout=300 -o quick_and_dirty=false -D .
-```
-
-142 theories, about 2 minutes from scratch (8 threads), no warnings. Never use `-f` with a timeout (`isabelle/CLAUDE.md`). To find a definition: `grep -rn NAME doc/index`, then read that line range (`doc/theory-index.md`).
-To check a theorem's dependencies, run `thm_oracles Theory.name` in a scratch
-theory using the [shared `wip/` workflow](../CLAUDE.md#developing-a-new-theory-in-wip).
+Use the [jEdit MCP workflow](../CLAUDE.md#edit-and-check-a-theory) for proof
+development in `Elasticsearch_Snapshots` and
+[verify the whole session in jEdit](../CLAUDE.md#verify-the-whole-session).
+To find a definition, use `grep -rn NAME doc/index` and read the indicated
+range. See the [theory index](doc/theory-index.md). To check a theorem's
+dependencies, evaluate `thm_oracles Theory.name` in a theory buffer in jEdit.
 
 ## 3. The theory session
 

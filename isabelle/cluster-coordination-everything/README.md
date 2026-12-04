@@ -2,12 +2,9 @@
 
 ## Verification
 
-Run this command from the repository root with Isabelle2025-2.
-
-```sh
-isabelle build -b -D isabelle/cluster-coordination-everything \
-  -o threads=8 -o parallel_proofs=1 -o quick_and_dirty=false
-```
+Use the [jEdit MCP workflow](../CLAUDE.md#edit-and-check-a-theory) for proof
+development in `Zen_With_Terms`. For full verification, use
+[the whole-session check in jEdit](../CLAUDE.md#verify-the-whole-session).
 
 This document covers safety. Liveness is described separately in
 [LIVENESS.md](LIVENESS.md).

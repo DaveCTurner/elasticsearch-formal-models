@@ -225,22 +225,20 @@ that belongs to one of these components.
 ### Building and checking the snapshot session
 
 Read the [plan](README.md) and [design](DESIGN.md) before changing the model.
-The Elasticsearch source is a read-only reference. Follow the
-[shared Isabelle guide](../CLAUDE.md) and run these commands from the snapshot
-model directory before committing:
-
-```sh
-python3 -I ../scripts/format_isabelle.py *.thy
-isabelle build -b -o threads=8 -o parallel_proofs=1 -o timeout=300 -o quick_and_dirty=false -D .
-```
+The Elasticsearch source is a read-only reference. Use the
+[jEdit MCP workflow](../CLAUDE.md#edit-and-check-a-theory) to develop proofs in
+`Elasticsearch_Snapshots`. Format saved theories with the
+[shared formatter](../CLAUDE.md#formatting), reload any files it changes, and
+[verify the whole session in jEdit](../CLAUDE.md#verify-the-whole-session)
+before committing.
 
 The [theory index](doc/theory-index.md) and `doc/index/<Theory>.txt` give source
 line ranges. Search with `rg NAME doc/index` and refresh the index with
 `scripts/make_theory_index.py --build` as described in [steps/COMMON.md](steps/COMMON.md).
 For the `System_*` theories, start with the [system digest](doc/system-digest.md).
 
-Use the [shared `wip/` workflow](../CLAUDE.md#developing-a-new-theory-in-wip)
-with `Elasticsearch_Snapshots` as the session name. Follow the [unfinished work procedure](steps/COMMON.md#work-in-the-shared-tree-and-leave-unfinished-work-there-d45)
+Develop new theories in the shared snapshot tree. Follow the
+[unfinished work procedure](steps/COMMON.md#work-in-the-shared-tree-and-leave-unfinished-work-there-d45)
 if a theory still needs work.
 
 ## 3. Fidelity: how we know the model matches the code

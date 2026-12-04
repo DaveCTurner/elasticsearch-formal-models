@@ -7,7 +7,7 @@ they point to. Do only your step. Other steps are done by other agents, in order
 ## Read first
 
 1. Your brief, `isabelle/snapshots/steps/<id>.md`.
-2. The [shared Isabelle guide](../../CLAUDE.md) and the [snapshot build workflow](../CONVENTIONS.md#building-and-checking-the-snapshot-session).
+2. The [shared Isabelle guide](../../CLAUDE.md) and the [snapshot verification workflow](../CONVENTIONS.md#building-and-checking-the-snapshot-session).
 3. `isabelle/snapshots/README.md` sections 1 to 4 and the milestone your step belongs to
    (section 6).
 4. `isabelle/snapshots/DESIGN.md` sections 1 to 3 (rules for the model, boundaries, composition
@@ -22,8 +22,8 @@ they point to. Do only your step. Other steps are done by other agents, in order
   `/Users/davidturner/src/elasticsearch-main` is read-only. It has unrelated uncommitted changes
   on a feature branch, so use the commit pinned in `isabelle/snapshots/README.md` as the reference
   and check that any Java file you rely on is unchanged from that commit.
-- **No `sorry`, no `quick_and_dirty`, no `skip_proofs`.** A step is not done until it builds
-  clean. If you cannot finish, commit nothing broken: leave the tree at the last good commit
+- **No `sorry`, no `quick_and_dirty`, no `skip_proofs`.** A step is not done until the session checks
+  cleanly in jEdit. If you cannot finish, commit nothing broken: leave the tree at the last good commit
   (`git stash` or `git checkout -- <files>` for your own uncommitted edits) and write
   `steps/<id>-notes.md` describing exactly what is stuck.
 - **Design rules from the plan apply.** Theories are the production components in
@@ -53,10 +53,10 @@ they point to. Do only your step. Other steps are done by other agents, in order
 - **Proof effort.** If a proof is hard, first ask whether the invariant is wrong (it often is).
   If a proof of a lemma takes more than a few attempts, split the lemma. Do not weaken a headline
   theorem to make it go through: record the obstacle in `steps/<id>-notes.md` instead.
-- **Reformat, build, commit, every time.** Follow the [snapshot build workflow](../CONVENTIONS.md#building-and-checking-the-snapshot-session).
-  **Every successful build is followed by a commit** of the files that changed, before
+- **Reformat, check in jEdit, and commit.** Follow the [snapshot verification workflow](../CONVENTIONS.md#building-and-checking-the-snapshot-session).
+  **Every successful session check is followed by a commit** of the files that changed, before
   you start the next edit. Do not accumulate several edits, theories or lemmas between commits:
-  a build that passes is a checkpoint, and uncommitted work is at risk. A commit is cheap, so
+  a passing session check is a checkpoint, and uncommitted work is at risk. A commit is cheap, so
   err towards more of them. The final commit of the step also contains the report.
 
 ## Commits
@@ -80,7 +80,7 @@ Write `isabelle/snapshots/steps/<id>-report.md` (under 60 lines) containing:
 - modelling decisions and abstractions, and why;
 - open questions about the Java or the plan, and any `JAVA_ISSUES.md` entries added;
 - anything the next step must know (names it should reuse, invariants it must extend);
-- the exact build command you ran and its final line of output.
+- what you checked in jEdit and the outcome. If a command-line verification was explicitly requested, record its command and final output.
 
 Your final message back to the orchestrator is at most 200 words: whether the step is done and
 committed, the commit hash, and the three most important things to know.
@@ -89,17 +89,18 @@ committed, the commit hash, and the three most important things to know.
 
 If a step is not finished, continue it under the same id (resume the same agent where possible, or start a fresh one with the same goal). Split a step only when the work has a meaningful
 subdivision with its own deliverable. **A proof of a couple of thousand lines, or a case split over thirty rules, is normal here and is never a reason to stop, defer a clause or restructure
-instead of proving.** Stop only at a genuine blocker (a false statement, a missing fact that needs a design decision, a Java question), and report it as that. A clean build is a commit point, not a stopping point.
+instead of proving.** Stop only at a genuine blocker (a false statement, a missing fact that needs a design decision, a Java question), and report it as that. A clean session check is a commit point, not a stopping point.
 
 ## Work in the shared tree, and leave unfinished work there (D45)
 
 Work in `isabelle/snapshots`, never in a scratch directory or a scratch session. The reason: if an agent gets stuck with an incomplete proof or a failing build, another agent can bring it to
 completion only if the work is in the shared path. So:
 
-- Develop proofs in real theories in this directory and check them with `process_theories -d .` or the normal build.
+- Develop proofs in real theories in this directory using the
+  [jEdit MCP workflow](../../CLAUDE.md#edit-and-check-a-theory).
 - If you must stop with a proof that does not yet build, leave it in the tree as a theory that is **not yet listed in `ROOT`** (so the build stays clean and no `sorry` enters a built theory), name it
   for what it holds (not `Dev` or `Scratch`), commit it with a message beginning `<step id>: WIP` that says which lemma fails and why, and say in your hand-back which files are unfinished.
-- A successor starts from that file: finish it, add it to `ROOT`, and commit when it builds.
+- A successor starts from that file: finish it, add it to `ROOT`, and commit once the session checks in jEdit.
 - Do not kill processes you did not start.
 
 ## The theory index (D47)
@@ -111,14 +112,14 @@ only when no other agent is building) and commit `doc/theory-index.md` and `doc/
 
 For the System_* theories read `doc/system-digest.md` first: it says what each holds and where the key definitions are.
 
-## Fast builds (D61)
+## Incremental proof checking
 
-Use the [shared `wip/` workflow](../../CLAUDE.md#developing-a-new-theory-in-wip) to
-check new theories against the saved heap. Run the [full snapshot build](../CONVENTIONS.md#building-and-checking-the-snapshot-session)
-before each commit.
+Use MCP to iterate on the theories you are editing. Before committing,
+[verify all theories listed in `ROOT` in jEdit](../../CLAUDE.md#verify-the-whole-session).
+The theory index export above is a separate operation.
 
 ## A WIP branch for a change that cannot be built in small green steps (D88)
 
 Some fault steps add a rule that breaks many theories at once: no green build exists until they are all repaired. Do NOT carry that work as a patch file. Instead: `git switch -c <step>-wip` (for example `m7-1-wip`), apply or write the change there, and **commit after every repaired theory even while the full build is red**
 (titles `<step id>: WIP ...`, saying which theories still fail). The next run, with the same step id, starts with `git switch <step>-wip` and sees exactly the failing state. When the full build is green and the reports are updated, switch back to the main branch (`2026/11/27/snapshots-model`) and `git merge --ff-only <step>-wip`
-(or `git merge` if the main branch moved), delete the WIP branch, and continue on main. The main branch always builds green. Never leave the working tree on a WIP branch without saying so in your hand-back. Use the build in the working tree (`isabelle build -b ...`) on whichever branch is checked out; remember that switching branches changes the sources, so the heap is stale: run the build after switching.
+(or `git merge` if the main branch moved), delete the WIP branch, and continue on main. The main branch always builds green. Never leave the working tree on a WIP branch without saying so in your hand-back. When switching branches, make sure jEdit has reloaded the files from the checked-out branch before checking them through MCP.

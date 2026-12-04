@@ -1,64 +1,94 @@
 # Working on Isabelle sessions
 
-Use Isabelle2025-2. The commands use `isabelle` on `PATH`. On macOS the executable
-is `/Applications/Isabelle2025-2.app/bin/isabelle`.
+Use Isabelle2025-2 and the [Isabelle/jEdit MCP server](tools/jedit-mcp/README.md)
+for theory development and verification. The server uses jEdit's live buffers
+and prover session. A proof edit is visible in jEdit immediately and can be
+checked before it is written to disk.
 
-Edit theories in place. Start with the model's documentation and its `ROOT` file.
-The `session` declaration gives the session name and its parent logic. Keep
-model-specific build options and proof conventions with the model's documentation.
+Start with the model's documentation and its `ROOT` file. The `session`
+declaration gives the session name and its parent logic. Keep model-specific
+options and proof conventions with the model's documentation.
 
-## Building a session
+## Connect to the model in jEdit
 
-From the repository root, set `model_dir` to the directory containing the
-model's `ROOT` and `session` to the session name declared there. Use eight
-threads and parallel proofs for builds. The `-b` option saves the session heap
-for checking new theories.
-
-```sh
-isabelle build -b -d "$model_dir" \
-  -o threads=8 -o parallel_proofs=1 -o quick_and_dirty=false -o skip_proofs=false \
-  "$session"
-```
-
-Add any dependency directories with additional `-d` options. Load sessions with
-the same name in separate invocations. Keep forced rebuilds of the entire
-dependency tree separate from short timeout experiments.
-
-## Checking one theory
-
-For a theory already in the session, set `theory` to its declared theory name
-and `logic` to an appropriate base session for its imports, such as `HOL` or
-`HOL-Library`. Use the session-qualified name for the theory being edited.
+Use the existing jEdit instance if it has the right session and dependencies.
+Keep continuous checking enabled. To start jEdit for a model, set `model_dir`
+to the directory containing its `ROOT` and `session` to the session declared
+there. Use Isabelle's executable on your PATH or
+`/Applications/Isabelle2025-2.app/bin/isabelle` on macOS.
 
 ```sh
-isabelle process_theories -d "$model_dir" -l "$logic" \
-  -o threads=1 -o parallel_proofs=0 -o timeout=5 -o quick_and_dirty=false \
-  "$session.$theory"
+isabelle jedit -d "$model_dir" -R "$session" \
+  -o threads=8 -o parallel_proofs=1 -o quick_and_dirty=false -o skip_proofs=false
 ```
 
-This checks the named theory and the dependencies it needs beyond the base
-heap. Single-threaded checking and a short timeout help locate slow proof
-steps. Use `-O` to see messages from imported theories. If a timeout has no
-location, split the suspect proof into smaller steps and check again.
+This loads the session's requirements and leaves its theories available for
+editing. Add a `-d` option for each additional dependency directory. Load
+models whose sessions have the same name in separate jEdit invocations.
+If the MCP tools are unavailable, follow the [plugin setup](tools/jedit-mcp/README.md#build-and-connect)
+and check that the running jEdit instance is configured for the model.
 
-## Developing a new theory in `wip/`
+## Edit and check a theory
 
-Build the session once with the command above. Put new theories in a `wip/`
-subdirectory of the model and keep that directory out of `ROOT`. Import theories
-from the built session using qualified names such as `Session.Existing_Theory`.
-Set `wip_theory` to the new theory's declared name.
+1. Use `list_theories` to see what's open. Use `open_theory` with the absolute
+   `.thy` path to open a theory or select its existing buffer.
+2. Call `read_theory` to get the current text and revision, including unsaved
+   edits. Send changes with `apply_edit` against that revision. Edit the shared
+   buffer through MCP to preserve any edits already in jEdit. If the revision
+   conflicts, reread the buffer and recompute the edits.
+3. Poll `check` for the edited theory's new revision. Pass an `offset` to
+   inspect one proof step within jEdit's checking perspective. Omit it to mark
+   the entire theory **Required**, including commands past the visible part of
+   the buffer. This leaves the cursor where it is. Keep dependents unmarked
+   while iterating. Start checking them only after the whole edited theory
+   reports `checked`. An empty diagnostic list while checking is pending
+   does not establish success.
+4. Start investigating the earliest reported error in the current revision
+   as soon as it appears in `check`'s diagnostics, even while later commands
+   are still running. For a failed proof step, query `proof_state` with
+   `at: "before"` to see its goal and assumptions. Apply the fix and check
+   the new revision. Use the command range and `running_ms` in `check`'s
+   `running` list to spot slow steps during both individual theory and
+   full-session checks. When a step runs for more than 5 seconds, inspect it
+   and consider reworking it. At 10 seconds or more, investigate immediately
+   and decide whether to revise it. If you abandon an attempt, cancel its
+   execution by ID and revise the proof. These thresholds do not apply to
+   `datatype` definitions, which can take longer while proving their generated
+   theorems.
+5. Once the whole theory is checked, use `save_theory` for that revision.
+   If it returns `saving`, poll `read_theory` until the same revision is ready
+   and clean. Resolve any disk conflict before saving.
 
-```sh
-isabelle process_theories -d "$model_dir" -D "$model_dir/wip" -l "$session" \
-  -o threads=1 -o parallel_proofs=0 -o timeout=300 -o quick_and_dirty=false \
-  -O "$wip_theory"
-```
+Keep proof attempts in the buffer while iterating. Use the
+[tool reference](tools/jedit-mcp/README.md#tools) for offset and revision rules.
 
-This reuses the saved heap and checks the new theory. Pass more theory names
-if the new theories import one another. Run the check separately from any full
-build of the same session. If Isabelle starts rebuilding the session, its heap
-is missing or stale. After a new theory checks successfully, move it into the
-session's theory tree, add it to `ROOT`, and build the session again.
+## Verify the whole session
+
+Once the edited theory reports `checked`, verify the complete session in
+jEdit. Open every theory listed in the target session's `ROOT`, including
+theories under subdirectories. For each path, read its current revision and
+call `check` without an `offset`. This marks all the session theories
+required, including independent theories that the one you were editing does
+not import. You can also mark them required in jEdit's **Theories** panel.
+
+Address errors as they are reported. If you edit an imported theory, check
+its affected dependents again once that theory reports `checked`. Before
+handing off or committing, confirm every theory reports `checked`, save the
+checked revisions, and confirm they are clean.
+After full-session checks, call `clear_required_theories` to return to
+perspective-based checking. This clears every Required flag in the shared
+jEdit session, including flags set manually.
+Use command-line verification with `isabelle build` or
+`isabelle process_theories` only when explicitly requested.
+
+## Developing a new theory in wip
+
+Follow the model's conventions for where unfinished theories live. When a
+model uses `wip/`, keep unfinished theories there and out of `ROOT`. Open
+the new theory through MCP, give it the imports it needs in the current jEdit
+session, and use the same edit and check loop. Once it checks, save it, move
+it into the model's theory tree, and add it to `ROOT`. Open it at its final
+path and verify it and its dependents in jEdit.
 
 ## Formatting
 
@@ -71,7 +101,8 @@ python3 -I isabelle/scripts/format_isabelle.py "$theory_file"
 python3 -I isabelle/scripts/format_isabelle.py --check "$theory_file"
 ```
 
-Review the whitespace diff and build the session after formatting.
+Run the formatter on saved files. Review the whitespace diff, reload any files
+it changed in jEdit, and check the resulting revisions through MCP.
 
 ## Naming and proof style
 
@@ -84,4 +115,5 @@ Review the whitespace diff and build the session after formatting.
   extract the needed conjunct or split the proof and use explicit facts.
 - Append conjuncts when existing proofs refer to them by position. Prefer named
   lemmas where possible.
-- Finish with a successful build with proofs enabled. Never commit a `sorry`.
+- Finish with the relevant theories checked in jEdit with proofs enabled.
+  Never commit a `sorry`.
