@@ -28,15 +28,16 @@ text \<open>
   The messages that nodes exchange. Each corresponds to a Java object:
   \<open>Join_Msg\<close> to \<open>Join\<close>, \<open>Publish_Msg\<close> to \<open>PublishRequest\<close>,
   \<open>Response_Msg\<close> to \<open>PublishResponse\<close> and \<open>Commit_Msg\<close> to
-  \<open>ApplyCommitRequest\<close>. The Java objects do not carry their destination, so it
-  is added here, as an address: a node together with an ephemeral ID of it. A message is delivered to a
-  node by the ephemeral ID that it was sent to, so a message that was sent to one ephemeral ID of a node never
-  reaches another (see \<open>java_ephemeral_id\<close>). A \<open>Join\<close> and a \<open>PublishResponse\<close> are votes. The receiver counts a vote
-  only if the sender is master-eligible (\<open>VoteCollection.addVote\<close>), so a vote carries the role of
-  the ephemeral ID that sent it, as the \<open>DiscoveryNode\<close> of the sender does.
+  \<open>ApplyCommitRequest\<close>. The model includes the transport destination of publications, responses
+  and commits as an address, a node together with its ephemeral ID. Delivery requires that ephemeral
+  ID to match the recipient's current one. A join vote names the candidate by persistent node ID,
+  as in \<open>Join.masterCandidateMatches\<close>, so the voter can resend the same vote to a later incarnation
+  of the candidate. A \<open>Join\<close> and a \<open>PublishResponse\<close> are votes. The receiver counts a vote only if
+  the sender is master-eligible (\<open>VoteCollection.addVote\<close>), so a vote carries the role of the
+  ephemeral ID that sent it, as the \<open>DiscoveryNode\<close> of the sender does.
 
   \<^item> \<open>Join_Msg voter voter_role candidate join_term voter_position\<close> is a vote by \<open>voter\<close> for
-    the address \<open>candidate\<close> in \<open>join_term\<close>, from last accepted position
+    the node \<open>candidate\<close> in \<open>join_term\<close>, from last accepted position
     \<open>voter_position\<close>.
   \<^item> \<open>Publish_Msg sender destination request new_value\<close> is for the address \<open>destination\<close>,
     from the address \<open>sender\<close> of the leader, which is where the response goes.
@@ -54,7 +55,7 @@ record address =
   address_ephemeral_id :: nat
 
 datatype message =
-    Join_Msg node role address nat position
+    Join_Msg node role node nat position
   | Publish_Msg address address publication cluster_state
   | Response_Msg node role address position
   | Commit_Msg node address position
@@ -93,8 +94,8 @@ text \<open>
   again (see \<open>Model\<close>). A node of any other role has \<open>None\<close>.
 
   The field \<open>ephemeral_id\<close> is the ephemeral ID of the node that this state belongs to, as a number that
-  each restart increases. Messages are addressed to an ephemeral ID, so a message that was sent to an earlier
-  ephemeral ID never reaches this one.
+  each restart increases. A publication, response or commit addressed to an earlier ephemeral ID
+  never reaches this one.
 \<close>
 
 record node_memory_state =

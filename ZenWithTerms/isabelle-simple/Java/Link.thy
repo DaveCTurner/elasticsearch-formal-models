@@ -308,7 +308,7 @@ text \<open>
 fun wire_link :: "abstract_state \<Rightarrow> message \<Rightarrow> bool" where
   "wire_link abstract_state (Join_Msg voter voter_role candidate join_term voter_position) =
     (voter_role = Master_Eligible \<longrightarrow>
-      (voter, address_node candidate, join_term, normalized voter_position) \<in> joins_sent abstract_state)"
+      (voter, candidate, join_term, normalized voter_position) \<in> joins_sent abstract_state)"
 | "wire_link abstract_state (Publish_Msg sender destination request new_value) =
     (publication_config request \<noteq> {}
      \<and> publication_previous_config request \<noteq> {}

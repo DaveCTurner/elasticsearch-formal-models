@@ -21,12 +21,13 @@ text \<open>
     gives a coordinating-only node the fix described at \<open>replaced_disk\<close>: it starts from its disk, and
     replaces its disk once, when it first commits a state. A restart reads the state back from disk.
 
-  The messages set contains every message that calls have returned. A message is addressed to a node
-  at an ephemeral ID (\<open>address\<close>), and is only delivered to the node while it has that ephemeral ID, which
-  every restart changes (\<open>java_ephemeral_id\<close>). So a message that was sent to a node before it
-  restarted is never delivered afterwards, although it stays in the set. A publication is addressed to
-  the current ephemeral ID of every node, and a commit to the ephemeral IDs that were sent the
-  publication.
+  The messages set contains every message that calls have returned. A join vote names its candidate
+  by persistent node ID. Delivery of a stored join vote after the candidate restarts represents
+  resending a cached vote to its new incarnation. The model permits this without tracking when the
+  caller resends the vote.
+  Publications, responses and commits are addressed to an ephemeral ID (\<open>address\<close>) and are only
+  delivered while the recipient has that ID. A publication is addressed to the current ephemeral ID
+  of every node, and a commit to the ephemeral IDs that were sent the publication.
 \<close>
 
 text \<open>
@@ -426,7 +427,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
             {Join_Msg
                  voter
                  (node_role voter_state)
-                 (address_of state candidate)
+                 candidate
                  new_term
                  (last_accepted_position voter_state)})"
 
@@ -649,8 +650,8 @@ text \<open>
     \<open>handleClientValue\<close>).
   \<^item> Inputs are authentic: a join, publish request, publish response or commit is
     only supplied if the corresponding message was returned by an earlier call (it is in the
-    messages), and was addressed to the ephemeral ID that the receiving node has now. The
-    network never delivers a message to a node that has restarted since the message was sent.
+    messages). A join names the receiver's persistent node ID. A publish request, publish response
+    or commit must be addressed to the receiver's current ephemeral ID.
   \<^item> A commit that reaches a leader late, for a version other than its last
     published one, is only supplied if it would change nothing, because the leader's
     last committed configuration already equals its last accepted configuration.
@@ -693,7 +694,7 @@ fun caller_contract ::
        (Java_Handle_Join voter voter_role candidate join_term voter_position)
    =
     (node_role (java_memory state candidate) = Master_Eligible
-     \<and> Join_Msg voter voter_role (address_of state candidate) join_term voter_position \<in> java_messages state)"
+     \<and> Join_Msg voter voter_role candidate join_term voter_position \<in> java_messages state)"
 | "caller_contract
        initial_configuration
        state
