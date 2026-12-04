@@ -158,7 +158,7 @@ next
       then have "\<not> (lead_three char = 0xED \<and> middle_three char AND 0x20 \<noteq> 0)"
         by (simp add: surrogate_encoding)
       with not_ascii three top plain show ?thesis
-        by (auto simp: char_utf8_shapes plus_two_three)
+        by (auto simp: char_utf8_shapes plus_two_three(2))
     qed
   next
     case two: False
@@ -170,11 +170,11 @@ next
     proof
       assume top: "drop_bit 4 (lead_two char) = 12"
       show ?thesis
-        using not_ascii two top plain by (simp add: char_utf8_shapes plus_two_three)
+        using not_ascii two top plain by (simp add: char_utf8_shapes)
     next
       assume top: "drop_bit 4 (lead_two char) = 13"
       show ?thesis
-        using not_ascii two top plain by (simp add: char_utf8_shapes plus_two_three)
+        using not_ascii two top plain by (simp add: char_utf8_shapes)
     qed
   qed
 qed
@@ -292,7 +292,7 @@ next
   proof -
     have "take (length str) (map ucast ascii @ lead # ?tail)
         = map ucast ascii @ take (Suc (length more)) (lead # ?tail)"
-      using length_str by (simp add: take_append)
+      using length_str by simp
     moreover have "first_high (map ucast ascii @ take (Suc (length more)) (lead # ?tail))
         = Some (length ascii)"
       using first_high_prefix[OF ascii_bytes_clear[OF ascii] lead_high,

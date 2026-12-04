@@ -811,7 +811,7 @@ theorem text_and_string_encodings_differ:
   "length (concat (map char_utf8 [0xD83D, 0xDCA9])) = 6"
   "utf8_units [0xDC00] = [0xEF, 0xBF, 0xBD]"
   "string_bytes [0xDC00] = [1, 0xED, 0xB0, 0x80]"
-  by (simp_all add: utf8_units.simps pair_bytes_def surrogate_offset_def replacement_bytes_def
+  by (simp_all add: pair_bytes_def surrogate_offset_def replacement_bytes_def
       string_bytes_def length_char_utf8 char_utf8_def vint_bytes_small)
 
 end

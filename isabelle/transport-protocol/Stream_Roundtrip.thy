@@ -23,7 +23,7 @@ proof (rule bit_word_eqI)
     by linarith
   then show "bit (push_bit 8 (ucast (ucast (drop_bit 8 value) :: byte)) OR (ucast (ucast value :: byte) :: char16)) n
     = bit value n"
-    by cases (auto simp: bit_simps bit_or_iff le_add_diff_inverse)
+    by cases (auto simp: bit_simps)
 qed
 
 lemma int_roundtrip:
@@ -41,7 +41,7 @@ proof (rule bit_word_eqI)
       OR push_bit 16 (ucast (ucast (drop_bit 16 value) :: byte))
       OR push_bit 8 (ucast (ucast (drop_bit 8 value) :: byte)) OR ucast (ucast value :: byte) :: int32) n
     = bit value n"
-    by cases (auto simp: bit_simps bit_or_iff le_add_diff_inverse)
+    by cases (auto simp: bit_simps)
 qed
 
 
@@ -134,7 +134,7 @@ proof (rule bit_word_eqI)
     by linarith
   then show "bit (push_bit 32 (scast (ucast (drop_bit 32 value) :: int32))
       OR (ucast (ucast value :: int32) :: int64)) n = bit value n"
-    by cases (auto simp: bit_simps bit_or_iff le_add_diff_inverse)
+    by cases (auto simp: bit_simps)
 qed
 
 theorem read_long_roundtrip: "read_long (long_be value @ rest) = Some (value, rest)"
@@ -380,67 +380,67 @@ lemma base_read_vint_dec: "base_read_vint bytes = vint_dec vint_base_last 0 byte
 proof (cases bytes)
   case Nil
   then show ?thesis
-    by (simp add: base_read_vint_def vint_base_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+    by (simp add: base_read_vint_def vint_base_last_def Let_def or.assoc)
 next
   case (Cons b0 r0)
   show ?thesis
   proof (cases "continues b0")
     case False
     with Cons show ?thesis
-      by (simp add: base_read_vint_def vint_base_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+      by (simp add: base_read_vint_def vint_base_last_def Let_def or.assoc)
   next
     case c0: True
     show ?thesis
     proof (cases r0)
       case Nil
       with Cons c0 show ?thesis
-        by (simp add: base_read_vint_def vint_base_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+        by (simp add: base_read_vint_def vint_base_last_def Let_def or.assoc)
     next
       case (Cons b1 r1)
       show ?thesis
       proof (cases "continues b1")
         case False
         with \<open>bytes = _\<close> \<open>r0 = _\<close> c0 show ?thesis
-          by (simp add: base_read_vint_def vint_base_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+          by (simp add: base_read_vint_def vint_base_last_def Let_def or.assoc)
       next
         case c1: True
         show ?thesis
         proof (cases r1)
           case Nil
           with \<open>bytes = _\<close> \<open>r0 = _\<close> c0 c1 show ?thesis
-            by (simp add: base_read_vint_def vint_base_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+            by (simp add: base_read_vint_def vint_base_last_def Let_def or.assoc)
         next
           case (Cons b2 r2)
           show ?thesis
           proof (cases "continues b2")
             case False
             with \<open>bytes = _\<close> \<open>r0 = _\<close> \<open>r1 = _\<close> c0 c1 show ?thesis
-              by (simp add: base_read_vint_def vint_base_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+              by (simp add: base_read_vint_def vint_base_last_def Let_def or.assoc)
           next
             case c2: True
             show ?thesis
             proof (cases r2)
               case Nil
               with \<open>bytes = _\<close> \<open>r0 = _\<close> \<open>r1 = _\<close> c0 c1 c2 show ?thesis
-                by (simp add: base_read_vint_def vint_base_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+                by (simp add: base_read_vint_def vint_base_last_def Let_def or.assoc)
             next
               case (Cons b3 r3)
               show ?thesis
               proof (cases "continues b3")
                 case False
                 with \<open>bytes = _\<close> \<open>r0 = _\<close> \<open>r1 = _\<close> \<open>r2 = _\<close> c0 c1 c2 show ?thesis
-                  by (simp add: base_read_vint_def vint_base_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+                  by (simp add: base_read_vint_def vint_base_last_def Let_def or.assoc)
               next
                 case c3: True
                 show ?thesis
                 proof (cases r3)
                   case Nil
                   with \<open>bytes = _\<close> \<open>r0 = _\<close> \<open>r1 = _\<close> \<open>r2 = _\<close> c0 c1 c2 c3 show ?thesis
-                    by (simp add: base_read_vint_def vint_base_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+                    by (simp add: base_read_vint_def vint_base_last_def Let_def or.assoc)
                 next
                   case (Cons b4 r4)
                   with \<open>bytes = _\<close> \<open>r0 = _\<close> \<open>r1 = _\<close> \<open>r2 = _\<close> c0 c1 c2 c3 show ?thesis
-                    by (simp add: base_read_vint_def vint_base_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+                    by (simp add: base_read_vint_def vint_base_last_def Let_def or.assoc)
                 qed
               qed
             qed
@@ -455,67 +455,67 @@ lemma buffer_read_vint_dec: "buffer_read_vint bytes = vint_dec vint_buffer_last 
 proof (cases bytes)
   case Nil
   then show ?thesis
-    by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+    by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def or.assoc)
 next
   case (Cons b0 r0)
   show ?thesis
   proof (cases "continues b0")
     case False
     with Cons show ?thesis
-      by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+      by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def or.assoc)
   next
     case c0: True
     show ?thesis
     proof (cases r0)
       case Nil
       with Cons c0 show ?thesis
-        by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+        by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def or.assoc)
     next
       case (Cons b1 r1)
       show ?thesis
       proof (cases "continues b1")
         case False
         with \<open>bytes = _\<close> \<open>r0 = _\<close> c0 show ?thesis
-          by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+          by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def or.assoc)
       next
         case c1: True
         show ?thesis
         proof (cases r1)
           case Nil
           with \<open>bytes = _\<close> \<open>r0 = _\<close> c0 c1 show ?thesis
-            by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+            by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def or.assoc)
         next
           case (Cons b2 r2)
           show ?thesis
           proof (cases "continues b2")
             case False
             with \<open>bytes = _\<close> \<open>r0 = _\<close> \<open>r1 = _\<close> c0 c1 show ?thesis
-              by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+              by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def or.assoc)
           next
             case c2: True
             show ?thesis
             proof (cases r2)
               case Nil
               with \<open>bytes = _\<close> \<open>r0 = _\<close> \<open>r1 = _\<close> c0 c1 c2 show ?thesis
-                by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+                by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def or.assoc)
             next
               case (Cons b3 r3)
               show ?thesis
               proof (cases "continues b3")
                 case False
                 with \<open>bytes = _\<close> \<open>r0 = _\<close> \<open>r1 = _\<close> \<open>r2 = _\<close> c0 c1 c2 show ?thesis
-                  by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+                  by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def or.assoc)
               next
                 case c3: True
                 show ?thesis
                 proof (cases r3)
                   case Nil
                   with \<open>bytes = _\<close> \<open>r0 = _\<close> \<open>r1 = _\<close> \<open>r2 = _\<close> c0 c1 c2 c3 show ?thesis
-                    by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+                    by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def or.assoc)
                 next
                   case (Cons b4 r4)
                   with \<open>bytes = _\<close> \<open>r0 = _\<close> \<open>r1 = _\<close> \<open>r2 = _\<close> c0 c1 c2 c3 show ?thesis
-                    by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def push_bit_or push_bit_push_bit or.assoc)
+                    by (simp add: buffer_read_vint_def vint_buffer_last_def Let_def or.assoc)
                 qed
               qed
             qed
@@ -859,7 +859,7 @@ proof (induction x arbitrary: shift accumulator rule: vlong_loop.induct)
       have "push_bit shift (x AND 0x7F OR push_bit 7 (drop_bit 7 x)) = push_bit shift x"
         by (simp only: split_seven)
       then show ?thesis
-        by (simp add: push_bit_or push_bit_push_bit or.assoc add.commute)
+        by (simp add: or.assoc add.commute)
     qed
     show ?thesis
       using large_step_long[OF large] group_continues[of "input"] low_seven_group[of "input"] room

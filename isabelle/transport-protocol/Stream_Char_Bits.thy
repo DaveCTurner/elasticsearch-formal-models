@@ -157,7 +157,7 @@ lemma lead_two_top_bits: "drop_bit 5 (lead_two char) = 6"
 
 lemma lead_two_top: "drop_bit 4 (lead_two char) = 12 \<or> drop_bit 4 (lead_two char) = 13"
   using top_class_two[of "drop_bit 4 (lead_two char)"] lead_two_top_bits
-  by (simp add: drop_bit_drop_bit)
+  by simp
 
 lemma lead_three_top: "drop_bit 4 (lead_three char) = 14"
   unfolding lead_three_def by (rule byte_eqI) (simp_all add: bit_simps)

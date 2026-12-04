@@ -133,8 +133,7 @@ proof (cases "\<exists>b0 b1 b2 b3 b4 rest. bytes = b0 # b1 # b2 # b3 # b4 # res
 next
   case False
   then show ?thesis
-    by (cases bytes; auto simp: base_read_vint_def buffer_read_vint_def Let_def read_byte_case
-        del: read_byte.simps split: list.splits)
+    by (cases bytes; auto simp: base_read_vint_def buffer_read_vint_def Let_def read_byte_case split: list.splits)
 qed
 
 subsection \<open>readString\<close>

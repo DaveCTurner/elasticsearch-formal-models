@@ -587,9 +587,9 @@ lemma fast_decode_unfold:
 proof -
   let ?lead = "window state ! offset state"
   have next1: "drop (offset state + 1) (window state) ! 0 = window state ! (offset state + 1)"
-    using assms by (simp add: nth_drop)
+    using assms by simp
   have next2: "drop (offset state + 1) (window state) ! 1 = window state ! (offset state + 2)"
-    using assms by (simp add: nth_drop)
+    using assms by simp
   show ?thesis
     by (cases rule: lead_cases[of ?lead])
       (use fast_decode.simps[of state] assms in
@@ -620,7 +620,7 @@ proof -
   have "unprocessed state = []"
     using assms by (simp add: unprocessed_def)
   then show ?thesis
-    using assms by (simp add: apply_greedy_def slow_decode.simps greedy.simps)
+    using assms by (simp add: apply_greedy_def)
 qed
 
 lemma slow_tail_one:
@@ -632,7 +632,7 @@ proof -
     using unprocessed_cons[of state] assms by simp
   show ?thesis
     by (cases rule: lead_cases[of "window state ! offset state"])
-      (simp_all add: un apply_greedy_def slow_decode.simps greedy_cons head_char_def pending_missing_def
+      (simp_all add: un apply_greedy_def greedy_cons head_char_def pending_missing_def
         assms)
 qed
 
@@ -652,7 +652,7 @@ proof -
   show ?thesis
     by (cases rule: lead_cases[of "window state ! offset state"];
         cases rule: lead_cases[of "window state ! (offset state + 1)"])
-      (simp_all add: un apply_greedy_def slow_decode.simps greedy_cons head_char_def
+      (simp_all add: un apply_greedy_def greedy_cons head_char_def
         pending_missing_def assms)
 qed
 
@@ -692,7 +692,7 @@ proof (induction "length (window state) - offset state" arbitrary: state rule: l
   proof (cases "offset state + 2 < length (window state)")
     case small: False
     then have "fast_decode state = Some state"
-      by (simp add: fast_decode.simps)
+      by simp
     then show ?thesis
       using small less.prems slow_tail by (simp add: decode_buffer_def)
   next
@@ -718,7 +718,7 @@ proof (induction "length (window state) - offset state" arbitrary: state rule: l
       have index: "offset state + width = (width - 1) + (offset state + 1)"
         using bounds by arith
       have next_un: "unprocessed ?next = drop (width - 1) ?rest"
-        by (simp add: unprocessed_def drop_drop index)
+        by (simp add: unprocessed_def index)
       have valid: "offset ?next \<le> length (window ?next)"
         using large bounds by simp
       have smaller: "length (window ?next) - offset ?next < length (window state) - offset state"
@@ -905,7 +905,7 @@ next
         \<le> length (drop (width - 1) (rest @ fresh_bytes))"
       using greedy_count[OF inner] .
     have "length (drop (width - 1) (rest @ fresh_bytes)) \<le> remaining_chars - 1"
-      using partial enough by (simp add: length_drop)
+      using partial enough by simp
     then show ?thesis
       using result inner_count assms(2)
       by (cases failed'; cases "left' = []"; simp only: if_True if_False length_Cons; arith)
@@ -997,7 +997,7 @@ proof (rule ccontr)
     by (cases "decode_chars (char_count - length (decoded state))
         (unprocessed state @ rest_of_stream state)") auto
   obtain remaining where remaining: "char_count - length (decoded state) = Suc remaining"
-    using assms(2) by (metis Suc_diff_Suc diff_Suc_Suc less_imp_Suc_add)
+    using assms(2) by (metis Suc_diff_Suc)
   have limit: "bytes_to_read char_count state \<le> min_remaining_bytes char_count state"
     by (rule bytes_to_read_le)
   show False
@@ -1069,7 +1069,7 @@ proof -
     using assms(2) by arith
   then have "drop (length window_bytes - length left) window_bytes
       = drop (length prefix) (drop start window_bytes)"
-    by (simp add: drop_drop)
+    by simp
   also have "\<dots> = left"
     using assms(1) by simp
   finally show ?thesis .

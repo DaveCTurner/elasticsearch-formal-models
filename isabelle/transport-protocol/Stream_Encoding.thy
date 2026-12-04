@@ -78,7 +78,7 @@ text \<open>
 \<close>
 
 lemma and_not_mask7: "value AND NOT (mask 7) = push_bit 7 (drop_bit 7 (value :: 'a::len word))"
-  by (intro bit_word_eqI) (auto simp: bit_simps bit_and_iff bit_not_iff bit_mask_iff)
+  by (intro bit_word_eqI) (auto simp: bit_simps)
 
 lemma and_not_127: "value AND NOT 0x7F = push_bit 7 (drop_bit 7 (value :: 'a::len word))"
 proof -
@@ -297,7 +297,7 @@ next
   proof (rule ccontr)
     assume "\<not> floor_log number < bits"
     then have "2 ^ bits \<le> (2 :: nat) ^ floor_log number"
-      by (simp add: power_increasing_iff)
+      by simp
     also have "\<dots> \<le> number"
       using False by (intro floor_log_exp2_le) simp
     finally show False
@@ -384,7 +384,7 @@ definition number_of_leading_zeros :: "'a::len word \<Rightarrow> nat" where
 lemma unat_or_one_div_two: "unat (word OR 1) div 2 = unat word div 2"
 proof -
   have "drop_bit 1 (word OR 1) = drop_bit 1 word"
-    by (simp add: drop_bit_or)
+    by simp
   then have "unat (drop_bit 1 (word OR 1)) = unat (drop_bit 1 word)"
     by simp
   then show ?thesis
