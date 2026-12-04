@@ -22,7 +22,7 @@ def poll(call, accept, timeout=20):
         time.sleep(0.15)
 
 
-def test(endpoint, theory):
+def test(endpoint, theory, test_clear_required):
     adapter = pathlib.Path(__file__).with_name("stdio.py")
     client = subprocess.Popen(
         [sys.executable, str(adapter), str(endpoint)],
@@ -47,8 +47,8 @@ def test(endpoint, theory):
         return reply["result"]
 
     def tool(name, **arguments):
-        if name != "list_theories":
-            arguments["path"] = str(theory)
+        if name not in {"list_theories", "clear_required_theories"}:
+            arguments.setdefault("path", str(theory))
         return rpc("tools/call", {"name": name, "arguments": arguments})["structuredContent"]
 
     def replace(text, buffer):
@@ -66,7 +66,7 @@ def test(endpoint, theory):
         names = {entry["name"] for entry in rpc("tools/list", {})["tools"]}
         assert names == {
             "list_theories", "open_theory", "read_theory", "apply_edit", "check",
-            "proof_state", "cancel", "save_theory",
+            "clear_required_theories", "proof_state", "cancel", "save_theory",
         }, names
 
         original = theory.read_text(encoding="utf-8")
@@ -115,6 +115,20 @@ def test(endpoint, theory):
         poll(lambda: tool("read_theory"),
              lambda reply: reply["status"] == "ready" and not reply["dirty"])
         assert theory.read_text(encoding="utf-8") == fixed
+        if test_clear_required:
+            second = theory.with_name("Mcp_Smoke_Second.thy")
+            second.write_text("theory Mcp_Smoke_Second imports Main begin end\n", encoding="utf-8")
+            tool("open_theory", path=str(second))
+            second_buffer = poll(lambda: tool("read_theory", path=str(second)),
+                                 lambda reply: reply["status"] == "ready")
+            poll(lambda: tool("check", path=str(second), revision=second_buffer["revision"]),
+                 lambda reply: reply["status"] == "checked")
+            cleared = tool("clear_required_theories")["cleared"]
+            assert {theory, second} <= {pathlib.Path(path).resolve() for path in cleared}, cleared
+            assert tool("clear_required_theories")["cleared"] == []
+            assert tool("read_theory")["revision"] == fixed_revision
+            print("Cleared Required flags in both buffers without changing the theory revision.", flush=True)
+
         unsaved = replace(fixed.replace("by simp", "by auto"), tool("read_theory"))
         external = fixed + "\n"
         time.sleep(0.02)
@@ -137,6 +151,8 @@ def test(endpoint, theory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("endpoint", type=pathlib.Path)
+    parser.add_argument("--test-clear-required", action="store_true",
+                        help="Clear Required flags. Run only in a dedicated jEdit test session.")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="jedit-mcp-smoke-") as directory:
         theory = pathlib.Path(directory).resolve() / "Mcp_Smoke.thy"
@@ -145,7 +161,7 @@ def main():
             'lemma smoke: "n + 0 = (n::nat)"\n  by (rule conjI)\n\nend\n',
             encoding="utf-8",
         )
-        test(args.endpoint, theory)
+        test(args.endpoint, theory, args.test_clear_required)
 
 
 if __name__ == "__main__":

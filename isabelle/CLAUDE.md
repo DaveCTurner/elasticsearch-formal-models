@@ -65,6 +65,8 @@ were editing does not import. You can also mark them required in jEdit's
 Wait for all the theories to finish and resolve any errors. If you edit an
 imported theory, check its affected dependents again. Save the checked
 revisions and confirm they are clean before handing off or committing.
+Use `clear_required_theories` when you want to clear all Required flags and
+return to perspective-based checking. It also clears flags set manually.
 Use command-line verification with `isabelle build` or
 `isabelle process_theories` only when explicitly requested.
 

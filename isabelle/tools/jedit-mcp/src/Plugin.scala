@@ -40,6 +40,8 @@ final class Plugin extends EBPlugin {
       "mark the theory Required in jEdit and check the whole theory.",
       List("path", "revision"), "path" -> path, "revision" -> string, "offset" -> offset,
       "slow_ms" -> integer),
+    tool("clear_required_theories", "Clear the Required flag on every loaded theory in jEdit, " +
+      "including theories without open buffers. Return the theory paths whose flags were cleared.", Nil),
     tool("proof_state", "Show proof state before or after the command at offset for this revision.",
       List("path", "revision", "offset", "at"), "path" -> path, "revision" -> string,
       "offset" -> offset, "at" -> obj("type" -> "string", "enum" -> List("before", "after"))),
@@ -130,6 +132,12 @@ final class Plugin extends EBPlugin {
 
         case "apply_edit" => withRevision(arguments)((buffer, _) => applyEdit(buffer, arguments))
         case "check" => withRevision(arguments)(check(_, _, arguments))
+
+        case "clear_required_theories" =>
+          val required = Document_Model.nodes_required().iterator.filter(_.is_theory).toList.sortBy(_.node)
+          required.foreach(name => Document_Model.node_required(name, set = false))
+          result(obj("cleared" -> required.map(_.node)))
+
         case "cancel" => withRevision(arguments)((buffer, _) => cancel(buffer, arguments))
         case "save_theory" => withRevision(arguments)((buffer, _) => save(buffer))
         case _ => error(s"Unknown tool $name")

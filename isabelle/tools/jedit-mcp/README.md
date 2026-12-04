@@ -52,6 +52,7 @@ trust with editing and evaluating Isabelle theory text in your editor session.
 | `read_theory(path)` | Read the current unsaved text, revision and dirty flag. |
 | `apply_edit(path, revision, edits)` | Replace ranges in the shared buffer. Each edit has `start`, `end` and `text`. |
 | `check(path, revision, offset?, slow_ms?)` | Read diagnostics and running steps. An offset selects the command to check. Omitting it marks the theory **Required** in jEdit so the whole theory is processed. |
+| `clear_required_theories()` | Clear every loaded theory’s **Required** flag in the shared session. Returns the paths in `cleared`. |
 | `proof_state(path, revision, offset, at)` | Read the rendered proof state before or after the selected command. `at` is `before` or `after`. |
 | `cancel(path, revision, execution)` | Request cancellation of a running execution reported by `check`. |
 | `save_theory(path, revision)` | Save the selected revision through jEdit to its original path. |
@@ -65,7 +66,11 @@ again after a `conflict` before constructing another edit.
 Checking and saving are asynchronous. Poll `check` until it reports a terminal
 status for the requested scope. Isabelle/jEdit continuous checking must be on.
 An offset query follows jEdit's current checking perspective. Use a whole-theory
-check to process a command outside that perspective. The `running` list
+check to process a command outside that perspective. After a batch of
+whole-theory checks, use `clear_required_theories` to restore normal
+perspective-based checking. This clears manual Required flags too, including
+for theories without open buffers. Theories needed by the current perspective
+or by other active jEdit features can still be checked. The `running` list
 includes source ranges, elapsed time since the plugin observed execution and a
 `slow` flag. The default threshold is 5000 ms. A long runtime can indicate a
 stuck tactic. Cancellation is explicit and affects the shared run.
@@ -93,3 +98,7 @@ slow-step reporting, cancellation and saving.
 ```sh
 python3 smoke_test.py /absolute/path/to/jedit/plugins/jedit_mcp.Plugin/endpoint
 ```
+
+In a dedicated test session, add `--test-clear-required` to exercise clearing
+the Required flags. This option clears existing Required flags for the whole
+session.
