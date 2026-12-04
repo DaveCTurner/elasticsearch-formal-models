@@ -11,6 +11,10 @@ The cluster coordination TLA+ model ensures the consistency of cluster state upd
 - [TLA+ specification](ZenWithTerms/tla/ZenWithTerms.tla) which has a [direct one-to-one implementation in Elasticsearch](https://github.com/elastic/elasticsearch/blob/master/server/src/main/java/org/elasticsearch/cluster/coordination/CoordinationState.java)
 - [TLC model checking configuration](ZenWithTerms/tla/ZenWithTerms.toolbox/ZenWithTerms___model.launch)
 
+The [working Isabelle model](isabelle/cluster-coordination/ROOT) covers coordination
+and client linearizability. The [larger Isabelle model](isabelle/cluster-coordination-everything/README.md)
+covers coordination safety and liveness.
+
 ### Data replication model
 
 The data replication TLA+ model describes the Elasticsearch [sequence number](https://github.com/elastic/elasticsearch/issues/10708) based data replication approach, implemented since Elasticsearch 6.0, which consists of two files:
@@ -36,20 +40,28 @@ The alternative cluster coordination TLA+ model consists of two files:
 
 The alternative cluster consensus Isabelle model consists of the following theories:
 
-- [Basic definitions](cluster/isabelle/Preliminaries.thy)
-- [An implementation in functional style](cluster/isabelle/Implementation.thy)
-- [An implementation in monadic style, along with a proof it's equivalent to the previous](cluster/isabelle/Monadic.thy)
-- [The proof that each slot is consistent, based on Lamport's Synod algorithm](cluster/isabelle/OneSlot.thy)
-- [The proof that the implementation ensures consistency](cluster/isabelle/Zen.thy)
+- [Basic definitions](isabelle/cluster-coordination-old/Preliminaries.thy)
+- [An implementation in functional style](isabelle/cluster-coordination-old/Implementation.thy)
+- [An implementation in monadic style, along with a proof it's equivalent to the previous](isabelle/cluster-coordination-old/Monadic.thy)
+- [The proof that each slot is consistent, based on Lamport's Synod algorithm](isabelle/cluster-coordination-old/OneSlot.thy)
+- [The proof that the implementation ensures consistency](isabelle/cluster-coordination-old/Zen.thy)
 
 ### Snapshots
 
-A planned Isabelle/HOL model of the snapshot state machine, with proofs of safety
-properties such as repository integrity and snapshot restorability. No theories exist
-yet; the directory currently holds the plan.
+An Isabelle/HOL model of the snapshot state machine, with proofs of safety
+properties such as repository integrity and snapshot restorability.
 
-- [Plan](snapshots/isabelle/README.md)
-- [Suspected Java issues found while modelling](snapshots/isabelle/JAVA_ISSUES.md)
+- [Model and plan](isabelle/snapshots/README.md)
+- [Suspected Java issues found while modelling](isabelle/snapshots/JAVA_ISSUES.md)
+
+### Transport protocol
+
+An Isabelle/HOL model of [the Elasticsearch stream format and its read/write round trips](isabelle/transport-protocol/NOTES.md).
+
+## Working with Isabelle
+
+Each model under `isabelle/` has its own session. See the [shared Isabelle guide](isabelle/CLAUDE.md)
+for build commands, proof checks and the formatter.
 
 ## How to edit/run TLA+:
 
