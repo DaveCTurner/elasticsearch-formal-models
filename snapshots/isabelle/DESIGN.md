@@ -162,6 +162,7 @@ proofs get heavy, add commutation lemmas (a fresh-name write commutes with any
 other actor's step) to justify merging steps, and only then. A step decision
 that a proof or a failure shape (17) contradicts is changed in place, like any
 other refinement.
+
 ## 4. Blob container (`Blob_Container.thy`)
 
 A map from blob path to content, with the operations of `BlobContainer`:
@@ -198,6 +199,7 @@ Then weaken in stages, proving the theorems again each time:
 Weakening one assumption at a time shows which proof steps need which store
 guarantee. The README should end up with a table of "guarantee needed vs. where
 used".
+
 ## 5. Cluster state and masters (`Cluster_State.thy`)
 
 The master's blob-store work races with other masters, so model:
@@ -229,6 +231,7 @@ The master's blob-store work races with other masters, so model:
   because it was disconnected or its shard was reassigned). Nodes can join,
   leave, crash and be disconnected, and the master reacts to node membership
   through cluster-state updates. The failure rules are in section 8.
+
 ## 6. Root-blob protocol (historical monolith theories: `Blob_Store_Repository.thy`; tag `m3`; the component theories replace them)
 
 The `writeIndexGen` protocol, abstracted over what `repository_data` contains.
@@ -295,6 +298,7 @@ This protocol is small and is proved first (README.md section 6, M1 step 2,
 for reader (a)). It
 validates the whole approach and, from M7, exercises the zombie-master
 machinery on the simplest protocol.
+
 ## 7. Shard snapshot (historical monolith theories: `Blob_Store_Repository.thy`, `Snapshot_Shards_Service.thy`; tag `m3`; the component theories replace them)
 
 The data-node steps of `BlobStoreRepository.snapshotShard`, in the order the
@@ -325,6 +329,7 @@ modified. A *referenced* shard generation blob lists only data blobs that exist.
 It is not true of every shard generation blob in the store, because step 3 puts
 the blob in place before the data blobs it lists. Deduplication (reusing a data blob named by the previous generation) is
 modelled explicitly. It is the main hazard in section 10.
+
 ## 8. Shard failure, node failure, disconnects and reassignment (historical monolith theories: `Snapshot_Shards_Service.thy`, `Snapshots_Service.thy`; tag `m3`; the component theories replace them)
 
 Shard snapshots are the part of the system most exposed to the environment, so
@@ -411,6 +416,7 @@ commit or fails the shard (checksum verification before upload). Then
 "restorable" means "restores what the commit contained". A data node that
 uploads corrupt bytes and reports success is explicitly outside the
 guarantee, and the README must say so next to the theorem.
+
 ## 9. Snapshot finalization (historical monolith theories: `Blob_Store_Repository.thy`; tag `m3`; the component theories replace them)
 
 Master-side `finalizeSnapshot` (steps/M0-java-notes.md section 2). It first
@@ -441,6 +447,7 @@ the root protocol does not imply the root blob was not written.
 The first headline theorem lands here: with a single sequential operation and
 masters that can fail over, the repository is intact at every step, and a
 finalized snapshot is restorable.
+
 ## 10. Delete, clone, cleanup, and concurrency (historical monolith theories: `Blob_Store_Repository.thy`, `Snapshots_Service.thy`; tag `m3`; the component theories replace them)
 
 This is where most of the risk and most of the value is, so the concurrent
@@ -502,6 +509,7 @@ the most time. Clone and cleanup follow at M10.
 
 We expect this layer to need ghost state. For example, each in-flight actor
 carries `blobs_still_referenceable`, the set of blobs it may still reference.
+
 ## 11. New-master takeover and generation recovery (historical monolith theories: `Snapshots_Service.thy`, `Blob_Store_Repository.thy`; tag `m3`; the component theories replace them)
 
 Zombie masters (section 5, M7) are the old master still acting. This section is the
@@ -531,6 +539,7 @@ cluster state does not know its generation.
   guarantee it needs (it is the main user of a consistent
   `list_blobs_by_prefix`). This is the case where assumption A2 alone is not
   enough, hence A8.
+
 ## 12. Restore (historical monolith theories: `Restore_Service.thy`; tag `m3`; the component theories replace them)
 
 A read-only operation (`RestoreService`, `FileRestoreContext`): choose a
@@ -624,6 +633,7 @@ Item 3 holds in the sense that the shared master and data nodes are steps of
 every entry and no proof uses a capacity fact. Item 4 is not built: registration
 is not a step, and re-registering a container that already holds blobs (cluster
 state fresh, generation unknown) is OPEN-13.
+
 ## 14. Repository format versions and rolling upgrade (all theories)
 
 The repository records a format version (`repositoryFormatIndexVersion`), and
@@ -640,6 +650,7 @@ behaviours that differ between formats and the rule for the version bump, and
 proves the headline theorems with nodes of mixed versions, and that a format
 upgrade never leaves a generation that an older, still-supported reader cannot
 use. No theory is added.
+
 ## 15. Further safety properties
 
 The headline statements `no_lost_updates`, `generation_monotonic` and
@@ -706,6 +717,7 @@ Supporting invariants (needed by the proofs anyway, so named and proved):
   counts add up. Complements `failed_shard_not_claimed`.
 - **Frame properties for read-only paths.** A read-only repository is never
   written (the `isReadOnly` checks). Restore and any reader write no blob.
+
 ## 16. Remote cluster with the repository registered read-only
 
 Another cluster can register the same repository read-only and restore from
