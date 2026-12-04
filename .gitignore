@@ -14,3 +14,4 @@
 /isabelle/cluster-coordination-old/output
 **/__pycache__/*
 **/*.bak
+.codex
