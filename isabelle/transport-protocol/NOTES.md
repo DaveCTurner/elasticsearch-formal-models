@@ -1,14 +1,9 @@
 # Transport protocol: StreamOutput / StreamInput compatibility
 
-Build from this directory using the shared settings.
-
-```sh
-isabelle build -b -d . -o threads=8 -o parallel_proofs=1 -o quick_and_dirty=false Elasticsearch_Transport_Protocol
-```
-
-No single command takes more than about 3s; the
-build records command timings (`-o build_timing_threshold=1.0`) if you want to check.
-Note: `-o timeout=N` limits the whole run, not each command.
+Develop proofs in `Elasticsearch_Transport_Protocol` using the
+[jEdit MCP workflow](../CLAUDE.md#edit-and-check-a-theory). Use `check` to
+inspect slow proof commands and
+[verify the whole session in jEdit](../CLAUDE.md#verify-the-whole-session).
 
 ## Approach
 

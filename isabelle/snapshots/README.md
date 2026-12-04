@@ -367,7 +367,8 @@ model, and then keep them true while the model grows. Every milestone from M1
 on ends with:
 
 - the headline theorems of section 4 (those whose rules exist so far) proved
-  over the current model, `isabelle build` clean, no `sorry`;
+  over the current model, with the
+  [whole session checked in jEdit](../CLAUDE.md#verify-the-whole-session) and no `sorry`;
 - the traceability table extended with the new rules;
 - a **contract review** by a fresh agent (`steps/CONTRACT-REVIEW.md`) after the code review: test the
   documents in `doc/contracts/` against what the milestone built, maintain `doc/contracts/status.md`, and propose
@@ -390,7 +391,7 @@ unit of work. Each step:
 
 - adds exactly one rule, or weakens exactly one assumption (one fault mode).
   If a step needs two, split it;
-- leaves `isabelle build` green with no `sorry`, and is a commit, so the last
+- leaves the session checked in jEdit with no `sorry`, and is a commit, so the last
   commit is always a complete smaller model and a stall costs one step;
 - proves the specific statement for the new rule first and only then folds it
   into the invariant;
