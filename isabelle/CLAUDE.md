@@ -36,12 +36,13 @@ and check that the running jEdit instance is configured for the model.
    edits. Send changes with `apply_edit` against that revision. Edit the shared
    buffer through MCP to preserve any edits already in jEdit. If the revision
    conflicts, reread the buffer and recompute the edits.
-3. Poll `check` for the new revision. Pass an `offset` to inspect one proof
-   step within jEdit's checking perspective. Omit it to mark the entire theory
-   **Required**, including commands past the visible part of the buffer. This
-   leaves the cursor where it is. Wait for `checked` or inspect the reported
-   failure. An empty diagnostic list while checking is pending does not
-   establish success.
+3. Poll `check` for the edited theory's new revision. Pass an `offset` to
+   inspect one proof step within jEdit's checking perspective. Omit it to mark
+   the entire theory **Required**, including commands past the visible part of
+   the buffer. This leaves the cursor where it is. Keep dependents unmarked
+   while iterating. Start checking them only after the whole edited theory
+   reports `checked`. An empty diagnostic list while checking is pending
+   does not establish success.
 4. For a failed proof step, query `proof_state` with `at: "before"` to see its
    goal and assumptions. For a slow step, look at the command range and
    `running_ms` in `check`'s `running` list. If you abandon an attempt, cancel
@@ -55,18 +56,19 @@ Keep proof attempts in the buffer while iterating. Use the
 
 ## Verify the whole session
 
-Verify the complete session in jEdit. Open every theory listed in the target
-session's `ROOT`, including theories under subdirectories. For each path, read
-its current revision and call `check` without an `offset`. This marks all the
-session theories required, including independent theories that the one you
-were editing does not import. You can also mark them required in jEdit's
-**Theories** panel.
+Once the edited theory reports `checked`, verify the complete session in
+jEdit. Open every theory listed in the target session's `ROOT`, including
+theories under subdirectories. For each path, read its current revision and
+call `check` without an `offset`. This marks all the session theories
+required, including independent theories that the one you were editing does
+not import. You can also mark them required in jEdit's **Theories** panel.
 
 Wait for all the theories to finish and resolve any errors. If you edit an
 imported theory, check its affected dependents again. Save the checked
 revisions and confirm they are clean before handing off or committing.
-Use `clear_required_theories` when you want to clear all Required flags and
-return to perspective-based checking. It also clears flags set manually.
+After full-session checks, call `clear_required_theories` to return to
+perspective-based checking. This clears every Required flag in the shared
+jEdit session, including flags set manually.
 Use command-line verification with `isabelle build` or
 `isabelle process_theories` only when explicitly requested.
 
