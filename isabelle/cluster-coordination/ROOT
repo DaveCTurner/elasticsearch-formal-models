@@ -10,6 +10,8 @@ session Elasticsearch_Cluster_Coordination = HOL +
     "Abstract/Commit_Safety"
     "Abstract/Current_History"
     "Java/Base"
+    "Java/Node_State"
+    "Java/Data_Paths"
     "Java/Model"
     "Java/Link"
     "Java/Copies"
