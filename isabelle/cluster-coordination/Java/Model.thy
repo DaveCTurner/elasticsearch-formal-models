@@ -450,9 +450,6 @@ text \<open>
     refuses every later write until the node restarts (\<open>Java_Fail_Write\<close>, see \<open>java_call\<close> for the change to
     Elasticsearch that this assumes). The node's other calls wait for a write that is in progress, but not for a
     write that has failed.
-  \<^item> \<open>Java_Restart_In_Write action new_role paths\<close>: a restart, with the role \<open>new_role\<close> and the paths \<open>paths\<close>, of
-    a node whose call \<open>action\<close> is writing, or has failed while writing. The paths that the write had reached hold
-    what it was writing, and the others hold what they held.
   \<^item> \<open>Java_Decommission node\<close>: the node is removed from the cluster for good. Whatever it has is gone,
     and it is never restarted.
   \<^item> \<open>Java_Claim_Persist node\<close>, \<open>Java_Persist_Term node\<close> and \<open>Java_Persist_State node\<close>: the
@@ -646,175 +643,109 @@ definition read_disk :: "path_store \<Rightarrow> data_path set \<Rightarrow> no
 text \<open>
   \<^bold>\<open>What the caller must preserve when it changes the paths of a node.\<close> The operator can remove paths, which keep
   what they held, and add paths, which may hold nothing, an older copy, or a copy that the node's own writes could
-  have produced. \<open>restart_paths_ok messages store paths acked\<close> says so: some path holds \<open>acked\<close>, the disk that the
-  node last acknowledged, and every other copy is one of the following. A node only ever has finitely many active
-  paths, so \<open>paths\<close> is finite.
+  have produced. A restart is possible at any time, whatever the node was doing: it drops the write that the node
+  was making, if any, and reads what is on the paths that it is given. \<open>restart_paths_ok initial_configuration messages store
+  paths acked\<close> says what those may hold: some path holds \<open>acked\<close>, the disk that the node last acknowledged, and
+  every copy is either strictly earlier than \<open>acked\<close> in the order of copies, or ahead of it in a way that a write of the
+  node could have left (\<open>ahead_ok\<close>). A node only ever has finitely many active paths, so \<open>paths\<close> is finite.
 
-  \<^item> It is strictly earlier in the order of copies. Its term may be ahead: the restart catches the term up.
-  \<^item> It is \<open>acked\<close> with a later term (\<open>term_successor\<close>): what a vote leaves behind.
-  \<^item> It is the disk that accepting a publish request in the term of \<open>acked\<close> makes (\<open>publish_successor\<close>), for a
-    request that was sent, from a position after the position of \<open>acked\<close>, possibly with a later term. This is what a
-    write that failed after it reached the path leaves behind, if the path was left out of a restart and is brought
-    back.
+  \<open>ahead_ok\<close> says that a copy is a base disk, with a term that is not behind the term of \<open>acked\<close> (the restart catches the
+  term up). A base disk is one of the following (\<open>ahead_base\<close>).
 
-  A restart that reads such a copy is where the node would be if the write had succeeded: the abstract node
-  catches up with it, as it does with the disk of a node that is not master-eligible. The caller may not remove every
-  path that holds \<open>acked\<close>, which loses what the node acknowledged, or add a copy that is ahead of \<open>acked\<close> in any
-  other way: the model does not follow it. Which write left a copy is not tracked, only that it is one that a
-  write could have left: commits and the initial state are not covered.
+  \<^item> \<open>acked\<close> itself, which with a later term is what a vote leaves behind.
+  \<^item> The disk that accepting a publish request in the term of \<open>acked\<close> makes, for a request that was sent, from a
+    position after the position of \<open>acked\<close>.
+  \<^item> The disk that applying a commit makes, for a commit that was sent for the accepted position of \<open>acked\<close>: the
+    committed configuration becomes the accepted one.
+  \<^item> The disk that bootstrapping makes, for a node that has no state yet: the initial value and configurations.
 
-  \<open>crash_paths_ok store paths acked written\<close> is the same for a restart after a write that failed having
-  reached some paths. The paths hold \<open>acked\<close>, the disk \<open>written\<close> that the write was making, or
-  something that is earlier than both, with a term that is not ahead, and at least one of them holds \<open>acked\<close> or
-  \<open>written\<close>. The write does not make a disk that is behind \<open>acked\<close>, in the order and in the term, which every
-  write satisfies. So the restart reads \<open>acked\<close> or \<open>written\<close> exactly, and does not have a term to catch up.
+  This is what a write that failed or was cut short leaves on a path, if the path was left out of a restart and is
+  brought back, or if the restart reads it: the abstract node catches up with it (\<open>Disk\<close>), as it does with the disk
+  of a node that is not master-eligible. The caller may not remove every path that holds \<open>acked\<close>, which loses what the
+  node acknowledged, or add a copy that is ahead of \<open>acked\<close> in any other way: the model does not follow it. For
+  instance a copy from a publication of an earlier term than the term of \<open>acked\<close>, which the node can no longer accept.
 \<close>
 
-definition term_successor :: "node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
-  "term_successor acked copy \<longleftrightarrow>
-    disk_term acked < disk_term copy \<and> copy = acked\<lparr>disk_term := disk_term copy\<rparr>"
-
-definition publish_successor :: "message set \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
-  "publish_successor messages acked copy \<longleftrightarrow>
-    (\<exists>sender destination request payload.
-       Publish_Msg sender destination request payload \<in> messages
-       \<and> position_term (publication_position request) = disk_term acked
-       \<and> \<not> (position_term (publication_position request) = position_term (disk_position acked)
-            \<and> position_version (publication_position request) \<le> position_version (disk_position acked))
-       \<and> disk_term acked \<le> disk_term copy
-       \<and> copy = \<lparr>
-         disk_term                    = disk_term copy,
-         disk_position                = publication_position request,
-         disk_value                   = payload,
-         disk_accepted_configuration  = publication_config request,
-         disk_committed_configuration = publication_previous_config request
+definition ahead_base ::
+  "config \<Rightarrow> message set \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+  "ahead_base initial_configuration messages acked base \<longleftrightarrow>
+    base = acked
+    \<or> (\<exists>sender destination request payload.
+         Publish_Msg sender destination request payload \<in> messages
+         \<and> position_term (publication_position request) = disk_term acked
+         \<and> \<not> (position_term (publication_position request) = position_term (disk_position acked)
+              \<and> position_version (publication_position request) \<le> position_version (disk_position acked))
+         \<and> base = \<lparr>
+           disk_term                    = disk_term acked,
+           disk_position                = publication_position request,
+           disk_value                   = payload,
+           disk_accepted_configuration  = publication_config request,
+           disk_committed_configuration = publication_previous_config request
+         \<rparr>)
+    \<or> (\<exists>leader destination commit_position.
+         Commit_Msg leader destination commit_position \<in> messages
+         \<and> commit_position = disk_position acked
+         \<and> position_term commit_position = disk_term acked
+         \<and> disk_accepted_configuration acked \<noteq> {}
+         \<and> disk_accepted_configuration acked \<noteq> stale_config
+         \<and> base = acked\<lparr>disk_committed_configuration := disk_accepted_configuration acked\<rparr>)
+    \<or> (disk_accepted_configuration acked = {}
+       \<and> position_term (disk_position acked) = 0
+       \<and> base = acked\<lparr>
+         disk_value                   := initial_value,
+         disk_accepted_configuration  := initial_configuration,
+         disk_committed_configuration := initial_configuration
        \<rparr>)"
 
+definition ahead_ok ::
+  "config \<Rightarrow> message set \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+  "ahead_ok initial_configuration messages acked copy \<longleftrightarrow>
+    (\<exists>base later.
+       ahead_base initial_configuration messages acked base
+       \<and> disk_term acked \<le> later
+       \<and> copy = base\<lparr>disk_term := later\<rparr>)"
+
 definition restart_paths_ok ::
-  "message set \<Rightarrow> path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state \<Rightarrow> bool" where
-  "restart_paths_ok messages store paths acked \<longleftrightarrow>
+  "config \<Rightarrow> message set \<Rightarrow> path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+  "restart_paths_ok initial_configuration messages store paths acked \<longleftrightarrow>
     finite paths
     \<and> (\<exists>path\<in>paths. store path = Some acked)
     \<and> (\<forall>path\<in>paths. \<forall>copy. store path = Some copy \<longrightarrow>
-         copy = acked
-         \<or> disk_rank copy < disk_rank acked
-         \<or> term_successor acked copy
-         \<or> publish_successor messages acked copy)"
+         disk_rank copy < disk_rank acked \<or> ahead_ok initial_configuration messages acked copy)"
 
-definition crash_paths_ok ::
-  "path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
-  "crash_paths_ok store paths acked written \<longleftrightarrow>
-    finite paths
-    \<and> disk_rank acked \<le> disk_rank written
-    \<and> disk_term acked \<le> disk_term written
-    \<and> (\<exists>path\<in>paths. store path = Some acked \<or> store path = Some written)
-    \<and> (\<forall>path\<in>paths. \<forall>copy. store path = Some copy \<longrightarrow>
-         copy = acked
-         \<or> copy = written
-         \<or> (disk_rank copy < disk_rank acked
-            \<and> disk_rank copy < disk_rank written
-            \<and> disk_term copy \<le> disk_term acked))"
-
-lemma publish_successor_raise:
-  assumes ps: "publish_successor messages acked best"
-    and le: "disk_term best \<le> later"
-  shows "publish_successor messages acked (best\<lparr>disk_term := later\<rparr>)"
+lemma ahead_ok_acked: "ahead_ok initial_configuration messages acked acked"
 proof -
-  from ps obtain sender destination request payload where
-    msg: "Publish_Msg sender destination request payload \<in> messages"
-    and same_term: "position_term (publication_position request) = disk_term acked"
-    and fresh: "\<not> (position_term (publication_position request) = position_term (disk_position acked)
-                   \<and> position_version (publication_position request) \<le> position_version (disk_position acked))"
-    and acked_le: "disk_term acked \<le> disk_term best"
-    and best_eq: "best = \<lparr>
-      disk_term                    = disk_term best,
-      disk_position                = publication_position request,
-      disk_value                   = payload,
-      disk_accepted_configuration  = publication_config request,
-      disk_committed_configuration = publication_previous_config request
-    \<rparr>"
-    unfolding publish_successor_def by blast
-  have acked_le_later: "disk_term acked \<le> later" using acked_le le by (rule order_trans)
-  have fields: "disk_position best = publication_position request"
-    "disk_value best = payload"
-    "disk_accepted_configuration best = publication_config request"
-    "disk_committed_configuration best = publication_previous_config request"
-    using arg_cong[where f = disk_position, OF best_eq] arg_cong[where f = disk_value, OF best_eq]
-      arg_cong[where f = disk_accepted_configuration, OF best_eq]
-      arg_cong[where f = disk_committed_configuration, OF best_eq]
-    by simp_all
-  show ?thesis unfolding publish_successor_def
-  proof (rule exI[where x = sender], rule exI[where x = destination], rule exI[where x = request],
-         rule exI[where x = payload], intro conjI)
-    show "Publish_Msg sender destination request payload \<in> messages" by (rule msg)
-    show "position_term (publication_position request) = disk_term acked" by (rule same_term)
-    show "\<not> (position_term (publication_position request) = position_term (disk_position acked)
-             \<and> position_version (publication_position request) \<le> position_version (disk_position acked))"
-      by (rule fresh)
-    show "disk_term acked \<le> disk_term (best\<lparr>disk_term := later\<rparr>)" using acked_le_later by simp
-    show "best\<lparr>disk_term := later\<rparr> = \<lparr>
-      disk_term                    = disk_term (best\<lparr>disk_term := later\<rparr>),
-      disk_position                = publication_position request,
-      disk_value                   = payload,
-      disk_accepted_configuration  = publication_config request,
-      disk_committed_configuration = publication_previous_config request
-    \<rparr>"
-      by (rule node_disk_state.equality) (simp_all add: fields unit_eq)
-  qed
+  have "ahead_base initial_configuration messages acked acked" unfolding ahead_base_def by simp
+  moreover have "acked = acked\<lparr>disk_term := disk_term acked\<rparr>" by simp
+  ultimately show ?thesis unfolding ahead_ok_def by blast
 qed
 
 lemma restart_paths_ok_read:
-  assumes ok: "restart_paths_ok messages store paths acked"
+  assumes ok: "restart_paths_ok initial_configuration messages store paths acked"
   assumes read: "restart_read store paths disk"
-  shows "disk = acked \<or> term_successor acked disk \<or> publish_successor messages acked disk"
+  shows "ahead_ok initial_configuration messages acked disk"
 proof -
   from ok obtain home where home: "home \<in> paths" "store home = Some acked" unfolding restart_paths_ok_def by blast
   then have acked_in: "acked \<in> path_copies store paths" unfolding path_copies_def by blast
   from read acked_in obtain best where best_in: "best \<in> path_copies store paths"
     and best_max: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> disk_rank other \<le> disk_rank best"
-    and term_ge: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> disk_term other \<le> disk_term disk"
     and disk_eq: "disk = best\<lparr>disk_term := disk_term disk\<rparr>"
+    and term_ge: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> disk_term other \<le> disk_term disk"
     unfolding restart_read_def by auto
   have ge: "disk_rank acked \<le> disk_rank best" by (rule best_max[OF acked_in])
   from best_in obtain path where "path \<in> paths" "store path = Some best" unfolding path_copies_def by blast
-  with ok have kinds: "best = acked
-                       \<or> disk_rank best < disk_rank acked
-                       \<or> term_successor acked best
-                       \<or> publish_successor messages acked best"
+  with ok have "disk_rank best < disk_rank acked
+                \<or> ahead_ok initial_configuration messages acked best"
     unfolding restart_paths_ok_def by blast
-  with ge have kinds': "best = acked
-                        \<or> term_successor acked best
-                        \<or> publish_successor messages acked best" by auto
-  have best_term: "disk_term best \<le> disk_term disk" by (rule term_ge[OF best_in])
-  show ?thesis
-  proof (cases "disk_term best = disk_term disk")
-    case True
-    then have "disk = best" using disk_eq by (cases best) simp
-    then show ?thesis using kinds' by simp
-  next
-    case False
-    with best_term have later: "disk_term best < disk_term disk" by simp
-    from kinds' show ?thesis
-    proof (elim disjE)
-      assume "best = acked"
-      then show ?thesis using later disk_eq unfolding term_successor_def by auto
-    next
-      assume "term_successor acked best"
-      then obtain best_term_value where acked_lt: "disk_term acked < best_term_value"
-        and best_eq: "best = acked\<lparr>disk_term := best_term_value\<rparr>"
-        unfolding term_successor_def by metis
-      then have "disk_term best = best_term_value" by simp
-      with later acked_lt have "disk_term acked < disk_term disk" by simp
-      moreover have "disk = acked\<lparr>disk_term := disk_term disk\<rparr>" using disk_eq best_eq by simp
-      ultimately show ?thesis unfolding term_successor_def by simp
-    next
-      assume ps: "publish_successor messages acked best"
-      have "publish_successor messages acked (best\<lparr>disk_term := disk_term disk\<rparr>)"
-        by (rule publish_successor_raise[OF ps best_term])
-      then have "publish_successor messages acked disk" using disk_eq by simp
-      then show ?thesis by simp
-    qed
-  qed
+  with ge have "ahead_ok initial_configuration messages acked best" by auto
+  then obtain base later where base: "ahead_base initial_configuration messages acked base"
+    and acked_le: "disk_term acked \<le> later" and best_eq: "best = base\<lparr>disk_term := later\<rparr>"
+    unfolding ahead_ok_def by blast
+  have "disk_term best \<le> disk_term disk" by (rule term_ge[OF best_in])
+  with best_eq have later_le: "later \<le> disk_term disk" by simp
+  have "disk_term acked \<le> disk_term disk" using acked_le later_le by (rule order_trans)
+  moreover have "disk = base\<lparr>disk_term := disk_term disk\<rparr>" using disk_eq best_eq by simp
+  ultimately show ?thesis using base unfolding ahead_ok_def by blast
 qed
 
 lemma restart_read_exists:
@@ -852,17 +783,17 @@ qed
 
 lemma restart_paths_ok_reads:
   assumes ok: "java_started state node \<longrightarrow> restart_paths_ok
+                                             initial_configuration
                                              (java_messages state)
                                              (java_copies state node)
                                              paths
                                              (java_disk state node)"
   shows "java_started state node \<longrightarrow> (\<exists>disk. restart_read (java_copies state node) paths disk) \<longrightarrow>
-           read_disk (java_copies state node) paths = java_disk state node
-           \<or> term_successor (java_disk state node) (read_disk (java_copies state node) paths)
-           \<or> publish_successor
-                 (java_messages state)
-                 (java_disk state node)
-                 (read_disk (java_copies state node) paths)"
+           ahead_ok
+               initial_configuration
+               (java_messages state)
+               (java_disk state node)
+               (read_disk (java_copies state node) paths)"
 proof (intro impI)
   assume started: "java_started state node" and readable: "\<exists>disk. restart_read
                                                                       (java_copies state node)
@@ -871,86 +802,11 @@ proof (intro impI)
   have "restart_read (java_copies state node) paths (read_disk (java_copies state node) paths)"
     using readable unfolding read_disk_def by (rule someI_ex)
   from restart_paths_ok_read[OF ok[rule_format, OF started] this]
-  show "read_disk (java_copies state node) paths = java_disk state node
-        \<or> term_successor (java_disk state node) (read_disk (java_copies state node) paths)
-        \<or> publish_successor
-              (java_messages state)
-              (java_disk state node)
-              (read_disk (java_copies state node) paths)" .
-qed
-
-lemma crash_paths_ok_read:
-  assumes ok: "crash_paths_ok store paths acked written"
-  assumes read: "restart_read store paths disk"
-  shows "disk = acked \<or> disk = written"
-proof -
-  from ok have rank_le: "disk_rank acked \<le> disk_rank written" and term_le: "disk_term acked \<le> disk_term written"
-    unfolding crash_paths_ok_def by blast+
-  from ok obtain home where home: "home \<in> paths" "store home = Some acked
-                                                  \<or> store home = Some written"
-    unfolding crash_paths_ok_def by blast
-  then obtain kept where kept: "kept \<in> path_copies store paths" "kept = acked \<or> kept = written"
-    unfolding path_copies_def by blast
-  from read kept(1) obtain best where best_in: "best \<in> path_copies store paths"
-    and best_max: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> disk_rank other \<le> disk_rank best"
-    and term_ge: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> disk_term other \<le> disk_term disk"
-    and some_term: "\<exists>other\<in>path_copies store paths. disk_term other = disk_term disk"
-    and disk_eq: "disk = best\<lparr>disk_term := disk_term disk\<rparr>"
-    unfolding restart_read_def by auto
-  have kinds: "\<And>copy. copy \<in> path_copies store paths \<Longrightarrow>
-      copy = acked
-      \<or> copy = written
-      \<or> (disk_rank copy < disk_rank acked
-         \<and> disk_rank copy < disk_rank written
-         \<and> disk_term copy \<le> disk_term acked)"
-    using ok unfolding crash_paths_ok_def path_copies_def by blast
-  have kept_le: "disk_rank kept \<le> disk_rank best" by (rule best_max[OF kept(1)])
-  have copy_term_le: "\<And>copy. copy \<in> path_copies store paths \<Longrightarrow> disk_term copy \<le> disk_term written"
-  proof -
-    fix copy assume in_copies: "copy \<in> path_copies store paths"
-    from kinds[OF in_copies] show "disk_term copy \<le> disk_term written"
-      using term_le by (auto intro: order_trans)
-  qed
-  from kinds[OF best_in] kept(2) kept_le have best_kind: "best = acked \<or> best = written" by auto
-  have disk_term_eq: "disk_term disk = disk_term best"
-  proof -
-    from some_term obtain other where other_in: "other \<in> path_copies store paths"
-      and other_term: "disk_term other = disk_term disk" by blast
-    show ?thesis
-    proof (cases "best = written")
-      case True
-      have "disk_term disk \<le> disk_term written" using other_term copy_term_le[OF other_in] by simp
-      moreover have "disk_term written \<le> disk_term disk" using term_ge[OF best_in] True by simp
-      ultimately show ?thesis using True by simp
-    next
-      case False
-      with best_kind have acked_best: "best = acked" by simp
-      have copies_le: "\<And>copy. copy \<in> path_copies store paths \<Longrightarrow> disk_term copy \<le> disk_term acked"
-      proof -
-        fix copy assume in_copies: "copy \<in> path_copies store paths"
-        from kinds[OF in_copies] show "disk_term copy \<le> disk_term acked"
-        proof (elim disjE)
-          assume "copy = acked" then show ?thesis by simp
-        next
-          assume "copy = written"
-          with in_copies best_max have "disk_rank written \<le> disk_rank best" by blast
-          with acked_best rank_le have "disk_rank written = disk_rank acked" by simp
-          then have "disk_term written = disk_term acked" unfolding disk_rank_def by simp
-          then show ?thesis using \<open>copy = written\<close> by simp
-        next
-          assume "disk_rank copy < disk_rank acked
-                  \<and> disk_rank copy < disk_rank written
-                  \<and> disk_term copy \<le> disk_term acked"
-          then show ?thesis by simp
-        qed
-      qed
-      have "disk_term disk \<le> disk_term acked" using other_term copies_le[OF other_in] by simp
-      moreover have "disk_term acked \<le> disk_term disk" using term_ge[OF best_in] acked_best by simp
-      ultimately show ?thesis using acked_best by simp
-    qed
-  qed
-  then have "disk = best" using disk_eq by (cases best) simp
-  then show ?thesis using best_kind by simp
+  show "ahead_ok
+            initial_configuration
+            (java_messages state)
+            (java_disk state node)
+            (read_disk (java_copies state node) paths)" .
 qed
 
 lemma read_disk_unstarted:
@@ -1004,7 +860,6 @@ fun action_node :: "java_action \<Rightarrow> node" where
 | "action_node (Java_Write_Path action path) = action_node action"
 | "action_node (Java_Fail_Write action) = action_node action"
 | "action_node (Java_Finish_Write action) = action_node action"
-| "action_node (Java_Restart_In_Write action new_role paths) = action_node action"
 | "action_node (Java_Decommission node) = node"
 | "action_node (Java_Claim_Persist node) = node"
 | "action_node (Java_Persist_Term node) = node"
@@ -1035,7 +890,6 @@ fun write_step :: "java_action \<Rightarrow> bool" where
 | "write_step (Java_Write_Path action path) = True"
 | "write_step (Java_Fail_Write action) = True"
 | "write_step (Java_Finish_Write action) = True"
-| "write_step (Java_Restart_In_Write action new_role paths) = True"
 | "write_step action = False"
 
 lemma write_step_cases:
@@ -1044,8 +898,6 @@ lemma write_step_cases:
   | (Java_Write_Path) inner path where "action = Java_Write_Path inner path"
   | (Java_Fail_Write) inner where "action = Java_Fail_Write inner"
   | (Java_Finish_Write) inner where "action = Java_Finish_Write inner"
-  | (Java_Restart_In_Write) inner new_role paths where "action
-                                                        = Java_Restart_In_Write inner new_role paths"
   using assms by (cases action) simp_all
 
 lemma java_pending_started: "java_pending state node \<noteq> None \<Longrightarrow> java_started state node"
@@ -1268,18 +1120,13 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    call writes any path until the node restarts, which is a flag that Java_Write_Path and Java_Finish_Write
    respect, and that a restart clears (java_start). Nothing is lost by letting the node go on, as it does in
    Java, until it halts. Its calls that do not write change its in-memory state and its messages, but
-   not its paths (java_set), and a restart does not read memory. What a restart reads is then one of the
-   copies that the failed write was choosing between (crash_paths_ok), and not a copy that is ahead of
-   what the node has acknowledged since.
+   not its paths (java_set), and a restart does not read memory.
 
-   A restart while the write is pending (Java_Restart_In_Write) reads the best of the paths that it is given. If it
-   reads the disk that the call was writing then the node is where it would be if the call had completed, and
-   then halted, so the model does what that does, including the messages that the call returns, which the model
-   never has to deliver. Otherwise the node has lost the call, and the model does not add its messages. A
-   restart that reads anything else is not allowed (crash_paths_ok). The model evaluates the call as it
-   would be now, so the caller must respect the contract of the call at the time of the restart too: a call of
-   the node that changed the in-memory state that the contract of the call depends on in the meantime is
-   not covered. *)
+   A restart is possible at any time, including while a write is pending or after it has failed (Java_Restart): it
+   drops the write, and reads the paths that it is given. A path that the write had reached holds the disk that the
+   write was making, which is a disk that a restart may read (ahead_ok), and the abstract node catches up with it
+   if it does, as it does with the disk of a node that is not master-eligible. The model does not replay the
+   call. *)
 | "java_call state (Java_Prepare_Write action) =
     (let node = action_node action
      in if write_action action
@@ -1311,20 +1158,6 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
            \<and> (\<forall>path\<in>java_active state node.
                  java_copies state node path = Some (java_disk (java_call state action) node))
         then java_with_write (java_call state action) node None False
-        else state)"
-| "java_call state (Java_Restart_In_Write action new_role paths) =
-    (let node = action_node action;
-         after_call = java_call state action;
-         written = java_disk after_call node;
-         crashed_copies = java_copies state node
-     in if java_pending state node = Some action \<and> (\<exists>disk. restart_read crashed_copies paths disk)
-        then (if read_disk crashed_copies paths = written
-              then java_restart
-                       (java_with_copies after_call node crashed_copies)
-                       node
-                       new_role
-                       paths
-              else java_restart state node new_role paths)
         else state)"
 | "java_call state (Java_Decommission node) = state\<lparr>java_node := (java_node state)(node := Decommissioned)\<rparr>"
 (* The worker of an AsyncPersistedState runs one task (doRun) at a time, on a single thread. The task
@@ -1495,6 +1328,7 @@ fun action_contract ::
             last_committed_configuration node_memory_state = last_accepted_configuration node_memory_state))"
 | "action_contract initial_configuration state (Java_Restart node new_role paths) =
     (java_started state node \<longrightarrow> restart_paths_ok
+                                   initial_configuration
                                    (java_messages state)
                                    (java_copies state node)
                                    paths
@@ -1503,7 +1337,6 @@ fun action_contract ::
 | "action_contract initial_configuration state (Java_Write_Path action path) = True"
 | "action_contract initial_configuration state (Java_Fail_Write action) = True"
 | "action_contract initial_configuration state (Java_Finish_Write action) = True"
-| "action_contract initial_configuration state (Java_Restart_In_Write action new_role paths) = True"
 | "action_contract initial_configuration state (Java_Decommission node) = True"
 | "action_contract initial_configuration state (Java_Claim_Persist node) = True"
 | "action_contract initial_configuration state (Java_Persist_Term node) = True"
@@ -1512,10 +1345,9 @@ fun action_contract ::
 text \<open>
   The steps of a write (see \<open>java_call\<close>). The call that a node is writing must respect \<open>action_contract\<close>, and
   be a call that writes: it is a call of a master-eligible node. A node does nothing else while it is writing,
-  apart from failing (\<open>Java_Fail_Write\<close>) and restarting (\<open>Java_Restart_In_Write\<close>), whose restart may only read
-  what the paths hold if that is the disk that the node acknowledged or the disk that the call was writing
-  (\<open>crash_paths_ok\<close>), or an empty disk if no path holds anything. The node's calls that do not write go on
-  after the writer has failed. The calls that write are only made through the steps.
+  apart from failing (\<open>Java_Fail_Write\<close>) and restarting (\<open>Java_Restart\<close>), which may happen in any state and
+  has the contract \<open>restart_paths_ok\<close>. The node's calls that do not write go on after the writer has failed. The
+  calls that write are only made through the steps.
 \<close>
 
 fun caller_contract ::
@@ -1538,16 +1370,8 @@ fun caller_contract ::
      \<and> \<not> java_failed state (action_node action)
      \<and> write_action action
      \<and> action_contract initial_configuration state action)"
-| "caller_contract initial_configuration state (Java_Restart_In_Write action new_role paths) =
-    (java_pending state (action_node action) = Some action
-     \<and> write_action action
-     \<and> node_role (java_memory (java_call state action) (action_node action)) = Master_Eligible
-     \<and> action_contract initial_configuration state action
-     \<and> crash_paths_ok
-           (java_copies state (action_node action))
-           paths
-           (java_disk state (action_node action))
-           (java_disk (java_call state action) (action_node action)))"
+| "caller_contract initial_configuration state (Java_Restart node new_role paths)
+   = action_contract initial_configuration state (Java_Restart node new_role paths)"
 | "caller_contract initial_configuration state action =
     (action_contract initial_configuration state action
      \<and> (java_pending state (action_node action) = None \<or> java_failed state (action_node action))

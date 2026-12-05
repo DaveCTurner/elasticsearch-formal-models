@@ -183,9 +183,6 @@ next
   case (Java_Finish_Write inner)
   then show ?thesis using plain by simp
 next
-  case (Java_Restart_In_Write inner new_role paths)
-  then show ?thesis using plain by simp
-next
   case (Java_Decommission node)
   show ?thesis
   proof (rule exI[of _ abstract_state])
@@ -228,12 +225,8 @@ qed
 text \<open>
   A step of a write other than the last one changes only what the paths of the node hold, and which call it is
   writing, neither of which the link describes, so it is a stutter. The last step, which returns the call, is
-  simulated as the call is. A halt in the middle of a write, followed by the restart of the node
-  (\<open>Java_Restart_In_Write\<close>), is simulated in one of two ways, which depend on what the restart reads. If it reads the
-  disk that the call was writing then the node is where it would be if the call had completed, and the call is
-  simulated as usual. The restart then catches nothing up, because the in-memory state of a master-eligible node is
-  the abstract node. Otherwise it reads the disk that the node had acknowledged, the call is lost, and the restart
-  is simulated as a restart.
+  simulated as the call is. A restart of the node, at any time, is simulated as a restart, whatever write the node
+  was making: the abstract node catches up with the disk that the restart reads (\<open>simulate_restart_node\<close>).
 \<close>
 
 theorem simulate_call:
@@ -329,125 +322,6 @@ next
       then have "java_call state action = state"
         unfolding Java_Finish_Write java_call.simps Let_def by (rule if_not_P)
       then show ?thesis using link by (intro exI[of _ abstract_state]) (simp add: abstract_moves_def)
-    qed
-  next
-    case (Java_Restart_In_Write inner new_role paths)
-    let ?node = "action_node inner"
-    let ?after = "java_call state inner"
-    let ?written = "java_disk ?after ?node"
-    let ?crashed = "java_copies state ?node"
-    from contract have pending: "java_pending state ?node = Some inner"
-      and inner_write: "write_action inner"
-      and master_after: "node_role (java_memory ?after ?node) = Master_Eligible"
-      and inner_contract: "action_contract initial_configuration state inner"
-      and crash_ok: "crash_paths_ok ?crashed paths (java_disk state ?node) ?written"
-      using Java_Restart_In_Write by simp_all
-    have started: "java_started state ?node" by (rule java_pending_started) (simp add: pending)
-    have plain_inner: "\<not> write_step inner" using inner_write by (cases inner) simp_all
-    have not_publish: "\<forall>leader new_term version new_value new_config previous_config.
-                         inner = Java_Handle_Client_Value
-                                     leader
-                                     new_term
-                                     version
-                                     new_value
-                                     new_config
-                                     previous_config \<longrightarrow>
-                         java_call state inner = state"
-      using inner_write by (cases inner) simp_all
-    from simulate_plain_call[OF inner_contract plain_inner]
-    obtain abstract_after where after_all:
-      "abstract_moves initial_configuration abstract_state abstract_after
-       \<and> linked initial_configuration ?after abstract_after
-       \<and> ((\<forall>leader new_term version new_value new_config previous_config.
-             inner
-             = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<longrightarrow>
-             java_call state inner = state) \<longrightarrow>
-           publications_sent abstract_after = publications_sent abstract_state)"
-      by (rule exE)
-    then have moves_after: "abstract_moves initial_configuration abstract_state abstract_after"
-      and linked_after: "linked initial_configuration ?after abstract_after"
-      and sent_after: "publications_sent abstract_after = publications_sent abstract_state"
-      using not_publish by blast+
-    show ?thesis
-    proof (cases "\<exists>disk. restart_read ?crashed paths disk")
-      case False
-      then have unreadable: "\<not> (\<exists>disk. restart_read ?crashed paths disk)" by blast
-      have "java_call state action = state"
-        unfolding Java_Restart_In_Write java_call.simps Let_def by (rule if_not_P) (use unreadable in blast)
-      then show ?thesis using link by (intro exI[of _ abstract_state]) (simp add: abstract_moves_def)
-    next
-      case readable: True
-      have reads: "restart_read ?crashed paths (read_disk ?crashed paths)"
-        using readable unfolding read_disk_def by (rule someI_ex)
-      have read_choice: "read_disk ?crashed paths = java_disk state ?node
-                         \<or> read_disk ?crashed paths = ?written"
-        by (rule crash_paths_ok_read[OF crash_ok reads])
-      show ?thesis
-      proof (cases "read_disk ?crashed paths = ?written")
-        case wrote: True
-        let ?copied = "java_with_copies ?after ?node ?crashed"
-        have result: "java_call state action = java_restart ?copied ?node new_role paths"
-          using Java_Restart_In_Write pending readable wrote by (simp add: Let_def)
-        have started_after: "java_started ?after ?node" by (rule java_started_of_role) (simp add: master_after)
-        have alive_after: "\<not> java_decommissioned ?after ?node" using started_after by simp
-        have reach_after: "abstract_model.abstract_reachable initial_configuration abstract_after"
-          using reach moves_after by (rule abstract_moves_reachable)
-        have linked_copied: "linked initial_configuration ?copied abstract_after" using linked_after by simp
-        interpret after: simulation initial_configuration ?copied abstract_after
-          by (unfold_locales) (use boot reach_after linked_copied in auto)
-        have picks: "java_started ?copied ?node \<longrightarrow> read_disk (java_copies ?copied ?node) paths = java_disk ?copied ?node"
-          using started_after wrote by simp
-        from after.simulate_restart_picks[OF picks, of new_role]
-        obtain restarted where restart_all:
-          "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_after restarted
-           \<and> linked initial_configuration (java_restart ?copied ?node new_role paths) restarted
-           \<and> publications_sent restarted = publications_sent abstract_after
-           \<and> (normalized (disk_position (read_disk (java_copies ?copied ?node) paths))
-                = position_of_tip_of (publications_accepted abstract_after ?node)
-              \<and> disk_term (read_disk (java_copies ?copied ?node) paths) \<le> current_term_of abstract_after ?node
-              \<longrightarrow> restarted = abstract_after)"
-          by (rule exE)
-        have node_linked: "node_link initial_configuration abstract_after ?node (java_memory ?after ?node)"
-          by (rule linkedD(1)[OF linked_after alive_after master_after])
-        have disk_eq: "?written = disk_of (java_memory ?after ?node)"
-          by (rule linkedD(5)[OF linked_after alive_after master_after])
-        have same_tip: "normalized (disk_position (read_disk (java_copies ?copied ?node) paths))
-                          = position_of_tip_of (publications_accepted abstract_after ?node)
-                        \<and> disk_term (read_disk (java_copies ?copied ?node) paths) \<le> current_term_of abstract_after ?node"
-          using node_linked wrote started_after disk_eq
-          unfolding node_link_def persisted_link_def by (simp add: disk_of_def)
-        with restart_all have restarted_eq: "restarted = abstract_after" by blast
-        with restart_all have linked_restarted: "linked
-                                                     initial_configuration
-                                                     (java_restart ?copied ?node new_role paths)
-                                                     abstract_after"
-          by simp
-        show ?thesis
-          unfolding result
-          by (rule exI[of _ abstract_after])
-             (use moves_after linked_restarted sent_after Java_Restart_In_Write in simp)
-      next
-        case lost: False
-        with read_choice have acked: "read_disk ?crashed paths = java_disk state ?node" by blast
-        have result: "java_call state action = java_restart state ?node new_role paths"
-          using Java_Restart_In_Write pending readable lost by (simp add: Let_def)
-        have picks: "java_started state ?node \<longrightarrow> read_disk (java_copies state ?node) paths = java_disk state ?node"
-          using started acked by simp
-        from simulate_restart_picks[OF picks, of new_role]
-        obtain restarted where restart_all:
-          "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state restarted
-           \<and> linked initial_configuration (java_restart state ?node new_role paths) restarted
-           \<and> publications_sent restarted = publications_sent abstract_state
-           \<and> (normalized (disk_position (read_disk (java_copies state ?node) paths))
-                = position_of_tip_of (publications_accepted abstract_state ?node)
-              \<and> disk_term (read_disk (java_copies state ?node) paths) \<le> current_term_of abstract_state ?node
-              \<longrightarrow> restarted = abstract_state)"
-          by (rule exE)
-        show ?thesis
-          unfolding result
-          by (rule exI[of _ restarted])
-             (use restart_all Java_Restart_In_Write in \<open>auto simp: abstract_moves_def\<close>)
-      qed
     qed
   qed
 qed

@@ -213,7 +213,6 @@ datatype java_action =
   | Java_Write_Path java_action data_path
   | Java_Fail_Write java_action
   | Java_Finish_Write java_action
-  | Java_Restart_In_Write java_action role "data_path set"
   | Java_Decommission node
   | Java_Claim_Persist node
   | Java_Persist_Term node

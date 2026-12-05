@@ -12,16 +12,16 @@ marks the writer as failed, and it then writes nothing until the node restarts. 
 change to Elasticsearch for this, which the comment at `java_call` in `Java/Model` describes: today
 the writer is replaced by a new one, which hides what the failed write left. A node whose write is
 pending does nothing else, apart from failing and restarting, and a node whose write has failed goes
-on with the calls that do not write. A restart (`Java_Restart node role paths`, or
-`Java_Restart_In_Write` for a node whose write is pending) reads the paths that it is given, keeps the
-best copy (`restart_read`) and writes it back to every one of them, so the set of paths can change at
-a restart. A restart keeps the best copy and catches its current term up to the greatest that any
-path holds, where Elasticsearch today throws a `CorruptStateException` (a change to
-`loadBestOnDiskState`, described at `restart_read`). It may read a copy that is ahead of the node's
-acknowledged disk, if a vote or the acceptance of a sent publish request could have left it
-(`term_successor`, `publish_successor`): the abstract node then catches up with it (`catch_up_via`
-in `Java/Simulation/Disk`). Commits and the initial state are not covered. `Java/Simulation/Disk` and `Java/Refinement` simulate all of these,
-under the path contract in `Java/Model` (`restart_paths_ok`, `crash_paths_ok`).
+on with the calls that do not write. A restart (`Java_Restart node role paths`) is possible at any time,
+whatever the node was doing: it drops any write in progress, reads the paths that it is given, keeps
+the best copy (`restart_read`) and writes it back to every one of them, so the set of paths can
+change at a restart. It also catches the current term up to the greatest that any path holds, where
+Elasticsearch today throws a `CorruptStateException` (a change to `loadBestOnDiskState`, described at
+`restart_read`). A copy may be ahead of the node's acknowledged disk if a write of the node could have
+left it: a vote, the acceptance of a sent publish request, the application of a sent commit, or
+bootstrapping (`ahead_ok`). The abstract node then catches up with it (`catch_up_via` and
+`catch_up_commit` in `Java/Simulation/Disk`). `Java/Simulation/Disk` and `Java/Refinement` simulate all
+of these, under the path contract in `Java/Model` (`restart_paths_ok`).
 
 The model's order of copies (`disk_rank`) prefers a committed copy among copies that tie on
 position and term. That does not match `ON_DISK_STATE_ORDER` in Elasticsearch today, which keeps
