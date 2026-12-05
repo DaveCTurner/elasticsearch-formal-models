@@ -394,7 +394,7 @@ text \<open>
 lemma disk_catch_up_unstarted_empty:
   assumes reach: "abstract_model.abstract_reachable initial_configuration abstract_state"
     and unstarted: "disk_catch_up initial_configuration abstract_state node unstarted_disk"
-  shows "disk_catch_up initial_configuration abstract_state node empty_disk"
+  shows "disk_catch_up initial_configuration abstract_state node no_on_disk_state"
 proof -
   from unstarted have term0: "current_term_of abstract_state node = 0"
     and tip_le: "position_of_tip_of (publications_accepted abstract_state node) \<le> position_zero"
@@ -415,7 +415,7 @@ proof -
     by (auto simp: abstract_model.effective_config_def)
   show ?thesis
     using term0 tip0 empty committed
-    unfolding disk_catch_up_def disk_configs_ok_def empty_disk_def by (simp add: normalized_def)
+    unfolding disk_catch_up_def disk_configs_ok_def no_on_disk_state_def by (simp add: normalized_def)
 qed
 
 lemma disk_configs_ok_term[simp]:
@@ -985,12 +985,12 @@ lemma catch_up_stutter:
   using assms by (simp add: catch_up_def advance_term_def)
 
 lemma simulate_restart_reads:
-  assumes reads: "java_started state node \<longrightarrow> (\<exists>disk. restart_read (java_copies state node) paths disk) \<longrightarrow>
+  assumes reads: "java_started state node \<longrightarrow> (\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk) \<longrightarrow>
                     ahead_ok
                         initial_configuration
                         (java_messages state)
                         (java_disk state node)
-                        (read_disk (java_copies state node) paths)"
+                        (best_on_disk_state (java_copies state node) paths)"
   shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
                                \<and> linked
                                      initial_configuration
@@ -998,28 +998,28 @@ lemma simulate_restart_reads:
                                      next_abstract_state
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof (cases "java_decommissioned state node
-              \<or> \<not> (\<exists>disk. restart_read (java_copies state node) paths disk)")
+              \<or> \<not> (\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk)")
   case True
   then have "java_restart state node new_role paths = state" by (simp add: java_restart_def)
   then show ?thesis using link by (intro exI[of _ abstract_state]) simp
 next
   case readable: False
   then have alive: "\<not> java_decommissioned state node"
-    and readable_disk: "\<exists>disk. restart_read (java_copies state node) paths disk" by simp_all
-  have unstarted_read: "\<not> java_started state node \<Longrightarrow> read_disk (java_copies state node) paths = empty_disk"
+    and readable_disk: "\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk" by simp_all
+  have unstarted_read: "\<not> java_started state node \<Longrightarrow> best_on_disk_state (java_copies state node) paths = no_on_disk_state"
   proof -
     assume unstarted: "\<not> java_started state node"
     with alive have never: "java_copies state node = (\<lambda>_. None)"
       by (cases "java_node state node") (simp_all add: java_copies_def java_started_def java_decommissioned_def)
     have empty: "path_copies (java_copies state node) paths = {}" by (simp add: never path_copies_def)
-    have reads_empty: "restart_read (java_copies state node) paths empty_disk"
-      using empty unfolding restart_read_def by simp
-    have unique: "\<And>disk. restart_read (java_copies state node) paths disk \<Longrightarrow> disk = empty_disk"
-      using empty unfolding restart_read_def by simp
-    show "read_disk (java_copies state node) paths = empty_disk" unfolding read_disk_def
-      by (rule some_equality[of "restart_read (java_copies state node) paths" empty_disk, OF reads_empty unique])
+    have reads_empty: "load_best_on_disk_state (java_copies state node) paths no_on_disk_state"
+      using empty unfolding load_best_on_disk_state_def by simp
+    have unique: "\<And>disk. load_best_on_disk_state (java_copies state node) paths disk \<Longrightarrow> disk = no_on_disk_state"
+      using empty unfolding load_best_on_disk_state_def by simp
+    show "best_on_disk_state (java_copies state node) paths = no_on_disk_state" unfolding best_on_disk_state_def
+      by (rule some_equality[of "load_best_on_disk_state (java_copies state node) paths" no_on_disk_state, OF reads_empty unique])
   qed
-  let ?old_disk = "read_disk (java_copies state node) paths"
+  let ?old_disk = "best_on_disk_state (java_copies state node) paths"
   let ?new_memory = "(memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>"
   have call_result: "java_restart state node new_role paths = java_start state node ?old_disk ?new_memory paths"
     using alive readable_disk by (simp add: java_restart_def Let_def)

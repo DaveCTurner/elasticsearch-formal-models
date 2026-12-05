@@ -471,7 +471,7 @@ text \<open>
     \<open>new_role\<close>, in which \<open>CoordinationState\<close> is rebuilt from the persisted state that is read from the data paths
     \<open>paths\<close>, which are then the active paths of the node. This may be a different set of paths from the one
     that the node had. The first start of a node finds nothing on any path and reads an empty disk, which has the
-    value \<open>initial_value\<close> and the zero position (see \<open>restart_read\<close>).
+    value \<open>initial_value\<close> and the zero position (see \<open>load_best_on_disk_state\<close>).
   \<^item> \<open>Java_Prepare_Commit action\<close>, \<open>Java_Complete_Commit action path\<close> and \<open>Java_Fail_Commit action\<close>: the steps of a
     call \<open>action\<close> of a node that writes its persisted state to its data paths (\<open>Writer.commit\<close>): a call of a
     master-eligible node that writes its persisted state, the first commit of a coordinating-only node (which replaces its
@@ -541,8 +541,8 @@ text \<open>
   \<open>startupTerm\<close> is not zero.
 \<close>
 
-definition empty_disk :: "node_disk_state" where
-  "empty_disk =
+definition no_on_disk_state :: "node_disk_state" where
+  "no_on_disk_state =
     \<lparr>
       disk_term                    = 0,
       disk_position                = position_zero,
@@ -641,13 +641,13 @@ lemma java_persist_changed:
   by (cases "java_started state node \<and> condition") (simp_all add: java_persist_def)
 
 text \<open>
-  \<^bold>\<open>What a restart reads from the data paths.\<close> \<open>restart_read store paths disk\<close> says that a restart that is
+  \<^bold>\<open>What a restart reads from the data paths.\<close> \<open>load_best_on_disk_state store paths disk\<close> says that a restart that is
   given the paths \<open>paths\<close> reads \<open>disk\<close>. If no path holds anything it reads an empty disk, as a node that starts for the first
   time does. Otherwise it keeps a copy that is greatest in \<open>disk_rank\<close>, and catches its current term up to the
   greatest current term that any of the paths holds. Several copies can be greatest, because the order does not tell
   them apart, and the relation allows each of them: which one the implementation keeps depends on the order of
   the paths. A node has finitely many paths, so a node that has not been decommissioned can always restart
-  (\<open>restart_read_exists\<close>).
+  (\<open>load_best_on_disk_state_exists\<close>).
 
   \<^bold>\<open>This is a change to Elasticsearch.\<close> \<open>loadBestOnDiskState\<close> throws a \<open>CorruptStateException\<close>, and the node does
   not start, if the current term of the best state is below the greatest current term on any path ("inconsistent
@@ -658,17 +658,17 @@ text \<open>
   that the model does not follow (see \<open>restart_paths_ok\<close>).
 \<close>
 
-definition restart_read :: "path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state \<Rightarrow> bool" where
-  "restart_read store paths disk \<longleftrightarrow>
-    (path_copies store paths = {} \<and> disk = empty_disk)
+definition load_best_on_disk_state :: "path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+  "load_best_on_disk_state store paths disk \<longleftrightarrow>
+    (path_copies store paths = {} \<and> disk = no_on_disk_state)
     \<or> (\<exists>best\<in>path_copies store paths.
          (\<forall>other\<in>path_copies store paths. disk_rank other \<le> disk_rank best)
          \<and> (\<forall>other\<in>path_copies store paths. disk_term other \<le> disk_term disk)
          \<and> (\<exists>other\<in>path_copies store paths. disk_term other = disk_term disk)
          \<and> disk = best\<lparr>disk_term := disk_term disk\<rparr>)"
 
-definition read_disk :: "path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state" where
-  "read_disk store paths = (SOME disk. restart_read store paths disk)"
+definition best_on_disk_state :: "path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state" where
+  "best_on_disk_state store paths = (SOME disk. load_best_on_disk_state store paths disk)"
 
 text \<open>
   \<^bold>\<open>What the paths of a node can hold.\<close> The operator can remove paths, which keep what they held, and add paths,
@@ -863,7 +863,7 @@ lemma restart_paths_ok_read:
   assumes copies: "\<forall>path copy. store path = Some copy \<longrightarrow>
                     disk_rank copy < disk_rank acked
                     \<or> ahead_any initial_configuration messages acked copy"
-  assumes read: "restart_read store paths disk"
+  assumes read: "load_best_on_disk_state store paths disk"
   shows "ahead_ok initial_configuration messages acked disk"
 proof -
   from ok obtain home where home: "home \<in> paths" "store home = Some acked" unfolding restart_paths_ok_def by blast
@@ -872,7 +872,7 @@ proof -
     and best_max: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> disk_rank other \<le> disk_rank best"
     and disk_eq: "disk = best\<lparr>disk_term := disk_term disk\<rparr>"
     and term_ge: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> disk_term other \<le> disk_term disk"
-    unfolding restart_read_def by auto
+    unfolding load_best_on_disk_state_def by auto
   have ge: "disk_rank acked \<le> disk_rank best" by (rule best_max[OF acked_in])
   from best_in obtain path where "path \<in> paths" "store path = Some best" unfolding path_copies_def by blast
   with copies have "disk_rank best < disk_rank acked
@@ -888,12 +888,12 @@ proof -
   ultimately show ?thesis using base unfolding ahead_ok_def by blast
 qed
 
-lemma restart_read_exists:
+lemma load_best_on_disk_state_exists:
   assumes paths: "finite paths"
-  shows "\<exists>disk. restart_read store paths disk"
+  shows "\<exists>disk. load_best_on_disk_state store paths disk"
 proof (cases "path_copies store paths = {}")
   case True
-  then show ?thesis unfolding restart_read_def by auto
+  then show ?thesis unfolding load_best_on_disk_state_def by auto
 next
   case nonempty: False
   have finite_copies: "finite (path_copies store paths)"
@@ -916,7 +916,7 @@ next
   have top_in: "?top \<in> ?terms" using Max_in[OF finite_terms terms_nonempty] .
   have top_ge: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> disk_term other \<le> ?top"
     using Max_ge[OF finite_terms] by blast
-  show ?thesis unfolding restart_read_def
+  show ?thesis unfolding load_best_on_disk_state_def
     by (rule exI[of _ "best\<lparr>disk_term := ?top\<rparr>"], rule disjI2, rule bexI[OF _ best_in])
        (use top_in top_ge best_max in auto)
 qed
@@ -927,19 +927,19 @@ lemma restart_paths_ok_reads:
                                              paths
                                              (java_disk state node)"
   assumes copies: "copies_ok initial_configuration state"
-  shows "java_started state node \<longrightarrow> (\<exists>disk. restart_read (java_copies state node) paths disk) \<longrightarrow>
+  shows "java_started state node \<longrightarrow> (\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk) \<longrightarrow>
            ahead_ok
                initial_configuration
                (java_messages state)
                (java_disk state node)
-               (read_disk (java_copies state node) paths)"
+               (best_on_disk_state (java_copies state node) paths)"
 proof (intro impI)
-  assume started: "java_started state node" and readable: "\<exists>disk. restart_read
+  assume started: "java_started state node" and readable: "\<exists>disk. load_best_on_disk_state
                                                                       (java_copies state node)
                                                                       paths
                                                                       disk"
-  have read: "restart_read (java_copies state node) paths (read_disk (java_copies state node) paths)"
-    using readable unfolding read_disk_def by (rule someI_ex)
+  have read: "load_best_on_disk_state (java_copies state node) paths (best_on_disk_state (java_copies state node) paths)"
+    using readable unfolding best_on_disk_state_def by (rule someI_ex)
   have all_legit: "\<forall>path copy. java_copies state node path = Some copy \<longrightarrow>
           disk_rank copy < disk_rank (java_disk state node)
           \<or> ahead_any initial_configuration (java_messages state) (java_disk state node) copy"
@@ -949,22 +949,22 @@ proof (intro impI)
             initial_configuration
             (java_messages state)
             (java_disk state node)
-            (read_disk (java_copies state node) paths)" .
+            (best_on_disk_state (java_copies state node) paths)" .
 qed
 
-lemma read_disk_unstarted:
+lemma best_on_disk_state_unstarted:
   assumes "\<not> java_started state node" "\<not> java_decommissioned state node"
-  shows "read_disk (java_copies state node) paths = empty_disk"
+  shows "best_on_disk_state (java_copies state node) paths = no_on_disk_state"
 proof -
   from assms have never: "java_copies state node = (\<lambda>_. None)"
     by (cases "java_node state node") (simp_all add: java_copies_def java_started_def java_decommissioned_def)
   have empty: "path_copies (java_copies state node) paths = {}" by (simp add: never path_copies_def)
-  have reads: "restart_read (java_copies state node) paths empty_disk"
-    using empty unfolding restart_read_def by simp
-  have unique: "\<And>disk. restart_read (java_copies state node) paths disk \<Longrightarrow> disk = empty_disk"
-    using empty unfolding restart_read_def by simp
-  show ?thesis unfolding read_disk_def
-    by (rule some_equality[of "restart_read (java_copies state node) paths" empty_disk, OF reads unique])
+  have reads: "load_best_on_disk_state (java_copies state node) paths no_on_disk_state"
+    using empty unfolding load_best_on_disk_state_def by simp
+  have unique: "\<And>disk. load_best_on_disk_state (java_copies state node) paths disk \<Longrightarrow> disk = no_on_disk_state"
+    using empty unfolding load_best_on_disk_state_def by simp
+  show ?thesis unfolding best_on_disk_state_def
+    by (rule some_equality[of "load_best_on_disk_state (java_copies state node) paths" no_on_disk_state, OF reads unique])
 qed
 
 text \<open>
@@ -1056,17 +1056,17 @@ lemma java_pending_started: "java_pending state node \<noteq> None \<Longrightar
   by (cases "java_node state node") (simp_all add: java_pending_def java_started_def)
 
 text \<open>
-  A restart reads the paths that it is given (see \<open>restart_read\<close>) and writes what it read to every one of them,
+  A restart reads the paths that it is given (see \<open>load_best_on_disk_state\<close>) and writes what it read to every one of them,
   which become the node's active paths. A node that cannot start, because it is decommissioned or because the
   paths are inconsistent, does nothing.
 \<close>
 
 definition java_restart :: "java_state \<Rightarrow> node \<Rightarrow> role \<Rightarrow> data_path set \<Rightarrow> java_state" where
   "java_restart state node new_role paths =
-    (if java_decommissioned state node \<or> \<not> (\<exists>disk. restart_read (java_copies state node) paths disk)
+    (if java_decommissioned state node \<or> \<not> (\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk)
      then state
      else
-       let old_disk = read_disk (java_copies state node) paths
+       let old_disk = best_on_disk_state (java_copies state node) paths
        in java_start
               state
               node

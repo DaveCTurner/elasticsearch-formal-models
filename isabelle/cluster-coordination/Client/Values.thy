@@ -306,22 +306,22 @@ text \<open>
 
 lemma values_published_restart_reads:
   assumes ok: "values_published state"
-    and reads: "java_started state node \<longrightarrow> (\<exists>disk. restart_read (java_copies state node) paths disk) \<longrightarrow>
+    and reads: "java_started state node \<longrightarrow> (\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk) \<longrightarrow>
                   ahead_ok
                       initial_configuration
                       (java_messages state)
                       (java_disk state node)
-                      (read_disk (java_copies state node) paths)"
+                      (best_on_disk_state (java_copies state node) paths)"
   shows "values_published (java_restart state node new_role paths)"
 proof (cases "java_decommissioned state node
-              \<or> \<not> (\<exists>disk. restart_read (java_copies state node) paths disk)")
+              \<or> \<not> (\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk)")
   case True
   then show ?thesis using ok by (simp add: java_restart_def)
 next
   case readable: False
   then have alive: "\<not> java_decommissioned state node"
-    and readable_disk: "\<exists>disk. restart_read (java_copies state node) paths disk" by simp_all
-  let ?old_disk = "read_disk (java_copies state node) paths"
+    and readable_disk: "\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk" by simp_all
+  let ?old_disk = "best_on_disk_state (java_copies state node) paths"
   have old: "java_started state node \<Longrightarrow> held_pair
                                            (java_messages state)
                                            (disk_position (java_disk state node))
@@ -335,8 +335,8 @@ next
                       (disk_accepted_configuration ?old_disk)"
   proof (cases "java_started state node")
     case unstarted: False
-    have "?old_disk = empty_disk" by (rule read_disk_unstarted[OF unstarted alive])
-    then show ?thesis by (simp add: empty_disk_def held_pair_def published_pair_def)
+    have "?old_disk = no_on_disk_state" by (rule best_on_disk_state_unstarted[OF unstarted alive])
+    then show ?thesis by (simp add: no_on_disk_state_def held_pair_def published_pair_def)
   next
     case started: True
     from reads started readable_disk

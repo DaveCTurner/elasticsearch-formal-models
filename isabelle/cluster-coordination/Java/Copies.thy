@@ -1374,15 +1374,15 @@ lemma copies_ok_restart:
   shows "copies_ok initial_configuration (java_call state (Java_Restart node new_role paths))"
   unfolding java_call.simps
 proof (cases "java_decommissioned state node
-              \<or> \<not> (\<exists>disk. restart_read (java_copies state node) paths disk)")
+              \<or> \<not> (\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk)")
   case True
   show "copies_ok initial_configuration (java_restart state node new_role paths)"
     using True copies by (simp add: java_restart_def)
 next
   case readable: False
   then have alive: "\<not> java_decommissioned state node"
-    and readable_disk: "\<exists>disk. restart_read (java_copies state node) paths disk" by simp_all
-  let ?old_disk = "read_disk (java_copies state node) paths"
+    and readable_disk: "\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk" by simp_all
+  let ?old_disk = "best_on_disk_state (java_copies state node) paths"
   let ?new_memory = "(memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>"
   have eq: "java_restart state node new_role paths = java_start state node ?old_disk ?new_memory paths"
     using alive readable_disk by (simp add: java_restart_def Let_def)
@@ -1391,7 +1391,7 @@ next
                                           paths
                                           (java_disk state node)"
     using contract by simp
-  have reads: "java_started state node \<longrightarrow> (\<exists>disk. restart_read (java_copies state node) paths disk) \<longrightarrow>
+  have reads: "java_started state node \<longrightarrow> (\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk) \<longrightarrow>
       ahead_ok initial_configuration (java_messages state) (java_disk state node) ?old_disk"
     by (rule restart_paths_ok_reads[OF ok copies])
   have wf: "disk_wf ?old_disk"
@@ -1405,8 +1405,8 @@ next
     then show ?thesis using disk_wf_disk_step[OF disk_wf_state disk_step_ahead_ok] by blast
   next
     case False
-    then have "?old_disk = empty_disk" by (rule read_disk_unstarted[OF _ alive])
-    then show ?thesis by (simp add: disk_wf_def empty_disk_def)
+    then have "?old_disk = no_on_disk_state" by (rule best_on_disk_state_unstarted[OF _ alive])
+    then show ?thesis by (simp add: disk_wf_def no_on_disk_state_def)
   qed
   have published_old: "published_position (java_messages state) (disk_position ?old_disk)"
   proof (cases "java_started state node")
@@ -1422,8 +1422,8 @@ next
     ultimately show ?thesis by (rule ahead_ok_published_position)
   next
     case False
-    then have "?old_disk = empty_disk" by (rule read_disk_unstarted[OF _ alive])
-    then show ?thesis by (simp add: empty_disk_def published_position_def)
+    then have "?old_disk = no_on_disk_state" by (rule best_on_disk_state_unstarted[OF _ alive])
+    then show ?thesis by (simp add: no_on_disk_state_def published_position_def)
   qed
   have startup_ok: "\<And>startup_term startup_position.
       startup_persisted ?new_memory = Some (startup_term, startup_position) \<Longrightarrow>

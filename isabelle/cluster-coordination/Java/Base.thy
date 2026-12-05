@@ -177,7 +177,7 @@ definition normalized :: "position \<Rightarrow> position" where
 text \<open>
   \<^bold>\<open>The order in which a restart compares copies.\<close> A restart keeps the copy that is greatest in this order
   among those that it reads, and then raises the current term of that copy to the greatest current term that any
-  path that it reads holds (see \<open>restart_read\<close>). The order is lexicographic in the following keys.
+  path that it reads holds (see \<open>load_best_on_disk_state\<close>). The order is lexicographic in the following keys.
 
   \<^enum> The last accepted position, which is the term and the version of the last accepted state. A position at term zero
     is that of a node that has accepted nothing, whatever its initial version, so the order uses the normalized
