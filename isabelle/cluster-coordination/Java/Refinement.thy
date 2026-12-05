@@ -172,13 +172,13 @@ next
     using contract by simp
   then show ?thesis using simulate_restart_node[OF contract_for_case copies] Java_Restart by (auto simp: abstract_moves_def)
 next
-  case (Java_Prepare_Write inner)
+  case (Java_Prepare_Commit inner)
   then show ?thesis using plain by simp
 next
-  case (Java_Write_Path inner path)
+  case (Java_Complete_Commit inner path)
   then show ?thesis using plain by simp
 next
-  case (Java_Fail_Write inner)
+  case (Java_Fail_Commit inner)
   then show ?thesis using plain by simp
 next
   case (Java_Decommission node)
@@ -309,10 +309,10 @@ next
   show ?thesis
     using step
   proof (cases rule: write_step_cases)
-    case (Java_Prepare_Write inner)
+    case (Java_Prepare_Commit inner)
     from contract have inner_write: "write_action inner"
       and inner_contract: "action_contract initial_configuration state inner"
-      using Java_Prepare_Write by simp_all
+      using Java_Prepare_Commit by simp_all
     from simulate_return[OF inner_write inner_contract copies, of "action_node inner"]
     obtain abstract_after where moves_after: "abstract_moves
                                                   initial_configuration
@@ -338,7 +338,7 @@ next
                           False
                   \<or> java_call state action
                     = java_with_write (java_call state inner) (action_node inner) None {} False"
-      using Java_Prepare_Write by (auto simp: Let_def split: if_splits)
+      using Java_Prepare_Commit by (auto simp: Let_def split: if_splits)
     from result show ?thesis
     proof (elim disjE)
       assume "java_call state action = state"
@@ -356,13 +356,13 @@ next
       assume "java_call state action
               = java_with_write (java_call state inner) (action_node inner) None {} False"
       then show ?thesis
-        by (intro exI[of _ abstract_after]) (use moves_after linked_after sent_after Java_Prepare_Write in simp)
+        by (intro exI[of _ abstract_after]) (use moves_after linked_after sent_after Java_Prepare_Commit in simp)
     qed
   next
-    case (Java_Write_Path inner path)
+    case (Java_Complete_Commit inner path)
     from contract have inner_write: "write_action inner"
       and inner_contract: "action_contract initial_configuration state inner"
-      using Java_Write_Path by simp_all
+      using Java_Complete_Commit by simp_all
     from simulate_return[OF inner_write inner_contract copies, of "action_node inner"]
     obtain abstract_after where moves_after: "abstract_moves
                                                   initial_configuration
@@ -400,7 +400,7 @@ next
                                   False)
                              (action_node inner)
                              written)"
-      using Java_Write_Path by (auto simp: Let_def split: if_splits)
+      using Java_Complete_Commit by (auto simp: Let_def split: if_splits)
     from result show ?thesis
     proof (elim disjE exE)
       assume "java_call state action = state"
@@ -429,11 +429,11 @@ next
                     written"
       then have "linked initial_configuration (java_call state action) abstract_after" using linked_after by simp
       then show ?thesis
-        by (intro exI[of _ abstract_after]) (use moves_after sent_after Java_Write_Path in simp)
+        by (intro exI[of _ abstract_after]) (use moves_after sent_after Java_Complete_Commit in simp)
     qed
   next
-    case (Java_Fail_Write inner)
-    show ?thesis by (rule stutter) (use Java_Fail_Write in \<open>auto simp: Let_def split: if_splits\<close>)
+    case (Java_Fail_Commit inner)
+    show ?thesis by (rule stutter) (use Java_Fail_Commit in \<open>auto simp: Let_def split: if_splits\<close>)
   qed
 qed
 

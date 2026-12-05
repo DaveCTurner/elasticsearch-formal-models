@@ -1761,7 +1761,7 @@ lemma java_call_write_started:
 
 lemma copies_ok_write_path:
   assumes "write_action action" "action_contract initial_configuration state action"
-  shows "copies_ok initial_configuration (java_call state (Java_Write_Path action path))"
+  shows "copies_ok initial_configuration (java_call state (Java_Complete_Commit action path))"
 proof -
   let ?node = "action_node action"
   let ?target = "java_disk (java_call state action) ?node"
@@ -1770,7 +1770,7 @@ proof -
                 \<and> \<not> java_failed state ?node
                 \<and> path \<in> java_remaining state ?node")
     case False
-    then have "java_call state (Java_Write_Path action path) = state" by (auto simp: Let_def)
+    then have "java_call state (Java_Complete_Commit action path) = state" by (auto simp: Let_def)
     then show ?thesis using copies by simp
   next
     case True
@@ -1780,7 +1780,7 @@ proof -
     proof (cases "java_remaining state ?node = {path}")
       case last: True
       let ?returned = "java_with_write (java_call state action) ?node None {} False"
-      have call: "java_call state (Java_Write_Path action path)
+      have call: "java_call state (Java_Complete_Commit action path)
                   = java_with_copies ?returned ?node ((java_copies ?returned ?node)(path := Some (java_disk ?returned ?node)))"
         using True last by (simp add: Let_def)
       have "copies_ok initial_configuration ?returned"
@@ -1792,7 +1792,7 @@ proof -
       case more: False
       have target: "ahead_ok initial_configuration (java_messages state) (java_disk state ?node) ?target"
         using write_target[OF assms] by blast
-      have call: "java_call state (Java_Write_Path action path)
+      have call: "java_call state (Java_Complete_Commit action path)
                   = java_with_write
                       (java_with_copies state ?node ((java_copies state ?node)(path := Some ?target)))
                       ?node (Some action) (java_remaining state ?node - {path}) False"
@@ -1844,13 +1844,13 @@ next
       case (Java_Restart node new_role paths)
       then show ?thesis using copies_ok_restart ac by simp
     next
-      case (Java_Prepare_Write inner)
+      case (Java_Prepare_Commit inner)
       then show ?thesis using False by simp
     next
-      case (Java_Write_Path inner path)
+      case (Java_Complete_Commit inner path)
       then show ?thesis using False by simp
     next
-      case (Java_Fail_Write inner)
+      case (Java_Fail_Commit inner)
       then show ?thesis using False by simp
     next
       case (Java_Decommission node)
@@ -1869,7 +1869,7 @@ next
     case True
     then show ?thesis
     proof (cases rule: write_step_cases)
-      case (Java_Prepare_Write inner)
+      case (Java_Prepare_Commit inner)
       then have wa: "write_action inner" and ac: "action_contract initial_configuration state inner"
         using cc by simp_all
       have returned: "copies_ok initial_configuration (java_with_write
@@ -1889,15 +1889,15 @@ next
                     False
             \<or> java_call state action
               = java_with_write (java_call state inner) (action_node inner) None {} False"
-        using Java_Prepare_Write by (auto simp: Let_def split: if_splits)
+        using Java_Prepare_Commit by (auto simp: Let_def split: if_splits)
       then show ?thesis using copies returned by auto
     next
-      case (Java_Write_Path inner path)
+      case (Java_Complete_Commit inner path)
       then have wa: "write_action inner" and ac: "action_contract initial_configuration state inner"
         using cc by simp_all
-      show ?thesis unfolding Java_Write_Path by (rule copies_ok_write_path[OF wa ac])
+      show ?thesis unfolding Java_Complete_Commit by (rule copies_ok_write_path[OF wa ac])
     next
-      case (Java_Fail_Write inner)
+      case (Java_Fail_Commit inner)
       then show ?thesis using copies by (simp add: Let_def split: if_splits)
     qed
   qed

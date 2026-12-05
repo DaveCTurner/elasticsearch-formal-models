@@ -472,14 +472,14 @@ text \<open>
     \<open>paths\<close>, which are then the active paths of the node. This may be a different set of paths from the one
     that the node had. The first start of a node finds nothing on any path and reads an empty disk, which has the
     value \<open>initial_value\<close> and the zero position (see \<open>restart_read\<close>).
-  \<^item> \<open>Java_Prepare_Write action\<close>, \<open>Java_Write_Path action path\<close> and \<open>Java_Fail_Write action\<close>: the steps of a
+  \<^item> \<open>Java_Prepare_Commit action\<close>, \<open>Java_Complete_Commit action path\<close> and \<open>Java_Fail_Commit action\<close>: the steps of a
     call \<open>action\<close> of a node that writes its persisted state to its data paths (\<open>Writer.commit\<close>): a call of a
     master-eligible node that writes its persisted state, the first commit of a coordinating-only node (which replaces its
     disk), or a write of the worker of a data node that changes its disk. The
     writer prepares the commit on every path, which changes nothing that a restart reads, and then completes the commit on
     one path at a time, in any order. It keeps the paths that it has still to complete the commit on, each write removes
     one, and the call returns when there is none left. If completing a commit fails, after it has reached some paths and
-    not others, the writer refuses every later write until the node restarts (\<open>Java_Fail_Write\<close>, see \<open>java_call\<close> for the
+    not others, the writer refuses every later write until the node restarts (\<open>Java_Fail_Commit\<close>, see \<open>java_call\<close> for the
     change to Elasticsearch that this assumes). The node's other calls wait for a write that is in progress, but not
     for a write that has failed.
   \<^item> \<open>Java_Decommission node\<close>: the node is removed from the cluster for good. Whatever it has is gone,
@@ -999,9 +999,9 @@ fun action_node :: "java_action \<Rightarrow> node" where
 | "action_node (Java_Handle_Publish_Response voter voter_role leader position) = leader"
 | "action_node (Java_Handle_Commit node leader position) = node"
 | "action_node (Java_Restart node new_role paths) = node"
-| "action_node (Java_Prepare_Write action) = action_node action"
-| "action_node (Java_Write_Path action path) = action_node action"
-| "action_node (Java_Fail_Write action) = action_node action"
+| "action_node (Java_Prepare_Commit action) = action_node action"
+| "action_node (Java_Complete_Commit action path) = action_node action"
+| "action_node (Java_Fail_Commit action) = action_node action"
 | "action_node (Java_Decommission node) = node"
 | "action_node (Java_Claim_Persist node) = node"
 | "action_node (Java_Persist_Term node) = node"
@@ -1040,16 +1040,16 @@ text \<open>
 \<close>
 
 fun write_step :: "java_action \<Rightarrow> bool" where
-  "write_step (Java_Prepare_Write action) = True"
-| "write_step (Java_Write_Path action path) = True"
-| "write_step (Java_Fail_Write action) = True"
+  "write_step (Java_Prepare_Commit action) = True"
+| "write_step (Java_Complete_Commit action path) = True"
+| "write_step (Java_Fail_Commit action) = True"
 | "write_step action = False"
 
 lemma write_step_cases:
   assumes "write_step action"
-  obtains (Java_Prepare_Write) inner where "action = Java_Prepare_Write inner"
-  | (Java_Write_Path) inner path where "action = Java_Write_Path inner path"
-  | (Java_Fail_Write) inner where "action = Java_Fail_Write inner"
+  obtains (Java_Prepare_Commit) inner where "action = Java_Prepare_Commit inner"
+  | (Java_Complete_Commit) inner path where "action = Java_Complete_Commit inner path"
+  | (Java_Fail_Commit) inner where "action = Java_Fail_Commit inner"
   using assms by (cases action) simp_all
 
 lemma java_pending_started: "java_pending state node \<noteq> None \<Longrightarrow> java_started state node"
@@ -1247,8 +1247,8 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
 (* A call of a master-eligible node that writes its persisted state to the data paths (write_action) is made of
    several steps. The writer prepares its commit on every path, which writes nothing that a restart reads: if it
    fails then the call throws an exception, nothing has changed on disk, and the node carries on, so the model
-   does not follow it. Java_Prepare_Write is the point after which the call is committing. The writer then
-   completes the commit on the paths one at a time (Java_Write_Path), and the model lets it take them in any order.
+   does not follow it. Java_Prepare_Commit is the point after which the call is committing. The writer then
+   completes the commit on the paths one at a time (Java_Complete_Commit), and the model lets it take them in any order.
    Like the writer, it keeps the paths that it has still to write (java_remaining): it starts with the active paths of
    the node, and each write takes one out. When none is left the call returns, and does what the call
    does, which includes the messages that it returns. Nothing checks what the paths hold: that every path has been
@@ -1257,7 +1257,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    the call returns. The call is only a call of the node that the paths belong to and that changes its state.
 
    If completing a commit fails then the writer throws an IOError, having written some paths and not others
-   (Java_Fail_Write). The call does not return, so it acknowledges nothing and sends no message, and its in-memory
+   (Java_Fail_Commit). The call does not return, so it acknowledges nothing and sends no message, and its in-memory
    state does not change.
 
    THE CHANGE TO ELASTICSEARCH THAT THIS ASSUMES. Today nothing makes the node stop at once: the IOError
@@ -1270,8 +1270,8 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    completeCommit throws (and where Lucene reports a tragic event), and rethrow that same Error from every
    later operation of the writer, including prepareCommit and the writes of a new writer: getWriterSafe must not
    replace a writer that failed this way. Only this failure has to poison the writer: a failure to prepare a
-   commit writes nothing and can keep being recovered from by the next full write. So, after Java_Fail_Write, no
-   call writes any path until the node restarts, which is a flag that Java_Write_Path
+   commit writes nothing and can keep being recovered from by the next full write. So, after Java_Fail_Commit, no
+   call writes any path until the node restarts, which is a flag that Java_Complete_Commit
    respects, and that a restart clears (java_start). Nothing is lost by letting the node go on, as it does in
    Java, until it halts. Its calls that do not write change its in-memory state and its messages, but
    not its paths (java_set), and a restart does not read memory.
@@ -1281,7 +1281,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    write was making, which is a disk that a restart may read (ahead_ok), and the abstract node catches up with it
    if it does, as it does with the disk of a node that is not master-eligible. The model does not replay the
    call. *)
-| "java_call state (Java_Prepare_Write action) =
+| "java_call state (Java_Prepare_Commit action) =
     (let node = action_node action
      in if write_action action
            \<and> java_started state node
@@ -1293,7 +1293,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
               then java_with_write (java_call state action) node None {} False
               else java_with_write state node (Some action) (java_active state node) False)
         else state)"
-| "java_call state (Java_Write_Path action path) =
+| "java_call state (Java_Complete_Commit action path) =
     (let node = action_node action;
          target = java_disk (java_call state action) node
      in if java_pending state node = Some action
@@ -1311,7 +1311,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
                        (java_remaining state node - {path})
                        False)
         else state)"
-| "java_call state (Java_Fail_Write action) =
+| "java_call state (Java_Fail_Commit action) =
     (let node = action_node action
      in if java_pending state node = Some action \<and> \<not> java_failed state node
         then java_with_write state node (Some action) (java_remaining state node) True
@@ -1344,7 +1344,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    flag is set and that the previous task has written everything that it claimed (so its claims
    are clear), says that a task is waiting and that the thread is free.
 
-   The worker's writes to the data paths are made of steps, like those of a master-eligible node (see Java_Prepare_Write),
+   The worker's writes to the data paths are made of steps, like those of a master-eligible node (see Java_Prepare_Commit),
    but the node goes on with its other calls while a worker writes, because the worker does not hold the mutex. A write
    of the worker can fail part way through, as one of a master-eligible node can: the worker logs the exception and the
    task ends without writing what it still has to write, and the writer (the same Writer of
@@ -1500,9 +1500,9 @@ fun action_contract ::
                                    (java_copies state node)
                                    paths
                                    (java_disk state node))"
-| "action_contract initial_configuration state (Java_Prepare_Write action) = True"
-| "action_contract initial_configuration state (Java_Write_Path action path) = True"
-| "action_contract initial_configuration state (Java_Fail_Write action) = True"
+| "action_contract initial_configuration state (Java_Prepare_Commit action) = True"
+| "action_contract initial_configuration state (Java_Complete_Commit action path) = True"
+| "action_contract initial_configuration state (Java_Fail_Commit action) = True"
 | "action_contract initial_configuration state (Java_Decommission node) = True"
 | "action_contract initial_configuration state (Java_Claim_Persist node) = True"
 | "action_contract initial_configuration state (Java_Persist_Term node) = True"
@@ -1513,7 +1513,7 @@ text \<open>
   node that writes its persisted state, the first commit of a coordinating-only node, which replaces its disk, and the
   writes of the worker of a data node that change its disk) is made through the steps: the call that a node is writing
   must respect \<open>action_contract\<close>, and be a call that writes. A node does nothing else while it is writing, apart
-  from failing (\<open>Java_Fail_Write\<close>) and restarting (\<open>Java_Restart\<close>), which may happen in any state and has the contract
+  from failing (\<open>Java_Fail_Commit\<close>) and restarting (\<open>Java_Restart\<close>), which may happen in any state and has the contract
   \<open>restart_paths_ok\<close>, except that the node goes on with its other calls while its worker writes, which does not hold
   the mutex. The node's calls that do not write go on after the writer has failed. The calls that write are only made
   through the steps.
@@ -1521,18 +1521,18 @@ text \<open>
 
 fun caller_contract ::
   "config \<Rightarrow> java_state \<Rightarrow> java_action \<Rightarrow> bool" where
-  "caller_contract initial_configuration state (Java_Prepare_Write action) =
+  "caller_contract initial_configuration state (Java_Prepare_Commit action) =
     (write_action action
      \<and> (node_role (java_memory (java_call state action) (action_node action)) = Master_Eligible
         \<or> java_disk (java_call state action) (action_node action) \<noteq> java_disk state (action_node action))
      \<and> java_pending state (action_node action) = None
      \<and> action_contract initial_configuration state action)"
-| "caller_contract initial_configuration state (Java_Write_Path action path) =
+| "caller_contract initial_configuration state (Java_Complete_Commit action path) =
     (java_pending state (action_node action) = Some action
      \<and> \<not> java_failed state (action_node action)
      \<and> write_action action
      \<and> action_contract initial_configuration state action)"
-| "caller_contract initial_configuration state (Java_Fail_Write action) =
+| "caller_contract initial_configuration state (Java_Fail_Commit action) =
     (java_pending state (action_node action) = Some action
      \<and> \<not> java_failed state (action_node action)
      \<and> write_action action)"

@@ -224,9 +224,9 @@ datatype java_action =
   | Java_Handle_Publish_Response node role node position
   | Java_Handle_Commit node node position
   | Java_Restart node role "data_path set"
-  | Java_Prepare_Write java_action
-  | Java_Write_Path java_action data_path
-  | Java_Fail_Write java_action
+  | Java_Prepare_Commit java_action
+  | Java_Complete_Commit java_action data_path
+  | Java_Fail_Commit java_action
   | Java_Decommission node
   | Java_Claim_Persist node
   | Java_Persist_Term node

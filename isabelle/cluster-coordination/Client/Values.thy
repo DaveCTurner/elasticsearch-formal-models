@@ -542,13 +542,13 @@ next
     from restart_paths_ok_reads[OF this copies]
     show ?thesis unfolding Java_Restart java_call.simps by (rule values_published_restart_reads[OF ok])
   next
-    case (Java_Prepare_Write inner)
+    case (Java_Prepare_Commit inner)
     then show ?thesis using plain by simp
   next
-    case (Java_Write_Path inner path)
+    case (Java_Complete_Commit inner path)
     then show ?thesis using plain by simp
   next
-    case (Java_Fail_Write inner)
+    case (Java_Fail_Commit inner)
     then show ?thesis using plain by simp
   next
     case (Java_Decommission node)
@@ -726,12 +726,12 @@ next
     show ?thesis
       using step
     proof (cases rule: write_step_cases)
-      case (Java_Prepare_Write inner)
+      case (Java_Prepare_Commit inner)
       from cc have inner_write: "write_action inner" and inner_contract: "action_contract
                                                                               initial_configuration
                                                                               state
                                                                               inner"
-        using Java_Prepare_Write by simp_all
+        using Java_Prepare_Commit by simp_all
       have "values_published (java_with_write
                                   (java_call state inner)
                                   (action_node inner)
@@ -749,15 +749,15 @@ next
                              False
                      \<or> java_call state action
                        = java_with_write (java_call state inner) (action_node inner) None {} False"
-        using Java_Prepare_Write by (auto simp: Let_def split: if_splits)
+        using Java_Prepare_Commit by (auto simp: Let_def split: if_splits)
       ultimately show ?thesis using ok by auto
     next
-      case (Java_Write_Path inner path)
+      case (Java_Complete_Commit inner path)
       from cc have inner_write: "write_action inner" and inner_contract: "action_contract
                                                                               initial_configuration
                                                                               state
                                                                               inner"
-        using Java_Write_Path by simp_all
+        using Java_Complete_Commit by simp_all
       have "values_published (java_with_write
                                   (java_call state inner)
                                   (action_node inner)
@@ -787,11 +787,11 @@ next
                                      False)
                                 (action_node inner)
                                 copies)"
-        using Java_Write_Path by (auto simp: Let_def split: if_splits)
+        using Java_Complete_Commit by (auto simp: Let_def split: if_splits)
       ultimately show ?thesis using ok by auto
     next
-      case (Java_Fail_Write inner)
-      show ?thesis using ok unfolding Java_Fail_Write java_call.simps Let_def by (simp split: if_splits)
+      case (Java_Fail_Commit inner)
+      show ?thesis using ok unfolding Java_Fail_Commit java_call.simps Let_def by (simp split: if_splits)
     qed
   qed
 qed
@@ -844,8 +844,8 @@ next
     show ?thesis
       using step
     proof (cases rule: write_step_cases)
-      case (Java_Prepare_Write inner)
-      from contract_step have inner_write: "write_action inner" using Java_Prepare_Write by simp
+      case (Java_Prepare_Commit inner)
+      from contract_step have inner_write: "write_action inner" using Java_Prepare_Commit by simp
       have plain_inner: "\<not> write_step inner" using inner_write by (cases inner) simp_all
       have not_publish_inner: "\<And>leader new_term version new_value new_config previous_config.
           inner
@@ -854,7 +854,7 @@ next
         using inner_write by (cases inner) simp_all
       have messages: "java_messages (java_call state action) = java_messages (java_call state inner)
                       \<or> java_messages (java_call state action) = java_messages state"
-        using Java_Prepare_Write by (auto simp: Let_def split: if_splits)
+        using Java_Prepare_Commit by (auto simp: Let_def split: if_splits)
       then show ?thesis
       proof
         assume "java_messages (java_call state action) = java_messages (java_call state inner)"
@@ -867,8 +867,8 @@ next
         with sent show ?thesis by simp
       qed
     next
-      case (Java_Write_Path inner path)
-      from contract_step have inner_write: "write_action inner" using Java_Write_Path by simp
+      case (Java_Complete_Commit inner path)
+      from contract_step have inner_write: "write_action inner" using Java_Complete_Commit by simp
       have plain_inner: "\<not> write_step inner" using inner_write by (cases inner) simp_all
       have not_publish_inner: "\<And>leader new_term version new_value new_config previous_config.
           inner
@@ -877,7 +877,7 @@ next
         using inner_write by (cases inner) simp_all
       have messages: "java_messages (java_call state action) = java_messages (java_call state inner)
                       \<or> java_messages (java_call state action) = java_messages state"
-        using Java_Write_Path by (auto simp: Let_def split: if_splits)
+        using Java_Complete_Commit by (auto simp: Let_def split: if_splits)
       then show ?thesis
       proof
         assume "java_messages (java_call state action) = java_messages (java_call state inner)"
@@ -890,8 +890,8 @@ next
         with sent show ?thesis by simp
       qed
     next
-      case (Java_Fail_Write inner)
-      with sent show ?thesis unfolding Java_Fail_Write java_call.simps Let_def by (simp split: if_splits)
+      case (Java_Fail_Commit inner)
+      with sent show ?thesis unfolding Java_Fail_Commit java_call.simps Let_def by (simp split: if_splits)
     qed
   qed
 qed

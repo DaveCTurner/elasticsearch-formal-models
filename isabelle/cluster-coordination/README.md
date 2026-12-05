@@ -8,10 +8,10 @@ the jEdit MCP server and verification in jEdit.
 a node to its paths is made of steps, as `Writer.commit` is. That is a call of a master-eligible node that writes its
 persisted state, the first commit of a coordinating-only node (which replaces its disk), and the writes of the worker
 of a data node (`Java_Persist_Term` and `Java_Persist_State`) that change its disk. The worker does not hold the mutex,
-so the node's other calls go on while it writes; the other writers do hold it. The steps: `Java_Prepare_Write` starts it,
-`Java_Write_Path` writes one of the paths that the write has still to reach (in any order), and the call
+so the node's other calls go on while it writes; the other writers do hold it. The steps: `Java_Prepare_Commit` starts it,
+`Java_Complete_Commit` writes one of the paths that the write has still to reach (in any order), and the call
 returns when it has written the last one, as `Writer.commit` does when it has completed the commit on every path.
-The node keeps those remaining paths (`java_remaining`), which start as its active paths. If the commit fails part way then `Java_Fail_Write`
+The node keeps those remaining paths (`java_remaining`), which start as its active paths. If the commit fails part way then `Java_Fail_Commit`
 marks the writer as failed, and it then writes nothing until the node restarts. The model assumes a
 change to Elasticsearch for this, which the comment at `java_call` in `Java/Model` describes: today
 the writer is replaced by a new one, which hides what the failed write left. A node whose write is
