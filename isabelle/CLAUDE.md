@@ -36,7 +36,8 @@ and check that the running jEdit instance is configured for the model.
    edits. Send changes with `apply_edit` against that revision. Edit the shared
    buffer through MCP to preserve any edits already in jEdit. If the revision
    conflicts, reread the buffer and recompute the edits.
-3. Poll `check` for the edited theory's new revision. Pass an `offset` to
+3. Call `check` for the edited theory's new revision. It waits, and returns
+   at the first failing or slow step. Call it again to continue. Pass an `offset` to
    inspect one proof step within jEdit's checking perspective. Omit it to mark
    the entire theory **Required**, including commands past the visible part of
    the buffer. This leaves the cursor where it is. Keep dependents unmarked
@@ -102,7 +103,10 @@ python3 -I isabelle/scripts/format_isabelle.py --check "$theory_file"
 ```
 
 Run the formatter on saved files. Review the whitespace diff, reload any files
-it changed in jEdit, and check the resulting revisions through MCP.
+it changed in jEdit with `reload_theory`, and check the resulting revisions
+through MCP. If `save_theory` reports `disk_conflict`, decide whether the buffer
+or the file is right, then use `reload_theory` or `save_theory` with
+`on_conflict`.
 
 ## Naming and proof style
 

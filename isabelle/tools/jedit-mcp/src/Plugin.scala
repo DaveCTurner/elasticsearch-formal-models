@@ -5,6 +5,7 @@ import isabelle.jedit.{Document_Model, JEdit_Editor, JEdit_Lib, JEdit_Options, P
 import org.gjt.sp.jedit.{Buffer, EBMessage, EBPlugin, View, jEdit}
 import org.gjt.sp.jedit.buffer.{BufferAdapter, JEditBuffer}
 import org.gjt.sp.jedit.msg.BufferUpdate
+import org.gjt.sp.jedit.visitors.SaveCaretInfoVisitor
 import org.gjt.sp.util.Log
 
 import java.nio.file.Path
@@ -24,22 +25,43 @@ final class Plugin extends EBPlugin {
   private val offset = obj("type" -> "integer", "minimum" -> 0,
     "description" -> "Zero-based UTF-16 offset in the live buffer")
   private val edits = obj("type" -> "array", "minItems" -> 1,
+    "description" -> ("Each edit is either {start, end, text}, which replaces a range, or " +
+      "{old_text, new_text}, which replaces the one place where old_text occurs and fails if there are " +
+      "none or several. ASCII symbols such as \\<open> in text, old_text and new_text are decoded."),
     "items" -> obj("type" -> "object", "properties" ->
-      obj("start" -> offset, "end" -> offset, "text" -> string),
-      "required" -> List("start", "end", "text"), "additionalProperties" -> false))
+      obj("start" -> offset, "end" -> offset, "text" -> string,
+        "old_text" -> string, "new_text" -> string),
+      "additionalProperties" -> false))
 
   private val tools = List(
     tool("list_theories", "List the open local .thy buffers in jEdit.", Nil),
-    tool("open_theory", "Open or select a local theory in jEdit. If loading, call read_theory next.",
+    tool("open_theory", "Open or select a local theory in jEdit and wait until its buffer has loaded, " +
+      "so that the revision in the reply is the one to edit.",
       List("path"), "path" -> path),
-    tool("read_theory", "Read the live theory text and revision, including unsaved human edits.",
+    tool("read_theory", "Read the live theory text and revision, including unsaved human edits. " +
+      "Every reply includes the buffer length. Use offset and limit to read part of the text, or find to " +
+      "get the offsets of the places where a string occurs, without the text.",
+      List("path"), "path" -> path,
+      "offset" -> obj("type" -> "integer", "minimum" -> 0, "description" -> "First UTF-16 offset to return"),
+      "limit" -> obj("type" -> "integer", "minimum" -> 0, "description" -> "Number of UTF-16 units to return"),
+      "find" -> obj("type" -> "string", "description" -> "Return the places where this string occurs"),
+      "max_matches" -> obj("type" -> "integer", "minimum" -> 1, "description" -> "Default 20")),
+    tool("reload_theory", "Discard the buffer, including unsaved edits, and reload the theory from disk. " +
+      "Use it after the file changed outside jEdit, for example after running the formatter.",
       List("path"), "path" -> path),
-    tool("apply_edit", "Replace non-overlapping ranges in the given revision as one jEdit undo action.",
-      List("path", "revision", "edits"), "path" -> path, "revision" -> string, "edits" -> edits),
+    tool("apply_edit", "Change the buffer in the given revision as one jEdit undo action. Give edits, " +
+      "or whole_text to replace the whole buffer.",
+      List("path", "revision"), "path" -> path, "revision" -> string, "edits" -> edits,
+      "whole_text" -> obj("type" -> "string", "description" -> "Replace the whole buffer with this text")),
     tool("check", "Report diagnostics and proof progress for a revision. Without offset, " +
-      "mark the theory Required in jEdit and check the whole theory.",
+      "mark the theory Required in jEdit and check the whole theory. Waits until the check is complete, " +
+      "a step fails or a step has run for slow_ms, and then returns with the reason, " +
+      "or returns after wait_ms.",
       List("path", "revision"), "path" -> path, "revision" -> string, "offset" -> offset,
-      "slow_ms" -> integer),
+      "slow_ms" -> obj("type" -> "integer", "minimum" -> 0,
+        "description" -> "A running step this old ends the wait. Default 5000"),
+      "wait_ms" -> obj("type" -> "integer", "minimum" -> 0,
+        "description" -> "Longest wait. Default 20000. Zero returns at once")),
     tool("clear_required_theories", "Clear the Required flag on every loaded theory in jEdit, " +
       "including theories without open buffers. Return the theory paths whose flags were cleared.", Nil),
     tool("proof_state", "Show proof state before or after the command at offset for this revision.",
@@ -47,8 +69,11 @@ final class Plugin extends EBPlugin {
       "offset" -> offset, "at" -> obj("type" -> "string", "enum" -> List("before", "after"))),
     tool("cancel", "Request cancellation of a running execution returned by check for this revision.",
       List("path", "revision", "execution"), "path" -> path, "revision" -> string, "execution" -> string),
-    tool("save_theory", "Save the specified live revision to its original path through jEdit.",
-      List("path", "revision"), "path" -> path, "revision" -> string))
+    tool("save_theory", "Save the specified live revision to its original path through jEdit. If the file " +
+      "changed on disk since the buffer was loaded, the default on_conflict is fail. Use overwrite to write " +
+      "the buffer over the file, or reload to discard the buffer and read the file.",
+      List("path", "revision"), "path" -> path, "revision" -> string,
+      "on_conflict" -> obj("type" -> "string", "enum" -> List("fail", "overwrite", "reload"))))
 
   // Buffer and session tracking is confined to the Swing event dispatch thread.
   private var server: Option[LocalServer] = None
@@ -78,7 +103,41 @@ final class Plugin extends EBPlugin {
     private def changed(): Unit = { revision = UUID.random_string() }
   }
 
+  // Theory buffers whose file changed on disk are reloaded, whatever they hold, so jEdit never asks.
+  private var watcher: Option[javax.swing.Timer] = None
+  private val changedOnDisk = mutable.Map.empty[Buffer, Long]
+  private val watchMillis = 250
+
+  /** jEdit reloads a buffer without asking only if it has no unsaved changes, and asks about a deleted file.
+    * Reload every theory buffer whose file has changed, once its modification time has stopped changing,
+    * which is before jEdit looks when the window gets the focus. */
+  private def watchDisk(): Unit =
+    try {
+      val buffers = jEdit.getBufferManager.getBuffers.asScala.toList
+        .filter(buffer => !buffer.isClosed && !buffer.isNewFile && localTheory(buffer.getPath))
+      changedOnDisk.filterInPlace((buffer, _) => buffers.contains(buffer))
+      buffers.filterNot(loading).foreach { buffer =>
+        if (!buffer.getAutoReload) buffer.setAutoReload(true)
+        if (buffer.getAutoReloadDialog) buffer.setAutoReloadDialog(false)
+        val file = new java.io.File(buffer.getPath)
+        val modified = if (file.isFile) file.lastModified() else buffer.getLastModified
+        if (modified != buffer.getLastModified) {
+          if (changedOnDisk.get(buffer).contains(modified)) {
+            changedOnDisk.remove(buffer)
+            reloadBuffer(buffer)
+          } else changedOnDisk(buffer) = modified
+        } else changedOnDisk.remove(buffer)
+      }
+    } catch { case NonFatal(e) => Log.log(Log.ERROR, this, e) }
+
   override def start(): Unit = {
+    GUI_Thread.later {
+      jEdit.setBooleanProperty("autoReload", true)
+      jEdit.setBooleanProperty("autoReloadDialog", false)
+      val timer = new javax.swing.Timer(watchMillis, (_: java.awt.event.ActionEvent) => watchDisk())
+      timer.start()
+      watcher = Some(timer)
+    }
     val endpoint = getPluginHome.toPath.resolve("endpoint")
     val local = new LocalServer(endpoint, () => new Mcp.Connection(tools, call))
     try {
@@ -96,6 +155,9 @@ final class Plugin extends EBPlugin {
     server.foreach(_.close())
     server = None
     GUI_Thread.now {
+      watcher.foreach(_.stop())
+      watcher = None
+      changedOnDisk.clear()
       observedSession.foreach(_.commands_changed -= progress)
       observedSession = None
       tracked.foreach((buffer, entry) => buffer.removeBufferListener(entry.listener))
@@ -112,6 +174,10 @@ final class Plugin extends EBPlugin {
 
   private def call(name: String, arguments: Obj): Obj = {
     if (name == "proof_state") proofState(arguments)
+    else if (name == "check") checkWaiting(arguments)
+    else if (name == "open_theory") openTheory(arguments)
+    else if (name == "read_theory") readTheory(arguments)
+    else if (name == "reload_theory") reloadTheory(arguments)
     else GUI_Thread.now {
       name match {
         case "list_theories" =>
@@ -119,19 +185,7 @@ final class Plugin extends EBPlugin {
             .filter(buffer => localTheory(buffer.getPath) && !buffer.isClosed)
             .map(buffer => bufferInfo(buffer))))
 
-        case "open_theory" =>
-          val requested = getPath(arguments)
-          val view = Option(jEdit.getActiveView).getOrElse(error("jEdit has no active view"))
-          val buffer = Option(jEdit.openFile(view, requested))
-            .getOrElse(error(s"Could not open $requested"))
-          result(if (loading(buffer)) bufferInfo(buffer) else read(buffer))
-
-        case "read_theory" =>
-          val buffer = getBuffer(arguments)
-          result(if (loading(buffer)) bufferInfo(buffer) else read(buffer))
-
         case "apply_edit" => withRevision(arguments)((buffer, _) => applyEdit(buffer, arguments))
-        case "check" => withRevision(arguments)(check(_, _, arguments))
 
         case "clear_required_theories" =>
           val required = Document_Model.nodes_required().iterator.filter(_.is_theory).toList.sortBy(_.node)
@@ -139,7 +193,7 @@ final class Plugin extends EBPlugin {
           result(obj("cleared" -> required.map(_.node)))
 
         case "cancel" => withRevision(arguments)((buffer, _) => cancel(buffer, arguments))
-        case "save_theory" => withRevision(arguments)((buffer, _) => save(buffer))
+        case "save_theory" => withRevision(arguments)((buffer, _) => save(buffer, arguments))
         case _ => error(s"Unknown tool $name")
       }
     }
@@ -173,11 +227,88 @@ final class Plugin extends EBPlugin {
 
   private def bufferInfo(buffer: Buffer): Obj =
     obj("path" -> buffer.getPath, "dirty" -> buffer.isDirty,
-      "revision" -> track(buffer).revision,
+      "revision" -> track(buffer).revision, "length" -> buffer.getLength,
       "status" -> (if (loading(buffer)) "busy" else "ready"))
 
-  private def read(buffer: Buffer): Obj =
-    bufferInfo(buffer) + ("text" -> buffer.getText(0, buffer.getLength))
+  private def decode(text: String): String = Symbol.decode(text)
+
+  /** The text of a buffer, or the places where a string occurs in it, as requested. */
+  private def read(buffer: Buffer, arguments: Obj): Obj = {
+    val length = buffer.getLength
+    JSON.string(arguments, "find") match {
+      case Some(requested) =>
+        val needle = decode(requested)
+        require(needle.nonEmpty, "find must not be empty")
+        val limit = JSON.int(arguments, "max_matches").getOrElse(20)
+        require(limit >= 1, "max_matches must be positive")
+        val text = buffer.getText(0, length)
+        val found = Iterator.iterate(text.indexOf(needle))(at => text.indexOf(needle, at + 1))
+          .takeWhile(_ >= 0).take(limit + 1).toList
+        bufferInfo(buffer) ++ obj(
+          "matches" -> found.take(limit).map(at => obj("start" -> at, "end" -> (at + needle.length),
+            "line" -> (buffer.getLineOfOffset(at) + 1))),
+          "truncated" -> (found.length > limit))
+      case None =>
+        val start = JSON.int(arguments, "offset").getOrElse(0)
+        require(start >= 0 && start <= length, "offset is outside buffer")
+        val requestedEnd = JSON.int(arguments, "limit").map(count => math.min(length.toLong, start.toLong + count).toInt)
+          .getOrElse(length)
+        val end = if (requestedEnd > start && requestedEnd < length &&
+          Character.isHighSurrogate(buffer.getText(requestedEnd - 1, 1).charAt(0))) requestedEnd - 1 else requestedEnd
+        require(validBoundary(buffer.getText(0, length), start), "offset splits a UTF-16 surrogate pair")
+        bufferInfo(buffer) ++ obj("text" -> buffer.getText(start, end - start), "offset" -> start,
+          "end" -> end, "truncated" -> (end < length))
+    }
+  }
+
+  /** Wait, outside the event dispatch thread, until jEdit has finished loading the buffer. */
+  private def awaitLoaded(buffer: Buffer, timeoutMillis: Long): Unit = {
+    val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+    while (GUI_Thread.now(loading(buffer)) && System.nanoTime() < deadline) Thread.sleep(25)
+  }
+
+  private def openTheory(arguments: Obj): Obj = {
+    val requested = getPath(arguments)
+    val buffer = GUI_Thread.now {
+      val view = Option(jEdit.getActiveView).getOrElse(error("jEdit has no active view"))
+      Option(jEdit.openFile(view, requested)).getOrElse(error(s"Could not open $requested"))
+    }
+    awaitLoaded(buffer, 15000)
+    GUI_Thread.now(result(if (loading(buffer)) bufferInfo(buffer) else read(buffer, obj.empty)))
+  }
+
+  private def readTheory(arguments: Obj): Obj = {
+    val buffer = GUI_Thread.now(getBuffer(arguments))
+    awaitLoaded(buffer, 5000)
+    GUI_Thread.now(result(if (loading(buffer)) bufferInfo(buffer) else read(buffer, arguments)))
+  }
+
+  /** Reload from disk without asking. `Buffer.reload` asks before it discards unsaved changes, which would
+    * block the request on a dialog, so this does the rest of what it does: remember the carets and load. */
+  private def reloadBuffer(buffer: Buffer): Unit = {
+    val view = Option(jEdit.getActiveView).getOrElse(error("jEdit has no active view"))
+    track(buffer)
+    view.visit(new SaveCaretInfoVisitor)
+    buffer.load(view, true)
+  }
+
+  private def reloadTheory(arguments: Obj): Obj = {
+    val requested = getPath(arguments)
+    val buffer = GUI_Thread.now {
+      jEdit.getBufferManager.getBuffer(requested).toScala.filter(!_.isClosed) match {
+        case Some(open) =>
+          require(new java.io.File(requested).isFile, s"File does not exist: $requested")
+          reloadBuffer(open)
+          open
+        case None =>
+          val view = Option(jEdit.getActiveView).getOrElse(error("jEdit has no active view"))
+          Option(jEdit.openFile(view, requested)).getOrElse(error(s"Could not open $requested"))
+      }
+    }
+    awaitLoaded(buffer, 15000)
+    GUI_Thread.now(result(if (loading(buffer)) bufferInfo(buffer)
+      else bufferInfo(buffer) + ("status" -> "reloaded")))
+  }
 
   private def revisionBuffer(arguments: Obj): Either[Obj, (Buffer, TrackedBuffer)] = {
     val buffer = getBuffer(arguments)
@@ -194,20 +325,42 @@ final class Plugin extends EBPlugin {
 
   private case class Edit(start: Int, end: Int, text: String)
 
+  private def lineFeeds(inserted: String): String = {
+    require(!inserted.contains('\r'), "Use LF line endings in edits")
+    inserted
+  }
+
+  /** An edit by range, or by the one place where a text occurs. */
+  private def resolve(text: String, item: Obj): Edit =
+    if (item.contains("old_text") || item.contains("new_text")) {
+      require(!item.contains("start") && !item.contains("end") && !item.contains("text"),
+        "An edit is either start, end and text, or old_text and new_text")
+      val old = decode(argument(JSON.string(item, "old_text"), "old_text"))
+      val fresh = lineFeeds(decode(argument(JSON.string(item, "new_text"), "new_text")))
+      require(old.nonEmpty, "old_text must not be empty")
+      val first = text.indexOf(old)
+      require(first >= 0, "old_text does not occur in the buffer")
+      require(text.indexOf(old, first + 1) < 0, "old_text occurs more than once. Include more context")
+      Edit(first, first + old.length, fresh)
+    } else {
+      val start = argument(JSON.int(item, "start"), "start")
+      val end = argument(JSON.int(item, "end"), "end")
+      require(start >= 0 && end >= start && end <= text.length, "Edit range is outside buffer")
+      require(validBoundary(text, start) && validBoundary(text, end),
+        "Edit range splits a UTF-16 surrogate pair")
+      Edit(start, end, lineFeeds(decode(argument(JSON.string(item, "text"), "text"))))
+    }
+
   private def applyEdit(buffer: Buffer, arguments: Obj): Obj = {
     require(buffer.isEditable, "Buffer is read-only")
     val text = buffer.getText(0, buffer.getLength)
-    val replacements = argument(JSON.list(arguments, "edits", JSON.Object.unapply), "edits")
-      .map { item =>
-        val start = argument(JSON.int(item, "start"), "start")
-        val end = argument(JSON.int(item, "end"), "end")
-        require(start >= 0 && end >= start && end <= text.length, "Edit range is outside buffer")
-        require(validBoundary(text, start) && validBoundary(text, end),
-          "Edit range splits a UTF-16 surrogate pair")
-        val inserted = argument(JSON.string(item, "text"), "text")
-        require(!inserted.contains('\r'), "Use LF line endings in edits")
-        Edit(start, end, inserted)
-      }.sortBy(_.start)
+    val whole = JSON.string(arguments, "whole_text")
+    val items = JSON.list(arguments, "edits", JSON.Object.unapply)
+    require(whole.isDefined != items.isDefined, "Give exactly one of edits and whole_text")
+    val replacements = (whole match {
+      case Some(replacement) => List(Edit(0, text.length, lineFeeds(decode(replacement))))
+      case None => items.get.map(resolve(text, _))
+    }).sortBy(_.start)
     require(replacements.nonEmpty, "At least one edit is required")
     require(replacements.zip(replacements.drop(1)).forall { (left, right) =>
       left.start < right.start && left.end <= right.start
@@ -228,18 +381,31 @@ final class Plugin extends EBPlugin {
     offset == 0 || offset == text.length ||
       !Character.isSurrogatePair(text.charAt(offset - 1), text.charAt(offset))
 
-  private def save(buffer: Buffer): Obj = {
+  private def save(buffer: Buffer, arguments: Obj): Obj = {
     val view = Option(jEdit.getActiveView).getOrElse(error("jEdit has no active view"))
+    val policy = JSON.string(arguments, "on_conflict").getOrElse("fail")
+    require(Set("fail", "overwrite", "reload")(policy), "on_conflict must be fail, overwrite or reload")
     val file = new java.io.File(buffer.getPath)
     val diskChanged =
       if (buffer.isNewFile) file.exists()
       else !file.isFile || file.lastModified() != buffer.getLastModified
-    if (diskChanged) {
+    if (diskChanged && policy == "fail") {
       result(bufferInfo(buffer) + ("status" -> "disk_conflict"), failed = true)
     }
-    else if (!buffer.isDirty && !buffer.isNewFile)
+    else if (diskChanged && policy == "reload") {
+      if (file.isFile) {
+        reloadBuffer(buffer)
+        result(bufferInfo(buffer) + ("status" -> "reloading"))
+      } else result(bufferInfo(buffer) + ("status" -> "disk_conflict"), failed = true)
+    }
+    else if (!diskChanged && !buffer.isDirty && !buffer.isNewFile)
       result(bufferInfo(buffer) + ("status" -> "saved"))
-    else if (buffer.save(view, null, true))
+    else if ({
+      // jEdit asks before it overwrites a file that changed since the buffer was loaded, which would block
+      // the request on a dialog, so say that the buffer is as new as the file.
+      if (diskChanged && file.isFile) buffer.setLastModified(file.lastModified())
+      buffer.save(view, null, true)
+    })
       result(bufferInfo(buffer) + ("status" -> "saving"))
     else result(bufferInfo(buffer) + ("status" -> "save_failed"), failed = true)
   }
@@ -290,6 +456,53 @@ final class Plugin extends EBPlugin {
       require(offset >= 0 && offset <= buffer.getLength, "offset is outside buffer")
       Some(offset)
     } else None
+
+  private val settledStatuses = Set("checked", "failed", "canceled", "unavailable",
+    "checking_unavailable", "conflict")
+
+  private def content(reply: Obj): Obj =
+    JSON.Object.unapply(reply.getOrElse("structuredContent", obj.empty)).getOrElse(obj.empty)
+
+  private def listOf(value: Option[Any]): List[Any] = value match {
+    case Some(items: List[?]) => items
+    case _ => Nil
+  }
+
+  /** The reason for ending the wait, if the reply of one look at the check gives one. */
+  private def checkReason(reply: Obj): Option[String] = {
+    val state = content(reply)
+    val status = JSON.string(state, "status").getOrElse("")
+    val diagnosticErrors = listOf(state.get("diagnostics")).exists {
+      case item: Map[String @unchecked, Any @unchecked] => item.get("severity").contains("error")
+      case _ => false
+    }
+    val slow = listOf(state.get("running")).exists {
+      case item: Map[String @unchecked, Any @unchecked] => item.get("slow").contains(true)
+      case _ => false
+    }
+    if (status == "failed" || diagnosticErrors) Some("failed")
+    else if (settledStatuses(status)) Some(status)
+    else if (slow) Some("slow")
+    else None
+  }
+
+  /** Look at the check repeatedly, off the event dispatch thread, until it is complete, a step has failed or
+    * a step has run for a long time, or the wait is over. */
+  private def checkWaiting(arguments: Obj): Obj = {
+    val waitMillis = JSON.int(arguments, "wait_ms").getOrElse(20000)
+    require(waitMillis >= 0, "wait_ms must be nonnegative")
+    val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMillis)
+    def look(): Obj = GUI_Thread.now(withRevision(arguments)(check(_, _, arguments)))
+    var reply = look()
+    var reason = checkReason(reply)
+    while (reason.isEmpty && System.nanoTime() < deadline) {
+      Thread.sleep(100)
+      reply = look()
+      reason = checkReason(reply)
+    }
+    result(content(reply) + ("reason" -> reason.getOrElse("timeout")),
+      failed = reply.get("isError").contains(true))
+  }
 
   private def check(buffer: Buffer, entry: TrackedBuffer, arguments: Obj): Obj = {
     val offset = checkedOffset(buffer, arguments)

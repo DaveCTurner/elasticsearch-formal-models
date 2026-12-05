@@ -48,14 +48,15 @@ trust with editing and evaluating Isabelle theory text in your editor session.
 | Tool | Use |
 | --- | --- |
 | `list_theories` | List open local theory buffers. |
-| `open_theory(path)` | Open or select a theory in jEdit. If its buffer is busy, retry with `read_theory`. |
-| `read_theory(path)` | Read the current unsaved text, revision and dirty flag. |
-| `apply_edit(path, revision, edits)` | Replace ranges in the shared buffer. Each edit has `start`, `end` and `text`. |
-| `check(path, revision, offset?, slow_ms?)` | Read diagnostics and running steps. An offset selects the command to check. Omitting it marks the theory **Required** in jEdit so the whole theory is processed. |
+| `open_theory(path)` | Open or select a theory in jEdit, and wait for its buffer to load. The revision in the reply is the one to edit. |
+| `read_theory(path, offset?, limit?, find?, max_matches?)` | Read the current unsaved text, revision, dirty flag and `length`. `offset` and `limit` read part of the text. `find` returns the offsets and lines where a string occurs, without the text. |
+| `reload_theory(path)` | Discard the buffer, including unsaved edits, without asking, and reload the file from disk. Use it after the file changed outside jEdit, for example after the formatter. |
+| `apply_edit(path, revision, edits? , whole_text?)` | Change the shared buffer. Each edit is `{start, end, text}`, or `{old_text, new_text}` for the one place where `old_text` occurs. `whole_text` replaces the whole buffer. |
+| `check(path, revision, offset?, slow_ms?, wait_ms?)` | Read diagnostics and running steps, and wait for the outcome (see below). An offset selects the command to check. Omitting it marks the theory **Required** in jEdit so the whole theory is processed. |
 | `clear_required_theories()` | Clear every loaded theory’s **Required** flag in the shared session. Returns the paths in `cleared`. |
 | `proof_state(path, revision, offset, at)` | Read the rendered proof state before or after the selected command. `at` is `before` or `after`. |
 | `cancel(path, revision, execution)` | Request cancellation of a running execution reported by `check`. |
-| `save_theory(path, revision)` | Save the selected revision through jEdit to its original path. |
+| `save_theory(path, revision, on_conflict?)` | Save the selected revision through jEdit to its original path. `on_conflict` is `fail` (default), `overwrite` or `reload`. |
 
 Paths are absolute paths to local `.thy` files. Offsets are zero-based UTF-16
 code units in the buffer returned by `read_theory`. Replacement ends are
@@ -63,8 +64,29 @@ exclusive. All edits in a request use coordinates from its base revision.
 Manual changes, undo and reload can invalidate a revision. Read the buffer
 again after a `conflict` before constructing another edit.
 
-Checking and saving are asynchronous. Poll `check` until it reports a terminal
-status for the requested scope. Isabelle/jEdit continuous checking must be on.
+Edit text may use ASCII symbols such as `\<open>`, which are decoded as the
+buffer shows them. An edit by `old_text` is refused if the text is missing or
+occurs more than once, so give enough context to make it unique. Edits use LF
+line endings.
+
+`check` waits for the outcome. It returns as soon as the check is complete
+(`checked`, `canceled`, `unavailable`), a step has failed or reported an error,
+or a running step has been running for `slow_ms` (default 5000), or when
+`wait_ms` (default 20000) has passed. The reply has a `reason`: `failed`,
+`slow`, the final status, or `timeout`. After `slow` the step is still running:
+inspect it, then wait again or `cancel` it. `wait_ms: 0` looks once and
+returns. Other requests on the connection wait while `check` waits, so a slow
+step ends the wait early enough to send `cancel`.
+
+The plugin makes jEdit reload theory files that change on disk without asking.
+It turns on jEdit's automatic reload, turns off its reload dialog, and every
+250 ms reloads any open theory buffer whose file has a new modification time
+that has stopped changing, including a buffer with unsaved edits, which are
+discarded. jEdit itself would ask in that case, and always asks about a deleted
+file. A reload changes the buffer's revision, so an edit or save based on the
+earlier revision gets `conflict`.
+
+Saving is asynchronous. Isabelle/jEdit continuous checking must be on.
 An offset query follows jEdit's current checking perspective. Use a whole-theory
 check to process a command outside that perspective. After a batch of
 whole-theory checks, use `clear_required_theories` to restore normal
@@ -83,7 +105,11 @@ the goal it received.
 The `saving` status means jEdit started the write. Poll `read_theory` until
 the same revision is ready and clean to confirm it. The plugin checks jEdit's
 view of external file changes before starting a save and reports
-`disk_conflict` when it detects one. The usual jEdit save settings apply.
+`disk_conflict` when it detects one, unless `on_conflict` says what to do. With
+`overwrite` the buffer is written over the file. With `reload` the buffer,
+including unsaved edits, is discarded and the file is read, and the status is
+`reloading` until `read_theory` shows the new text. The usual jEdit save
+settings apply.
 
 The stdio server supports MCP initialization, ping, tool discovery and tool
 calls through protocol revision 2025-11-25, with negotiation for older clients.

@@ -52,9 +52,10 @@ def test(endpoint, theory, test_clear_required):
         return rpc("tools/call", {"name": name, "arguments": arguments})["structuredContent"]
 
     def replace(text, buffer):
-        return tool("apply_edit", revision=buffer["revision"], edits=[
-            {"start": 0, "end": len(buffer["text"].encode("utf-16-le")) // 2, "text": text},
-        ])
+        return tool("apply_edit", revision=buffer["revision"], whole_text=text)
+
+    def utf16(text):
+        return len(text.encode("utf-16-le")) // 2
 
     try:
         welcome = rpc("initialize", {
@@ -65,19 +66,26 @@ def test(endpoint, theory, test_clear_required):
         rpc("notifications/initialized", {}, notification=True)
         names = {entry["name"] for entry in rpc("tools/list", {})["tools"]}
         assert names == {
-            "list_theories", "open_theory", "read_theory", "apply_edit", "check",
+            "list_theories", "open_theory", "read_theory", "reload_theory", "apply_edit", "check",
             "clear_required_theories", "proof_state", "cancel", "save_theory",
         }, names
 
         original = theory.read_text(encoding="utf-8")
-        tool("open_theory")
-        initial = poll(lambda: tool("read_theory"), lambda reply: reply["status"] == "ready")
-        assert initial["text"] == original, initial
+        opened = tool("open_theory")
+        assert opened["status"] == "ready" and opened["text"] == original, opened
+        initial = tool("read_theory")
+        assert initial["status"] == "ready" and initial["revision"] == opened["revision"], initial
+        assert initial["text"] == original and initial["length"] == utf16(original), initial
+        part = tool("read_theory", offset=6, limit=5)
+        assert part["text"] == original[6:11] and part["truncated"], part
+        found = tool("read_theory", find="n + 0")
+        assert "text" not in found and found["matches"][0]["start"] == original.index("n + 0"), found
+        assert found["matches"][0]["line"] == 5 and not found["truncated"], found
         assert any(pathlib.Path(item["path"]).resolve() == theory
                    for item in tool("list_theories")["theories"])
         revision = initial["revision"]
-        failed = poll(lambda: tool("check", revision=revision),
-                      lambda reply: reply["status"] == "failed")
+        failed = tool("check", revision=revision)
+        assert failed["status"] == "failed" and failed["reason"] == "failed", failed
         assert any(diagnostic["severity"] == "error" for diagnostic in failed["diagnostics"]), failed
 
         before = poll(lambda: tool("proof_state", revision=revision,
@@ -93,22 +101,25 @@ def test(endpoint, theory, test_clear_required):
         assert tool("check", revision=revision)["status"] == "conflict"
         assert theory.read_text(encoding="utf-8") == original
         slow_revision = slow_edit["revision"]
-        progress = poll(lambda: tool("check", revision=slow_revision, slow_ms=250),
-                        lambda reply: any(item["slow"] for item in reply.get("running", [])))
+        started = time.monotonic()
+        progress = tool("check", revision=slow_revision, slow_ms=250)
+        assert progress["reason"] == "slow" and time.monotonic() - started < 10, progress
+        assert any(item["slow"] for item in progress["running"]), progress
         running = next(item for item in progress["running"] if item["command"] == "apply")
         assert running["running_ms"] >= 250 and running["execution"], progress
         cancel = tool("cancel", revision=slow_revision, execution=running["execution"])
         assert cancel["status"] == "cancel_requested", cancel
-        poll(lambda: tool("check", revision=slow_revision),
-             lambda reply: reply["status"] == "canceled")
+        assert tool("check", revision=slow_revision)["status"] == "canceled"
         print("Tracked a slow unsaved proof step and canceled its execution.", flush=True)
 
         fixed = original.replace("by (rule conjI)", "by simp")
         fixed_edit = replace(fixed, tool("read_theory"))
         fixed_revision = fixed_edit["revision"]
-        checked = poll(lambda: tool("check", revision=fixed_revision),
-                       lambda reply: reply["status"] == "checked")
+        checked = tool("check", revision=fixed_revision)
+        assert checked["status"] == "checked" and checked["reason"] == "checked", checked
         assert not checked["diagnostics"], checked
+        immediate = tool("check", revision=fixed_revision, wait_ms=0)
+        assert "reason" in immediate and immediate["status"] in {"checked", "running", "pending"}, immediate
         assert theory.read_text(encoding="utf-8") == original
         saved = tool("save_theory", revision=fixed_revision)
         assert saved["status"] in {"saving", "saved"}, saved
@@ -129,6 +140,24 @@ def test(endpoint, theory, test_clear_required):
             assert tool("read_theory")["revision"] == fixed_revision
             print("Cleared Required flags in both buffers without changing the theory revision.", flush=True)
 
+        # Edits by text, with ASCII symbols decoded, and the errors for text that is missing or ambiguous.
+        current = tool("read_theory")
+        by_text = tool("apply_edit", revision=current["revision"], edits=[
+            {"old_text": "lemma smoke", "new_text": "text \\<open>note\\<close>\n\nlemma smoke"},
+        ])
+        assert by_text["dirty"] and by_text["revision"] != current["revision"], by_text
+        assert "text ‹note›\n\nlemma smoke" in tool("read_theory")["text"]
+        for edits, message in [
+            ([{"old_text": "n", "new_text": "m"}], "more than once"),
+            ([{"old_text": "no such text", "new_text": "m"}], "does not occur"),
+            ([{"old_text": "n", "text": "m"}], "either"),
+        ]:
+            refused = tool("apply_edit", revision=tool("read_theory")["revision"], edits=edits)
+            assert message in refused["message"], refused
+        again = tool("read_theory")
+        restored = replace(fixed, again)
+        assert tool("read_theory")["text"] == fixed and restored["length"] == utf16(fixed), restored
+
         unsaved = replace(fixed.replace("by simp", "by auto"), tool("read_theory"))
         external = fixed + "\n"
         time.sleep(0.02)
@@ -138,6 +167,42 @@ def test(endpoint, theory, test_clear_required):
             assert conflict["status"] == "disk_conflict", conflict
             assert theory.read_text(encoding="utf-8") == external
         print("Checked the repair and saved the selected revision to the original path.", flush=True)
+
+        # A conflict can be resolved by writing the buffer over the file, or by reloading the file.
+        overwritten = tool("save_theory", revision=unsaved["revision"], on_conflict="overwrite")
+        assert overwritten["status"] in {"saving", "saved"}, overwritten
+        poll(lambda: tool("read_theory"),
+             lambda reply: reply["status"] == "ready" and not reply["dirty"])
+        assert theory.read_text(encoding="utf-8") == fixed.replace("by simp", "by auto")
+        external = fixed + "\n-- external\n"
+        time.sleep(0.02)
+        theory.write_text(external, encoding="utf-8")
+        before_reload = tool("read_theory")["revision"]
+        reloaded = tool("reload_theory")
+        assert reloaded["status"] == "reloaded" and not reloaded["dirty"], reloaded
+        assert reloaded["revision"] != before_reload, reloaded
+        assert tool("read_theory")["text"] == external
+        dirty = replace(fixed, tool("read_theory"))
+        time.sleep(0.02)
+        theory.write_text(external + "-- again\n", encoding="utf-8")
+        resolved = tool("save_theory", revision=dirty["revision"], on_conflict="reload")
+        assert resolved["status"] == "reloading", resolved
+        poll(lambda: tool("read_theory"),
+             lambda reply: reply["status"] == "ready" and reply["text"] == external + "-- again\n")
+        print("Resolved disk conflicts by overwriting and by reloading.", flush=True)
+
+        # A theory whose file changes is reloaded without a dialog, even with unsaved edits.
+        stale = tool("read_theory")
+        dirty = replace(fixed, stale)
+        assert dirty["dirty"], dirty
+        time.sleep(0.02)
+        automatic = fixed + "-- automatic\n"
+        theory.write_text(automatic, encoding="utf-8")
+        reloaded = poll(lambda: tool("read_theory"),
+                        lambda reply: reply["status"] == "ready" and reply["text"] == automatic, timeout=5)
+        assert not reloaded["dirty"] and reloaded["revision"] != dirty["revision"], reloaded
+        assert tool("check", revision=dirty["revision"], wait_ms=0)["status"] == "conflict"
+        print("Reloaded a changed file without asking, discarding unsaved edits.", flush=True)
     finally:
         client.stdin.close()
         try:
