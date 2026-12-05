@@ -1,5 +1,5 @@
 theory Refinement
-  imports "Simulation/Disk" "Simulation/Election" "Simulation/Client_Value" "Simulation/Publish_Request" "Simulation/Publish_Response_Commit"
+  imports "Simulation/Disk" "Simulation/Election" "Simulation/Client_Value" "Simulation/Publish_Request" "Simulation/Publish_Response_Commit" Copies
 begin
 
 
@@ -21,6 +21,7 @@ begin
 lemma simulate_plain_call:
   assumes contract: "action_contract initial_configuration state action"
   assumes plain: "\<not> write_step action"
+  assumes copies: "copies_ok initial_configuration state"
   shows "\<exists>next_abstract_state.
            abstract_moves initial_configuration abstract_state next_abstract_state
            \<and> linked initial_configuration (java_call state action) next_abstract_state
@@ -169,7 +170,7 @@ next
   then have contract_for_case:
     "action_contract initial_configuration state (Java_Restart node new_role paths)"
     using contract by simp
-  then show ?thesis using simulate_restart_node[OF contract_for_case] Java_Restart by (auto simp: abstract_moves_def)
+  then show ?thesis using simulate_restart_node[OF contract_for_case copies] Java_Restart by (auto simp: abstract_moves_def)
 next
   case (Java_Prepare_Write inner)
   then show ?thesis using plain by simp
@@ -231,6 +232,7 @@ text \<open>
 
 theorem simulate_call:
   assumes contract: "caller_contract initial_configuration state action"
+  assumes copies: "copies_ok initial_configuration state"
   shows "\<exists>next_abstract_state.
            abstract_moves initial_configuration abstract_state next_abstract_state
            \<and> linked initial_configuration (java_call state action) next_abstract_state
@@ -248,7 +250,7 @@ proof (cases "write_step action")
   case False
   have contract_action: "action_contract initial_configuration state action"
     by (rule caller_contract_action[OF False contract])
-  show ?thesis by (rule simulate_plain_call[OF contract_action False])
+  show ?thesis by (rule simulate_plain_call[OF contract_action False copies])
 next
   case step: True
   show ?thesis
@@ -290,7 +292,7 @@ next
                                      previous_config \<longrightarrow>
                          java_call state inner = state"
       using inner_write by (cases inner) simp_all
-    from simulate_plain_call[OF inner_contract plain_inner]
+    from simulate_plain_call[OF inner_contract plain_inner copies]
     obtain abstract_after where after_all:
       "abstract_moves initial_configuration abstract_state abstract_after
        \<and> linked initial_configuration (java_call state inner) abstract_after
@@ -328,37 +330,85 @@ qed
 
 end
 
-theorem java_refinement:
+lemma java_reachable_config:
+  assumes "java_reachable initial_configuration state"
+  shows "initial_configuration \<subseteq> range ConfigNode"
+  using assms by induction simp_all
+
+lemma copies_ok_initial: "copies_ok initial_configuration java_initial"
+  by (simp add: copies_ok_def java_initial_def java_started_def java_copies_def)
+
+text \<open>
+  What holds of every reachable state of the Java model. The state is linked to a reachable abstract state; the
+  values that the nodes hold are published (\<open>Values\<close>); and the paths of every node hold nothing but legitimate copies
+  (\<open>copies_ok\<close>), which is what lets a restart read any paths that hold the disk that the node acknowledged. They are
+  proved together, because a restart is simulated from \<open>copies_ok\<close>, and \<open>copies_ok\<close> is preserved from the link and the
+  values.
+\<close>
+
+theorem java_invariants:
   assumes reach: "java_reachable initial_configuration state"
-  shows "\<exists>abstract_state. abstract_model.abstract_reachable initial_configuration abstract_state
-                          \<and> linked initial_configuration state abstract_state"
+  shows "copies_ok initial_configuration state
+         \<and> values_published state
+         \<and> (\<exists>abstract_state. abstract_model.abstract_reachable initial_configuration abstract_state
+                             \<and> linked initial_configuration state abstract_state)"
   using reach
 proof (induction rule: java_reachable.induct)
   case init
-  show ?case by (intro exI[of _ "abstract_model.bootstrapped initial_configuration"] conjI)
-      (rule abstract_model.abstract_reachable.boot[OF init.hyps(2)], rule linked_initial)
+  show ?case
+    by (intro conjI copies_ok_initial values_published_initial exI[of _ "abstract_model.bootstrapped initial_configuration"])
+       (rule abstract_model.abstract_reachable.boot[OF init.hyps(2)], rule linked_initial)
 next
   case (advance state action)
-  then obtain abstract_state where abstract_state:
-    "abstract_model.abstract_reachable initial_configuration abstract_state"
+  then obtain abstract_state where inv: "copies_ok initial_configuration state" "values_published state"
+    and abstract_state: "abstract_model.abstract_reachable initial_configuration abstract_state"
     "linked initial_configuration state abstract_state" by blast
+  have contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
+                                                       initial_configuration
+                                                       state
+                                                       action"
+    using advance.hyps(2) .
+  have config: "initial_configuration \<subseteq> range ConfigNode" by (rule java_reachable_config[OF advance.hyps(1)])
+  have nonempty: "initial_configuration \<noteq> {}"
+    using abstract_state(1) abstract_model.abstract_reachable_nonempty by blast
+  have nonstale: "initial_configuration \<noteq> stale_config" using config by (auto simp: stale_config_def)
+  interpret simulation initial_configuration state abstract_state by (unfold_locales; fact)
+  interpret copies_state initial_configuration state abstract_state
+    by (unfold_locales) (use inv nonstale in simp_all)
+  have copies_next: "copies_ok initial_configuration (java_call state action)"
+    by (rule copies_ok_call[OF contract])
+  have values_next: "values_published (java_call state action)"
+    by (rule values_published_call[OF inv(2) contract inv(1)])
   show ?case
   proof (cases "java_call state action = state")
     case True
-    with abstract_state show ?thesis by (intro exI[of _ abstract_state]) simp
+    then show ?thesis using inv abstract_state by (intro conjI) (simp_all, blast)
   next
     case False
-    have nonempty: "initial_configuration \<noteq> {}"
-      using abstract_state(1) abstract_model.abstract_reachable_nonempty by blast
-    interpret simulation initial_configuration state abstract_state by (unfold_locales; fact)
-    from simulate_call[OF advance.hyps(2)[rule_format, OF False]]
+    from simulate_call[OF contract[rule_format, OF False] inv(1)]
     obtain next_abstract_state where
       step: "abstract_moves initial_configuration abstract_state next_abstract_state"
       and link: "linked initial_configuration (java_call state action) next_abstract_state" by blast
     have "abstract_model.abstract_reachable initial_configuration next_abstract_state"
       using abstract_state(1) step by (rule abstract_moves_reachable)
-    with link show ?thesis by blast
+    with link show ?thesis using copies_next values_next by blast
   qed
 qed
+
+theorem java_refinement:
+  assumes reach: "java_reachable initial_configuration state"
+  shows "\<exists>abstract_state. abstract_model.abstract_reachable initial_configuration abstract_state
+                          \<and> linked initial_configuration state abstract_state"
+  using java_invariants[OF reach] by blast
+
+theorem java_copies_ok:
+  assumes reach: "java_reachable initial_configuration state"
+  shows "copies_ok initial_configuration state"
+  using java_invariants[OF reach] by blast
+
+theorem java_values_published:
+  assumes reach: "java_reachable initial_configuration state"
+  shows "values_published state"
+  using java_invariants[OF reach] by blast
 
 end

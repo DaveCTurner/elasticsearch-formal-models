@@ -1464,6 +1464,7 @@ text \<open>
 
 lemma simulate_restart_node:
   assumes contract: "action_contract initial_configuration state (Java_Restart node new_role paths)"
+  assumes copies: "copies_ok initial_configuration state"
   shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
                                \<and> linked
                                      initial_configuration
@@ -1472,13 +1473,11 @@ lemma simulate_restart_node:
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof -
   have ok: "java_started state node \<longrightarrow> restart_paths_ok
-                                          initial_configuration
-                                          (java_messages state)
                                           (java_copies state node)
                                           paths
                                           (java_disk state node)"
     using contract by simp
-  from simulate_restart_reads[OF restart_paths_ok_reads[OF ok], of new_role]
+  from simulate_restart_reads[OF restart_paths_ok_reads[OF ok copies], of new_role]
   show ?thesis unfolding java_call.simps by simp
 qed
 

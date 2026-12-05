@@ -641,14 +641,15 @@ definition read_disk :: "path_store \<Rightarrow> data_path set \<Rightarrow> no
   "read_disk store paths = (SOME disk. restart_read store paths disk)"
 
 text \<open>
-  \<^bold>\<open>What the caller must preserve when it changes the paths of a node.\<close> The operator can remove paths, which keep
-  what they held, and add paths, which may hold nothing, an older copy, or a copy that the node's own writes could
-  have produced. A restart is possible at any time, whatever the node was doing: it drops the write that the node
-  was making, if any, and reads what is on the paths that it is given. \<open>restart_paths_ok initial_configuration messages store
-  paths acked\<close> says what those may hold: some path holds \<open>acked\<close>, the disk that the node last acknowledged, and
-  every copy is either strictly earlier than \<open>acked\<close> in the order of copies, or ahead of it in a way that a write of the
-  node could have left (\<open>ahead_any\<close>, which allows any term, because a path that was left out while the node joined a
-  later term keeps the term that it had). A node only ever has finitely many active paths, so \<open>paths\<close> is finite.
+  \<^bold>\<open>What the paths of a node can hold.\<close> The operator can remove paths, which keep what they held, and add paths,
+  which may hold nothing, or an older copy that the node left behind. A restart is possible at any time, whatever the node
+  was doing: it drops the write that the node was making, if any, and reads what is on the paths that it is given. The
+  node's own writes leave copies on its paths that are ahead of the disk that it has acknowledged: a write that fails
+  leaves some paths written and some not, and a restart that follows may read them. Every copy on a path is either
+  strictly earlier than the acknowledged disk in the order of copies, or ahead of it in one of the ways below, with any
+  term, because a path that was left out while the node joined a later term keeps the term that it had (\<open>ahead_any\<close>).
+  That every path of every reachable state is like this is proved (\<open>copies_ok\<close>), so the only contract of a restart is
+  \<open>restart_paths_ok\<close>.
 
   \<open>ahead_ok\<close> says that a copy is a base disk, with a term that is not behind the term of \<open>acked\<close> (the restart catches the
   term up). A base disk is one of the following (\<open>ahead_base\<close>).
@@ -667,11 +668,9 @@ text \<open>
     replaces its disk with. The value of a disk with stale configurations is of no consequence: the node can never
     win an election from it.
 
-  This is what a write that failed or was cut short leaves on a path, if the path was left out of a restart and is
-  brought back, or if the restart reads it: the abstract node catches up with it (\<open>Disk\<close>), as it does with the disk
-  of a node that is not master-eligible. The caller may not remove every path that holds \<open>acked\<close>, which loses what the
-  node acknowledged, or add a copy that is ahead of \<open>acked\<close> in any other way: the model does not follow it. For
-  instance a copy from a publication of an earlier term than the term of \<open>acked\<close>, which the node can no longer accept.
+  A copy that a restart reads is simulated by the abstract node catching up with it (\<open>Disk\<close>), as it does with the disk of a
+  node that is not master-eligible. The caller may not remove every path that holds the acknowledged disk, which loses
+  what the node acknowledged.
 \<close>
 
 text \<open>
@@ -762,14 +761,32 @@ definition disk_step ::
   "disk_step initial_configuration messages acked next_disk \<longleftrightarrow>
     ahead_ok initial_configuration messages acked next_disk \<or> stale_step acked next_disk"
 
-definition restart_paths_ok ::
-  "config \<Rightarrow> message set \<Rightarrow> path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state \<Rightarrow> bool" where
-  "restart_paths_ok initial_configuration messages store paths acked \<longleftrightarrow>
-    finite paths
-    \<and> (\<exists>path\<in>paths. store path = Some acked)
-    \<and> (\<forall>path\<in>paths. \<forall>copy. store path = Some copy \<longrightarrow>
-         disk_rank copy < disk_rank acked
-         \<or> ahead_any initial_configuration messages acked copy)"
+text \<open>
+  \<^bold>\<open>What every path of a node can hold.\<close> A disk with the stale marker as its accepted configuration has it as its
+  committed one (\<open>disk_wf\<close>): no write makes a disk that does not. \<open>copies_ok initial_configuration state\<close> says that
+  every started node has such a disk, and that every copy that a path holds, whether the path is active or was left
+  out of a restart, is strictly earlier than the acknowledged disk of the node in the order of copies, or is ahead of
+  it in a way that a write of the node could have left (\<open>ahead_any\<close>). It holds in every reachable state
+  (\<open>java_invariants\<close> in \<open>Refinement\<close>), so the contract of a restart does not have to ask for it.
+\<close>
+
+definition disk_wf :: "node_disk_state \<Rightarrow> bool" where
+  "disk_wf disk \<longleftrightarrow> disk_accepted_configuration disk = stale_config \<longrightarrow> disk_committed_configuration disk = stale_config"
+
+definition copies_ok :: "config \<Rightarrow> java_state \<Rightarrow> bool" where
+  "copies_ok initial_configuration state \<longleftrightarrow>
+    (\<forall>node. java_started state node \<longrightarrow> disk_wf (java_disk state node))
+    \<and> (\<forall>node path copy. java_copies state node path = Some copy \<longrightarrow>
+         disk_rank copy < disk_rank (java_disk state node)
+         \<or> ahead_any initial_configuration (java_messages state) (java_disk state node) copy)"
+
+text \<open>
+  The contract of a restart, which is what the operator chooses: the set of paths is finite, and some path that is
+  given holds the disk that the node acknowledged, so a restart does not lose it.
+\<close>
+
+definition restart_paths_ok :: "path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+  "restart_paths_ok store paths acked \<longleftrightarrow> finite paths \<and> (\<exists>path\<in>paths. store path = Some acked)"
 
 lemma ahead_ok_acked: "ahead_ok initial_configuration messages acked acked"
 proof -
@@ -779,7 +796,10 @@ proof -
 qed
 
 lemma restart_paths_ok_read:
-  assumes ok: "restart_paths_ok initial_configuration messages store paths acked"
+  assumes ok: "restart_paths_ok store paths acked"
+  assumes copies: "\<forall>path copy. store path = Some copy \<longrightarrow>
+                    disk_rank copy < disk_rank acked
+                    \<or> ahead_any initial_configuration messages acked copy"
   assumes read: "restart_read store paths disk"
   shows "ahead_ok initial_configuration messages acked disk"
 proof -
@@ -792,9 +812,9 @@ proof -
     unfolding restart_read_def by auto
   have ge: "disk_rank acked \<le> disk_rank best" by (rule best_max[OF acked_in])
   from best_in obtain path where "path \<in> paths" "store path = Some best" unfolding path_copies_def by blast
-  with ok have "disk_rank best < disk_rank acked
-                \<or> ahead_any initial_configuration messages acked best"
-    unfolding restart_paths_ok_def by blast
+  with copies have "disk_rank best < disk_rank acked
+                    \<or> ahead_any initial_configuration messages acked best"
+    by blast
   with ge have "ahead_any initial_configuration messages acked best" by auto
   then obtain base later where base: "ahead_base initial_configuration messages acked base"
     and best_eq: "best = base\<lparr>disk_term := later\<rparr>"
@@ -840,11 +860,10 @@ qed
 
 lemma restart_paths_ok_reads:
   assumes ok: "java_started state node \<longrightarrow> restart_paths_ok
-                                             initial_configuration
-                                             (java_messages state)
                                              (java_copies state node)
                                              paths
                                              (java_disk state node)"
+  assumes copies: "copies_ok initial_configuration state"
   shows "java_started state node \<longrightarrow> (\<exists>disk. restart_read (java_copies state node) paths disk) \<longrightarrow>
            ahead_ok
                initial_configuration
@@ -856,9 +875,13 @@ proof (intro impI)
                                                                       (java_copies state node)
                                                                       paths
                                                                       disk"
-  have "restart_read (java_copies state node) paths (read_disk (java_copies state node) paths)"
+  have read: "restart_read (java_copies state node) paths (read_disk (java_copies state node) paths)"
     using readable unfolding read_disk_def by (rule someI_ex)
-  from restart_paths_ok_read[OF ok[rule_format, OF started] this]
+  have all_legit: "\<forall>path copy. java_copies state node path = Some copy \<longrightarrow>
+          disk_rank copy < disk_rank (java_disk state node)
+          \<or> ahead_any initial_configuration (java_messages state) (java_disk state node) copy"
+    using copies unfolding copies_ok_def by blast
+  from restart_paths_ok_read[OF ok[rule_format, OF started] all_legit read]
   show "ahead_ok
             initial_configuration
             (java_messages state)
@@ -1385,8 +1408,6 @@ fun action_contract ::
             last_committed_configuration node_memory_state = last_accepted_configuration node_memory_state))"
 | "action_contract initial_configuration state (Java_Restart node new_role paths) =
     (java_started state node \<longrightarrow> restart_paths_ok
-                                   initial_configuration
-                                   (java_messages state)
                                    (java_copies state node)
                                    paths
                                    (java_disk state node))"
@@ -1417,7 +1438,9 @@ fun caller_contract ::
 | "caller_contract initial_configuration state (Java_Write_Path action path) =
     (java_pending state (action_node action) = Some action
      \<and> \<not> java_failed state (action_node action)
-     \<and> write_action action)"
+     \<and> write_action action
+     \<and> node_role (java_memory state (action_node action)) = Master_Eligible
+     \<and> action_contract initial_configuration state action)"
 | "caller_contract initial_configuration state (Java_Fail_Write action) =
     (java_pending state (action_node action) = Some action
      \<and> \<not> java_failed state (action_node action)
@@ -1426,6 +1449,7 @@ fun caller_contract ::
     (java_pending state (action_node action) = Some action
      \<and> \<not> java_failed state (action_node action)
      \<and> write_action action
+     \<and> node_role (java_memory state (action_node action)) = Master_Eligible
      \<and> action_contract initial_configuration state action)"
 | "caller_contract initial_configuration state (Java_Restart node new_role paths)
    = action_contract initial_configuration state (Java_Restart node new_role paths)"

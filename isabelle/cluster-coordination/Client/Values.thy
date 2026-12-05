@@ -445,6 +445,7 @@ lemma values_published_plain_call:
                                                           state
                                                           action"
   assumes plain: "\<not> write_step action"
+  assumes copies: "copies_ok initial_configuration state"
   shows "values_published (java_call state action)"
 proof (cases "java_call state action = state")
   case True
@@ -517,13 +518,11 @@ next
   next
     case (Java_Restart node new_role paths)
     have "java_started state node \<longrightarrow> restart_paths_ok
-                                        initial_configuration
-                                        (java_messages state)
                                         (java_copies state node)
                                         paths
                                         (java_disk state node)"
       using contract unfolding Java_Restart by simp
-    from restart_paths_ok_reads[OF this]
+    from restart_paths_ok_reads[OF this copies]
     show ?thesis unfolding Java_Restart java_call.simps by (rule values_published_restart_reads[OF ok])
   next
     case (Java_Prepare_Write inner)
@@ -676,12 +675,13 @@ lemma values_published_call:
                                                           initial_configuration
                                                           state
                                                           action"
+  assumes copies: "copies_ok initial_configuration state"
   shows "values_published (java_call state action)"
 proof (cases "write_step action")
   case False
   have "java_call state action \<noteq> state \<longrightarrow> action_contract initial_configuration state action"
     using contract False caller_contract_action by blast
-  then show ?thesis by (rule values_published_plain_call[OF ok _ False])
+  then show ?thesis by (rule values_published_plain_call[OF ok _ False copies])
 next
   case step: True
   show ?thesis
@@ -714,7 +714,7 @@ next
                                                                 inner"
         using inner_contract by simp
       have ok_inner: "values_published (java_call state inner)"
-        by (rule values_published_plain_call[OF ok contract_inner plain_inner])
+        by (rule values_published_plain_call[OF ok contract_inner plain_inner copies])
       have "java_call state action
             = java_with_write (java_call state inner) (action_node inner) None False
             \<or> java_call state action = state"
@@ -723,11 +723,6 @@ next
     qed
   qed
 qed
-
-lemma values_published_reachable:
-  assumes "java_reachable initial_configuration state"
-  shows "values_published state"
-  using assms by induction (simp_all add: values_published_initial values_published_call)
 
 text \<open>
   The messages of a state only grow, and a call other than a call to \<open>handleClientValue\<close> that changes the state

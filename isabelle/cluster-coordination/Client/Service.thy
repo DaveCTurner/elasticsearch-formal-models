@@ -892,7 +892,7 @@ next
     unfolding service_invariant_def by blast+
   interpret simulation initial_configuration "service_java service" "service_abstract service"
     by (unfold_locales) (use abstract_reachable_nonempty[OF reach_abstract] reach_abstract link in auto)
-  from simulate_call[OF contract[rule_format, OF False]]
+  from simulate_call[OF contract[rule_format, OF False] java_copies_ok[OF service_java_reachable[OF running]]]
   obtain next_abstract where
     all: "abstract_moves initial_configuration (service_abstract service) next_abstract
           \<and> linked initial_configuration (java_call (service_java service) action) next_abstract
@@ -1148,6 +1148,7 @@ lemma value_invariant_respond:
   using assms unfolding value_invariant_def message_values_def by simp
 
 lemma value_invariant_move:
+  assumes copies: "copies_ok initial_configuration (service_java service)"
   assumes inv: "service_invariant service"
   assumes value_inv: "value_invariant service"
   assumes not_publish: "\<And>leader new_term version new_value new_config previous_config.
@@ -1174,7 +1175,7 @@ proof -
                                               service
                                               (java_call (service_java service) action)
                                               next_abstract))"
-      using values_published_call[OF published contract] by simp
+      using values_published_call[OF published contract copies] by simp
     show "service_value_at (service_move
                                 service
                                 (java_call (service_java service) action)
@@ -1252,6 +1253,7 @@ Publish_Msg other_sender other_destination (hd parent) other_value \<in> java_me
 qed
 
 lemma value_invariant_publish:
+  assumes copies: "copies_ok initial_configuration (service_java service)"
   assumes inv: "service_invariant service"
   assumes value_inv: "value_invariant service"
   assumes action: "action = Java_Handle_Client_Value
@@ -1358,7 +1360,7 @@ proof -
   show ?thesis unfolding value_invariant_def
   proof (intro conjI)
     show "values_published (service_java ?next)"
-      using values_published_call[OF published, of action initial_configuration] contract by simp
+      using values_published_call[OF published _ copies, of action] contract by simp
     show "service_value_at ?next position_zero = initial_value" using zero not_zero by simp
     show "message_values ?next" unfolding message_values_def
     proof (intro allI impI)
@@ -1490,12 +1492,14 @@ next
 next
   case (call_other service action next_abstract)
   show ?case
-    by (rule value_invariant_move[OF service_reachable_invariant[OF call_other.hyps(1)] call_other.IH
+    by (rule value_invariant_move[OF java_copies_ok[OF service_java_reachable[OF call_other.hyps(1)]]
+          service_reachable_invariant[OF call_other.hyps(1)] call_other.IH
           call_other.hyps(2) call_other.hyps(3) call_other.hyps(5)])
 next
   case (call_publish service action leader new_term version new_value new_config previous_config next_abstract new_history task)
   show ?case
-    by (rule value_invariant_publish[OF service_reachable_invariant[OF call_publish.hyps(1)] call_publish.IH
+    by (rule value_invariant_publish[OF java_copies_ok[OF service_java_reachable[OF call_publish.hyps(1)]]
+          service_reachable_invariant[OF call_publish.hyps(1)] call_publish.IH
           call_publish.hyps(2,3,4,5,6,7,8,9)])
        (use call_publish.hyps(11,12) in simp_all)
 qed

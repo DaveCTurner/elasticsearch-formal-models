@@ -17,17 +17,29 @@ whatever the node was doing: it drops any write in progress, reads the paths tha
 the best copy (`restart_read`) and writes it back to every one of them, so the set of paths can
 change at a restart. It also catches the current term up to the greatest that any path holds, where
 Elasticsearch today throws a `CorruptStateException` (a change to `loadBestOnDiskState`, described at
-`restart_read`). A copy may be ahead of the node's acknowledged disk if a write of the node could have
-left it: a vote, the acceptance of a sent publish request, the application of a sent commit, or
-bootstrapping (`ahead_ok`). The accepted publication may be of a term before the node's current term: in the abstract model,
-accepting and responding to a publication are separate steps (`accept` and `respond` in
-`Abstract/State`), because a write can reach the disk without anyone seeing it, and be read back
-after the node has moved on to a later term. The abstract node then catches up with it (`catch_up_via` and
-`catch_up_commit` in `Java/Simulation/Disk`). `Java/Simulation/Disk` and `Java/Refinement` simulate all
-of these, under the path contract in `Java/Model` (`restart_paths_ok`).
+`restart_read`). A path can hold a copy that is ahead of the node's acknowledged disk, if a write of the node left it: a vote, the
+acceptance of a sent publish request, the application of a sent commit, bootstrapping, or, for a node that is not
+master-eligible, a stale state that differs only in the value or in the version of a position at term zero
+(`ahead_base`). The accepted publication may be of a term before the node's current term: in the abstract model,
+accepting and responding to a publication are separate steps (`accept` and `respond` in `Abstract/State`), because a
+write can reach the disk without anyone seeing it, and be read back after the node has moved on to a later term. The
+abstract node then catches up with it (`catch_up_via`, `catch_up_lower` and `catch_up_commit` in
+`Java/Simulation/Disk`). The abstract `apply_commit` is allowed when the accepted tip is from an earlier term than the
+current one, for the same reason.
+
+The contract of a restart is what the operator chooses: the set of paths is finite, and some path that is given holds the
+acknowledged disk (`restart_paths_ok`). Every other fact about what the paths hold is proved. `copies_ok` in
+`Java/Model` says that every copy on a path is earlier than the acknowledged disk in the order of copies, or ahead of
+it in one of the ways above (`ahead_any`, which allows any term, because a path that was left out keeps the term that
+it had). `Java/Copies` shows that every call preserves it (`copies_ok_call`), from the link to the abstract state, the
+values of the nodes (`Client/Values`) and `ahead_trans` in `Java/Link`: a legitimate step of the acknowledged disk
+(`disk_step`: a write, or a stale step of a worker or of a coordinating-only node) keeps every legitimate copy
+legitimate. `java_invariants` in `Java/Refinement` proves it together with the link and the values, because a restart is
+simulated from `copies_ok`. `Java/Simulation/Disk` and `Java/Refinement` simulate everything else.
 
 The model's order of copies (`disk_rank`) does not include the current term, which the restart
-raises to the greatest on any path, and prefers a committed copy among copies that tie on position.
+raises to the greatest on any path, uses the normalized position (a position at term zero is that of a node that has
+accepted nothing), and prefers a committed copy among copies that tie on position.
 That does not match `ON_DISK_STATE_ORDER` in Elasticsearch today, which compares the current term
 and keeps the first path among ties (see the comment at `disk_rank` in `Java/Base`).
 
