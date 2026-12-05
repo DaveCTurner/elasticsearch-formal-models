@@ -1,5 +1,5 @@
 theory Values
-  imports "../Java/Model"
+  imports "../Java/Caller_Contract"
 begin
 
 section \<open>Where the values of nodes come from\<close>

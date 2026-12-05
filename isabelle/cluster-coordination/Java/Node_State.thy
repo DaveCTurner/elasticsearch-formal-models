@@ -439,4 +439,92 @@ lemma java_started_memory[simp]:
   "java_started state node \<Longrightarrow> \<not> java_decommissioned state node"
   by (auto simp: java_started_def java_decommissioned_def)
 
+text \<open>
+  The node that a call is made on. A call changes only the state of this node, apart from the messages.
+  \<open>write_action action\<close> says that the call \<open>action\<close> is one of the calls of \<open>CoordinationState\<close> that write the
+  persisted state of a master-eligible node, through its \<open>LucenePersistedState\<close>, to every path: the bootstrap,
+  a vote, the acceptance of a publication, and the commit. A write of the worker of an \<open>AsyncPersistedState\<close> can
+  also fail part way, but the model does not follow it.
+\<close>
+
+fun action_node :: "java_action \<Rightarrow> node" where
+  "action_node (Java_CoordinationState_setInitialState
+                    node
+                    initial_position
+                    new_value
+                    initial_accepted_config
+                    initial_committed_config)
+   =
+    node"
+| "action_node (Java_CoordinationState_handleStartJoin voter candidate new_term) = voter"
+| "action_node (Java_CoordinationState_handleJoin voter voter_role candidate join_term voter_position) = candidate"
+| "action_node (Java_CoordinationState_handleClientValue
+                    leader
+                    new_term
+                    version
+                    new_value
+                    new_config
+                    previous_config)
+   =
+    leader"
+| "action_node (Java_CoordinationState_handlePublishRequest node request new_value) = node"
+| "action_node (Java_CoordinationState_handlePublishResponse voter voter_role leader position) = leader"
+| "action_node (Java_CoordinationState_handleCommit node leader position) = node"
+| "action_node (Java_GatewayMetaState_start node new_role paths) = node"
+| "action_node (Java_Writer_prepareCommit action) = action_node action"
+| "action_node (Java_Writer_completeCommit action path) = action_node action"
+| "action_node (Java_Writer_completeCommit_fails action) = action_node action"
+| "action_node (Java_Decommission node) = node"
+| "action_node (Java_AsyncPersistedState_doRun_claim node) = node"
+| "action_node (Java_AsyncPersistedState_doRun_setCurrentTerm node) = node"
+| "action_node (Java_AsyncPersistedState_doRun_setLastAcceptedState node) = node"
+
+fun write_action :: "java_action \<Rightarrow> bool" where
+  "write_action
+       (Java_CoordinationState_setInitialState
+            node
+            initial_position
+            new_value
+            initial_accepted_config
+            initial_committed_config)
+   =
+    True"
+| "write_action (Java_CoordinationState_handleStartJoin voter candidate new_term) = True"
+| "write_action (Java_CoordinationState_handlePublishRequest node request new_value) = True"
+| "write_action (Java_CoordinationState_handleCommit node leader position) = True"
+| "write_action (Java_AsyncPersistedState_doRun_setCurrentTerm node) = True"
+| "write_action (Java_AsyncPersistedState_doRun_setLastAcceptedState node) = True"
+| "write_action action = False"
+
+text \<open>
+  The calls of the worker of an \<open>AsyncPersistedState\<close> that write to the data paths. The worker does not hold the mutex
+  that the other calls of the node hold, so the node's other calls go on while it is writing.
+\<close>
+
+fun worker_action :: "java_action \<Rightarrow> bool" where
+  "worker_action (Java_AsyncPersistedState_doRun_setCurrentTerm node) = True"
+| "worker_action (Java_AsyncPersistedState_doRun_setLastAcceptedState node) = True"
+| "worker_action action = False"
+
+text \<open>
+  \<open>write_step action\<close> says that \<open>action\<close> is a step of a write, or a restart in the middle of one. Every other action is
+  a call that does everything it does in one step.
+\<close>
+
+fun write_step :: "java_action \<Rightarrow> bool" where
+  "write_step (Java_Writer_prepareCommit action) = True"
+| "write_step (Java_Writer_completeCommit action path) = True"
+| "write_step (Java_Writer_completeCommit_fails action) = True"
+| "write_step action = False"
+
+lemma write_step_cases:
+  assumes "write_step action"
+  obtains (Java_Writer_prepareCommit) inner where "action = Java_Writer_prepareCommit inner"
+  | (Java_Writer_completeCommit) inner path where "action = Java_Writer_completeCommit inner path"
+  | (Java_Writer_completeCommit_fails) inner where "action = Java_Writer_completeCommit_fails inner"
+  using assms by (cases action) simp_all
+
+lemma java_pending_started: "java_pending state node \<noteq> None \<Longrightarrow> java_started state node"
+  by (cases "java_node state node") (simp_all add: java_pending_def java_started_def)
+
 end

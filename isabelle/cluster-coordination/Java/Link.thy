@@ -1,5 +1,5 @@
 theory Link
-  imports Model "../Abstract/Current_History"
+  imports Caller_Contract "../Abstract/Current_History"
 begin
 
 

@@ -13,6 +13,7 @@ session Elasticsearch_Cluster_Coordination = HOL +
     "Java/Node_State"
     "Java/Data_Paths"
     "Java/Model"
+    "Java/Caller_Contract"
     "Java/Link"
     "Java/Copies"
     "Java/Simulation/Disk"
