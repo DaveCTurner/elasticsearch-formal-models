@@ -660,6 +660,10 @@ text \<open>
   \<^item> The disk that applying a commit makes, for a commit that was sent for the accepted position of \<open>acked\<close>: the
     committed configuration becomes the accepted one.
   \<^item> The disk that bootstrapping makes, for a node that has no state yet: the initial value and configurations.
+  \<^item> A disk with the same position and stale configurations as \<open>acked\<close>, and a value that a worker could claim there
+    (\<open>claim_pair\<close>), if \<open>acked\<close> has stale configurations. The paths of a node that is not master-eligible can hold such disks that differ only in the value
+    (an old state of a worker, and the empty state that a coordinating-only node replaces its disk with). The value
+    of a disk with stale configurations is of no consequence: the node can never win an election from it.
 
   This is what a write that failed or was cut short leaves on a path, if the path was left out of a restart and is
   brought back, or if the restart reads it: the abstract node catches up with it (\<open>Disk\<close>), as it does with the disk
@@ -667,6 +671,22 @@ text \<open>
   node acknowledged, or add a copy that is ahead of \<open>acked\<close> in any other way: the model does not follow it. For
   instance a copy from a publication of an earlier term than the term of \<open>acked\<close>, which the node can no longer accept.
 \<close>
+
+text \<open>
+  A value that a node can hold at a position: the initial value at a position of term zero, or the value of a publish
+  request that was sent for the position (\<open>published_pair\<close>). A persistence worker claims a value that is
+  published, or the initial one (\<open>claim_pair\<close>), because it writes the stale configuration with it.
+\<close>
+
+definition published_pair :: "message set \<Rightarrow> position \<Rightarrow> cluster_state \<Rightarrow> bool" where
+  "published_pair messages position value \<longleftrightarrow>
+    (position_term position = 0 \<and> value = initial_value)
+    \<or> (\<exists>destination sender request. Publish_Msg sender destination request value \<in> messages
+                                    \<and> publication_position request = position)"
+
+definition claim_pair :: "message set \<Rightarrow> position \<Rightarrow> cluster_state \<Rightarrow> bool" where
+  "claim_pair messages position value \<longleftrightarrow> published_pair messages position value
+                                        \<or> value = initial_value"
 
 definition ahead_base ::
   "config \<Rightarrow> message set \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
@@ -696,7 +716,11 @@ definition ahead_base ::
          disk_value                   := initial_value,
          disk_accepted_configuration  := initial_configuration,
          disk_committed_configuration := initial_configuration
-       \<rparr>)"
+       \<rparr>)
+    \<or> (disk_accepted_configuration acked = stale_config
+       \<and> disk_committed_configuration acked = stale_config
+       \<and> (\<exists>other_value. claim_pair messages (disk_position acked) other_value
+                        \<and> base = acked\<lparr>disk_value := other_value\<rparr>))"
 
 definition ahead_any ::
   "config \<Rightarrow> message set \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where

@@ -386,6 +386,12 @@ lemma ahead_base_cases:
         disk_accepted_configuration  := initial_configuration,
         disk_committed_configuration := initial_configuration
       \<rparr>"
+  | (stale_tie) other_value where "disk_accepted_configuration acked = stale_config"
+      "disk_committed_configuration acked = stale_config" "claim_pair
+                                                               messages
+                                                               (disk_position acked)
+                                                               other_value"
+      "base = acked\<lparr>disk_value := other_value\<rparr>"
   using assms unfolding ahead_base_def by (elim disjE exE conjE) (blast intro: that)
 
 lemma ahead_any_same:
@@ -421,6 +427,9 @@ next
 next
   case bootstrap
   then show ?thesis using nonempty unfolding disk_rank_def by simp
+next
+  case (stale_tie other_value)
+  then show ?thesis unfolding disk_rank_def by simp
 qed
 
 lemma ahead_base_term_up:
@@ -448,7 +457,12 @@ next
 next
   case bootstrap
   show ?thesis unfolding ahead_base_def
-    by (rule disjI2, rule disjI2, rule disjI2) (use bootstrap assms(2) in auto)
+    by (rule disjI2, rule disjI2, rule disjI2, rule disjI1) (use bootstrap assms(2) in auto)
+next
+  case (stale_tie other_value)
+  show ?thesis unfolding ahead_base_def
+    by (rule disjI2, rule disjI2, rule disjI2, rule disjI2)
+       (use stale_tie assms(2) in \<open>auto intro: exI[of _ other_value]\<close>)
 qed
 
 lemma ahead_any_term_up:
@@ -556,10 +570,15 @@ next
   case bootstrap
   have "disk_position copy < disk_position next_disk" using bootstrap(3) copy_eq next_eq publish(3) by simp
   then show ?thesis by (intro disjI1 disk_rank_position_less)
+next
+  case (stale_tie other_value)
+  have "disk_position copy < disk_position next_disk" using stale_tie(4) copy_eq next_eq publish(3) by simp
+  then show ?thesis by (intro disjI1 disk_rank_position_less)
 qed
 
 lemma ahead_trans_commit:
   assumes commit: "disk_accepted_configuration acked \<noteq> {}"
+  assumes commit_stale: "disk_accepted_configuration acked \<noteq> stale_config"
   assumes next_eq: "next_disk = acked\<lparr>
     disk_term                    := later,
     disk_committed_configuration := disk_accepted_configuration acked
@@ -605,6 +624,9 @@ next
 next
   case bootstrap
   then show ?thesis using commit by simp
+next
+  case (stale_tie other_value)
+  then show ?thesis using commit_stale by simp
 qed
 
 lemma ahead_trans_bootstrap:
@@ -649,11 +671,80 @@ next
   case bootstrap
   then have "copy = next_disk\<lparr>disk_term := other\<rparr>" using copy_eq next_eq by simp
   then show ?thesis by (intro disjI2 ahead_any_same)
+next
+  case (stale_tie other_value)
+  then show ?thesis using boot by simp
+qed
+
+lemma ahead_any_stale_tie:
+  assumes "disk_accepted_configuration acked = stale_config" "disk_committed_configuration acked = stale_config"
+  assumes "claim_pair messages (disk_position acked) other_value"
+  assumes "copy = acked\<lparr>disk_term := later, disk_value := other_value\<rparr>"
+  shows "ahead_any initial_configuration messages acked copy"
+proof -
+  have "ahead_base initial_configuration messages acked (acked\<lparr>disk_value := other_value\<rparr>)"
+    unfolding ahead_base_def using assms(1,2,3) by (intro disjI2) auto
+  moreover have "copy = acked\<lparr>disk_value := other_value\<rparr>\<lparr>disk_term := later\<rparr>" using assms(4) by simp
+  ultimately show ?thesis unfolding ahead_any_def by blast
+qed
+
+lemma ahead_trans_stale_tie:
+  assumes stale: "disk_accepted_configuration acked = stale_config" "disk_committed_configuration acked = stale_config"
+  assumes held: "claim_pair messages (disk_position acked) (disk_value acked)"
+  assumes claimed: "claim_pair messages (disk_position acked) other_value"
+  assumes next_eq: "next_disk = acked\<lparr>disk_term := later, disk_value := other_value\<rparr>"
+  assumes acked_le: "disk_term acked \<le> later"
+  assumes hb2: "ahead_base initial_configuration messages acked base2"
+  assumes copy_eq: "copy = base2\<lparr>disk_term := other\<rparr>"
+  shows "disk_rank copy < disk_rank next_disk
+         \<or> ahead_any initial_configuration messages next_disk copy"
+  using hb2
+proof (cases rule: ahead_base_cases)
+  case same
+  have "copy = next_disk\<lparr>disk_term := other, disk_value := disk_value acked\<rparr>"
+    using same copy_eq next_eq by simp
+  moreover have "disk_accepted_configuration next_disk = stale_config"
+    "disk_committed_configuration next_disk = stale_config" using next_eq stale by simp_all
+  moreover have "claim_pair messages (disk_position next_disk) (disk_value acked)" using held next_eq by simp
+  ultimately show ?thesis
+    by (intro disjI2 ahead_any_stale_tie[where later = other and other_value = "disk_value acked"])
+next
+  case (publish sender2 destination2 request2 payload2)
+  have copy_publish: "copy = \<lparr>
+    disk_term                    = other,
+    disk_position                = publication_position request2,
+    disk_value                   = payload2,
+    disk_accepted_configuration  = publication_config request2,
+    disk_committed_configuration = publication_previous_config request2
+  \<rparr>"
+    using copy_eq publish(4) by simp
+  have "position_term (publication_position request2) \<le> disk_term next_disk"
+    using publish(2) acked_le next_eq by simp
+  moreover have "disk_position next_disk < publication_position request2" using next_eq publish(3) by simp
+  ultimately show ?thesis
+    by (intro disjI2 ahead_any_publish[OF publish(1) _ _ copy_publish])
+next
+  case (commit leader2 destination2 commit_position2)
+  then show ?thesis using stale(1) by simp
+next
+  case bootstrap
+  then show ?thesis using stale(1) by simp
+next
+  case (stale_tie other_value2)
+  have "copy = next_disk\<lparr>disk_term := other, disk_value := other_value2\<rparr>"
+    using stale_tie(4) copy_eq next_eq by simp
+  moreover have "disk_accepted_configuration next_disk = stale_config"
+    "disk_committed_configuration next_disk = stale_config" using next_eq stale by simp_all
+  moreover have "claim_pair messages (disk_position next_disk) other_value2"
+    using stale_tie(3) next_eq by simp
+  ultimately show ?thesis
+    by (intro disjI2 ahead_any_stale_tie[where later = other and other_value = other_value2])
 qed
 
 lemma ahead_trans:
   assumes unique: "wire_unique messages"
   assumes nonempty: "initial_configuration \<noteq> {}"
+  assumes held: "claim_pair messages (disk_position acked) (disk_value acked)"
   assumes step: "ahead_ok initial_configuration messages acked next_disk"
   assumes copy: "disk_rank copy < disk_rank acked
                  \<or> ahead_any initial_configuration messages acked copy"
@@ -700,7 +791,7 @@ proof -
         disk_committed_configuration := disk_accepted_configuration acked
       \<rparr>"
         using commit(6) next_eq by simp
-      from ahead_trans_commit[OF commit(4) this acked_le hb2 copy_eq]
+      from ahead_trans_commit[OF commit(4,5) this acked_le hb2 copy_eq]
       show ?thesis .
     next
       case bootstrap
@@ -712,6 +803,12 @@ proof -
       \<rparr>"
         using bootstrap(3) next_eq by simp
       from ahead_trans_bootstrap[OF nonempty bootstrap(1) this acked_le hb2 copy_eq]
+      show ?thesis .
+    next
+      case (stale_tie other_value)
+      have "next_disk = acked\<lparr>disk_term := later, disk_value := other_value\<rparr>"
+        using stale_tie(4) next_eq by simp
+      from ahead_trans_stale_tie[OF stale_tie(1,2) held stale_tie(3) this acked_le hb2 copy_eq]
       show ?thesis .
     qed
   qed

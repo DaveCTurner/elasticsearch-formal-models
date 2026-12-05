@@ -1270,6 +1270,33 @@ next
         using term_le_later pos_zero_term history_nil last_committed normalized_zero boot
         by (simp add: fields)
       then show ?thesis by (blast intro: restart_catch_up_old)
+    next
+      assume "disk_accepted_configuration (java_disk state node) = stale_config
+              \<and> disk_committed_configuration (java_disk state node) = stale_config
+              \<and> (\<exists>other_value. claim_pair
+                                   (java_messages state)
+                                   (disk_position (java_disk state node))
+                                   other_value
+                               \<and> base = (java_disk state node)\<lparr>disk_value := other_value\<rparr>)"
+      then obtain other_value where base_eq: "base = (java_disk state node)\<lparr>disk_value := other_value\<rparr>"
+        by blast
+      have fields: "disk_position ?old_disk = disk_position (java_disk state node)"
+        "disk_accepted_configuration ?old_disk = disk_accepted_configuration (java_disk state node)"
+        "disk_committed_configuration ?old_disk = disk_committed_configuration (java_disk state node)"
+        "disk_term ?old_disk = later"
+        by (simp_all add: old_eq base_eq)
+      have configs_later: "disk_configs_ok initial_configuration abstract_state node ?old_disk"
+      proof -
+        have "disk_configs_ok initial_configuration abstract_state node ?old_disk
+              = disk_configs_ok initial_configuration abstract_state node (java_disk state node)"
+          unfolding disk_configs_ok_def by (simp only: fields)
+        with configs show ?thesis by simp
+      qed
+      have "disk_catch_up initial_configuration abstract_state node ?old_disk"
+        unfolding disk_catch_up_def
+        using term_le_later position_term_le_later tip_le position_cases stale_if_moved configs_later
+        by (simp add: fields)
+      then show ?thesis by (blast intro: restart_catch_up_old)
     qed
   qed
   obtain next_abstract_state where rc_next: "restart_catch_up

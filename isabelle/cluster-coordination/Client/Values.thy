@@ -18,20 +18,10 @@ text \<open>
   worker writes the stale configuration with it.
 \<close>
 
-definition published_pair :: "message set \<Rightarrow> position \<Rightarrow> cluster_state \<Rightarrow> bool" where
-  "published_pair messages position value \<longleftrightarrow>
-    (position_term position = 0 \<and> value = initial_value)
-    \<or> (\<exists>destination sender request. Publish_Msg sender destination request value \<in> messages
-                                    \<and> publication_position request = position)"
-
 definition held_pair :: "message set \<Rightarrow> position \<Rightarrow> cluster_state \<Rightarrow> config \<Rightarrow> bool" where
   "held_pair messages position value accepted_config \<longleftrightarrow>
     published_pair messages position value
     \<or> (value = initial_value \<and> accepted_config = stale_config)"
-
-definition claim_pair :: "message set \<Rightarrow> position \<Rightarrow> cluster_state \<Rightarrow> bool" where
-  "claim_pair messages position value \<longleftrightarrow> published_pair messages position value
-                                        \<or> value = initial_value"
 
 definition values_published :: "java_state \<Rightarrow> bool" where
   "values_published state \<longleftrightarrow>
@@ -417,6 +407,22 @@ next
         \<rparr>"
         by simp_all
       show ?thesis using zero by (simp add: old_eq base_eq held_pair_def published_pair_def)
+    next
+      assume "disk_accepted_configuration (java_disk state node) = stale_config
+              \<and> disk_committed_configuration (java_disk state node) = stale_config
+              \<and> (\<exists>other_value. claim_pair
+                                   (java_messages state)
+                                   (disk_position (java_disk state node))
+                                   other_value
+                               \<and> base = (java_disk state node)\<lparr>disk_value := other_value\<rparr>)"
+      then obtain other_value where stale: "disk_accepted_configuration (java_disk state node) = stale_config"
+        and claim: "claim_pair
+                        (java_messages state)
+                        (disk_position (java_disk state node))
+                        other_value"
+        and base_eq: "base = (java_disk state node)\<lparr>disk_value := other_value\<rparr>"
+        by blast
+      show ?thesis using claim stale unfolding claim_pair_def held_pair_def by (auto simp: old_eq base_eq)
     qed
   qed
   have eq: "java_restart state node new_role paths = java_start state node ?old_disk
