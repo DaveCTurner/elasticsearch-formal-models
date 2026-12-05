@@ -166,11 +166,22 @@ lemma path_copies_write_paths:
   unfolding path_copies_def write_paths_def by simp
 
 text \<open>
+  The abstract model gives a node with no history the position \<open>position_zero\<close>, whereas the position of a node at
+  term zero carries the node's initial version. \<open>normalized\<close> maps every position at term zero to
+  \<open>position_zero\<close>.
+\<close>
+
+definition normalized :: "position \<Rightarrow> position" where
+  "normalized position = (if position_term position = 0 then position_zero else position)"
+
+text \<open>
   \<^bold>\<open>The order in which a restart compares copies.\<close> A restart keeps the copy that is greatest in this order
   among those that it reads, and then raises the current term of that copy to the greatest current term that any
   path that it reads holds (see \<open>restart_read\<close>). The order is lexicographic in the following keys.
 
-  \<^enum> The last accepted position, which is the term and the version of the last accepted state.
+  \<^enum> The last accepted position, which is the term and the version of the last accepted state. A position at term zero
+    is that of a node that has accepted nothing, whatever its initial version, so the order uses the normalized
+    position.
   \<^enum> Whether the accepted configuration is non-empty (the node was bootstrapped).
   \<^enum> Whether the last committed configuration is the last accepted configuration (the accepted state is
     committed).
@@ -194,7 +205,7 @@ text \<open>
 
 definition disk_rank :: "node_disk_state \<Rightarrow> position \<times> bool \<times> bool \<times> bool" where
   "disk_rank disk =
-    (disk_position disk,
+    (normalized (disk_position disk),
      disk_accepted_configuration disk \<noteq> {},
      disk_committed_configuration disk = disk_accepted_configuration disk,
      disk_accepted_configuration disk = stale_config)"

@@ -660,10 +660,12 @@ text \<open>
   \<^item> The disk that applying a commit makes, for a commit that was sent for the accepted position of \<open>acked\<close>: the
     committed configuration becomes the accepted one.
   \<^item> The disk that bootstrapping makes, for a node that has no state yet: the initial value and configurations.
-  \<^item> A disk with the same position and stale configurations as \<open>acked\<close>, and a value that a worker could claim there
-    (\<open>claim_pair\<close>), if \<open>acked\<close> has stale configurations. The paths of a node that is not master-eligible can hold such disks that differ only in the value
-    (an old state of a worker, and the empty state that a coordinating-only node replaces its disk with). The value
-    of a disk with stale configurations is of no consequence: the node can never win an election from it.
+  \<^item> A disk with stale configurations and the same normalized position as \<open>acked\<close>, if \<open>acked\<close> has stale
+    configurations, with a value that a worker could claim at its position (\<open>claim_pair\<close>). The paths of a node that
+    is not master-eligible can hold such disks, which differ from the acknowledged one in the value, and in the
+    version of a position at term zero: an old state of a worker, and the empty state that a coordinating-only node
+    replaces its disk with. The value of a disk with stale configurations is of no consequence: the node can never
+    win an election from it.
 
   This is what a write that failed or was cut short leaves on a path, if the path was left out of a restart and is
   brought back, or if the restart reads it: the abstract node catches up with it (\<open>Disk\<close>), as it does with the disk
@@ -702,7 +704,9 @@ definition ahead_base ::
            disk_value                   = payload,
            disk_accepted_configuration  = publication_config request,
            disk_committed_configuration = publication_previous_config request
-         \<rparr>)
+         \<rparr>
+         \<and> 0 < position_term (publication_position request)
+         \<and> publication_config request \<noteq> stale_config)
     \<or> (\<exists>leader destination commit_position.
          Commit_Msg leader destination commit_position \<in> messages
          \<and> commit_position = disk_position acked
@@ -719,8 +723,10 @@ definition ahead_base ::
        \<rparr>)
     \<or> (disk_accepted_configuration acked = stale_config
        \<and> disk_committed_configuration acked = stale_config
-       \<and> (\<exists>other_value. claim_pair messages (disk_position acked) other_value
-                        \<and> base = acked\<lparr>disk_value := other_value\<rparr>))"
+       \<and> (\<exists>other_position other_value.
+              normalized other_position = normalized (disk_position acked)
+              \<and> claim_pair messages other_position other_value
+              \<and> base = acked\<lparr>disk_position := other_position, disk_value := other_value\<rparr>))"
 
 definition ahead_any ::
   "config \<Rightarrow> message set \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
@@ -736,6 +742,25 @@ definition ahead_ok ::
        ahead_base initial_configuration messages acked base
        \<and> disk_term acked \<le> later
        \<and> copy = base\<lparr>disk_term := later\<rparr>)"
+
+text \<open>
+  A step that only the node can take, which does not leave anything on the paths that a restart could read: the stale write
+  of the worker of a data node, and the replacement of the disk of a coordinating-only node. The new disk has stale
+  configurations and a position and a term that are not behind those of the old one. \<open>disk_step\<close> is a step that the
+  acknowledged disk of a node can take.
+\<close>
+
+definition stale_step :: "node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+  "stale_step acked next_disk \<longleftrightarrow>
+    disk_accepted_configuration next_disk = stale_config
+    \<and> disk_committed_configuration next_disk = stale_config
+    \<and> normalized (disk_position acked) \<le> normalized (disk_position next_disk)
+    \<and> disk_term acked \<le> disk_term next_disk"
+
+definition disk_step ::
+  "config \<Rightarrow> message set \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+  "disk_step initial_configuration messages acked next_disk \<longleftrightarrow>
+    ahead_ok initial_configuration messages acked next_disk \<or> stale_step acked next_disk"
 
 definition restart_paths_ok ::
   "config \<Rightarrow> message set \<Rightarrow> path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state \<Rightarrow> bool" where

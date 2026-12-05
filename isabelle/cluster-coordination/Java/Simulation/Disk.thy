@@ -1120,7 +1120,9 @@ next
                   disk_value                   = payload,
                   disk_accepted_configuration  = publication_config request,
                   disk_committed_configuration = publication_previous_config request
-                \<rparr>"
+                \<rparr>
+                \<and> 0 < position_term (publication_position request)
+                \<and> publication_config request \<noteq> stale_config"
       then obtain sender destination request payload where
         msg: "Publish_Msg sender destination request payload \<in> java_messages state"
         and request_term_le: "position_term (publication_position request) \<le> disk_term (java_disk state node)"
@@ -1273,18 +1275,55 @@ next
     next
       assume "disk_accepted_configuration (java_disk state node) = stale_config
               \<and> disk_committed_configuration (java_disk state node) = stale_config
-              \<and> (\<exists>other_value. claim_pair
-                                   (java_messages state)
-                                   (disk_position (java_disk state node))
-                                   other_value
-                               \<and> base = (java_disk state node)\<lparr>disk_value := other_value\<rparr>)"
-      then obtain other_value where base_eq: "base = (java_disk state node)\<lparr>disk_value := other_value\<rparr>"
+              \<and> (\<exists>other_position other_value.
+                     normalized other_position = normalized (disk_position (java_disk state node))
+                     \<and> claim_pair (java_messages state) other_position other_value
+                     \<and> base = (java_disk state node)\<lparr>
+                       disk_position := other_position,
+                       disk_value    := other_value
+                     \<rparr>)"
+      then obtain other_position other_value where
+        stale_acc: "disk_accepted_configuration (java_disk state node) = stale_config"
+        and stale_com: "disk_committed_configuration (java_disk state node) = stale_config"
+        and norm_eq: "normalized other_position = normalized (disk_position (java_disk state node))"
+        and base_eq: "base = (java_disk state node)\<lparr>
+          disk_position := other_position,
+          disk_value    := other_value
+        \<rparr>"
         by blast
-      have fields: "disk_position ?old_disk = disk_position (java_disk state node)"
+      have fields: "disk_position ?old_disk = other_position"
         "disk_accepted_configuration ?old_disk = disk_accepted_configuration (java_disk state node)"
         "disk_committed_configuration ?old_disk = disk_committed_configuration (java_disk state node)"
         "disk_term ?old_disk = later"
         by (simp_all add: old_eq base_eq)
+      have term_eq: "position_term other_position = position_term (disk_position (java_disk state node))"
+        using arg_cong[where f = position_term, OF norm_eq] by simp
+      have pterm_le: "position_term other_position \<le> later" using term_eq position_term_le_later by simp
+      have tip_le_old: "position_of_tip_of (publications_accepted abstract_state node) \<le> normalized other_position"
+        using tip_le norm_eq by simp
+      have cases_old: "normalized other_position = position_of_tip_of (publications_accepted abstract_state node)
+                       \<or> ((\<exists>publication_history\<in>publications_sent abstract_state.
+                              position_of_tip_of publication_history = other_position)
+                          \<and> current_term_of abstract_state node \<le> position_term other_position)"
+      proof (cases "normalized other_position = position_of_tip_of (publications_accepted abstract_state node)")
+        case True
+        then show ?thesis by simp
+      next
+        case False
+        with position_cases norm_eq obtain publication_history where
+          history_sent: "publication_history \<in> publications_sent abstract_state"
+          and history_position: "position_of_tip_of publication_history = disk_position (java_disk state node)"
+          and current_le: "current_term_of abstract_state node \<le> position_term (disk_position (java_disk state node))"
+          by auto
+        have positive: "0 < position_term (disk_position (java_disk state node))"
+          using publication_positive[OF single_state.empty_history_unpublished_invariant[OF reach]
+                                        single_state.published_terms_positive_invariant[OF reach] history_sent]
+                arg_cong[where f = position_term, OF history_position]
+          by simp
+        then have "other_position = disk_position (java_disk state node)"
+          using norm_eq term_eq by (simp add: normalized_def split: if_splits)
+        then show ?thesis using history_sent history_position current_le by auto
+      qed
       have configs_later: "disk_configs_ok initial_configuration abstract_state node ?old_disk"
       proof -
         have "disk_configs_ok initial_configuration abstract_state node ?old_disk
@@ -1294,7 +1333,7 @@ next
       qed
       have "disk_catch_up initial_configuration abstract_state node ?old_disk"
         unfolding disk_catch_up_def
-        using term_le_later position_term_le_later tip_le position_cases stale_if_moved configs_later
+        using term_le_later pterm_le tip_le_old cases_old stale_acc stale_com configs_later
         by (simp add: fields)
       then show ?thesis by (blast intro: restart_catch_up_old)
     qed

@@ -363,7 +363,9 @@ next
                   disk_value                   = payload,
                   disk_accepted_configuration  = publication_config request,
                   disk_committed_configuration = publication_previous_config request
-                \<rparr>"
+                \<rparr>
+                \<and> 0 < position_term (publication_position request)
+                \<and> publication_config request \<noteq> stale_config"
       then obtain sender destination request payload where
         msg: "Publish_Msg sender destination request payload \<in> java_messages state"
         and base_eq: "base = \<lparr>
@@ -410,17 +412,20 @@ next
     next
       assume "disk_accepted_configuration (java_disk state node) = stale_config
               \<and> disk_committed_configuration (java_disk state node) = stale_config
-              \<and> (\<exists>other_value. claim_pair
-                                   (java_messages state)
-                                   (disk_position (java_disk state node))
-                                   other_value
-                               \<and> base = (java_disk state node)\<lparr>disk_value := other_value\<rparr>)"
-      then obtain other_value where stale: "disk_accepted_configuration (java_disk state node) = stale_config"
-        and claim: "claim_pair
-                        (java_messages state)
-                        (disk_position (java_disk state node))
-                        other_value"
-        and base_eq: "base = (java_disk state node)\<lparr>disk_value := other_value\<rparr>"
+              \<and> (\<exists>other_position other_value.
+                     normalized other_position = normalized (disk_position (java_disk state node))
+                     \<and> claim_pair (java_messages state) other_position other_value
+                     \<and> base = (java_disk state node)\<lparr>
+                       disk_position := other_position,
+                       disk_value    := other_value
+                     \<rparr>)"
+      then obtain other_position other_value where
+        stale: "disk_accepted_configuration (java_disk state node) = stale_config"
+        and claim: "claim_pair (java_messages state) other_position other_value"
+        and base_eq: "base = (java_disk state node)\<lparr>
+          disk_position := other_position,
+          disk_value    := other_value
+        \<rparr>"
         by blast
       show ?thesis using claim stale unfolding claim_pair_def held_pair_def by (auto simp: old_eq base_eq)
     qed
