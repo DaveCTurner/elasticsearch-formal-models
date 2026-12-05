@@ -21,7 +21,11 @@ lemma simulate_handle_publish_response:
   assumes contract: "action_contract
                          initial_configuration
                          state
-                         (Java_CoordinationState_handlePublishResponse voter voter_role leader position)"
+                         (Java_CoordinationState_handlePublishResponse
+                              voter
+                              voter_role
+                              leader
+                              position)"
   shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state
                                 \<or> abstract_model.transition
                                       initial_configuration
@@ -58,7 +62,13 @@ proof -
   show ?thesis
   proof (cases "election_won ?leader_state \<and> position = last_published_position ?leader_state")
     case False
-    have "java_call state (Java_CoordinationState_handlePublishResponse voter voter_role leader position) = state"
+    have "java_call state (Java_CoordinationState_handlePublishResponse
+                               voter
+                               voter_role
+                               leader
+                               position)
+          =
+           state"
       unfolding java_call.simps Let_def by (rule java_put_rejected) (use False in simp)
     with link show ?thesis by (intro exI[of _ abstract_state]) simp
   next
@@ -77,7 +87,13 @@ proof -
                                                                                                          \<in> java_messages state
                                                                                                       \<and> publication_position request = position} else {}"
     let ?new_state = "(java_set state leader (disk_of ?new_leader_state) (?new_leader_state))\<lparr>java_messages := java_messages state \<union> ?new_messages\<rparr>"
-    have jc: "java_call state (Java_CoordinationState_handlePublishResponse voter voter_role leader position) = ?new_state"
+    have jc: "java_call state (Java_CoordinationState_handlePublishResponse
+                                   voter
+                                   voter_role
+                                   leader
+                                   position)
+              =
+               ?new_state"
       using True master' leader_started by (simp add: Let_def java_put_def)
     have active: "abstract_model.active_leader abstract_state leader"
       using won node_linkD(3)[OF nl master] by simp
@@ -187,7 +203,10 @@ lemma simulate_handle_commit:
                                       next_abstract_state)
                                \<and> linked
                                      initial_configuration
-                                     (java_call state (Java_CoordinationState_handleCommit node leader position))
+                                     (java_call state (Java_CoordinationState_handleCommit
+                                                           node
+                                                           leader
+                                                           position))
                                      next_abstract_state
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof (cases "java_started state node")

@@ -308,7 +308,10 @@ lemma restart_paths_ok_reads:
                                              paths
                                              (java_disk state node)"
   assumes copies: "copies_ok initial_configuration state"
-  shows "java_started state node \<longrightarrow> (\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk) \<longrightarrow>
+  shows "java_started state node \<longrightarrow> (\<exists>disk. load_best_on_disk_state
+                                               (java_copies state node)
+                                               paths
+                                               disk) \<longrightarrow>
            ahead_ok
                initial_configuration
                (java_messages state)
@@ -319,7 +322,10 @@ proof (intro impI)
                                                                       (java_copies state node)
                                                                       paths
                                                                       disk"
-  have read: "load_best_on_disk_state (java_copies state node) paths (best_on_disk_state (java_copies state node) paths)"
+  have read: "load_best_on_disk_state
+                  (java_copies state node)
+                  paths
+                  (best_on_disk_state (java_copies state node) paths)"
     using readable unfolding best_on_disk_state_def by (rule someI_ex)
   have all_legit: "\<forall>path copy. java_copies state node path = Some copy \<longrightarrow>
           on_disk_state_order copy < on_disk_state_order (java_disk state node)

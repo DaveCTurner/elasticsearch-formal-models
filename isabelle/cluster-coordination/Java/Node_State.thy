@@ -68,8 +68,8 @@ definition unstarted_memory :: "node_memory_state" where
       last_published_configuration   = {},
       publish_votes                  = {},
       node_role                      = Coordinating_Only,
-      new_current_term_queued                    = False,
-      new_state_queued                   = False,
+      new_current_term_queued        = False,
+      new_state_queued               = False,
       claimed_term                   = None,
       claimed_state                  = None,
       startup_persisted              = None,
@@ -457,7 +457,14 @@ fun action_node :: "java_action \<Rightarrow> node" where
    =
     node"
 | "action_node (Java_CoordinationState_handleStartJoin voter candidate new_term) = voter"
-| "action_node (Java_CoordinationState_handleJoin voter voter_role candidate join_term voter_position) = candidate"
+| "action_node (Java_CoordinationState_handleJoin
+                    voter
+                    voter_role
+                    candidate
+                    join_term
+                    voter_position)
+   =
+    candidate"
 | "action_node (Java_CoordinationState_handleClientValue
                     leader
                     new_term

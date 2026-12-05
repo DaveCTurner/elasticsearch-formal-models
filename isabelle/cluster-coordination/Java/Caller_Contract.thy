@@ -60,7 +60,10 @@ fun action_contract ::
         \<and> \<not> election_won node_memory_state
         \<and> join_votes node_memory_state = {}
         \<and> publish_votes node_memory_state = {})"
-| "action_contract initial_configuration state (Java_CoordinationState_handleStartJoin voter candidate new_term)
+| "action_contract
+       initial_configuration
+       state
+       (Java_CoordinationState_handleStartJoin voter candidate new_term)
    =
     True"
 | "action_contract
@@ -73,12 +76,21 @@ fun action_contract ::
 | "action_contract
        initial_configuration
        state
-       (Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config)
+       (Java_CoordinationState_handleClientValue
+            leader
+            new_term
+            version
+            new_value
+            new_config
+            previous_config)
    =
     (node_role (java_memory state leader) = Master_Eligible
      \<and> new_config \<subseteq> range ConfigNode
      \<and> previous_config = last_committed_configuration (java_memory state leader))"
-| "action_contract initial_configuration state (Java_CoordinationState_handlePublishRequest node request new_value)
+| "action_contract
+       initial_configuration
+       state
+       (Java_CoordinationState_handlePublishRequest node request new_value)
    =
     ((\<exists>sender. Publish_Msg sender (address_of state node) request new_value \<in> java_messages state)
      \<and> publication_config request \<subseteq> range ConfigNode
@@ -90,7 +102,10 @@ fun action_contract ::
    =
     (node_role (java_memory state leader) = Master_Eligible
      \<and> Response_Msg voter voter_role (address_of state leader) position \<in> java_messages state)"
-| "action_contract initial_configuration state (Java_CoordinationState_handleCommit node leader position)
+| "action_contract
+       initial_configuration
+       state
+       (Java_CoordinationState_handleCommit node leader position)
    =
     (let node_memory_state = java_memory state node
      in Commit_Msg leader (address_of state node) position \<in> java_messages state
@@ -108,7 +123,12 @@ fun action_contract ::
 | "action_contract initial_configuration state (Java_Decommission node) = True"
 | "action_contract initial_configuration state (Java_AsyncPersistedState_doRun_claim node) = True"
 | "action_contract initial_configuration state (Java_AsyncPersistedState_doRun_setCurrentTerm node) = True"
-| "action_contract initial_configuration state (Java_AsyncPersistedState_doRun_setLastAcceptedState node) = True"
+| "action_contract
+       initial_configuration
+       state
+       (Java_AsyncPersistedState_doRun_setLastAcceptedState node)
+   =
+    True"
 
 text \<open>
   The steps of a write (see \<open>java_call\<close>). A call that writes the data paths of the node (a call of a master-eligible

@@ -255,8 +255,8 @@ definition memory_of_disk :: "role \<Rightarrow> on_disk_state \<Rightarrow> nod
       last_published_configuration   = disk_accepted_configuration on_disk_state,
       publish_votes                  = {},
       node_role                      = new_role,
-      new_current_term_queued                    = False,
-      new_state_queued                   = False,
+      new_current_term_queued        = False,
+      new_state_queued               = False,
       claimed_term                   = None,
       claimed_state                  = None,
       startup_persisted              = (if new_role = Coordinating_Only
@@ -316,7 +316,8 @@ text \<open>
 
 definition java_restart :: "java_state \<Rightarrow> node \<Rightarrow> role \<Rightarrow> data_path set \<Rightarrow> java_state" where
   "java_restart state node new_role paths =
-    (if java_decommissioned state node \<or> \<not> (\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk)
+    (if java_decommissioned state node
+        \<or> \<not> (\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk)
      then state
      else
        let old_disk = best_on_disk_state (java_copies state node) paths
@@ -384,7 +385,13 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
                  new_term
                  (last_accepted_position voter_state)})"
 
-| "java_call state (Java_CoordinationState_handleJoin voter voter_role candidate join_term voter_position) =
+| "java_call state (Java_CoordinationState_handleJoin
+                        voter
+                        voter_role
+                        candidate
+                        join_term
+                        voter_position)
+   =
     (let candidate_state = java_memory state candidate;
          new_votes = (if voter_role = Master_Eligible
                       then insert voter (join_votes candidate_state)
@@ -407,7 +414,13 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
             {})"
 | "java_call
        state
-       (Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config)
+       (Java_CoordinationState_handleClientValue
+            leader
+            new_term
+            version
+            new_value
+            new_config
+            previous_config)
    =
     (let leader_state = java_memory state leader;
          request = \<lparr>
@@ -496,7 +509,8 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
                      (replaced_disk startup_term startup_position)
             else java_put state node accepted committed_memory_state {}
         | None \<Rightarrow> java_put state node accepted committed_memory_state {})"
-| "java_call state (Java_GatewayMetaState_start node new_role paths) = java_restart state node new_role paths"
+| "java_call state (Java_GatewayMetaState_start node new_role paths)
+   = java_restart state node new_role paths"
 (* A call of a master-eligible node that writes its persisted state to the data paths (write_action) is made of
    several steps. The writer prepares its commit on every path, which writes nothing that a restart reads: if it
    fails then the call throws an exception, nothing has changed on disk, and the node carries on, so the model
@@ -612,12 +626,12 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
              \<and> claimed_state node_memory_state = None
              \<and> (new_current_term_queued node_memory_state \<or> new_state_queued node_memory_state))
             (node_memory_state\<lparr>
-              new_current_term_queued   := False,
-              new_state_queued  := False,
-              claimed_term  := (if new_current_term_queued node_memory_state then Some (current_term node_memory_state) else None),
-              claimed_state := (if new_state_queued node_memory_state
-                                then Some (last_accepted_position node_memory_state, last_accepted_value node_memory_state)
-                                else None)
+              new_current_term_queued := False,
+              new_state_queued        := False,
+              claimed_term            := (if new_current_term_queued node_memory_state then Some (current_term node_memory_state) else None),
+              claimed_state           := (if new_state_queued node_memory_state
+                                          then Some (last_accepted_position node_memory_state, last_accepted_value node_memory_state)
+                                          else None)
             \<rparr>)
             {})"
 | "java_call state (Java_AsyncPersistedState_doRun_setCurrentTerm node) =

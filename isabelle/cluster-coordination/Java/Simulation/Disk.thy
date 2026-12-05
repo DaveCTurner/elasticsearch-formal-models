@@ -985,7 +985,10 @@ lemma catch_up_stutter:
   using assms by (simp add: catch_up_def advance_term_def)
 
 lemma simulate_restart_reads:
-  assumes reads: "java_started state node \<longrightarrow> (\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk) \<longrightarrow>
+  assumes reads: "java_started state node \<longrightarrow> (\<exists>disk. load_best_on_disk_state
+                                                        (java_copies state node)
+                                                        paths
+                                                        disk) \<longrightarrow>
                     ahead_ok
                         initial_configuration
                         (java_messages state)
@@ -1493,12 +1496,18 @@ text \<open>
 \<close>
 
 lemma simulate_restart_node:
-  assumes contract: "action_contract initial_configuration state (Java_GatewayMetaState_start node new_role paths)"
+  assumes contract: "action_contract
+                         initial_configuration
+                         state
+                         (Java_GatewayMetaState_start node new_role paths)"
   assumes copies: "copies_ok initial_configuration state"
   shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
                                \<and> linked
                                      initial_configuration
-                                     (java_call state (Java_GatewayMetaState_start node new_role paths))
+                                     (java_call state (Java_GatewayMetaState_start
+                                                           node
+                                                           new_role
+                                                           paths))
                                      next_abstract_state
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof -
@@ -1527,7 +1536,10 @@ text \<open>
 \<close>
 
 lemma simulate_claim_persist:
-  assumes contract: "action_contract initial_configuration state (Java_AsyncPersistedState_doRun_claim node)"
+  assumes contract: "action_contract
+                         initial_configuration
+                         state
+                         (Java_AsyncPersistedState_doRun_claim node)"
   shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state
                                 \<or> abstract_model.transition
                                       initial_configuration
@@ -1541,7 +1553,8 @@ lemma simulate_claim_persist:
 proof (cases "node_role (java_memory state node) = Data_Only
               \<and> claimed_term (java_memory state node) = None
               \<and> claimed_state (java_memory state node) = None
-              \<and> (new_current_term_queued (java_memory state node) \<or> new_state_queued (java_memory state node))")
+              \<and> (new_current_term_queued (java_memory state node)
+                 \<or> new_state_queued (java_memory state node))")
   case False
   have "java_call state (Java_AsyncPersistedState_doRun_claim node) = state"
     unfolding java_call.simps Let_def by (rule java_put_rejected) (use False in simp)
@@ -1550,12 +1563,12 @@ next
   case True
   let ?memory_state = "java_memory state node"
   let ?new_memory_state = "?memory_state\<lparr>
-    new_current_term_queued   := False,
-    new_state_queued  := False,
-    claimed_term  := (if new_current_term_queued ?memory_state then Some (current_term ?memory_state) else None),
-    claimed_state := (if new_state_queued ?memory_state
-                      then Some (last_accepted_position ?memory_state, last_accepted_value ?memory_state)
-                      else None)
+    new_current_term_queued := False,
+    new_state_queued        := False,
+    claimed_term            := (if new_current_term_queued ?memory_state then Some (current_term ?memory_state) else None),
+    claimed_state           := (if new_state_queued ?memory_state
+                                then Some (last_accepted_position ?memory_state, last_accepted_value ?memory_state)
+                                else None)
   \<rparr>"
   from True have data: "node_role ?memory_state = Data_Only"
     and no_term: "claimed_term ?memory_state = None" and no_state: "claimed_state ?memory_state = None" by simp_all
@@ -1648,7 +1661,10 @@ next
 qed
 
 lemma simulate_persist_term:
-  assumes contract: "action_contract initial_configuration state (Java_AsyncPersistedState_doRun_setCurrentTerm node)"
+  assumes contract: "action_contract
+                         initial_configuration
+                         state
+                         (Java_AsyncPersistedState_doRun_setCurrentTerm node)"
   shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state
                                 \<or> abstract_model.transition
                                       initial_configuration
@@ -1760,7 +1776,10 @@ next
 qed
 
 lemma simulate_persist_state:
-  assumes contract: "action_contract initial_configuration state (Java_AsyncPersistedState_doRun_setLastAcceptedState node)"
+  assumes contract: "action_contract
+                         initial_configuration
+                         state
+                         (Java_AsyncPersistedState_doRun_setLastAcceptedState node)"
   shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state
                                 \<or> abstract_model.transition
                                       initial_configuration

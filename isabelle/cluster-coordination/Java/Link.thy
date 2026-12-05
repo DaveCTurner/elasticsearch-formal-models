@@ -1368,7 +1368,7 @@ lemma claimed_term_link_update:
     "claimed_term new_memory_node = claimed_term memory_node"
     "current_term memory_node \<le> current_term new_memory_node"
     "\<not> new_current_term_queued new_memory_node \<longrightarrow> \<not> new_current_term_queued memory_node
-                                     \<and> current_term new_memory_node = current_term memory_node"
+                                                 \<and> current_term new_memory_node = current_term memory_node"
   shows "claimed_term_link new_memory_node disk_node"
   using assms unfolding claimed_term_link_def by (cases "claimed_term memory_node") (auto intro: order_trans)
 
@@ -1391,7 +1391,7 @@ lemma disk_link_memory_update:
       current_term memory_node \<le> current_term new_memory_node
       \<and> normalized (last_accepted_position memory_node) \<le> normalized (last_accepted_position new_memory_node)
       \<and> (\<not> new_current_term_queued new_memory_node \<longrightarrow> \<not> new_current_term_queued memory_node
-                                         \<and> current_term new_memory_node = current_term memory_node)"
+                                                     \<and> current_term new_memory_node = current_term memory_node)"
     "node_role memory_node = Coordinating_Only \<Longrightarrow>
       current_term memory_node \<le> current_term new_memory_node
       \<and> normalized (last_accepted_position memory_node) \<le> normalized (last_accepted_position new_memory_node)

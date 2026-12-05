@@ -52,7 +52,10 @@ proof (cases action)
 next
   case (Java_CoordinationState_handleStartJoin voter candidate new_term)
   then have contract_for_case:
-    "action_contract initial_configuration state (Java_CoordinationState_handleStartJoin voter candidate new_term)"
+    "action_contract
+         initial_configuration
+         state
+         (Java_CoordinationState_handleStartJoin voter candidate new_term)"
     using contract by simp
   then show ?thesis using simulate_handle_start_join[OF contract_for_case] Java_CoordinationState_handleStartJoin by (auto simp: abstract_moves_def)
 next
@@ -70,7 +73,13 @@ next
     "action_contract
          initial_configuration
          state
-         (Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config)"
+         (Java_CoordinationState_handleClientValue
+              leader
+              new_term
+              version
+              new_value
+              new_config
+              previous_config)"
     using contract by simp
   from simulate_handle_client_value[OF contract_for_case]
   obtain next_abstract_state where
@@ -162,7 +171,10 @@ next
 next
   case (Java_CoordinationState_handleCommit node leader position)
   then have contract_for_case:
-    "action_contract initial_configuration state (Java_CoordinationState_handleCommit node leader position)"
+    "action_contract
+         initial_configuration
+         state
+         (Java_CoordinationState_handleCommit node leader position)"
     using contract by simp
   then show ?thesis using simulate_handle_commit[OF contract_for_case] Java_CoordinationState_handleCommit by (auto simp: abstract_moves_def)
 next
@@ -209,13 +221,19 @@ next
 next
   case (Java_AsyncPersistedState_doRun_setCurrentTerm node)
   then have contract_for_case:
-    "action_contract initial_configuration state (Java_AsyncPersistedState_doRun_setCurrentTerm node)"
+    "action_contract
+         initial_configuration
+         state
+         (Java_AsyncPersistedState_doRun_setCurrentTerm node)"
     using contract by simp
   then show ?thesis using simulate_persist_term[OF contract_for_case] Java_AsyncPersistedState_doRun_setCurrentTerm by (auto simp: abstract_moves_def)
 next
   case (Java_AsyncPersistedState_doRun_setLastAcceptedState node)
   then have contract_for_case:
-    "action_contract initial_configuration state (Java_AsyncPersistedState_doRun_setLastAcceptedState node)"
+    "action_contract
+         initial_configuration
+         state
+         (Java_AsyncPersistedState_doRun_setLastAcceptedState node)"
     using contract by simp
   then show ?thesis using simulate_persist_state[OF contract_for_case] Java_AsyncPersistedState_doRun_setLastAcceptedState by (auto simp: abstract_moves_def)
 qed
@@ -253,7 +271,13 @@ proof -
      \<and> linked initial_configuration (java_call state inner) abstract_after
      \<and> ((\<forall>leader new_term version new_value new_config previous_config.
            inner
-           = Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config \<longrightarrow>
+           = Java_CoordinationState_handleClientValue
+                 leader
+                 new_term
+                 version
+                 new_value
+                 new_config
+                 previous_config \<longrightarrow>
            java_call state inner = state) \<longrightarrow>
          publications_sent abstract_after = publications_sent abstract_state)"
     by (rule exE)

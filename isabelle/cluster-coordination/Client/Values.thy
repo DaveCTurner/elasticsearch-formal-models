@@ -306,7 +306,10 @@ text \<open>
 
 lemma values_published_restart_reads:
   assumes ok: "values_published state"
-    and reads: "java_started state node \<longrightarrow> (\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk) \<longrightarrow>
+    and reads: "java_started state node \<longrightarrow> (\<exists>disk. load_best_on_disk_state
+                                                      (java_copies state node)
+                                                      paths
+                                                      disk) \<longrightarrow>
                   ahead_ok
                       initial_configuration
                       (java_messages state)
@@ -561,7 +564,8 @@ next
                   \<and> node_role (java_memory state node) = Data_Only
                   \<and> claimed_term (java_memory state node) = None
                   \<and> claimed_state (java_memory state node) = None
-                  \<and> (new_current_term_queued (java_memory state node) \<or> new_state_queued (java_memory state node))")
+                  \<and> (new_current_term_queued (java_memory state node)
+                     \<or> new_state_queued (java_memory state node))")
       case False
       have "java_call state action = state"
         unfolding Java_AsyncPersistedState_doRun_claim java_call.simps Let_def java_put_def by (rule if_not_P[OF False])
@@ -590,12 +594,12 @@ next
                                              node
                                              (java_disk state node)
                                              ((java_memory state node)\<lparr>
-                                               new_current_term_queued   := False,
-                                               new_state_queued  := False,
-                                               claimed_term  := (if new_current_term_queued (java_memory state node) then Some (current_term (java_memory state node)) else None),
-                                               claimed_state := (if new_state_queued (java_memory state node)
-                                                                 then Some (last_accepted_position (java_memory state node), last_accepted_value (java_memory state node))
-                                                                 else None)
+                                               new_current_term_queued := False,
+                                               new_state_queued        := False,
+                                               claimed_term            := (if new_current_term_queued (java_memory state node) then Some (current_term (java_memory state node)) else None),
+                                               claimed_state           := (if new_state_queued (java_memory state node)
+                                                                           then Some (last_accepted_position (java_memory state node), last_accepted_value (java_memory state node))
+                                                                           else None)
                                              \<rparr>)"
         using True data unfolding Java_AsyncPersistedState_doRun_claim java_call.simps Let_def java_put_def by simp
       show ?thesis unfolding eq
@@ -807,7 +811,13 @@ lemma call_messages_mono: "java_messages state \<subseteq> java_messages (java_c
 
 lemma call_no_publish_messages_plain:
   assumes not_publish: "\<And>leader new_term version new_value new_config previous_config.
-    action = Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config \<Longrightarrow>
+    action = Java_CoordinationState_handleClientValue
+                 leader
+                 new_term
+                 version
+                 new_value
+                 new_config
+                 previous_config \<Longrightarrow>
     java_call state action = state"
   assumes plain: "\<not> write_step action"
   assumes sent: "Publish_Msg sender destination request value \<in> java_messages (java_call state action)"
@@ -821,7 +831,13 @@ qed (auto simp: java_put_def java_persist_def java_restart_def Let_def split: if
 
 lemma call_no_publish_messages:
   assumes not_publish: "\<And>leader new_term version new_value new_config previous_config.
-    action = Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config \<Longrightarrow>
+    action = Java_CoordinationState_handleClientValue
+                 leader
+                 new_term
+                 version
+                 new_value
+                 new_config
+                 previous_config \<Longrightarrow>
     java_call state action = state"
   assumes contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
                                                           initial_configuration
@@ -849,7 +865,13 @@ next
       have plain_inner: "\<not> write_step inner" using inner_write by (cases inner) simp_all
       have not_publish_inner: "\<And>leader new_term version new_value new_config previous_config.
           inner
-          = Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config \<Longrightarrow>
+          = Java_CoordinationState_handleClientValue
+                leader
+                new_term
+                version
+                new_value
+                new_config
+                previous_config \<Longrightarrow>
           java_call state inner = state"
         using inner_write by (cases inner) simp_all
       have messages: "java_messages (java_call state action) = java_messages (java_call state inner)
@@ -872,7 +894,13 @@ next
       have plain_inner: "\<not> write_step inner" using inner_write by (cases inner) simp_all
       have not_publish_inner: "\<And>leader new_term version new_value new_config previous_config.
           inner
-          = Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config \<Longrightarrow>
+          = Java_CoordinationState_handleClientValue
+                leader
+                new_term
+                version
+                new_value
+                new_config
+                previous_config \<Longrightarrow>
           java_call state inner = state"
         using inner_write by (cases inner) simp_all
       have messages: "java_messages (java_call state action) = java_messages (java_call state inner)
@@ -911,7 +939,13 @@ lemma call_client_value_messages:
                                          previous_config)
     \<noteq> state"
   assumes message: "message \<in> java_messages (java_call state
-    (Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config))"
+    (Java_CoordinationState_handleClientValue
+         leader
+         new_term
+         version
+         new_value
+         new_config
+         previous_config))"
   shows "message \<in> java_messages state
          \<or> (\<exists>destination sender. message = Publish_Msg
                                                sender

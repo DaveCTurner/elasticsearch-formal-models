@@ -192,7 +192,10 @@ proof -
       using nodes by simp
   next
     show "\<forall>n p c. java_copies (java_with_copies state node new_store) n p = Some c \<longrightarrow>
-            on_disk_state_order c < on_disk_state_order (java_disk (java_with_copies state node new_store) n)
+            on_disk_state_order c < on_disk_state_order (java_disk (java_with_copies
+                                                                        state
+                                                                        node
+                                                                        new_store) n)
             \<or> ahead_any
                   initial_configuration
                   (java_messages (java_with_copies state node new_store))
@@ -201,7 +204,10 @@ proof -
     proof (intro allI impI)
       fix n p c
       assume copy: "java_copies (java_with_copies state node new_store) n p = Some c"
-      show "on_disk_state_order c < on_disk_state_order (java_disk (java_with_copies state node new_store) n)
+      show "on_disk_state_order c < on_disk_state_order (java_disk (java_with_copies
+                                                                        state
+                                                                        node
+                                                                        new_store) n)
             \<or> ahead_any
                   initial_configuration
                   (java_messages (java_with_copies state node new_store))
@@ -629,8 +635,14 @@ lemma target_start_join:
              initial_configuration
              (java_messages state)
              (java_disk state voter)
-             (java_disk (java_call state (Java_CoordinationState_handleStartJoin voter candidate new_term)) voter)
-         \<and> disk_wf (java_disk (java_call state (Java_CoordinationState_handleStartJoin voter candidate new_term)) voter)"
+             (java_disk (java_call state (Java_CoordinationState_handleStartJoin
+                                              voter
+                                              candidate
+                                              new_term)) voter)
+         \<and> disk_wf (java_disk (java_call state (Java_CoordinationState_handleStartJoin
+                                                    voter
+                                                    candidate
+                                                    new_term)) voter)"
 proof -
   let ?voter_state = "java_memory state voter"
   let ?new_memory = "queue_term (?voter_state\<lparr>
@@ -645,8 +657,12 @@ proof -
   have "\<exists>messages. java_call state (Java_CoordinationState_handleStartJoin voter candidate new_term)
                    = java_put state voter (current_term ?voter_state < new_term) ?new_memory messages"
     by (auto simp: Let_def)
-  then obtain messages where call: "java_call state (Java_CoordinationState_handleStartJoin voter candidate new_term)
-                                    = java_put state voter (current_term ?voter_state < new_term) ?new_memory messages" by blast
+  then obtain messages where call: "java_call state (Java_CoordinationState_handleStartJoin
+                                                         voter
+                                                         candidate
+                                                         new_term)
+                                    =
+                                     java_put state voter (current_term ?voter_state < new_term) ?new_memory messages" by blast
   show ?thesis unfolding call
   proof (rule java_put_target[where predicate = "\<lambda>disk. ahead_ok
                                                             initial_configuration
@@ -696,8 +712,14 @@ lemma target_publish_request:
              initial_configuration
              (java_messages state)
              (java_disk state node)
-             (java_disk (java_call state (Java_CoordinationState_handlePublishRequest node request new_value)) node)
-         \<and> disk_wf (java_disk (java_call state (Java_CoordinationState_handlePublishRequest node request new_value)) node)"
+             (java_disk (java_call state (Java_CoordinationState_handlePublishRequest
+                                              node
+                                              request
+                                              new_value)) node)
+         \<and> disk_wf (java_disk (java_call state (Java_CoordinationState_handlePublishRequest
+                                                    node
+                                                    request
+                                                    new_value)) node)"
 proof -
   let ?memory = "java_memory state node"
   let ?new_memory = "queue_state (?memory\<lparr>
@@ -718,8 +740,12 @@ proof -
     and config: "publication_config request \<subseteq> range ConfigNode"
     unfolding action_contract.simps by blast
   have nonstale: "publication_config request \<noteq> stale_config" using config by (auto simp: stale_config_def)
-  have "\<exists>messages. java_call state (Java_CoordinationState_handlePublishRequest node request new_value)
-          = java_put state node ?guard ?new_memory messages"
+  have "\<exists>messages. java_call state (Java_CoordinationState_handlePublishRequest
+                                        node
+                                        request
+                                        new_value)
+                   =
+                    java_put state node ?guard ?new_memory messages"
     by (auto simp: Let_def)
   then obtain messages where call: "java_call state (Java_CoordinationState_handlePublishRequest
                                                          node
@@ -799,7 +825,10 @@ lemma target_commit:
              (java_messages state)
              (java_disk state node)
              (java_disk (java_call state (Java_CoordinationState_handleCommit node leader position)) node)
-         \<and> disk_wf (java_disk (java_call state (Java_CoordinationState_handleCommit node leader position)) node)"
+         \<and> disk_wf (java_disk (java_call state (Java_CoordinationState_handleCommit
+                                                    node
+                                                    leader
+                                                    position)) node)"
 proof -
   let ?memory = "java_memory state node"
   let ?new_memory = "queue_state (?memory\<lparr>last_committed_configuration := last_accepted_configuration ?memory\<rparr>)"
@@ -1038,8 +1067,14 @@ next
                initial_configuration
                (java_messages state)
                (java_disk state voter)
-               (java_disk (java_call state (Java_CoordinationState_handleStartJoin voter candidate new_term)) voter))
-        \<and> disk_wf (java_disk (java_call state (Java_CoordinationState_handleStartJoin voter candidate new_term)) voter)"
+               (java_disk (java_call state (Java_CoordinationState_handleStartJoin
+                                                voter
+                                                candidate
+                                                new_term)) voter))
+        \<and> disk_wf (java_disk (java_call state (Java_CoordinationState_handleStartJoin
+                                                   voter
+                                                   candidate
+                                                   new_term)) voter)"
     using target_start_join disk_step_ahead_ok by blast
 next
   show "startup_persisted (queue_term ((java_memory state voter)\<lparr>
@@ -1101,13 +1136,24 @@ proof -
   show ?thesis
   proof (rule copies_ok_put[OF call])
     assume "java_started state node"
-    show "(java_disk (java_call state (Java_CoordinationState_handlePublishRequest node request new_value)) node = java_disk state node
+    show "(java_disk (java_call state (Java_CoordinationState_handlePublishRequest
+                                           node
+                                           request
+                                           new_value)) node
+           =
+            java_disk state node
            \<or> disk_step
                  initial_configuration
                  (java_messages state)
                  (java_disk state node)
-                 (java_disk (java_call state (Java_CoordinationState_handlePublishRequest node request new_value)) node))
-          \<and> disk_wf (java_disk (java_call state (Java_CoordinationState_handlePublishRequest node request new_value)) node)"
+                 (java_disk (java_call state (Java_CoordinationState_handlePublishRequest
+                                                  node
+                                                  request
+                                                  new_value)) node))
+          \<and> disk_wf (java_disk (java_call state (Java_CoordinationState_handlePublishRequest
+                                                     node
+                                                     request
+                                                     new_value)) node)"
       using target_publish_request[OF contract] disk_step_ahead_ok by blast
   next
     show "startup_persisted ?memory = None
@@ -1121,7 +1167,10 @@ lemma copies_ok_commit:
                          initial_configuration
                          state
                          (Java_CoordinationState_handleCommit node leader position)"
-  shows "copies_ok initial_configuration (java_call state (Java_CoordinationState_handleCommit node leader position))"
+  shows "copies_ok initial_configuration (java_call state (Java_CoordinationState_handleCommit
+                                                               node
+                                                               leader
+                                                               position))"
 proof -
   let ?memory = "java_memory state node"
   let ?new_memory = "queue_state (?memory\<lparr>last_committed_configuration := last_accepted_configuration ?memory\<rparr>)"
@@ -1144,8 +1193,14 @@ proof -
                    initial_configuration
                    (java_messages state)
                    (java_disk state node)
-                   (java_disk (java_call state (Java_CoordinationState_handleCommit node leader position)) node))
-            \<and> disk_wf (java_disk (java_call state (Java_CoordinationState_handleCommit node leader position)) node)"
+                   (java_disk (java_call state (Java_CoordinationState_handleCommit
+                                                    node
+                                                    leader
+                                                    position)) node))
+            \<and> disk_wf (java_disk (java_call state (Java_CoordinationState_handleCommit
+                                                       node
+                                                       leader
+                                                       position)) node)"
         using target_commit[OF contract master] disk_step_ahead_ok by blast
     next
       show "startup_persisted ?new_memory = None
@@ -1370,8 +1425,14 @@ lemma copies_ok_decommission: "copies_ok initial_configuration (java_call state 
   by (auto simp: decommission_simps split: if_splits)
 
 lemma copies_ok_restart:
-  assumes contract: "action_contract initial_configuration state (Java_GatewayMetaState_start node new_role paths)"
-  shows "copies_ok initial_configuration (java_call state (Java_GatewayMetaState_start node new_role paths))"
+  assumes contract: "action_contract
+                         initial_configuration
+                         state
+                         (Java_GatewayMetaState_start node new_role paths)"
+  shows "copies_ok initial_configuration (java_call state (Java_GatewayMetaState_start
+                                                               node
+                                                               new_role
+                                                               paths))"
   unfolding java_call.simps
 proof (cases "java_decommissioned state node
               \<or> \<not> (\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk)")
@@ -1391,7 +1452,10 @@ next
                                           paths
                                           (java_disk state node)"
     using contract by simp
-  have reads: "java_started state node \<longrightarrow> (\<exists>disk. load_best_on_disk_state (java_copies state node) paths disk) \<longrightarrow>
+  have reads: "java_started state node \<longrightarrow> (\<exists>disk. load_best_on_disk_state
+                                                     (java_copies state node)
+                                                     paths
+                                                     disk) \<longrightarrow>
       ahead_ok initial_configuration (java_messages state) (java_disk state node) ?old_disk"
     by (rule restart_paths_ok_reads[OF ok copies])
   have wf: "disk_wf ?old_disk"
@@ -1444,7 +1508,10 @@ lemma target_commit_any:
              (java_messages state)
              (java_disk state node)
              (java_disk (java_call state (Java_CoordinationState_handleCommit node leader position)) node)
-         \<and> disk_wf (java_disk (java_call state (Java_CoordinationState_handleCommit node leader position)) node)"
+         \<and> disk_wf (java_disk (java_call state (Java_CoordinationState_handleCommit
+                                                    node
+                                                    leader
+                                                    position)) node)"
 proof (cases "node_role (java_memory state node) = Master_Eligible")
   case True
   then show ?thesis by (rule target_commit[OF contract])
