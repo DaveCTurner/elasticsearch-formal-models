@@ -155,7 +155,7 @@ next
                                              (node := previous_config_of_tip_of initial_configuration ?new_history)
       \<rparr>"
       have accept_step: "abstract_model.transition initial_configuration abstract_state ?accepted_state"
-        by (rule abstract_model.transition.accept[OF history_sent _ _ position_increases]) (simp_all add: same_term)
+        by (rule abstract_model.transition.accept[OF history_sent _ position_increases]) (simp_all add: same_term)
       have respond_step: "abstract_model.transition initial_configuration ?accepted_state ?next_abstract_state"
       proof -
         have "abstract_model.transition

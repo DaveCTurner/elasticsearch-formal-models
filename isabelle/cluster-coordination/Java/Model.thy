@@ -654,9 +654,8 @@ text \<open>
 
   \<^item> \<open>acked\<close> itself, which with a later term is what a vote leaves behind.
   \<^item> The disk that accepting a publish request makes, for a request that was sent, from a position after the position
-    of \<open>acked\<close>, in the term of \<open>acked\<close>, or in an earlier term if the node cannot have published in its current term
-    (\<open>lower_term_ok\<close>). A publication of an earlier term is one that the node accepted, without responding to it, before it joined
-    the term that it is in now.
+    of \<open>acked\<close>, in the term of \<open>acked\<close> or an earlier one. A publication of an earlier term is one that the node
+    accepted, without responding to it, before it joined the term that it is in now.
   \<^item> The disk that applying a commit makes, for a commit that was sent for the accepted position of \<open>acked\<close>: the
     committed configuration becomes the accepted one.
   \<^item> The disk that bootstrapping makes, for a node that has no state yet: the initial value and configurations.
@@ -668,29 +667,13 @@ text \<open>
   instance a copy from a publication of an earlier term than the term of \<open>acked\<close>, which the node can no longer accept.
 \<close>
 
-text \<open>
-  \<open>lower_term_ok memory\<close>: a node may read a publication of a term earlier than its current term, as one that it
-  accepted without anyone seeing it, only if it is certain not to be a leader that has published in its current
-  term. The abstract model does not allow that for such a leader (see \<open>accept\<close> in \<open>State\<close>), and the model
-  can only be sure of it for a master-eligible node that has started a join since it last started and that has not won
-  an election: it has then not published in its current term. (The abstract model does not record restarts, so a node
-  that has restarted since may be one that has published, whatever the memory of the node now says.)
-\<close>
-
-definition lower_term_ok :: "node_memory_state \<Rightarrow> bool" where
-  "lower_term_ok memory \<longleftrightarrow>
-    node_role memory = Master_Eligible
-    \<and> started_join_since_last_reboot memory
-    \<and> \<not> election_won memory"
-
 definition ahead_base ::
-  "config \<Rightarrow> message set \<Rightarrow> bool \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
-  "ahead_base initial_configuration messages lower_ok acked base \<longleftrightarrow>
+  "config \<Rightarrow> message set \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+  "ahead_base initial_configuration messages acked base \<longleftrightarrow>
     base = acked
     \<or> (\<exists>sender destination request payload.
          Publish_Msg sender destination request payload \<in> messages
          \<and> position_term (publication_position request) \<le> disk_term acked
-         \<and> (position_term (publication_position request) < disk_term acked \<longrightarrow> lower_ok)
          \<and> disk_position acked < publication_position request
          \<and> base = \<lparr>
            disk_term                    = disk_term acked,
@@ -715,33 +698,33 @@ definition ahead_base ::
        \<rparr>)"
 
 definition ahead_ok ::
-  "config \<Rightarrow> message set \<Rightarrow> bool \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
-  "ahead_ok initial_configuration messages lower_ok acked copy \<longleftrightarrow>
+  "config \<Rightarrow> message set \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+  "ahead_ok initial_configuration messages acked copy \<longleftrightarrow>
     (\<exists>base later.
-       ahead_base initial_configuration messages lower_ok acked base
+       ahead_base initial_configuration messages acked base
        \<and> disk_term acked \<le> later
        \<and> copy = base\<lparr>disk_term := later\<rparr>)"
 
 definition restart_paths_ok ::
-  "config \<Rightarrow> message set \<Rightarrow> bool \<Rightarrow> path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state \<Rightarrow> bool" where
-  "restart_paths_ok initial_configuration messages lower_ok store paths acked \<longleftrightarrow>
+  "config \<Rightarrow> message set \<Rightarrow> path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+  "restart_paths_ok initial_configuration messages store paths acked \<longleftrightarrow>
     finite paths
     \<and> (\<exists>path\<in>paths. store path = Some acked)
     \<and> (\<forall>path\<in>paths. \<forall>copy. store path = Some copy \<longrightarrow>
          disk_rank copy < disk_rank acked
-         \<or> ahead_ok initial_configuration messages lower_ok acked copy)"
+         \<or> ahead_ok initial_configuration messages acked copy)"
 
-lemma ahead_ok_acked: "ahead_ok initial_configuration messages lower_ok acked acked"
+lemma ahead_ok_acked: "ahead_ok initial_configuration messages acked acked"
 proof -
-  have "ahead_base initial_configuration messages lower_ok acked acked" unfolding ahead_base_def by simp
+  have "ahead_base initial_configuration messages acked acked" unfolding ahead_base_def by simp
   moreover have "acked = acked\<lparr>disk_term := disk_term acked\<rparr>" by simp
   ultimately show ?thesis unfolding ahead_ok_def by blast
 qed
 
 lemma restart_paths_ok_read:
-  assumes ok: "restart_paths_ok initial_configuration messages lower_ok store paths acked"
+  assumes ok: "restart_paths_ok initial_configuration messages store paths acked"
   assumes read: "restart_read store paths disk"
-  shows "ahead_ok initial_configuration messages lower_ok acked disk"
+  shows "ahead_ok initial_configuration messages acked disk"
 proof -
   from ok obtain home where home: "home \<in> paths" "store home = Some acked" unfolding restart_paths_ok_def by blast
   then have acked_in: "acked \<in> path_copies store paths" unfolding path_copies_def by blast
@@ -753,10 +736,10 @@ proof -
   have ge: "disk_rank acked \<le> disk_rank best" by (rule best_max[OF acked_in])
   from best_in obtain path where "path \<in> paths" "store path = Some best" unfolding path_copies_def by blast
   with ok have "disk_rank best < disk_rank acked
-                \<or> ahead_ok initial_configuration messages lower_ok acked best"
+                \<or> ahead_ok initial_configuration messages acked best"
     unfolding restart_paths_ok_def by blast
-  with ge have "ahead_ok initial_configuration messages lower_ok acked best" by auto
-  then obtain base later where base: "ahead_base initial_configuration messages lower_ok acked base"
+  with ge have "ahead_ok initial_configuration messages acked best" by auto
+  then obtain base later where base: "ahead_base initial_configuration messages acked base"
     and acked_le: "disk_term acked \<le> later" and best_eq: "best = base\<lparr>disk_term := later\<rparr>"
     unfolding ahead_ok_def by blast
   have "disk_term best \<le> disk_term disk" by (rule term_ge[OF best_in])
@@ -803,7 +786,6 @@ lemma restart_paths_ok_reads:
   assumes ok: "java_started state node \<longrightarrow> restart_paths_ok
                                              initial_configuration
                                              (java_messages state)
-                                             (lower_term_ok (java_memory state node))
                                              (java_copies state node)
                                              paths
                                              (java_disk state node)"
@@ -811,7 +793,6 @@ lemma restart_paths_ok_reads:
            ahead_ok
                initial_configuration
                (java_messages state)
-               (lower_term_ok (java_memory state node))
                (java_disk state node)
                (read_disk (java_copies state node) paths)"
 proof (intro impI)
@@ -825,7 +806,6 @@ proof (intro impI)
   show "ahead_ok
             initial_configuration
             (java_messages state)
-            (lower_term_ok (java_memory state node))
             (java_disk state node)
             (read_disk (java_copies state node) paths)" .
 qed
@@ -1351,7 +1331,6 @@ fun action_contract ::
     (java_started state node \<longrightarrow> restart_paths_ok
                                    initial_configuration
                                    (java_messages state)
-                                   (lower_term_ok (java_memory state node))
                                    (java_copies state node)
                                    paths
                                    (java_disk state node))"

@@ -204,18 +204,6 @@ definition active_leader :: "abstract_state \<Rightarrow> node \<Rightarrow> boo
     elections_won abstract_state (node, current_term_of abstract_state node) \<noteq> None"
 
 text \<open>
-  \<open>published_in_current_term abstract_state node\<close>: \<open>node\<close> has won its current term and has published in it, so that the
-  history that it is extending is one of its own publications. An \<open>accept\<close> of a publication of an earlier term is not
-  allowed for such a node.
-\<close>
-
-definition published_in_current_term :: "abstract_state \<Rightarrow> node \<Rightarrow> bool" where
-  "published_in_current_term abstract_state node \<longleftrightarrow>
-    active_leader abstract_state node
-    \<and> term_of_tip_of (last_published_history_of abstract_state (node, current_term_of abstract_state node))
-      = current_term_of abstract_state node"
-
-text \<open>
   \<open>acknowledged_by_joint_quorum abstract_state publication_history\<close>: a single set of nodes that is a quorum of both the configuration
   that \<open>publication_history\<close>'s tip was published against (\<open>previous_config_of_tip_of\<close>) and the configuration it proposes
   (\<open>config_of_tip_of\<close>) has sent a publish response for \<open>publication_history\<close>. This is what must hold for \<open>publication_history\<close> to be
@@ -313,15 +301,12 @@ inductive transition :: "abstract_state \<Rightarrow> abstract_state \<Rightarro
    later: a node that has joined a later term has promised not to respond to publications of earlier terms, which
    (together with the position that its joins report) is what makes a commit safe, and has not promised not to
    find on its disk a publication that it wrote earlier. It must still be a publication that is later than the one that
-   the node has accepted. And a leader that has published in its current term is extending its own history, so it does
-   not accept a publication of an earlier term. Respond is the step that has to check the term: the publication has to
-   be the one that the node has accepted, in the term that the node is in, so that every response is for a history
-   that the node holds and was made in the node's current term. *)
+   the node has accepted. Respond is the step that has to check the term: the publication has to be the one that the
+   node has accepted, in the term that the node is in, so that every response is for a history that the node holds and
+   was made in the node's current term. *)
 | accept: "\<lbrakk>
       publication_history \<in> publications_sent abstract_state;
       term_of_tip_of publication_history \<le> current_term_of abstract_state node;
-      term_of_tip_of publication_history < current_term_of abstract_state node \<longrightarrow>
-        \<not> published_in_current_term abstract_state node;
       position_of_tip_of (publications_accepted abstract_state node) < position_of_tip_of publication_history
     \<rbrakk> \<Longrightarrow>
     transition 
@@ -492,8 +477,6 @@ lemma abstract_reachable_induct_steps
      P old_state;
      publication_history \<in> publications_sent old_state;
      term_of_tip_of publication_history \<le> current_term_of old_state node;
-     term_of_tip_of publication_history < current_term_of old_state node \<longrightarrow>
-       \<not> published_in_current_term old_state node;
      position_of_tip_of (publications_accepted old_state node) < position_of_tip_of publication_history;
      new_state = old_state\<lparr>
        publications_accepted           := (publications_accepted old_state)(node := publication_history),

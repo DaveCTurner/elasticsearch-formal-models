@@ -216,7 +216,9 @@ definition current_published_history_accepted :: bool where
   "current_published_history_accepted \<longleftrightarrow>
     (\<forall>node. has_published_in_current_term node \<longrightarrow>
         publications_accepted current_state node = current_published_history current_state node
-        \<or> publications_accepted current_state node = tl (current_published_history current_state node))"
+        \<or> publications_accepted current_state node = tl (current_published_history current_state node)
+        \<or> (term_of_tip_of (publications_accepted current_state node) < current_term_of current_state node
+           \<and> term_of_tip_of (tl (current_published_history current_state node)) < current_term_of current_state node))"
 
 lemma elections_term_bounded:
   assumes "elections_term_bounded"
@@ -233,7 +235,9 @@ lemma current_published_history_accepted:
   assumes "current_published_history_accepted"
   shows "has_published_in_current_term node \<Longrightarrow>
     publications_accepted current_state node = current_published_history current_state node
-    \<or> publications_accepted current_state node = tl (current_published_history current_state node)"
+    \<or> publications_accepted current_state node = tl (current_published_history current_state node)
+    \<or> (term_of_tip_of (publications_accepted current_state node) < current_term_of current_state node
+       \<and> term_of_tip_of (tl (current_published_history current_state node)) < current_term_of current_state node)"
   using assms unfolding current_published_history_accepted_def by blast
 
 text \<open>
@@ -290,16 +294,43 @@ proof -
     using active published_after_election[OF published_after_election_invariant[OF reach] pub] same unfolding active_leader_def by auto
   have node_fact: "node = owner_of_tip_of publication_history" by (rule one_election_candidate_per_term[OF reach certs])
   have pref: "ancestor_of publication_history ?tip" using published_ancestor_of_last_published[OF finite_publications_invariant[OF reach] published_chain_invariant[OF reach] published_after_election_invariant[OF reach] pub] node_fact same by simp
-  have accepted: "?first_history = ?tip \<or> ?first_history = tl ?tip"
+  have accepted: "?first_history = ?tip
+                  \<or> ?first_history = tl ?tip
+                  \<or> (term_of_tip_of ?first_history < ?vote_term
+                     \<and> term_of_tip_of (tl ?tip) < ?vote_term)"
     by (rule current_published_history_accepted[OF local published])
   show ?thesis
   proof (rule ccontr)
     assume ne: "publication_history \<noteq> ?tip"
-    have "ancestor_of publication_history (tl ?tip)"
+    have anc_tl: "ancestor_of publication_history (tl ?tip)"
       using pref ne by (cases ?tip) (auto simp: suffix_Cons)
-    with pref accepted have "ancestor_of publication_history ?first_history" by auto
-    from ancestor_of_sent[OF publications_parent_closed_invariant[OF reach] published_positions_advance_invariant[OF reach] accepted_history_published[OF accepted_history_published_invariant[OF reach], of node] this] inc
-    show False by auto
+    show False
+    proof (cases "?first_history = ?tip \<or> ?first_history = tl ?tip")
+      case True
+      with pref anc_tl have "ancestor_of publication_history ?first_history" by auto
+      from ancestor_of_sent[OF publications_parent_closed_invariant[OF reach] published_positions_advance_invariant[OF reach] accepted_history_published[OF accepted_history_published_invariant[OF reach], of node] this] inc
+      show False by auto
+    next
+      case False
+      with accepted have tl_term: "term_of_tip_of (tl ?tip) < ?vote_term" by blast
+      have tip_sent: "?tip \<in> publications_sent current_state"
+        by (rule current_published_history_published[OF current_published_history_published_invariant[OF reach] published])
+      have tl_sent: "tl ?tip \<in> insert [] (publications_sent current_state)"
+      proof (cases ?tip)
+        case Nil
+        then show ?thesis by simp
+      next
+        case (Cons request parent)
+        then have "request # parent \<in> publications_sent current_state" using tip_sent by simp
+        then have "parent \<in> insert [] (publications_sent current_state)"
+          using publications_parent_closed[OF publications_parent_closed_invariant[OF reach]] unfolding parent_closed_def by blast
+        then show ?thesis using Cons by simp
+      qed
+      from ancestor_of_sent[OF publications_parent_closed_invariant[OF reach] published_positions_advance_invariant[OF reach] tl_sent anc_tl]
+      have "publication_history = tl ?tip
+            \<or> position_of_tip_of publication_history < position_of_tip_of (tl ?tip)" by simp
+      then show False using same tl_term by (auto simp: position_less_iff)
+    qed
   qed
 qed
 
@@ -325,7 +356,9 @@ proof (induction rule: abstract_reachable_induct_steps)
     assume published: "elections_won new_state (voter, current_term_of new_state voter) \<noteq> None
                        \<and> term_of_tip_of (current_published_history new_state voter) = current_term_of new_state voter"
     show "publications_accepted new_state voter = current_published_history new_state voter
-          \<or> publications_accepted new_state voter = tl (current_published_history new_state voter)"
+          \<or> publications_accepted new_state voter = tl (current_published_history new_state voter)
+          \<or> (term_of_tip_of (publications_accepted new_state voter) < current_term_of new_state voter
+             \<and> term_of_tip_of (tl (current_published_history new_state voter)) < current_term_of new_state voter)"
     proof (cases "voter = node")
       case True
       then show ?thesis using published not_won terms elections by simp
@@ -335,7 +368,9 @@ proof (induction rule: abstract_reachable_induct_steps)
         using published False terms elections lph
         unfolding single_state.has_published_in_current_term_def active_leader_def by simp
       then have "publications_accepted old_state voter = current_published_history old_state voter
-                 \<or> publications_accepted old_state voter = tl (current_published_history old_state voter)"
+                 \<or> publications_accepted old_state voter = tl (current_published_history old_state voter)
+                 \<or> (term_of_tip_of (publications_accepted old_state voter) < current_term_of old_state voter
+                    \<and> term_of_tip_of (tl (current_published_history old_state voter)) < current_term_of old_state voter)"
         using start_join.IH unfolding single_state.current_published_history_accepted_def by blast
       then show ?thesis using False terms lph accepted by simp
     qed
@@ -364,7 +399,9 @@ next
     assume published: "elections_won new_state (node, current_term_of new_state node) \<noteq> None
                        \<and> term_of_tip_of (current_published_history new_state node) = current_term_of new_state node"
     show "publications_accepted new_state node = current_published_history new_state node
-          \<or> publications_accepted new_state node = tl (current_published_history new_state node)"
+          \<or> publications_accepted new_state node = tl (current_published_history new_state node)
+          \<or> (term_of_tip_of (publications_accepted new_state node) < current_term_of new_state node
+             \<and> term_of_tip_of (tl (current_published_history new_state node)) < current_term_of new_state node)"
     proof (cases "node = candidate")
       case True
       then show ?thesis using published winner terms base by simp
@@ -374,7 +411,9 @@ next
         using published False others terms win_election
         unfolding single_state.has_published_in_current_term_def active_leader_def by auto
       then have "publications_accepted old_state node = current_published_history old_state node
-                 \<or> publications_accepted old_state node = tl (current_published_history old_state node)"
+                 \<or> publications_accepted old_state node = tl (current_published_history old_state node)
+                 \<or> (term_of_tip_of (publications_accepted old_state node) < current_term_of old_state node
+                    \<and> term_of_tip_of (tl (current_published_history old_state node)) < current_term_of old_state node)"
         using win_election.IH unfolding single_state.current_published_history_accepted_def by blast
       then show ?thesis using False others terms by simp
     qed
@@ -403,7 +442,9 @@ next
     assume published: "elections_won new_state (node, current_term_of new_state node) \<noteq> None
                        \<and> term_of_tip_of (current_published_history new_state node) = current_term_of new_state node"
     show "publications_accepted new_state node = current_published_history new_state node
-          \<or> publications_accepted new_state node = tl (current_published_history new_state node)"
+          \<or> publications_accepted new_state node = tl (current_published_history new_state node)
+          \<or> (term_of_tip_of (publications_accepted new_state node) < current_term_of new_state node
+             \<and> term_of_tip_of (tl (current_published_history new_state node)) < current_term_of new_state node)"
     proof (cases "node = leader")
       case True
       then show ?thesis using same parent accepted by simp
@@ -413,9 +454,11 @@ next
         using published False others elections terms
         unfolding single_state.has_published_in_current_term_def active_leader_def by simp
       then have "publications_accepted old_state node = current_published_history old_state node
-                 \<or> publications_accepted old_state node = tl (current_published_history old_state node)"
+                 \<or> publications_accepted old_state node = tl (current_published_history old_state node)
+                 \<or> (term_of_tip_of (publications_accepted old_state node) < current_term_of old_state node
+                    \<and> term_of_tip_of (tl (current_published_history old_state node)) < current_term_of old_state node)"
         using publish.IH unfolding single_state.current_published_history_accepted_def by blast
-      then show ?thesis using False others accepted by simp
+      then show ?thesis using False others accepted terms by simp
     qed
   qed
 next
@@ -425,6 +468,11 @@ next
     and accepted: "publications_accepted new_state = (publications_accepted old_state)(accepting_node := publication_history)"
     and lph: "\<And>key. last_published_history_of new_state key = last_published_history_of old_state key"
     using accept by simp_all
+  have reach_old: "abstract_reachable old_state" using accept by blast
+  have sent_old: "publication_history \<in> publications_sent old_state" using accept by blast
+  have term_le: "term_of_tip_of publication_history \<le> current_term_of old_state accepting_node" using accept by blast
+  have increases: "position_of_tip_of (publications_accepted old_state accepting_node) < position_of_tip_of publication_history"
+    using accept by blast
   show ?case unfolding single_state.current_published_history_accepted_def single_state.has_published_in_current_term_def
       active_leader_def
   proof (intro allI impI)
@@ -434,34 +482,51 @@ next
     have old_published: "single_state.has_published_in_current_term old_state node"
       using published terms elections lph
       unfolding single_state.has_published_in_current_term_def active_leader_def by simp
+    have old_cases: "publications_accepted old_state node = current_published_history old_state node
+                     \<or> publications_accepted old_state node = tl (current_published_history old_state node)
+                     \<or> (term_of_tip_of (publications_accepted old_state node) < current_term_of old_state node
+                        \<and> term_of_tip_of (tl (current_published_history old_state node)) < current_term_of old_state node)"
+      using old_published accept.IH unfolding single_state.current_published_history_accepted_def by blast
     show "publications_accepted new_state node = current_published_history new_state node
-          \<or> publications_accepted new_state node = tl (current_published_history new_state node)"
+          \<or> publications_accepted new_state node = tl (current_published_history new_state node)
+          \<or> (term_of_tip_of (publications_accepted new_state node) < current_term_of new_state node
+             \<and> term_of_tip_of (tl (current_published_history new_state node)) < current_term_of new_state node)"
     proof (cases "node = accepting_node")
-      case True
-      have le: "term_of_tip_of publication_history \<le> current_term_of old_state accepting_node"
-        and guard: "term_of_tip_of publication_history < current_term_of old_state accepting_node \<longrightarrow>
-                      \<not> published_in_current_term old_state accepting_node"
-        using accept by simp_all
-      have pub: "published_in_current_term old_state accepting_node"
-        using old_published True
-        unfolding single_state.has_published_in_current_term_def published_in_current_term_def active_leader_def by simp
-      have same: "term_of_tip_of publication_history = current_term_of old_state node"
-        using le guard pub True by (metis order_le_less)
-      have reach_old: "abstract_reachable old_state" using accept by blast
-      have sent_old: "publication_history \<in> publications_sent old_state" using accept by blast
-      have increases: "position_of_tip_of (publications_accepted old_state node) < position_of_tip_of publication_history"
-        using accept by (simp add: True)
-      have "publication_history = current_published_history old_state node"
-        by (rule single_state.accept_at_current_published_history
-                   [where current_state = old_state, OF reach_old accept.IH old_published sent_old same increases])
-      then show ?thesis using True accepted lph terms by simp
-    next
       case False
-      from old_published accept.IH
-      have "publications_accepted old_state node = current_published_history old_state node
-            \<or> publications_accepted old_state node = tl (current_published_history old_state node)"
-        unfolding single_state.current_published_history_accepted_def by blast
-      then show ?thesis using False accepted lph terms by simp
+      then show ?thesis using old_cases accepted lph terms by simp
+    next
+      case True
+      have current_tip: "term_of_tip_of (current_published_history old_state node) = current_term_of old_state node"
+        using old_published unfolding single_state.has_published_in_current_term_def by simp
+      show ?thesis
+      proof (cases "term_of_tip_of publication_history = current_term_of old_state node")
+        case same: True
+        have increases_node: "position_of_tip_of (publications_accepted old_state node) < position_of_tip_of publication_history"
+          using increases True by simp
+        have "publication_history = current_published_history old_state node"
+          by (rule single_state.accept_at_current_published_history
+                     [where current_state = old_state, OF reach_old accept.IH old_published sent_old same increases_node])
+        then show ?thesis using True accepted lph terms by simp
+      next
+        case lower: False
+        with term_le True have lt: "term_of_tip_of publication_history < current_term_of old_state node" by simp
+        have increases_node: "position_of_tip_of (publications_accepted old_state node) < position_of_tip_of publication_history"
+          using increases True by simp
+        have tl_lt: "term_of_tip_of (tl (current_published_history old_state node)) < current_term_of old_state node"
+          using old_cases
+        proof (elim disjE)
+          assume "publications_accepted old_state node = current_published_history old_state node"
+          with increases_node current_tip lt show ?thesis by (auto simp: position_less_iff)
+        next
+          assume "publications_accepted old_state node = tl (current_published_history old_state node)"
+          with increases_node lt show ?thesis by (auto simp: position_less_iff)
+        next
+          assume "term_of_tip_of (publications_accepted old_state node) < current_term_of old_state node
+                  \<and> term_of_tip_of (tl (current_published_history old_state node)) < current_term_of old_state node"
+          then show ?thesis by blast
+        qed
+        show ?thesis using True accepted lph terms lt tl_lt by simp
+      qed
     qed
   qed
 qed (auto simp: single_state.current_published_history_accepted_def single_state.has_published_in_current_term_def

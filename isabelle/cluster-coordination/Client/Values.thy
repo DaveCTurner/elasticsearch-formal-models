@@ -320,7 +320,6 @@ lemma values_published_restart_reads:
                   ahead_ok
                       initial_configuration
                       (java_messages state)
-                      (lower_term_ok (java_memory state node))
                       (java_disk state node)
                       (read_disk (java_copies state node) paths)"
   shows "values_published (java_restart state node new_role paths)"
@@ -351,15 +350,10 @@ next
   next
     case started: True
     from reads started readable_disk
-    have kinds: "ahead_ok
-                     initial_configuration
-                     (java_messages state)
-                     (lower_term_ok (java_memory state node))
-                     (java_disk state node) ?old_disk" by simp
+    have kinds: "ahead_ok initial_configuration (java_messages state) (java_disk state node) ?old_disk" by simp
     then obtain base later where base: "ahead_base
                                             initial_configuration
                                             (java_messages state)
-                                            (lower_term_ok (java_memory state node))
                                             (java_disk state node)
                                             base"
       and old_eq: "?old_disk = base\<lparr>disk_term := later\<rparr>"
@@ -372,8 +366,6 @@ next
       assume "\<exists>sender destination request payload.
                 Publish_Msg sender destination request payload \<in> java_messages state
                 \<and> position_term (publication_position request) \<le> disk_term (java_disk state node)
-                \<and> (position_term (publication_position request) < disk_term (java_disk state node)
-                   \<longrightarrow> lower_term_ok (java_memory state node))
                 \<and> disk_position (java_disk state node) < publication_position request
                 \<and> base = \<lparr>
                   disk_term                    = disk_term (java_disk state node),
@@ -516,7 +508,6 @@ next
     have "java_started state node \<longrightarrow> restart_paths_ok
                                         initial_configuration
                                         (java_messages state)
-                                        (lower_term_ok (java_memory state node))
                                         (java_copies state node)
                                         paths
                                         (java_disk state node)"
