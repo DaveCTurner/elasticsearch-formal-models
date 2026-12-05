@@ -619,7 +619,8 @@ text \<open>
   time does. Otherwise it keeps a copy that is greatest in \<open>disk_rank\<close>, and catches its current term up to the
   greatest current term that any of the paths holds. Several copies can be greatest, because the order does not tell
   them apart, and the relation allows each of them: which one the implementation keeps depends on the order of
-  the paths.
+  the paths. A node has finitely many paths, so a node that has not been decommissioned can always restart
+  (\<open>restart_read_exists\<close>).
 
   \<^bold>\<open>This is a change to Elasticsearch.\<close> \<open>loadBestOnDiskState\<close> throws a \<open>CorruptStateException\<close>, and the node does
   not start, if the current term of the best state is below the greatest current term on any path ("inconsistent
@@ -646,7 +647,8 @@ text \<open>
   \<^bold>\<open>What the caller must preserve when it changes the paths of a node.\<close> The operator can remove paths, which keep
   what they held, and add paths, which may hold nothing, an older copy, or a copy that the node's own writes could
   have produced. \<open>restart_paths_ok messages store paths acked\<close> says so: some path holds \<open>acked\<close>, the disk that the
-  node last acknowledged, and every other copy is one of the following.
+  node last acknowledged, and every other copy is one of the following. A node only ever has finitely many active
+  paths, so \<open>paths\<close> is finite.
 
   \<^item> It is strictly earlier in the order of copies. Its term may be ahead: the restart catches the term up.
   \<^item> It is \<open>acked\<close> with a later term (\<open>term_successor\<close>): what a vote leaves behind.
@@ -691,7 +693,8 @@ definition publish_successor :: "message set \<Rightarrow> node_disk_state \<Rig
 definition restart_paths_ok ::
   "message set \<Rightarrow> path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state \<Rightarrow> bool" where
   "restart_paths_ok messages store paths acked \<longleftrightarrow>
-    (\<exists>path\<in>paths. store path = Some acked)
+    finite paths
+    \<and> (\<exists>path\<in>paths. store path = Some acked)
     \<and> (\<forall>path\<in>paths. \<forall>copy. store path = Some copy \<longrightarrow>
          copy = acked
          \<or> disk_rank copy < disk_rank acked
@@ -701,7 +704,8 @@ definition restart_paths_ok ::
 definition crash_paths_ok ::
   "path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
   "crash_paths_ok store paths acked written \<longleftrightarrow>
-    disk_rank acked \<le> disk_rank written
+    finite paths
+    \<and> disk_rank acked \<le> disk_rank written
     \<and> disk_term acked \<le> disk_term written
     \<and> (\<exists>path\<in>paths. store path = Some acked \<or> store path = Some written)
     \<and> (\<forall>path\<in>paths. \<forall>copy. store path = Some copy \<longrightarrow>
@@ -811,6 +815,39 @@ proof -
       then show ?thesis by simp
     qed
   qed
+qed
+
+lemma restart_read_exists:
+  assumes paths: "finite paths"
+  shows "\<exists>disk. restart_read store paths disk"
+proof (cases "path_copies store paths = {}")
+  case True
+  then show ?thesis unfolding restart_read_def by auto
+next
+  case nonempty: False
+  have finite_copies: "finite (path_copies store paths)"
+  proof (rule finite_subset)
+    show "path_copies store paths \<subseteq> (\<lambda>path. the (store path)) ` paths"
+    proof (rule subsetI)
+      fix copy assume "copy \<in> path_copies store paths"
+      then obtain path where "path \<in> paths" "store path = Some copy" unfolding path_copies_def by blast
+      then show "copy \<in> (\<lambda>path. the (store path)) ` paths" by (intro image_eqI[of _ _ path]) simp_all
+    qed
+    show "finite ((\<lambda>path. the (store path)) ` paths)" using paths by (rule finite_imageI)
+  qed
+  obtain best where best_in: "best \<in> path_copies store paths"
+    and best_max: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> disk_rank other \<le> disk_rank best"
+    using position_maximum[OF finite_copies nonempty, of disk_rank] by blast
+  let ?terms = "disk_term ` path_copies store paths"
+  have finite_terms: "finite ?terms" using finite_copies by (rule finite_imageI)
+  have terms_nonempty: "?terms \<noteq> {}" using nonempty by simp
+  let ?top = "Max ?terms"
+  have top_in: "?top \<in> ?terms" using Max_in[OF finite_terms terms_nonempty] .
+  have top_ge: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> disk_term other \<le> ?top"
+    using Max_ge[OF finite_terms] by blast
+  show ?thesis unfolding restart_read_def
+    by (rule exI[of _ "best\<lparr>disk_term := ?top\<rparr>"], rule disjI2, rule bexI[OF _ best_in])
+       (use top_in top_ge best_max in auto)
 qed
 
 lemma restart_paths_ok_reads:
