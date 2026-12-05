@@ -343,6 +343,381 @@ definition wire_unique :: "message set \<Rightarrow> bool" where
                                                                      \<and> new_value = new_value')"
 
 text \<open>
+  \<^bold>\<open>Copies stay legitimate as the acknowledged disk advances.\<close> A copy on a path is either strictly earlier than
+  the acknowledged disk in the order of copies, or ahead of it in a way that a write of the node could have left
+  (\<open>ahead_any\<close>). When the node acknowledges a disk that is a legitimate step from the old one (\<open>ahead_ok\<close>), every
+  copy that was legitimate for the old disk is still legitimate for the new one. The order does not include the term,
+  so a step that only raises the term keeps the rank of the disk.
+\<close>
+
+lemma disk_rank_term[simp]: "disk_rank (disk\<lparr>disk_term := new_term\<rparr>) = disk_rank disk"
+  by (simp add: disk_rank_def)
+
+lemma disk_rank_position_less:
+  assumes "disk_position first < disk_position second"
+  shows "disk_rank first < disk_rank second"
+  using assms unfolding disk_rank_def by simp
+
+lemma ahead_base_cases:
+  assumes "ahead_base initial_configuration messages acked base"
+  obtains
+    (same) "base = acked"
+  | (publish) sender destination request payload where
+      "Publish_Msg sender destination request payload \<in> messages"
+      "position_term (publication_position request) \<le> disk_term acked"
+      "disk_position acked < publication_position request"
+      "base = \<lparr>
+        disk_term                    = disk_term acked,
+        disk_position                = publication_position request,
+        disk_value                   = payload,
+        disk_accepted_configuration  = publication_config request,
+        disk_committed_configuration = publication_previous_config request
+      \<rparr>"
+  | (commit) leader destination commit_position where
+      "Commit_Msg leader destination commit_position \<in> messages"
+      "commit_position = disk_position acked"
+      "position_term commit_position \<le> disk_term acked"
+      "disk_accepted_configuration acked \<noteq> {}"
+      "disk_accepted_configuration acked \<noteq> stale_config"
+      "base = acked\<lparr>disk_committed_configuration := disk_accepted_configuration acked\<rparr>"
+  | (bootstrap) "disk_accepted_configuration acked = {}" "position_term (disk_position acked) = 0"
+      "base = acked\<lparr>
+        disk_value                   := initial_value,
+        disk_accepted_configuration  := initial_configuration,
+        disk_committed_configuration := initial_configuration
+      \<rparr>"
+  using assms unfolding ahead_base_def by (elim disjE exE conjE) (blast intro: that)
+
+lemma ahead_any_same:
+  assumes "copy = acked\<lparr>disk_term := later\<rparr>"
+  shows "ahead_any initial_configuration messages acked copy"
+proof -
+  have "ahead_base initial_configuration messages acked acked" unfolding ahead_base_def by simp
+  then show ?thesis using assms unfolding ahead_any_def by blast
+qed
+
+lemma ahead_base_rank_le:
+  assumes nonempty: "initial_configuration \<noteq> {}"
+  assumes "ahead_base initial_configuration messages acked base"
+  shows "disk_rank acked \<le> disk_rank base"
+  using assms(2)
+proof (cases rule: ahead_base_cases)
+  case same
+  then show ?thesis by simp
+next
+  case (publish sender destination request payload)
+  then show ?thesis by (intro less_imp_le disk_rank_position_less) simp
+next
+  case (commit leader destination commit_position)
+  show ?thesis
+  proof (cases "disk_committed_configuration acked = disk_accepted_configuration acked")
+    case True
+    then have "base = acked" using commit(6) by simp
+    then show ?thesis by simp
+  next
+    case False
+    then show ?thesis using commit(6) unfolding disk_rank_def by simp
+  qed
+next
+  case bootstrap
+  then show ?thesis using nonempty unfolding disk_rank_def by simp
+qed
+
+lemma ahead_base_term_up:
+  assumes "ahead_base initial_configuration messages acked base"
+  assumes "disk_term acked \<le> new_term"
+  shows "ahead_base
+             initial_configuration
+             messages
+             (acked\<lparr>disk_term := new_term\<rparr>)
+             (base\<lparr>disk_term := new_term\<rparr>)"
+  using assms(1)
+proof (cases rule: ahead_base_cases)
+  case same
+  then show ?thesis unfolding ahead_base_def by simp
+next
+  case (publish sender destination request payload)
+  show ?thesis unfolding ahead_base_def
+    by (rule disjI2, rule disjI1, rule exI[of _ sender], rule exI[of _ destination], rule exI[of _ request],
+        rule exI[of _ payload]) (use publish assms(2) in auto)
+next
+  case (commit leader destination commit_position)
+  show ?thesis unfolding ahead_base_def
+    by (rule disjI2, rule disjI2, rule disjI1, rule exI[of _ leader], rule exI[of _ destination],
+        rule exI[of _ commit_position]) (use commit assms(2) in auto)
+next
+  case bootstrap
+  show ?thesis unfolding ahead_base_def
+    by (rule disjI2, rule disjI2, rule disjI2) (use bootstrap assms(2) in auto)
+qed
+
+lemma ahead_any_term_up:
+  assumes "ahead_any initial_configuration messages acked copy"
+  assumes "disk_term acked \<le> new_term"
+  shows "ahead_any initial_configuration messages (acked\<lparr>disk_term := new_term\<rparr>) copy"
+proof -
+  from assms(1) obtain base other where hb: "ahead_base initial_configuration messages acked base"
+    and copy_eq: "copy = base\<lparr>disk_term := other\<rparr>"
+    unfolding ahead_any_def by blast
+  have "ahead_base
+            initial_configuration
+            messages
+            (acked\<lparr>disk_term := new_term\<rparr>)
+            (base\<lparr>disk_term := new_term\<rparr>)"
+    by (rule ahead_base_term_up[OF hb assms(2)])
+  moreover have "copy = base\<lparr>disk_term := new_term\<rparr>\<lparr>disk_term := other\<rparr>" using copy_eq by simp
+  ultimately show ?thesis unfolding ahead_any_def by blast
+qed
+
+lemma ahead_any_publish:
+  assumes "Publish_Msg sender destination request payload \<in> messages"
+  assumes "position_term (publication_position request) \<le> disk_term acked"
+  assumes "disk_position acked < publication_position request"
+  assumes "copy = \<lparr>
+    disk_term                    = other,
+    disk_position                = publication_position request,
+    disk_value                   = payload,
+    disk_accepted_configuration  = publication_config request,
+    disk_committed_configuration = publication_previous_config request
+  \<rparr>"
+  shows "ahead_any initial_configuration messages acked copy"
+proof -
+  let ?base = "copy\<lparr>disk_term := disk_term acked\<rparr>"
+  have "ahead_base initial_configuration messages acked ?base"
+    unfolding ahead_base_def
+    by (rule disjI2, rule disjI1, rule exI[of _ sender], rule exI[of _ destination], rule exI[of _ request],
+        rule exI[of _ payload]) (use assms in auto)
+  moreover have "copy = ?base\<lparr>disk_term := other\<rparr>" using assms(4) by simp
+  ultimately show ?thesis unfolding ahead_any_def by blast
+qed
+
+lemma ahead_trans_publish:
+  assumes unique: "wire_unique messages"
+  assumes publish: "Publish_Msg sender destination request payload \<in> messages"
+    "position_term (publication_position request) \<le> disk_term acked"
+    "disk_position acked < publication_position request"
+  assumes next_eq: "next_disk = \<lparr>
+    disk_term                    = later,
+    disk_position                = publication_position request,
+    disk_value                   = payload,
+    disk_accepted_configuration  = publication_config request,
+    disk_committed_configuration = publication_previous_config request
+  \<rparr>"
+  assumes acked_le: "disk_term acked \<le> later"
+  assumes hb2: "ahead_base initial_configuration messages acked base2"
+  assumes copy_eq: "copy = base2\<lparr>disk_term := other\<rparr>"
+  shows "disk_rank copy < disk_rank next_disk
+         \<or> ahead_any initial_configuration messages next_disk copy"
+  using hb2
+proof (cases rule: ahead_base_cases)
+  case same
+  have "disk_position copy < disk_position next_disk" using same copy_eq next_eq publish(3) by simp
+  then show ?thesis by (intro disjI1 disk_rank_position_less)
+next
+  case (publish sender2 destination2 request2 payload2)
+  note pub2 = publish
+  show ?thesis
+  proof (cases "publication_position request2 < publication_position request")
+    case True
+    have "disk_position copy < disk_position next_disk" using pub2(4) copy_eq next_eq True by simp
+    then show ?thesis by (intro disjI1 disk_rank_position_less)
+  next
+    case not_less: False
+    show ?thesis
+    proof (cases "publication_position request2 = publication_position request")
+      case True
+      from unique assms(2) pub2(1) True have "request2 = request \<and> payload2 = payload"
+        unfolding wire_unique_def by blast
+      then have "copy = next_disk\<lparr>disk_term := other\<rparr>" using copy_eq pub2(4) next_eq by simp
+      then show ?thesis by (intro disjI2 ahead_any_same)
+    next
+      case False
+      with not_less have gt: "publication_position request < publication_position request2" by simp
+      have copy_publish: "copy = \<lparr>
+        disk_term                    = other,
+        disk_position                = publication_position request2,
+        disk_value                   = payload2,
+        disk_accepted_configuration  = publication_config request2,
+        disk_committed_configuration = publication_previous_config request2
+      \<rparr>"
+        using copy_eq pub2(4) by simp
+      have "position_term (publication_position request2) \<le> disk_term next_disk"
+        using pub2(2) acked_le next_eq by simp
+      moreover have "disk_position next_disk < publication_position request2" using next_eq gt by simp
+      ultimately show ?thesis
+        by (intro disjI2 ahead_any_publish[OF pub2(1) _ _ copy_publish])
+    qed
+  qed
+next
+  case (commit leader2 destination2 commit_position2)
+  have "disk_position copy < disk_position next_disk" using commit(6) copy_eq next_eq publish(3) by simp
+  then show ?thesis by (intro disjI1 disk_rank_position_less)
+next
+  case bootstrap
+  have "disk_position copy < disk_position next_disk" using bootstrap(3) copy_eq next_eq publish(3) by simp
+  then show ?thesis by (intro disjI1 disk_rank_position_less)
+qed
+
+lemma ahead_trans_commit:
+  assumes commit: "disk_accepted_configuration acked \<noteq> {}"
+  assumes next_eq: "next_disk = acked\<lparr>
+    disk_term                    := later,
+    disk_committed_configuration := disk_accepted_configuration acked
+  \<rparr>"
+  assumes acked_le: "disk_term acked \<le> later"
+  assumes hb2: "ahead_base initial_configuration messages acked base2"
+  assumes copy_eq: "copy = base2\<lparr>disk_term := other\<rparr>"
+  shows "disk_rank copy < disk_rank next_disk
+         \<or> ahead_any initial_configuration messages next_disk copy"
+  using hb2
+proof (cases rule: ahead_base_cases)
+  case same
+  show ?thesis
+  proof (cases "disk_committed_configuration acked = disk_accepted_configuration acked")
+    case True
+    then have "copy = next_disk\<lparr>disk_term := other\<rparr>" using same copy_eq next_eq by simp
+    then show ?thesis by (intro disjI2 ahead_any_same)
+  next
+    case False
+    then have "disk_rank copy < disk_rank next_disk"
+      using same copy_eq next_eq unfolding disk_rank_def by simp
+    then show ?thesis by simp
+  qed
+next
+  case (publish sender2 destination2 request2 payload2)
+  have copy_publish: "copy = \<lparr>
+    disk_term                    = other,
+    disk_position                = publication_position request2,
+    disk_value                   = payload2,
+    disk_accepted_configuration  = publication_config request2,
+    disk_committed_configuration = publication_previous_config request2
+  \<rparr>"
+    using copy_eq publish(4) by simp
+  have "position_term (publication_position request2) \<le> disk_term next_disk"
+    using publish(2) acked_le next_eq by simp
+  moreover have "disk_position next_disk < publication_position request2" using next_eq publish(3) by simp
+  ultimately show ?thesis
+    by (intro disjI2 ahead_any_publish[OF publish(1) _ _ copy_publish])
+next
+  case (commit leader2 destination2 commit_position2)
+  then have "copy = next_disk\<lparr>disk_term := other\<rparr>" using copy_eq next_eq by simp
+  then show ?thesis by (intro disjI2 ahead_any_same)
+next
+  case bootstrap
+  then show ?thesis using commit by simp
+qed
+
+lemma ahead_trans_bootstrap:
+  assumes nonempty: "initial_configuration \<noteq> {}"
+  assumes boot: "disk_accepted_configuration acked = {}"
+  assumes next_eq: "next_disk = acked\<lparr>
+    disk_term                    := later,
+    disk_value                   := initial_value,
+    disk_accepted_configuration  := initial_configuration,
+    disk_committed_configuration := initial_configuration
+  \<rparr>"
+  assumes acked_le: "disk_term acked \<le> later"
+  assumes hb2: "ahead_base initial_configuration messages acked base2"
+  assumes copy_eq: "copy = base2\<lparr>disk_term := other\<rparr>"
+  shows "disk_rank copy < disk_rank next_disk
+         \<or> ahead_any initial_configuration messages next_disk copy"
+  using hb2
+proof (cases rule: ahead_base_cases)
+  case same
+  have "disk_rank copy < disk_rank next_disk"
+    using same copy_eq boot nonempty next_eq unfolding disk_rank_def by simp
+  then show ?thesis by simp
+next
+  case (publish sender2 destination2 request2 payload2)
+  have copy_publish: "copy = \<lparr>
+    disk_term                    = other,
+    disk_position                = publication_position request2,
+    disk_value                   = payload2,
+    disk_accepted_configuration  = publication_config request2,
+    disk_committed_configuration = publication_previous_config request2
+  \<rparr>"
+    using copy_eq publish(4) by simp
+  have "position_term (publication_position request2) \<le> disk_term next_disk"
+    using publish(2) acked_le next_eq by simp
+  moreover have "disk_position next_disk < publication_position request2" using next_eq publish(3) by simp
+  ultimately show ?thesis
+    by (intro disjI2 ahead_any_publish[OF publish(1) _ _ copy_publish])
+next
+  case (commit leader2 destination2 commit_position2)
+  then show ?thesis using boot by simp
+next
+  case bootstrap
+  then have "copy = next_disk\<lparr>disk_term := other\<rparr>" using copy_eq next_eq by simp
+  then show ?thesis by (intro disjI2 ahead_any_same)
+qed
+
+lemma ahead_trans:
+  assumes unique: "wire_unique messages"
+  assumes nonempty: "initial_configuration \<noteq> {}"
+  assumes step: "ahead_ok initial_configuration messages acked next_disk"
+  assumes copy: "disk_rank copy < disk_rank acked
+                 \<or> ahead_any initial_configuration messages acked copy"
+  shows "disk_rank copy < disk_rank next_disk
+         \<or> ahead_any initial_configuration messages next_disk copy"
+proof -
+  from step obtain base later where hb: "ahead_base initial_configuration messages acked base"
+    and acked_le: "disk_term acked \<le> later" and next_eq: "next_disk = base\<lparr>disk_term := later\<rparr>"
+    unfolding ahead_ok_def by blast
+  have rank_next: "disk_rank next_disk = disk_rank base" using next_eq by simp
+  have rank_le: "disk_rank acked \<le> disk_rank base" by (rule ahead_base_rank_le[OF nonempty hb])
+  show ?thesis
+  proof (cases "disk_rank copy < disk_rank acked")
+    case True
+    then have "disk_rank copy < disk_rank next_disk" using rank_le rank_next by (metis less_le_trans)
+    then show ?thesis by simp
+  next
+    case False
+    with copy obtain base2 other where hb2: "ahead_base initial_configuration messages acked base2"
+      and copy_eq: "copy = base2\<lparr>disk_term := other\<rparr>"
+      unfolding ahead_any_def by blast
+    from hb show ?thesis
+    proof (cases rule: ahead_base_cases)
+      case same
+      with next_eq have next_eq': "next_disk = acked\<lparr>disk_term := later\<rparr>" by simp
+      have "ahead_any initial_configuration messages acked copy" using False copy by simp
+      from ahead_any_term_up[OF this acked_le] show ?thesis using next_eq' by simp
+    next
+      case (publish sender destination request payload)
+      have "next_disk = \<lparr>
+        disk_term                    = later,
+        disk_position                = publication_position request,
+        disk_value                   = payload,
+        disk_accepted_configuration  = publication_config request,
+        disk_committed_configuration = publication_previous_config request
+      \<rparr>"
+        using publish(4) next_eq by simp
+      from ahead_trans_publish[OF unique publish(1,2,3) this acked_le hb2 copy_eq]
+      show ?thesis .
+    next
+      case (commit leader destination commit_position)
+      have "next_disk = acked\<lparr>
+        disk_term                    := later,
+        disk_committed_configuration := disk_accepted_configuration acked
+      \<rparr>"
+        using commit(6) next_eq by simp
+      from ahead_trans_commit[OF commit(4) this acked_le hb2 copy_eq]
+      show ?thesis .
+    next
+      case bootstrap
+      have "next_disk = acked\<lparr>
+        disk_term                    := later,
+        disk_value                   := initial_value,
+        disk_accepted_configuration  := initial_configuration,
+        disk_committed_configuration := initial_configuration
+      \<rparr>"
+        using bootstrap(3) next_eq by simp
+      from ahead_trans_bootstrap[OF nonempty bootstrap(1) this acked_le hb2 copy_eq]
+      show ?thesis .
+    qed
+  qed
+qed
+
+text \<open>
   The abstract model describes a node that is master-eligible by its state on disk, which its in-memory
   state is written through to (\<open>node_link\<close>). It describes any other node by the state that the node
   read when it last started, and does not follow what the node does after that: nobody counts the
