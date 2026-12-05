@@ -48,6 +48,55 @@ accepted nothing), and prefers a committed copy among copies that tie on positio
 That does not match `ON_DISK_STATE_ORDER` in Elasticsearch today, which compares the current term
 and keeps the first path among ties (see the comment at `disk_rank` in `Java/Base`).
 
+## Correspondence with the Java code
+
+The model transcribes `CoordinationState` and the persisted-state classes of `server/.../gateway`. A reader
+who knows the Java can use this table to find each piece of the model.
+
+| Java | Model (`Java/`) |
+| --- | --- |
+| `CoordinationState` fields (`joinVotes`, `startedJoinSinceLastReboot`, `electionWon`, `lastPublishedVersion`, `lastPublishedConfiguration`, `publishVotes`) | the fields of `node_memory_state` (`join_votes`, ...), `Base` |
+| `PersistedState` getters (`getCurrentTerm`, `getLastAcceptedState`) | `current_term`, `last_accepted_*` of `node_memory_state` |
+| `setInitialState`, `handleStartJoin`, `handleJoin`, `handleClientValue`, `handlePublishRequest`, `handlePublishResponse`, `handleCommit` | `Java_Set_Initial_State`, `Java_Handle_Start_Join`, ..., `Java_Handle_Commit`, and their cases of `java_call` |
+| `VotingConfiguration.hasQuorum`, `ElectionStrategy.isElectionQuorum` and `isPublishQuorum` | `has_quorum`, `java_is_election_quorum`, `java_is_publish_quorum` |
+| `Join`, `PublishRequest`, `PublishResponse`, `ApplyCommitRequest` | `Join_Msg`, `Publish_Msg`, `Response_Msg`, `Commit_Msg` |
+| `DiscoveryNode` ephemeral ID | `ephemeral_id`, `address` |
+| `LucenePersistedState` (writes through on every set) | `java_put` for a `Master_Eligible` node, with the write made of the steps below |
+| `AsyncPersistedState` (`newCurrentTermQueued`, `newStateQueued`, `doRun`) | `new_current_term_queued`, `new_state_queued`; `Java_Claim_Persist` is the `synchronized (mutex)` block of `doRun`, `Java_Persist_Term` and `Java_Persist_State` are its two writes; `Data_Only` role |
+| `AsyncPersistedState.resetVotingConfiguration`, `STALE_STATE_CONFIGURATION` | `stale_config`: both configurations of the state that the worker writes |
+| `CoordinatingOnlyPersistedState` (`startupTerm`, `stateForPersistence`, `markLastAcceptedStateAsCommitted`) | `startup_persisted`, `replaced_disk`, the `Java_Handle_Commit` case of `java_call`; `Coordinating_Only` role |
+| `PersistedClusterStateService.OnDiskState` | `on_disk_state`; `NO_ON_DISK_STATE` is `no_on_disk_state` |
+| one `Path` under `dataPaths` holding a Lucene index | `data_path`; what each holds is `paths_copies` (`path_store`) |
+| `loadBestOnDiskState`, `ON_DISK_STATE_ORDER` | `load_best_on_disk_state`, `best_on_disk_state`, `on_disk_state_order` (see the differences below) |
+| `Writer.commit` = `prepareCommit` on every path, then `completeCommit` on every path | `Java_Prepare_Commit`, then `Java_Complete_Commit` on each path of `paths_remaining`, in any order |
+| the constructor of `LucenePersistedState` (`maybeWriteInitialState`) | `java_start`: a start writes what it read to every active path |
+
+## What the model adds, and where it differs
+
+These are the things in the model that Java does not have, or does differently. Each is also described where it is
+defined.
+
+* **Caller contract** (`caller_contract`, `action_contract`) holds the assertions that Java makes of its callers
+  (`Coordinator`), such as that only a master-eligible node handles joins. `java_reachable` is the set of states
+  reachable by a caller that respects it.
+* **Lifecycle** (`node_lifecycle`, `Java_Decommission`, `Java_Restart`): the model's environment, which starts,
+  restarts (possibly with different paths and role) and permanently removes nodes. Java has the process start.
+* **Proof-only concepts**: `copies_ok`, `ahead_ok`, `ahead_any`, `ahead_base`, `disk_step`, `stale_step`,
+  `published_pair`, `claim_pair` and `restart_paths_ok` describe what the paths can hold and are proved to hold in
+  every reachable state (`Copies`), except `restart_paths_ok`, the contract of a restart.
+* **Changes to Elasticsearch that the model assumes**, each commented where it is used:
+  1. `Java_Fail_Commit`: a writer whose `completeCommit` failed stays failed until the node restarts. Today
+     `getWriterSafe` replaces a closed writer.
+  2. `load_best_on_disk_state` keeps the best copy and raises its current term to the greatest on any path, where
+     Java throws a `CorruptStateException` ("inconsistent terms found").
+  3. The order of copies ignores the current term, is over the normalized position, and prefers a committed copy
+     among ties, which `ON_DISK_STATE_ORDER` does not (it keeps the first path among ties and has no
+     committed-configuration key).
+* **Abstractions**: cluster states are opaque (`cluster_state`); there is no cluster UUID, so the committed flag
+  that `ON_DISK_STATE_ORDER` uses and the one that `CoordinatingOnlyPersistedState` sets have no counterpart;
+  a failure to prepare a commit changes nothing on disk, so it is not a step; a node with no data paths
+  (`InMemoryPersistedState`) is not modelled.
+
 For `node_linkD`, append new conjuncts so existing positional references such as
 `node_linkD(10)` still refer to the same facts. Splitting a link proof into
 `persisted_link` and `transient_link` can help keep automation bounded.
