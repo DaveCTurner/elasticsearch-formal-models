@@ -16,10 +16,9 @@ text \<open>
   \<^item> \<open>java_disk\<close> is what the node has written to disk. A master-eligible node uses a
     \<open>LucenePersistedState\<close>, which writes every change to disk before it returns. A data node
     that is not master-eligible uses an \<open>AsyncPersistedState\<close>, whose worker writes the term and
-    the last accepted state later. A coordinating-only node uses an \<open>InMemoryPersistedState\<close>, which
-    writes nothing, but Java starts it from an empty state and overwrites its disk with it. The model
-    gives a coordinating-only node the fix described at \<open>replaced_disk\<close>: it starts from its disk, and
-    replaces its disk once, when it first commits a state. A restart reads the state back from disk.
+    the last accepted state later. A coordinating-only node uses a \<open>CoordinatingOnlyPersistedState\<close>,
+    which starts from what its disk holds, writes nothing until it first commits a state, and then replaces
+    its disk once (see \<open>replaced_disk\<close>). A restart reads the state back from disk.
 
   The messages set contains every message that calls have returned. A join vote names its candidate
   by persistent node ID. Delivery of a stored join vote after the candidate restarts represents
@@ -520,28 +519,26 @@ text \<open>
   its role, and the disk is not changed. The state is the initial value, and the zero position, if the
   disk is empty. The node has a new ephemeral ID, one more than its last.
 
-  \<^bold>\<open>The fix for coordinating-only nodes.\<close> Java does not read the disk of a coordinating-only node, and
-  writes an empty state over it (\<open>createInMemoryPersistedState\<close>). The term and the position of the
-  last accepted state, which a node that was master-eligible voted from, are lost, and the node may
-  vote again in terms in which it already voted. An operator who gives a node the wrong role by mistake
-  cannot put it right either. The fix is this:
+  \<^bold>\<open>Coordinating-only nodes.\<close> \<open>createCoordinatingOnlyPersistedState\<close> loads the best on-disk state,
+  writes an empty state to the paths only if it found none (so that a fresh node keeps its persistent node ID), and
+  gives \<open>CoordinatingOnlyPersistedState\<close> the term and the version of what it read, so the term and the position of
+  the last accepted state that a node that was master-eligible voted from are not lost. The class behaves as follows.
 
-  \<^item> A coordinating-only node reads the term and the last accepted state of its disk, like any other
-    node, and writes nothing when it starts, so nothing is destroyed.
-  \<^item> The first time that it commits a state, it replaces its disk once (\<open>replaced_disk\<close>). A commit
-    is always ahead of the position that the node started with, because it only reaches an ephemeral ID
-    that was sent the publication, and that publication was made after the node started. So a quorum of
-    masters elsewhere holds a state that is newer than the disk. The new disk has the term and the
-    position of the last accepted state that the node read at startup, an empty value and the stale
-    marker in both configurations. The term and the position are what constrain the messages that the
-    node could send if it were master-eligible. The stale marker means that the disk can never be used
-    to win an election. The messages that the node sends as a node that is not master-eligible do not
-    matter.
-  \<^item> It writes nothing after that, so its disk stays as that stale, empty state.
+  \<^item> It starts from the term and the last accepted state of its disk, like any other node, and writes nothing
+    when it starts.
+  \<^item> The first time that it commits a state (\<open>markLastAcceptedStateAsCommitted\<close>), it replaces its disk once
+    (\<open>replaced_disk\<close>, the \<open>stateForPersistence\<close> that it wrote at \<open>startupTerm\<close>). A commit is always ahead of
+    the position that the node started with, because it only reaches an ephemeral ID that was sent the publication, and
+    that publication was made after the node started (the Java assertion on \<open>stateForPersistence\<close>). The new disk
+    has the term and the position of the last accepted state that the node read at startup, an empty value and the
+    stale marker in both configurations. The stale marker means that the disk can never be used to win an election.
+  \<^item> It writes nothing after that (\<open>stateForPersistence\<close> is null), so its disk stays as that stale, empty state.
 
-  A coordinating-only node remembers, in \<open>startup_persisted\<close>, the term and the position that it read, until
-  it has replaced its disk, so it does so only once. A node that is restarted from the replaced disk, in any
-  role, reads the stale configurations and the empty value, and so can never win an election from it.
+  The model remembers, in \<open>startup_persisted\<close>, the term and the position that it read for as long as
+  \<open>stateForPersistence\<close> is not null, so the node replaces its disk only once. A node that is restarted from the
+  replaced disk, in any role, reads the stale configurations and the empty value, and so can never win an election from
+  it. The model has no cluster UUID, so it does not follow the committed flag that Java sets on the replaced state when
+  \<open>startupTerm\<close> is not zero.
 \<close>
 
 definition empty_disk :: "node_disk_state" where
