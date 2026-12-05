@@ -167,30 +167,34 @@ lemma path_copies_write_paths:
 
 text \<open>
   \<^bold>\<open>The order in which a restart compares copies.\<close> A restart keeps the copy that is greatest in this order
-  among those that it reads, and fails to start (\<open>CorruptStateException\<close>) if another path has a greater current
-  term than the one that it kept. The order is lexicographic in the following keys.
+  among those that it reads, and then raises the current term of that copy to the greatest current term that any
+  path that it reads holds (see \<open>restart_read\<close>). The order is lexicographic in the following keys.
 
   \<^enum> The last accepted position, which is the term and the version of the last accepted state.
-  \<^enum> The current term.
   \<^enum> Whether the accepted configuration is non-empty (the node was bootstrapped).
   \<^enum> Whether the last committed configuration is the last accepted configuration (the accepted state is
     committed).
   \<^enum> Whether both configurations are the stale marker.
 
+  The current term is not in the order, because the restart takes the greatest current term whichever copy it
+  keeps. If it were, a copy that was written for a later term, before a commit that the node has since applied, would
+  outrank the copy that has the commit, and the node would forget a commit that it acknowledged.
+
   \<^bold>\<open>This does not match the Java implementation.\<close> \<open>PersistedClusterStateService.ON_DISK_STATE_ORDER\<close>
   compares the last accepted term, the last accepted version, the current term, and then whether the cluster
-  UUID is committed, and nothing else; and it keeps the first copy that it reads among those that compare equal,
+  UUID is committed, and nothing else, and \<open>loadBestOnDiskState\<close> throws a \<open>CorruptStateException\<close> if the best copy has a
+  smaller current term than another path. It also keeps the first copy that it reads among those that compare equal,
   so the copy that it chooses depends on the order of the paths. Handling a commit changes only the last committed
   configuration, not the position, so a copy that was written before a commit ties with one that was written
   after it, and the Java implementation can keep the earlier one, which forgets a commit that the node
-  acknowledged. The model's order breaks such ties in favour of a bootstrapped, committed or stale copy. The model
-  has no cluster UUID, so its order has no counterpart of the fourth Java key.
+  acknowledged. The model's order drops the current term, which the restart raises instead, and breaks such ties in
+  favour of a bootstrapped, committed or stale copy. The model has no cluster UUID, so its order has no counterpart
+  of the cluster UUID key.
 \<close>
 
-definition disk_rank :: "node_disk_state \<Rightarrow> position \<times> nat \<times> bool \<times> bool \<times> bool" where
+definition disk_rank :: "node_disk_state \<Rightarrow> position \<times> bool \<times> bool \<times> bool" where
   "disk_rank disk =
     (disk_position disk,
-     disk_term disk,
      disk_accepted_configuration disk \<noteq> {},
      disk_committed_configuration disk = disk_accepted_configuration disk,
      disk_accepted_configuration disk = stale_config)"

@@ -336,9 +336,14 @@ inductive transition :: "abstract_state \<Rightarrow> abstract_state \<Rightarro
     transition 
         abstract_state
         (abstract_state\<lparr>publications_committed := insert publication_history (publications_committed abstract_state)\<rparr>)"
+(* A node applies a commit of the history that it has accepted. \<open>handleCommit\<close> only does so in the term of the
+   commit, but the write of a commit that a node made, and that reached its disk without anyone seeing it, can be
+   read back by a restart after the node has joined a later term (the same way as for accept, above). A commit is
+   permanent, so applying it late only brings the node's committed configuration up to what has already been
+   committed, which is why the term of the history may be before the current term of the node. *)
 | apply_commit: "\<lbrakk>
       publications_accepted abstract_state node \<in> publications_committed abstract_state;
-      term_of_tip_of (publications_accepted abstract_state node) = current_term_of abstract_state node
+      term_of_tip_of (publications_accepted abstract_state node) \<le> current_term_of abstract_state node
     \<rbrakk> \<Longrightarrow>
     transition 
       abstract_state
@@ -510,7 +515,7 @@ lemma abstract_reachable_induct_steps
      abstract_reachable new_state;
      P old_state;
      publications_accepted old_state node \<in> publications_committed old_state;
-     term_of_tip_of (publications_accepted old_state node) = current_term_of old_state node;
+     term_of_tip_of (publications_accepted old_state node) \<le> current_term_of old_state node;
      new_state = old_state\<lparr>
        last_committed_configuration_of := (last_committed_configuration_of old_state)
          (node := config_of_tip_of (publications_accepted old_state node))

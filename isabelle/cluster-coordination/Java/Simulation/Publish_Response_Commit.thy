@@ -282,7 +282,7 @@ next
           have own: "election_won ?node_state \<Longrightarrow> ?accepted_history = abstract_model.current_published_history abstract_state node"
             using guard position linked_position_equal[OF nl] by auto
           have step: "abstract_model.transition initial_configuration abstract_state ?next_abstract_state"
-            by (rule abstract_model.transition.apply_commit[OF ack cur])
+            by (rule abstract_model.transition.apply_commit[OF ack cur[THEN eq_imp_le]])
           have nonempty: "last_accepted_configuration ?node_state \<noteq> {}"
             using node_linkD(5)[OF nl] mem single_state.empty_history_unpublished[OF single_state.empty_history_unpublished_invariant[OF reach]] by auto
           have cfg: "last_accepted_configuration ?node_state = config_of_tip_of initial_configuration ?accepted_history"

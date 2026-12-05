@@ -392,7 +392,7 @@ next
       assume "\<exists>leader destination commit_position.
                 Commit_Msg leader destination commit_position \<in> java_messages state
                 \<and> commit_position = disk_position (java_disk state node)
-                \<and> position_term commit_position = disk_term (java_disk state node)
+                \<and> position_term commit_position \<le> disk_term (java_disk state node)
                 \<and> disk_accepted_configuration (java_disk state node) \<noteq> {}
                 \<and> disk_accepted_configuration (java_disk state node) \<noteq> stale_config
                 \<and> base = (java_disk state node)\<lparr>

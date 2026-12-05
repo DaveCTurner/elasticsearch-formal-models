@@ -773,7 +773,7 @@ lemma node_frame_commit:
 
 lemma restart_catch_up_commit:
   assumes committed: "publications_accepted abstract_state node \<in> publications_committed abstract_state"
-    and term_tip: "term_of_tip_of (publications_accepted abstract_state node) = current_term_of abstract_state node"
+    and term_tip: "term_of_tip_of (publications_accepted abstract_state node) \<le> current_term_of abstract_state node"
     and start_le: "current_term_of abstract_state node \<le> disk_term disk_node"
     and position: "normalized (disk_position disk_node) = position_of_tip_of (publications_accepted abstract_state node)"
     and accepted_cfg: "disk_accepted_configuration disk_node
@@ -1179,7 +1179,7 @@ next
       assume "\<exists>leader destination commit_position.
                 Commit_Msg leader destination commit_position \<in> java_messages state
                 \<and> commit_position = disk_position (java_disk state node)
-                \<and> position_term commit_position = disk_term (java_disk state node)
+                \<and> position_term commit_position \<le> disk_term (java_disk state node)
                 \<and> disk_accepted_configuration (java_disk state node) \<noteq> {}
                 \<and> disk_accepted_configuration (java_disk state node) \<noteq> stale_config
                 \<and> base = (java_disk state node)\<lparr>
@@ -1187,7 +1187,7 @@ next
       then obtain leader destination commit_position where
         cmsg: "Commit_Msg leader destination commit_position \<in> java_messages state"
         and cposition: "commit_position = disk_position (java_disk state node)"
-        and cterm: "position_term commit_position = disk_term (java_disk state node)"
+        and cterm: "position_term commit_position \<le> disk_term (java_disk state node)"
         and acc_nonempty: "disk_accepted_configuration (java_disk state node) \<noteq> {}"
         and acc_nonstale: "disk_accepted_configuration (java_disk state node) \<noteq> stale_config"
         and base_eq: "base = (java_disk state node)\<lparr>
@@ -1226,12 +1226,8 @@ next
         by (rule single_state.unique_publication[OF reach accepted_sent committed_sent]) (simp add: tip_eq committed_position)
       have tip_term_le: "term_of_tip_of (publications_accepted abstract_state node) \<le> current_term_of abstract_state node"
         by (rule single_state.accepted_term_current[OF single_state.accepted_term_current_invariant[OF reach]])
-      have term_tip: "term_of_tip_of (publications_accepted abstract_state node) = current_term_of abstract_state node"
-      proof -
-        have "term_of_tip_of (publications_accepted abstract_state node) = disk_term (java_disk state node)"
-          using tip_eq cterm by simp
-        with tip_term_le term_le show ?thesis by simp
-      qed
+      have term_tip: "term_of_tip_of (publications_accepted abstract_state node) \<le> current_term_of abstract_state node"
+        by (rule tip_term_le)
       have accepted_cfg: "disk_accepted_configuration (java_disk state node)
                           = config_of_tip_of initial_configuration (publications_accepted abstract_state node)"
         using configs acc_nonempty acc_nonstale unfolding disk_configs_ok_def by auto

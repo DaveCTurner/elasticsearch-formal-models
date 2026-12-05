@@ -26,9 +26,10 @@ after the node has moved on to a later term. The abstract node then catches up w
 `catch_up_commit` in `Java/Simulation/Disk`). `Java/Simulation/Disk` and `Java/Refinement` simulate all
 of these, under the path contract in `Java/Model` (`restart_paths_ok`).
 
-The model's order of copies (`disk_rank`) prefers a committed copy among copies that tie on
-position and term. That does not match `ON_DISK_STATE_ORDER` in Elasticsearch today, which keeps
-the first path among ties (see the comment at `disk_rank` in `Java/Base`).
+The model's order of copies (`disk_rank`) does not include the current term, which the restart
+raises to the greatest on any path, and prefers a committed copy among copies that tie on position.
+That does not match `ON_DISK_STATE_ORDER` in Elasticsearch today, which compares the current term
+and keeps the first path among ties (see the comment at `disk_rank` in `Java/Base`).
 
 For `node_linkD`, append new conjuncts so existing positional references such as
 `node_linkD(10)` still refer to the same facts. Splitting a link proof into

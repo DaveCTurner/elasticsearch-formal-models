@@ -647,7 +647,8 @@ text \<open>
   was making, if any, and reads what is on the paths that it is given. \<open>restart_paths_ok initial_configuration messages store
   paths acked\<close> says what those may hold: some path holds \<open>acked\<close>, the disk that the node last acknowledged, and
   every copy is either strictly earlier than \<open>acked\<close> in the order of copies, or ahead of it in a way that a write of the
-  node could have left (\<open>ahead_ok\<close>). A node only ever has finitely many active paths, so \<open>paths\<close> is finite.
+  node could have left (\<open>ahead_any\<close>, which allows any term, because a path that was left out while the node joined a
+  later term keeps the term that it had). A node only ever has finitely many active paths, so \<open>paths\<close> is finite.
 
   \<open>ahead_ok\<close> says that a copy is a base disk, with a term that is not behind the term of \<open>acked\<close> (the restart catches the
   term up). A base disk is one of the following (\<open>ahead_base\<close>).
@@ -685,7 +686,7 @@ definition ahead_base ::
     \<or> (\<exists>leader destination commit_position.
          Commit_Msg leader destination commit_position \<in> messages
          \<and> commit_position = disk_position acked
-         \<and> position_term commit_position = disk_term acked
+         \<and> position_term commit_position \<le> disk_term acked
          \<and> disk_accepted_configuration acked \<noteq> {}
          \<and> disk_accepted_configuration acked \<noteq> stale_config
          \<and> base = acked\<lparr>disk_committed_configuration := disk_accepted_configuration acked\<rparr>)
@@ -696,6 +697,13 @@ definition ahead_base ::
          disk_accepted_configuration  := initial_configuration,
          disk_committed_configuration := initial_configuration
        \<rparr>)"
+
+definition ahead_any ::
+  "config \<Rightarrow> message set \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+  "ahead_any initial_configuration messages acked copy \<longleftrightarrow>
+    (\<exists>base later.
+       ahead_base initial_configuration messages acked base
+       \<and> copy = base\<lparr>disk_term := later\<rparr>)"
 
 definition ahead_ok ::
   "config \<Rightarrow> message set \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
@@ -712,7 +720,7 @@ definition restart_paths_ok ::
     \<and> (\<exists>path\<in>paths. store path = Some acked)
     \<and> (\<forall>path\<in>paths. \<forall>copy. store path = Some copy \<longrightarrow>
          disk_rank copy < disk_rank acked
-         \<or> ahead_ok initial_configuration messages acked copy)"
+         \<or> ahead_any initial_configuration messages acked copy)"
 
 lemma ahead_ok_acked: "ahead_ok initial_configuration messages acked acked"
 proof -
@@ -736,15 +744,14 @@ proof -
   have ge: "disk_rank acked \<le> disk_rank best" by (rule best_max[OF acked_in])
   from best_in obtain path where "path \<in> paths" "store path = Some best" unfolding path_copies_def by blast
   with ok have "disk_rank best < disk_rank acked
-                \<or> ahead_ok initial_configuration messages acked best"
+                \<or> ahead_any initial_configuration messages acked best"
     unfolding restart_paths_ok_def by blast
-  with ge have "ahead_ok initial_configuration messages acked best" by auto
+  with ge have "ahead_any initial_configuration messages acked best" by auto
   then obtain base later where base: "ahead_base initial_configuration messages acked base"
-    and acked_le: "disk_term acked \<le> later" and best_eq: "best = base\<lparr>disk_term := later\<rparr>"
-    unfolding ahead_ok_def by blast
+    and best_eq: "best = base\<lparr>disk_term := later\<rparr>"
+    unfolding ahead_any_def by blast
   have "disk_term best \<le> disk_term disk" by (rule term_ge[OF best_in])
-  with best_eq have later_le: "later \<le> disk_term disk" by simp
-  have "disk_term acked \<le> disk_term disk" using acked_le later_le by (rule order_trans)
+  have acked_le: "disk_term acked \<le> disk_term disk" by (rule term_ge[OF acked_in])
   moreover have "disk = base\<lparr>disk_term := disk_term disk\<rparr>" using disk_eq best_eq by simp
   ultimately show ?thesis using base unfolding ahead_ok_def by blast
 qed
