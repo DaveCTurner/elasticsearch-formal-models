@@ -287,21 +287,21 @@ text \<open>
 \<close>
 
 datatype java_action =
-    Java_Set_Initial_State node position cluster_state config config
-  | Java_Handle_Start_Join node node nat
-  | Java_Handle_Join node role node nat position
-  | Java_Handle_Client_Value node nat nat cluster_state config config
-  | Java_Handle_Publish_Request node publication cluster_state
-  | Java_Handle_Publish_Response node role node position
-  | Java_Handle_Commit node node position
-  | Java_Restart node role "data_path set"
-  | Java_Prepare_Commit java_action
-  | Java_Complete_Commit java_action data_path
-  | Java_Fail_Commit java_action
+    Java_CoordinationState_setInitialState node position cluster_state config config
+  | Java_CoordinationState_handleStartJoin node node nat
+  | Java_CoordinationState_handleJoin node role node nat position
+  | Java_CoordinationState_handleClientValue node nat nat cluster_state config config
+  | Java_CoordinationState_handlePublishRequest node publication cluster_state
+  | Java_CoordinationState_handlePublishResponse node role node position
+  | Java_CoordinationState_handleCommit node node position
+  | Java_GatewayMetaState_start node role "data_path set"
+  | Java_Writer_prepareCommit java_action
+  | Java_Writer_completeCommit java_action data_path
+  | Java_Writer_completeCommit_fails java_action
   | Java_Decommission node
-  | Java_Claim_Persist node
-  | Java_Persist_Term node
-  | Java_Persist_State node
+  | Java_AsyncPersistedState_doRun_claim node
+  | Java_AsyncPersistedState_doRun_setCurrentTerm node
+  | Java_AsyncPersistedState_doRun_setLastAcceptedState node
 
 text \<open>
   What a node that has started keeps about its disks: \<open>paths_acked\<close>, the disk that the node last wrote to every

@@ -31,8 +31,8 @@ text \<open>
 
 text \<open>
   The lifecycle of a node. A node that has never started has no state: it has no disk and no
-  in-memory state, and no call except \<open>Java_Restart\<close> or \<open>Java_Decommission\<close> does anything to it.
-  The first \<open>Java_Restart\<close> starts it, from an empty disk. A started node has what it has written to disk, to every one of its
+  in-memory state, and no call except \<open>Java_GatewayMetaState_start\<close> or \<open>Java_Decommission\<close> does anything to it.
+  The first \<open>Java_GatewayMetaState_start\<close> starts it, from an empty disk. A started node has what it has written to disk, to every one of its
   data paths (\<open>node_paths\<close>), and its in-memory state, and a restart replaces its in-memory state with what
   it reads back from the data paths that it is given. A decommissioned node has no state any more, and is never started again: nothing
   restarts it, and nothing else does anything to it. Each start gives the node a new ephemeral ID.
@@ -448,43 +448,43 @@ text \<open>
   the call, then the arguments of the call, then the further arguments that the caller derives
   from them.
 
-  \<^item> \<open>Java_Set_Initial_State node initial_position new_value initial_accepted_config
+  \<^item> \<open>Java_CoordinationState_setInitialState node initial_position new_value initial_accepted_config
     initial_committed_config\<close>: \<open>setInitialState\<close> with an initial state that has position
     \<open>initial_position\<close>, the value \<open>new_value\<close>, and the given last accepted and last committed
     configurations.
-  \<^item> \<open>Java_Handle_Start_Join voter candidate new_term\<close>: \<open>handleStartJoin\<close> for a
+  \<^item> \<open>Java_CoordinationState_handleStartJoin voter candidate new_term\<close>: \<open>handleStartJoin\<close> for a
     \<open>StartJoinRequest\<close> that makes \<open>voter\<close> vote for \<open>candidate\<close> in \<open>new_term\<close>.
-  \<^item> \<open>Java_Handle_Join voter voter_role candidate join_term voter_position\<close>: \<open>handleJoin\<close> on
+  \<^item> \<open>Java_CoordinationState_handleJoin voter voter_role candidate join_term voter_position\<close>: \<open>handleJoin\<close> on
     \<open>candidate\<close> for the \<open>Join\<close> from \<open>voter\<close>, which was sent while it had role \<open>voter_role\<close>, in
     \<open>join_term\<close> with last accepted position \<open>voter_position\<close>.
-  \<^item> \<open>Java_Handle_Client_Value leader new_term version new_value new_config previous_config\<close>:
+  \<^item> \<open>Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config\<close>:
     \<open>handleClientValue\<close> for the cluster state with the given term, version, \<open>new_value\<close>, last
     accepted configuration and last committed configuration.
-  \<^item> \<open>Java_Handle_Publish_Request node request new_value\<close>: \<open>handlePublishRequest\<close>.
-  \<^item> \<open>Java_Handle_Publish_Response voter voter_role leader position\<close>: \<open>handlePublishResponse\<close> on
+  \<^item> \<open>Java_CoordinationState_handlePublishRequest node request new_value\<close>: \<open>handlePublishRequest\<close>.
+  \<^item> \<open>Java_CoordinationState_handlePublishResponse voter voter_role leader position\<close>: \<open>handlePublishResponse\<close> on
     \<open>leader\<close> for the \<open>PublishResponse\<close> with position \<open>position\<close> from \<open>voter\<close>, which was sent
     while it had role \<open>voter_role\<close>.
-  \<^item> \<open>Java_Handle_Commit node leader position\<close>: \<open>handleCommit\<close> on \<open>node\<close> for the
+  \<^item> \<open>Java_CoordinationState_handleCommit node leader position\<close>: \<open>handleCommit\<close> on \<open>node\<close> for the
     \<open>ApplyCommitRequest\<close> with position \<open>position\<close> from \<open>leader\<close>. The first commit of a
     coordinating-only node also replaces its disk (see \<open>replaced_disk\<close>).
-  \<^item> \<open>Java_Restart node new_role paths\<close>: a restart of \<open>node\<close>, with a new ephemeral ID and the role
+  \<^item> \<open>Java_GatewayMetaState_start node new_role paths\<close>: a restart of \<open>node\<close>, with a new ephemeral ID and the role
     \<open>new_role\<close>, in which \<open>CoordinationState\<close> is rebuilt from the persisted state that is read from the data paths
     \<open>paths\<close>, which are then the active paths of the node. This may be a different set of paths from the one
     that the node had. The first start of a node finds nothing on any path and reads an empty disk, which has the
     value \<open>initial_value\<close> and the zero position (see \<open>load_best_on_disk_state\<close>).
-  \<^item> \<open>Java_Prepare_Commit action\<close>, \<open>Java_Complete_Commit action path\<close> and \<open>Java_Fail_Commit action\<close>: the steps of a
+  \<^item> \<open>Java_Writer_prepareCommit action\<close>, \<open>Java_Writer_completeCommit action path\<close> and \<open>Java_Writer_completeCommit_fails action\<close>: the steps of a
     call \<open>action\<close> of a node that writes its persisted state to its data paths (\<open>Writer.commit\<close>): a call of a
     master-eligible node that writes its persisted state, the first commit of a coordinating-only node (which replaces its
     disk), or a write of the worker of a data node that changes its disk. The
     writer prepares the commit on every path, which changes nothing that a restart reads, and then completes the commit on
     one path at a time, in any order. It keeps the paths that it has still to complete the commit on, each write removes
     one, and the call returns when there is none left. If completing a commit fails, after it has reached some paths and
-    not others, the writer refuses every later write until the node restarts (\<open>Java_Fail_Commit\<close>, see \<open>java_call\<close> for the
+    not others, the writer refuses every later write until the node restarts (\<open>Java_Writer_completeCommit_fails\<close>, see \<open>java_call\<close> for the
     change to Elasticsearch that this assumes). The node's other calls wait for a write that is in progress, but not
     for a write that has failed.
   \<^item> \<open>Java_Decommission node\<close>: the node is removed from the cluster for good. Whatever it has is gone,
     and it is never restarted.
-  \<^item> \<open>Java_Claim_Persist node\<close>, \<open>Java_Persist_Term node\<close> and \<open>Java_Persist_State node\<close>: the
+  \<^item> \<open>Java_AsyncPersistedState_doRun_claim node\<close>, \<open>Java_AsyncPersistedState_doRun_setCurrentTerm node\<close> and \<open>Java_AsyncPersistedState_doRun_setLastAcceptedState node\<close>: the
     steps of one run of the worker of \<open>node\<close>'s \<open>AsyncPersistedState\<close> (\<open>doRun\<close>). It claims the
     queued term and state, under the mutex, and then writes the term and the state that it claimed.
 \<close>
@@ -569,7 +569,7 @@ definition replaced_disk :: "nat \<Rightarrow> position \<Rightarrow> on_disk_st
 
 text \<open>
   The in-memory state that a node has just after it reads its disk. Its ephemeral ID is a placeholder:
-  \<open>Java_Restart\<close> gives the node its new one.
+  \<open>Java_GatewayMetaState_start\<close> gives the node its new one.
 \<close>
 
 definition memory_of_disk :: "role \<Rightarrow> on_disk_state \<Rightarrow> node_memory_state" where
@@ -976,7 +976,7 @@ text \<open>
 \<close>
 
 fun action_node :: "java_action \<Rightarrow> node" where
-  "action_node (Java_Set_Initial_State
+  "action_node (Java_CoordinationState_setInitialState
                     node
                     initial_position
                     new_value
@@ -984,9 +984,9 @@ fun action_node :: "java_action \<Rightarrow> node" where
                     initial_committed_config)
    =
     node"
-| "action_node (Java_Handle_Start_Join voter candidate new_term) = voter"
-| "action_node (Java_Handle_Join voter voter_role candidate join_term voter_position) = candidate"
-| "action_node (Java_Handle_Client_Value
+| "action_node (Java_CoordinationState_handleStartJoin voter candidate new_term) = voter"
+| "action_node (Java_CoordinationState_handleJoin voter voter_role candidate join_term voter_position) = candidate"
+| "action_node (Java_CoordinationState_handleClientValue
                     leader
                     new_term
                     version
@@ -995,21 +995,21 @@ fun action_node :: "java_action \<Rightarrow> node" where
                     previous_config)
    =
     leader"
-| "action_node (Java_Handle_Publish_Request node request new_value) = node"
-| "action_node (Java_Handle_Publish_Response voter voter_role leader position) = leader"
-| "action_node (Java_Handle_Commit node leader position) = node"
-| "action_node (Java_Restart node new_role paths) = node"
-| "action_node (Java_Prepare_Commit action) = action_node action"
-| "action_node (Java_Complete_Commit action path) = action_node action"
-| "action_node (Java_Fail_Commit action) = action_node action"
+| "action_node (Java_CoordinationState_handlePublishRequest node request new_value) = node"
+| "action_node (Java_CoordinationState_handlePublishResponse voter voter_role leader position) = leader"
+| "action_node (Java_CoordinationState_handleCommit node leader position) = node"
+| "action_node (Java_GatewayMetaState_start node new_role paths) = node"
+| "action_node (Java_Writer_prepareCommit action) = action_node action"
+| "action_node (Java_Writer_completeCommit action path) = action_node action"
+| "action_node (Java_Writer_completeCommit_fails action) = action_node action"
 | "action_node (Java_Decommission node) = node"
-| "action_node (Java_Claim_Persist node) = node"
-| "action_node (Java_Persist_Term node) = node"
-| "action_node (Java_Persist_State node) = node"
+| "action_node (Java_AsyncPersistedState_doRun_claim node) = node"
+| "action_node (Java_AsyncPersistedState_doRun_setCurrentTerm node) = node"
+| "action_node (Java_AsyncPersistedState_doRun_setLastAcceptedState node) = node"
 
 fun write_action :: "java_action \<Rightarrow> bool" where
   "write_action
-       (Java_Set_Initial_State
+       (Java_CoordinationState_setInitialState
             node
             initial_position
             new_value
@@ -1017,11 +1017,11 @@ fun write_action :: "java_action \<Rightarrow> bool" where
             initial_committed_config)
    =
     True"
-| "write_action (Java_Handle_Start_Join voter candidate new_term) = True"
-| "write_action (Java_Handle_Publish_Request node request new_value) = True"
-| "write_action (Java_Handle_Commit node leader position) = True"
-| "write_action (Java_Persist_Term node) = True"
-| "write_action (Java_Persist_State node) = True"
+| "write_action (Java_CoordinationState_handleStartJoin voter candidate new_term) = True"
+| "write_action (Java_CoordinationState_handlePublishRequest node request new_value) = True"
+| "write_action (Java_CoordinationState_handleCommit node leader position) = True"
+| "write_action (Java_AsyncPersistedState_doRun_setCurrentTerm node) = True"
+| "write_action (Java_AsyncPersistedState_doRun_setLastAcceptedState node) = True"
 | "write_action action = False"
 
 text \<open>
@@ -1030,8 +1030,8 @@ text \<open>
 \<close>
 
 fun worker_action :: "java_action \<Rightarrow> bool" where
-  "worker_action (Java_Persist_Term node) = True"
-| "worker_action (Java_Persist_State node) = True"
+  "worker_action (Java_AsyncPersistedState_doRun_setCurrentTerm node) = True"
+| "worker_action (Java_AsyncPersistedState_doRun_setLastAcceptedState node) = True"
 | "worker_action action = False"
 
 text \<open>
@@ -1040,16 +1040,16 @@ text \<open>
 \<close>
 
 fun write_step :: "java_action \<Rightarrow> bool" where
-  "write_step (Java_Prepare_Commit action) = True"
-| "write_step (Java_Complete_Commit action path) = True"
-| "write_step (Java_Fail_Commit action) = True"
+  "write_step (Java_Writer_prepareCommit action) = True"
+| "write_step (Java_Writer_completeCommit action path) = True"
+| "write_step (Java_Writer_completeCommit_fails action) = True"
 | "write_step action = False"
 
 lemma write_step_cases:
   assumes "write_step action"
-  obtains (Java_Prepare_Commit) inner where "action = Java_Prepare_Commit inner"
-  | (Java_Complete_Commit) inner path where "action = Java_Complete_Commit inner path"
-  | (Java_Fail_Commit) inner where "action = Java_Fail_Commit inner"
+  obtains (Java_Writer_prepareCommit) inner where "action = Java_Writer_prepareCommit inner"
+  | (Java_Writer_completeCommit) inner path where "action = Java_Writer_completeCommit inner path"
+  | (Java_Writer_completeCommit_fails) inner where "action = Java_Writer_completeCommit_fails inner"
   using assms by (cases action) simp_all
 
 lemma java_pending_started: "java_pending state node \<noteq> None \<Longrightarrow> java_started state node"
@@ -1091,7 +1091,7 @@ text \<open>
 fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state" where
   "java_call
        state
-       (Java_Set_Initial_State
+       (Java_CoordinationState_setInitialState
             node
             initial_position
             new_value
@@ -1109,7 +1109,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
           last_committed_configuration := initial_committed_config
         \<rparr>)
         {}"
-| "java_call state (Java_Handle_Start_Join voter candidate new_term) =
+| "java_call state (Java_CoordinationState_handleStartJoin voter candidate new_term) =
     (let voter_state = java_memory state voter
      in java_put
             state
@@ -1131,7 +1131,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
                  new_term
                  (last_accepted_position voter_state)})"
 
-| "java_call state (Java_Handle_Join voter voter_role candidate join_term voter_position) =
+| "java_call state (Java_CoordinationState_handleJoin voter voter_role candidate join_term voter_position) =
     (let candidate_state = java_memory state candidate;
          new_votes = (if voter_role = Master_Eligible
                       then insert voter (join_votes candidate_state)
@@ -1154,7 +1154,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
             {})"
 | "java_call
        state
-       (Java_Handle_Client_Value leader new_term version new_value new_config previous_config)
+       (Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config)
    =
     (let leader_state = java_memory state leader;
          request = \<lparr>
@@ -1180,7 +1180,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
             \<rparr>)
             {Publish_Msg (address_of state leader) (address_of state destination) request new_value
              | destination. True})"
-| "java_call state (Java_Handle_Publish_Request node request new_value) =
+| "java_call state (Java_CoordinationState_handlePublishRequest node request new_value) =
     (let node_memory_state = java_memory state node
      in java_put
             state
@@ -1197,7 +1197,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
             {Response_Msg node (node_role node_memory_state) sender (publication_position request)
              | sender. Publish_Msg sender (address_of state node) request new_value \<in> java_messages state
                \<and> address_node sender = publication_owner request})"
-| "java_call state (Java_Handle_Publish_Response voter voter_role leader position) =
+| "java_call state (Java_CoordinationState_handlePublishResponse voter voter_role leader position) =
     (let leader_state = java_memory state leader;
          new_votes = (if voter_role = Master_Eligible
                       then insert voter (publish_votes leader_state)
@@ -1225,7 +1225,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    after this ephemeral ID started, which is later than the state that the node read from its disk. (The model
    does not prove this: nothing below depends on it. The replaced disk keeps the term and the position that the
    node started with, so it constrains the node's votes in the same way whether or not the commit is ahead.) *)
-| "java_call state (Java_Handle_Commit node leader position) =
+| "java_call state (Java_CoordinationState_handleCommit node leader position) =
     (let node_memory_state = java_memory state node;
          committed_memory_state = queue_state (node_memory_state\<lparr>
            last_committed_configuration := last_accepted_configuration node_memory_state
@@ -1243,12 +1243,12 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
                      (replaced_disk startup_term startup_position)
             else java_put state node accepted committed_memory_state {}
         | None \<Rightarrow> java_put state node accepted committed_memory_state {})"
-| "java_call state (Java_Restart node new_role paths) = java_restart state node new_role paths"
+| "java_call state (Java_GatewayMetaState_start node new_role paths) = java_restart state node new_role paths"
 (* A call of a master-eligible node that writes its persisted state to the data paths (write_action) is made of
    several steps. The writer prepares its commit on every path, which writes nothing that a restart reads: if it
    fails then the call throws an exception, nothing has changed on disk, and the node carries on, so the model
-   does not follow it. Java_Prepare_Commit is the point after which the call is committing. The writer then
-   completes the commit on the paths one at a time (Java_Complete_Commit), and the model lets it take them in any order.
+   does not follow it. Java_Writer_prepareCommit is the point after which the call is committing. The writer then
+   completes the commit on the paths one at a time (Java_Writer_completeCommit), and the model lets it take them in any order.
    Like the writer, it keeps the paths that it has still to write (java_remaining): it starts with the active paths of
    the node, and each write takes one out. When none is left the call returns, and does what the call
    does, which includes the messages that it returns. Nothing checks what the paths hold: that every path has been
@@ -1257,7 +1257,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    the call returns. The call is only a call of the node that the paths belong to and that changes its state.
 
    If completing a commit fails then the writer throws an IOError, having written some paths and not others
-   (Java_Fail_Commit). The call does not return, so it acknowledges nothing and sends no message, and its in-memory
+   (Java_Writer_completeCommit_fails). The call does not return, so it acknowledges nothing and sends no message, and its in-memory
    state does not change.
 
    THE CHANGE TO ELASTICSEARCH THAT THIS ASSUMES. Today nothing makes the node stop at once: the IOError
@@ -1270,18 +1270,18 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    completeCommit throws (and where Lucene reports a tragic event), and rethrow that same Error from every
    later operation of the writer, including prepareCommit and the writes of a new writer: getWriterSafe must not
    replace a writer that failed this way. Only this failure has to poison the writer: a failure to prepare a
-   commit writes nothing and can keep being recovered from by the next full write. So, after Java_Fail_Commit, no
-   call writes any path until the node restarts, which is a flag that Java_Complete_Commit
+   commit writes nothing and can keep being recovered from by the next full write. So, after Java_Writer_completeCommit_fails, no
+   call writes any path until the node restarts, which is a flag that Java_Writer_completeCommit
    respects, and that a restart clears (java_start). Nothing is lost by letting the node go on, as it does in
    Java, until it halts. Its calls that do not write change its in-memory state and its messages, but
    not its paths (java_set), and a restart does not read memory.
 
-   A restart is possible at any time, including while a write is pending or after it has failed (Java_Restart): it
+   A restart is possible at any time, including while a write is pending or after it has failed (Java_GatewayMetaState_start): it
    drops the write, and reads the paths that it is given. A path that the write had reached holds the disk that the
    write was making, which is a disk that a restart may read (ahead_ok), and the abstract node catches up with it
    if it does, as it does with the disk of a node that is not master-eligible. The model does not replay the
    call. *)
-| "java_call state (Java_Prepare_Commit action) =
+| "java_call state (Java_Writer_prepareCommit action) =
     (let node = action_node action
      in if write_action action
            \<and> java_started state node
@@ -1293,7 +1293,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
               then java_with_write (java_call state action) node None {} False
               else java_with_write state node (Some action) (java_active state node) False)
         else state)"
-| "java_call state (Java_Complete_Commit action path) =
+| "java_call state (Java_Writer_completeCommit action path) =
     (let node = action_node action;
          target = java_disk (java_call state action) node
      in if java_pending state node = Some action
@@ -1311,7 +1311,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
                        (java_remaining state node - {path})
                        False)
         else state)"
-| "java_call state (Java_Fail_Commit action) =
+| "java_call state (Java_Writer_completeCommit_fails action) =
     (let node = action_node action
      in if java_pending state node = Some action \<and> \<not> java_failed state node
         then java_with_write state node (Some action) (java_remaining state node) True
@@ -1319,8 +1319,8 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
 | "java_call state (Java_Decommission node) = state\<lparr>java_node := (java_node state)(node := Decommissioned)\<rparr>"
 (* The worker of an AsyncPersistedState runs one task (doRun) at a time, on a single thread. The task
    claims the queued term and the queued state together, under the mutex, which clears the flags
-   and reads the current term and last accepted state (Java_Claim_Persist). Then it writes the term
-   that it claimed, and then the state that it claimed (Java_Persist_Term and Java_Persist_State),
+   and reads the current term and last accepted state (Java_AsyncPersistedState_doRun_claim). Then it writes the term
+   that it claimed, and then the state that it claimed (Java_AsyncPersistedState_doRun_setCurrentTerm and Java_AsyncPersistedState_doRun_setLastAcceptedState),
    without the mutex, so the node moves on in the meantime, and the next call that queues a write
    schedules the next task. It writes what it claimed, even if the node has moved on since.
 
@@ -1340,16 +1340,16 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    a call that sets a flag after a claim schedules the next task, which waits for the running one
    to finish its writes. A waiting task therefore never finds both flags clear, and the executor
    never rejects a task (apart from at shutdown, which a restart models by dropping the claims).
-   This is why Java_Claim_Persist needs no state of its own for the scheduler: its guard, that a
+   This is why Java_AsyncPersistedState_doRun_claim needs no state of its own for the scheduler: its guard, that a
    flag is set and that the previous task has written everything that it claimed (so its claims
    are clear), says that a task is waiting and that the thread is free.
 
-   The worker's writes to the data paths are made of steps, like those of a master-eligible node (see Java_Prepare_Commit),
+   The worker's writes to the data paths are made of steps, like those of a master-eligible node (see Java_Writer_prepareCommit),
    but the node goes on with its other calls while a worker writes, because the worker does not hold the mutex. A write
    of the worker can fail part way through, as one of a master-eligible node can: the worker logs the exception and the
    task ends without writing what it still has to write, and the writer (the same Writer of
    LucenePersistedState) is poisoned as described there, so nothing writes the paths of the node until it restarts. *)
-| "java_call state (Java_Claim_Persist node) =
+| "java_call state (Java_AsyncPersistedState_doRun_claim node) =
     (let node_memory_state = java_memory state node
      in java_put
             state
@@ -1367,7 +1367,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
                                 else None)
             \<rparr>)
             {})"
-| "java_call state (Java_Persist_Term node) =
+| "java_call state (Java_AsyncPersistedState_doRun_setCurrentTerm node) =
     (let node_memory_state = java_memory state node
      in java_persist
             state
@@ -1375,7 +1375,7 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
             (node_role node_memory_state = Data_Only \<and> claimed_term node_memory_state \<noteq> None)
             (node_memory_state\<lparr>claimed_term := None\<rparr>)
             ((java_disk state node)\<lparr>disk_term := the (claimed_term node_memory_state)\<rparr>))"
-| "java_call state (Java_Persist_State node) =
+| "java_call state (Java_AsyncPersistedState_doRun_setLastAcceptedState node) =
     (let node_memory_state = java_memory state node
      in java_persist
             state
@@ -1409,7 +1409,7 @@ text \<open>
 
   \<^item> Configurations are made of node IDs (the stale marker excepted, and only the
     configurations that the caller supplies must be free of it). A node can change its roles across
-    restarts (\<open>Java_Restart\<close>), so any ID may be master-eligible after
+    restarts (\<open>Java_GatewayMetaState_start\<close>), so any ID may be master-eligible after
     some restart and there is no separate set of eligible IDs.
   \<^item> The \<open>Coordinator\<close> asserts that only a master-eligible node runs \<open>setInitialState\<close>,
     \<open>handleJoin\<close>, \<open>handleClientValue\<close> and \<open>handlePublishResponse\<close>. A node of any role runs
@@ -1438,7 +1438,7 @@ fun action_contract ::
   "action_contract
        initial_configuration
        state
-       (Java_Set_Initial_State
+       (Java_CoordinationState_setInitialState
             node
             initial_position
             new_value
@@ -1458,25 +1458,25 @@ fun action_contract ::
         \<and> \<not> election_won node_memory_state
         \<and> join_votes node_memory_state = {}
         \<and> publish_votes node_memory_state = {})"
-| "action_contract initial_configuration state (Java_Handle_Start_Join voter candidate new_term)
+| "action_contract initial_configuration state (Java_CoordinationState_handleStartJoin voter candidate new_term)
    =
     True"
 | "action_contract
        initial_configuration
        state
-       (Java_Handle_Join voter voter_role candidate join_term voter_position)
+       (Java_CoordinationState_handleJoin voter voter_role candidate join_term voter_position)
    =
     (node_role (java_memory state candidate) = Master_Eligible
      \<and> Join_Msg voter voter_role candidate join_term voter_position \<in> java_messages state)"
 | "action_contract
        initial_configuration
        state
-       (Java_Handle_Client_Value leader new_term version new_value new_config previous_config)
+       (Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config)
    =
     (node_role (java_memory state leader) = Master_Eligible
      \<and> new_config \<subseteq> range ConfigNode
      \<and> previous_config = last_committed_configuration (java_memory state leader))"
-| "action_contract initial_configuration state (Java_Handle_Publish_Request node request new_value)
+| "action_contract initial_configuration state (Java_CoordinationState_handlePublishRequest node request new_value)
    =
     ((\<exists>sender. Publish_Msg sender (address_of state node) request new_value \<in> java_messages state)
      \<and> publication_config request \<subseteq> range ConfigNode
@@ -1484,36 +1484,36 @@ fun action_contract ::
 | "action_contract
        initial_configuration
        state
-       (Java_Handle_Publish_Response voter voter_role leader position)
+       (Java_CoordinationState_handlePublishResponse voter voter_role leader position)
    =
     (node_role (java_memory state leader) = Master_Eligible
      \<and> Response_Msg voter voter_role (address_of state leader) position \<in> java_messages state)"
-| "action_contract initial_configuration state (Java_Handle_Commit node leader position)
+| "action_contract initial_configuration state (Java_CoordinationState_handleCommit node leader position)
    =
     (let node_memory_state = java_memory state node
      in Commit_Msg leader (address_of state node) position \<in> java_messages state
         \<and> (election_won node_memory_state
            \<and> position_version position \<noteq> last_published_version node_memory_state \<longrightarrow>
             last_committed_configuration node_memory_state = last_accepted_configuration node_memory_state))"
-| "action_contract initial_configuration state (Java_Restart node new_role paths) =
+| "action_contract initial_configuration state (Java_GatewayMetaState_start node new_role paths) =
     (java_started state node \<longrightarrow> restart_paths_ok
                                    (java_copies state node)
                                    paths
                                    (java_disk state node))"
-| "action_contract initial_configuration state (Java_Prepare_Commit action) = True"
-| "action_contract initial_configuration state (Java_Complete_Commit action path) = True"
-| "action_contract initial_configuration state (Java_Fail_Commit action) = True"
+| "action_contract initial_configuration state (Java_Writer_prepareCommit action) = True"
+| "action_contract initial_configuration state (Java_Writer_completeCommit action path) = True"
+| "action_contract initial_configuration state (Java_Writer_completeCommit_fails action) = True"
 | "action_contract initial_configuration state (Java_Decommission node) = True"
-| "action_contract initial_configuration state (Java_Claim_Persist node) = True"
-| "action_contract initial_configuration state (Java_Persist_Term node) = True"
-| "action_contract initial_configuration state (Java_Persist_State node) = True"
+| "action_contract initial_configuration state (Java_AsyncPersistedState_doRun_claim node) = True"
+| "action_contract initial_configuration state (Java_AsyncPersistedState_doRun_setCurrentTerm node) = True"
+| "action_contract initial_configuration state (Java_AsyncPersistedState_doRun_setLastAcceptedState node) = True"
 
 text \<open>
   The steps of a write (see \<open>java_call\<close>). A call that writes the data paths of the node (a call of a master-eligible
   node that writes its persisted state, the first commit of a coordinating-only node, which replaces its disk, and the
   writes of the worker of a data node that change its disk) is made through the steps: the call that a node is writing
   must respect \<open>action_contract\<close>, and be a call that writes. A node does nothing else while it is writing, apart
-  from failing (\<open>Java_Fail_Commit\<close>) and restarting (\<open>Java_Restart\<close>), which may happen in any state and has the contract
+  from failing (\<open>Java_Writer_completeCommit_fails\<close>) and restarting (\<open>Java_GatewayMetaState_start\<close>), which may happen in any state and has the contract
   \<open>restart_paths_ok\<close>, except that the node goes on with its other calls while its worker writes, which does not hold
   the mutex. The node's calls that do not write go on after the writer has failed. The calls that write are only made
   through the steps.
@@ -1521,23 +1521,23 @@ text \<open>
 
 fun caller_contract ::
   "config \<Rightarrow> java_state \<Rightarrow> java_action \<Rightarrow> bool" where
-  "caller_contract initial_configuration state (Java_Prepare_Commit action) =
+  "caller_contract initial_configuration state (Java_Writer_prepareCommit action) =
     (write_action action
      \<and> (node_role (java_memory (java_call state action) (action_node action)) = Master_Eligible
         \<or> java_disk (java_call state action) (action_node action) \<noteq> java_disk state (action_node action))
      \<and> java_pending state (action_node action) = None
      \<and> action_contract initial_configuration state action)"
-| "caller_contract initial_configuration state (Java_Complete_Commit action path) =
+| "caller_contract initial_configuration state (Java_Writer_completeCommit action path) =
     (java_pending state (action_node action) = Some action
      \<and> \<not> java_failed state (action_node action)
      \<and> write_action action
      \<and> action_contract initial_configuration state action)"
-| "caller_contract initial_configuration state (Java_Fail_Commit action) =
+| "caller_contract initial_configuration state (Java_Writer_completeCommit_fails action) =
     (java_pending state (action_node action) = Some action
      \<and> \<not> java_failed state (action_node action)
      \<and> write_action action)"
-| "caller_contract initial_configuration state (Java_Restart node new_role paths)
-   = action_contract initial_configuration state (Java_Restart node new_role paths)"
+| "caller_contract initial_configuration state (Java_GatewayMetaState_start node new_role paths)
+   = action_contract initial_configuration state (Java_GatewayMetaState_start node new_role paths)"
 | "caller_contract initial_configuration state action =
     (action_contract initial_configuration state action
      \<and> (java_pending state (action_node action) = None

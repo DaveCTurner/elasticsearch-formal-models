@@ -156,7 +156,7 @@ inductive service_reachable :: "'task service_state \<Rightarrow> bool" where
       service_reachable service;
       \<And>leader new_term version new_value new_config previous_config.
         action
-        = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<Longrightarrow>
+        = Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config \<Longrightarrow>
         java_call (service_java service) action = service_java service;
       java_call (service_java service) action \<noteq> service_java service \<longrightarrow>
         caller_contract initial_configuration (service_java service) action;
@@ -167,7 +167,7 @@ inductive service_reachable :: "'task service_state \<Rightarrow> bool" where
     service_reachable (service_move service (java_call (service_java service) action) next_abstract)"
 | call_publish: "\<lbrakk>
       service_reachable service;
-      action = Java_Handle_Client_Value leader new_term version new_value new_config previous_config;
+      action = Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config;
       java_call (service_java service) action \<noteq> service_java service;
       caller_contract initial_configuration (service_java service) action;
       linked initial_configuration (java_call (service_java service) action) next_abstract;
@@ -875,7 +875,7 @@ text \<open>
 theorem service_call_other_possible:
   assumes running: "service_reachable service"
   assumes not_publish: "\<And>leader new_term version new_value new_config previous_config.
-    action = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<Longrightarrow>
+    action = Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config \<Longrightarrow>
     java_call (service_java service) action = service_java service"
   assumes contract: "java_call (service_java service) action \<noteq> service_java service \<longrightarrow>
     caller_contract initial_configuration (service_java service) action"
@@ -897,7 +897,7 @@ next
     all: "abstract_moves initial_configuration (service_abstract service) next_abstract
           \<and> linked initial_configuration (java_call (service_java service) action) next_abstract
           \<and> ((\<forall>leader new_term version new_value new_config previous_config.
-                action = Java_Handle_Client_Value
+                action = Java_CoordinationState_handleClientValue
                              leader
                              new_term
                              version
@@ -914,7 +914,7 @@ next
                         next_abstract"
     and same_sent': "(\<forall>leader new_term version new_value new_config previous_config.
           action
-          = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<longrightarrow>
+          = Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config \<longrightarrow>
           java_call (service_java service) action = service_java service) \<longrightarrow>
         publications_sent next_abstract = publications_sent (service_abstract service)"
     by (rule conjunct1, rule conjunct1[OF conjunct2], rule conjunct2[OF conjunct2])
@@ -922,7 +922,7 @@ next
   proof (rule mp[OF same_sent'])
     show "\<forall>leader new_term version new_value new_config previous_config.
         action
-        = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<longrightarrow>
+        = Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config \<longrightarrow>
         java_call (service_java service) action = service_java service"
       by (intro allI impI) (rule not_publish, assumption)
   qed
@@ -935,7 +935,7 @@ qed
 
 theorem service_call_publish_possible:
   assumes running: "service_reachable service"
-  assumes action: "action = Java_Handle_Client_Value
+  assumes action: "action = Java_CoordinationState_handleClientValue
                                 leader
                                 new_term
                                 version
@@ -1152,7 +1152,7 @@ lemma value_invariant_move:
   assumes inv: "service_invariant service"
   assumes value_inv: "value_invariant service"
   assumes not_publish: "\<And>leader new_term version new_value new_config previous_config.
-    action = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<Longrightarrow>
+    action = Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config \<Longrightarrow>
     java_call (service_java service) action = service_java service"
   assumes contract: "java_call (service_java service) action \<noteq> service_java service \<longrightarrow>
     caller_contract initial_configuration (service_java service) action"
@@ -1256,7 +1256,7 @@ lemma value_invariant_publish:
   assumes copies: "copies_ok initial_configuration (service_java service)"
   assumes inv: "service_invariant service"
   assumes value_inv: "value_invariant service"
-  assumes action: "action = Java_Handle_Client_Value
+  assumes action: "action = Java_CoordinationState_handleClientValue
                                 leader
                                 new_term
                                 version

@@ -26,7 +26,7 @@ lemma simulate_plain_call:
            abstract_moves initial_configuration abstract_state next_abstract_state
            \<and> linked initial_configuration (java_call state action) next_abstract_state
            \<and> ((\<forall>leader new_term version new_value new_config previous_config.
-                 action = Java_Handle_Client_Value
+                 action = Java_CoordinationState_handleClientValue
                               leader
                               new_term
                               version
@@ -36,41 +36,41 @@ lemma simulate_plain_call:
                  java_call state action = state) \<longrightarrow>
                publications_sent next_abstract_state = publications_sent abstract_state)"
 proof (cases action)
-  case (Java_Set_Initial_State node initial_position new_value initial_accepted_config initial_committed_config)
+  case (Java_CoordinationState_setInitialState node initial_position new_value initial_accepted_config initial_committed_config)
   then have contract_for_case:
     "action_contract
          initial_configuration
          state
-         (Java_Set_Initial_State
+         (Java_CoordinationState_setInitialState
               node
               initial_position
               new_value
               initial_accepted_config
               initial_committed_config)"
     using contract by simp
-  then show ?thesis using simulate_set_initial_state[OF contract_for_case] Java_Set_Initial_State by (auto simp: abstract_moves_def)
+  then show ?thesis using simulate_set_initial_state[OF contract_for_case] Java_CoordinationState_setInitialState by (auto simp: abstract_moves_def)
 next
-  case (Java_Handle_Start_Join voter candidate new_term)
+  case (Java_CoordinationState_handleStartJoin voter candidate new_term)
   then have contract_for_case:
-    "action_contract initial_configuration state (Java_Handle_Start_Join voter candidate new_term)"
+    "action_contract initial_configuration state (Java_CoordinationState_handleStartJoin voter candidate new_term)"
     using contract by simp
-  then show ?thesis using simulate_handle_start_join[OF contract_for_case] Java_Handle_Start_Join by (auto simp: abstract_moves_def)
+  then show ?thesis using simulate_handle_start_join[OF contract_for_case] Java_CoordinationState_handleStartJoin by (auto simp: abstract_moves_def)
 next
-  case (Java_Handle_Join voter voter_role candidate join_term voter_position)
+  case (Java_CoordinationState_handleJoin voter voter_role candidate join_term voter_position)
   then have contract_for_case:
     "action_contract
          initial_configuration
          state
-         (Java_Handle_Join voter voter_role candidate join_term voter_position)"
+         (Java_CoordinationState_handleJoin voter voter_role candidate join_term voter_position)"
     using contract by simp
-  then show ?thesis using simulate_handle_join[OF contract_for_case] Java_Handle_Join by (auto simp: abstract_moves_def)
+  then show ?thesis using simulate_handle_join[OF contract_for_case] Java_CoordinationState_handleJoin by (auto simp: abstract_moves_def)
 next
-  case (Java_Handle_Client_Value leader new_term version new_value new_config previous_config)
+  case (Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config)
   then have contract_for_case:
     "action_contract
          initial_configuration
          state
-         (Java_Handle_Client_Value leader new_term version new_value new_config previous_config)"
+         (Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config)"
     using contract by simp
   from simulate_handle_client_value[OF contract_for_case]
   obtain next_abstract_state where
@@ -78,7 +78,7 @@ next
            \<or> abstract_model.transition initial_configuration abstract_state next_abstract_state)
           \<and> linked
                 initial_configuration
-                (java_call state (Java_Handle_Client_Value
+                (java_call state (Java_CoordinationState_handleClientValue
                                       leader
                                       new_term
                                       version
@@ -86,7 +86,7 @@ next
                                       new_config
                                       previous_config))
                 next_abstract_state
-          \<and> (java_call state (Java_Handle_Client_Value
+          \<and> (java_call state (Java_CoordinationState_handleClientValue
                                   leader
                                   new_term
                                   version
@@ -101,7 +101,7 @@ next
                                position_version = version
                              \<rparr>
                              \<and> tl new_history = publications_accepted abstract_state leader))
-          \<and> (java_call state (Java_Handle_Client_Value
+          \<and> (java_call state (Java_CoordinationState_handleClientValue
                                   leader
                                   new_term
                                   version
@@ -116,11 +116,11 @@ next
     using conjunct1[OF all] by (auto simp: abstract_moves_def)
   have linked_part:
     "linked initial_configuration (java_call state action) next_abstract_state"
-    unfolding Java_Handle_Client_Value using all by (rule conjunct2[THEN conjunct1])
+    unfolding Java_CoordinationState_handleClientValue using all by (rule conjunct2[THEN conjunct1])
   have stutter_part:
     "java_call state action = state \<longrightarrow>
      publications_sent next_abstract_state = publications_sent abstract_state"
-    unfolding Java_Handle_Client_Value using all
+    unfolding Java_CoordinationState_handleClientValue using all
     by (rule conjunct2[THEN conjunct2, THEN conjunct2])
   show ?thesis
   proof (rule exI[of _ next_abstract_state], intro conjI impI)
@@ -129,7 +129,7 @@ next
       by (rule linked_part)
   next
     assume "\<forall>leader new_term version new_value new_config previous_config.
-              action = Java_Handle_Client_Value
+              action = Java_CoordinationState_handleClientValue
                            leader
                            new_term
                            version
@@ -137,48 +137,48 @@ next
                            new_config
                            previous_config
               \<longrightarrow> java_call state action = state"
-    then have "java_call state action = state" using Java_Handle_Client_Value by blast
+    then have "java_call state action = state" using Java_CoordinationState_handleClientValue by blast
     then show "publications_sent next_abstract_state = publications_sent abstract_state"
       using stutter_part by (rule mp[rotated])
   qed
 next
-  case (Java_Handle_Publish_Request node request new_value)
+  case (Java_CoordinationState_handlePublishRequest node request new_value)
   then have contract_for_case:
     "action_contract
          initial_configuration
          state
-         (Java_Handle_Publish_Request node request new_value)"
+         (Java_CoordinationState_handlePublishRequest node request new_value)"
     using contract by simp
-  then show ?thesis using simulate_handle_publish_request[OF contract_for_case] Java_Handle_Publish_Request by (auto simp: abstract_moves_def)
+  then show ?thesis using simulate_handle_publish_request[OF contract_for_case] Java_CoordinationState_handlePublishRequest by (auto simp: abstract_moves_def)
 next
-  case (Java_Handle_Publish_Response voter voter_role leader position)
+  case (Java_CoordinationState_handlePublishResponse voter voter_role leader position)
   then have contract_for_case:
     "action_contract
          initial_configuration
          state
-         (Java_Handle_Publish_Response voter voter_role leader position)"
+         (Java_CoordinationState_handlePublishResponse voter voter_role leader position)"
     using contract by simp
-  then show ?thesis using simulate_handle_publish_response[OF contract_for_case] Java_Handle_Publish_Response by (auto simp: abstract_moves_def)
+  then show ?thesis using simulate_handle_publish_response[OF contract_for_case] Java_CoordinationState_handlePublishResponse by (auto simp: abstract_moves_def)
 next
-  case (Java_Handle_Commit node leader position)
+  case (Java_CoordinationState_handleCommit node leader position)
   then have contract_for_case:
-    "action_contract initial_configuration state (Java_Handle_Commit node leader position)"
+    "action_contract initial_configuration state (Java_CoordinationState_handleCommit node leader position)"
     using contract by simp
-  then show ?thesis using simulate_handle_commit[OF contract_for_case] Java_Handle_Commit by (auto simp: abstract_moves_def)
+  then show ?thesis using simulate_handle_commit[OF contract_for_case] Java_CoordinationState_handleCommit by (auto simp: abstract_moves_def)
 next
-  case (Java_Restart node new_role paths)
+  case (Java_GatewayMetaState_start node new_role paths)
   then have contract_for_case:
-    "action_contract initial_configuration state (Java_Restart node new_role paths)"
+    "action_contract initial_configuration state (Java_GatewayMetaState_start node new_role paths)"
     using contract by simp
-  then show ?thesis using simulate_restart_node[OF contract_for_case copies] Java_Restart by (auto simp: abstract_moves_def)
+  then show ?thesis using simulate_restart_node[OF contract_for_case copies] Java_GatewayMetaState_start by (auto simp: abstract_moves_def)
 next
-  case (Java_Prepare_Commit inner)
+  case (Java_Writer_prepareCommit inner)
   then show ?thesis using plain by simp
 next
-  case (Java_Complete_Commit inner path)
+  case (Java_Writer_completeCommit inner path)
   then show ?thesis using plain by simp
 next
-  case (Java_Fail_Commit inner)
+  case (Java_Writer_completeCommit_fails inner)
   then show ?thesis using plain by simp
 next
   case (Java_Decommission node)
@@ -190,7 +190,7 @@ next
     then show "abstract_moves initial_configuration abstract_state abstract_state
                \<and> linked initial_configuration (java_call state action) abstract_state
                \<and> ((\<forall>leader new_term version new_value new_config previous_config.
-                     action = Java_Handle_Client_Value
+                     action = Java_CoordinationState_handleClientValue
                                   leader
                                   new_term
                                   version
@@ -201,23 +201,23 @@ next
       using Java_Decommission by (simp add: abstract_moves_def)
   qed
 next
-  case (Java_Claim_Persist node)
+  case (Java_AsyncPersistedState_doRun_claim node)
   then have contract_for_case:
-    "action_contract initial_configuration state (Java_Claim_Persist node)"
+    "action_contract initial_configuration state (Java_AsyncPersistedState_doRun_claim node)"
     using contract by simp
-  then show ?thesis using simulate_claim_persist[OF contract_for_case] Java_Claim_Persist by (auto simp: abstract_moves_def)
+  then show ?thesis using simulate_claim_persist[OF contract_for_case] Java_AsyncPersistedState_doRun_claim by (auto simp: abstract_moves_def)
 next
-  case (Java_Persist_Term node)
+  case (Java_AsyncPersistedState_doRun_setCurrentTerm node)
   then have contract_for_case:
-    "action_contract initial_configuration state (Java_Persist_Term node)"
+    "action_contract initial_configuration state (Java_AsyncPersistedState_doRun_setCurrentTerm node)"
     using contract by simp
-  then show ?thesis using simulate_persist_term[OF contract_for_case] Java_Persist_Term by (auto simp: abstract_moves_def)
+  then show ?thesis using simulate_persist_term[OF contract_for_case] Java_AsyncPersistedState_doRun_setCurrentTerm by (auto simp: abstract_moves_def)
 next
-  case (Java_Persist_State node)
+  case (Java_AsyncPersistedState_doRun_setLastAcceptedState node)
   then have contract_for_case:
-    "action_contract initial_configuration state (Java_Persist_State node)"
+    "action_contract initial_configuration state (Java_AsyncPersistedState_doRun_setLastAcceptedState node)"
     using contract by simp
-  then show ?thesis using simulate_persist_state[OF contract_for_case] Java_Persist_State by (auto simp: abstract_moves_def)
+  then show ?thesis using simulate_persist_state[OF contract_for_case] Java_AsyncPersistedState_doRun_setLastAcceptedState by (auto simp: abstract_moves_def)
 qed
 
 text \<open>
@@ -238,7 +238,7 @@ lemma simulate_return:
 proof -
   have plain_inner: "\<not> write_step inner" using inner_write by (cases inner) simp_all
   have not_publish: "\<forall>leader new_term version new_value new_config previous_config.
-                       inner = Java_Handle_Client_Value
+                       inner = Java_CoordinationState_handleClientValue
                                    leader
                                    new_term
                                    version
@@ -253,7 +253,7 @@ proof -
      \<and> linked initial_configuration (java_call state inner) abstract_after
      \<and> ((\<forall>leader new_term version new_value new_config previous_config.
            inner
-           = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<longrightarrow>
+           = Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config \<longrightarrow>
            java_call state inner = state) \<longrightarrow>
          publications_sent abstract_after = publications_sent abstract_state)"
     by (rule exE)
@@ -279,7 +279,7 @@ theorem simulate_call:
            abstract_moves initial_configuration abstract_state next_abstract_state
            \<and> linked initial_configuration (java_call state action) next_abstract_state
            \<and> ((\<forall>leader new_term version new_value new_config previous_config.
-                 action = Java_Handle_Client_Value
+                 action = Java_CoordinationState_handleClientValue
                               leader
                               new_term
                               version
@@ -309,10 +309,10 @@ next
   show ?thesis
     using step
   proof (cases rule: write_step_cases)
-    case (Java_Prepare_Commit inner)
+    case (Java_Writer_prepareCommit inner)
     from contract have inner_write: "write_action inner"
       and inner_contract: "action_contract initial_configuration state inner"
-      using Java_Prepare_Commit by simp_all
+      using Java_Writer_prepareCommit by simp_all
     from simulate_return[OF inner_write inner_contract copies, of "action_node inner"]
     obtain abstract_after where moves_after: "abstract_moves
                                                   initial_configuration
@@ -338,7 +338,7 @@ next
                           False
                   \<or> java_call state action
                     = java_with_write (java_call state inner) (action_node inner) None {} False"
-      using Java_Prepare_Commit by (auto simp: Let_def split: if_splits)
+      using Java_Writer_prepareCommit by (auto simp: Let_def split: if_splits)
     from result show ?thesis
     proof (elim disjE)
       assume "java_call state action = state"
@@ -356,13 +356,13 @@ next
       assume "java_call state action
               = java_with_write (java_call state inner) (action_node inner) None {} False"
       then show ?thesis
-        by (intro exI[of _ abstract_after]) (use moves_after linked_after sent_after Java_Prepare_Commit in simp)
+        by (intro exI[of _ abstract_after]) (use moves_after linked_after sent_after Java_Writer_prepareCommit in simp)
     qed
   next
-    case (Java_Complete_Commit inner path)
+    case (Java_Writer_completeCommit inner path)
     from contract have inner_write: "write_action inner"
       and inner_contract: "action_contract initial_configuration state inner"
-      using Java_Complete_Commit by simp_all
+      using Java_Writer_completeCommit by simp_all
     from simulate_return[OF inner_write inner_contract copies, of "action_node inner"]
     obtain abstract_after where moves_after: "abstract_moves
                                                   initial_configuration
@@ -400,7 +400,7 @@ next
                                   False)
                              (action_node inner)
                              written)"
-      using Java_Complete_Commit by (auto simp: Let_def split: if_splits)
+      using Java_Writer_completeCommit by (auto simp: Let_def split: if_splits)
     from result show ?thesis
     proof (elim disjE exE)
       assume "java_call state action = state"
@@ -429,11 +429,11 @@ next
                     written"
       then have "linked initial_configuration (java_call state action) abstract_after" using linked_after by simp
       then show ?thesis
-        by (intro exI[of _ abstract_after]) (use moves_after sent_after Java_Complete_Commit in simp)
+        by (intro exI[of _ abstract_after]) (use moves_after sent_after Java_Writer_completeCommit in simp)
     qed
   next
-    case (Java_Fail_Commit inner)
-    show ?thesis by (rule stutter) (use Java_Fail_Commit in \<open>auto simp: Let_def split: if_splits\<close>)
+    case (Java_Writer_completeCommit_fails inner)
+    show ?thesis by (rule stutter) (use Java_Writer_completeCommit_fails in \<open>auto simp: Let_def split: if_splits\<close>)
   qed
 qed
 

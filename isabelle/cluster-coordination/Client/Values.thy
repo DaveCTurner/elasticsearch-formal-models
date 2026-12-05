@@ -468,38 +468,38 @@ next
     using ok unfolding values_published_def by blast
   show ?thesis
   proof (cases action)
-    case (Java_Set_Initial_State node initial_position new_value initial_accepted_config initial_committed_config)
+    case (Java_CoordinationState_setInitialState node initial_position new_value initial_accepted_config initial_committed_config)
     then have "position_term initial_position = 0" "new_value = initial_value"
       using contract by (auto simp: Let_def)
-    then show ?thesis unfolding Java_Set_Initial_State java_call.simps Let_def
+    then show ?thesis unfolding Java_CoordinationState_setInitialState java_call.simps Let_def
       by (intro java_put_values[OF ok]; (simp add: held_pair_def published_pair_def | simp))
   next
-    case (Java_Handle_Start_Join voter candidate new_term)
-    show ?thesis unfolding Java_Handle_Start_Join java_call.simps Let_def
+    case (Java_CoordinationState_handleStartJoin voter candidate new_term)
+    show ?thesis unfolding Java_CoordinationState_handleStartJoin java_call.simps Let_def
       by (rule java_put_values[OF ok]; ((simp, rule held_pair_mono[OF old[THEN conjunct1]], blast+) | simp))
   next
-    case (Java_Handle_Join voter voter_role candidate join_term voter_position)
-    show ?thesis unfolding Java_Handle_Join java_call.simps Let_def
+    case (Java_CoordinationState_handleJoin voter voter_role candidate join_term voter_position)
+    show ?thesis unfolding Java_CoordinationState_handleJoin java_call.simps Let_def
       by (rule java_put_values[OF ok]; ((simp, rule held_pair_mono[OF old[THEN conjunct1]], blast+) | simp))
   next
-    case (Java_Handle_Client_Value leader new_term version new_value new_config previous_config)
-    show ?thesis unfolding Java_Handle_Client_Value java_call.simps Let_def
+    case (Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config)
+    show ?thesis unfolding Java_CoordinationState_handleClientValue java_call.simps Let_def
       by (rule java_put_values[OF ok]; ((simp, rule held_pair_mono[OF old[THEN conjunct1]], blast+) | simp))
   next
-    case (Java_Handle_Publish_Request node request new_value)
+    case (Java_CoordinationState_handlePublishRequest node request new_value)
     with contract obtain sender where message: "Publish_Msg
                                                     sender
                                                     (address_of state node)
                                                     request
                                                     new_value \<in> java_messages state" by auto
-    show ?thesis unfolding Java_Handle_Publish_Request java_call.simps Let_def
+    show ?thesis unfolding Java_CoordinationState_handlePublishRequest java_call.simps Let_def
       by (rule java_put_values[OF ok]; ((simp add: held_pair_def published_pair_def, blast intro: message) | simp))
   next
-    case (Java_Handle_Publish_Response voter voter_role leader position)
-    show ?thesis unfolding Java_Handle_Publish_Response java_call.simps Let_def
+    case (Java_CoordinationState_handlePublishResponse voter voter_role leader position)
+    show ?thesis unfolding Java_CoordinationState_handlePublishResponse java_call.simps Let_def
       by (rule java_put_values[OF ok]; ((simp split del: if_split, rule held_pair_mono[OF old[THEN conjunct1]], (rule Un_upper1 | assumption)+) | simp))
   next
-    case (Java_Handle_Commit node leader position)
+    case (Java_CoordinationState_handleCommit node leader position)
     let ?memory = "java_memory state node"
     let ?new = "queue_state (?memory\<lparr>last_committed_configuration := last_accepted_configuration ?memory\<rparr>)"
     have put: "\<And>condition. values_published (java_put state node condition ?new {})"
@@ -525,37 +525,37 @@ next
     show ?thesis
     proof (cases "startup_persisted ?memory")
       case None
-      then show ?thesis unfolding Java_Handle_Commit java_call.simps Let_def using put by simp
+      then show ?thesis unfolding Java_CoordinationState_handleCommit java_call.simps Let_def using put by simp
     next
       case (Some tp)
       then obtain t p where startup: "startup_persisted ?memory = Some (t, p)" by (cases tp) simp
       then show ?thesis
-        unfolding Java_Handle_Commit java_call.simps Let_def using put persist[OF startup] by (simp split: if_splits)
+        unfolding Java_CoordinationState_handleCommit java_call.simps Let_def using put persist[OF startup] by (simp split: if_splits)
     qed
   next
-    case (Java_Restart node new_role paths)
+    case (Java_GatewayMetaState_start node new_role paths)
     have "java_started state node \<longrightarrow> restart_paths_ok
                                         (java_copies state node)
                                         paths
                                         (java_disk state node)"
-      using contract unfolding Java_Restart by simp
+      using contract unfolding Java_GatewayMetaState_start by simp
     from restart_paths_ok_reads[OF this copies]
-    show ?thesis unfolding Java_Restart java_call.simps by (rule values_published_restart_reads[OF ok])
+    show ?thesis unfolding Java_GatewayMetaState_start java_call.simps by (rule values_published_restart_reads[OF ok])
   next
-    case (Java_Prepare_Commit inner)
+    case (Java_Writer_prepareCommit inner)
     then show ?thesis using plain by simp
   next
-    case (Java_Complete_Commit inner path)
+    case (Java_Writer_completeCommit inner path)
     then show ?thesis using plain by simp
   next
-    case (Java_Fail_Commit inner)
+    case (Java_Writer_completeCommit_fails inner)
     then show ?thesis using plain by simp
   next
     case (Java_Decommission node)
     show ?thesis unfolding Java_Decommission java_call.simps
       using ok by (auto simp: values_published_def java_started_def java_memory_def java_disk_def split: if_splits)
   next
-    case (Java_Claim_Persist node)
+    case (Java_AsyncPersistedState_doRun_claim node)
     show ?thesis
     proof (cases "java_started state node
                   \<and> node_role (java_memory state node) = Data_Only
@@ -564,7 +564,7 @@ next
                   \<and> (new_current_term_queued (java_memory state node) \<or> new_state_queued (java_memory state node))")
       case False
       have "java_call state action = state"
-        unfolding Java_Claim_Persist java_call.simps Let_def java_put_def by (rule if_not_P[OF False])
+        unfolding Java_AsyncPersistedState_doRun_claim java_call.simps Let_def java_put_def by (rule if_not_P[OF False])
       then show ?thesis using ok by simp
     next
       case True
@@ -597,19 +597,19 @@ next
                                                                  then Some (last_accepted_position (java_memory state node), last_accepted_value (java_memory state node))
                                                                  else None)
                                              \<rparr>)"
-        using True data unfolding Java_Claim_Persist java_call.simps Let_def java_put_def by simp
+        using True data unfolding Java_AsyncPersistedState_doRun_claim java_call.simps Let_def java_put_def by simp
       show ?thesis unfolding eq
         by (rule values_published_set[OF ok _ disk_pair]) (use memory_pair claim_pair in simp_all)
     qed
   next
-    case (Java_Persist_Term node)
+    case (Java_AsyncPersistedState_doRun_setCurrentTerm node)
     show ?thesis
     proof (cases "java_started state node
                   \<and> node_role (java_memory state node) = Data_Only
                   \<and> claimed_term (java_memory state node) \<noteq> None")
       case False
       have "java_call state action = state"
-        unfolding Java_Persist_Term java_call.simps Let_def java_persist_def by (rule if_not_P[OF False])
+        unfolding Java_AsyncPersistedState_doRun_setCurrentTerm java_call.simps Let_def java_persist_def by (rule if_not_P[OF False])
       then show ?thesis using ok by simp
     next
       case True
@@ -632,12 +632,12 @@ next
                                              node
                                              ((java_disk state node)\<lparr>disk_term := the (claimed_term (java_memory state node))\<rparr>)
                                              ((java_memory state node)\<lparr>claimed_term := None\<rparr>)"
-        using True unfolding Java_Persist_Term java_call.simps Let_def java_persist_def by simp
+        using True unfolding Java_AsyncPersistedState_doRun_setCurrentTerm java_call.simps Let_def java_persist_def by simp
       show ?thesis unfolding eq
         by (rule values_published_set[OF ok _ _ _]) (use pairs in simp_all)
     qed
   next
-    case (Java_Persist_State node)
+    case (Java_AsyncPersistedState_doRun_setLastAcceptedState node)
     show ?thesis
     proof (cases "java_started state node
                   \<and> node_role (java_memory state node) = Data_Only
@@ -645,7 +645,7 @@ next
                   \<and> claimed_state (java_memory state node) \<noteq> None")
       case False
       have "java_call state action = state"
-        unfolding Java_Persist_State java_call.simps Let_def java_persist_def by (rule if_not_P[OF False])
+        unfolding Java_AsyncPersistedState_doRun_setLastAcceptedState java_call.simps Let_def java_persist_def by (rule if_not_P[OF False])
       then show ?thesis using ok by simp
     next
       case True
@@ -670,7 +670,7 @@ next
                                                disk_committed_configuration := stale_config
                                              \<rparr>)
                                              ((java_memory state node)\<lparr>claimed_state := None\<rparr>)"
-        using True claimed unfolding Java_Persist_State java_call.simps Let_def java_persist_def by simp
+        using True claimed unfolding Java_AsyncPersistedState_doRun_setLastAcceptedState java_call.simps Let_def java_persist_def by simp
       show ?thesis unfolding eq
         by (rule values_published_set[OF ok]) (use pairs claimed in \<open>simp_all add: held_pair_def claim_pair_def\<close>)
     qed
@@ -726,12 +726,12 @@ next
     show ?thesis
       using step
     proof (cases rule: write_step_cases)
-      case (Java_Prepare_Commit inner)
+      case (Java_Writer_prepareCommit inner)
       from cc have inner_write: "write_action inner" and inner_contract: "action_contract
                                                                               initial_configuration
                                                                               state
                                                                               inner"
-        using Java_Prepare_Commit by simp_all
+        using Java_Writer_prepareCommit by simp_all
       have "values_published (java_with_write
                                   (java_call state inner)
                                   (action_node inner)
@@ -749,15 +749,15 @@ next
                              False
                      \<or> java_call state action
                        = java_with_write (java_call state inner) (action_node inner) None {} False"
-        using Java_Prepare_Commit by (auto simp: Let_def split: if_splits)
+        using Java_Writer_prepareCommit by (auto simp: Let_def split: if_splits)
       ultimately show ?thesis using ok by auto
     next
-      case (Java_Complete_Commit inner path)
+      case (Java_Writer_completeCommit inner path)
       from cc have inner_write: "write_action inner" and inner_contract: "action_contract
                                                                               initial_configuration
                                                                               state
                                                                               inner"
-        using Java_Complete_Commit by simp_all
+        using Java_Writer_completeCommit by simp_all
       have "values_published (java_with_write
                                   (java_call state inner)
                                   (action_node inner)
@@ -787,11 +787,11 @@ next
                                      False)
                                 (action_node inner)
                                 copies)"
-        using Java_Complete_Commit by (auto simp: Let_def split: if_splits)
+        using Java_Writer_completeCommit by (auto simp: Let_def split: if_splits)
       ultimately show ?thesis using ok by auto
     next
-      case (Java_Fail_Commit inner)
-      show ?thesis using ok unfolding Java_Fail_Commit java_call.simps Let_def by (simp split: if_splits)
+      case (Java_Writer_completeCommit_fails inner)
+      show ?thesis using ok unfolding Java_Writer_completeCommit_fails java_call.simps Let_def by (simp split: if_splits)
     qed
   qed
 qed
@@ -807,21 +807,21 @@ lemma call_messages_mono: "java_messages state \<subseteq> java_messages (java_c
 
 lemma call_no_publish_messages_plain:
   assumes not_publish: "\<And>leader new_term version new_value new_config previous_config.
-    action = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<Longrightarrow>
+    action = Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config \<Longrightarrow>
     java_call state action = state"
   assumes plain: "\<not> write_step action"
   assumes sent: "Publish_Msg sender destination request value \<in> java_messages (java_call state action)"
   shows "Publish_Msg sender destination request value \<in> java_messages state"
   using sent plain
 proof (cases action)
-  case (Java_Handle_Client_Value leader new_term version new_value new_config previous_config)
+  case (Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config)
   with not_publish have "java_call state action = state" by blast
   with sent show ?thesis by simp
 qed (auto simp: java_put_def java_persist_def java_restart_def Let_def split: if_splits option.splits prod.splits)
 
 lemma call_no_publish_messages:
   assumes not_publish: "\<And>leader new_term version new_value new_config previous_config.
-    action = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<Longrightarrow>
+    action = Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config \<Longrightarrow>
     java_call state action = state"
   assumes contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
                                                           initial_configuration
@@ -844,17 +844,17 @@ next
     show ?thesis
       using step
     proof (cases rule: write_step_cases)
-      case (Java_Prepare_Commit inner)
-      from contract_step have inner_write: "write_action inner" using Java_Prepare_Commit by simp
+      case (Java_Writer_prepareCommit inner)
+      from contract_step have inner_write: "write_action inner" using Java_Writer_prepareCommit by simp
       have plain_inner: "\<not> write_step inner" using inner_write by (cases inner) simp_all
       have not_publish_inner: "\<And>leader new_term version new_value new_config previous_config.
           inner
-          = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<Longrightarrow>
+          = Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config \<Longrightarrow>
           java_call state inner = state"
         using inner_write by (cases inner) simp_all
       have messages: "java_messages (java_call state action) = java_messages (java_call state inner)
                       \<or> java_messages (java_call state action) = java_messages state"
-        using Java_Prepare_Commit by (auto simp: Let_def split: if_splits)
+        using Java_Writer_prepareCommit by (auto simp: Let_def split: if_splits)
       then show ?thesis
       proof
         assume "java_messages (java_call state action) = java_messages (java_call state inner)"
@@ -867,17 +867,17 @@ next
         with sent show ?thesis by simp
       qed
     next
-      case (Java_Complete_Commit inner path)
-      from contract_step have inner_write: "write_action inner" using Java_Complete_Commit by simp
+      case (Java_Writer_completeCommit inner path)
+      from contract_step have inner_write: "write_action inner" using Java_Writer_completeCommit by simp
       have plain_inner: "\<not> write_step inner" using inner_write by (cases inner) simp_all
       have not_publish_inner: "\<And>leader new_term version new_value new_config previous_config.
           inner
-          = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<Longrightarrow>
+          = Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config \<Longrightarrow>
           java_call state inner = state"
         using inner_write by (cases inner) simp_all
       have messages: "java_messages (java_call state action) = java_messages (java_call state inner)
                       \<or> java_messages (java_call state action) = java_messages state"
-        using Java_Complete_Commit by (auto simp: Let_def split: if_splits)
+        using Java_Writer_completeCommit by (auto simp: Let_def split: if_splits)
       then show ?thesis
       proof
         assume "java_messages (java_call state action) = java_messages (java_call state inner)"
@@ -890,8 +890,8 @@ next
         with sent show ?thesis by simp
       qed
     next
-      case (Java_Fail_Commit inner)
-      with sent show ?thesis unfolding Java_Fail_Commit java_call.simps Let_def by (simp split: if_splits)
+      case (Java_Writer_completeCommit_fails inner)
+      with sent show ?thesis unfolding Java_Writer_completeCommit_fails java_call.simps Let_def by (simp split: if_splits)
     qed
   qed
 qed
@@ -902,7 +902,7 @@ text \<open>
 \<close>
 
 lemma call_client_value_messages:
-  assumes changed: "java_call state (Java_Handle_Client_Value
+  assumes changed: "java_call state (Java_CoordinationState_handleClientValue
                                          leader
                                          new_term
                                          version
@@ -911,7 +911,7 @@ lemma call_client_value_messages:
                                          previous_config)
     \<noteq> state"
   assumes message: "message \<in> java_messages (java_call state
-    (Java_Handle_Client_Value leader new_term version new_value new_config previous_config))"
+    (Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config))"
   shows "message \<in> java_messages state
          \<or> (\<exists>destination sender. message = Publish_Msg
                                                sender

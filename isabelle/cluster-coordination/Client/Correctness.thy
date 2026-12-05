@@ -157,7 +157,7 @@ text \<open>
 lemma register_call:
   assumes "service_reachable run"
   assumes "\<And>leader new_term version new_value new_config previous_config.
-    action = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<Longrightarrow>
+    action = Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config \<Longrightarrow>
     java_call (service_java run) action = service_java run"
   assumes "java_call (service_java run) action \<noteq> service_java run \<longrightarrow>
     caller_contract initial_configuration (service_java run) action"
@@ -182,7 +182,7 @@ text \<open>
 lemma register_publish:
   assumes "service_reachable run"
   assumes "action
-           = Java_Handle_Client_Value leader new_term version new_value new_config previous_config"
+           = Java_CoordinationState_handleClientValue leader new_term version new_value new_config previous_config"
   assumes "java_call (service_java run) action \<noteq> service_java run"
   assumes "caller_contract initial_configuration (service_java run) action"
   assumes "linked initial_configuration (java_call (service_java run) action) next_abstract"

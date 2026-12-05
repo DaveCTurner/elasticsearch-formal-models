@@ -15,7 +15,7 @@ lemma simulate_handle_client_value:
   assumes contract: "action_contract
                          initial_configuration
                          state
-                         (Java_Handle_Client_Value
+                         (Java_CoordinationState_handleClientValue
                               leader
                               new_term
                               version
@@ -29,7 +29,7 @@ lemma simulate_handle_client_value:
                                       next_abstract_state)
                                \<and> linked
                                      initial_configuration
-                                     (java_call state (Java_Handle_Client_Value
+                                     (java_call state (Java_CoordinationState_handleClientValue
                                                            leader
                                                            new_term
                                                            version
@@ -37,7 +37,7 @@ lemma simulate_handle_client_value:
                                                            new_config
                                                            previous_config))
                                      next_abstract_state
-                               \<and> (java_call state (Java_Handle_Client_Value
+                               \<and> (java_call state (Java_CoordinationState_handleClientValue
                                                        leader
                                                        new_term
                                                        version
@@ -53,7 +53,7 @@ lemma simulate_handle_client_value:
                                                         position_version = version
                                                       \<rparr>
                                                   \<and> tl new_history = publications_accepted abstract_state leader))
-                               \<and> (java_call state (Java_Handle_Client_Value
+                               \<and> (java_call state (Java_CoordinationState_handleClientValue
                                                        leader
                                                        new_term
                                                        version
@@ -63,7 +63,7 @@ lemma simulate_handle_client_value:
                                   =
                                    state \<longrightarrow>
                                    publications_sent next_abstract_state = publications_sent abstract_state)"
-proof (cases "java_call state (Java_Handle_Client_Value
+proof (cases "java_call state (Java_CoordinationState_handleClientValue
                                    leader
                                    new_term
                                    version
@@ -112,7 +112,7 @@ next
     by simp_all
   have abstract_term_matches: "new_term = current_term_of abstract_state leader"
     using term_matches node_linkD(1)[OF leader_link] by simp
-  have result: "java_call state (Java_Handle_Client_Value
+  have result: "java_call state (Java_CoordinationState_handleClientValue
                                      leader
                                      new_term
                                      version

@@ -21,7 +21,7 @@ lemma simulate_handle_publish_response:
   assumes contract: "action_contract
                          initial_configuration
                          state
-                         (Java_Handle_Publish_Response voter voter_role leader position)"
+                         (Java_CoordinationState_handlePublishResponse voter voter_role leader position)"
   shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state
                                 \<or> abstract_model.transition
                                       initial_configuration
@@ -29,7 +29,7 @@ lemma simulate_handle_publish_response:
                                       next_abstract_state)
                                \<and> linked
                                      initial_configuration
-                                     (java_call state (Java_Handle_Publish_Response
+                                     (java_call state (Java_CoordinationState_handlePublishResponse
                                                            voter
                                                            voter_role
                                                            leader
@@ -58,7 +58,7 @@ proof -
   show ?thesis
   proof (cases "election_won ?leader_state \<and> position = last_published_position ?leader_state")
     case False
-    have "java_call state (Java_Handle_Publish_Response voter voter_role leader position) = state"
+    have "java_call state (Java_CoordinationState_handlePublishResponse voter voter_role leader position) = state"
       unfolding java_call.simps Let_def by (rule java_put_rejected) (use False in simp)
     with link show ?thesis by (intro exI[of _ abstract_state]) simp
   next
@@ -77,7 +77,7 @@ proof -
                                                                                                          \<in> java_messages state
                                                                                                       \<and> publication_position request = position} else {}"
     let ?new_state = "(java_set state leader (disk_of ?new_leader_state) (?new_leader_state))\<lparr>java_messages := java_messages state \<union> ?new_messages\<rparr>"
-    have jc: "java_call state (Java_Handle_Publish_Response voter voter_role leader position) = ?new_state"
+    have jc: "java_call state (Java_CoordinationState_handlePublishResponse voter voter_role leader position) = ?new_state"
       using True master' leader_started by (simp add: Let_def java_put_def)
     have active: "abstract_model.active_leader abstract_state leader"
       using won node_linkD(3)[OF nl master] by simp
@@ -179,7 +179,7 @@ lemma simulate_handle_commit:
   assumes contract: "action_contract
                          initial_configuration
                          state
-                         (Java_Handle_Commit node leader position)"
+                         (Java_CoordinationState_handleCommit node leader position)"
   shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state
                                 \<or> abstract_model.transition
                                       initial_configuration
@@ -187,12 +187,12 @@ lemma simulate_handle_commit:
                                       next_abstract_state)
                                \<and> linked
                                      initial_configuration
-                                     (java_call state (Java_Handle_Commit node leader position))
+                                     (java_call state (Java_CoordinationState_handleCommit node leader position))
                                      next_abstract_state
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof (cases "java_started state node")
   case False
-  then have "java_call state (Java_Handle_Commit node leader position) = state"
+  then have "java_call state (Java_CoordinationState_handleCommit node leader position) = state"
     by (cases "startup_persisted (java_memory state node)")
        (auto simp: Let_def java_put_def java_persist_def split: prod.splits)
   with link show ?thesis by (intro exI[of _ abstract_state]) simp
@@ -209,7 +209,7 @@ next
   proof (cases "position_term position = current_term ?node_state
                 \<and> position = last_accepted_position ?node_state")
     case False
-    have "java_call state (Java_Handle_Commit node leader position) = state"
+    have "java_call state (Java_CoordinationState_handleCommit node leader position) = state"
       unfolding java_call.simps Let_def
       by (cases "startup_persisted ?node_state")
          (use False in \<open>auto simp: java_put_def java_persist_def split: prod.splits\<close>)
@@ -234,7 +234,7 @@ next
         using master by (simp add: queue_state_def)
       have master': "node_role ?new_node_state = Master_Eligible" using master by (simp add: ydef)
       let ?new_state = "java_set state node (disk_of ?new_node_state) (?new_node_state)"
-      have jc: "java_call state (Java_Handle_Commit node leader position) = ?new_state"
+      have jc: "java_call state (Java_CoordinationState_handleCommit node leader position) = ?new_state"
         unfolding java_call.simps Let_def
         by (cases "startup_persisted ?node_state")
            (use master in \<open>auto simp: java_persist_def split: prod.splits\<close>,
@@ -392,7 +392,7 @@ next
         let ?new_memory = "?new_node_state\<lparr>startup_persisted := None\<rparr>"
         have t0': "position_term (last_accepted_position ?node_state) = current_term ?node_state"
           using t0 position by metis
-        have jc: "java_call state (Java_Handle_Commit node leader position)
+        have jc: "java_call state (Java_CoordinationState_handleCommit node leader position)
                   = java_set state node (replaced_disk t p) ?new_memory"
           unfolding java_call.simps Let_def
           using started True t0' sp coord by (simp add: java_persist_def)
@@ -426,7 +426,7 @@ next
                         \<and> position = last_accepted_position ?node_state) ?new_node_state {}
                    = java_set state node (java_disk state node) ?new_node_state"
           by (subst java_put_accepted[OF started True]) (simp add: nonmaster fields)
-        have jc: "java_call state (Java_Handle_Commit node leader position)
+        have jc: "java_call state (Java_CoordinationState_handleCommit node leader position)
                   = java_set state node (java_disk state node) ?new_node_state"
         proof (cases "startup_persisted ?node_state")
           case None

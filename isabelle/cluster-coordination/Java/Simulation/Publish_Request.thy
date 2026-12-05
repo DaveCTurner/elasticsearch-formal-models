@@ -15,11 +15,11 @@ lemma publish_request_simulation:
   assumes contract: "action_contract
                          initial_configuration
                          state
-                         (Java_Handle_Publish_Request node request new_value)"
+                         (Java_CoordinationState_handlePublishRequest node request new_value)"
   shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
                                \<and> linked
                                      initial_configuration
-                                     (java_call state (Java_Handle_Publish_Request
+                                     (java_call state (Java_CoordinationState_handlePublishRequest
                                                            node
                                                            request
                                                            new_value))
@@ -50,7 +50,7 @@ next
   proof (cases ?cond)
     case False
     note neg = this
-    have "java_call state (Java_Handle_Publish_Request node request new_value) = state"
+    have "java_call state (Java_CoordinationState_handlePublishRequest node request new_value) = state"
       unfolding java_call.simps Let_def by (rule java_put_rejected) (use False in simp)
     then show ?thesis using link by (intro exI[of _ abstract_state]) simp
   next
@@ -62,7 +62,7 @@ next
     obtain base where history_sent: "request # base \<in> publications_sent abstract_state" and nonempty_configs: "publication_config request \<noteq> {}" "publication_previous_config request \<noteq> {}"
       using linkedD(3)[OF link sent] by auto
     have role': "node_role ?new_node_memory = node_role ?node_memory" by (simp add: queue_state_def)
-    have call_result: "java_call state (Java_Handle_Publish_Request node request new_value) =
+    have call_result: "java_call state (Java_CoordinationState_handlePublishRequest node request new_value) =
         (java_set
              state
              node
@@ -70,27 +70,27 @@ next
              ?new_node_memory)
           \<lparr>java_messages := java_messages state \<union> ?msgs\<rparr>"
       unfolding java_call.simps Let_def java_put_def by (rule if_P) (rule conjI[OF started True])
-    have same_mem: "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_memory (java_call state (Java_Handle_Publish_Request
+    have same_mem: "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_memory (java_call state (Java_CoordinationState_handlePublishRequest
                                                                                        node
                                                                                        request
                                                                                        new_value)) other_node
                                                      =
                                  java_memory state other_node"
       unfolding call_result by simp
-    have same_disk: "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_disk (java_call state (Java_Handle_Publish_Request
+    have same_disk: "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_disk (java_call state (Java_CoordinationState_handlePublishRequest
                                                                                       node
                                                                                       request
                                                                                       new_value)) other_node
                                                       =
                                   java_disk state other_node"
       unfolding call_result by simp
-    have memory_after: "java_memory (java_call state (Java_Handle_Publish_Request
+    have memory_after: "java_memory (java_call state (Java_CoordinationState_handlePublishRequest
                                                           node
                                                           request
                                                           new_value)) node
                         =
                          ?new_node_memory" unfolding call_result by simp
-    have messages_after: "java_messages (java_call state (Java_Handle_Publish_Request
+    have messages_after: "java_messages (java_call state (Java_CoordinationState_handlePublishRequest
                                                               node
                                                               request
                                                               new_value))
@@ -232,25 +232,25 @@ next
       have publish_votes_eq: "publish_votes ?updated_memory = publish_votes ?old_memory" by simp
       have frame': "\<And>other_node. other_node \<noteq> node \<Longrightarrow> node_frame abstract_state ?next_abstract_state other_node"
         unfolding node_frame_def abstract_model.active_leader_def by auto
-      have linked_after: "linked initial_configuration (java_call state (Java_Handle_Publish_Request
+      have linked_after: "linked initial_configuration (java_call state (Java_CoordinationState_handlePublishRequest
                                                                              node
                                                                              request
                                                                              new_value)) ?next_abstract_state"
       proof (rule link_update[OF link grow _ _ frame'])
-        show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_memory (java_call state (Java_Handle_Publish_Request
+        show "\<And>other_node. other_node \<noteq> node \<Longrightarrow> java_memory (java_call state (Java_CoordinationState_handlePublishRequest
                                                                                  node
                                                                                  request
                                                                                  new_value)) other_node
                                                =
                                                 java_memory state other_node
-                                               \<and> java_disk (java_call state (Java_Handle_Publish_Request
+                                               \<and> java_disk (java_call state (Java_CoordinationState_handlePublishRequest
                                                                                  node
                                                                                  request
                                                                                  new_value)) other_node
                                                  =
                                                   java_disk state other_node"
           using same_mem same_disk by blast
-        show "node_role (java_memory (java_call state (Java_Handle_Publish_Request
+        show "node_role (java_memory (java_call state (Java_CoordinationState_handlePublishRequest
                                                            node
                                                            request
                                                            new_value)) node)
@@ -260,73 +260,73 @@ next
                 initial_configuration
                 ?next_abstract_state
                 node
-                (java_memory (java_call state (Java_Handle_Publish_Request node request new_value)) node)"
+                (java_memory (java_call state (Java_CoordinationState_handlePublishRequest node request new_value)) node)"
           unfolding memory_after new_memory_eq by (intro impI new_link)
-        show "node_role (java_memory (java_call state (Java_Handle_Publish_Request
+        show "node_role (java_memory (java_call state (Java_CoordinationState_handlePublishRequest
                                                            node
                                                            request
                                                            new_value)) node)
               =
                Master_Eligible \<Longrightarrow>
-            java_disk (java_call state (Java_Handle_Publish_Request node request new_value)) node
-            = disk_of (java_memory (java_call state (Java_Handle_Publish_Request
+            java_disk (java_call state (Java_CoordinationState_handlePublishRequest node request new_value)) node
+            = disk_of (java_memory (java_call state (Java_CoordinationState_handlePublishRequest
                                                          node
                                                          request
                                                          new_value)) node)"
           unfolding call_result using master role' by (simp)
-        show "node_role (java_memory (java_call state (Java_Handle_Publish_Request
+        show "node_role (java_memory (java_call state (Java_CoordinationState_handlePublishRequest
                                                            node
                                                            request
                                                            new_value)) node)
               =
                Master_Eligible \<Longrightarrow>
-            \<forall>voter\<in>publish_votes (java_memory (java_call state (Java_Handle_Publish_Request
+            \<forall>voter\<in>publish_votes (java_memory (java_call state (Java_CoordinationState_handlePublishRequest
                                                                     node
                                                                     request
                                                                     new_value)) node).
               Response_Msg
                   voter
                   Master_Eligible
-                  (address_of (java_call state (Java_Handle_Publish_Request node request new_value)) node)
-                  (last_published_position (java_memory (java_call state (Java_Handle_Publish_Request
+                  (address_of (java_call state (Java_CoordinationState_handlePublishRequest node request new_value)) node)
+                  (last_published_position (java_memory (java_call state (Java_CoordinationState_handlePublishRequest
                                                                               node
                                                                               request
                                                                               new_value)) node))
-              \<in> java_messages (java_call state (Java_Handle_Publish_Request node request new_value))"
+              \<in> java_messages (java_call state (Java_CoordinationState_handlePublishRequest node request new_value))"
           unfolding memory_after new_memory_eq messages_after using linkedD(2)[OF link alive master] by simp
-        show "node_role (java_memory (java_call state (Java_Handle_Publish_Request
+        show "node_role (java_memory (java_call state (Java_CoordinationState_handlePublishRequest
                                                            node
                                                            request
                                                            new_value)) node)
               =
                Data_Only \<Longrightarrow>
-            memory_link ?next_abstract_state node (java_memory (java_call state (Java_Handle_Publish_Request
+            memory_link ?next_abstract_state node (java_memory (java_call state (Java_CoordinationState_handlePublishRequest
                                                                                      node
                                                                                      request
                                                                                      new_value)) node)"
           unfolding call_result using master role' by (simp)
-        show "node_role (java_memory (java_call state (Java_Handle_Publish_Request
+        show "node_role (java_memory (java_call state (Java_CoordinationState_handlePublishRequest
                                                            node
                                                            request
                                                            new_value)) node) \<noteq> Master_Eligible \<Longrightarrow>
-            \<not> election_won (java_memory (java_call state (Java_Handle_Publish_Request
+            \<not> election_won (java_memory (java_call state (Java_CoordinationState_handlePublishRequest
                                                               node
                                                               request
                                                               new_value)) node)
-            \<and> join_votes (java_memory (java_call state (Java_Handle_Publish_Request
+            \<and> join_votes (java_memory (java_call state (Java_CoordinationState_handlePublishRequest
                                                             node
                                                             request
                                                             new_value)) node)
               =
                {}
-            \<and> publish_votes (java_memory (java_call state (Java_Handle_Publish_Request
+            \<and> publish_votes (java_memory (java_call state (Java_CoordinationState_handlePublishRequest
                                                                node
                                                                request
                                                                new_value)) node)
               =
                {}"
           unfolding call_result using master role' by (simp)
-        show "node_role (java_memory (java_call state (Java_Handle_Publish_Request
+        show "node_role (java_memory (java_call state (Java_CoordinationState_handlePublishRequest
                                                            node
                                                            request
                                                            new_value)) node) \<noteq> Master_Eligible \<Longrightarrow>
@@ -334,29 +334,29 @@ next
                 initial_configuration
                 ?next_abstract_state
                 node
-                (java_memory (java_call state (Java_Handle_Publish_Request node request new_value)) node)
-                (java_disk (java_call state (Java_Handle_Publish_Request node request new_value)) node)"
+                (java_memory (java_call state (Java_CoordinationState_handlePublishRequest node request new_value)) node)
+                (java_disk (java_call state (Java_CoordinationState_handlePublishRequest node request new_value)) node)"
           unfolding call_result using master role' by (simp)
-        show "java_messages state \<subseteq> java_messages (java_call state (Java_Handle_Publish_Request
+        show "java_messages state \<subseteq> java_messages (java_call state (Java_CoordinationState_handlePublishRequest
                                                                         node
                                                                         request
                                                                         new_value))"
           unfolding messages_after by blast
-        show "\<And>message. message \<in> java_messages (java_call state (Java_Handle_Publish_Request
+        show "\<And>message. message \<in> java_messages (java_call state (Java_CoordinationState_handlePublishRequest
                                                                       node
                                                                       request
                                                                       new_value)) \<Longrightarrow>
             message \<notin> java_messages state \<Longrightarrow> wire_link ?next_abstract_state message"
           unfolding messages_after using response_wire_link msg_eq by auto
-        show "wire_unique (java_messages (java_call state (Java_Handle_Publish_Request
+        show "wire_unique (java_messages (java_call state (Java_CoordinationState_handlePublishRequest
                                                                node
                                                                request
                                                                new_value)))"
           unfolding messages_after by (rule unique)
         show "\<And>other_node. other_node \<noteq> node \<Longrightarrow>
-            java_node (java_call state (Java_Handle_Publish_Request node request new_value)) other_node = java_node state other_node"
+            java_node (java_call state (Java_CoordinationState_handlePublishRequest node request new_value)) other_node = java_node state other_node"
           unfolding call_result by simp
-        show "\<not> java_decommissioned (java_call state (Java_Handle_Publish_Request
+        show "\<not> java_decommissioned (java_call state (Java_CoordinationState_handlePublishRequest
                                                           node
                                                           request
                                                           new_value)) node"
@@ -365,7 +365,7 @@ next
       show ?thesis using steps linked_after by (intro exI[of _ ?next_abstract_state]) simp
     next
       case nonmaster: False
-      let ?after = "java_call state (Java_Handle_Publish_Request node request new_value)"
+      let ?after = "java_call state (Java_CoordinationState_handlePublishRequest node request new_value)"
       have positive_term: "0 < position_term (publication_position request)"
         using publication_positive[OF single_state.empty_history_unpublished_invariant[OF reach]
             single_state.published_terms_positive_invariant[OF reach] history_sent] by simp
@@ -479,11 +479,11 @@ lemma simulate_handle_publish_request:
   assumes "action_contract
                initial_configuration
                state
-               (Java_Handle_Publish_Request node request new_value)"
+               (Java_CoordinationState_handlePublishRequest node request new_value)"
   shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
                                \<and> linked
                                      initial_configuration
-                                     (java_call state (Java_Handle_Publish_Request
+                                     (java_call state (Java_CoordinationState_handlePublishRequest
                                                            node
                                                            request
                                                            new_value))

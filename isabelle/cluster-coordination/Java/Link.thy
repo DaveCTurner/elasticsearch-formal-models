@@ -1130,7 +1130,7 @@ text \<open>
   that it remembers are those on the disk. The position of its in-memory state is no later than its
   term.
 
-  The worker of a data node claims the term and the state that it writes (\<open>Java_Claim_Persist\<close>), so the
+  The worker of a data node claims the term and the state that it writes (\<open>Java_AsyncPersistedState_doRun_claim\<close>), so the
   disk also relates to the claims, which are snapshots of the in-memory state that the node has moved
   on from.
 

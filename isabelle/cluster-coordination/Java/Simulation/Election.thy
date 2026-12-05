@@ -31,7 +31,7 @@ lemma simulate_handle_start_join:
   assumes contract: "action_contract
                          initial_configuration
                          state
-                         (Java_Handle_Start_Join voter candidate new_term)"
+                         (Java_CoordinationState_handleStartJoin voter candidate new_term)"
   shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state
                                 \<or> abstract_model.transition
                                       initial_configuration
@@ -39,7 +39,7 @@ lemma simulate_handle_start_join:
                                       next_abstract_state)
                                \<and> linked
                                      initial_configuration
-                                     (java_call state (Java_Handle_Start_Join
+                                     (java_call state (Java_CoordinationState_handleStartJoin
                                                            voter
                                                            candidate
                                                            new_term))
@@ -79,7 +79,7 @@ next
     proof (cases "node_role ?voter_state = Master_Eligible")
       case True
       have unqueued: "?new_voter_state = ?joined_voter_state" using True by (simp add: queue_term_def)
-      have call_result: "java_call state (Java_Handle_Start_Join voter candidate new_term) =
+      have call_result: "java_call state (Java_CoordinationState_handleStartJoin voter candidate new_term) =
           (java_set state voter (disk_of ?joined_voter_state) (?joined_voter_state))\<lparr>java_messages := insert ?join_message (java_messages state)\<rparr>"
         using newer_term True started by (simp add: java_put_def Let_def queue_term_def)
       let ?next_abstract_state = "abstract_state\<lparr>
@@ -127,7 +127,7 @@ next
       then show ?thesis using step call_result by (intro exI[of _ ?next_abstract_state]) simp
     next
       case False
-      have call_result: "java_call state (Java_Handle_Start_Join voter candidate new_term) =
+      have call_result: "java_call state (Java_CoordinationState_handleStartJoin voter candidate new_term) =
           (java_set state voter (java_disk state voter) (?new_voter_state))\<lparr>java_messages := insert ?join_message (java_messages state)\<rparr>"
         using newer_term False new_role started by (simp add: java_put_def Let_def)
       let ?messages_after = "insert ?join_message (java_messages state)"
@@ -212,7 +212,7 @@ lemma simulate_handle_join:
   assumes contract: "action_contract
                          initial_configuration
                          state
-                         (Java_Handle_Join voter voter_role candidate join_term voter_position)"
+                         (Java_CoordinationState_handleJoin voter voter_role candidate join_term voter_position)"
   shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state
                                 \<or> abstract_model.transition
                                       initial_configuration
@@ -220,7 +220,7 @@ lemma simulate_handle_join:
                                       next_abstract_state)
                                \<and> linked
                                      initial_configuration
-                                     (java_call state (Java_Handle_Join
+                                     (java_call state (Java_CoordinationState_handleJoin
                                                            voter
                                                            voter_role
                                                            candidate
@@ -255,7 +255,7 @@ proof -
   show ?thesis
   proof (cases ?join_guard)
     case False
-    have "java_call state (Java_Handle_Join voter voter_role candidate join_term voter_position) = state"
+    have "java_call state (Java_CoordinationState_handleJoin voter voter_role candidate join_term voter_position) = state"
       unfolding java_call.simps Let_def by (rule java_put_rejected) (use False in simp)
     then show ?thesis using link by (intro exI[of _ abstract_state]) simp
   next
@@ -302,7 +302,7 @@ proof -
       case False
       then have won: "?won = election_won ?candidate_state" using retained by blast
       let ?new_candidate_state = "?candidate_state\<lparr>join_votes := ?new_votes\<rparr>"
-      have call_result: "java_call state (Java_Handle_Join
+      have call_result: "java_call state (Java_CoordinationState_handleJoin
                                               voter
                                               voter_role
                                               candidate
@@ -415,7 +415,7 @@ proof -
         election_won           := True,
         last_published_version := position_version (last_accepted_position ?candidate_state)
       \<rparr>"
-      have call_result: "java_call state (Java_Handle_Join
+      have call_result: "java_call state (Java_CoordinationState_handleJoin
                                               voter
                                               voter_role
                                               candidate

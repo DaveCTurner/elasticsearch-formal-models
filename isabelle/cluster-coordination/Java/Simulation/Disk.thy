@@ -856,7 +856,7 @@ lemma simulate_set_initial_state:
   assumes contract: "action_contract
                          initial_configuration
                          state
-                         (Java_Set_Initial_State
+                         (Java_CoordinationState_setInitialState
                               node
                               initial_position
                               new_value
@@ -869,7 +869,7 @@ lemma simulate_set_initial_state:
                                       next_abstract_state)
                                \<and> linked
                                      initial_configuration
-                                     (java_call state (Java_Set_Initial_State
+                                     (java_call state (Java_CoordinationState_setInitialState
                                                            node
                                                            initial_position
                                                            new_value
@@ -879,7 +879,7 @@ lemma simulate_set_initial_state:
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof (cases "last_accepted_configuration (java_memory state node) = {}")
   case False
-  then have "java_call state (Java_Set_Initial_State
+  then have "java_call state (Java_CoordinationState_setInitialState
                                   node
                                   initial_position
                                   new_value
@@ -903,7 +903,7 @@ next
     by (simp_all add: Let_def)
   have started: "java_started state node" by (rule java_started_of_role) (simp add: master)
   then have alive: "\<not> java_decommissioned state node" by simp
-  have call_result: "java_call state (Java_Set_Initial_State
+  have call_result: "java_call state (Java_CoordinationState_setInitialState
                                           node
                                           initial_position
                                           new_value
@@ -926,7 +926,7 @@ next
   qed
   have "linked
             initial_configuration
-            (java_call state (Java_Set_Initial_State
+            (java_call state (Java_CoordinationState_setInitialState
                                   node
                                   initial_position
                                   new_value
@@ -1493,12 +1493,12 @@ text \<open>
 \<close>
 
 lemma simulate_restart_node:
-  assumes contract: "action_contract initial_configuration state (Java_Restart node new_role paths)"
+  assumes contract: "action_contract initial_configuration state (Java_GatewayMetaState_start node new_role paths)"
   assumes copies: "copies_ok initial_configuration state"
   shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
                                \<and> linked
                                      initial_configuration
-                                     (java_call state (Java_Restart node new_role paths))
+                                     (java_call state (Java_GatewayMetaState_start node new_role paths))
                                      next_abstract_state
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof -
@@ -1527,7 +1527,7 @@ text \<open>
 \<close>
 
 lemma simulate_claim_persist:
-  assumes contract: "action_contract initial_configuration state (Java_Claim_Persist node)"
+  assumes contract: "action_contract initial_configuration state (Java_AsyncPersistedState_doRun_claim node)"
   shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state
                                 \<or> abstract_model.transition
                                       initial_configuration
@@ -1535,7 +1535,7 @@ lemma simulate_claim_persist:
                                       next_abstract_state)
                                \<and> linked
                                      initial_configuration
-                                     (java_call state (Java_Claim_Persist node))
+                                     (java_call state (Java_AsyncPersistedState_doRun_claim node))
                                      next_abstract_state
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof (cases "node_role (java_memory state node) = Data_Only
@@ -1543,7 +1543,7 @@ proof (cases "node_role (java_memory state node) = Data_Only
               \<and> claimed_state (java_memory state node) = None
               \<and> (new_current_term_queued (java_memory state node) \<or> new_state_queued (java_memory state node))")
   case False
-  have "java_call state (Java_Claim_Persist node) = state"
+  have "java_call state (Java_AsyncPersistedState_doRun_claim node) = state"
     unfolding java_call.simps Let_def by (rule java_put_rejected) (use False in simp)
   then show ?thesis using link by (intro exI[of _ abstract_state]) simp
 next
@@ -1562,7 +1562,7 @@ next
   have not_master: "node_role ?memory_state \<noteq> Master_Eligible" using data by simp
   have started: "java_started state node" by (rule java_started_of_role) (simp add: data)
   then have alive: "\<not> java_decommissioned state node" by simp
-  obtain new_state where new_state_def: "new_state = java_call state (Java_Claim_Persist node)" by simp
+  obtain new_state where new_state_def: "new_state = java_call state (Java_AsyncPersistedState_doRun_claim node)" by simp
   have new_state_eq: "new_state = java_set state node (java_disk state node) (?new_memory_state)"
     using True started new_state_def by (simp add: java_put_def Let_def)
   have memory_link_old: "memory_link abstract_state node ?memory_state" by (rule linkedD(6)[OF link alive data])
@@ -1648,7 +1648,7 @@ next
 qed
 
 lemma simulate_persist_term:
-  assumes contract: "action_contract initial_configuration state (Java_Persist_Term node)"
+  assumes contract: "action_contract initial_configuration state (Java_AsyncPersistedState_doRun_setCurrentTerm node)"
   shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state
                                 \<or> abstract_model.transition
                                       initial_configuration
@@ -1656,13 +1656,13 @@ lemma simulate_persist_term:
                                       next_abstract_state)
                                \<and> linked
                                      initial_configuration
-                                     (java_call state (Java_Persist_Term node))
+                                     (java_call state (Java_AsyncPersistedState_doRun_setCurrentTerm node))
                                      next_abstract_state
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof (cases "node_role (java_memory state node) = Data_Only
               \<and> claimed_term (java_memory state node) \<noteq> None")
   case False
-  then have "java_call state (Java_Persist_Term node) = state" using False by (auto simp: java_persist_def Let_def)
+  then have "java_call state (Java_AsyncPersistedState_doRun_setCurrentTerm node) = state" using False by (auto simp: java_persist_def Let_def)
   then show ?thesis using link by (intro exI[of _ abstract_state]) simp
 next
   case True
@@ -1674,7 +1674,7 @@ next
   have not_master: "node_role ?memory_state \<noteq> Master_Eligible" using data by simp
   have started: "java_started state node" by (rule java_started_of_role) (simp add: data)
   then have alive: "\<not> java_decommissioned state node" by simp
-  obtain new_state where new_state_def: "new_state = java_call state (Java_Persist_Term node)" by simp
+  obtain new_state where new_state_def: "new_state = java_call state (Java_AsyncPersistedState_doRun_setCurrentTerm node)" by simp
   have new_state_eq: "new_state = java_set state node ?new_disk ?new_memory_state"
     using True claimed started new_state_def by (simp add: java_persist_def Let_def)
   have memory_link_old: "memory_link abstract_state node ?memory_state" by (rule linkedD(6)[OF link alive data])
@@ -1760,7 +1760,7 @@ next
 qed
 
 lemma simulate_persist_state:
-  assumes contract: "action_contract initial_configuration state (Java_Persist_State node)"
+  assumes contract: "action_contract initial_configuration state (Java_AsyncPersistedState_doRun_setLastAcceptedState node)"
   shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state
                                 \<or> abstract_model.transition
                                       initial_configuration
@@ -1768,14 +1768,14 @@ lemma simulate_persist_state:
                                       next_abstract_state)
                                \<and> linked
                                      initial_configuration
-                                     (java_call state (Java_Persist_State node))
+                                     (java_call state (Java_AsyncPersistedState_doRun_setLastAcceptedState node))
                                      next_abstract_state
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
 proof (cases "node_role (java_memory state node) = Data_Only
               \<and> claimed_term (java_memory state node) = None
               \<and> claimed_state (java_memory state node) \<noteq> None")
   case False
-  then have "java_call state (Java_Persist_State node) = state" using False by (auto simp: java_persist_def Let_def)
+  then have "java_call state (Java_AsyncPersistedState_doRun_setLastAcceptedState node) = state" using False by (auto simp: java_persist_def Let_def)
   then show ?thesis using link by (intro exI[of _ abstract_state]) simp
 next
   case True
@@ -1793,7 +1793,7 @@ next
   have not_master: "node_role ?memory_state \<noteq> Master_Eligible" using data by simp
   have started: "java_started state node" by (rule java_started_of_role) (simp add: data)
   then have alive: "\<not> java_decommissioned state node" by simp
-  obtain new_state where new_state_def: "new_state = java_call state (Java_Persist_State node)" by simp
+  obtain new_state where new_state_def: "new_state = java_call state (Java_AsyncPersistedState_doRun_setLastAcceptedState node)" by simp
   have new_state_eq: "new_state = java_set state node ?new_disk ?new_memory_state"
     using True claimed started new_state_def by (simp add: java_persist_def Let_def)
   have memory_link_old: "memory_link abstract_state node ?memory_state" by (rule linkedD(6)[OF link alive data])
