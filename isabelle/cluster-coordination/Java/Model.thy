@@ -634,23 +634,55 @@ definition read_disk :: "path_store \<Rightarrow> data_path set \<Rightarrow> no
 
 text \<open>
   \<^bold>\<open>What the caller must preserve when it changes the paths of a node.\<close> The operator can remove paths, which keep
-  what they held, and add paths, which may hold nothing or an older copy. The model needs the paths that a restart
-  reads to hold the disk that the node last acknowledged and nothing newer, which is what the node's own writes
-  produce, so \<open>restart_paths_ok store paths acked\<close> says so: some path holds \<open>acked\<close>, and every other copy
-  is strictly earlier in the order of copies, and not ahead in term. Removing every path that holds \<open>acked\<close>
-  loses what the node acknowledged, and a path that holds a copy that is ahead of \<open>acked\<close> is a failed write that is
-  read after the node has acknowledged other writes: neither is covered by the model.
+  what they held, and add paths, which may hold nothing, an older copy, or a copy that the node's own writes could
+  have produced. \<open>restart_paths_ok messages store paths acked\<close> says so: some path holds \<open>acked\<close>, the disk that the
+  node last acknowledged, and every other copy is one of the following.
+
+  \<^item> It is strictly earlier in the order of copies, and not ahead in term.
+  \<^item> It is \<open>acked\<close> with a later term (\<open>term_successor\<close>): what a vote leaves behind.
+  \<^item> It is the disk that accepting a publish request in the term of \<open>acked\<close> makes (\<open>publish_successor\<close>), for a
+    request that was sent, from a position after the position of \<open>acked\<close>. This is what a write that failed after
+    it reached the path leaves behind, if the path was left out of a restart and is brought back.
+
+  A restart that reads such a copy is where the node would be if the write had succeeded: the abstract node
+  catches up with it, as it does with the disk of a node that is not master-eligible. The caller may not remove every
+  path that holds \<open>acked\<close>, which loses what the node acknowledged, or add a copy that is ahead of \<open>acked\<close> in any
+  other way: the model does not follow it. Which write left a copy is not tracked, only that it is one that a
+  write could have left: commits and the initial state are not covered.
 
   \<open>crash_paths_ok store paths acked written\<close> is the same for a restart after a write that failed having
   reached some paths. The paths hold \<open>acked\<close>, the disk \<open>written\<close> that the write was making, or
   something that is earlier than both, and at least one of them holds \<open>acked\<close> or \<open>written\<close>.
 \<close>
 
-definition restart_paths_ok :: "path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state \<Rightarrow> bool" where
-  "restart_paths_ok store paths acked \<longleftrightarrow>
+definition term_successor :: "node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+  "term_successor acked copy \<longleftrightarrow>
+    disk_term acked < disk_term copy \<and> copy = acked\<lparr>disk_term := disk_term copy\<rparr>"
+
+definition publish_successor :: "message set \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+  "publish_successor messages acked copy \<longleftrightarrow>
+    (\<exists>sender destination request value.
+       Publish_Msg sender destination request value \<in> messages
+       \<and> position_term (publication_position request) = disk_term acked
+       \<and> \<not> (position_term (publication_position request) = position_term (disk_position acked)
+            \<and> position_version (publication_position request) \<le> position_version (disk_position acked))
+       \<and> copy = \<lparr>
+         disk_term                    = disk_term acked,
+         disk_position                = publication_position request,
+         disk_value                   = value,
+         disk_accepted_configuration  = publication_config request,
+         disk_committed_configuration = publication_previous_config request
+       \<rparr>)"
+
+definition restart_paths_ok ::
+  "message set \<Rightarrow> path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+  "restart_paths_ok messages store paths acked \<longleftrightarrow>
     (\<exists>path\<in>paths. store path = Some acked)
     \<and> (\<forall>path\<in>paths. \<forall>copy. store path = Some copy \<longrightarrow>
-         copy = acked \<or> (disk_rank copy < disk_rank acked \<and> disk_term copy \<le> disk_term acked))"
+         copy = acked
+         \<or> (disk_rank copy < disk_rank acked \<and> disk_term copy \<le> disk_term acked)
+         \<or> term_successor acked copy
+         \<or> publish_successor messages acked copy)"
 
 definition crash_paths_ok ::
   "path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
@@ -662,32 +694,50 @@ definition crash_paths_ok ::
          \<or> (disk_rank copy < disk_rank acked \<and> disk_rank copy < disk_rank written))"
 
 lemma restart_paths_ok_read:
-  assumes ok: "restart_paths_ok store paths acked"
-  shows "restart_read store paths acked"
-    and "restart_read store paths disk \<Longrightarrow> disk = acked"
-    and "read_disk store paths = acked"
+  assumes ok: "restart_paths_ok messages store paths acked"
+  assumes read: "restart_read store paths disk"
+  shows "disk = acked \<or> term_successor acked disk \<or> publish_successor messages acked disk"
 proof -
   from ok obtain home where home: "home \<in> paths" "store home = Some acked" unfolding restart_paths_ok_def by blast
   then have acked_in: "acked \<in> path_copies store paths" unfolding path_copies_def by blast
-  have bounds: "\<And>other. other \<in> path_copies store paths \<Longrightarrow>
-      other = acked \<or> (disk_rank other < disk_rank acked \<and> disk_term other \<le> disk_term acked)"
-    using ok unfolding restart_paths_ok_def path_copies_def by blast
-  show reads: "restart_read store paths acked"
-    unfolding restart_read_def
-  proof (intro disjI2 conjI ballI)
-    show "acked \<in> path_copies store paths" by (rule acked_in)
-    fix other assume "other \<in> path_copies store paths"
-    from bounds[OF this] show "disk_rank other \<le> disk_rank acked" "disk_term other \<le> disk_term acked" by auto
-  qed
-  have unique: "restart_read store paths disk \<Longrightarrow> disk = acked" for disk
-  proof -
-    assume "restart_read store paths disk"
-    then have "disk \<in> path_copies store paths" and "disk_rank acked \<le> disk_rank disk"
-      using acked_in unfolding restart_read_def by auto
-    with bounds[of disk] show "disk = acked" by auto
-  qed
-  show "restart_read store paths disk \<Longrightarrow> disk = acked" by (rule unique)
-  show "read_disk store paths = acked" unfolding read_disk_def by (rule some_equality[of "restart_read store paths" acked, OF reads unique])
+  from read acked_in have disk_in: "disk \<in> path_copies store paths" and ge: "disk_rank acked \<le> disk_rank disk"
+    unfolding restart_read_def by auto
+  from disk_in obtain path where "path \<in> paths" "store path = Some disk" unfolding path_copies_def by blast
+  with ok have "disk = acked
+                \<or> (disk_rank disk < disk_rank acked \<and> disk_term disk \<le> disk_term acked)
+                \<or> term_successor acked disk
+                \<or> publish_successor messages acked disk"
+    unfolding restart_paths_ok_def by blast
+  with ge show ?thesis by auto
+qed
+
+lemma restart_paths_ok_reads:
+  assumes ok: "java_started state node \<longrightarrow> restart_paths_ok
+                                             (java_messages state)
+                                             (java_copies state node)
+                                             paths
+                                             (java_disk state node)"
+  shows "java_started state node \<longrightarrow> (\<exists>disk. restart_read (java_copies state node) paths disk) \<longrightarrow>
+           read_disk (java_copies state node) paths = java_disk state node
+           \<or> term_successor (java_disk state node) (read_disk (java_copies state node) paths)
+           \<or> publish_successor
+                 (java_messages state)
+                 (java_disk state node)
+                 (read_disk (java_copies state node) paths)"
+proof (intro impI)
+  assume started: "java_started state node" and readable: "\<exists>disk. restart_read
+                                                                      (java_copies state node)
+                                                                      paths
+                                                                      disk"
+  have "restart_read (java_copies state node) paths (read_disk (java_copies state node) paths)"
+    using readable unfolding read_disk_def by (rule someI_ex)
+  from restart_paths_ok_read[OF ok[rule_format, OF started] this]
+  show "read_disk (java_copies state node) paths = java_disk state node
+        \<or> term_successor (java_disk state node) (read_disk (java_copies state node) paths)
+        \<or> publish_successor
+              (java_messages state)
+              (java_disk state node)
+              (read_disk (java_copies state node) paths)" .
 qed
 
 lemma crash_paths_ok_read:
@@ -1252,6 +1302,7 @@ fun action_contract ::
             last_committed_configuration node_memory_state = last_accepted_configuration node_memory_state))"
 | "action_contract initial_configuration state (Java_Restart node new_role paths) =
     (java_started state node \<longrightarrow> restart_paths_ok
+                                   (java_messages state)
                                    (java_copies state node)
                                    paths
                                    (java_disk state node))"

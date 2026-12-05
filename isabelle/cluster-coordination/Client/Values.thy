@@ -314,9 +314,15 @@ text \<open>
   values published.
 \<close>
 
-lemma values_published_restart:
+lemma values_published_restart_reads:
   assumes ok: "values_published state"
-    and picks: "java_started state node \<longrightarrow> read_disk (java_copies state node) paths = java_disk state node"
+    and reads: "java_started state node \<longrightarrow> (\<exists>disk. restart_read (java_copies state node) paths disk) \<longrightarrow>
+                  read_disk (java_copies state node) paths = java_disk state node
+                  \<or> term_successor (java_disk state node) (read_disk (java_copies state node) paths)
+                  \<or> publish_successor
+                        (java_messages state)
+                        (java_disk state node)
+                        (read_disk (java_copies state node) paths)"
   shows "values_published (java_restart state node new_role paths)"
 proof (cases "java_decommissioned state node
               \<or> \<not> (\<exists>disk. restart_read (java_copies state node) paths disk)")
@@ -326,10 +332,7 @@ next
   case readable: False
   then have alive: "\<not> java_decommissioned state node"
     and readable_disk: "\<exists>disk. restart_read (java_copies state node) paths disk" by simp_all
-  have read_is: "read_disk (java_copies state node) paths
-                 = (if java_started state node then java_disk state node else empty_disk)"
-    using picks read_disk_unstarted[OF _ alive] by (cases "java_started state node") simp_all
-  let ?old_disk = "if java_started state node then java_disk state node else empty_disk"
+  let ?old_disk = "read_disk (java_copies state node) paths"
   have old: "java_started state node \<Longrightarrow> held_pair
                                            (java_messages state)
                                            (disk_position (java_disk state node))
@@ -341,14 +344,53 @@ next
                       (disk_position ?old_disk)
                       (disk_value ?old_disk)
                       (disk_accepted_configuration ?old_disk)"
-    using old by (cases "java_started state node") (auto simp: empty_disk_def held_pair_def published_pair_def)
+  proof (cases "java_started state node")
+    case unstarted: False
+    have "?old_disk = empty_disk" by (rule read_disk_unstarted[OF unstarted alive])
+    then show ?thesis by (simp add: empty_disk_def held_pair_def published_pair_def)
+  next
+    case started: True
+    from reads started readable_disk
+    have kinds: "?old_disk = java_disk state node
+                 \<or> term_successor (java_disk state node) ?old_disk
+                 \<or> publish_successor (java_messages state) (java_disk state node) ?old_disk" by simp
+    show ?thesis using kinds
+    proof (elim disjE)
+      assume "?old_disk = java_disk state node"
+      then show ?thesis using old[OF started] by simp
+    next
+      assume ts: "term_successor (java_disk state node) ?old_disk"
+      then obtain later where later_eq: "?old_disk = (java_disk state node)\<lparr>disk_term := later\<rparr>"
+        unfolding term_successor_def by metis
+      show ?thesis using old[OF started] by (simp add: later_eq)
+    next
+      assume ps: "publish_successor (java_messages state) (java_disk state node) ?old_disk"
+      then obtain sender destination request payload where
+        msg: "Publish_Msg sender destination request payload \<in> java_messages state"
+        and disk_eq: "?old_disk = \<lparr>
+          disk_term                    = disk_term (java_disk state node),
+          disk_position                = publication_position request,
+          disk_value                   = payload,
+          disk_accepted_configuration  = publication_config request,
+          disk_committed_configuration = publication_previous_config request
+        \<rparr>"
+        unfolding publish_successor_def by blast
+      show ?thesis unfolding disk_eq held_pair_def published_pair_def using msg by auto
+    qed
+  qed
   have eq: "java_restart state node new_role paths = java_start state node ?old_disk
       ((memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>) paths"
-    using alive readable_disk read_is by (simp add: java_restart_def Let_def)
+    using alive readable_disk by (simp add: java_restart_def Let_def)
   show ?thesis unfolding eq
     by (rule values_published_start[OF ok _ old_pair])
        (use old_pair in \<open>simp_all add: memory_of_disk_def\<close>)
 qed
+
+lemma values_published_restart:
+  assumes ok: "values_published state"
+    and picks: "java_started state node \<longrightarrow> read_disk (java_copies state node) paths = java_disk state node"
+  shows "values_published (java_restart state node new_role paths)"
+  by (rule values_published_restart_reads[OF ok]) (use picks in simp)
 
 lemma values_published_plain_call:
   assumes ok: "values_published state"
@@ -428,9 +470,14 @@ next
     qed
   next
     case (Java_Restart node new_role paths)
-    have "java_started state node \<longrightarrow> read_disk (java_copies state node) paths = java_disk state node"
-      using contract restart_paths_ok_read(3) unfolding Java_Restart by simp
-    then show ?thesis unfolding Java_Restart java_call.simps by (rule values_published_restart[OF ok])
+    have "java_started state node \<longrightarrow> restart_paths_ok
+                                        (java_messages state)
+                                        (java_copies state node)
+                                        paths
+                                        (java_disk state node)"
+      using contract unfolding Java_Restart by simp
+    from restart_paths_ok_reads[OF this]
+    show ?thesis unfolding Java_Restart java_call.simps by (rule values_published_restart_reads[OF ok])
   next
     case (Java_Prepare_Write inner)
     then show ?thesis using plain by simp
