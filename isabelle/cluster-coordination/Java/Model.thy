@@ -474,7 +474,9 @@ text \<open>
     that the node had. The first start of a node finds nothing on any path and reads an empty disk, which has the
     value \<open>initial_value\<close> and the zero position (see \<open>restart_read\<close>).
   \<^item> \<open>Java_Prepare_Write action\<close>, \<open>Java_Write_Path action path\<close> and \<open>Java_Fail_Write action\<close>: the steps of a
-    call \<open>action\<close> of a master-eligible node that writes its persisted state to its data paths (\<open>Writer.commit\<close>): the
+    call \<open>action\<close> of a node that writes its persisted state to its data paths (\<open>Writer.commit\<close>): a call of a
+    master-eligible node that writes its persisted state, the first commit of a coordinating-only node (which replaces its
+    disk), or a write of the worker of a data node that changes its disk. The
     writer prepares the commit on every path, which changes nothing that a restart reads, and then completes the commit on
     one path at a time, in any order. It keeps the paths that it has still to complete the commit on, each write removes
     one, and the call returns when there is none left. If completing a commit fails, after it has reached some paths and
@@ -692,12 +694,11 @@ text \<open>
   \<^item> The disk that applying a commit makes, for a commit that was sent for the accepted position of \<open>acked\<close>: the
     committed configuration becomes the accepted one.
   \<^item> The disk that bootstrapping makes, for a node that has no state yet: the initial value and configurations.
-  \<^item> A disk with stale configurations and the same normalized position as \<open>acked\<close>, if \<open>acked\<close> has stale
-    configurations, with a value that a worker could claim at its position (\<open>claim_pair\<close>). The paths of a node that
-    is not master-eligible can hold such disks, which differ from the acknowledged one in the value, and in the
-    version of a position at term zero: an old state of a worker, and the empty state that a coordinating-only node
-    replaces its disk with. The value of a disk with stale configurations is of no consequence: the node can never
-    win an election from it.
+  \<^item> The stale disk that a write of a node that is not master-eligible makes: a position that is not behind the position
+    of \<open>acked\<close>, in a term that \<open>acked\<close> has joined, with a value that a worker could claim at that position
+    (\<open>claim_pair\<close>), and the stale marker as both configurations. A worker of a data node writes such a disk when it
+    writes the state that it claimed, and a coordinating-only node when it replaces its disk with the empty state. The
+    value of a disk with stale configurations is of no consequence: the node can never win an election from it.
 
   A copy that a restart reads is simulated by the abstract node catching up with it (\<open>Disk\<close>), as it does with the disk of a
   node that is not master-eligible. The caller may not remove every path that holds the acknowledged disk, which loses
@@ -707,7 +708,8 @@ text \<open>
 text \<open>
   A value that a node can hold at a position: the initial value at a position of term zero, or the value of a publish
   request that was sent for the position (\<open>published_pair\<close>). A persistence worker claims a value that is
-  published, or the initial one (\<open>claim_pair\<close>), because it writes the stale configuration with it.
+  published, or the initial one at a position that was published (\<open>claim_pair\<close>), because it writes the stale
+  configuration with it.
 \<close>
 
 definition published_pair :: "message set \<Rightarrow> position \<Rightarrow> cluster_state \<Rightarrow> bool" where
@@ -716,9 +718,30 @@ definition published_pair :: "message set \<Rightarrow> position \<Rightarrow> c
     \<or> (\<exists>destination sender request. Publish_Msg sender destination request value \<in> messages
                                     \<and> publication_position request = position)"
 
+text \<open>
+  A position that a node can hold: the zero position of a term of zero, or the position of a publish request that was sent.
+\<close>
+
+definition published_position :: "message set \<Rightarrow> position \<Rightarrow> bool" where
+  "published_position messages position \<longleftrightarrow>
+    position_term position = 0
+    \<or> (\<exists>destination sender request value. Publish_Msg sender destination request value \<in> messages
+                                          \<and> publication_position request = position)"
+
 definition claim_pair :: "message set \<Rightarrow> position \<Rightarrow> cluster_state \<Rightarrow> bool" where
   "claim_pair messages position value \<longleftrightarrow> published_pair messages position value
-                                        \<or> value = initial_value"
+                                        \<or> (value = initial_value
+                                           \<and> published_position messages position)"
+
+lemma published_pair_position: "published_pair messages position value \<Longrightarrow> published_position messages position"
+  unfolding published_pair_def published_position_def by blast
+
+lemma claim_pair_position: "claim_pair messages position value \<Longrightarrow> published_position messages position"
+  unfolding claim_pair_def using published_pair_position by blast
+
+lemma published_position_mono:
+  "published_position messages position \<Longrightarrow> messages \<subseteq> more_messages \<Longrightarrow> published_position more_messages position"
+  unfolding published_position_def by blast
 
 definition ahead_base ::
   "config \<Rightarrow> message set \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
@@ -751,12 +774,16 @@ definition ahead_base ::
          disk_accepted_configuration  := initial_configuration,
          disk_committed_configuration := initial_configuration
        \<rparr>)
-    \<or> (disk_accepted_configuration acked = stale_config
-       \<and> disk_committed_configuration acked = stale_config
-       \<and> (\<exists>other_position other_value.
-              normalized other_position = normalized (disk_position acked)
-              \<and> claim_pair messages other_position other_value
-              \<and> base = acked\<lparr>disk_position := other_position, disk_value := other_value\<rparr>))"
+    \<or> (\<exists>other_position other_value.
+         position_term other_position \<le> disk_term acked
+         \<and> normalized (disk_position acked) \<le> normalized other_position
+         \<and> claim_pair messages other_position other_value
+         \<and> base = acked\<lparr>
+           disk_position                := other_position,
+           disk_value                   := other_value,
+           disk_accepted_configuration  := stale_config,
+           disk_committed_configuration := stale_config
+         \<rparr>)"
 
 definition ahead_any ::
   "config \<Rightarrow> message set \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
@@ -785,7 +812,8 @@ definition stale_step :: "node_disk_state \<Rightarrow> node_disk_state \<Righta
     disk_accepted_configuration next_disk = stale_config
     \<and> disk_committed_configuration next_disk = stale_config
     \<and> normalized (disk_position acked) \<le> normalized (disk_position next_disk)
-    \<and> disk_term acked \<le> disk_term next_disk"
+    \<and> disk_term acked \<le> disk_term next_disk
+    \<and> position_term (disk_position next_disk) \<le> disk_term next_disk"
 
 definition disk_step ::
   "config \<Rightarrow> message set \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
@@ -794,19 +822,26 @@ definition disk_step ::
 
 text \<open>
   \<^bold>\<open>What every path of a node can hold.\<close> A disk with the stale marker as its accepted configuration has it as its
-  committed one (\<open>disk_wf\<close>): no write makes a disk that does not. \<open>copies_ok initial_configuration state\<close> says that
-  every started node has such a disk, and that every copy that a path holds, whether the path is active or was left
+  committed one (\<open>disk_wf\<close>), and the term of its position is not later than its term: no write makes a disk that does not. \<open>copies_ok initial_configuration state\<close> says that
+  every started node has such a disk, and that a coordinating-only node that has not replaced its disk
+  remembers a position that was published, and that every copy that a path holds, whether the path is active or was left
   out of a restart, is strictly earlier than the acknowledged disk of the node in the order of copies, or is ahead of
   it in a way that a write of the node could have left (\<open>ahead_any\<close>). It holds in every reachable state
   (\<open>java_invariants\<close> in \<open>Refinement\<close>), so the contract of a restart does not have to ask for it.
 \<close>
 
 definition disk_wf :: "node_disk_state \<Rightarrow> bool" where
-  "disk_wf disk \<longleftrightarrow> disk_accepted_configuration disk = stale_config \<longrightarrow> disk_committed_configuration disk = stale_config"
+  "disk_wf disk \<longleftrightarrow>
+    (disk_accepted_configuration disk = stale_config \<longrightarrow> disk_committed_configuration disk = stale_config)
+    \<and> position_term (disk_position disk) \<le> disk_term disk"
 
 definition copies_ok :: "config \<Rightarrow> java_state \<Rightarrow> bool" where
   "copies_ok initial_configuration state \<longleftrightarrow>
-    (\<forall>node. java_started state node \<longrightarrow> disk_wf (java_disk state node))
+    (\<forall>node. java_started state node \<longrightarrow>
+       disk_wf (java_disk state node)
+       \<and> (\<forall>startup_term startup_position.
+             startup_persisted (java_memory state node) = Some (startup_term, startup_position) \<longrightarrow>
+             published_position (java_messages state) startup_position))
     \<and> (\<forall>node path copy. java_copies state node path = Some copy \<longrightarrow>
          disk_rank copy < disk_rank (java_disk state node)
          \<or> ahead_any initial_configuration (java_messages state) (java_disk state node) copy)"
@@ -988,7 +1023,19 @@ fun write_action :: "java_action \<Rightarrow> bool" where
 | "write_action (Java_Handle_Start_Join voter candidate new_term) = True"
 | "write_action (Java_Handle_Publish_Request node request new_value) = True"
 | "write_action (Java_Handle_Commit node leader position) = True"
+| "write_action (Java_Persist_Term node) = True"
+| "write_action (Java_Persist_State node) = True"
 | "write_action action = False"
+
+text \<open>
+  The calls of the worker of an \<open>AsyncPersistedState\<close> that write to the data paths. The worker does not hold the mutex
+  that the other calls of the node hold, so the node's other calls go on while it is writing.
+\<close>
+
+fun worker_action :: "java_action \<Rightarrow> bool" where
+  "worker_action (Java_Persist_Term node) = True"
+| "worker_action (Java_Persist_State node) = True"
+| "worker_action action = False"
 
 text \<open>
   \<open>write_step action\<close> says that \<open>action\<close> is a step of a write, or a restart in the middle of one. Every other action is
@@ -1242,7 +1289,8 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
      in if write_action action
            \<and> java_started state node
            \<and> java_pending state node = None
-           \<and> node_role (java_memory (java_call state action) node) = Master_Eligible
+           \<and> (node_role (java_memory (java_call state action) node) = Master_Eligible
+              \<or> java_disk (java_call state action) node \<noteq> java_disk state node)
            \<and> java_call state action \<noteq> state
         then (if java_active state node = {}
               then java_with_write (java_call state action) node None {} False
@@ -1299,8 +1347,11 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    flag is set and that the previous task has written everything that it claimed (so its claims
    are clear), says that a task is waiting and that the thread is free.
 
-   Not modelled: a write that fails, in which case the worker logs the exception, and the task ends
-   without writing what it still has to write. *)
+   The worker's writes to the data paths are made of steps, like those of a master-eligible node (see Java_Prepare_Write),
+   but the node goes on with its other calls while a worker writes, because the worker does not hold the mutex. A write
+   of the worker can fail part way through, as one of a master-eligible node can: the worker logs the exception and the
+   task ends without writing what it still has to write, and the writer (the same Writer of
+   LucenePersistedState) is poisoned as described there, so nothing writes the paths of the node until it restarts. *)
 | "java_call state (Java_Claim_Persist node) =
     (let node_memory_state = java_memory state node
      in java_put
@@ -1461,25 +1512,28 @@ fun action_contract ::
 | "action_contract initial_configuration state (Java_Persist_State node) = True"
 
 text \<open>
-  The steps of a write (see \<open>java_call\<close>). The call that a node is writing must respect \<open>action_contract\<close>, and
-  be a call that writes: it is a call of a master-eligible node. A node does nothing else while it is writing,
-  apart from failing (\<open>Java_Fail_Write\<close>) and restarting (\<open>Java_Restart\<close>), which may happen in any state and
-  has the contract \<open>restart_paths_ok\<close>. The node's calls that do not write go on after the writer has failed. The
-  calls that write are only made through the steps.
+  The steps of a write (see \<open>java_call\<close>). A call that writes the data paths of the node (a call of a master-eligible
+  node that writes its persisted state, the first commit of a coordinating-only node, which replaces its disk, and the
+  writes of the worker of a data node that change its disk) is made through the steps: the call that a node is writing
+  must respect \<open>action_contract\<close>, and be a call that writes. A node does nothing else while it is writing, apart
+  from failing (\<open>Java_Fail_Write\<close>) and restarting (\<open>Java_Restart\<close>), which may happen in any state and has the contract
+  \<open>restart_paths_ok\<close>, except that the node goes on with its other calls while its worker writes, which does not hold
+  the mutex. The node's calls that do not write go on after the writer has failed. The calls that write are only made
+  through the steps.
 \<close>
 
 fun caller_contract ::
   "config \<Rightarrow> java_state \<Rightarrow> java_action \<Rightarrow> bool" where
   "caller_contract initial_configuration state (Java_Prepare_Write action) =
     (write_action action
-     \<and> node_role (java_memory (java_call state action) (action_node action)) = Master_Eligible
+     \<and> (node_role (java_memory (java_call state action) (action_node action)) = Master_Eligible
+        \<or> java_disk (java_call state action) (action_node action) \<noteq> java_disk state (action_node action))
      \<and> java_pending state (action_node action) = None
      \<and> action_contract initial_configuration state action)"
 | "caller_contract initial_configuration state (Java_Write_Path action path) =
     (java_pending state (action_node action) = Some action
      \<and> \<not> java_failed state (action_node action)
      \<and> write_action action
-     \<and> node_role (java_memory state (action_node action)) = Master_Eligible
      \<and> action_contract initial_configuration state action)"
 | "caller_contract initial_configuration state (Java_Fail_Write action) =
     (java_pending state (action_node action) = Some action
@@ -1489,9 +1543,12 @@ fun caller_contract ::
    = action_contract initial_configuration state (Java_Restart node new_role paths)"
 | "caller_contract initial_configuration state action =
     (action_contract initial_configuration state action
-     \<and> (java_pending state (action_node action) = None \<or> java_failed state (action_node action))
+     \<and> (java_pending state (action_node action) = None
+        \<or> java_failed state (action_node action)
+        \<or> (\<exists>pending. java_pending state (action_node action) = Some pending \<and> worker_action pending))
      \<and> \<not> (write_action action
-          \<and> node_role (java_memory (java_call state action) (action_node action)) = Master_Eligible))"
+          \<and> (node_role (java_memory (java_call state action) (action_node action)) = Master_Eligible
+             \<or> java_disk (java_call state action) (action_node action) \<noteq> java_disk state (action_node action))))"
 
 lemma caller_contract_action:
   assumes "\<not> write_step action" "caller_contract initial_configuration state action"

@@ -5,14 +5,17 @@ linearizability. See the [shared Isabelle guide](../CLAUDE.md) for theory develo
 the jEdit MCP server and verification in jEdit.
 
 `Java/Model` gives each started node a set of data paths. A call that writes the persisted state of
-a master-eligible node is made of steps, as `Writer.commit` is: `Java_Prepare_Write` starts it,
+a node to its paths is made of steps, as `Writer.commit` is. That is a call of a master-eligible node that writes its
+persisted state, the first commit of a coordinating-only node (which replaces its disk), and the writes of the worker
+of a data node (`Java_Persist_Term` and `Java_Persist_State`) that change its disk. The worker does not hold the mutex,
+so the node's other calls go on while it writes; the other writers do hold it. The steps: `Java_Prepare_Write` starts it,
 `Java_Write_Path` writes one of the paths that the write has still to reach (in any order), and the call
 returns when it has written the last one, as `Writer.commit` does when it has completed the commit on every path.
 The node keeps those remaining paths (`java_remaining`), which start as its active paths. If the commit fails part way then `Java_Fail_Write`
 marks the writer as failed, and it then writes nothing until the node restarts. The model assumes a
 change to Elasticsearch for this, which the comment at `java_call` in `Java/Model` describes: today
 the writer is replaced by a new one, which hides what the failed write left. A node whose write is
-pending does nothing else, apart from failing and restarting, and a node whose write has failed goes
+pending (and whose writer holds the mutex) does nothing else, apart from failing and restarting, and a node whose write has failed goes
 on with the calls that do not write. A restart (`Java_Restart node role paths`) is possible at any time,
 whatever the node was doing: it drops any write in progress, reads the paths that it is given, keeps
 the best copy (`restart_read`) and writes it back to every one of them, so the set of paths can
@@ -21,7 +24,8 @@ Elasticsearch today throws a `CorruptStateException` (a change to `loadBestOnDis
 `restart_read`). A path can hold a copy that is ahead of the node's acknowledged disk, if a write of the node left it: a vote, the
 acceptance of a sent publish request, the application of a sent commit, bootstrapping, or, for a node that is not
 master-eligible, a stale state that differs only in the value or in the version of a position at term zero
-(`ahead_base`). The accepted publication may be of a term before the node's current term: in the abstract model,
+(`ahead_base`): the stale state that a worker or a coordinating-only node writes can reach some paths and not others.
+The accepted publication may be of a term before the node's current term: in the abstract model,
 accepting and responding to a publication are separate steps (`accept` and `respond` in `Abstract/State`), because a
 write can reach the disk without anyone seeing it, and be read back after the node has moved on to a later term. The
 abstract node then catches up with it (`catch_up_via`, `catch_up_lower` and `catch_up_commit` in

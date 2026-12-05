@@ -38,11 +38,11 @@ next
   show ?thesis unfolding ahead_base_def
     by (rule disjI2, rule disjI2, rule disjI2, rule disjI1) (use bootstrap in auto)
 next
-  case (stale_tie other_position other_value)
-  have mem: "claim_pair more_messages other_position other_value" using stale_tie(4) assms(2) by (rule claim_pair_mono)
+  case (stale_write other_position other_value)
+  have mem: "claim_pair more_messages other_position other_value" using stale_write(3) assms(2) by (rule claim_pair_mono)
   show ?thesis unfolding ahead_base_def
     by (rule disjI2, rule disjI2, rule disjI2, rule disjI2)
-       (use stale_tie mem in \<open>auto intro!: exI[where x = other_position] exI[where x = other_value]\<close>)
+       (use stale_write mem in \<open>auto intro!: exI[where x = other_position] exI[where x = other_value]\<close>)
 qed
 
 lemma ahead_any_mono:
@@ -65,8 +65,15 @@ lemma ahead_ok_ahead_any:
   shows "ahead_any initial_configuration messages acked copy"
   using assms unfolding ahead_ok_def ahead_any_def by blast
 
-lemma disk_wf_term[simp]: "disk_wf (disk\<lparr>disk_term := new_term\<rparr>) = disk_wf disk"
-  by (simp add: disk_wf_def)
+lemma disk_wf_term_up:
+  assumes "disk_wf disk" "disk_term disk \<le> new_term"
+  shows "disk_wf (disk\<lparr>disk_term := new_term\<rparr>)"
+  using assms unfolding disk_wf_def by (auto intro: order_trans)
+
+lemma ahead_base_term:
+  assumes "ahead_base initial_configuration messages acked base"
+  shows "disk_term base = disk_term acked"
+  using assms by (cases rule: ahead_base_cases) simp_all
 
 lemma disk_wf_ahead_base:
   assumes "disk_wf acked" "ahead_base initial_configuration messages acked base"
@@ -80,13 +87,13 @@ next
   then show ?thesis unfolding disk_wf_def by simp
 next
   case (commit leader destination commit_position)
-  then show ?thesis unfolding disk_wf_def by simp
+  then show ?thesis using assms(1) unfolding disk_wf_def by simp
 next
   case bootstrap
-  then show ?thesis unfolding disk_wf_def by simp
-next
-  case (stale_tie other_position other_value)
   then show ?thesis using assms(1) unfolding disk_wf_def by simp
+next
+  case (stale_write other_position other_value)
+  then show ?thesis unfolding disk_wf_def by simp
 qed
 
 lemma disk_wf_disk_step:
@@ -96,9 +103,12 @@ proof -
   from assms(2) show ?thesis unfolding disk_step_def
   proof
     assume "ahead_ok initial_configuration messages acked next_disk"
-    then obtain base later where "ahead_base initial_configuration messages acked base"
-      and "next_disk = base\<lparr>disk_term := later\<rparr>" unfolding ahead_ok_def by blast
-    with assms(1) show ?thesis by (auto dest: disk_wf_ahead_base)
+    then obtain base later where hb: "ahead_base initial_configuration messages acked base"
+      and le: "disk_term acked \<le> later" and next_eq: "next_disk = base\<lparr>disk_term := later\<rparr>"
+      unfolding ahead_ok_def by blast
+    have "disk_wf base" using assms(1) hb by (rule disk_wf_ahead_base)
+    moreover have "disk_term base = disk_term acked" using hb by (rule ahead_base_term)
+    ultimately show ?thesis using le next_eq unfolding disk_wf_def by simp
   next
     assume "stale_step acked next_disk"
     then show ?thesis unfolding stale_step_def disk_wf_def by simp
@@ -126,85 +136,122 @@ lemma copies_ok_with_write[simp]:
   "copies_ok initial_configuration (java_with_write state node pending remaining failed) = copies_ok initial_configuration state"
   unfolding copies_ok_def by simp
 
+lemma ahead_ok_published_position:
+  assumes "ahead_ok initial_configuration messages acked next_disk"
+  assumes "published_position messages (disk_position acked)"
+  shows "published_position messages (disk_position next_disk)"
+proof -
+  from assms(1) obtain base later where hb: "ahead_base initial_configuration messages acked base"
+    and next_eq: "next_disk = base\<lparr>disk_term := later\<rparr>"
+    unfolding ahead_ok_def by blast
+  from hb show ?thesis
+  proof (cases rule: ahead_base_cases)
+    case same
+    then show ?thesis using assms(2) next_eq by simp
+  next
+    case (publish sender destination request payload)
+    have "published_position messages (publication_position request)"
+      unfolding published_position_def using publish(1) by blast
+    then show ?thesis using publish(4) next_eq by simp
+  next
+    case (commit leader destination commit_position)
+    then show ?thesis using assms(2) next_eq by simp
+  next
+    case bootstrap
+    then show ?thesis using assms(2) next_eq by simp
+  next
+    case (stale_write other_position other_value)
+    then show ?thesis using claim_pair_position next_eq by simp
+  qed
+qed
+
+lemma copies_ok_set_copies:
+  assumes ok: "copies_ok initial_configuration state" and started: "java_started state node"
+  assumes legit: "\<And>path copy. new_store path = Some copy \<Longrightarrow>
+      java_copies state node path = Some copy
+      \<or> disk_rank copy < disk_rank (java_disk state node)
+      \<or> ahead_any initial_configuration (java_messages state) (java_disk state node) copy"
+  shows "copies_ok initial_configuration (java_with_copies state node new_store)"
+proof -
+  from ok have nodes: "\<And>n. java_started state n \<Longrightarrow> disk_wf (java_disk state n)
+                                                  \<and> (\<forall>startup_term startup_position.
+                                                        startup_persisted (java_memory state n) = Some (startup_term, startup_position) \<longrightarrow>
+                                                        published_position (java_messages state) startup_position)"
+    and old: "\<And>n p c. java_copies state n p = Some c \<Longrightarrow>
+      disk_rank c < disk_rank (java_disk state n)
+      \<or> ahead_any initial_configuration (java_messages state) (java_disk state n) c"
+    unfolding copies_ok_def by blast+
+  show ?thesis unfolding copies_ok_def
+  proof (rule conjI)
+    show "\<forall>n. java_started (java_with_copies state node new_store) n \<longrightarrow>
+            disk_wf (java_disk (java_with_copies state node new_store) n)
+            \<and> (\<forall>startup_term startup_position.
+                  startup_persisted (java_memory (java_with_copies state node new_store) n)
+                  = Some (startup_term, startup_position) \<longrightarrow>
+                  published_position (java_messages (java_with_copies state node new_store)) startup_position)"
+      using nodes by simp
+  next
+    show "\<forall>n p c. java_copies (java_with_copies state node new_store) n p = Some c \<longrightarrow>
+            disk_rank c < disk_rank (java_disk (java_with_copies state node new_store) n)
+            \<or> ahead_any
+                  initial_configuration
+                  (java_messages (java_with_copies state node new_store))
+                  (java_disk (java_with_copies state node new_store) n)
+                  c"
+    proof (intro allI impI)
+      fix n p c
+      assume copy: "java_copies (java_with_copies state node new_store) n p = Some c"
+      show "disk_rank c < disk_rank (java_disk (java_with_copies state node new_store) n)
+            \<or> ahead_any
+                  initial_configuration
+                  (java_messages (java_with_copies state node new_store))
+                  (java_disk (java_with_copies state node new_store) n)
+                  c"
+      proof (cases "n = node")
+        case True
+        with copy started have "new_store p = Some c" by simp
+        from legit[OF this] show ?thesis using old True by auto
+      next
+        case False
+        with copy have "java_copies state n p = Some c" by simp
+        from old[OF this] show ?thesis by simp
+      qed
+    qed
+  qed
+qed
+
 lemma copies_ok_patch_acked:
-  assumes "copies_ok initial_configuration state"
+  assumes ok: "copies_ok initial_configuration state" and started: "java_started state node"
   shows "copies_ok initial_configuration
            (java_with_copies
                 state
                 node
                 ((java_copies state node)(path := Some (java_disk state node))))"
-proof (cases "java_started state node")
-  case started: True
-  show ?thesis using assms unfolding copies_ok_def
-  proof (intro conjI allI impI)
-    fix other assume "java_started
-                        (java_with_copies
-                             state
-                             node
-                             ((java_copies state node)(path := Some (java_disk state node)))) other"
-    then show "disk_wf (java_disk (java_with_copies
-                                       state
-                                       node
-                                       ((java_copies state node)(path := Some (java_disk state node)))) other)"
-      using assms unfolding copies_ok_def by auto
-  next
-    fix other other_path copy
-    assume old: "(\<forall>n. java_started state n \<longrightarrow> disk_wf (java_disk state n))
-                 \<and> (\<forall>n p c. java_copies state n p = Some c \<longrightarrow>
-                       disk_rank c < disk_rank (java_disk state n)
-                       \<or> ahead_any initial_configuration (java_messages state) (java_disk state n) c)"
-      and copy: "java_copies
-                     (java_with_copies
-                          state
-                          node
-                          ((java_copies state node)(path := Some (java_disk state node))))
-                     other
-                     other_path
-                 =
-                  Some copy"
-    show "disk_rank copy < disk_rank (java_disk (java_with_copies
-                                                     state
-                                                     node
-                                                     ((java_copies state node)(path := Some (java_disk state node)))) other)
-          \<or> ahead_any
-                initial_configuration
-                (java_messages (java_with_copies
-                                    state
-                                    node
-                                    ((java_copies state node)(path := Some (java_disk state node)))))
-                (java_disk (java_with_copies
-                                state
-                                node
-                                ((java_copies state node)(path := Some (java_disk state node)))) other)
-                copy"
-    proof (cases "other = node \<and> other_path = path")
-      case True
-      then have "copy = java_disk state node" using copy started by simp
-      then show ?thesis using True by (auto intro: ahead_any_same[where later = "disk_term (java_disk state node)"])
-    next
-      case False
-      then show ?thesis
-      proof (cases "other = node")
-        case other: True
-        with False have "other_path \<noteq> path" by simp
-        then show ?thesis using copy other started old by simp
-      next
-        case other: False
-        then show ?thesis using copy old by simp
-      qed
-    qed
-  qed
-next
-  case False
-  then have "java_with_copies
-                 state
-                 node
-                 ((java_copies state node)(path := Some (java_disk state node)))
-             =
-              state"
-    by (cases "java_node state node")
-       (auto simp: java_with_copies_def java_started_def java_copies_def fun_upd_idem_iff)
-  then show ?thesis using assms by simp
+proof (rule copies_ok_set_copies[OF ok started])
+  fix other_path copy
+  assume "((java_copies state node)(path := Some (java_disk state node))) other_path = Some copy"
+  then show "java_copies state node other_path = Some copy
+             \<or> disk_rank copy < disk_rank (java_disk state node)
+             \<or> ahead_any initial_configuration (java_messages state) (java_disk state node) copy"
+    by (cases "other_path = path") (auto intro: ahead_any_same[where later = "disk_term (java_disk state node)"])
+qed
+
+lemma copies_ok_write_one:
+  assumes ok: "copies_ok initial_configuration state" and started: "java_started state node"
+  assumes target: "ahead_ok
+                       initial_configuration
+                       (java_messages state)
+                       (java_disk state node)
+                       target"
+  shows "copies_ok initial_configuration
+           (java_with_copies state node ((java_copies state node)(path := Some target)))"
+proof (rule copies_ok_set_copies[OF ok started])
+  fix other_path copy
+  assume "((java_copies state node)(path := Some target)) other_path = Some copy"
+  then show "java_copies state node other_path = Some copy
+             \<or> disk_rank copy < disk_rank (java_disk state node)
+             \<or> ahead_any initial_configuration (java_messages state) (java_disk state node) copy"
+    using target ahead_ok_ahead_any by (cases "other_path = path") auto
 qed
 
 lemma unstarted_copies: "\<not> java_started state node \<Longrightarrow> java_copies state node path = None"
@@ -245,8 +292,12 @@ lemma copies_ok_next:
   assumes others: "\<And>other. other \<noteq> node \<Longrightarrow>
       java_copies next_state other = java_copies state other
       \<and> java_disk next_state other = java_disk state other
+      \<and> java_memory next_state other = java_memory state other
       \<and> java_started next_state other = java_started state other"
   assumes started_next: "java_started next_state node"
+  assumes startup: "\<And>startup_term startup_position.
+      startup_persisted (java_memory next_state node) = Some (startup_term, startup_position) \<Longrightarrow>
+      published_position (java_messages next_state) startup_position"
   assumes disk_next: "java_disk next_state node = next_disk"
   assumes copies_next: "java_copies next_state node
                         = write_paths (java_copies state node) active next_disk"
@@ -267,6 +318,23 @@ proof (intro conjI allI impI)
     with others[OF False] started have "java_started state other" "java_disk next_state other = java_disk state other"
       by simp_all
     then show ?thesis using copies unfolding copies_ok_def by simp
+  qed
+next
+  fix other startup_term startup_position
+  assume started: "java_started next_state other"
+    and some: "startup_persisted (java_memory next_state other) = Some (startup_term, startup_position)"
+  show "published_position (java_messages next_state) startup_position"
+  proof (cases "other = node")
+    case True
+    then show ?thesis using startup some by simp
+  next
+    case False
+    with others[OF False] started some have "java_started state other"
+      "startup_persisted (java_memory state other) = Some (startup_term, startup_position)"
+      by simp_all
+    then have "published_position (java_messages state) startup_position"
+      using copies unfolding copies_ok_def by blast
+    then show ?thesis using published_position_mono[OF _ messages] by blast
   qed
 next
   fix other path copy
@@ -310,7 +378,9 @@ next
                     (java_messages state)
                     (java_disk state node)
                     next_disk"
-        from ahead_trans[OF unique boot nonstale held[OF started] this legit]
+        note stepped = this
+        from copies started have wf_old: "disk_wf (java_disk state node)" unfolding copies_ok_def by blast
+        from ahead_trans[OF unique boot nonstale held[OF started] wf_old stepped legit]
         show ?thesis using disk_next node_eq ahead_any_mono[OF _ messages] by auto
       qed
     qed
@@ -366,6 +436,8 @@ lemma copies_ok_put:
            (java_disk state node)
            (java_disk new_state node))
     \<and> disk_wf (java_disk new_state node)"
+  assumes startup: "startup_persisted mem = None
+                    \<or> startup_persisted mem = startup_persisted (java_memory state node)"
   shows "copies_ok initial_configuration new_state"
 proof (cases "java_started state node \<and> cond")
   case False
@@ -378,10 +450,21 @@ next
   define next_disk where "next_disk = java_disk new_state node"
   have put: "new_state = (java_set state node next_disk mem)\<lparr>java_messages := java_messages state \<union> msgs\<rparr>"
     using True eq by (simp add: java_put_def next_disk_def split: if_splits)
+  have startup_ok: "\<And>startup_term startup_position. startup_persisted mem = Some (startup_term, startup_position) \<Longrightarrow>
+      published_position (java_messages state \<union> msgs) startup_position"
+  proof -
+    fix startup_term startup_position
+    assume some: "startup_persisted mem = Some (startup_term, startup_position)"
+    with startup have "startup_persisted (java_memory state node) = Some (startup_term, startup_position)" by auto
+    then have "published_position (java_messages state) startup_position"
+      using copies started unfolding copies_ok_def by blast
+    then show "published_position (java_messages state \<union> msgs) startup_position"
+      by (rule published_position_mono) blast
+  qed
   show ?thesis using step[OF started] unfolding next_disk_def[symmetric] put
     by (intro copies_ok_next[where node = node and next_disk = next_disk
                                and active = "if next_disk = java_disk state node then {} else java_active state node"])
-       (auto split: if_splits)
+       (auto split: if_splits intro: startup_ok)
 qed
 
 lemma copies_ok_persist:
@@ -390,6 +473,8 @@ lemma copies_ok_persist:
     (next_disk = java_disk state node
      \<or> disk_step initial_configuration (java_messages state) (java_disk state node) next_disk)
     \<and> disk_wf next_disk"
+  assumes startup: "startup_persisted mem = None
+                    \<or> startup_persisted mem = startup_persisted (java_memory state node)"
   shows "copies_ok initial_configuration new_state"
 proof (cases "java_started state node \<and> cond")
   case False
@@ -401,10 +486,19 @@ next
   then have started: "java_started state node" and cond: cond by simp_all
   have persist: "new_state = java_set state node next_disk mem"
     using True eq by (simp add: java_persist_def)
+  have startup_ok: "\<And>startup_term startup_position. startup_persisted mem = Some (startup_term, startup_position) \<Longrightarrow>
+      published_position (java_messages state) startup_position"
+  proof -
+    fix startup_term startup_position
+    assume some: "startup_persisted mem = Some (startup_term, startup_position)"
+    with startup have "startup_persisted (java_memory state node) = Some (startup_term, startup_position)" by auto
+    then show "published_position (java_messages state) startup_position"
+      using copies started unfolding copies_ok_def by blast
+  qed
   show ?thesis using step[OF started cond] unfolding persist
     by (intro copies_ok_next[where node = node and next_disk = next_disk
                                and active = "if next_disk = java_disk state node then {} else java_active state node"])
-       (auto split: if_splits)
+       (auto split: if_splits intro: startup_ok)
 qed
 
 lemma master_disk_eq:
@@ -512,7 +606,7 @@ proof -
               (java_disk state node)
               (disk_of ?new_memory)"
       unfolding ahead_ok_def eq by (rule exI[of _ ?base], rule exI[of _ "disk_term (java_disk state node)"]) (use base in simp)
-    moreover have "disk_wf (disk_of ?new_memory)" using facts(4,5) by (simp add: disk_wf_def disk_of_def)
+    moreover have "disk_wf (disk_of ?new_memory)" using facts(3,4,5) by (simp add: disk_wf_def disk_of_def)
     ultimately show "ahead_ok
                          initial_configuration
                          (java_messages state)
@@ -574,7 +668,8 @@ proof -
       unfolding ahead_ok_def eq
       by (rule exI[of _ "java_disk state voter"], rule exI[of _ new_term])
          (use cond disk_eq in \<open>simp add: ahead_base_def disk_of_def\<close>)
-    moreover have "disk_wf (disk_of ?new_memory)" using eq disk_wf_state by simp
+    moreover have "disk_wf (disk_of ?new_memory)"
+      unfolding eq by (rule disk_wf_term_up[OF disk_wf_state]) (use cond disk_eq in \<open>simp add: disk_of_def\<close>)
     ultimately show "ahead_ok
                          initial_configuration
                          (java_messages state)
@@ -667,6 +762,7 @@ proof -
           rule exI[of _ new_value])
          (use msg cond disk_eq less positive nonstale in \<open>simp add: disk_of_def\<close>)
     have eq: "disk_of ?new_memory = ?base" using disk_eq by (simp add: disk_of_def)
+    have tq: "position_term (publication_position request) = current_term ?memory" by (rule conjunct1[OF cond])
     have "ahead_ok
               initial_configuration
               (java_messages state)
@@ -674,7 +770,7 @@ proof -
               (disk_of ?new_memory)"
       unfolding ahead_ok_def eq
       by (rule exI[of _ ?base], rule exI[of _ "disk_term (java_disk state node)"]) (use base in simp)
-    moreover have "disk_wf (disk_of ?new_memory)" using nonstale by (simp add: disk_wf_def disk_of_def)
+    moreover have "disk_wf (disk_of ?new_memory)" using nonstale tq by (simp add: disk_wf_def disk_of_def)
     ultimately show "ahead_ok
                          initial_configuration
                          (java_messages state)
@@ -768,7 +864,7 @@ proof -
                 (disk_of ?new_memory)"
         unfolding ahead_ok_def eq
         by (rule exI[of _ ?base], rule exI[of _ "disk_term (java_disk state node)"]) (use base in simp)
-      moreover have "disk_wf (disk_of ?new_memory)" unfolding eq by (simp add: disk_wf_def)
+      moreover have "disk_wf (disk_of ?new_memory)" unfolding eq using disk_wf_state[of node] by (simp add: disk_wf_def)
       ultimately show ?thesis by blast
     qed
   next
@@ -796,6 +892,7 @@ lemma copies_ok_put_unchanged:
   assumes eq: "new_state = java_put state node cond mem msgs"
   assumes role: "node_role mem = node_role (java_memory state node)"
   assumes disk: "node_role (java_memory state node) = Master_Eligible \<Longrightarrow> disk_of mem = disk_of (java_memory state node)"
+  assumes startup: "startup_persisted mem = startup_persisted (java_memory state node)"
   shows "copies_ok initial_configuration new_state"
 proof (rule copies_ok_put[OF eq])
   assume started: "java_started state node"
@@ -814,6 +911,10 @@ proof (rule copies_ok_put[OF eq])
                     (java_disk new_state node))
              \<and> disk_wf (java_disk new_state node)"
     using disk_wf_state by simp
+next
+  show "startup_persisted mem = None
+        \<or> startup_persisted mem = startup_persisted (java_memory state node)"
+    using startup by simp
 qed
 
 lemma copies_ok_set_initial:
@@ -887,6 +988,20 @@ next
                                                    initial_accepted
                                                    initial_committed)) node)"
     using target_set_initial[OF contract] disk_step_ahead_ok by blast
+next
+  show "startup_persisted ((java_memory state node)\<lparr>
+    last_accepted_position       := initial_position,
+    last_accepted_value          := new_value,
+    last_accepted_configuration  := initial_accepted,
+    last_committed_configuration := initial_committed
+  \<rparr>) = None
+        \<or> startup_persisted ((java_memory state node)\<lparr>
+          last_accepted_position       := initial_position,
+          last_accepted_value          := new_value,
+          last_accepted_configuration  := initial_accepted,
+          last_committed_configuration := initial_committed
+        \<rparr>) = startup_persisted (java_memory state node)"
+    by simp
 qed
 
 lemma copies_ok_start_join:
@@ -926,6 +1041,26 @@ next
                (java_disk (java_call state (Java_Handle_Start_Join voter candidate new_term)) voter))
         \<and> disk_wf (java_disk (java_call state (Java_Handle_Start_Join voter candidate new_term)) voter)"
     using target_start_join disk_step_ahead_ok by blast
+next
+  show "startup_persisted (queue_term ((java_memory state voter)\<lparr>
+    current_term                   := new_term,
+    join_votes                     := {},
+    election_won                   := False,
+    last_published_version         := 0,
+    last_published_configuration   := last_accepted_configuration (java_memory state voter),
+    publish_votes                  := {},
+    started_join_since_last_reboot := True
+  \<rparr>)) = None
+        \<or> startup_persisted (queue_term ((java_memory state voter)\<lparr>
+          current_term                   := new_term,
+          join_votes                     := {},
+          election_won                   := False,
+          last_published_version         := 0,
+          last_published_configuration   := last_accepted_configuration (java_memory state voter),
+          publish_votes                  := {},
+          started_join_since_last_reboot := True
+        \<rparr>)) = startup_persisted (java_memory state voter)"
+    by simp
 qed
 
 lemma copies_ok_publish_request:
@@ -938,14 +1073,31 @@ lemma copies_ok_publish_request:
                                                                request
                                                                new_value))"
 proof -
-  have "\<exists>guard memory messages.
-          java_call state (Java_Handle_Publish_Request node request new_value)
-          = java_put state node guard memory messages"
-    by (auto simp: Let_def)
-  then obtain guard memory messages where call:
-    "java_call state (Java_Handle_Publish_Request node request new_value)
-     = java_put state node guard memory messages"
-    by blast
+  let ?memory = "queue_state ((java_memory state node)\<lparr>
+    last_accepted_position       := publication_position request,
+    last_accepted_value          := new_value,
+    last_accepted_configuration  := publication_config request,
+    last_committed_configuration := publication_previous_config request
+  \<rparr>)"
+  have call: "java_call state (Java_Handle_Publish_Request node request new_value)
+              = java_put
+                    state
+                    node
+                    (position_term (publication_position request) = current_term (java_memory state node)
+                     \<and> \<not> (position_term (publication_position request)
+                           = position_term (last_accepted_position (java_memory state node))
+                          \<and> position_version (publication_position request)
+                            \<le> position_version (last_accepted_position (java_memory state node))))
+                  ?memory
+                  {Response_Msg
+                       node
+                       (node_role (java_memory state node))
+                       sender
+                       (publication_position request)
+                   | sender. Publish_Msg sender (address_of state node) request new_value \<in> java_messages state
+                     \<and> address_node sender = publication_owner request}"
+    by (simp add: Let_def)
+  have startup_memory: "startup_persisted ?memory = startup_persisted (java_memory state node)" by simp
   show ?thesis
   proof (rule copies_ok_put[OF call])
     assume "java_started state node"
@@ -957,6 +1109,10 @@ proof -
                  (java_disk (java_call state (Java_Handle_Publish_Request node request new_value)) node))
           \<and> disk_wf (java_disk (java_call state (Java_Handle_Publish_Request node request new_value)) node)"
       using target_publish_request[OF contract] disk_step_ahead_ok by blast
+  next
+    show "startup_persisted ?memory = None
+          \<or> startup_persisted ?memory = startup_persisted (java_memory state node)"
+      using startup_memory by simp
   qed
 qed
 
@@ -991,6 +1147,10 @@ proof -
                    (java_disk (java_call state (Java_Handle_Commit node leader position)) node))
             \<and> disk_wf (java_disk (java_call state (Java_Handle_Commit node leader position)) node)"
         using target_commit[OF contract master] disk_step_ahead_ok by blast
+    next
+      show "startup_persisted ?new_memory = None
+            \<or> startup_persisted ?new_memory = startup_persisted ?memory"
+        by simp
     qed
   next
     case nonmaster: False
@@ -1024,8 +1184,10 @@ proof -
           then have eq: "startup_term = disk_term (java_disk state node)"
             "startup_position = disk_position (java_disk state node)"
             using coordinating startup unfolding disk_link_def by simp_all
+          have wf_term: "position_term startup_position \<le> startup_term"
+            using disk_wf_state[of node] eq unfolding disk_wf_def by simp
           have "stale_step (java_disk state node) (replaced_disk startup_term startup_position)"
-            unfolding stale_step_def replaced_disk_def using eq by simp
+            unfolding stale_step_def replaced_disk_def using eq wf_term by simp
           then show "(replaced_disk startup_term startup_position = java_disk state node
                       \<or> disk_step
                             initial_configuration
@@ -1033,7 +1195,11 @@ proof -
                             (java_disk state node)
                             (replaced_disk startup_term startup_position))
                      \<and> disk_wf (replaced_disk startup_term startup_position)"
-            unfolding disk_step_def disk_wf_def replaced_disk_def by simp
+            using wf_term unfolding disk_step_def disk_wf_def replaced_disk_def by simp
+        next
+          show "startup_persisted (?new_memory\<lparr>startup_persisted := None\<rparr>) = None
+                \<or> startup_persisted (?new_memory\<lparr>startup_persisted := None\<rparr>) = startup_persisted ?memory"
+            by simp
         qed
       qed
     qed
@@ -1093,13 +1259,15 @@ proof -
     then obtain claimed where claimed: "claimed_term ?memory = Some claimed" by auto
     have "disk_link initial_configuration abstract_state node ?memory (java_disk state node)"
       by (rule disk_link_of[OF started]) (use cond in simp)
-    then have "disk_term (java_disk state node) \<le> claimed"
+    then have claimed_le: "disk_term (java_disk state node) \<le> claimed"
       using cond claimed unfolding disk_link_def claimed_term_link_def by simp
-    then have "ahead_ok
-                   initial_configuration
-                   (java_messages state)
-                   (java_disk state node)
-                   ((java_disk state node)\<lparr>disk_term := claimed\<rparr>)"
+    have wf_claimed: "disk_wf ((java_disk state node)\<lparr>disk_term := claimed\<rparr>)"
+      using disk_wf_state[of node] claimed_le unfolding disk_wf_def by (auto intro: order_trans)
+    from claimed_le have "ahead_ok
+                              initial_configuration
+                              (java_messages state)
+                              (java_disk state node)
+                              ((java_disk state node)\<lparr>disk_term := claimed\<rparr>)"
       unfolding ahead_ok_def
       by (intro exI[of _ "java_disk state node"] exI[of _ claimed] conjI) (simp_all add: ahead_base_def)
     then show "((java_disk state node)\<lparr>disk_term := the (claimed_term ?memory)\<rparr> = java_disk state node
@@ -1109,7 +1277,11 @@ proof -
                       (java_disk state node)
                       ((java_disk state node)\<lparr>disk_term := the (claimed_term ?memory)\<rparr>))
                \<and> disk_wf ((java_disk state node)\<lparr>disk_term := the (claimed_term ?memory)\<rparr>)"
-      using claimed disk_step_ahead_ok disk_wf_state by simp
+      using claimed disk_step_ahead_ok wf_claimed by simp
+  next
+    show "startup_persisted (?memory\<lparr>claimed_term := None\<rparr>) = None
+          \<or> startup_persisted (?memory\<lparr>claimed_term := None\<rparr>) = startup_persisted ?memory"
+      by simp
   qed
 qed
 
@@ -1141,8 +1313,9 @@ proof -
       by auto
     have "disk_link initial_configuration abstract_state node ?memory (java_disk state node)"
       by (rule disk_link_of[OF started]) (use cond in simp)
-    then have "normalized (disk_position (java_disk state node)) \<le> normalized claimed_position"
-      using cond claimed unfolding disk_link_def claimed_state_link_def by simp
+    then have claim_facts: "normalized (disk_position (java_disk state node)) \<le> normalized claimed_position"
+      "position_term claimed_position \<le> disk_term (java_disk state node)"
+      using cond claimed unfolding disk_link_def claimed_state_link_def by simp_all
     then have "stale_step (java_disk state node)
                  ((java_disk state node)\<lparr>
                    disk_position                := claimed_position,
@@ -1150,7 +1323,7 @@ proof -
                    disk_accepted_configuration  := stale_config,
                    disk_committed_configuration := stale_config
                  \<rparr>)"
-      unfolding stale_step_def by simp
+      using claim_facts unfolding stale_step_def by simp
     then show "(((java_disk state node)\<lparr>
       disk_position                := fst (the (claimed_state ?memory)),
       disk_value                   := snd (the (claimed_state ?memory)),
@@ -1173,7 +1346,11 @@ proof -
                  disk_accepted_configuration  := stale_config,
                  disk_committed_configuration := stale_config
                \<rparr>)"
-      using claimed unfolding disk_step_def disk_wf_def by simp
+      using claimed claim_facts unfolding disk_step_def disk_wf_def by simp
+  next
+    show "startup_persisted (?memory\<lparr>claimed_state := None\<rparr>) = None
+          \<or> startup_persisted (?memory\<lparr>claimed_state := None\<rparr>) = startup_persisted ?memory"
+      by simp
   qed
 qed
 
@@ -1184,7 +1361,9 @@ lemma decommission_simps:
   "java_copies (state\<lparr>java_node := (java_node state)(node := Decommissioned)\<rparr>) other
    = (if other = node then (\<lambda>_. None) else java_copies state other)"
   "java_messages (state\<lparr>java_node := (java_node state)(node := Decommissioned)\<rparr>) = java_messages state"
-  by (simp_all add: java_started_def java_disk_def java_copies_def)
+  "other \<noteq> node \<Longrightarrow>
+    java_memory (state\<lparr>java_node := (java_node state)(node := Decommissioned)\<rparr>) other = java_memory state other"
+  by (simp_all add: java_started_def java_disk_def java_copies_def java_memory_def)
 
 lemma copies_ok_decommission: "copies_ok initial_configuration (java_call state (Java_Decommission node))"
   using copies unfolding copies_ok_def java_call.simps
@@ -1229,14 +1408,296 @@ next
     then have "?old_disk = empty_disk" by (rule read_disk_unstarted[OF _ alive])
     then show ?thesis by (simp add: disk_wf_def empty_disk_def)
   qed
+  have published_old: "published_position (java_messages state) (disk_position ?old_disk)"
+  proof (cases "java_started state node")
+    case True
+    from reads True readable_disk have "ahead_ok
+                                            initial_configuration
+                                            (java_messages state)
+                                            (java_disk state node) ?old_disk"
+      by simp
+    moreover have "published_position (java_messages state) (disk_position (java_disk state node))"
+      using published True unfolding values_published_def held_pair_def
+      by (auto dest: published_pair_position)
+    ultimately show ?thesis by (rule ahead_ok_published_position)
+  next
+    case False
+    then have "?old_disk = empty_disk" by (rule read_disk_unstarted[OF _ alive])
+    then show ?thesis by (simp add: empty_disk_def published_position_def)
+  qed
+  have startup_ok: "\<And>startup_term startup_position.
+      startup_persisted ?new_memory = Some (startup_term, startup_position) \<Longrightarrow>
+      published_position (java_messages state) startup_position"
+    using published_old by (auto simp: memory_of_disk_def split: if_splits)
   show "copies_ok initial_configuration (java_restart state node new_role paths)" unfolding eq
     by (rule copies_ok_next[where node = node and next_disk = ?old_disk and active = paths])
-       (use reads readable_disk wf disk_step_ahead_ok in \<open>simp_all\<close>)
+       (use reads readable_disk wf disk_step_ahead_ok published_old startup_ok in \<open>simp_all\<close>)
+qed
+
+lemma target_commit_any:
+  assumes contract: "action_contract
+                         initial_configuration
+                         state
+                         (Java_Handle_Commit node leader position)"
+  shows "ahead_ok
+             initial_configuration
+             (java_messages state)
+             (java_disk state node)
+             (java_disk (java_call state (Java_Handle_Commit node leader position)) node)
+         \<and> disk_wf (java_disk (java_call state (Java_Handle_Commit node leader position)) node)"
+proof (cases "node_role (java_memory state node) = Master_Eligible")
+  case True
+  then show ?thesis by (rule target_commit[OF contract])
+next
+  case nonmaster: False
+  let ?memory = "java_memory state node"
+  let ?new_memory = "queue_state (?memory\<lparr>last_committed_configuration := last_accepted_configuration ?memory\<rparr>)"
+  let ?accepted = "position_term position = current_term ?memory
+                   \<and> position = last_accepted_position ?memory"
+  have unchanged: "\<And>call. call = java_put state node ?accepted ?new_memory {} \<Longrightarrow>
+      ahead_ok
+          initial_configuration
+          (java_messages state)
+          (java_disk state node)
+          (java_disk call node)
+      \<and> disk_wf (java_disk call node)"
+  proof -
+    fix call assume eq_call: "call = java_put state node ?accepted ?new_memory {}"
+    have "java_disk call node = java_disk state node"
+      unfolding eq_call
+      by (rule java_put_target[where predicate = "\<lambda>disk. disk = java_disk state node"]) (use nonmaster in simp_all)
+    then show "ahead_ok
+                   initial_configuration
+                   (java_messages state)
+                   (java_disk state node)
+                   (java_disk call node)
+               \<and> disk_wf (java_disk call node)"
+      using ahead_ok_acked disk_wf_state by simp
+  qed
+  show ?thesis
+  proof (cases "startup_persisted ?memory")
+    case None
+    then have "java_call state (Java_Handle_Commit node leader position) = java_put state node ?accepted ?new_memory {}"
+      by (simp add: Let_def)
+    then show ?thesis by (rule unchanged)
+  next
+    case (Some startup)
+    then obtain startup_term startup_position where startup: "startup_persisted ?memory = Some (startup_term, startup_position)"
+      by (cases startup) simp
+    show ?thesis
+    proof (cases "node_role ?memory = Coordinating_Only")
+      case coordinating: False
+      have "java_call state (Java_Handle_Commit node leader position) = java_put state node ?accepted ?new_memory {}"
+        using startup coordinating by (simp add: Let_def)
+      then show ?thesis by (rule unchanged)
+    next
+      case coordinating: True
+      have call: "java_call state (Java_Handle_Commit node leader position)
+                  = java_persist state node ?accepted (?new_memory\<lparr>startup_persisted := None\<rparr>)
+                      (replaced_disk startup_term startup_position)"
+        using startup coordinating by (simp add: Let_def)
+      show ?thesis unfolding call
+      proof (rule java_persist_target[where predicate = "\<lambda>disk. ahead_ok
+                                                                    initial_configuration
+                                                                    (java_messages state)
+                                                                    (java_disk state node)
+                                                                    disk
+                                                                \<and> disk_wf disk"])
+        assume started: "java_started state node"
+        have link_disk: "disk_link initial_configuration abstract_state node ?memory (java_disk state node)"
+          by (rule disk_link_of[OF started nonmaster])
+        then have eq: "startup_term = disk_term (java_disk state node)"
+          "startup_position = disk_position (java_disk state node)"
+          using coordinating startup unfolding disk_link_def by simp_all
+        have wf_term: "position_term startup_position \<le> startup_term"
+          using disk_wf_state[of node] eq unfolding disk_wf_def by simp
+        have published_startup: "published_position (java_messages state) startup_position"
+          using copies started startup unfolding copies_ok_def by blast
+        have claim: "claim_pair (java_messages state) startup_position initial_value"
+          using published_startup unfolding claim_pair_def by blast
+        let ?base = "(java_disk state node)\<lparr>
+          disk_position                := startup_position,
+          disk_value                   := initial_value,
+          disk_accepted_configuration  := stale_config,
+          disk_committed_configuration := stale_config
+        \<rparr>"
+        have base: "ahead_base initial_configuration (java_messages state) (java_disk state node) ?base"
+          unfolding ahead_base_def
+          using wf_term claim eq
+          by (intro disjI2 exI[of _ startup_position] exI[of _ initial_value]) simp
+        have "replaced_disk startup_term startup_position = ?base\<lparr>disk_term := disk_term (java_disk state node)\<rparr>"
+          using eq unfolding replaced_disk_def by (cases "java_disk state node") simp
+        then have "ahead_ok
+                       initial_configuration
+                       (java_messages state)
+                       (java_disk state node)
+                       (replaced_disk startup_term startup_position)"
+          unfolding ahead_ok_def using base by (intro exI[of _ ?base] exI[of _ "disk_term (java_disk state node)"]) simp
+        moreover have "disk_wf (replaced_disk startup_term startup_position)"
+          using wf_term unfolding disk_wf_def replaced_disk_def by simp
+        ultimately show "ahead_ok
+                             initial_configuration
+                             (java_messages state)
+                             (java_disk state node)
+                             (replaced_disk startup_term startup_position)
+                         \<and> disk_wf (replaced_disk startup_term startup_position)" by blast
+      next
+        show "ahead_ok
+                  initial_configuration
+                  (java_messages state)
+                  (java_disk state node)
+                  (java_disk state node)
+              \<and> disk_wf (java_disk state node)"
+          using ahead_ok_acked disk_wf_state by blast
+      qed
+    qed
+  qed
+qed
+
+lemma target_persist_term:
+  shows "ahead_ok
+             initial_configuration
+             (java_messages state)
+             (java_disk state node)
+             (java_disk (java_call state (Java_Persist_Term node)) node)
+         \<and> disk_wf (java_disk (java_call state (Java_Persist_Term node)) node)"
+proof -
+  let ?memory = "java_memory state node"
+  have call: "java_call state (Java_Persist_Term node)
+              = java_persist
+                    state
+                    node
+                    (node_role ?memory = Data_Only \<and> claimed_term ?memory \<noteq> None)
+                    (?memory\<lparr>claimed_term := None\<rparr>)
+                    ((java_disk state node)\<lparr>disk_term := the (claimed_term ?memory)\<rparr>)"
+    by (simp add: Let_def)
+  show ?thesis unfolding call
+  proof (rule java_persist_target[where predicate = "\<lambda>disk. ahead_ok
+                                                                initial_configuration
+                                                                (java_messages state)
+                                                                (java_disk state node)
+                                                                disk
+                                                            \<and> disk_wf disk"])
+    assume started: "java_started state node" and cond: "node_role ?memory = Data_Only
+                                                         \<and> claimed_term ?memory \<noteq> None"
+    then obtain claimed where claimed: "claimed_term ?memory = Some claimed" by auto
+    have "disk_link initial_configuration abstract_state node ?memory (java_disk state node)"
+      by (rule disk_link_of[OF started]) (use cond in simp)
+    then have claimed_le: "disk_term (java_disk state node) \<le> claimed"
+      using cond claimed unfolding disk_link_def claimed_term_link_def by simp
+    have wf_claimed: "disk_wf ((java_disk state node)\<lparr>disk_term := claimed\<rparr>)"
+      using disk_wf_state[of node] claimed_le unfolding disk_wf_def by (auto intro: order_trans)
+    from claimed_le have "ahead_ok
+                              initial_configuration
+                              (java_messages state)
+                              (java_disk state node)
+                              ((java_disk state node)\<lparr>disk_term := claimed\<rparr>)"
+      unfolding ahead_ok_def
+      by (intro exI[of _ "java_disk state node"] exI[of _ claimed] conjI) (simp_all add: ahead_base_def)
+    then show "ahead_ok
+                   initial_configuration
+                   (java_messages state)
+                   (java_disk state node)
+                   ((java_disk state node)\<lparr>disk_term := the (claimed_term ?memory)\<rparr>)
+               \<and> disk_wf ((java_disk state node)\<lparr>disk_term := the (claimed_term ?memory)\<rparr>)"
+      using claimed wf_claimed by simp
+  next
+    show "ahead_ok
+              initial_configuration
+              (java_messages state)
+              (java_disk state node)
+              (java_disk state node)
+          \<and> disk_wf (java_disk state node)"
+      using ahead_ok_acked disk_wf_state by blast
+  qed
+qed
+
+lemma target_persist_state:
+  shows "ahead_ok
+             initial_configuration
+             (java_messages state)
+             (java_disk state node)
+             (java_disk (java_call state (Java_Persist_State node)) node)
+         \<and> disk_wf (java_disk (java_call state (Java_Persist_State node)) node)"
+proof -
+  let ?memory = "java_memory state node"
+  have call: "java_call state (Java_Persist_State node)
+              = java_persist
+                    state
+                    node
+                    (node_role ?memory = Data_Only
+                     \<and> claimed_term ?memory = None
+                     \<and> claimed_state ?memory \<noteq> None)
+                    (?memory\<lparr>claimed_state := None\<rparr>)
+                    ((java_disk state node)\<lparr>
+                      disk_position                := fst (the (claimed_state ?memory)),
+                      disk_value                   := snd (the (claimed_state ?memory)),
+                      disk_accepted_configuration  := stale_config,
+                      disk_committed_configuration := stale_config
+                    \<rparr>)"
+    by (simp add: Let_def)
+  show ?thesis unfolding call
+  proof (rule java_persist_target[where predicate = "\<lambda>disk. ahead_ok
+                                                                initial_configuration
+                                                                (java_messages state)
+                                                                (java_disk state node)
+                                                                disk
+                                                            \<and> disk_wf disk"])
+    assume started: "java_started state node"
+      and cond: "node_role ?memory = Data_Only
+                 \<and> claimed_term ?memory = None
+                 \<and> claimed_state ?memory \<noteq> None"
+    then obtain claimed_position claimed_value where claimed: "claimed_state ?memory = Some (claimed_position, claimed_value)"
+      by auto
+    have "disk_link initial_configuration abstract_state node ?memory (java_disk state node)"
+      by (rule disk_link_of[OF started]) (use cond in simp)
+    then have claim_facts: "normalized (disk_position (java_disk state node)) \<le> normalized claimed_position"
+      "position_term claimed_position \<le> disk_term (java_disk state node)"
+      using cond claimed unfolding disk_link_def claimed_state_link_def by simp_all
+    have claim: "claim_pair (java_messages state) claimed_position claimed_value"
+      using published started claimed unfolding values_published_def by blast
+    let ?base = "(java_disk state node)\<lparr>
+      disk_position                := claimed_position,
+      disk_value                   := claimed_value,
+      disk_accepted_configuration  := stale_config,
+      disk_committed_configuration := stale_config
+    \<rparr>"
+    have base: "ahead_base initial_configuration (java_messages state) (java_disk state node) ?base"
+      unfolding ahead_base_def
+      using claim_facts claim by (intro disjI2 exI[of _ claimed_position] exI[of _ claimed_value]) simp
+    have "ahead_ok initial_configuration (java_messages state) (java_disk state node) ?base"
+      unfolding ahead_ok_def using base by (intro exI[of _ ?base] exI[of _ "disk_term (java_disk state node)"]) simp
+    moreover have "disk_wf ?base" using claim_facts unfolding disk_wf_def by simp
+    ultimately show "ahead_ok
+                         initial_configuration
+                         (java_messages state)
+                         (java_disk state node)
+                         ((java_disk state node)\<lparr>
+                           disk_position                := fst (the (claimed_state ?memory)),
+                           disk_value                   := snd (the (claimed_state ?memory)),
+                           disk_accepted_configuration  := stale_config,
+                           disk_committed_configuration := stale_config
+                         \<rparr>)
+                     \<and> disk_wf ((java_disk state node)\<lparr>
+                       disk_position                := fst (the (claimed_state ?memory)),
+                       disk_value                   := snd (the (claimed_state ?memory)),
+                       disk_accepted_configuration  := stale_config,
+                       disk_committed_configuration := stale_config
+                     \<rparr>)"
+      using claimed by simp
+  next
+    show "ahead_ok
+              initial_configuration
+              (java_messages state)
+              (java_disk state node)
+              (java_disk state node)
+          \<and> disk_wf (java_disk state node)"
+      using ahead_ok_acked disk_wf_state by blast
+  qed
 qed
 
 lemma write_target:
   assumes "write_action a" "action_contract initial_configuration state a"
-    "node_role (java_memory state (action_node a)) = Master_Eligible"
   shows "ahead_ok
              initial_configuration
              (java_messages state)
@@ -1255,7 +1716,13 @@ next
   then show ?thesis using target_publish_request assms(2) by simp
 next
   case (Java_Handle_Commit node leader position)
-  then show ?thesis using target_commit assms(2,3) by simp
+  then show ?thesis using target_commit_any assms(2) by simp
+next
+  case (Java_Persist_Term node)
+  then show ?thesis using target_persist_term by simp
+next
+  case (Java_Persist_State node)
+  then show ?thesis using target_persist_state by simp
 qed (use assms(1) in simp_all)
 
 lemma copies_ok_write_action:
@@ -1274,74 +1741,26 @@ next
 next
   case (Java_Handle_Commit node leader position)
   then show ?thesis using copies_ok_commit assms(2) by simp
+next
+  case (Java_Persist_Term node)
+  then show ?thesis using copies_ok_persist_term by simp
+next
+  case (Java_Persist_State node)
+  then show ?thesis using copies_ok_persist_state by simp
 qed (use assms(1) in simp_all)
 
-lemma copies_ok_write_one:
-  assumes started: "java_started state node"
-  assumes target: "ahead_ok
-                       initial_configuration
-                       (java_messages state)
-                       (java_disk state node)
-                       target"
-  shows "copies_ok initial_configuration (java_with_copies
-                                              state
-                                              node
-                                              ((java_copies state node)(path := Some target)))"
-  unfolding copies_ok_def
-proof (intro conjI allI impI)
-  fix other assume "java_started (java_with_copies
-                                      state
-                                      node
-                                      ((java_copies state node)(path := Some target))) other"
-  then show "disk_wf (java_disk (java_with_copies
-                                     state
-                                     node
-                                     ((java_copies state node)(path := Some target))) other)"
-    using disk_wf_state by simp
-next
-  fix other other_path copy
-  assume copy: "java_copies
-                    (java_with_copies state node ((java_copies state node)(path := Some target)))
-                    other
-                    other_path
-                =
-                 Some copy"
-  show "disk_rank copy
-        < disk_rank (java_disk (java_with_copies
-                                    state
-                                    node
-                                    ((java_copies state node)(path := Some target))) other)
-        \<or> ahead_any
-              initial_configuration
-              (java_messages (java_with_copies
-                                  state
-                                  node
-                                  ((java_copies state node)(path := Some target))))
-              (java_disk (java_with_copies
-                              state
-                              node
-                              ((java_copies state node)(path := Some target))) other)
-              copy"
-  proof (cases "other = node")
-    case False
-    then show ?thesis using copy copy_legit by simp
-  next
-    case True
-    show ?thesis
-    proof (cases "other_path = path")
-      case same_path: True
-      then have "copy = target" using copy True started by simp
-      then show ?thesis using target True ahead_ok_ahead_any by simp
-    next
-      case False
-      then show ?thesis using copy True started copy_legit by simp
-    qed
-  qed
-qed
+lemma java_set_started_iff[simp]:
+  "java_started (java_set state node disk memory) other = (other = node \<or> java_started state other)"
+  by (cases "other = node") simp_all
+
+lemma java_call_write_started:
+  assumes "write_action a" "java_started state node"
+  shows "java_started (java_call state a) node"
+  using assms
+  by (cases a) (auto simp: java_put_def java_persist_def Let_def split: if_splits option.splits prod.splits)
 
 lemma copies_ok_write_path:
   assumes "write_action action" "action_contract initial_configuration state action"
-    "node_role (java_memory state (action_node action)) = Master_Eligible"
   shows "copies_ok initial_configuration (java_call state (Java_Write_Path action path))"
 proof -
   let ?node = "action_node action"
@@ -1366,7 +1785,9 @@ proof -
         using True last by (simp add: Let_def)
       have "copies_ok initial_configuration ?returned"
         using copies_ok_write_action[OF assms(1,2)] by simp
-      then show ?thesis unfolding call by (rule copies_ok_patch_acked)
+      moreover have "java_started ?returned ?node"
+        using java_call_write_started[OF assms(1) started] by simp
+      ultimately show ?thesis unfolding call by (rule copies_ok_patch_acked)
     next
       case more: False
       have target: "ahead_ok initial_configuration (java_messages state) (java_disk state ?node) ?target"
@@ -1376,7 +1797,7 @@ proof -
                       (java_with_copies state ?node ((java_copies state ?node)(path := Some ?target)))
                       ?node (Some action) (java_remaining state ?node - {path}) False"
         using True more by (simp add: Let_def)
-      show ?thesis unfolding call using copies_ok_write_one[OF started target] by simp
+      show ?thesis unfolding call using copies_ok_write_one[OF copies started target] by simp
     qed
   qed
 qed
@@ -1473,9 +1894,8 @@ next
     next
       case (Java_Write_Path inner path)
       then have wa: "write_action inner" and ac: "action_contract initial_configuration state inner"
-        and mr: "node_role (java_memory state (action_node inner)) = Master_Eligible"
         using cc by simp_all
-      show ?thesis unfolding Java_Write_Path by (rule copies_ok_write_path[OF wa ac mr])
+      show ?thesis unfolding Java_Write_Path by (rule copies_ok_write_path[OF wa ac])
     next
       case (Java_Fail_Write inner)
       then show ?thesis using copies by (simp add: Let_def split: if_splits)

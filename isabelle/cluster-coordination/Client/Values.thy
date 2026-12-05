@@ -21,7 +21,7 @@ text \<open>
 definition held_pair :: "message set \<Rightarrow> position \<Rightarrow> cluster_state \<Rightarrow> config \<Rightarrow> bool" where
   "held_pair messages position value accepted_config \<longleftrightarrow>
     published_pair messages position value
-    \<or> (value = initial_value \<and> accepted_config = stale_config)"
+    \<or> (value = initial_value \<and> accepted_config = stale_config \<and> published_position messages position)"
 
 definition values_published :: "java_state \<Rightarrow> bool" where
   "values_published state \<longleftrightarrow>
@@ -48,13 +48,13 @@ lemma held_pair_mono:
   assumes "held_pair messages position value accepted_config"
   assumes "messages \<subseteq> more_messages"
   shows "held_pair more_messages position value accepted_config"
-  using assms published_pair_mono unfolding held_pair_def by blast
+  using assms published_pair_mono published_position_mono unfolding held_pair_def by blast
 
 lemma claim_pair_mono:
   assumes "claim_pair messages position value"
   assumes "messages \<subseteq> more_messages"
   shows "claim_pair more_messages position value"
-  using assms published_pair_mono unfolding claim_pair_def by blast
+  using assms published_pair_mono published_position_mono unfolding claim_pair_def by blast
 
 lemma held_pair_claim: "held_pair messages position value accepted_config \<Longrightarrow> claim_pair
                                                                                 messages
@@ -410,24 +410,26 @@ next
         by simp_all
       show ?thesis using zero by (simp add: old_eq base_eq held_pair_def published_pair_def)
     next
-      assume "disk_accepted_configuration (java_disk state node) = stale_config
-              \<and> disk_committed_configuration (java_disk state node) = stale_config
-              \<and> (\<exists>other_position other_value.
-                     normalized other_position = normalized (disk_position (java_disk state node))
-                     \<and> claim_pair (java_messages state) other_position other_value
-                     \<and> base = (java_disk state node)\<lparr>
-                       disk_position := other_position,
-                       disk_value    := other_value
-                     \<rparr>)"
+      assume "\<exists>other_position other_value.
+                 position_term other_position \<le> disk_term (java_disk state node)
+                 \<and> normalized (disk_position (java_disk state node)) \<le> normalized other_position
+                 \<and> claim_pair (java_messages state) other_position other_value
+                 \<and> base = (java_disk state node)\<lparr>
+                   disk_position                := other_position,
+                   disk_value                   := other_value,
+                   disk_accepted_configuration  := stale_config,
+                   disk_committed_configuration := stale_config
+                 \<rparr>"
       then obtain other_position other_value where
-        stale: "disk_accepted_configuration (java_disk state node) = stale_config"
-        and claim: "claim_pair (java_messages state) other_position other_value"
+        claim: "claim_pair (java_messages state) other_position other_value"
         and base_eq: "base = (java_disk state node)\<lparr>
-          disk_position := other_position,
-          disk_value    := other_value
+          disk_position                := other_position,
+          disk_value                   := other_value,
+          disk_accepted_configuration  := stale_config,
+          disk_committed_configuration := stale_config
         \<rparr>"
         by blast
-      show ?thesis using claim stale unfolding claim_pair_def held_pair_def by (auto simp: old_eq base_eq)
+      show ?thesis using claim unfolding claim_pair_def held_pair_def by (auto simp: old_eq base_eq)
     qed
   qed
   have eq: "java_restart state node new_role paths = java_start state node ?old_disk
@@ -502,18 +504,33 @@ next
     let ?new = "queue_state (?memory\<lparr>last_committed_configuration := last_accepted_configuration ?memory\<rparr>)"
     have put: "\<And>condition. values_published (java_put state node condition ?new {})"
       by (rule java_put_values[OF ok]; ((simp, rule held_pair_mono[OF old[THEN conjunct1]], blast+) | simp))
-    have persist: "\<And>condition t p. values_published
+    have persist: "\<And>condition t p. startup_persisted ?memory = Some (t, p) \<Longrightarrow> values_published
         (java_persist state node condition (?new\<lparr>startup_persisted := None\<rparr>) (replaced_disk t p))"
-      by (rule java_persist_values[OF ok])
-         (use old[THEN conjunct1] in \<open>auto simp: held_pair_def replaced_disk_def\<close>)
+    proof -
+      fix condition t p
+      assume startup: "startup_persisted ?memory = Some (t, p)"
+      have started: "java_started state node"
+        using startup by (cases "java_node state node") (auto simp: java_memory_def unstarted_memory_def java_started_def)
+      from copies startup started have published: "published_position (java_messages state) p"
+        unfolding copies_ok_def by blast
+      show "values_published (java_persist
+                                  state
+                                  node
+                                  condition
+                                  (?new\<lparr>startup_persisted := None\<rparr>)
+                                  (replaced_disk t p))"
+        by (rule java_persist_values[OF ok])
+           (use old[THEN conjunct1] published in \<open>auto simp: held_pair_def replaced_disk_def\<close>)
+    qed
     show ?thesis
     proof (cases "startup_persisted ?memory")
       case None
       then show ?thesis unfolding Java_Handle_Commit java_call.simps Let_def using put by simp
     next
       case (Some tp)
-      then obtain t p where "startup_persisted ?memory = Some (t, p)" by (cases tp) simp
-      then show ?thesis unfolding Java_Handle_Commit java_call.simps Let_def using put persist by (simp split: if_splits)
+      then obtain t p where startup: "startup_persisted ?memory = Some (t, p)" by (cases tp) simp
+      then show ?thesis
+        unfolding Java_Handle_Commit java_call.simps Let_def using put persist[OF startup] by (simp split: if_splits)
     qed
   next
     case (Java_Restart node new_role paths)
