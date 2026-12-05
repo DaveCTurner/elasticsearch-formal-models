@@ -54,7 +54,7 @@ text \<open>
   need to about \<open>java_started\<close> and \<open>java_decommissioned\<close>.
 \<close>
 
-definition unstarted_disk :: "node_disk_state" where
+definition unstarted_disk :: "on_disk_state" where
   "unstarted_disk =
     \<lparr>
       disk_term                    = 0,
@@ -91,7 +91,7 @@ definition java_memory :: "java_state \<Rightarrow> node \<Rightarrow> node_memo
   "java_memory state node =
     (case java_node state node of Started _ memory \<Rightarrow> memory | _ \<Rightarrow> unstarted_memory)"
 
-definition java_disk :: "java_state \<Rightarrow> node \<Rightarrow> node_disk_state" where
+definition java_disk :: "java_state \<Rightarrow> node \<Rightarrow> on_disk_state" where
   "java_disk state node =
     (case java_node state node of Started paths _ \<Rightarrow> paths_acked paths | _ \<Rightarrow> unstarted_disk)"
 
@@ -157,7 +157,7 @@ text \<open>
 \<close>
 
 definition java_start ::
-  "java_state \<Rightarrow> node \<Rightarrow> node_disk_state \<Rightarrow> node_memory_state \<Rightarrow> data_path set \<Rightarrow> java_state" where
+  "java_state \<Rightarrow> node \<Rightarrow> on_disk_state \<Rightarrow> node_memory_state \<Rightarrow> data_path set \<Rightarrow> java_state" where
   "java_start state node disk memory paths =
     state\<lparr>java_node := (java_node state)(node := Started
       \<lparr>
@@ -171,7 +171,7 @@ definition java_start ::
       memory)\<rparr>"
 
 definition java_set ::
-  "java_state \<Rightarrow> node \<Rightarrow> node_disk_state \<Rightarrow> node_memory_state \<Rightarrow> java_state" where
+  "java_state \<Rightarrow> node \<Rightarrow> on_disk_state \<Rightarrow> node_memory_state \<Rightarrow> java_state" where
   "java_set state node disk memory =
     state\<lparr>java_node := (java_node state)(node := Started
       \<lparr>
@@ -541,7 +541,7 @@ text \<open>
   \<open>startupTerm\<close> is not zero.
 \<close>
 
-definition no_on_disk_state :: "node_disk_state" where
+definition no_on_disk_state :: "on_disk_state" where
   "no_on_disk_state =
     \<lparr>
       disk_term                    = 0,
@@ -557,7 +557,7 @@ text \<open>
   configurations.
 \<close>
 
-definition replaced_disk :: "nat \<Rightarrow> position \<Rightarrow> node_disk_state" where
+definition replaced_disk :: "nat \<Rightarrow> position \<Rightarrow> on_disk_state" where
   "replaced_disk term position =
     \<lparr>
       disk_term                    = term,
@@ -572,19 +572,19 @@ text \<open>
   \<open>Java_Restart\<close> gives the node its new one.
 \<close>
 
-definition memory_of_disk :: "role \<Rightarrow> node_disk_state \<Rightarrow> node_memory_state" where
-  "memory_of_disk new_role node_disk_state =
+definition memory_of_disk :: "role \<Rightarrow> on_disk_state \<Rightarrow> node_memory_state" where
+  "memory_of_disk new_role on_disk_state =
     \<lparr>
-      current_term                   = disk_term node_disk_state,
-      last_accepted_position         = disk_position node_disk_state,
-      last_accepted_value            = disk_value node_disk_state,
-      last_accepted_configuration    = disk_accepted_configuration node_disk_state,
-      last_committed_configuration   = disk_committed_configuration node_disk_state,
+      current_term                   = disk_term on_disk_state,
+      last_accepted_position         = disk_position on_disk_state,
+      last_accepted_value            = disk_value on_disk_state,
+      last_accepted_configuration    = disk_accepted_configuration on_disk_state,
+      last_committed_configuration   = disk_committed_configuration on_disk_state,
       join_votes                     = {},
       started_join_since_last_reboot = False,
       election_won                   = False,
       last_published_version         = 0,
-      last_published_configuration   = disk_accepted_configuration node_disk_state,
+      last_published_configuration   = disk_accepted_configuration on_disk_state,
       publish_votes                  = {},
       node_role                      = new_role,
       new_current_term_queued                    = False,
@@ -592,7 +592,7 @@ definition memory_of_disk :: "role \<Rightarrow> node_disk_state \<Rightarrow> n
       claimed_term                   = None,
       claimed_state                  = None,
       startup_persisted              = (if new_role = Coordinating_Only
-                                        then Some (disk_term node_disk_state, disk_position node_disk_state)
+                                        then Some (disk_term on_disk_state, disk_position on_disk_state)
                                         else None),
       ephemeral_id                   = 0
     \<rparr>"
@@ -629,21 +629,21 @@ lemma java_put_changed:
   by (cases "java_started state node \<and> condition") (simp_all add: java_put_def)
 
 definition java_persist ::
-  "java_state \<Rightarrow> node \<Rightarrow> bool \<Rightarrow> node_memory_state \<Rightarrow> node_disk_state \<Rightarrow> java_state" where
-  "java_persist state node condition new_node_memory_state new_node_disk_state =
+  "java_state \<Rightarrow> node \<Rightarrow> bool \<Rightarrow> node_memory_state \<Rightarrow> on_disk_state \<Rightarrow> java_state" where
+  "java_persist state node condition new_node_memory_state new_on_disk_state =
     (if java_started state node \<and> condition
-     then java_set state node new_node_disk_state new_node_memory_state
+     then java_set state node new_on_disk_state new_node_memory_state
      else state)"
 
 lemma java_persist_changed:
-  "java_persist state node condition new_node_memory_state new_node_disk_state \<noteq> state \<Longrightarrow>
+  "java_persist state node condition new_node_memory_state new_on_disk_state \<noteq> state \<Longrightarrow>
     java_started state node \<and> condition"
   by (cases "java_started state node \<and> condition") (simp_all add: java_persist_def)
 
 text \<open>
   \<^bold>\<open>What a restart reads from the data paths.\<close> \<open>load_best_on_disk_state store paths disk\<close> says that a restart that is
   given the paths \<open>paths\<close> reads \<open>disk\<close>. If no path holds anything it reads an empty disk, as a node that starts for the first
-  time does. Otherwise it keeps a copy that is greatest in \<open>disk_rank\<close>, and catches its current term up to the
+  time does. Otherwise it keeps a copy that is greatest in \<open>on_disk_state_order\<close>, and catches its current term up to the
   greatest current term that any of the paths holds. Several copies can be greatest, because the order does not tell
   them apart, and the relation allows each of them: which one the implementation keeps depends on the order of
   the paths. A node has finitely many paths, so a node that has not been decommissioned can always restart
@@ -658,16 +658,16 @@ text \<open>
   that the model does not follow (see \<open>restart_paths_ok\<close>).
 \<close>
 
-definition load_best_on_disk_state :: "path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+definition load_best_on_disk_state :: "path_store \<Rightarrow> data_path set \<Rightarrow> on_disk_state \<Rightarrow> bool" where
   "load_best_on_disk_state store paths disk \<longleftrightarrow>
     (path_copies store paths = {} \<and> disk = no_on_disk_state)
     \<or> (\<exists>best\<in>path_copies store paths.
-         (\<forall>other\<in>path_copies store paths. disk_rank other \<le> disk_rank best)
+         (\<forall>other\<in>path_copies store paths. on_disk_state_order other \<le> on_disk_state_order best)
          \<and> (\<forall>other\<in>path_copies store paths. disk_term other \<le> disk_term disk)
          \<and> (\<exists>other\<in>path_copies store paths. disk_term other = disk_term disk)
          \<and> disk = best\<lparr>disk_term := disk_term disk\<rparr>)"
 
-definition best_on_disk_state :: "path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state" where
+definition best_on_disk_state :: "path_store \<Rightarrow> data_path set \<Rightarrow> on_disk_state" where
   "best_on_disk_state store paths = (SOME disk. load_best_on_disk_state store paths disk)"
 
 text \<open>
@@ -741,7 +741,7 @@ lemma published_position_mono:
   unfolding published_position_def by blast
 
 definition ahead_base ::
-  "config \<Rightarrow> message set \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+  "config \<Rightarrow> message set \<Rightarrow> on_disk_state \<Rightarrow> on_disk_state \<Rightarrow> bool" where
   "ahead_base initial_configuration messages acked base \<longleftrightarrow>
     base = acked
     \<or> (\<exists>sender destination request payload.
@@ -783,14 +783,14 @@ definition ahead_base ::
          \<rparr>)"
 
 definition ahead_any ::
-  "config \<Rightarrow> message set \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+  "config \<Rightarrow> message set \<Rightarrow> on_disk_state \<Rightarrow> on_disk_state \<Rightarrow> bool" where
   "ahead_any initial_configuration messages acked copy \<longleftrightarrow>
     (\<exists>base later.
        ahead_base initial_configuration messages acked base
        \<and> copy = base\<lparr>disk_term := later\<rparr>)"
 
 definition ahead_ok ::
-  "config \<Rightarrow> message set \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+  "config \<Rightarrow> message set \<Rightarrow> on_disk_state \<Rightarrow> on_disk_state \<Rightarrow> bool" where
   "ahead_ok initial_configuration messages acked copy \<longleftrightarrow>
     (\<exists>base later.
        ahead_base initial_configuration messages acked base
@@ -804,7 +804,7 @@ text \<open>
   acknowledged disk of a node can take.
 \<close>
 
-definition stale_step :: "node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+definition stale_step :: "on_disk_state \<Rightarrow> on_disk_state \<Rightarrow> bool" where
   "stale_step acked next_disk \<longleftrightarrow>
     disk_accepted_configuration next_disk = stale_config
     \<and> disk_committed_configuration next_disk = stale_config
@@ -813,7 +813,7 @@ definition stale_step :: "node_disk_state \<Rightarrow> node_disk_state \<Righta
     \<and> position_term (disk_position next_disk) \<le> disk_term next_disk"
 
 definition disk_step ::
-  "config \<Rightarrow> message set \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+  "config \<Rightarrow> message set \<Rightarrow> on_disk_state \<Rightarrow> on_disk_state \<Rightarrow> bool" where
   "disk_step initial_configuration messages acked next_disk \<longleftrightarrow>
     ahead_ok initial_configuration messages acked next_disk \<or> stale_step acked next_disk"
 
@@ -827,7 +827,7 @@ text \<open>
   (\<open>java_invariants\<close> in \<open>Refinement\<close>), so the contract of a restart does not have to ask for it.
 \<close>
 
-definition disk_wf :: "node_disk_state \<Rightarrow> bool" where
+definition disk_wf :: "on_disk_state \<Rightarrow> bool" where
   "disk_wf disk \<longleftrightarrow>
     (disk_accepted_configuration disk = stale_config \<longrightarrow> disk_committed_configuration disk = stale_config)
     \<and> position_term (disk_position disk) \<le> disk_term disk"
@@ -840,7 +840,7 @@ definition copies_ok :: "config \<Rightarrow> java_state \<Rightarrow> bool" whe
              startup_persisted (java_memory state node) = Some (startup_term, startup_position) \<longrightarrow>
              published_position (java_messages state) startup_position))
     \<and> (\<forall>node path copy. java_copies state node path = Some copy \<longrightarrow>
-         disk_rank copy < disk_rank (java_disk state node)
+         on_disk_state_order copy < on_disk_state_order (java_disk state node)
          \<or> ahead_any initial_configuration (java_messages state) (java_disk state node) copy)"
 
 text \<open>
@@ -848,7 +848,7 @@ text \<open>
   given holds the disk that the node acknowledged, so a restart does not lose it.
 \<close>
 
-definition restart_paths_ok :: "path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+definition restart_paths_ok :: "path_store \<Rightarrow> data_path set \<Rightarrow> on_disk_state \<Rightarrow> bool" where
   "restart_paths_ok store paths acked \<longleftrightarrow> finite paths \<and> (\<exists>path\<in>paths. store path = Some acked)"
 
 lemma ahead_ok_acked: "ahead_ok initial_configuration messages acked acked"
@@ -861,7 +861,7 @@ qed
 lemma restart_paths_ok_read:
   assumes ok: "restart_paths_ok store paths acked"
   assumes copies: "\<forall>path copy. store path = Some copy \<longrightarrow>
-                    disk_rank copy < disk_rank acked
+                    on_disk_state_order copy < on_disk_state_order acked
                     \<or> ahead_any initial_configuration messages acked copy"
   assumes read: "load_best_on_disk_state store paths disk"
   shows "ahead_ok initial_configuration messages acked disk"
@@ -869,13 +869,13 @@ proof -
   from ok obtain home where home: "home \<in> paths" "store home = Some acked" unfolding restart_paths_ok_def by blast
   then have acked_in: "acked \<in> path_copies store paths" unfolding path_copies_def by blast
   from read acked_in obtain best where best_in: "best \<in> path_copies store paths"
-    and best_max: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> disk_rank other \<le> disk_rank best"
+    and best_max: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> on_disk_state_order other \<le> on_disk_state_order best"
     and disk_eq: "disk = best\<lparr>disk_term := disk_term disk\<rparr>"
     and term_ge: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> disk_term other \<le> disk_term disk"
     unfolding load_best_on_disk_state_def by auto
-  have ge: "disk_rank acked \<le> disk_rank best" by (rule best_max[OF acked_in])
+  have ge: "on_disk_state_order acked \<le> on_disk_state_order best" by (rule best_max[OF acked_in])
   from best_in obtain path where "path \<in> paths" "store path = Some best" unfolding path_copies_def by blast
-  with copies have "disk_rank best < disk_rank acked
+  with copies have "on_disk_state_order best < on_disk_state_order acked
                     \<or> ahead_any initial_configuration messages acked best"
     by blast
   with ge have "ahead_any initial_configuration messages acked best" by auto
@@ -907,8 +907,8 @@ next
     show "finite ((\<lambda>path. the (store path)) ` paths)" using paths by (rule finite_imageI)
   qed
   obtain best where best_in: "best \<in> path_copies store paths"
-    and best_max: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> disk_rank other \<le> disk_rank best"
-    using position_maximum[OF finite_copies nonempty, of disk_rank] by blast
+    and best_max: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> on_disk_state_order other \<le> on_disk_state_order best"
+    using position_maximum[OF finite_copies nonempty, of on_disk_state_order] by blast
   let ?terms = "disk_term ` path_copies store paths"
   have finite_terms: "finite ?terms" using finite_copies by (rule finite_imageI)
   have terms_nonempty: "?terms \<noteq> {}" using nonempty by simp
@@ -941,7 +941,7 @@ proof (intro impI)
   have read: "load_best_on_disk_state (java_copies state node) paths (best_on_disk_state (java_copies state node) paths)"
     using readable unfolding best_on_disk_state_def by (rule someI_ex)
   have all_legit: "\<forall>path copy. java_copies state node path = Some copy \<longrightarrow>
-          disk_rank copy < disk_rank (java_disk state node)
+          on_disk_state_order copy < on_disk_state_order (java_disk state node)
           \<or> ahead_any initial_configuration (java_messages state) (java_disk state node) copy"
     using copies unfolding copies_ok_def by blast
   from restart_paths_ok_read[OF ok[rule_format, OF started] all_legit read]

@@ -348,13 +348,13 @@ text \<open>
   so a step that only raises the term keeps the rank of the disk.
 \<close>
 
-lemma disk_rank_term[simp]: "disk_rank (disk\<lparr>disk_term := new_term\<rparr>) = disk_rank disk"
-  by (simp add: disk_rank_def)
+lemma on_disk_state_order_term[simp]: "on_disk_state_order (disk\<lparr>disk_term := new_term\<rparr>) = on_disk_state_order disk"
+  by (simp add: on_disk_state_order_def)
 
-lemma disk_rank_less:
+lemma on_disk_state_order_less:
   assumes "normalized (disk_position first) < normalized (disk_position second)"
-  shows "disk_rank first < disk_rank second"
-  using assms unfolding disk_rank_def by simp
+  shows "on_disk_state_order first < on_disk_state_order second"
+  using assms unfolding on_disk_state_order_def by simp
 
 lemma normalized_less_positive:
   assumes "first < second" "0 < position_term second"
@@ -366,31 +366,31 @@ lemma less_of_normalized_positive:
   shows "first < second"
   using assms by (cases first; cases second) (auto simp: normalized_def position_less_iff split: if_splits)
 
-lemma disk_rank_stale_greater:
+lemma on_disk_state_order_stale_greater:
   assumes "normalized (disk_position first) \<le> normalized (disk_position second)"
     "disk_accepted_configuration second = stale_config" "disk_committed_configuration second = stale_config"
     "disk_accepted_configuration first \<noteq> stale_config"
-  shows "disk_rank first < disk_rank second"
+  shows "on_disk_state_order first < on_disk_state_order second"
 proof (cases "normalized (disk_position first) < normalized (disk_position second)")
   case True
-  then show ?thesis by (rule disk_rank_less)
+  then show ?thesis by (rule on_disk_state_order_less)
 next
   case False
   with assms(1) have "normalized (disk_position first) = normalized (disk_position second)" by simp
-  then show ?thesis using assms(2,3,4) unfolding disk_rank_def by (auto simp: less_le)
+  then show ?thesis using assms(2,3,4) unfolding on_disk_state_order_def by (auto simp: less_le)
 qed
 
-lemma disk_rank_le_stale:
+lemma on_disk_state_order_le_stale:
   assumes "normalized (disk_position first) \<le> normalized (disk_position second)"
     "disk_accepted_configuration second = stale_config" "disk_committed_configuration second = stale_config"
-  shows "disk_rank first \<le> disk_rank second"
+  shows "on_disk_state_order first \<le> on_disk_state_order second"
 proof (cases "normalized (disk_position first) < normalized (disk_position second)")
   case True
-  then show ?thesis by (intro less_imp_le disk_rank_less)
+  then show ?thesis by (intro less_imp_le on_disk_state_order_less)
 next
   case False
   with assms(1) have "normalized (disk_position first) = normalized (disk_position second)" by simp
-  then show ?thesis using assms(2,3) unfolding disk_rank_def by (auto simp: less_eq_prod_def less_le)
+  then show ?thesis using assms(2,3) unfolding on_disk_state_order_def by (auto simp: less_eq_prod_def less_le)
 qed
 
 lemma ahead_base_cases:
@@ -555,7 +555,7 @@ qed
 lemma ahead_base_rank_le:
   assumes nonempty: "initial_configuration \<noteq> {}"
   assumes "ahead_base initial_configuration messages acked base"
-  shows "disk_rank acked \<le> disk_rank base"
+  shows "on_disk_state_order acked \<le> on_disk_state_order base"
   using assms(2)
 proof (cases rule: ahead_base_cases)
   case same
@@ -563,7 +563,7 @@ proof (cases rule: ahead_base_cases)
 next
   case (publish sender destination request payload)
   then show ?thesis
-    by (intro less_imp_le disk_rank_less)
+    by (intro less_imp_le on_disk_state_order_less)
        (use normalized_less_positive[of "disk_position acked" "publication_position request"] in simp)
 next
   case (commit leader destination commit_position)
@@ -574,14 +574,14 @@ next
     then show ?thesis by simp
   next
     case False
-    then show ?thesis using commit(6) unfolding disk_rank_def by simp
+    then show ?thesis using commit(6) unfolding on_disk_state_order_def by simp
   qed
 next
   case bootstrap
-  then show ?thesis using nonempty unfolding disk_rank_def by simp
+  then show ?thesis using nonempty unfolding on_disk_state_order_def by simp
 next
   case (stale_write other_position other_value)
-  then show ?thesis by (intro disk_rank_le_stale) simp_all
+  then show ?thesis by (intro on_disk_state_order_le_stale) simp_all
 qed
 
 text \<open>
@@ -598,16 +598,16 @@ lemma ahead_trans_stale_step:
   assumes position_le: "normalized (disk_position acked) \<le> normalized (disk_position next_disk)"
   assumes term_le: "disk_term acked \<le> disk_term next_disk"
   assumes nonstale_boot: "initial_configuration \<noteq> stale_config"
-  assumes copy: "disk_rank copy < disk_rank acked
+  assumes copy: "on_disk_state_order copy < on_disk_state_order acked
                  \<or> ahead_any initial_configuration messages acked copy"
-  shows "disk_rank copy < disk_rank next_disk
+  shows "on_disk_state_order copy < on_disk_state_order next_disk
          \<or> ahead_any initial_configuration messages next_disk copy"
 proof -
-  have rank_le: "disk_rank acked \<le> disk_rank next_disk"
-    by (rule disk_rank_le_stale[OF position_le next_stale])
+  have rank_le: "on_disk_state_order acked \<le> on_disk_state_order next_disk"
+    by (rule on_disk_state_order_le_stale[OF position_le next_stale])
   have acked_term: "position_term (disk_position acked) \<le> disk_term acked" using wf unfolding disk_wf_def by simp
   show ?thesis
-  proof (cases "disk_rank copy < disk_rank acked")
+  proof (cases "on_disk_state_order copy < on_disk_state_order acked")
     case True
     then show ?thesis using rank_le by (auto intro: less_le_trans)
   next
@@ -619,16 +619,16 @@ proof -
     proof (cases rule: ahead_base_cases)
       case same
       show ?thesis
-      proof (cases "disk_rank acked < disk_rank next_disk")
+      proof (cases "on_disk_state_order acked < on_disk_state_order next_disk")
         case True
         then show ?thesis using same copy_eq by simp
       next
         case not_less: False
-        with rank_le have rank_eq: "disk_rank acked = disk_rank next_disk" by simp
+        with rank_le have rank_eq: "on_disk_state_order acked = on_disk_state_order next_disk" by simp
         from rank_eq have acked_stale: "disk_accepted_configuration acked = stale_config"
           "disk_committed_configuration acked = stale_config"
           and norm_eq: "normalized (disk_position acked) = normalized (disk_position next_disk)"
-          using next_stale unfolding disk_rank_def by auto
+          using next_stale unfolding on_disk_state_order_def by auto
         have "copy = next_disk\<lparr>
           disk_term                    := other,
           disk_position                := disk_position acked,
@@ -664,31 +664,31 @@ proof -
         case False
         have "normalized (disk_position copy) \<le> normalized (disk_position next_disk)"
           using False copy_publish publish(5) by (simp add: normalized_def split: if_splits)
-        then have "disk_rank copy < disk_rank next_disk"
-          by (rule disk_rank_stale_greater[OF _ next_stale]) (use copy_publish publish(6) in simp)
+        then have "on_disk_state_order copy < on_disk_state_order next_disk"
+          by (rule on_disk_state_order_stale_greater[OF _ next_stale]) (use copy_publish publish(6) in simp)
         then show ?thesis by simp
       qed
     next
       case (commit leader2 destination2 commit_position2)
       have "normalized (disk_position copy) \<le> normalized (disk_position next_disk)"
         using copy_eq commit(6) position_le by simp
-      then have "disk_rank copy < disk_rank next_disk"
-        by (rule disk_rank_stale_greater[OF _ next_stale]) (use copy_eq commit(5,6) in simp)
+      then have "on_disk_state_order copy < on_disk_state_order next_disk"
+        by (rule on_disk_state_order_stale_greater[OF _ next_stale]) (use copy_eq commit(5,6) in simp)
       then show ?thesis by simp
     next
       case bootstrap
       have "normalized (disk_position copy) \<le> normalized (disk_position next_disk)"
         using copy_eq bootstrap(3) position_le by simp
-      then have "disk_rank copy < disk_rank next_disk"
-        by (rule disk_rank_stale_greater[OF _ next_stale]) (use copy_eq bootstrap(3) nonstale_boot in simp)
+      then have "on_disk_state_order copy < on_disk_state_order next_disk"
+        by (rule on_disk_state_order_stale_greater[OF _ next_stale]) (use copy_eq bootstrap(3) nonstale_boot in simp)
       then show ?thesis by simp
     next
       case (stale_write other_position2 other_value2)
       show ?thesis
       proof (cases "normalized other_position2 < normalized (disk_position next_disk)")
         case True
-        then have "disk_rank copy < disk_rank next_disk"
-          using copy_eq stale_write(4) by (intro disk_rank_less) simp
+        then have "on_disk_state_order copy < on_disk_state_order next_disk"
+          using copy_eq stale_write(4) by (intro on_disk_state_order_less) simp
         then show ?thesis by simp
       next
         case False
@@ -725,7 +725,7 @@ lemma ahead_trans_publish:
   assumes acked_le: "disk_term acked \<le> later"
   assumes hb2: "ahead_base initial_configuration messages acked base2"
   assumes copy_eq: "copy = base2\<lparr>disk_term := other\<rparr>"
-  shows "disk_rank copy < disk_rank next_disk
+  shows "on_disk_state_order copy < on_disk_state_order next_disk
          \<or> ahead_any initial_configuration messages next_disk copy"
 proof -
   have below: "normalized (disk_position acked) < normalized (disk_position next_disk)"
@@ -734,7 +734,7 @@ proof -
   proof (cases rule: ahead_base_cases)
     case same
     have "normalized (disk_position copy) < normalized (disk_position next_disk)" using same copy_eq below by simp
-    then show ?thesis by (intro disjI1 disk_rank_less)
+    then show ?thesis by (intro disjI1 on_disk_state_order_less)
   next
     case (publish sender2 destination2 request2 payload2)
     note pub2 = publish
@@ -743,7 +743,7 @@ proof -
       case True
       have "normalized (disk_position copy) < normalized (disk_position next_disk)"
         using normalized_less_positive[OF True assms(5)] pub2(4) copy_eq next_eq by simp
-      then show ?thesis by (intro disjI1 disk_rank_less)
+      then show ?thesis by (intro disjI1 on_disk_state_order_less)
     next
       case not_less: False
       show ?thesis
@@ -775,19 +775,19 @@ proof -
     case (commit leader2 destination2 commit_position2)
     have "normalized (disk_position copy) < normalized (disk_position next_disk)"
       using commit(6) copy_eq below by simp
-    then show ?thesis by (intro disjI1 disk_rank_less)
+    then show ?thesis by (intro disjI1 on_disk_state_order_less)
   next
     case bootstrap
     have "normalized (disk_position copy) < normalized (disk_position next_disk)"
       using bootstrap(3) copy_eq below by simp
-    then show ?thesis by (intro disjI1 disk_rank_less)
+    then show ?thesis by (intro disjI1 on_disk_state_order_less)
   next
     case (stale_write other_position2 other_value2)
     show ?thesis
     proof (cases "normalized other_position2 < normalized (disk_position next_disk)")
       case True
-      then have "disk_rank copy < disk_rank next_disk"
-        using copy_eq stale_write(4) by (intro disk_rank_less) simp
+      then have "on_disk_state_order copy < on_disk_state_order next_disk"
+        using copy_eq stale_write(4) by (intro on_disk_state_order_less) simp
       then show ?thesis by simp
     next
       case False
@@ -818,7 +818,7 @@ lemma ahead_trans_commit:
   assumes acked_le: "disk_term acked \<le> later"
   assumes hb2: "ahead_base initial_configuration messages acked base2"
   assumes copy_eq: "copy = base2\<lparr>disk_term := other\<rparr>"
-  shows "disk_rank copy < disk_rank next_disk
+  shows "on_disk_state_order copy < on_disk_state_order next_disk
          \<or> ahead_any initial_configuration messages next_disk copy"
   using hb2
 proof (cases rule: ahead_base_cases)
@@ -830,8 +830,8 @@ proof (cases rule: ahead_base_cases)
     then show ?thesis by (intro disjI2 ahead_any_same)
   next
     case False
-    then have "disk_rank copy < disk_rank next_disk"
-      using same copy_eq next_eq unfolding disk_rank_def by simp
+    then have "on_disk_state_order copy < on_disk_state_order next_disk"
+      using same copy_eq next_eq unfolding on_disk_state_order_def by simp
     then show ?thesis by simp
   qed
 next
@@ -884,13 +884,13 @@ lemma ahead_trans_bootstrap:
   assumes acked_le: "disk_term acked \<le> later"
   assumes hb2: "ahead_base initial_configuration messages acked base2"
   assumes copy_eq: "copy = base2\<lparr>disk_term := other\<rparr>"
-  shows "disk_rank copy < disk_rank next_disk
+  shows "on_disk_state_order copy < on_disk_state_order next_disk
          \<or> ahead_any initial_configuration messages next_disk copy"
   using hb2
 proof (cases rule: ahead_base_cases)
   case same
-  have "disk_rank copy < disk_rank next_disk"
-    using same copy_eq boot nonempty next_eq unfolding disk_rank_def by simp
+  have "on_disk_state_order copy < on_disk_state_order next_disk"
+    using same copy_eq boot nonempty next_eq unfolding on_disk_state_order_def by simp
   then show ?thesis by simp
 next
   case (publish sender2 destination2 request2 payload2)
@@ -942,9 +942,9 @@ lemma ahead_trans:
   assumes held: "claim_pair messages (disk_position acked) (disk_value acked)"
   assumes wf: "disk_wf acked"
   assumes step: "disk_step initial_configuration messages acked next_disk"
-  assumes copy: "disk_rank copy < disk_rank acked
+  assumes copy: "on_disk_state_order copy < on_disk_state_order acked
                  \<or> ahead_any initial_configuration messages acked copy"
-  shows "disk_rank copy < disk_rank next_disk
+  shows "on_disk_state_order copy < on_disk_state_order next_disk
          \<or> ahead_any initial_configuration messages next_disk copy"
 proof (cases "stale_step acked next_disk")
   case True
@@ -961,12 +961,12 @@ next
   from step' obtain base later where hb: "ahead_base initial_configuration messages acked base"
     and acked_le: "disk_term acked \<le> later" and next_eq: "next_disk = base\<lparr>disk_term := later\<rparr>"
     unfolding ahead_ok_def by blast
-  have rank_next: "disk_rank next_disk = disk_rank base" using next_eq by simp
-  have rank_le: "disk_rank acked \<le> disk_rank base" by (rule ahead_base_rank_le[OF nonempty hb])
+  have rank_next: "on_disk_state_order next_disk = on_disk_state_order base" using next_eq by simp
+  have rank_le: "on_disk_state_order acked \<le> on_disk_state_order base" by (rule ahead_base_rank_le[OF nonempty hb])
   show ?thesis
-  proof (cases "disk_rank copy < disk_rank acked")
+  proof (cases "on_disk_state_order copy < on_disk_state_order acked")
     case True
-    then have "disk_rank copy < disk_rank next_disk" using rank_le rank_next by (metis less_le_trans)
+    then have "on_disk_state_order copy < on_disk_state_order next_disk" using rank_le rank_next by (metis less_le_trans)
     then show ?thesis by simp
   next
     case False
@@ -1036,7 +1036,7 @@ text \<open>
   \<open>persisted_link\<close> that concern configurations, in terms of the disk.
 \<close>
 
-definition disk_configs_ok :: "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+definition disk_configs_ok :: "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> on_disk_state \<Rightarrow> bool" where
   "disk_configs_ok initial_configuration abstract_state node disk_node \<longleftrightarrow>
     (if disk_accepted_configuration disk_node = {}
      then publications_accepted abstract_state node = []
@@ -1080,8 +1080,8 @@ definition memory_link :: "abstract_state \<Rightarrow> node \<Rightarrow> node_
     \<and> (normalized (last_accepted_position memory_node) = position_of_tip_of (publications_accepted abstract_state node)
        \<or> current_term_of abstract_state node \<le> position_term (last_accepted_position memory_node))"
 
-lemma disk_of_memory_of_disk[simp]: "disk_of (memory_of_disk role node_disk_state) = node_disk_state"
-  by (cases node_disk_state) (simp add: disk_of_def memory_of_disk_def)
+lemma disk_of_memory_of_disk[simp]: "disk_of (memory_of_disk role on_disk_state) = on_disk_state"
+  by (cases on_disk_state) (simp add: disk_of_def memory_of_disk_def)
 
 text \<open>
   How the disk of a node that is not master-eligible may differ from the abstract node of the node:
@@ -1104,7 +1104,7 @@ text \<open>
   \<^item> The configurations on disk are those of the abstract node, or the stale marker.
 \<close>
 
-definition disk_catch_up :: "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+definition disk_catch_up :: "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> on_disk_state \<Rightarrow> bool" where
   "disk_catch_up initial_configuration abstract_state node disk_node \<longleftrightarrow>
     current_term_of abstract_state node \<le> disk_term disk_node
     \<and> position_term (disk_position disk_node) \<le> disk_term disk_node
@@ -1145,7 +1145,7 @@ text \<open>
     abstract node, it is from a term that is no earlier than the abstract node's.
 \<close>
 
-definition claimed_term_link :: "node_memory_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+definition claimed_term_link :: "node_memory_state \<Rightarrow> on_disk_state \<Rightarrow> bool" where
   "claimed_term_link memory_node disk_node \<longleftrightarrow>
     (case claimed_term memory_node of
        None \<Rightarrow> True
@@ -1156,7 +1156,7 @@ definition claimed_term_link :: "node_memory_state \<Rightarrow> node_disk_state
         current_term memory_node \<le> disk_term disk_node)"
 
 definition claimed_state_link ::
-  "abstract_state \<Rightarrow> node \<Rightarrow> node_memory_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+  "abstract_state \<Rightarrow> node \<Rightarrow> node_memory_state \<Rightarrow> on_disk_state \<Rightarrow> bool" where
   "claimed_state_link abstract_state node memory_node disk_node \<longleftrightarrow>
     (case claimed_state memory_node of
        None \<Rightarrow> True
@@ -1172,7 +1172,7 @@ definition claimed_state_link ::
           \<or> current_term_of abstract_state node \<le> position_term claimed_position))"
 
 definition disk_link ::
-  "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> node_memory_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
+  "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> node_memory_state \<Rightarrow> on_disk_state \<Rightarrow> bool" where
   "disk_link initial_configuration abstract_state node memory_node disk_node \<longleftrightarrow>
     (node_role memory_node \<noteq> Master_Eligible \<longrightarrow>
         disk_catch_up initial_configuration abstract_state node disk_node

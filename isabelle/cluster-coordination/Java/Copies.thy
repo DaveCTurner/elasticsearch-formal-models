@@ -169,7 +169,7 @@ lemma copies_ok_set_copies:
   assumes ok: "copies_ok initial_configuration state" and started: "java_started state node"
   assumes legit: "\<And>path copy. new_store path = Some copy \<Longrightarrow>
       java_copies state node path = Some copy
-      \<or> disk_rank copy < disk_rank (java_disk state node)
+      \<or> on_disk_state_order copy < on_disk_state_order (java_disk state node)
       \<or> ahead_any initial_configuration (java_messages state) (java_disk state node) copy"
   shows "copies_ok initial_configuration (java_with_copies state node new_store)"
 proof -
@@ -178,7 +178,7 @@ proof -
                                                         startup_persisted (java_memory state n) = Some (startup_term, startup_position) \<longrightarrow>
                                                         published_position (java_messages state) startup_position)"
     and old: "\<And>n p c. java_copies state n p = Some c \<Longrightarrow>
-      disk_rank c < disk_rank (java_disk state n)
+      on_disk_state_order c < on_disk_state_order (java_disk state n)
       \<or> ahead_any initial_configuration (java_messages state) (java_disk state n) c"
     unfolding copies_ok_def by blast+
   show ?thesis unfolding copies_ok_def
@@ -192,7 +192,7 @@ proof -
       using nodes by simp
   next
     show "\<forall>n p c. java_copies (java_with_copies state node new_store) n p = Some c \<longrightarrow>
-            disk_rank c < disk_rank (java_disk (java_with_copies state node new_store) n)
+            on_disk_state_order c < on_disk_state_order (java_disk (java_with_copies state node new_store) n)
             \<or> ahead_any
                   initial_configuration
                   (java_messages (java_with_copies state node new_store))
@@ -201,7 +201,7 @@ proof -
     proof (intro allI impI)
       fix n p c
       assume copy: "java_copies (java_with_copies state node new_store) n p = Some c"
-      show "disk_rank c < disk_rank (java_disk (java_with_copies state node new_store) n)
+      show "on_disk_state_order c < on_disk_state_order (java_disk (java_with_copies state node new_store) n)
             \<or> ahead_any
                   initial_configuration
                   (java_messages (java_with_copies state node new_store))
@@ -231,7 +231,7 @@ proof (rule copies_ok_set_copies[OF ok started])
   fix other_path copy
   assume "((java_copies state node)(path := Some (java_disk state node))) other_path = Some copy"
   then show "java_copies state node other_path = Some copy
-             \<or> disk_rank copy < disk_rank (java_disk state node)
+             \<or> on_disk_state_order copy < on_disk_state_order (java_disk state node)
              \<or> ahead_any initial_configuration (java_messages state) (java_disk state node) copy"
     by (cases "other_path = path") (auto intro: ahead_any_same[where later = "disk_term (java_disk state node)"])
 qed
@@ -249,7 +249,7 @@ proof (rule copies_ok_set_copies[OF ok started])
   fix other_path copy
   assume "((java_copies state node)(path := Some target)) other_path = Some copy"
   then show "java_copies state node other_path = Some copy
-             \<or> disk_rank copy < disk_rank (java_disk state node)
+             \<or> on_disk_state_order copy < on_disk_state_order (java_disk state node)
              \<or> ahead_any initial_configuration (java_messages state) (java_disk state node) copy"
     using target ahead_ok_ahead_any by (cases "other_path = path") auto
 qed
@@ -278,7 +278,7 @@ lemma held:
 
 lemma copy_legit:
   assumes "java_copies state node path = Some copy"
-  shows "disk_rank copy < disk_rank (java_disk state node)
+  shows "on_disk_state_order copy < on_disk_state_order (java_disk state node)
          \<or> ahead_any initial_configuration (java_messages state) (java_disk state node) copy"
   using copies assms unfolding copies_ok_def by blast
 
@@ -339,7 +339,7 @@ next
 next
   fix other path copy
   assume copy: "java_copies next_state other path = Some copy"
-  show "disk_rank copy < disk_rank (java_disk next_state other)
+  show "on_disk_state_order copy < on_disk_state_order (java_disk next_state other)
         \<or> ahead_any
               initial_configuration
               (java_messages next_state)
@@ -366,7 +366,7 @@ next
         using copy copies_next node_eq by (simp add: write_paths_def)
       then have started: "java_started state node" using unstarted_copies by fastforce
       from copy_legit[OF old] have legit:
-        "disk_rank copy < disk_rank (java_disk state node)
+        "on_disk_state_order copy < on_disk_state_order (java_disk state node)
          \<or> ahead_any initial_configuration (java_messages state) (java_disk state node) copy" .
       from step[OF started] show ?thesis
       proof

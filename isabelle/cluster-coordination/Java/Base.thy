@@ -66,7 +66,7 @@ text \<open>
   affected by the transient fields of \<open>CoordinationState\<close>.
 \<close>
 
-record node_disk_state =
+record on_disk_state =
   disk_term :: nat
   disk_position :: position
   disk_value :: cluster_state
@@ -152,12 +152,12 @@ text \<open>
 
 typedecl data_path
 
-type_synonym path_store = "data_path \<Rightarrow> node_disk_state option"
+type_synonym path_store = "data_path \<Rightarrow> on_disk_state option"
 
-definition write_paths :: "path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state \<Rightarrow> path_store" where
+definition write_paths :: "path_store \<Rightarrow> data_path set \<Rightarrow> on_disk_state \<Rightarrow> path_store" where
   "write_paths store paths disk = (\<lambda>path. if path \<in> paths then Some disk else store path)"
 
-definition path_copies :: "path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state set" where
+definition path_copies :: "path_store \<Rightarrow> data_path set \<Rightarrow> on_disk_state set" where
   "path_copies store paths = {disk. \<exists>path\<in>paths. store path = Some disk}"
 
 lemma path_copies_write_paths:
@@ -203,8 +203,8 @@ text \<open>
   of the cluster UUID key.
 \<close>
 
-definition disk_rank :: "node_disk_state \<Rightarrow> position \<times> bool \<times> bool \<times> bool" where
-  "disk_rank disk =
+definition on_disk_state_order :: "on_disk_state \<Rightarrow> position \<times> bool \<times> bool \<times> bool" where
+  "on_disk_state_order disk =
     (normalized (disk_position disk),
      disk_accepted_configuration disk \<noteq> {},
      disk_committed_configuration disk = disk_accepted_configuration disk,
@@ -243,14 +243,14 @@ text \<open>
 \<close>
 
 record node_paths =
-  paths_acked :: node_disk_state
+  paths_acked :: on_disk_state
   paths_copies :: path_store
   paths_active :: "data_path set"
   paths_pending :: "java_action option"
   paths_remaining :: "data_path set"
   paths_failed :: bool
 
-definition disk_of :: "node_memory_state \<Rightarrow> node_disk_state" where
+definition disk_of :: "node_memory_state \<Rightarrow> on_disk_state" where
   "disk_of node_memory_state =
     \<lparr>
       disk_term                    = current_term node_memory_state,

@@ -140,22 +140,22 @@ text \<open>
 \<close>
 
 lemma memory_of_disk_fields[simp]:
-  "current_term (memory_of_disk role node_disk_state) = disk_term node_disk_state"
-  "last_accepted_position (memory_of_disk role node_disk_state) = disk_position node_disk_state"
-  "last_accepted_value (memory_of_disk role node_disk_state) = disk_value node_disk_state"
-  "last_accepted_configuration (memory_of_disk role node_disk_state) = disk_accepted_configuration node_disk_state"
-  "last_committed_configuration (memory_of_disk role node_disk_state) = disk_committed_configuration node_disk_state"
-  "node_role (memory_of_disk role node_disk_state) = role"
-  "startup_persisted (memory_of_disk role node_disk_state) =
-    (if role = Coordinating_Only then Some (disk_term node_disk_state, disk_position node_disk_state) else None)"
-  "join_votes (memory_of_disk role node_disk_state) = {}"
-  "publish_votes (memory_of_disk role node_disk_state) = {}"
-  "election_won (memory_of_disk role node_disk_state) = False"
-  "started_join_since_last_reboot (memory_of_disk role node_disk_state) = False"
-  "new_current_term_queued (memory_of_disk role node_disk_state) = False"
-  "new_state_queued (memory_of_disk role node_disk_state) = False"
-  "claimed_term (memory_of_disk role node_disk_state) = None"
-  "claimed_state (memory_of_disk role node_disk_state) = None"
+  "current_term (memory_of_disk role on_disk_state) = disk_term on_disk_state"
+  "last_accepted_position (memory_of_disk role on_disk_state) = disk_position on_disk_state"
+  "last_accepted_value (memory_of_disk role on_disk_state) = disk_value on_disk_state"
+  "last_accepted_configuration (memory_of_disk role on_disk_state) = disk_accepted_configuration on_disk_state"
+  "last_committed_configuration (memory_of_disk role on_disk_state) = disk_committed_configuration on_disk_state"
+  "node_role (memory_of_disk role on_disk_state) = role"
+  "startup_persisted (memory_of_disk role on_disk_state) =
+    (if role = Coordinating_Only then Some (disk_term on_disk_state, disk_position on_disk_state) else None)"
+  "join_votes (memory_of_disk role on_disk_state) = {}"
+  "publish_votes (memory_of_disk role on_disk_state) = {}"
+  "election_won (memory_of_disk role on_disk_state) = False"
+  "started_join_since_last_reboot (memory_of_disk role on_disk_state) = False"
+  "new_current_term_queued (memory_of_disk role on_disk_state) = False"
+  "new_state_queued (memory_of_disk role on_disk_state) = False"
+  "claimed_term (memory_of_disk role on_disk_state) = None"
+  "claimed_state (memory_of_disk role on_disk_state) = None"
   by (simp_all add: memory_of_disk_def)
 
 lemma node_frame_trans:
@@ -221,7 +221,7 @@ text \<open>
 \<close>
 
 definition catch_up ::
-  "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> node_disk_state \<Rightarrow> abstract_state" where
+  "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> on_disk_state \<Rightarrow> abstract_state" where
   "catch_up initial_configuration abstract_state node disk_node =
     (if normalized (disk_position disk_node) = position_of_tip_of (publications_accepted abstract_state node)
      then advance_term abstract_state node (disk_term disk_node)
@@ -430,7 +430,7 @@ text \<open>
 \<close>
 
 definition catch_up_via ::
-  "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> node_disk_state \<Rightarrow> publication_history \<Rightarrow> abstract_state" where
+  "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> on_disk_state \<Rightarrow> publication_history \<Rightarrow> abstract_state" where
   "catch_up_via initial_configuration abstract_state node disk_node publication_history =
     advance_term
         (accept_publication
@@ -591,7 +591,7 @@ text \<open>
 \<close>
 
 definition restart_catch_up ::
-  "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> node_disk_state \<Rightarrow> abstract_state \<Rightarrow> bool" where
+  "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> on_disk_state \<Rightarrow> abstract_state \<Rightarrow> bool" where
   "restart_catch_up initial_configuration abstract_state node disk_node next_abstract_state \<longleftrightarrow>
     (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
     \<and> grows abstract_state next_abstract_state
@@ -642,7 +642,7 @@ text \<open>
 \<close>
 
 definition catch_up_lower ::
-  "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> node_disk_state \<Rightarrow> publication_history \<Rightarrow> abstract_state" where
+  "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> on_disk_state \<Rightarrow> publication_history \<Rightarrow> abstract_state" where
   "catch_up_lower initial_configuration abstract_state node disk_node publication_history =
     advance_term
         (accept_publication initial_configuration abstract_state node publication_history)
@@ -761,7 +761,7 @@ text \<open>
   leaves behind. The abstract node applies the commit of its accepted history, and then joins the term on disk.
 \<close>
 
-definition catch_up_commit :: "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> node_disk_state \<Rightarrow> abstract_state" where
+definition catch_up_commit :: "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> on_disk_state \<Rightarrow> abstract_state" where
   "catch_up_commit initial_configuration abstract_state node disk_node =
     advance_term
         (abstract_state\<lparr>last_committed_configuration_of := (last_committed_configuration_of abstract_state)
@@ -944,7 +944,7 @@ text \<open>
   started with. This is a proof aid with no Java counterpart.
 \<close>
 
-lemma memory_of_disk_role[simp]: "node_role (memory_of_disk role node_disk_state) = role"
+lemma memory_of_disk_role[simp]: "node_role (memory_of_disk role on_disk_state) = role"
   by (simp add: memory_of_disk_def)
 
 text \<open>
