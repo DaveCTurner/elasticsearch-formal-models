@@ -152,8 +152,8 @@ lemma memory_of_disk_fields[simp]:
   "publish_votes (memory_of_disk role node_disk_state) = {}"
   "election_won (memory_of_disk role node_disk_state) = False"
   "started_join_since_last_reboot (memory_of_disk role node_disk_state) = False"
-  "term_queued (memory_of_disk role node_disk_state) = False"
-  "state_queued (memory_of_disk role node_disk_state) = False"
+  "new_current_term_queued (memory_of_disk role node_disk_state) = False"
+  "new_state_queued (memory_of_disk role node_disk_state) = False"
   "claimed_term (memory_of_disk role node_disk_state) = None"
   "claimed_state (memory_of_disk role node_disk_state) = None"
   by (simp_all add: memory_of_disk_def)
@@ -1541,7 +1541,7 @@ lemma simulate_claim_persist:
 proof (cases "node_role (java_memory state node) = Data_Only
               \<and> claimed_term (java_memory state node) = None
               \<and> claimed_state (java_memory state node) = None
-              \<and> (term_queued (java_memory state node) \<or> state_queued (java_memory state node))")
+              \<and> (new_current_term_queued (java_memory state node) \<or> new_state_queued (java_memory state node))")
   case False
   have "java_call state (Java_Claim_Persist node) = state"
     unfolding java_call.simps Let_def by (rule java_put_rejected) (use False in simp)
@@ -1550,10 +1550,10 @@ next
   case True
   let ?memory_state = "java_memory state node"
   let ?new_memory_state = "?memory_state\<lparr>
-    term_queued   := False,
-    state_queued  := False,
-    claimed_term  := (if term_queued ?memory_state then Some (current_term ?memory_state) else None),
-    claimed_state := (if state_queued ?memory_state
+    new_current_term_queued   := False,
+    new_state_queued  := False,
+    claimed_term  := (if new_current_term_queued ?memory_state then Some (current_term ?memory_state) else None),
+    claimed_state := (if new_state_queued ?memory_state
                       then Some (last_accepted_position ?memory_state, last_accepted_value ?memory_state)
                       else None)
   \<rparr>"
@@ -1582,20 +1582,20 @@ next
     "claimed_term_link ?memory_state (java_disk state node)"
     "disk_catch_up initial_configuration abstract_state node (java_disk state node)"
     unfolding disk_link_def by simp_all
-  have unclaimed: "\<not> term_queued ?memory_state \<Longrightarrow> current_term ?memory_state \<le> disk_term (java_disk state node)"
+  have unclaimed: "\<not> new_current_term_queued ?memory_state \<Longrightarrow> current_term ?memory_state \<le> disk_term (java_disk state node)"
     using old(3) no_term unfolding claimed_term_link_def by simp
   have new_term_link: "claimed_term_link ?new_memory_state (java_disk state node)"
     unfolding claimed_term_link_def using old(1) unclaimed by simp
   have new_state_link: "claimed_state_link abstract_state node ?new_memory_state (java_disk state node)"
-  proof (cases "state_queued ?memory_state")
+  proof (cases "new_state_queued ?memory_state")
     case False
     then show ?thesis unfolding claimed_state_link_def by simp
   next
     case True
     have bound: "position_term (last_accepted_position ?memory_state)
-        \<le> (case (if term_queued ?memory_state then Some (current_term ?memory_state) else None) of
+        \<le> (case (if new_current_term_queued ?memory_state then Some (current_term ?memory_state) else None) of
               None \<Rightarrow> disk_term (java_disk state node) | Some claimed \<Rightarrow> claimed)"
-      using ml(2) unclaimed by (cases "term_queued ?memory_state") (auto intro: order_trans)
+      using ml(2) unclaimed by (cases "new_current_term_queued ?memory_state") (auto intro: order_trans)
     show ?thesis unfolding claimed_state_link_def using True bound old(2) ml(1,3) by (auto simp: normalized_def)
   qed
   have "linked initial_configuration new_state abstract_state"
@@ -1688,7 +1688,7 @@ next
     "claimed_state_link abstract_state node ?memory_state (java_disk state node)"
     unfolding disk_link_def by simp_all
   from old(4) claimed have c: "disk_term (java_disk state node) \<le> claimed" "claimed \<le> current_term ?memory_state"
-    "\<not> term_queued ?memory_state \<longrightarrow> current_term ?memory_state \<le> claimed"
+    "\<not> new_current_term_queued ?memory_state \<longrightarrow> current_term ?memory_state \<le> claimed"
     unfolding claimed_term_link_def by simp_all
   from old(1) have cu: "current_term_of abstract_state node \<le> disk_term (java_disk state node)"
     "position_term (disk_position (java_disk state node)) \<le> disk_term (java_disk state node)"

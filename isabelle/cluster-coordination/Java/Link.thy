@@ -1151,8 +1151,8 @@ definition claimed_term_link :: "node_memory_state \<Rightarrow> node_disk_state
        None \<Rightarrow> True
      | Some claimed \<Rightarrow> disk_term disk_node \<le> claimed
        \<and> claimed \<le> current_term memory_node
-       \<and> (\<not> term_queued memory_node \<longrightarrow> current_term memory_node \<le> claimed))
-    \<and> (claimed_term memory_node = None \<and> \<not> term_queued memory_node \<longrightarrow>
+       \<and> (\<not> new_current_term_queued memory_node \<longrightarrow> current_term memory_node \<le> claimed))
+    \<and> (claimed_term memory_node = None \<and> \<not> new_current_term_queued memory_node \<longrightarrow>
         current_term memory_node \<le> disk_term disk_node)"
 
 definition claimed_state_link ::
@@ -1198,8 +1198,8 @@ text \<open>
 
 lemma ephemeral_id_fields[simp]:
   "current_term (memory\<lparr>ephemeral_id := i\<rparr>) = current_term memory"
-  "term_queued (memory\<lparr>ephemeral_id := i\<rparr>) = term_queued memory"
-  "state_queued (memory\<lparr>ephemeral_id := i\<rparr>) = state_queued memory"
+  "new_current_term_queued (memory\<lparr>ephemeral_id := i\<rparr>) = new_current_term_queued memory"
+  "new_state_queued (memory\<lparr>ephemeral_id := i\<rparr>) = new_state_queued memory"
   "claimed_term (memory\<lparr>ephemeral_id := i\<rparr>) = claimed_term memory"
   "claimed_state (memory\<lparr>ephemeral_id := i\<rparr>) = claimed_state memory"
   "last_accepted_position (memory\<lparr>ephemeral_id := i\<rparr>) = last_accepted_position memory"
@@ -1367,7 +1367,7 @@ lemma claimed_term_link_update:
   assumes "claimed_term_link memory_node disk_node"
     "claimed_term new_memory_node = claimed_term memory_node"
     "current_term memory_node \<le> current_term new_memory_node"
-    "\<not> term_queued new_memory_node \<longrightarrow> \<not> term_queued memory_node
+    "\<not> new_current_term_queued new_memory_node \<longrightarrow> \<not> new_current_term_queued memory_node
                                      \<and> current_term new_memory_node = current_term memory_node"
   shows "claimed_term_link new_memory_node disk_node"
   using assms unfolding claimed_term_link_def by (cases "claimed_term memory_node") (auto intro: order_trans)
@@ -1390,7 +1390,7 @@ lemma disk_link_memory_update:
     "node_role memory_node = Data_Only \<Longrightarrow>
       current_term memory_node \<le> current_term new_memory_node
       \<and> normalized (last_accepted_position memory_node) \<le> normalized (last_accepted_position new_memory_node)
-      \<and> (\<not> term_queued new_memory_node \<longrightarrow> \<not> term_queued memory_node
+      \<and> (\<not> new_current_term_queued new_memory_node \<longrightarrow> \<not> new_current_term_queued memory_node
                                          \<and> current_term new_memory_node = current_term memory_node)"
     "node_role memory_node = Coordinating_Only \<Longrightarrow>
       current_term memory_node \<le> current_term new_memory_node

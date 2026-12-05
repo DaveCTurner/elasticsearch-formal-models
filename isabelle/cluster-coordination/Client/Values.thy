@@ -561,7 +561,7 @@ next
                   \<and> node_role (java_memory state node) = Data_Only
                   \<and> claimed_term (java_memory state node) = None
                   \<and> claimed_state (java_memory state node) = None
-                  \<and> (term_queued (java_memory state node) \<or> state_queued (java_memory state node))")
+                  \<and> (new_current_term_queued (java_memory state node) \<or> new_state_queued (java_memory state node))")
       case False
       have "java_call state action = state"
         unfolding Java_Claim_Persist java_call.simps Let_def java_put_def by (rule if_not_P[OF False])
@@ -590,10 +590,10 @@ next
                                              node
                                              (java_disk state node)
                                              ((java_memory state node)\<lparr>
-                                               term_queued   := False,
-                                               state_queued  := False,
-                                               claimed_term  := (if term_queued (java_memory state node) then Some (current_term (java_memory state node)) else None),
-                                               claimed_state := (if state_queued (java_memory state node)
+                                               new_current_term_queued   := False,
+                                               new_state_queued  := False,
+                                               claimed_term  := (if new_current_term_queued (java_memory state node) then Some (current_term (java_memory state node)) else None),
+                                               claimed_state := (if new_state_queued (java_memory state node)
                                                                  then Some (last_accepted_position (java_memory state node), last_accepted_value (java_memory state node))
                                                                  else None)
                                              \<rparr>)"

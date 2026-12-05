@@ -111,8 +111,8 @@ record node_memory_state =
   last_published_configuration :: config
   publish_votes :: "node set"
   node_role :: role
-  term_queued :: bool
-  state_queued :: bool
+  new_current_term_queued :: bool
+  new_state_queued :: bool
   claimed_term :: "nat option"
   claimed_state :: "(position \<times> cluster_state) option"
   startup_persisted :: "(nat \<times> position) option"
@@ -269,11 +269,11 @@ text \<open>
 
 definition queue_term :: "node_memory_state \<Rightarrow> node_memory_state" where
   "queue_term node_memory_state =
-    (if node_role node_memory_state = Data_Only then node_memory_state\<lparr>term_queued := True\<rparr> else node_memory_state)"
+    (if node_role node_memory_state = Data_Only then node_memory_state\<lparr>new_current_term_queued := True\<rparr> else node_memory_state)"
 
 definition queue_state :: "node_memory_state \<Rightarrow> node_memory_state" where
   "queue_state node_memory_state =
-    (if node_role node_memory_state = Data_Only then node_memory_state\<lparr>state_queued := True\<rparr> else node_memory_state)"
+    (if node_role node_memory_state = Data_Only then node_memory_state\<lparr>new_state_queued := True\<rparr> else node_memory_state)"
 
 text \<open>
   Queueing a write changes only the flags.
@@ -289,12 +289,12 @@ lemma queue_fields[simp]:
   "claimed_term (queue_state node_memory_state) = claimed_term node_memory_state"
   "claimed_state (queue_term node_memory_state) = claimed_state node_memory_state"
   "claimed_state (queue_state node_memory_state) = claimed_state node_memory_state"
-  "term_queued (queue_term node_memory_state) = (term_queued node_memory_state
+  "new_current_term_queued (queue_term node_memory_state) = (new_current_term_queued node_memory_state
                                                  \<or> node_role node_memory_state = Data_Only)"
-  "state_queued (queue_state node_memory_state) = (state_queued node_memory_state
+  "new_state_queued (queue_state node_memory_state) = (new_state_queued node_memory_state
                                                    \<or> node_role node_memory_state = Data_Only)"
-  "term_queued (queue_state node_memory_state) = term_queued node_memory_state"
-  "state_queued (queue_term node_memory_state) = state_queued node_memory_state"
+  "new_current_term_queued (queue_state node_memory_state) = new_current_term_queued node_memory_state"
+  "new_state_queued (queue_term node_memory_state) = new_state_queued node_memory_state"
   "startup_persisted (queue_state node_memory_state) = startup_persisted node_memory_state"
   "current_term (queue_term node_memory_state) = current_term node_memory_state"
   "current_term (queue_state node_memory_state) = current_term node_memory_state"

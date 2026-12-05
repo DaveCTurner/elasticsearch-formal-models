@@ -79,8 +79,8 @@ definition unstarted_memory :: "node_memory_state" where
       last_published_configuration   = {},
       publish_votes                  = {},
       node_role                      = Coordinating_Only,
-      term_queued                    = False,
-      state_queued                   = False,
+      new_current_term_queued                    = False,
+      new_state_queued                   = False,
       claimed_term                   = None,
       claimed_state                  = None,
       startup_persisted              = None,
@@ -587,8 +587,8 @@ definition memory_of_disk :: "role \<Rightarrow> node_disk_state \<Rightarrow> n
       last_published_configuration   = disk_accepted_configuration node_disk_state,
       publish_votes                  = {},
       node_role                      = new_role,
-      term_queued                    = False,
-      state_queued                   = False,
+      new_current_term_queued                    = False,
+      new_state_queued                   = False,
       claimed_term                   = None,
       claimed_state                  = None,
       startup_persisted              = (if new_role = Coordinating_Only
@@ -1357,12 +1357,12 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
             (node_role node_memory_state = Data_Only
              \<and> claimed_term node_memory_state = None
              \<and> claimed_state node_memory_state = None
-             \<and> (term_queued node_memory_state \<or> state_queued node_memory_state))
+             \<and> (new_current_term_queued node_memory_state \<or> new_state_queued node_memory_state))
             (node_memory_state\<lparr>
-              term_queued   := False,
-              state_queued  := False,
-              claimed_term  := (if term_queued node_memory_state then Some (current_term node_memory_state) else None),
-              claimed_state := (if state_queued node_memory_state
+              new_current_term_queued   := False,
+              new_state_queued  := False,
+              claimed_term  := (if new_current_term_queued node_memory_state then Some (current_term node_memory_state) else None),
+              claimed_state := (if new_state_queued node_memory_state
                                 then Some (last_accepted_position node_memory_state, last_accepted_value node_memory_state)
                                 else None)
             \<rparr>)

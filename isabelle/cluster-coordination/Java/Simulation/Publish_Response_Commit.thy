@@ -354,7 +354,7 @@ next
         "startup_persisted ?new_node_state = startup_persisted ?node_state"
         "claimed_term ?new_node_state = claimed_term ?node_state"
         "claimed_state ?new_node_state = claimed_state ?node_state"
-        "term_queued ?new_node_state = term_queued ?node_state"
+        "new_current_term_queued ?new_node_state = new_current_term_queued ?node_state"
         "election_won ?new_node_state = election_won ?node_state"
         "join_votes ?new_node_state = join_votes ?node_state"
         "publish_votes ?new_node_state = publish_votes ?node_state"
