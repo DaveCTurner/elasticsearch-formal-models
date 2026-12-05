@@ -955,7 +955,10 @@ proof -
     unfolding service_invariant_def by blast+
   interpret simulation initial_configuration "service_java service" "service_abstract service"
     by (unfold_locales) (use abstract_reachable_nonempty[OF reach_abstract] reach_abstract link in auto)
-  from simulate_handle_client_value[OF contract[unfolded action]] changed action
+  have not_step: "\<not> write_step action" unfolding action by simp
+  have contract_action: "action_contract initial_configuration (service_java service) action"
+    by (rule caller_contract_action[OF not_step contract])
+  from simulate_handle_client_value[OF contract_action[unfolded action]] changed action
   obtain next_abstract new_history where
     step: "next_abstract = service_abstract service
            \<or> transition (service_abstract service) next_abstract"
@@ -1192,7 +1195,7 @@ proof -
                                            (java_call (service_java service) action)
                                            next_abstract))"
       then have old: "Publish_Msg sender destination request published_value \<in> java_messages (service_java service)"
-        using call_no_publish_messages[OF not_publish] by simp
+        using call_no_publish_messages[OF not_publish contract] by simp
       from messages old obtain parent where facts:
         "service_value_at service (publication_position request) = published_value"
         "published_value = update (service_task_at service (publication_position request))

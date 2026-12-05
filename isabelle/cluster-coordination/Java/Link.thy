@@ -648,6 +648,21 @@ lemma linkedD:
   using assms unfolding linked_def by auto
 
 text \<open>
+  The paths of a node are not something that the link describes, so changing what the paths of a node hold,
+  without changing its disk, preserves it.
+\<close>
+
+lemma linked_with_copies[simp]:
+  "linked initial_configuration (java_with_copies other_state node copies) other_abstract
+   = linked initial_configuration other_state other_abstract"
+  unfolding linked_def by simp
+
+lemma linked_with_write[simp]:
+  "linked initial_configuration (java_with_write other_state node pending failed) other_abstract
+   = linked initial_configuration other_state other_abstract"
+  unfolding linked_def by simp
+
+text \<open>
   \<open>grows before after\<close>: the sets of messages that the abstract model records only gain elements. A
   link to \<open>before\<close> that only mentions these sets in the positive direction carries over to \<open>after\<close>.
 \<close>

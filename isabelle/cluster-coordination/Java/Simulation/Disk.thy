@@ -428,7 +428,7 @@ context simulation
 begin
 
 lemma simulate_set_initial_state:
-  assumes contract: "caller_contract
+  assumes contract: "action_contract
                          initial_configuration
                          state
                          (Java_Set_Initial_State
@@ -553,26 +553,56 @@ text \<open>
   state. Its abstract node then has no history either, because its term is zero.
 \<close>
 
-lemma simulate_restart_node:
-  assumes contract: "caller_contract initial_configuration state (Java_Restart node new_role)"
+lemma catch_up_stutter:
+  assumes "normalized (disk_position disk_node) = position_of_tip_of (publications_accepted abstract_state node)"
+    "disk_term disk_node \<le> current_term_of abstract_state node"
+  shows "catch_up initial_configuration abstract_state node disk_node = abstract_state"
+  using assms by (simp add: catch_up_def advance_term_def)
+
+lemma simulate_restart_picks:
+  assumes picks: "java_started state node \<longrightarrow> read_disk (java_copies state node) paths = java_disk state node"
   shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
                                \<and> linked
                                      initial_configuration
-                                     (java_call state (Java_Restart node new_role))
+                                     (java_restart state node new_role paths)
                                      next_abstract_state
-                               \<and> publications_sent next_abstract_state = publications_sent abstract_state"
-proof (cases "java_decommissioned state node")
+                               \<and> publications_sent next_abstract_state = publications_sent abstract_state
+                               \<and> (normalized (disk_position (read_disk (java_copies state node) paths))
+                                    = position_of_tip_of (publications_accepted abstract_state node)
+                                  \<and> disk_term (read_disk (java_copies state node) paths) \<le> current_term_of abstract_state node
+                                  \<longrightarrow> next_abstract_state = abstract_state)"
+proof (cases "java_decommissioned state node
+              \<or> \<not> (\<exists>disk. restart_read (java_copies state node) paths disk)")
   case True
-  then have "java_call state (Java_Restart node new_role) = state" by simp
+  then have "java_restart state node new_role paths = state" by (simp add: java_restart_def)
   then show ?thesis using link by (intro exI[of _ abstract_state]) simp
 next
-  case alive: False
+  case readable: False
+  then have alive: "\<not> java_decommissioned state node"
+    and readable_disk: "\<exists>disk. restart_read (java_copies state node) paths disk" by simp_all
+  have read_is: "read_disk (java_copies state node) paths
+                 = (if java_started state node then java_disk state node else empty_disk)"
+  proof (cases "java_started state node")
+    case started: True
+    then show ?thesis using picks by simp
+  next
+    case unstarted: False
+    with alive have never: "java_copies state node = (\<lambda>_. None)"
+      by (cases "java_node state node") (simp_all add: java_copies_def java_started_def java_decommissioned_def)
+    have empty: "path_copies (java_copies state node) paths = {}" by (simp add: never path_copies_def)
+    have reads: "restart_read (java_copies state node) paths empty_disk"
+      using empty unfolding restart_read_def by simp
+    have unique: "\<And>disk. restart_read (java_copies state node) paths disk \<Longrightarrow> disk = empty_disk"
+      using empty unfolding restart_read_def by simp
+    show ?thesis using unstarted unfolding read_disk_def
+      by (simp add: some_equality[of "restart_read (java_copies state node) paths" empty_disk, OF reads unique])
+  qed
   let ?old_disk = "if java_started state node then java_disk state node else empty_disk"
   let ?new_memory = "(memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>"
-  have call_result: "java_call state (Java_Restart node new_role) = java_set state node ?old_disk ?new_memory"
-    using alive by (simp add: Let_def)
-  obtain new_state where new_state_def: "new_state = java_call state (Java_Restart node new_role)" by simp
-  have new_state_eq: "new_state = java_set state node ?old_disk ?new_memory"
+  have call_result: "java_restart state node new_role paths = java_start state node ?old_disk ?new_memory paths"
+    using alive readable_disk read_is by (simp add: java_restart_def Let_def)
+  obtain new_state where new_state_def: "new_state = java_restart state node new_role paths" by simp
+  have new_state_eq: "new_state = java_start state node ?old_disk ?new_memory paths"
     using call_result new_state_def by simp
   have caught_up: "disk_catch_up initial_configuration abstract_state node ?old_disk"
   proof (cases "java_started state node")
@@ -728,7 +758,49 @@ next
       by (simp add: new_state_eq)
     show "\<not> java_decommissioned new_state node" by (simp add: new_state_eq)
   qed
-  then show ?thesis unfolding new_state_def using steps sent by (intro exI[of _ next_abstract_state]) simp
+  note linked_new = this
+  have stutter: "normalized (disk_position (read_disk (java_copies state node) paths))
+                   = position_of_tip_of (publications_accepted abstract_state node)
+                 \<and> disk_term (read_disk (java_copies state node) paths) \<le> current_term_of abstract_state node
+                 \<longrightarrow> next_abstract_state = abstract_state"
+  proof
+    assume "normalized (disk_position (read_disk (java_copies state node) paths))
+              = position_of_tip_of (publications_accepted abstract_state node)
+            \<and> disk_term (read_disk (java_copies state node) paths) \<le> current_term_of abstract_state node"
+    then have "normalized (disk_position ?old_disk) = position_of_tip_of (publications_accepted abstract_state node)"
+      "disk_term ?old_disk \<le> current_term_of abstract_state node" unfolding read_is by simp_all
+    then show "next_abstract_state = abstract_state" unfolding next_def by (rule catch_up_stutter)
+  qed
+  show ?thesis using linked_new[unfolded new_state_def] steps sent stutter by (intro exI[of _ next_abstract_state]) simp
+qed
+
+text \<open>
+  A restart whose paths satisfy the caller contract reads the disk that the node acknowledged
+  (\<open>restart_paths_ok_read\<close>), so it is simulated by a chain of silent transitions.
+\<close>
+
+lemma simulate_restart_node:
+  assumes contract: "action_contract initial_configuration state (Java_Restart node new_role paths)"
+  shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
+                               \<and> linked
+                                     initial_configuration
+                                     (java_call state (Java_Restart node new_role paths))
+                                     next_abstract_state
+                               \<and> publications_sent next_abstract_state = publications_sent abstract_state"
+proof -
+  have "java_started state node \<longrightarrow> read_disk (java_copies state node) paths = java_disk state node"
+    using contract restart_paths_ok_read(3) by simp
+  from simulate_restart_picks[OF this, of new_role]
+  obtain next_abstract_state where all:
+    "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
+     \<and> linked initial_configuration (java_restart state node new_role paths) next_abstract_state
+     \<and> publications_sent next_abstract_state = publications_sent abstract_state
+     \<and> (normalized (disk_position (read_disk (java_copies state node) paths))
+          = position_of_tip_of (publications_accepted abstract_state node)
+        \<and> disk_term (read_disk (java_copies state node) paths) \<le> current_term_of abstract_state node
+        \<longrightarrow> next_abstract_state = abstract_state)"
+    by (rule exE)
+  then show ?thesis unfolding java_call.simps by (intro exI[of _ next_abstract_state]) simp
 qed
 
 text \<open>
@@ -747,7 +819,7 @@ text \<open>
 \<close>
 
 lemma simulate_claim_persist:
-  assumes contract: "caller_contract initial_configuration state (Java_Claim_Persist node)"
+  assumes contract: "action_contract initial_configuration state (Java_Claim_Persist node)"
   shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state
                                 \<or> abstract_model.transition
                                       initial_configuration
@@ -868,7 +940,7 @@ next
 qed
 
 lemma simulate_persist_term:
-  assumes contract: "caller_contract initial_configuration state (Java_Persist_Term node)"
+  assumes contract: "action_contract initial_configuration state (Java_Persist_Term node)"
   shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state
                                 \<or> abstract_model.transition
                                       initial_configuration
@@ -980,7 +1052,7 @@ next
 qed
 
 lemma simulate_persist_state:
-  assumes contract: "caller_contract initial_configuration state (Java_Persist_State node)"
+  assumes contract: "action_contract initial_configuration state (Java_Persist_State node)"
   shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state
                                 \<or> abstract_model.transition
                                       initial_configuration

@@ -215,6 +215,47 @@ proof (intro allI impI)
   qed
 qed
 
+lemma values_published_start:
+  assumes ok: "values_published state"
+    and memory: "held_pair
+                     (java_messages state)
+                     (last_accepted_position memory)
+                     (last_accepted_value memory)
+                     (last_accepted_configuration memory)"
+    and disk: "held_pair
+                   (java_messages state)
+                   (disk_position disk)
+                   (disk_value disk)
+                   (disk_accepted_configuration disk)"
+    and claims: "\<forall>position value. claimed_state memory = Some (position, value) \<longrightarrow>
+      claim_pair (java_messages state) position value"
+  shows "values_published (java_start state node disk memory paths)"
+  unfolding values_published_def
+proof (intro allI impI)
+  fix other
+  assume started: "java_started (java_start state node disk memory paths) other"
+  show "held_pair
+            (java_messages (java_start state node disk memory paths))
+            (last_accepted_position (java_memory (java_start state node disk memory paths) other))
+            (last_accepted_value (java_memory (java_start state node disk memory paths) other))
+            (last_accepted_configuration (java_memory (java_start state node disk memory paths) other))
+        \<and> held_pair
+              (java_messages (java_start state node disk memory paths))
+              (disk_position (java_disk (java_start state node disk memory paths) other))
+              (disk_value (java_disk (java_start state node disk memory paths) other))
+              (disk_accepted_configuration (java_disk (java_start state node disk memory paths) other))
+        \<and> (\<forall>position value. claimed_state (java_memory (java_start state node disk memory paths) other) = Some (position, value) \<longrightarrow>
+              claim_pair (java_messages (java_start state node disk memory paths)) position value)"
+  proof (cases "other = node")
+    case True
+    then show ?thesis using memory disk claims by simp
+  next
+    case False
+    with started have "java_started state other" by simp
+    then show ?thesis using ok False unfolding values_published_def by simp
+  qed
+qed
+
 text \<open>
   A write of the disk through \<open>java_persist\<close>, which has the same effect.
 \<close>
@@ -260,19 +301,69 @@ lemma queue_accepted[simp]:
 lemma values_published_initial: "values_published java_initial"
   by (simp add: values_published_def java_started_def java_initial_def)
 
-lemma values_published_call:
+lemma values_published_with_copies[simp]:
+  "values_published (java_with_copies other_state node copies) = values_published other_state"
+  unfolding values_published_def by simp
+
+lemma values_published_with_write[simp]:
+  "values_published (java_with_write other_state node pending failed) = values_published other_state"
+  unfolding values_published_def by simp
+
+text \<open>
+  A restart that reads the disk that the node has acknowledged, or an empty disk if it has not started, keeps the
+  values published.
+\<close>
+
+lemma values_published_restart:
   assumes ok: "values_published state"
-  assumes contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
+    and picks: "java_started state node \<longrightarrow> read_disk (java_copies state node) paths = java_disk state node"
+  shows "values_published (java_restart state node new_role paths)"
+proof (cases "java_decommissioned state node
+              \<or> \<not> (\<exists>disk. restart_read (java_copies state node) paths disk)")
+  case True
+  then show ?thesis using ok by (simp add: java_restart_def)
+next
+  case readable: False
+  then have alive: "\<not> java_decommissioned state node"
+    and readable_disk: "\<exists>disk. restart_read (java_copies state node) paths disk" by simp_all
+  have read_is: "read_disk (java_copies state node) paths
+                 = (if java_started state node then java_disk state node else empty_disk)"
+    using picks read_disk_unstarted[OF _ alive] by (cases "java_started state node") simp_all
+  let ?old_disk = "if java_started state node then java_disk state node else empty_disk"
+  have old: "java_started state node \<Longrightarrow> held_pair
+                                           (java_messages state)
+                                           (disk_position (java_disk state node))
+                                           (disk_value (java_disk state node))
+                                           (disk_accepted_configuration (java_disk state node))"
+    using ok unfolding values_published_def by blast
+  have old_pair: "held_pair
+                      (java_messages state)
+                      (disk_position ?old_disk)
+                      (disk_value ?old_disk)
+                      (disk_accepted_configuration ?old_disk)"
+    using old by (cases "java_started state node") (auto simp: empty_disk_def held_pair_def published_pair_def)
+  have eq: "java_restart state node new_role paths = java_start state node ?old_disk
+      ((memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>) paths"
+    using alive readable_disk read_is by (simp add: java_restart_def Let_def)
+  show ?thesis unfolding eq
+    by (rule values_published_start[OF ok _ old_pair])
+       (use old_pair in \<open>simp_all add: memory_of_disk_def\<close>)
+qed
+
+lemma values_published_plain_call:
+  assumes ok: "values_published state"
+  assumes contract: "java_call state action \<noteq> state \<longrightarrow> action_contract
                                                           initial_configuration
                                                           state
                                                           action"
+  assumes plain: "\<not> write_step action"
   shows "values_published (java_call state action)"
 proof (cases "java_call state action = state")
   case True
   with ok show ?thesis by simp
 next
   case False
-  with contract have contract: "caller_contract initial_configuration state action" by simp
+  with contract have contract: "action_contract initial_configuration state action" by simp
   have old: "\<And>node. java_started state node \<Longrightarrow> held_pair
                                                   (java_messages state)
                                                   (last_accepted_position (java_memory state node))
@@ -336,27 +427,25 @@ next
       then show ?thesis unfolding Java_Handle_Commit java_call.simps Let_def using put persist by (simp split: if_splits)
     qed
   next
-    case (Java_Restart node new_role)
-    show ?thesis
-    proof (cases "java_decommissioned state node")
-      case True
-      then show ?thesis using ok by (simp add: Java_Restart)
-    next
-      case alive: False
-      let ?old_disk = "if java_started state node then java_disk state node else empty_disk"
-      have old_pair: "held_pair
-                          (java_messages state)
-                          (disk_position ?old_disk)
-                          (disk_value ?old_disk)
-                          (disk_accepted_configuration ?old_disk)"
-        using old by (cases "java_started state node") (auto simp: empty_disk_def held_pair_def published_pair_def)
-      have eq: "java_call state action = java_set state node ?old_disk
-          ((memory_of_disk new_role ?old_disk)\<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>)"
-        using alive by (simp add: Java_Restart Let_def)
-      show ?thesis unfolding eq
-        by (rule values_published_set[OF ok _ old_pair])
-           (use old_pair in \<open>simp_all add: memory_of_disk_def\<close>)
-    qed
+    case (Java_Restart node new_role paths)
+    have "java_started state node \<longrightarrow> read_disk (java_copies state node) paths = java_disk state node"
+      using contract restart_paths_ok_read(3) unfolding Java_Restart by simp
+    then show ?thesis unfolding Java_Restart java_call.simps by (rule values_published_restart[OF ok])
+  next
+    case (Java_Prepare_Write inner)
+    then show ?thesis using plain by simp
+  next
+    case (Java_Write_Path inner path)
+    then show ?thesis using plain by simp
+  next
+    case (Java_Fail_Write inner)
+    then show ?thesis using plain by simp
+  next
+    case (Java_Finish_Write inner)
+    then show ?thesis using plain by simp
+  next
+    case (Java_Restart_In_Write inner new_role paths)
+    then show ?thesis using plain by simp
   next
     case (Java_Decommission node)
     show ?thesis unfolding Java_Decommission java_call.simps
@@ -484,6 +573,128 @@ next
   qed
 qed
 
+text \<open>
+  The steps of a write only change what the paths of the node hold, and which call it is writing, and its last step
+  returns the call. A halt in the middle of a write, followed by a restart (\<open>Java_Restart_In_Write\<close>), keeps the
+  values published: the node starts from the state of the call, or from the state before it.
+\<close>
+
+lemma values_published_call:
+  assumes ok: "values_published state"
+  assumes contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
+                                                          initial_configuration
+                                                          state
+                                                          action"
+  shows "values_published (java_call state action)"
+proof (cases "write_step action")
+  case False
+  have "java_call state action \<noteq> state \<longrightarrow> action_contract initial_configuration state action"
+    using contract False caller_contract_action by blast
+  then show ?thesis by (rule values_published_plain_call[OF ok _ False])
+next
+  case step: True
+  show ?thesis
+    using step
+  proof (cases rule: write_step_cases)
+    case (Java_Prepare_Write inner)
+    show ?thesis using ok unfolding Java_Prepare_Write java_call.simps Let_def by (simp split: if_splits)
+  next
+    case (Java_Write_Path inner path)
+    show ?thesis using ok unfolding Java_Write_Path java_call.simps Let_def by (simp split: if_splits)
+  next
+    case (Java_Fail_Write inner)
+    show ?thesis using ok unfolding Java_Fail_Write java_call.simps Let_def by (simp split: if_splits)
+  next
+    case (Java_Finish_Write inner)
+    show ?thesis
+    proof (cases "java_call state action = state")
+      case True
+      with ok show ?thesis by simp
+    next
+      case changed: False
+      with contract have "caller_contract initial_configuration state action" by simp
+      then have inner_write: "write_action inner"
+        and inner_contract: "action_contract initial_configuration state inner"
+        using Java_Finish_Write by simp_all
+      have plain_inner: "\<not> write_step inner" using inner_write by (cases inner) simp_all
+      have contract_inner: "java_call state inner \<noteq> state \<longrightarrow> action_contract
+                                                                initial_configuration
+                                                                state
+                                                                inner"
+        using inner_contract by simp
+      have ok_inner: "values_published (java_call state inner)"
+        by (rule values_published_plain_call[OF ok contract_inner plain_inner])
+      have "java_call state action
+            = java_with_write (java_call state inner) (action_node inner) None False
+            \<or> java_call state action = state"
+        using Java_Finish_Write by (auto simp: Let_def split: if_splits)
+      then show ?thesis using ok_inner ok by auto
+    qed
+  next
+    case (Java_Restart_In_Write inner new_role paths)
+    show ?thesis
+    proof (cases "java_call state action = state")
+      case unchanged: True
+      with ok show ?thesis by simp
+    next
+      case changed: False
+      with contract have contract_crash: "caller_contract initial_configuration state action" by simp
+      let ?node = "action_node inner"
+      let ?after = "java_call state inner"
+      let ?written = "java_disk ?after ?node"
+      let ?crashed = "java_copies state ?node"
+      from contract_crash have pending: "java_pending state ?node = Some inner"
+        and inner_write: "write_action inner"
+        and master_after: "node_role (java_memory ?after ?node) = Master_Eligible"
+        and inner_contract: "action_contract initial_configuration state inner"
+        and crash_ok: "crash_paths_ok ?crashed paths (java_disk state ?node) ?written"
+        using Java_Restart_In_Write by simp_all
+      have started: "java_started state ?node" by (rule java_pending_started) (simp add: pending)
+      have plain_inner: "\<not> write_step inner" using inner_write by (cases inner) simp_all
+      have contract_inner: "java_call state inner \<noteq> state \<longrightarrow> action_contract
+                                                                initial_configuration
+                                                                state
+                                                                inner"
+        using inner_contract by simp
+      have ok_after: "values_published ?after"
+        by (rule values_published_plain_call[OF ok contract_inner plain_inner])
+      show ?thesis
+      proof (cases "\<exists>disk. restart_read ?crashed paths disk")
+        case False
+        have "java_call state action = state"
+          unfolding Java_Restart_In_Write java_call.simps Let_def by (rule if_not_P) (use False in blast)
+        with changed show ?thesis by simp
+      next
+        case readable: True
+        have reads: "restart_read ?crashed paths (read_disk ?crashed paths)"
+          using readable unfolding read_disk_def by (rule someI_ex)
+        have read_choice: "read_disk ?crashed paths = java_disk state ?node
+                           \<or> read_disk ?crashed paths = ?written"
+          by (rule crash_paths_ok_read[OF crash_ok reads])
+        show ?thesis
+        proof (cases "read_disk ?crashed paths = ?written")
+          case wrote: True
+          let ?copied = "java_with_copies ?after ?node ?crashed"
+          have result: "java_call state action = java_restart ?copied ?node new_role paths"
+            using Java_Restart_In_Write pending readable wrote by (simp add: Let_def)
+          have started_after: "java_started ?after ?node" by (rule java_started_of_role) (simp add: master_after)
+          have picks: "java_started ?copied ?node \<longrightarrow> read_disk (java_copies ?copied ?node) paths = java_disk ?copied ?node"
+            using started_after wrote by simp
+          show ?thesis unfolding result by (rule values_published_restart[OF _ picks]) (use ok_after in simp)
+        next
+          case lost: False
+          with read_choice have acked: "read_disk ?crashed paths = java_disk state ?node" by blast
+          have result: "java_call state action = java_restart state ?node new_role paths"
+            using Java_Restart_In_Write pending readable lost by (simp add: Let_def)
+          have picks: "java_started state ?node \<longrightarrow> read_disk (java_copies state ?node) paths = java_disk state ?node"
+            using started acked by simp
+          show ?thesis unfolding result by (rule values_published_restart[OF ok picks])
+        qed
+      qed
+    qed
+  qed
+qed
+
 lemma values_published_reachable:
   assumes "java_reachable initial_configuration state"
   shows "values_published state"
@@ -495,20 +706,105 @@ text \<open>
 \<close>
 
 lemma call_messages_mono: "java_messages state \<subseteq> java_messages (java_call state action)"
-  by (cases action) (auto simp: java_put_def java_persist_def Let_def split: if_splits option.splits prod.splits)
+  by (induction action)
+     (auto simp: java_put_def java_persist_def java_restart_def Let_def split: if_splits option.splits prod.splits)
+
+lemma call_no_publish_messages_plain:
+  assumes not_publish: "\<And>leader new_term version new_value new_config previous_config.
+    action = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<Longrightarrow>
+    java_call state action = state"
+  assumes plain: "\<not> write_step action"
+  assumes sent: "Publish_Msg sender destination request value \<in> java_messages (java_call state action)"
+  shows "Publish_Msg sender destination request value \<in> java_messages state"
+  using sent plain
+proof (cases action)
+  case (Java_Handle_Client_Value leader new_term version new_value new_config previous_config)
+  with not_publish have "java_call state action = state" by blast
+  with sent show ?thesis by simp
+qed (auto simp: java_put_def java_persist_def java_restart_def Let_def split: if_splits option.splits prod.splits)
 
 lemma call_no_publish_messages:
   assumes not_publish: "\<And>leader new_term version new_value new_config previous_config.
     action = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<Longrightarrow>
     java_call state action = state"
+  assumes contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
+                                                          initial_configuration
+                                                          state
+                                                          action"
   assumes sent: "Publish_Msg sender destination request value \<in> java_messages (java_call state action)"
   shows "Publish_Msg sender destination request value \<in> java_messages state"
-  using sent
-proof (cases action)
-  case (Java_Handle_Client_Value leader new_term version new_value new_config previous_config)
-  with not_publish have "java_call state action = state" by blast
-  with sent show ?thesis by simp
-qed (auto simp: java_put_def java_persist_def Let_def split: if_splits option.splits prod.splits)
+proof (cases "write_step action")
+  case False
+  show ?thesis by (rule call_no_publish_messages_plain[where action = action, OF not_publish False sent])
+next
+  case step: True
+  show ?thesis
+  proof (cases "java_call state action = state")
+    case True
+    with sent show ?thesis by simp
+  next
+    case changed: False
+    with contract have contract_step: "caller_contract initial_configuration state action" by simp
+    show ?thesis
+      using step
+    proof (cases rule: write_step_cases)
+      case (Java_Prepare_Write inner)
+      with sent show ?thesis unfolding Java_Prepare_Write java_call.simps Let_def by (simp split: if_splits)
+    next
+      case (Java_Write_Path inner path)
+      with sent show ?thesis unfolding Java_Write_Path java_call.simps Let_def by (simp split: if_splits)
+    next
+      case (Java_Fail_Write inner)
+      with sent show ?thesis unfolding Java_Fail_Write java_call.simps Let_def by (simp split: if_splits)
+    next
+      case (Java_Finish_Write inner)
+      from contract_step have inner_write: "write_action inner" using Java_Finish_Write by simp
+      have plain_inner: "\<not> write_step inner" using inner_write by (cases inner) simp_all
+      have not_publish_inner: "\<And>leader new_term version new_value new_config previous_config.
+          inner
+          = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<Longrightarrow>
+          java_call state inner = state"
+        using inner_write by (cases inner) simp_all
+      have messages: "java_messages (java_call state action) = java_messages (java_call state inner)
+                      \<or> java_messages (java_call state action) = java_messages state"
+        using Java_Finish_Write by (auto simp: Let_def split: if_splits)
+      then show ?thesis
+      proof
+        assume "java_messages (java_call state action) = java_messages (java_call state inner)"
+        with sent have in_inner: "Publish_Msg sender destination request value \<in> java_messages (java_call state inner)"
+          by simp
+        show ?thesis
+          by (rule call_no_publish_messages_plain[where action = inner, OF not_publish_inner plain_inner in_inner])
+      next
+        assume "java_messages (java_call state action) = java_messages state"
+        with sent show ?thesis by simp
+      qed
+    next
+      case (Java_Restart_In_Write inner new_role paths)
+      from contract_step have inner_write: "write_action inner" using Java_Restart_In_Write by simp
+      have plain_inner: "\<not> write_step inner" using inner_write by (cases inner) simp_all
+      have not_publish_inner: "\<And>leader new_term version new_value new_config previous_config.
+          inner
+          = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<Longrightarrow>
+          java_call state inner = state"
+        using inner_write by (cases inner) simp_all
+      have messages: "java_messages (java_call state action) = java_messages (java_call state inner)
+                      \<or> java_messages (java_call state action) = java_messages state"
+        using Java_Restart_In_Write by (auto simp: Let_def java_restart_def split: if_splits)
+      then show ?thesis
+      proof
+        assume "java_messages (java_call state action) = java_messages (java_call state inner)"
+        with sent have in_inner: "Publish_Msg sender destination request value \<in> java_messages (java_call state inner)"
+          by simp
+        show ?thesis
+          by (rule call_no_publish_messages_plain[where action = inner, OF not_publish_inner plain_inner in_inner])
+      next
+        assume "java_messages (java_call state action) = java_messages state"
+        with sent show ?thesis by simp
+      qed
+    qed
+  qed
+qed
 
 text \<open>
   A call to \<open>handleClientValue\<close> that changes the state sends publish requests for one request and value, and nothing

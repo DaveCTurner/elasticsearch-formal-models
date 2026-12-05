@@ -136,6 +136,104 @@ definition stale_config :: config where
 lemma stale_config_nonempty[simp]: "stale_config \<noteq> {}" "{} \<noteq> stale_config"
   by (simp_all add: stale_config_def)
 
+text \<open>
+  \<^bold>\<open>Data paths.\<close> A node has a set of data paths, and \<open>PersistedClusterStateService\<close> keeps a copy of the
+  persisted state under each of them. A write (\<open>Writer.writeFullStateAndCommit\<close>,
+  \<open>writeIncrementalStateAndCommit\<close> or \<open>writeIncrementalTermUpdateAndCommit\<close>) goes to every path that the
+  node uses, and a node that starts writes its state to every path that it uses before it does anything else
+  (the constructor of \<open>LucenePersistedState\<close>), so the paths that a running node uses all hold the same state.
+  A restart reads the paths that it is given and keeps the best copy (\<open>loadBestOnDiskState\<close>). The operator can
+  change the set of paths at a restart. A path that is removed keeps what it held, and a path that is added may
+  hold an older copy, or nothing.
+
+  The model calls the paths that a running node writes to its active paths. \<open>path_store\<close> is what each
+  path holds, whether or not it is active.
+\<close>
+
+typedecl data_path
+
+type_synonym path_store = "data_path \<Rightarrow> node_disk_state option"
+
+definition write_paths :: "path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state \<Rightarrow> path_store" where
+  "write_paths store paths disk = (\<lambda>path. if path \<in> paths then Some disk else store path)"
+
+definition path_copies :: "path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state set" where
+  "path_copies store paths = {disk. \<exists>path\<in>paths. store path = Some disk}"
+
+lemma path_copies_write_paths:
+  "path_copies (write_paths store written disk) paths
+    = {other. \<exists>path\<in>paths. (if path \<in> written then Some disk else store path) = Some other}"
+  unfolding path_copies_def write_paths_def by simp
+
+text \<open>
+  \<^bold>\<open>The order in which a restart compares copies.\<close> A restart keeps the copy that is greatest in this order
+  among those that it reads, and fails to start (\<open>CorruptStateException\<close>) if another path has a greater current
+  term than the one that it kept. The order is lexicographic in the following keys.
+
+  \<^enum> The last accepted position, which is the term and the version of the last accepted state.
+  \<^enum> The current term.
+  \<^enum> Whether the accepted configuration is non-empty (the node was bootstrapped).
+  \<^enum> Whether the last committed configuration is the last accepted configuration (the accepted state is
+    committed).
+  \<^enum> Whether both configurations are the stale marker.
+
+  \<^bold>\<open>This does not match the Java implementation.\<close> \<open>PersistedClusterStateService.ON_DISK_STATE_ORDER\<close>
+  compares the last accepted term, the last accepted version, the current term, and then whether the cluster
+  UUID is committed, and nothing else; and it keeps the first copy that it reads among those that compare equal,
+  so the copy that it chooses depends on the order of the paths. Handling a commit changes only the last committed
+  configuration, not the position, so a copy that was written before a commit ties with one that was written
+  after it, and the Java implementation can keep the earlier one, which forgets a commit that the node
+  acknowledged. The model's order breaks such ties in favour of a bootstrapped, committed or stale copy. The model
+  has no cluster UUID, so its order has no counterpart of the fourth Java key.
+\<close>
+
+definition disk_rank :: "node_disk_state \<Rightarrow> position \<times> nat \<times> bool \<times> bool \<times> bool" where
+  "disk_rank disk =
+    (disk_position disk,
+     disk_term disk,
+     disk_accepted_configuration disk \<noteq> {},
+     disk_committed_configuration disk = disk_accepted_configuration disk,
+     disk_accepted_configuration disk = stale_config)"
+
+text \<open>
+  The actions of the model, which \<open>Model\<close> describes. They are defined here because a node that is writing
+  its persisted state records the call that it is making (\<open>paths_pending\<close>).
+\<close>
+
+datatype java_action =
+    Java_Set_Initial_State node position cluster_state config config
+  | Java_Handle_Start_Join node node nat
+  | Java_Handle_Join node role node nat position
+  | Java_Handle_Client_Value node nat nat cluster_state config config
+  | Java_Handle_Publish_Request node publication cluster_state
+  | Java_Handle_Publish_Response node role node position
+  | Java_Handle_Commit node node position
+  | Java_Restart node role "data_path set"
+  | Java_Prepare_Write java_action
+  | Java_Write_Path java_action data_path
+  | Java_Fail_Write java_action
+  | Java_Finish_Write java_action
+  | Java_Restart_In_Write java_action role "data_path set"
+  | Java_Decommission node
+  | Java_Claim_Persist node
+  | Java_Persist_Term node
+  | Java_Persist_State node
+
+text \<open>
+  What a node that has started keeps about its disks: \<open>paths_acked\<close>, the disk that the node last wrote to every
+  one of its active paths, and so acknowledged, which is what the rest of the model calls the disk of the node;
+  \<open>paths_copies\<close>, what every path holds; \<open>paths_active\<close>, the paths that the node writes to; and
+  \<open>paths_pending\<close>, the call whose write to those paths is in progress, if there is one; and \<open>paths_failed\<close>,
+  whether that write has failed, after which the node writes nothing until it restarts.
+\<close>
+
+record node_paths =
+  paths_acked :: node_disk_state
+  paths_copies :: path_store
+  paths_active :: "data_path set"
+  paths_pending :: "java_action option"
+  paths_failed :: bool
+
 definition disk_of :: "node_memory_state \<Rightarrow> node_disk_state" where
   "disk_of node_memory_state =
     \<lparr>

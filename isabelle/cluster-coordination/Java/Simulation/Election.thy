@@ -28,7 +28,7 @@ text \<open>
 \<close>
 
 lemma simulate_handle_start_join:
-  assumes contract: "caller_contract
+  assumes contract: "action_contract
                          initial_configuration
                          state
                          (Java_Handle_Start_Join voter candidate new_term)"
@@ -209,7 +209,7 @@ text \<open>
 \<close>
 
 lemma simulate_handle_join:
-  assumes contract: "caller_contract
+  assumes contract: "action_contract
                          initial_configuration
                          state
                          (Java_Handle_Join voter voter_role candidate join_term voter_position)"

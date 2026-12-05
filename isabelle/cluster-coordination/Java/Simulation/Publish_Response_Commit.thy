@@ -18,7 +18,7 @@ lemma quorum_votes_nonempty:
   using assms unfolding quorum_def majority_def by auto
 
 lemma simulate_handle_publish_response:
-  assumes contract: "caller_contract
+  assumes contract: "action_contract
                          initial_configuration
                          state
                          (Java_Handle_Publish_Response voter voter_role leader position)"
@@ -176,7 +176,7 @@ proof -
 qed
 
 lemma simulate_handle_commit:
-  assumes contract: "caller_contract
+  assumes contract: "action_contract
                          initial_configuration
                          state
                          (Java_Handle_Commit node leader position)"

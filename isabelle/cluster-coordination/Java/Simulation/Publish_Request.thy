@@ -12,7 +12,7 @@ text \<open>
 \<close>
 
 lemma publish_request_simulation:
-  assumes contract: "caller_contract
+  assumes contract: "action_contract
                          initial_configuration
                          state
                          (Java_Handle_Publish_Request node request new_value)"
@@ -454,7 +454,7 @@ next
 qed
 
 lemma simulate_handle_publish_request:
-  assumes "caller_contract
+  assumes "action_contract
                initial_configuration
                state
                (Java_Handle_Publish_Request node request new_value)"
