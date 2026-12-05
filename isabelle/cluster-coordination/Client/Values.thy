@@ -367,15 +367,19 @@ next
       assume ps: "publish_successor (java_messages state) (java_disk state node) ?old_disk"
       then obtain sender destination request payload where
         msg: "Publish_Msg sender destination request payload \<in> java_messages state"
+        and acked_le: "disk_term (java_disk state node) \<le> disk_term ?old_disk"
         and disk_eq: "?old_disk = \<lparr>
-          disk_term                    = disk_term (java_disk state node),
+          disk_term                    = disk_term ?old_disk,
           disk_position                = publication_position request,
           disk_value                   = payload,
           disk_accepted_configuration  = publication_config request,
           disk_committed_configuration = publication_previous_config request
         \<rparr>"
         unfolding publish_successor_def by blast
-      show ?thesis unfolding disk_eq held_pair_def published_pair_def using msg by auto
+      have fields: "disk_position ?old_disk = publication_position request"
+        "disk_value ?old_disk = payload"
+        using arg_cong[where f = disk_position, OF disk_eq] arg_cong[where f = disk_value, OF disk_eq] by simp_all
+      show ?thesis unfolding held_pair_def published_pair_def using msg fields by auto
     qed
   qed
   have eq: "java_restart state node new_role paths = java_start state node ?old_disk

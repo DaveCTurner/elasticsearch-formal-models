@@ -15,10 +15,12 @@ pending does nothing else, apart from failing and restarting, and a node whose w
 on with the calls that do not write. A restart (`Java_Restart node role paths`, or
 `Java_Restart_In_Write` for a node whose write is pending) reads the paths that it is given, keeps the
 best copy (`restart_read`) and writes it back to every one of them, so the set of paths can change at
-a restart. A restart may read a copy that is ahead of the node's acknowledged disk, if a vote or the
-acceptance of a sent publish request could have left it (`term_successor`, `publish_successor`): the
-abstract node then catches up with it (`catch_up_via` in `Java/Simulation/Disk`). Commits and the
-initial state are not covered. `Java/Simulation/Disk` and `Java/Refinement` simulate all of these,
+a restart. A restart keeps the best copy and catches its current term up to the greatest that any
+path holds, where Elasticsearch today throws a `CorruptStateException` (a change to
+`loadBestOnDiskState`, described at `restart_read`). It may read a copy that is ahead of the node's
+acknowledged disk, if a vote or the acceptance of a sent publish request could have left it
+(`term_successor`, `publish_successor`): the abstract node then catches up with it (`catch_up_via`
+in `Java/Simulation/Disk`). Commits and the initial state are not covered. `Java/Simulation/Disk` and `Java/Refinement` simulate all of these,
 under the path contract in `Java/Model` (`restart_paths_ok`, `crash_paths_ok`).
 
 The model's order of copies (`disk_rank`) prefers a committed copy among copies that tie on

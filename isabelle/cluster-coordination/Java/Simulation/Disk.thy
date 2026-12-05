@@ -927,8 +927,9 @@ next
         and fresh: "\<not> (position_term (publication_position request) = position_term (disk_position (java_disk state node))
                        \<and> position_version (publication_position request)
                          \<le> position_version (disk_position (java_disk state node)))"
+        and acked_le: "disk_term (java_disk state node) \<le> disk_term ?old_disk"
         and disk_eq: "?old_disk = \<lparr>
-          disk_term                    = disk_term (java_disk state node),
+          disk_term                    = disk_term ?old_disk,
           disk_position                = publication_position request,
           disk_value                   = payload,
           disk_accepted_configuration  = publication_config request,
@@ -950,11 +951,19 @@ next
         using publication_positive[OF single_state.empty_history_unpublished_invariant[OF reach]
                                       single_state.published_terms_positive_invariant[OF reach] sent_history]
         by simp
+      have fields: "disk_position ?old_disk = publication_position request"
+        "disk_accepted_configuration ?old_disk = publication_config request"
+        "disk_committed_configuration ?old_disk = publication_previous_config request"
+        using arg_cong[where f = disk_position, OF disk_eq]
+          arg_cong[where f = disk_accepted_configuration, OF disk_eq]
+          arg_cong[where f = disk_committed_configuration, OF disk_eq]
+        by simp_all
       have "restart_catch_up initial_configuration abstract_state node
                 ?old_disk
                 (catch_up_via initial_configuration abstract_state node ?old_disk (request # parent))"
         by (rule restart_catch_up_via)
-           (use sent_history disk_eq term_eq term_le tip_lt positive config_nonempty in \<open>simp_all\<close>)
+           (use sent_history fields term_eq term_le acked_le tip_lt positive config_nonempty
+              in \<open>simp_all\<close>)
       then show ?thesis by blast
     qed
   qed

@@ -616,18 +616,28 @@ lemma java_persist_changed:
 text \<open>
   \<^bold>\<open>What a restart reads from the data paths.\<close> \<open>restart_read store paths disk\<close> says that a restart that is
   given the paths \<open>paths\<close> reads \<open>disk\<close>. If no path holds anything it reads an empty disk, as a node that starts for the first
-  time does. Otherwise it reads a copy that is greatest in \<open>disk_rank\<close>, provided that no path has a greater current
-  term than the copy has (\<open>loadBestOnDiskState\<close> throws a \<open>CorruptStateException\<close>, and the node does not start,
-  if one has). Several copies can be greatest, because the order does not tell them apart, and the relation
-  allows each of them: which one the implementation keeps depends on the order of the paths.
+  time does. Otherwise it keeps a copy that is greatest in \<open>disk_rank\<close>, and catches its current term up to the
+  greatest current term that any of the paths holds. Several copies can be greatest, because the order does not tell
+  them apart, and the relation allows each of them: which one the implementation keeps depends on the order of
+  the paths.
+
+  \<^bold>\<open>This is a change to Elasticsearch.\<close> \<open>loadBestOnDiskState\<close> throws a \<open>CorruptStateException\<close>, and the node does
+  not start, if the current term of the best state is below the greatest current term on any path ("inconsistent
+  terms found"). The model has it keep the best state, and use the greater term: \<open>PersistedClusterStateService\<close>
+  would return the best \<open>OnDiskState\<close> with its current term replaced by the maximum that it saw, and the
+  restart writes that state to every path, as it does today. A greater current term on a path only records a term that
+  the node joined, which a node may always join, so nothing is lost. What stays an error is a path that holds a state
+  that the model does not follow (see \<open>restart_paths_ok\<close>).
 \<close>
 
 definition restart_read :: "path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state \<Rightarrow> bool" where
   "restart_read store paths disk \<longleftrightarrow>
     (path_copies store paths = {} \<and> disk = empty_disk)
-    \<or> (disk \<in> path_copies store paths
-       \<and> (\<forall>other\<in>path_copies store paths. disk_rank other \<le> disk_rank disk)
-       \<and> (\<forall>other\<in>path_copies store paths. disk_term other \<le> disk_term disk))"
+    \<or> (\<exists>best\<in>path_copies store paths.
+         (\<forall>other\<in>path_copies store paths. disk_rank other \<le> disk_rank best)
+         \<and> (\<forall>other\<in>path_copies store paths. disk_term other \<le> disk_term disk)
+         \<and> (\<exists>other\<in>path_copies store paths. disk_term other = disk_term disk)
+         \<and> disk = best\<lparr>disk_term := disk_term disk\<rparr>)"
 
 definition read_disk :: "path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state" where
   "read_disk store paths = (SOME disk. restart_read store paths disk)"
@@ -638,11 +648,12 @@ text \<open>
   have produced. \<open>restart_paths_ok messages store paths acked\<close> says so: some path holds \<open>acked\<close>, the disk that the
   node last acknowledged, and every other copy is one of the following.
 
-  \<^item> It is strictly earlier in the order of copies, and not ahead in term.
+  \<^item> It is strictly earlier in the order of copies. Its term may be ahead: the restart catches the term up.
   \<^item> It is \<open>acked\<close> with a later term (\<open>term_successor\<close>): what a vote leaves behind.
   \<^item> It is the disk that accepting a publish request in the term of \<open>acked\<close> makes (\<open>publish_successor\<close>), for a
-    request that was sent, from a position after the position of \<open>acked\<close>. This is what a write that failed after
-    it reached the path leaves behind, if the path was left out of a restart and is brought back.
+    request that was sent, from a position after the position of \<open>acked\<close>, possibly with a later term. This is what a
+    write that failed after it reached the path leaves behind, if the path was left out of a restart and is brought
+    back.
 
   A restart that reads such a copy is where the node would be if the write had succeeded: the abstract node
   catches up with it, as it does with the disk of a node that is not master-eligible. The caller may not remove every
@@ -652,7 +663,9 @@ text \<open>
 
   \<open>crash_paths_ok store paths acked written\<close> is the same for a restart after a write that failed having
   reached some paths. The paths hold \<open>acked\<close>, the disk \<open>written\<close> that the write was making, or
-  something that is earlier than both, and at least one of them holds \<open>acked\<close> or \<open>written\<close>.
+  something that is earlier than both, with a term that is not ahead, and at least one of them holds \<open>acked\<close> or
+  \<open>written\<close>. The write does not make a disk that is behind \<open>acked\<close>, in the order and in the term, which every
+  write satisfies. So the restart reads \<open>acked\<close> or \<open>written\<close> exactly, and does not have a term to catch up.
 \<close>
 
 definition term_successor :: "node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
@@ -661,15 +674,16 @@ definition term_successor :: "node_disk_state \<Rightarrow> node_disk_state \<Ri
 
 definition publish_successor :: "message set \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
   "publish_successor messages acked copy \<longleftrightarrow>
-    (\<exists>sender destination request value.
-       Publish_Msg sender destination request value \<in> messages
+    (\<exists>sender destination request payload.
+       Publish_Msg sender destination request payload \<in> messages
        \<and> position_term (publication_position request) = disk_term acked
        \<and> \<not> (position_term (publication_position request) = position_term (disk_position acked)
             \<and> position_version (publication_position request) \<le> position_version (disk_position acked))
+       \<and> disk_term acked \<le> disk_term copy
        \<and> copy = \<lparr>
-         disk_term                    = disk_term acked,
+         disk_term                    = disk_term copy,
          disk_position                = publication_position request,
-         disk_value                   = value,
+         disk_value                   = payload,
          disk_accepted_configuration  = publication_config request,
          disk_committed_configuration = publication_previous_config request
        \<rparr>)"
@@ -680,18 +694,70 @@ definition restart_paths_ok ::
     (\<exists>path\<in>paths. store path = Some acked)
     \<and> (\<forall>path\<in>paths. \<forall>copy. store path = Some copy \<longrightarrow>
          copy = acked
-         \<or> (disk_rank copy < disk_rank acked \<and> disk_term copy \<le> disk_term acked)
+         \<or> disk_rank copy < disk_rank acked
          \<or> term_successor acked copy
          \<or> publish_successor messages acked copy)"
 
 definition crash_paths_ok ::
   "path_store \<Rightarrow> data_path set \<Rightarrow> node_disk_state \<Rightarrow> node_disk_state \<Rightarrow> bool" where
   "crash_paths_ok store paths acked written \<longleftrightarrow>
-    (\<exists>path\<in>paths. store path = Some acked \<or> store path = Some written)
+    disk_rank acked \<le> disk_rank written
+    \<and> disk_term acked \<le> disk_term written
+    \<and> (\<exists>path\<in>paths. store path = Some acked \<or> store path = Some written)
     \<and> (\<forall>path\<in>paths. \<forall>copy. store path = Some copy \<longrightarrow>
          copy = acked
          \<or> copy = written
-         \<or> (disk_rank copy < disk_rank acked \<and> disk_rank copy < disk_rank written))"
+         \<or> (disk_rank copy < disk_rank acked
+            \<and> disk_rank copy < disk_rank written
+            \<and> disk_term copy \<le> disk_term acked))"
+
+lemma publish_successor_raise:
+  assumes ps: "publish_successor messages acked best"
+    and le: "disk_term best \<le> later"
+  shows "publish_successor messages acked (best\<lparr>disk_term := later\<rparr>)"
+proof -
+  from ps obtain sender destination request payload where
+    msg: "Publish_Msg sender destination request payload \<in> messages"
+    and same_term: "position_term (publication_position request) = disk_term acked"
+    and fresh: "\<not> (position_term (publication_position request) = position_term (disk_position acked)
+                   \<and> position_version (publication_position request) \<le> position_version (disk_position acked))"
+    and acked_le: "disk_term acked \<le> disk_term best"
+    and best_eq: "best = \<lparr>
+      disk_term                    = disk_term best,
+      disk_position                = publication_position request,
+      disk_value                   = payload,
+      disk_accepted_configuration  = publication_config request,
+      disk_committed_configuration = publication_previous_config request
+    \<rparr>"
+    unfolding publish_successor_def by blast
+  have acked_le_later: "disk_term acked \<le> later" using acked_le le by (rule order_trans)
+  have fields: "disk_position best = publication_position request"
+    "disk_value best = payload"
+    "disk_accepted_configuration best = publication_config request"
+    "disk_committed_configuration best = publication_previous_config request"
+    using arg_cong[where f = disk_position, OF best_eq] arg_cong[where f = disk_value, OF best_eq]
+      arg_cong[where f = disk_accepted_configuration, OF best_eq]
+      arg_cong[where f = disk_committed_configuration, OF best_eq]
+    by simp_all
+  show ?thesis unfolding publish_successor_def
+  proof (rule exI[where x = sender], rule exI[where x = destination], rule exI[where x = request],
+         rule exI[where x = payload], intro conjI)
+    show "Publish_Msg sender destination request payload \<in> messages" by (rule msg)
+    show "position_term (publication_position request) = disk_term acked" by (rule same_term)
+    show "\<not> (position_term (publication_position request) = position_term (disk_position acked)
+             \<and> position_version (publication_position request) \<le> position_version (disk_position acked))"
+      by (rule fresh)
+    show "disk_term acked \<le> disk_term (best\<lparr>disk_term := later\<rparr>)" using acked_le_later by simp
+    show "best\<lparr>disk_term := later\<rparr> = \<lparr>
+      disk_term                    = disk_term (best\<lparr>disk_term := later\<rparr>),
+      disk_position                = publication_position request,
+      disk_value                   = payload,
+      disk_accepted_configuration  = publication_config request,
+      disk_committed_configuration = publication_previous_config request
+    \<rparr>"
+      by (rule node_disk_state.equality) (simp_all add: fields unit_eq)
+  qed
+qed
 
 lemma restart_paths_ok_read:
   assumes ok: "restart_paths_ok messages store paths acked"
@@ -700,15 +766,51 @@ lemma restart_paths_ok_read:
 proof -
   from ok obtain home where home: "home \<in> paths" "store home = Some acked" unfolding restart_paths_ok_def by blast
   then have acked_in: "acked \<in> path_copies store paths" unfolding path_copies_def by blast
-  from read acked_in have disk_in: "disk \<in> path_copies store paths" and ge: "disk_rank acked \<le> disk_rank disk"
+  from read acked_in obtain best where best_in: "best \<in> path_copies store paths"
+    and best_max: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> disk_rank other \<le> disk_rank best"
+    and term_ge: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> disk_term other \<le> disk_term disk"
+    and disk_eq: "disk = best\<lparr>disk_term := disk_term disk\<rparr>"
     unfolding restart_read_def by auto
-  from disk_in obtain path where "path \<in> paths" "store path = Some disk" unfolding path_copies_def by blast
-  with ok have "disk = acked
-                \<or> (disk_rank disk < disk_rank acked \<and> disk_term disk \<le> disk_term acked)
-                \<or> term_successor acked disk
-                \<or> publish_successor messages acked disk"
+  have ge: "disk_rank acked \<le> disk_rank best" by (rule best_max[OF acked_in])
+  from best_in obtain path where "path \<in> paths" "store path = Some best" unfolding path_copies_def by blast
+  with ok have kinds: "best = acked
+                       \<or> disk_rank best < disk_rank acked
+                       \<or> term_successor acked best
+                       \<or> publish_successor messages acked best"
     unfolding restart_paths_ok_def by blast
-  with ge show ?thesis by auto
+  with ge have kinds': "best = acked
+                        \<or> term_successor acked best
+                        \<or> publish_successor messages acked best" by auto
+  have best_term: "disk_term best \<le> disk_term disk" by (rule term_ge[OF best_in])
+  show ?thesis
+  proof (cases "disk_term best = disk_term disk")
+    case True
+    then have "disk = best" using disk_eq by (cases best) simp
+    then show ?thesis using kinds' by simp
+  next
+    case False
+    with best_term have later: "disk_term best < disk_term disk" by simp
+    from kinds' show ?thesis
+    proof (elim disjE)
+      assume "best = acked"
+      then show ?thesis using later disk_eq unfolding term_successor_def by auto
+    next
+      assume "term_successor acked best"
+      then obtain best_term_value where acked_lt: "disk_term acked < best_term_value"
+        and best_eq: "best = acked\<lparr>disk_term := best_term_value\<rparr>"
+        unfolding term_successor_def by metis
+      then have "disk_term best = best_term_value" by simp
+      with later acked_lt have "disk_term acked < disk_term disk" by simp
+      moreover have "disk = acked\<lparr>disk_term := disk_term disk\<rparr>" using disk_eq best_eq by simp
+      ultimately show ?thesis unfolding term_successor_def by simp
+    next
+      assume ps: "publish_successor messages acked best"
+      have "publish_successor messages acked (best\<lparr>disk_term := disk_term disk\<rparr>)"
+        by (rule publish_successor_raise[OF ps best_term])
+      then have "publish_successor messages acked disk" using disk_eq by simp
+      then show ?thesis by simp
+    qed
+  qed
 qed
 
 lemma restart_paths_ok_reads:
@@ -745,19 +847,73 @@ lemma crash_paths_ok_read:
   assumes read: "restart_read store paths disk"
   shows "disk = acked \<or> disk = written"
 proof -
+  from ok have rank_le: "disk_rank acked \<le> disk_rank written" and term_le: "disk_term acked \<le> disk_term written"
+    unfolding crash_paths_ok_def by blast+
   from ok obtain home where home: "home \<in> paths" "store home = Some acked
                                                   \<or> store home = Some written"
     unfolding crash_paths_ok_def by blast
   then obtain kept where kept: "kept \<in> path_copies store paths" "kept = acked \<or> kept = written"
     unfolding path_copies_def by blast
-  from read kept(1) have disk_in: "disk \<in> path_copies store paths" and kept_le: "disk_rank kept \<le> disk_rank disk"
+  from read kept(1) obtain best where best_in: "best \<in> path_copies store paths"
+    and best_max: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> disk_rank other \<le> disk_rank best"
+    and term_ge: "\<And>other. other \<in> path_copies store paths \<Longrightarrow> disk_term other \<le> disk_term disk"
+    and some_term: "\<exists>other\<in>path_copies store paths. disk_term other = disk_term disk"
+    and disk_eq: "disk = best\<lparr>disk_term := disk_term disk\<rparr>"
     unfolding restart_read_def by auto
-  from disk_in obtain path where "path \<in> paths" "store path = Some disk" unfolding path_copies_def by blast
-  with ok have "disk = acked
-                \<or> disk = written
-                \<or> (disk_rank disk < disk_rank acked \<and> disk_rank disk < disk_rank written)"
-    unfolding crash_paths_ok_def by blast
-  with kept(2) kept_le show ?thesis by auto
+  have kinds: "\<And>copy. copy \<in> path_copies store paths \<Longrightarrow>
+      copy = acked
+      \<or> copy = written
+      \<or> (disk_rank copy < disk_rank acked
+         \<and> disk_rank copy < disk_rank written
+         \<and> disk_term copy \<le> disk_term acked)"
+    using ok unfolding crash_paths_ok_def path_copies_def by blast
+  have kept_le: "disk_rank kept \<le> disk_rank best" by (rule best_max[OF kept(1)])
+  have copy_term_le: "\<And>copy. copy \<in> path_copies store paths \<Longrightarrow> disk_term copy \<le> disk_term written"
+  proof -
+    fix copy assume in_copies: "copy \<in> path_copies store paths"
+    from kinds[OF in_copies] show "disk_term copy \<le> disk_term written"
+      using term_le by (auto intro: order_trans)
+  qed
+  from kinds[OF best_in] kept(2) kept_le have best_kind: "best = acked \<or> best = written" by auto
+  have disk_term_eq: "disk_term disk = disk_term best"
+  proof -
+    from some_term obtain other where other_in: "other \<in> path_copies store paths"
+      and other_term: "disk_term other = disk_term disk" by blast
+    show ?thesis
+    proof (cases "best = written")
+      case True
+      have "disk_term disk \<le> disk_term written" using other_term copy_term_le[OF other_in] by simp
+      moreover have "disk_term written \<le> disk_term disk" using term_ge[OF best_in] True by simp
+      ultimately show ?thesis using True by simp
+    next
+      case False
+      with best_kind have acked_best: "best = acked" by simp
+      have copies_le: "\<And>copy. copy \<in> path_copies store paths \<Longrightarrow> disk_term copy \<le> disk_term acked"
+      proof -
+        fix copy assume in_copies: "copy \<in> path_copies store paths"
+        from kinds[OF in_copies] show "disk_term copy \<le> disk_term acked"
+        proof (elim disjE)
+          assume "copy = acked" then show ?thesis by simp
+        next
+          assume "copy = written"
+          with in_copies best_max have "disk_rank written \<le> disk_rank best" by blast
+          with acked_best rank_le have "disk_rank written = disk_rank acked" by simp
+          then have "disk_term written = disk_term acked" unfolding disk_rank_def by simp
+          then show ?thesis using \<open>copy = written\<close> by simp
+        next
+          assume "disk_rank copy < disk_rank acked
+                  \<and> disk_rank copy < disk_rank written
+                  \<and> disk_term copy \<le> disk_term acked"
+          then show ?thesis by simp
+        qed
+      qed
+      have "disk_term disk \<le> disk_term acked" using other_term copies_le[OF other_in] by simp
+      moreover have "disk_term acked \<le> disk_term disk" using term_ge[OF best_in] acked_best by simp
+      ultimately show ?thesis using acked_best by simp
+    qed
+  qed
+  then have "disk = best" using disk_eq by (cases best) simp
+  then show ?thesis using best_kind by simp
 qed
 
 lemma read_disk_unstarted:
