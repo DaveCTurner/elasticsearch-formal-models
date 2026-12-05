@@ -52,7 +52,9 @@ text \<open>
     there is never more than one uncommitted configuration change in a history. A publication that keeps
     the configuration of the tip is not a configuration change, however much of the cluster state it
     alters, and is allowed even while an earlier configuration change is still being committed.
-  \<^item> \<open>accept\<close>: \<open>node\<close> accepts \<open>publication_history\<close> and sends a publish response for it.
+  \<^item> \<open>accept\<close>: \<open>node\<close> accepts \<open>publication_history\<close>, which makes it the history that the node holds on disk. No one else can
+    see this.
+  \<^item> \<open>respond\<close>: \<open>node\<close> sends a publish response for the history that it has accepted.
   \<^item> \<open>commit\<close>: \<open>leader\<close> commits \<open>publication_history\<close> once a joint quorum has acknowledged it.
   \<^item> \<open>apply_commit\<close>: \<open>node\<close> applies a commit of its accepted history.
 
@@ -202,6 +204,18 @@ definition active_leader :: "abstract_state \<Rightarrow> node \<Rightarrow> boo
     elections_won abstract_state (node, current_term_of abstract_state node) \<noteq> None"
 
 text \<open>
+  \<open>published_in_current_term abstract_state node\<close>: \<open>node\<close> has won its current term and has published in it, so that the
+  history that it is extending is one of its own publications. An \<open>accept\<close> of a publication of an earlier term is not
+  allowed for such a node.
+\<close>
+
+definition published_in_current_term :: "abstract_state \<Rightarrow> node \<Rightarrow> bool" where
+  "published_in_current_term abstract_state node \<longleftrightarrow>
+    active_leader abstract_state node
+    \<and> term_of_tip_of (last_published_history_of abstract_state (node, current_term_of abstract_state node))
+      = current_term_of abstract_state node"
+
+text \<open>
   \<open>acknowledged_by_joint_quorum abstract_state publication_history\<close>: a single set of nodes that is a quorum of both the configuration
   that \<open>publication_history\<close>'s tip was published against (\<open>previous_config_of_tip_of\<close>) and the configuration it proposes
   (\<open>config_of_tip_of\<close>) has sent a publish response for \<open>publication_history\<close>. This is what must hold for \<open>publication_history\<close> to be
@@ -285,17 +299,46 @@ inductive transition :: "abstract_state \<Rightarrow> abstract_state \<Rightarro
         (abstract_state\<lparr>
           publications_sent := insert new_publication_history (publications_sent abstract_state)
         \<rparr>)"
+(* Accepting a publication and responding to it are separate steps, because the write of a node that has accepted a
+   publication can reach its disk without anyone learning of it. A write of the persisted state goes to one data path
+   at a time, and it may fail, or the node may be killed, after it has reached some paths and not others, before the call
+   returns and before any response is sent. The node that restarts reads one of the copies that it finds on the paths that
+   it is given, and which one it reads can depend on paths that were removed and later come back: it may read the
+   accepted publication, which it never acknowledged, long after it has moved on to a later term and acknowledged that
+   term with a join. Reading it is accepting the publication from the point of view of this model, but it is not a
+   response: only the call that finished writing the publication sends the response, and it does so in the term of the
+   publication.
+
+   So accept is silent, and does not require the term of the publication to be the current term of the node, only not
+   later: a node that has joined a later term has promised not to respond to publications of earlier terms, which
+   (together with the position that its joins report) is what makes a commit safe, and has not promised not to
+   find on its disk a publication that it wrote earlier. It must still be a publication that is later than the one that
+   the node has accepted. And a leader that has published in its current term is extending its own history, so it does
+   not accept a publication of an earlier term. Respond is the step that has to check the term: the publication has to
+   be the one that the node has accepted, in the term that the node is in, so that every response is for a history
+   that the node holds and was made in the node's current term. *)
 | accept: "\<lbrakk>
       publication_history \<in> publications_sent abstract_state;
-      term_of_tip_of publication_history = current_term_of abstract_state node;
+      term_of_tip_of publication_history \<le> current_term_of abstract_state node;
+      term_of_tip_of publication_history < current_term_of abstract_state node \<longrightarrow>
+        \<not> published_in_current_term abstract_state node;
       position_of_tip_of (publications_accepted abstract_state node) < position_of_tip_of publication_history
     \<rbrakk> \<Longrightarrow>
     transition 
         abstract_state
         (abstract_state\<lparr>
           publications_accepted           := (publications_accepted abstract_state)(node := publication_history),
-          last_committed_configuration_of := (last_committed_configuration_of abstract_state)(node := previous_config_of_tip_of publication_history),
-          publish_responses_sent          := insert (node, publication_history) (publish_responses_sent abstract_state)
+          last_committed_configuration_of := (last_committed_configuration_of abstract_state)(node := previous_config_of_tip_of publication_history)
+        \<rparr>)"
+| respond: "\<lbrakk>
+      publication_history \<in> publications_sent abstract_state;
+      publications_accepted abstract_state node = publication_history;
+      term_of_tip_of publication_history = current_term_of abstract_state node
+    \<rbrakk> \<Longrightarrow>
+    transition 
+        abstract_state
+        (abstract_state\<lparr>
+          publish_responses_sent := insert (node, publication_history) (publish_responses_sent abstract_state)
         \<rparr>)"
 | commit: "\<lbrakk>
       active_leader abstract_state leader;
@@ -380,7 +423,7 @@ text \<open>
 \<close>
 
 lemma abstract_reachable_induct_steps
-  [consumes 1, case_names boot start_join win_election publish accept commit apply_commit]:
+  [consumes 1, case_names boot start_join win_election publish accept respond commit apply_commit]:
   assumes reachable: "abstract_reachable state"
   assumes on_boot: "\<lbrakk>initial_configuration \<noteq> {}; abstract_reachable bootstrapped\<rbrakk> \<Longrightarrow> P bootstrapped"
   assumes on_start_join: "\<And>old_state new_state node candidate vote_term.
@@ -448,13 +491,24 @@ lemma abstract_reachable_induct_steps
      abstract_reachable new_state;
      P old_state;
      publication_history \<in> publications_sent old_state;
-     term_of_tip_of publication_history = current_term_of old_state node;
+     term_of_tip_of publication_history \<le> current_term_of old_state node;
+     term_of_tip_of publication_history < current_term_of old_state node \<longrightarrow>
+       \<not> published_in_current_term old_state node;
      position_of_tip_of (publications_accepted old_state node) < position_of_tip_of publication_history;
      new_state = old_state\<lparr>
        publications_accepted           := (publications_accepted old_state)(node := publication_history),
        last_committed_configuration_of := (last_committed_configuration_of old_state)
-                                            (node := previous_config_of_tip_of publication_history),
-       publish_responses_sent          := insert (node, publication_history) (publish_responses_sent old_state)
+                                            (node := previous_config_of_tip_of publication_history)
+     \<rparr>\<rbrakk> \<Longrightarrow> P new_state"
+  assumes on_respond: "\<And>old_state new_state node publication_history.
+    \<lbrakk>abstract_reachable old_state;
+     abstract_reachable new_state;
+     P old_state;
+     publication_history \<in> publications_sent old_state;
+     publications_accepted old_state node = publication_history;
+     term_of_tip_of publication_history = current_term_of old_state node;
+     new_state = old_state\<lparr>
+       publish_responses_sent := insert (node, publication_history) (publish_responses_sent old_state)
      \<rparr>\<rbrakk> \<Longrightarrow> P new_state"
   assumes on_commit: "\<And>old_state new_state leader publication_history.
     \<lbrakk>abstract_reachable old_state;
@@ -485,7 +539,7 @@ proof (induction rule: abstract_reachable.induct)
 next
   case (advance old_state new_state)
   hence new_reachable: "abstract_reachable new_state" by (blast intro: abstract_reachable.advance)
-  from `transition old_state new_state` advance new_reachable on_start_join on_win_election on_publish on_accept on_commit on_apply_commit
+  from `transition old_state new_state` advance new_reachable on_start_join on_win_election on_publish on_accept on_respond on_commit on_apply_commit
   show ?case
     by (cases rule: transition.cases) metis+
 qed

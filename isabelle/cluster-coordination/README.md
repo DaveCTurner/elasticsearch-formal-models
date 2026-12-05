@@ -19,7 +19,11 @@ change at a restart. It also catches the current term up to the greatest that an
 Elasticsearch today throws a `CorruptStateException` (a change to `loadBestOnDiskState`, described at
 `restart_read`). A copy may be ahead of the node's acknowledged disk if a write of the node could have
 left it: a vote, the acceptance of a sent publish request, the application of a sent commit, or
-bootstrapping (`ahead_ok`). The abstract node then catches up with it (`catch_up_via` and
+bootstrapping (`ahead_ok`). The accepted publication may be of a term before the node's current term,
+if the node cannot be a leader that has published in its current term (`lower_term_ok`): in the
+abstract model, accepting and responding to a publication are separate steps (`accept` and `respond`
+in `Abstract/State`), because a write can reach the disk without anyone seeing it, and be read back
+after the node has moved on to a later term. The abstract node then catches up with it (`catch_up_via` and
 `catch_up_commit` in `Java/Simulation/Disk`). `Java/Simulation/Disk` and `Java/Refinement` simulate all
 of these, under the path contract in `Java/Model` (`restart_paths_ok`).
 

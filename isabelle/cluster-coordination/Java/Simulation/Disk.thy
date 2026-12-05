@@ -35,8 +35,7 @@ definition accept_publication ::
     abstract_state\<lparr>
       publications_accepted           := (publications_accepted abstract_state)(node := publication_history),
       last_committed_configuration_of := (last_committed_configuration_of abstract_state)
-                                           (node := previous_config_of_tip_of initial_configuration publication_history),
-      publish_responses_sent          := insert (node, publication_history) (publish_responses_sent abstract_state)
+                                           (node := previous_config_of_tip_of initial_configuration publication_history)
     \<rparr>"
 
 lemma advance_term_steps:
@@ -86,7 +85,7 @@ lemma accept_publication_step:
              abstract_state
              (accept_publication initial_configuration abstract_state node publication_history)"
   unfolding silent_transition_def accept_publication_def
-  using abstract_model.transition.accept[OF assms] by simp
+  using abstract_model.transition.accept[OF assms(1) _ _ assms(3)] assms(2) by simp
 
 lemma accept_publication_fields:
   "publications_accepted (accept_publication
@@ -632,6 +631,128 @@ lemma restart_catch_up_via:
   unfolding restart_catch_up_def using catch_up_via_correct[OF assms] by blast
 
 text \<open>
+  A node that restarts from a disk that holds the state that accepting a publish request of an earlier term than its
+  current term would have made: the node accepted the publication before it joined its current term, without anyone
+  seeing it. The abstract node accepts the publication silently, which it may do because it is not a leader that has
+  published in its current term, and then joins the term on disk, if that is later.
+\<close>
+
+definition catch_up_lower ::
+  "config \<Rightarrow> abstract_state \<Rightarrow> node \<Rightarrow> node_disk_state \<Rightarrow> publication_history \<Rightarrow> abstract_state" where
+  "catch_up_lower initial_configuration abstract_state node disk_node publication_history =
+    advance_term
+        (accept_publication initial_configuration abstract_state node publication_history)
+        node
+        (disk_term disk_node)"
+
+lemma restart_catch_up_lower:
+  assumes published: "publication_history \<in> publications_sent abstract_state"
+    and position: "position_of_tip_of publication_history = disk_position disk_node"
+    and term_le: "position_term (disk_position disk_node) \<le> current_term_of abstract_state node"
+    and no_publish: "position_term (disk_position disk_node) < current_term_of abstract_state node \<longrightarrow>
+                       \<not> abstract_model.published_in_current_term abstract_state node"
+    and start_le: "current_term_of abstract_state node \<le> disk_term disk_node"
+    and lt: "position_of_tip_of (publications_accepted abstract_state node) < disk_position disk_node"
+    and nonzero: "position_term (disk_position disk_node) \<noteq> 0"
+    and accepted_real: "disk_accepted_configuration disk_node = config_of_tip_of initial_configuration publication_history"
+    and committed_real: "disk_committed_configuration disk_node
+                         = previous_config_of_tip_of initial_configuration publication_history"
+    and accepted_nonempty: "disk_accepted_configuration disk_node \<noteq> {}"
+    and committed_nonempty: "disk_committed_configuration disk_node \<noteq> {}"
+  shows "restart_catch_up
+             initial_configuration
+             abstract_state
+             node
+             disk_node
+             (catch_up_lower initial_configuration abstract_state node disk_node publication_history)"
+proof -
+  let ?accepted = "accept_publication initial_configuration abstract_state node publication_history"
+  have next_def: "catch_up_lower
+                      initial_configuration
+                      abstract_state
+                      node
+                      disk_node
+                      publication_history
+                  =
+                   advance_term ?accepted node (disk_term disk_node)"
+    by (simp add: catch_up_lower_def)
+  have normalized_eq: "normalized (disk_position disk_node) = disk_position disk_node"
+    using nonzero by (simp add: normalized_def)
+  have accept_step: "silent_transition initial_configuration abstract_state ?accepted"
+    unfolding silent_transition_def accept_publication_def
+    using abstract_model.transition.accept[OF published _ _ lt[folded position]] term_le no_publish position
+    by simp
+  have steps: "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state
+                 (catch_up_lower
+                      initial_configuration
+                      abstract_state
+                      node
+                      disk_node
+                      publication_history)"
+    unfolding next_def
+    by (rule rtranclp_trans[where y = ?accepted])
+       (rule r_into_rtranclp[of "silent_transition initial_configuration", OF accept_step], rule advance_term_steps)
+  have frame: "\<And>other_node. other_node \<noteq> node \<Longrightarrow>
+    node_frame
+        abstract_state
+        (catch_up_lower initial_configuration abstract_state node disk_node publication_history)
+        other_node"
+    unfolding next_def by (intro node_frame_trans[OF node_frame_accept_publication node_frame_advance_term])
+  have sent: "publications_sent (catch_up_lower
+                                     initial_configuration
+                                     abstract_state
+                                     node
+                                     disk_node
+                                     publication_history)
+              =
+               publications_sent abstract_state"
+    unfolding next_def by (simp add: advance_term_fields accept_publication_fields)
+  have current: "current_term_of (catch_up_lower
+                                      initial_configuration
+                                      abstract_state
+                                      node
+                                      disk_node
+                                      publication_history) node
+                 =
+                  disk_term disk_node"
+    unfolding next_def using start_le by (simp add: advance_term_fields accept_publication_fields max_def)
+  have accepted: "publications_accepted
+                      (catch_up_lower
+                           initial_configuration
+                           abstract_state
+                           node
+                           disk_node
+                           publication_history) node
+                  =
+                   publication_history"
+    unfolding next_def by (simp add: advance_term_fields accept_publication_fields)
+  have committed: "last_committed_configuration_of
+                       (catch_up_lower
+                            initial_configuration
+                            abstract_state
+                            node
+                            disk_node
+                            publication_history) node
+                   =
+                    previous_config_of_tip_of initial_configuration publication_history"
+    unfolding next_def by (simp add: advance_term_fields accept_publication_def)
+  have link: "\<And>other_role. persisted_link
+                               initial_configuration
+                               (catch_up_lower
+                                    initial_configuration
+                                    abstract_state
+                                    node
+                                    disk_node
+                                    publication_history)
+                               node
+                               (memory_of_disk other_role disk_node)"
+    using current accepted committed normalized_eq position accepted_real committed_real accepted_nonempty committed_nonempty
+    unfolding persisted_link_disk disk_configs_ok_def by simp
+  show ?thesis unfolding restart_catch_up_def
+    using steps silent_transition_grows[OF steps] frame sent link by blast
+qed
+
+text \<open>
   A node that restarts from a disk whose committed configuration is the accepted one, which applying a commit
   leaves behind. The abstract node applies the commit of its accepted history, and then joins the term on disk.
 \<close>
@@ -864,6 +985,7 @@ lemma simulate_restart_reads:
                     ahead_ok
                         initial_configuration
                         (java_messages state)
+                        (lower_term_ok (java_memory state node))
                         (java_disk state node)
                         (read_disk (java_copies state node) paths)"
   shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
@@ -940,7 +1062,11 @@ next
     then show ?thesis by (blast intro: restart_catch_up_old)
   next
     case started: True
-    have kinds: "ahead_ok initial_configuration (java_messages state) (java_disk state node) ?old_disk"
+    have kinds: "ahead_ok
+                     initial_configuration
+                     (java_messages state)
+                     (lower_term_ok (java_memory state node))
+                     (java_disk state node) ?old_disk"
       using reads started readable_disk by simp
     note cu = cu_acked[OF started]
     from cu have term_le: "current_term_of abstract_state node \<le> disk_term (java_disk state node)"
@@ -962,6 +1088,7 @@ next
     from kinds obtain base later where base: "ahead_base
                                                   initial_configuration
                                                   (java_messages state)
+                                                  (lower_term_ok (java_memory state node))
                                                   (java_disk state node)
                                                   base"
       and acked_le: "disk_term (java_disk state node) \<le> later"
@@ -993,10 +1120,10 @@ next
     next
       assume "\<exists>sender destination request payload.
                 Publish_Msg sender destination request payload \<in> java_messages state
-                \<and> position_term (publication_position request) = disk_term (java_disk state node)
-                \<and> \<not> (position_term (publication_position request) = position_term (disk_position (java_disk state node))
-                     \<and> position_version (publication_position request)
-                       \<le> position_version (disk_position (java_disk state node)))
+                \<and> position_term (publication_position request) \<le> disk_term (java_disk state node)
+                \<and> (position_term (publication_position request) < disk_term (java_disk state node)
+                   \<longrightarrow> lower_term_ok (java_memory state node))
+                \<and> disk_position (java_disk state node) < publication_position request
                 \<and> base = \<lparr>
                   disk_term                    = disk_term (java_disk state node),
                   disk_position                = publication_position request,
@@ -1006,10 +1133,10 @@ next
                 \<rparr>"
       then obtain sender destination request payload where
         msg: "Publish_Msg sender destination request payload \<in> java_messages state"
-        and term_eq: "position_term (publication_position request) = disk_term (java_disk state node)"
-        and fresh: "\<not> (position_term (publication_position request) = position_term (disk_position (java_disk state node))
-                       \<and> position_version (publication_position request)
-                         \<le> position_version (disk_position (java_disk state node)))"
+        and request_term_le: "position_term (publication_position request) \<le> disk_term (java_disk state node)"
+        and lower: "position_term (publication_position request) < disk_term (java_disk state node)
+                    \<longrightarrow> lower_term_ok (java_memory state node)"
+        and acked_less: "disk_position (java_disk state node) < publication_position request"
         and base_eq: "base = \<lparr>
           disk_term                    = disk_term (java_disk state node),
           disk_position                = publication_position request,
@@ -1027,8 +1154,6 @@ next
       have config_nonempty: "publication_config request \<noteq> {}" "publication_previous_config request \<noteq> {}"
         and parent: "\<exists>parent. request # parent \<in> publications_sent abstract_state" by simp_all
       then obtain parent where sent_history: "request # parent \<in> publications_sent abstract_state" by blast
-      have acked_less: "disk_position (java_disk state node) < publication_position request"
-        using fresh position_term_le term_eq by (auto simp: position_less_iff)
       have normalized_le: "normalized (disk_position (java_disk state node)) \<le> disk_position (java_disk state node)"
         by (cases "position_term (disk_position (java_disk state node)) = 0")
            (auto simp: normalized_def position_le_iff)
@@ -1038,14 +1163,46 @@ next
         using publication_positive[OF single_state.empty_history_unpublished_invariant[OF reach]
                                       single_state.published_terms_positive_invariant[OF reach] sent_history]
         by simp
-      have request_term_le_later: "position_term (publication_position request) \<le> later" using term_eq acked_le by simp
-      have "restart_catch_up initial_configuration abstract_state node
-                ?old_disk
-                (catch_up_via initial_configuration abstract_state node ?old_disk (request # parent))"
-        by (rule restart_catch_up_via)
-           (use sent_history fields term_eq term_le request_term_le_later tip_lt positive config_nonempty
-              in \<open>simp_all\<close>)
-      then show ?thesis by blast
+      show ?thesis
+      proof (cases "position_term (publication_position request) = disk_term (java_disk state node)")
+        case term_eq: True
+        have request_term_le_later: "position_term (publication_position request) \<le> later" using term_eq acked_le by simp
+        have "restart_catch_up initial_configuration abstract_state node
+                  ?old_disk
+                  (catch_up_via initial_configuration abstract_state node ?old_disk (request # parent))"
+          by (rule restart_catch_up_via)
+             (use sent_history fields term_eq term_le request_term_le_later tip_lt positive config_nonempty
+                in \<open>simp_all\<close>)
+        then show ?thesis by blast
+      next
+        case term_lt: False
+        with request_term_le have lt_term: "position_term (publication_position request) < disk_term (java_disk state node)"
+          by simp
+        with lower have ok: "lower_term_ok (java_memory state node)" by simp
+        then have master: "node_role (java_memory state node) = Master_Eligible"
+          and joined: "started_join_since_last_reboot (java_memory state node)"
+          and not_won: "\<not> election_won (java_memory state node)"
+          unfolding lower_term_ok_def by simp_all
+        have nl: "node_link initial_configuration abstract_state node (java_memory state node)"
+          by (rule linkedD(1)[OF link alive master])
+        have disk_eq: "java_disk state node = disk_of (java_memory state node)" by (rule linkedD(5)[OF link alive master])
+        have current_eq: "current_term_of abstract_state node = disk_term (java_disk state node)"
+          using node_linkD(1)[OF nl] disk_eq by (simp add: disk_of_def)
+        have not_leader: "\<not> abstract_model.active_leader abstract_state node"
+          using node_linkD(15)[OF nl master joined] not_won by simp
+        have no_publish: "position_term (disk_position ?old_disk) < current_term_of abstract_state node \<longrightarrow>
+                            \<not> abstract_model.published_in_current_term abstract_state node"
+          using not_leader unfolding abstract_model.published_in_current_term_def by simp
+        have request_lt_current: "position_term (publication_position request) \<le> current_term_of abstract_state node"
+          using lt_term current_eq by simp
+        have "restart_catch_up initial_configuration abstract_state node
+                  ?old_disk
+                  (catch_up_lower initial_configuration abstract_state node ?old_disk (request # parent))"
+          by (rule restart_catch_up_lower)
+             (use sent_history fields request_lt_current no_publish term_le_later tip_lt positive config_nonempty
+                in \<open>simp_all\<close>)
+        then show ?thesis by blast
+      qed
     next
       assume "\<exists>leader destination commit_position.
                 Commit_Msg leader destination commit_position \<in> java_messages state
@@ -1283,6 +1440,7 @@ proof -
   have ok: "java_started state node \<longrightarrow> restart_paths_ok
                                           initial_configuration
                                           (java_messages state)
+                                          (lower_term_ok (java_memory state node))
                                           (java_copies state node)
                                           paths
                                           (java_disk state node)"

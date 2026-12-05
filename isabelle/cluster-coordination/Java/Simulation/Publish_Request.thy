@@ -16,11 +16,7 @@ lemma publish_request_simulation:
                          initial_configuration
                          state
                          (Java_Handle_Publish_Request node request new_value)"
-  shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state
-                                \<or> abstract_model.transition
-                                      initial_configuration
-                                      abstract_state
-                                      next_abstract_state)
+  shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
                                \<and> linked
                                      initial_configuration
                                      (java_call state (Java_Handle_Publish_Request
@@ -153,9 +149,35 @@ next
       qed
       then have position_increases: "position_of_tip_of (publications_accepted abstract_state node) < position_of_tip_of ?new_history"
         using node_linkD(4)[OF old_node_link] by simp
-      have step: "abstract_model.transition initial_configuration abstract_state ?next_abstract_state"
-        by (rule abstract_model.transition.accept[OF history_sent _ position_increases]) (simp add: same_term)
-      have grow: "grows abstract_state ?next_abstract_state" by (rule transition_grows[OF step])
+      let ?accepted_state = "abstract_state\<lparr>
+        publications_accepted           := (publications_accepted abstract_state)(node := ?new_history),
+        last_committed_configuration_of := (last_committed_configuration_of abstract_state)
+                                             (node := previous_config_of_tip_of initial_configuration ?new_history)
+      \<rparr>"
+      have accept_step: "abstract_model.transition initial_configuration abstract_state ?accepted_state"
+        by (rule abstract_model.transition.accept[OF history_sent _ _ position_increases]) (simp_all add: same_term)
+      have respond_step: "abstract_model.transition initial_configuration ?accepted_state ?next_abstract_state"
+      proof -
+        have "abstract_model.transition
+                  initial_configuration
+                  ?accepted_state
+                  (?accepted_state\<lparr>
+                    publish_responses_sent := insert (node, ?new_history) (publish_responses_sent ?accepted_state)\<rparr>)"
+          by (rule abstract_model.transition.respond) (use history_sent same_term in simp_all)
+        moreover have "?accepted_state\<lparr>
+                         publish_responses_sent := insert (node, ?new_history) (publish_responses_sent ?accepted_state)\<rparr>
+                       = ?next_abstract_state" by simp
+        ultimately show ?thesis by simp
+      qed
+      have steps: "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state ?next_abstract_state"
+      proof -
+        have first: "silent_transition initial_configuration abstract_state ?accepted_state"
+          unfolding silent_transition_def using accept_step by simp
+        have second: "silent_transition initial_configuration ?accepted_state ?next_abstract_state"
+          unfolding silent_transition_def using respond_step by simp
+        from first second show ?thesis by (blast intro: rtranclp_trans r_into_rtranclp)
+      qed
+      have grow: "grows abstract_state ?next_abstract_state" by (rule silent_transition_grows[OF steps])
       have new_term_matches: "term_of_tip_of ?new_history = current_term_of abstract_state node" using same_term by simp
       have fresh_join_votes: "abstract_model.fresh_votes ?next_abstract_state node
                                                                                   (current_term_of ?next_abstract_state node)
@@ -340,7 +362,7 @@ next
                                                           new_value)) node"
           unfolding call_result by simp
       qed
-      show ?thesis using step linked_after by (intro exI[of _ ?next_abstract_state]) simp
+      show ?thesis using steps linked_after by (intro exI[of _ ?next_abstract_state]) simp
     next
       case nonmaster: False
       let ?after = "java_call state (Java_Handle_Publish_Request node request new_value)"
@@ -458,11 +480,7 @@ lemma simulate_handle_publish_request:
                initial_configuration
                state
                (Java_Handle_Publish_Request node request new_value)"
-  shows "\<exists>next_abstract_state. (next_abstract_state = abstract_state
-                                \<or> abstract_model.transition
-                                      initial_configuration
-                                      abstract_state
-                                      next_abstract_state)
+  shows "\<exists>next_abstract_state. (silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract_state
                                \<and> linked
                                      initial_configuration
                                      (java_call state (Java_Handle_Publish_Request

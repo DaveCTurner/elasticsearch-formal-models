@@ -120,6 +120,9 @@ lemma response_position_accepted_invariant:
 proof (induction rule: abstract_reachable_induct_steps)
   case accept
   thus ?case unfolding single_state.response_position_accepted_def by (fastforce intro: order_trans less_imp_le)
+next
+  case respond
+  thus ?case unfolding single_state.response_position_accepted_def by (fastforce intro: order_trans less_imp_le)
 qed (auto simp: single_state.response_position_accepted_def)
 
 definition join_term_current :: bool where
@@ -153,7 +156,7 @@ proof (induction rule: abstract_reachable_induct_steps)
   thus ?case unfolding single_state.join_position_covers_responses_def
     by (fastforce simp: single_state.response_position_accepted_def dest: single_state.response_position_accepted_invariant)
 next
-  case accept
+  case respond
   thus ?case unfolding single_state.join_position_covers_responses_def
     by (fastforce simp: single_state.join_term_current_def dest: single_state.join_term_current_invariant)
 qed (auto simp: single_state.join_position_covers_responses_def)
@@ -379,7 +382,7 @@ lemma committed_acknowledged_invariant:
   shows "committed_acknowledged"
   using assms
 proof (induction rule: abstract_reachable_induct_steps)
-  case accept
+  case respond
   thus ?case unfolding single_state.committed_acknowledged_def acknowledged_by_joint_quorum_def by (fastforce intro: order_trans less_imp_le)
 qed (auto simp: single_state.committed_acknowledged_def acknowledged_by_joint_quorum_def)
 
@@ -449,7 +452,8 @@ begin
 
 text \<open>
   \<open>voted abstract_state candidate term voters\<close>: every node in \<open>voters\<close> has sent \<open>candidate\<close> a join for \<open>term\<close>, so each
-  has promised not to accept publications from earlier terms.
+  has promised not to respond to publications from earlier terms. (It may still find an earlier publication on its disk
+  that it accepted before it voted: see \<open>accept\<close> and \<open>respond\<close> in \<open>State\<close>.)
 \<close>
 
 definition voted :: "abstract_state \<Rightarrow> node \<Rightarrow> nat \<Rightarrow> node set \<Rightarrow> bool" where

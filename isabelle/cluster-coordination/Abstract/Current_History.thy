@@ -438,8 +438,22 @@ next
           \<or> publications_accepted new_state node = tl (current_published_history new_state node)"
     proof (cases "node = accepting_node")
       case True
-      then have "publication_history = current_published_history old_state node"
-        using accept accept.IH old_published by (metis single_state.accept_at_current_published_history)
+      have le: "term_of_tip_of publication_history \<le> current_term_of old_state accepting_node"
+        and guard: "term_of_tip_of publication_history < current_term_of old_state accepting_node \<longrightarrow>
+                      \<not> published_in_current_term old_state accepting_node"
+        using accept by simp_all
+      have pub: "published_in_current_term old_state accepting_node"
+        using old_published True
+        unfolding single_state.has_published_in_current_term_def published_in_current_term_def active_leader_def by simp
+      have same: "term_of_tip_of publication_history = current_term_of old_state node"
+        using le guard pub True by (metis order_le_less)
+      have reach_old: "abstract_reachable old_state" using accept by blast
+      have sent_old: "publication_history \<in> publications_sent old_state" using accept by blast
+      have increases: "position_of_tip_of (publications_accepted old_state node) < position_of_tip_of publication_history"
+        using accept by (simp add: True)
+      have "publication_history = current_published_history old_state node"
+        by (rule single_state.accept_at_current_published_history
+                   [where current_state = old_state, OF reach_old accept.IH old_published sent_old same increases])
       then show ?thesis using True accepted lph terms by simp
     next
       case False
