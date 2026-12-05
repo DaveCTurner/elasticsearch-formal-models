@@ -123,8 +123,89 @@ lemma queue_memory_fields[simp]:
   by (simp_all add: queue_term_def queue_state_def)
 
 lemma copies_ok_with_write[simp]:
-  "copies_ok initial_configuration (java_with_write state node pending failed) = copies_ok initial_configuration state"
+  "copies_ok initial_configuration (java_with_write state node pending remaining failed) = copies_ok initial_configuration state"
   unfolding copies_ok_def by simp
+
+lemma copies_ok_patch_acked:
+  assumes "copies_ok initial_configuration state"
+  shows "copies_ok initial_configuration
+           (java_with_copies
+                state
+                node
+                ((java_copies state node)(path := Some (java_disk state node))))"
+proof (cases "java_started state node")
+  case started: True
+  show ?thesis using assms unfolding copies_ok_def
+  proof (intro conjI allI impI)
+    fix other assume "java_started
+                        (java_with_copies
+                             state
+                             node
+                             ((java_copies state node)(path := Some (java_disk state node)))) other"
+    then show "disk_wf (java_disk (java_with_copies
+                                       state
+                                       node
+                                       ((java_copies state node)(path := Some (java_disk state node)))) other)"
+      using assms unfolding copies_ok_def by auto
+  next
+    fix other other_path copy
+    assume old: "(\<forall>n. java_started state n \<longrightarrow> disk_wf (java_disk state n))
+                 \<and> (\<forall>n p c. java_copies state n p = Some c \<longrightarrow>
+                       disk_rank c < disk_rank (java_disk state n)
+                       \<or> ahead_any initial_configuration (java_messages state) (java_disk state n) c)"
+      and copy: "java_copies
+                     (java_with_copies
+                          state
+                          node
+                          ((java_copies state node)(path := Some (java_disk state node))))
+                     other
+                     other_path
+                 =
+                  Some copy"
+    show "disk_rank copy < disk_rank (java_disk (java_with_copies
+                                                     state
+                                                     node
+                                                     ((java_copies state node)(path := Some (java_disk state node)))) other)
+          \<or> ahead_any
+                initial_configuration
+                (java_messages (java_with_copies
+                                    state
+                                    node
+                                    ((java_copies state node)(path := Some (java_disk state node)))))
+                (java_disk (java_with_copies
+                                state
+                                node
+                                ((java_copies state node)(path := Some (java_disk state node)))) other)
+                copy"
+    proof (cases "other = node \<and> other_path = path")
+      case True
+      then have "copy = java_disk state node" using copy started by simp
+      then show ?thesis using True by (auto intro: ahead_any_same[where later = "disk_term (java_disk state node)"])
+    next
+      case False
+      then show ?thesis
+      proof (cases "other = node")
+        case other: True
+        with False have "other_path \<noteq> path" by simp
+        then show ?thesis using copy other started old by simp
+      next
+        case other: False
+        then show ?thesis using copy old by simp
+      qed
+    qed
+  qed
+next
+  case False
+  then have "java_with_copies
+                 state
+                 node
+                 ((java_copies state node)(path := Some (java_disk state node)))
+             =
+              state"
+    by (cases "java_node state node")
+       (auto simp: java_with_copies_def java_started_def java_copies_def fun_upd_idem_iff)
+  then show ?thesis using assms by simp
+qed
 
 lemma unstarted_copies: "\<not> java_started state node \<Longrightarrow> java_copies state node path = None"
   by (cases "java_node state node") (simp_all add: java_copies_def java_started_def)
@@ -1195,6 +1276,69 @@ next
   then show ?thesis using copies_ok_commit assms(2) by simp
 qed (use assms(1) in simp_all)
 
+lemma copies_ok_write_one:
+  assumes started: "java_started state node"
+  assumes target: "ahead_ok
+                       initial_configuration
+                       (java_messages state)
+                       (java_disk state node)
+                       target"
+  shows "copies_ok initial_configuration (java_with_copies
+                                              state
+                                              node
+                                              ((java_copies state node)(path := Some target)))"
+  unfolding copies_ok_def
+proof (intro conjI allI impI)
+  fix other assume "java_started (java_with_copies
+                                      state
+                                      node
+                                      ((java_copies state node)(path := Some target))) other"
+  then show "disk_wf (java_disk (java_with_copies
+                                     state
+                                     node
+                                     ((java_copies state node)(path := Some target))) other)"
+    using disk_wf_state by simp
+next
+  fix other other_path copy
+  assume copy: "java_copies
+                    (java_with_copies state node ((java_copies state node)(path := Some target)))
+                    other
+                    other_path
+                =
+                 Some copy"
+  show "disk_rank copy
+        < disk_rank (java_disk (java_with_copies
+                                    state
+                                    node
+                                    ((java_copies state node)(path := Some target))) other)
+        \<or> ahead_any
+              initial_configuration
+              (java_messages (java_with_copies
+                                  state
+                                  node
+                                  ((java_copies state node)(path := Some target))))
+              (java_disk (java_with_copies
+                              state
+                              node
+                              ((java_copies state node)(path := Some target))) other)
+              copy"
+  proof (cases "other = node")
+    case False
+    then show ?thesis using copy copy_legit by simp
+  next
+    case True
+    show ?thesis
+    proof (cases "other_path = path")
+      case same_path: True
+      then have "copy = target" using copy True started by simp
+      then show ?thesis using target True ahead_ok_ahead_any by simp
+    next
+      case False
+      then show ?thesis using copy True started copy_legit by simp
+    qed
+  qed
+qed
+
 lemma copies_ok_write_path:
   assumes "write_action action" "action_contract initial_configuration state action"
     "node_role (java_memory state (action_node action)) = Master_Eligible"
@@ -1202,12 +1346,10 @@ lemma copies_ok_write_path:
 proof -
   let ?node = "action_node action"
   let ?target = "java_disk (java_call state action) ?node"
-  have target: "ahead_ok initial_configuration (java_messages state) (java_disk state ?node) ?target"
-    using write_target[OF assms] by blast
   show ?thesis
   proof (cases "java_pending state ?node = Some action
                 \<and> \<not> java_failed state ?node
-                \<and> path \<in> java_active state ?node")
+                \<and> path \<in> java_remaining state ?node")
     case False
     then have "java_call state (Java_Write_Path action path) = state" by (auto simp: Let_def)
     then show ?thesis using copies by simp
@@ -1215,68 +1357,29 @@ proof -
     case True
     then have pending: "java_pending state ?node = Some action" by simp
     have started: "java_started state ?node" by (rule java_pending_started) (simp add: pending)
-    have call: "java_call state (Java_Write_Path action path)
-                = java_with_copies state ?node ((java_copies state ?node)(path := Some ?target))"
-      using True by (simp add: Let_def)
-    show ?thesis unfolding call copies_ok_def
-    proof (intro conjI allI impI)
-      fix other assume "java_started (java_with_copies state ?node ((java_copies state ?node)(path := Some ?target))) other"
-      then show "disk_wf (java_disk (java_with_copies state ?node ((java_copies state ?node)(path := Some ?target))) other)"
-        using disk_wf_state by simp
+    show ?thesis
+    proof (cases "java_remaining state ?node = {path}")
+      case last: True
+      let ?returned = "java_with_write (java_call state action) ?node None {} False"
+      have call: "java_call state (Java_Write_Path action path)
+                  = java_with_copies ?returned ?node ((java_copies ?returned ?node)(path := Some (java_disk ?returned ?node)))"
+        using True last by (simp add: Let_def)
+      have "copies_ok initial_configuration ?returned"
+        using copies_ok_write_action[OF assms(1,2)] by simp
+      then show ?thesis unfolding call by (rule copies_ok_patch_acked)
     next
-      fix other other_path copy
-      assume copy: "java_copies
-                        (java_with_copies state ?node ((java_copies state ?node)(path := Some ?target)))
-                        other
-                        other_path
-                    =
-                     Some copy"
-      show "disk_rank copy < disk_rank (java_disk (java_with_copies state ?node
-                                                      ((java_copies state ?node)(path := Some ?target))) other)
-            \<or> ahead_any
-                  initial_configuration
-                  (java_messages (java_with_copies state ?node ((java_copies state ?node)(path := Some ?target))))
-                  (java_disk (java_with_copies state ?node ((java_copies state ?node)(path := Some ?target))) other)
-                  copy"
-      proof (cases "other = ?node")
-        case False
-        then show ?thesis using copy copy_legit by simp
-      next
-        case True
-        show ?thesis
-        proof (cases "other_path = path")
-          case same_path: True
-          then have "copy = ?target" using copy True started by simp
-          then show ?thesis using target True ahead_ok_ahead_any by simp
-        next
-          case False
-          then show ?thesis using copy True started copy_legit by simp
-        qed
-      qed
+      case more: False
+      have target: "ahead_ok initial_configuration (java_messages state) (java_disk state ?node) ?target"
+        using write_target[OF assms] by blast
+      have call: "java_call state (Java_Write_Path action path)
+                  = java_with_write
+                      (java_with_copies state ?node ((java_copies state ?node)(path := Some ?target)))
+                      ?node (Some action) (java_remaining state ?node - {path}) False"
+        using True more by (simp add: Let_def)
+      show ?thesis unfolding call using copies_ok_write_one[OF started target] by simp
     qed
   qed
 qed
-
-lemma copies_ok_finish_write:
-  assumes "write_action action" "action_contract initial_configuration state action"
-  shows "copies_ok initial_configuration (java_call state (Java_Finish_Write action))"
-proof (cases "java_pending state (action_node action) = Some action
-              \<and> \<not> java_failed state (action_node action)
-              \<and> (\<forall>path\<in>java_active state (action_node action).
-                   java_copies state (action_node action) path
-                   = Some (java_disk (java_call state action) (action_node action)))")
-  case False
-  then have "java_call state (Java_Finish_Write action) = state" by (auto simp: Let_def)
-  then show ?thesis using copies by simp
-next
-  case True
-  then have "java_call state (Java_Finish_Write action)
-             = java_with_write (java_call state action) (action_node action) None False"
-    by (simp add: Let_def)
-  then show ?thesis using copies_ok_write_action[OF assms] copies_ok_with_write by simp
-qed
-
-
 
 theorem copies_ok_call:
   assumes contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
@@ -1329,9 +1432,6 @@ next
       case (Java_Fail_Write inner)
       then show ?thesis using False by simp
     next
-      case (Java_Finish_Write inner)
-      then show ?thesis using False by simp
-    next
       case (Java_Decommission node)
       then show ?thesis using copies_ok_decommission by simp
     next
@@ -1349,7 +1449,27 @@ next
     then show ?thesis
     proof (cases rule: write_step_cases)
       case (Java_Prepare_Write inner)
-      then show ?thesis using copies by (simp add: Let_def split: if_splits)
+      then have wa: "write_action inner" and ac: "action_contract initial_configuration state inner"
+        using cc by simp_all
+      have returned: "copies_ok initial_configuration (java_with_write
+                                                           (java_call state inner)
+                                                           (action_node inner)
+                                                           None
+                                                           {}
+                                                           False)"
+        using copies_ok_write_action[OF wa ac] by simp
+      have "java_call state action = state
+            \<or> java_call state action
+              = java_with_write
+                    state
+                    (action_node inner)
+                    (Some inner)
+                    (java_active state (action_node inner))
+                    False
+            \<or> java_call state action
+              = java_with_write (java_call state inner) (action_node inner) None {} False"
+        using Java_Prepare_Write by (auto simp: Let_def split: if_splits)
+      then show ?thesis using copies returned by auto
     next
       case (Java_Write_Path inner path)
       then have wa: "write_action inner" and ac: "action_contract initial_configuration state inner"
@@ -1359,11 +1479,6 @@ next
     next
       case (Java_Fail_Write inner)
       then show ?thesis using copies by (simp add: Let_def split: if_splits)
-    next
-      case (Java_Finish_Write inner)
-      then have wa: "write_action inner" and ac: "action_contract initial_configuration state inner"
-        using cc by simp_all
-      show ?thesis unfolding Java_Finish_Write by (rule copies_ok_finish_write[OF wa ac])
     qed
   qed
 qed

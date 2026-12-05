@@ -227,7 +227,6 @@ datatype java_action =
   | Java_Prepare_Write java_action
   | Java_Write_Path java_action data_path
   | Java_Fail_Write java_action
-  | Java_Finish_Write java_action
   | Java_Decommission node
   | Java_Claim_Persist node
   | Java_Persist_Term node
@@ -237,8 +236,10 @@ text \<open>
   What a node that has started keeps about its disks: \<open>paths_acked\<close>, the disk that the node last wrote to every
   one of its active paths, and so acknowledged, which is what the rest of the model calls the disk of the node;
   \<open>paths_copies\<close>, what every path holds; \<open>paths_active\<close>, the paths that the node writes to; and
-  \<open>paths_pending\<close>, the call whose write to those paths is in progress, if there is one; and \<open>paths_failed\<close>,
-  whether that write has failed, after which the node writes nothing until it restarts.
+  \<open>paths_pending\<close>, the call whose write to those paths is in progress, if there is one, with \<open>paths_remaining\<close>,
+  the active paths that the write has not reached yet (the paths that \<open>Writer.commit\<close> has still to complete the commit
+  on: each write removes one, and the call returns when none is left); and \<open>paths_failed\<close>, whether that write has
+  failed, after which the node writes nothing until it restarts.
 \<close>
 
 record node_paths =
@@ -246,6 +247,7 @@ record node_paths =
   paths_copies :: path_store
   paths_active :: "data_path set"
   paths_pending :: "java_action option"
+  paths_remaining :: "data_path set"
   paths_failed :: bool
 
 definition disk_of :: "node_memory_state \<Rightarrow> node_disk_state" where

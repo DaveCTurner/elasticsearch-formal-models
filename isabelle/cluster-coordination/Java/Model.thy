@@ -113,6 +113,10 @@ definition java_pending :: "java_state \<Rightarrow> node \<Rightarrow> java_act
   "java_pending state node =
     (case java_node state node of Started paths _ \<Rightarrow> paths_pending paths | _ \<Rightarrow> None)"
 
+definition java_remaining :: "java_state \<Rightarrow> node \<Rightarrow> data_path set" where
+  "java_remaining state node =
+    (case java_node state node of Started paths _ \<Rightarrow> paths_remaining paths | _ \<Rightarrow> {})"
+
 definition java_failed :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
   "java_failed state node =
     (case java_node state node of Started paths _ \<Rightarrow> paths_failed paths | _ \<Rightarrow> False)"
@@ -158,11 +162,12 @@ definition java_start ::
   "java_start state node disk memory paths =
     state\<lparr>java_node := (java_node state)(node := Started
       \<lparr>
-        paths_acked   = disk,
-        paths_copies  = write_paths (java_copies state node) paths disk,
-        paths_active  = paths,
-        paths_pending = None,
-        paths_failed  = False
+        paths_acked     = disk,
+        paths_copies    = write_paths (java_copies state node) paths disk,
+        paths_active    = paths,
+        paths_pending   = None,
+        paths_remaining = {},
+        paths_failed    = False
       \<rparr>
       memory)\<rparr>"
 
@@ -171,13 +176,14 @@ definition java_set ::
   "java_set state node disk memory =
     state\<lparr>java_node := (java_node state)(node := Started
       \<lparr>
-        paths_acked   = disk,
-        paths_copies  = (if disk = java_disk state node
-                         then java_copies state node
-                         else write_paths (java_copies state node) (java_active state node) disk),
-        paths_active  = java_active state node,
-        paths_pending = java_pending state node,
-        paths_failed  = java_failed state node
+        paths_acked     = disk,
+        paths_copies    = (if disk = java_disk state node
+                           then java_copies state node
+                           else write_paths (java_copies state node) (java_active state node) disk),
+        paths_active    = java_active state node,
+        paths_pending   = java_pending state node,
+        paths_remaining = java_remaining state node,
+        paths_failed    = java_failed state node
       \<rparr>
       memory)\<rparr>"
 
@@ -199,10 +205,12 @@ lemma java_start_simps[simp]:
   "other \<noteq> node \<Longrightarrow> java_copies (java_start state node disk memory paths) other = java_copies state other"
   "java_pending (java_start state node disk memory paths) node = None"
   "other \<noteq> node \<Longrightarrow> java_pending (java_start state node disk memory paths) other = java_pending state other"
+  "java_remaining (java_start state node disk memory paths) node = {}"
+  "other \<noteq> node \<Longrightarrow> java_remaining (java_start state node disk memory paths) other = java_remaining state other"
   "java_failed (java_start state node disk memory paths) node = False"
   "other \<noteq> node \<Longrightarrow> java_failed (java_start state node disk memory paths) other = java_failed state other"
   by (simp_all add: java_start_def java_memory_def java_disk_def java_started_def java_decommissioned_def
-        java_copies_def java_active_def java_pending_def java_failed_def)
+        java_copies_def java_active_def java_pending_def java_remaining_def java_failed_def)
 
 lemma java_set_simps[simp]:
   "java_memory (java_set state node disk memory) node = memory"
@@ -224,10 +232,12 @@ lemma java_set_simps[simp]:
   "other \<noteq> node \<Longrightarrow> java_copies (java_set state node disk memory) other = java_copies state other"
   "java_pending (java_set state node disk memory) node = java_pending state node"
   "other \<noteq> node \<Longrightarrow> java_pending (java_set state node disk memory) other = java_pending state other"
+  "java_remaining (java_set state node disk memory) node = java_remaining state node"
+  "other \<noteq> node \<Longrightarrow> java_remaining (java_set state node disk memory) other = java_remaining state other"
   "java_failed (java_set state node disk memory) node = java_failed state node"
   "other \<noteq> node \<Longrightarrow> java_failed (java_set state node disk memory) other = java_failed state other"
   by (simp_all add: java_set_def java_memory_def java_disk_def java_started_def java_decommissioned_def
-        java_copies_def java_active_def java_pending_def java_failed_def)
+        java_copies_def java_active_def java_pending_def java_remaining_def java_failed_def)
 
 lemma java_set_messages[simp]:
   "java_memory (state\<lparr>java_messages := new_messages\<rparr>) node = java_memory state node"
@@ -238,9 +248,10 @@ lemma java_set_messages[simp]:
   "java_copies (state\<lparr>java_messages := new_messages\<rparr>) node = java_copies state node"
   "java_active (state\<lparr>java_messages := new_messages\<rparr>) node = java_active state node"
   "java_pending (state\<lparr>java_messages := new_messages\<rparr>) node = java_pending state node"
+  "java_remaining (state\<lparr>java_messages := new_messages\<rparr>) node = java_remaining state node"
   "java_failed (state\<lparr>java_messages := new_messages\<rparr>) node = java_failed state node"
   by (simp_all add: java_memory_def java_disk_def java_started_def java_decommissioned_def java_copies_def
-        java_active_def java_pending_def java_failed_def)
+        java_active_def java_pending_def java_remaining_def java_failed_def)
 
 text \<open>
   \<open>java_with_copies state node copies\<close> is \<open>state\<close> in which the paths of \<open>node\<close> hold \<open>copies\<close>, if \<open>node\<close> has
@@ -303,82 +314,102 @@ lemma java_with_copies_pending[simp]:
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
       simp_all add: java_node_with_copies java_pending_def)
 
+lemma java_with_copies_remaining[simp]:
+  "java_remaining (java_with_copies state node copies) other = java_remaining state other"
+  by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
+      simp_all add: java_node_with_copies java_remaining_def)
+
 lemma java_with_copies_failed[simp]:
   "java_failed (java_with_copies state node copies) other = java_failed state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
       simp_all add: java_node_with_copies java_failed_def)
 
 text \<open>
-  \<open>java_with_write state node pending failed\<close> is \<open>state\<close> in which the call that \<open>node\<close> is writing, if it has
-  started, is \<open>pending\<close>, and the writer of \<open>node\<close> has failed if \<open>failed\<close>. It changes nothing else.
+  \<open>java_with_write state node pending remaining failed\<close> is \<open>state\<close> in which the call that \<open>node\<close> is writing, if it
+  has started, is \<open>pending\<close>, the paths that the write has still to reach are \<open>remaining\<close>, and the writer of
+  \<open>node\<close> has failed if \<open>failed\<close>. It changes nothing else.
 \<close>
 
-fun lifecycle_with_write :: "java_action option \<Rightarrow> bool \<Rightarrow> node_lifecycle \<Rightarrow> node_lifecycle" where
-  "lifecycle_with_write pending failed Never_Started = Never_Started"
-| "lifecycle_with_write pending failed (Started paths memory) =
-    Started (paths\<lparr>paths_pending := pending, paths_failed := failed\<rparr>) memory"
-| "lifecycle_with_write pending failed Decommissioned = Decommissioned"
+fun lifecycle_with_write ::
+  "java_action option \<Rightarrow> data_path set \<Rightarrow> bool \<Rightarrow> node_lifecycle \<Rightarrow> node_lifecycle" where
+  "lifecycle_with_write pending remaining failed Never_Started = Never_Started"
+| "lifecycle_with_write pending remaining failed (Started paths memory) =
+    Started (paths\<lparr>
+      paths_pending   := pending,
+      paths_remaining := remaining,
+      paths_failed    := failed
+    \<rparr>) memory"
+| "lifecycle_with_write pending remaining failed Decommissioned = Decommissioned"
 
-definition java_with_write :: "java_state \<Rightarrow> node \<Rightarrow> java_action option \<Rightarrow> bool \<Rightarrow> java_state" where
-  "java_with_write state node pending failed =
+definition java_with_write ::
+  "java_state \<Rightarrow> node \<Rightarrow> java_action option \<Rightarrow> data_path set \<Rightarrow> bool \<Rightarrow> java_state" where
+  "java_with_write state node pending remaining failed =
     state\<lparr>java_node := (java_node state)(node := lifecycle_with_write
                                                      pending
+                                                     remaining
                                                      failed
                                                      (java_node state node))\<rparr>"
 
 lemma java_node_with_write:
-  "java_node (java_with_write state node pending failed) other
-    = (if other = node then lifecycle_with_write pending failed (java_node state node) else java_node state other)"
+  "java_node (java_with_write state node pending remaining failed) other
+    = (if other = node then lifecycle_with_write pending remaining failed (java_node state node)
+       else java_node state other)"
   by (simp add: java_with_write_def)
 
 lemma java_with_write_memory[simp]:
-  "java_memory (java_with_write state node pending failed) other = java_memory state other"
+  "java_memory (java_with_write state node pending remaining failed) other = java_memory state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
       simp_all add: java_node_with_write java_memory_def)
 
 lemma java_with_write_disk[simp]:
-  "java_disk (java_with_write state node pending failed) other = java_disk state other"
+  "java_disk (java_with_write state node pending remaining failed) other = java_disk state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
       simp_all add: java_node_with_write java_disk_def)
 
 lemma java_with_write_messages[simp]:
-  "java_messages (java_with_write state node pending failed) = java_messages state"
+  "java_messages (java_with_write state node pending remaining failed) = java_messages state"
   by (simp add: java_with_write_def)
 
 lemma java_with_write_started[simp]:
-  "java_started (java_with_write state node pending failed) other = java_started state other"
+  "java_started (java_with_write state node pending remaining failed) other = java_started state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
       simp_all add: java_node_with_write java_started_def)
 
 lemma java_with_write_decommissioned[simp]:
-  "java_decommissioned (java_with_write state node pending failed) other = java_decommissioned state other"
+  "java_decommissioned (java_with_write state node pending remaining failed) other = java_decommissioned state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
       simp_all add: java_node_with_write java_decommissioned_def)
 
 lemma java_with_write_active[simp]:
-  "java_active (java_with_write state node pending failed) other = java_active state other"
+  "java_active (java_with_write state node pending remaining failed) other = java_active state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
       simp_all add: java_node_with_write java_active_def)
 
 lemma java_with_write_copies[simp]:
-  "java_copies (java_with_write state node pending failed) other = java_copies state other"
+  "java_copies (java_with_write state node pending remaining failed) other = java_copies state other"
   by (cases "other = node"; cases "java_node state node"; cases "java_node state other";
       simp_all add: java_node_with_write java_copies_def)
 
 lemma java_with_write_pending_same[simp]:
-  "java_started state node \<Longrightarrow> java_pending (java_with_write state node pending failed) node = pending"
+  "java_started state node \<Longrightarrow> java_pending (java_with_write state node pending remaining failed) node = pending"
   by (cases "java_node state node")
      (simp_all add: java_node_with_write java_pending_def java_started_def)
 
+lemma java_with_write_remaining_same[simp]:
+  "java_started state node \<Longrightarrow> java_remaining (java_with_write state node pending remaining failed) node = remaining"
+  by (cases "java_node state node")
+     (simp_all add: java_node_with_write java_remaining_def java_started_def)
+
 lemma java_with_write_failed_same[simp]:
-  "java_started state node \<Longrightarrow> java_failed (java_with_write state node pending failed) node = failed"
+  "java_started state node \<Longrightarrow> java_failed (java_with_write state node pending remaining failed) node = failed"
   by (cases "java_node state node")
      (simp_all add: java_node_with_write java_failed_def java_started_def)
 
 lemma java_with_write_other[simp]:
-  "other \<noteq> node \<Longrightarrow> java_pending (java_with_write state node pending failed) other = java_pending state other"
-  "other \<noteq> node \<Longrightarrow> java_failed (java_with_write state node pending failed) other = java_failed state other"
-  by (simp_all add: java_node_with_write java_pending_def java_failed_def)
+  "other \<noteq> node \<Longrightarrow> java_pending (java_with_write state node pending remaining failed) other = java_pending state other"
+  "other \<noteq> node \<Longrightarrow> java_remaining (java_with_write state node pending remaining failed) other = java_remaining state other"
+  "other \<noteq> node \<Longrightarrow> java_failed (java_with_write state node pending remaining failed) other = java_failed state other"
+  by (simp_all add: java_node_with_write java_pending_def java_remaining_def java_failed_def)
 
 text \<open>
   Acknowledging the disk and the memory that a node already has changes nothing.
@@ -392,7 +423,7 @@ proof (cases "java_node state node")
   then show ?thesis
     by (cases paths)
        (simp add: java_set_def java_memory_def java_disk_def java_copies_def java_active_def java_pending_def
-                  java_failed_def fun_upd_idem_iff)
+                  java_remaining_def java_failed_def fun_upd_idem_iff)
 qed (use assms in \<open>simp_all add: java_started_def\<close>)
 
 text \<open>
@@ -442,14 +473,14 @@ text \<open>
     \<open>paths\<close>, which are then the active paths of the node. This may be a different set of paths from the one
     that the node had. The first start of a node finds nothing on any path and reads an empty disk, which has the
     value \<open>initial_value\<close> and the zero position (see \<open>restart_read\<close>).
-  \<^item> \<open>Java_Prepare_Write action\<close>, \<open>Java_Write_Path action path\<close>, \<open>Java_Fail_Write action\<close> and
-    \<open>Java_Finish_Write action\<close>: the steps of a call \<open>action\<close> of a master-eligible node that writes its
-    persisted state to its data paths (\<open>Writer.commit\<close>): the writer prepares the commit on every path, which
-    changes nothing that a restart reads, then completes the commit on one path at a time, in any order, and then
-    the call returns. If completing a commit fails, after it has reached some paths and not others, the writer
-    refuses every later write until the node restarts (\<open>Java_Fail_Write\<close>, see \<open>java_call\<close> for the change to
-    Elasticsearch that this assumes). The node's other calls wait for a write that is in progress, but not for a
-    write that has failed.
+  \<^item> \<open>Java_Prepare_Write action\<close>, \<open>Java_Write_Path action path\<close> and \<open>Java_Fail_Write action\<close>: the steps of a
+    call \<open>action\<close> of a master-eligible node that writes its persisted state to its data paths (\<open>Writer.commit\<close>): the
+    writer prepares the commit on every path, which changes nothing that a restart reads, and then completes the commit on
+    one path at a time, in any order. It keeps the paths that it has still to complete the commit on, each write removes
+    one, and the call returns when there is none left. If completing a commit fails, after it has reached some paths and
+    not others, the writer refuses every later write until the node restarts (\<open>Java_Fail_Write\<close>, see \<open>java_call\<close> for the
+    change to Elasticsearch that this assumes). The node's other calls wait for a write that is in progress, but not
+    for a write that has failed.
   \<^item> \<open>Java_Decommission node\<close>: the node is removed from the cluster for good. Whatever it has is gone,
     and it is never restarted.
   \<^item> \<open>Java_Claim_Persist node\<close>, \<open>Java_Persist_Term node\<close> and \<open>Java_Persist_State node\<close>: the
@@ -939,7 +970,6 @@ fun action_node :: "java_action \<Rightarrow> node" where
 | "action_node (Java_Prepare_Write action) = action_node action"
 | "action_node (Java_Write_Path action path) = action_node action"
 | "action_node (Java_Fail_Write action) = action_node action"
-| "action_node (Java_Finish_Write action) = action_node action"
 | "action_node (Java_Decommission node) = node"
 | "action_node (Java_Claim_Persist node) = node"
 | "action_node (Java_Persist_Term node) = node"
@@ -969,7 +999,6 @@ fun write_step :: "java_action \<Rightarrow> bool" where
   "write_step (Java_Prepare_Write action) = True"
 | "write_step (Java_Write_Path action path) = True"
 | "write_step (Java_Fail_Write action) = True"
-| "write_step (Java_Finish_Write action) = True"
 | "write_step action = False"
 
 lemma write_step_cases:
@@ -977,7 +1006,6 @@ lemma write_step_cases:
   obtains (Java_Prepare_Write) inner where "action = Java_Prepare_Write inner"
   | (Java_Write_Path) inner path where "action = Java_Write_Path inner path"
   | (Java_Fail_Write) inner where "action = Java_Fail_Write inner"
-  | (Java_Finish_Write) inner where "action = Java_Finish_Write inner"
   using assms by (cases action) simp_all
 
 lemma java_pending_started: "java_pending state node \<noteq> None \<Longrightarrow> java_started state node"
@@ -1177,8 +1205,10 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    fails then the call throws an exception, nothing has changed on disk, and the node carries on, so the model
    does not follow it. Java_Prepare_Write is the point after which the call is committing. The writer then
    completes the commit on the paths one at a time (Java_Write_Path), and the model lets it take them in any order.
-   Once it has written every path (Java_Finish_Write) the call returns, and does what the call does, which
-   includes the messages that it returns. While the call is writing it holds the mutex, and the node does nothing
+   Like the writer, it keeps the paths that it has still to write (java_remaining): it starts with the active paths of
+   the node, and each write takes one out. When none is left the call returns, and does what the call
+   does, which includes the messages that it returns. Nothing checks what the paths hold: that every path has been
+   written is what an empty set of remaining paths says. While the call is writing it holds the mutex, and the node does nothing
    else. The node's disk, which is the one that it has acknowledged, and its in-memory state do not change until
    the call returns. The call is only a call of the node that the paths belong to and that changes its state.
 
@@ -1197,8 +1227,8 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    later operation of the writer, including prepareCommit and the writes of a new writer: getWriterSafe must not
    replace a writer that failed this way. Only this failure has to poison the writer: a failure to prepare a
    commit writes nothing and can keep being recovered from by the next full write. So, after Java_Fail_Write, no
-   call writes any path until the node restarts, which is a flag that Java_Write_Path and Java_Finish_Write
-   respect, and that a restart clears (java_start). Nothing is lost by letting the node go on, as it does in
+   call writes any path until the node restarts, which is a flag that Java_Write_Path
+   respects, and that a restart clears (java_start). Nothing is lost by letting the node go on, as it does in
    Java, until it halts. Its calls that do not write change its in-memory state and its messages, but
    not its paths (java_set), and a restart does not read memory.
 
@@ -1214,30 +1244,32 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
            \<and> java_pending state node = None
            \<and> node_role (java_memory (java_call state action) node) = Master_Eligible
            \<and> java_call state action \<noteq> state
-        then java_with_write state node (Some action) False
+        then (if java_active state node = {}
+              then java_with_write (java_call state action) node None {} False
+              else java_with_write state node (Some action) (java_active state node) False)
         else state)"
 | "java_call state (Java_Write_Path action path) =
-    (let node = action_node action
+    (let node = action_node action;
+         target = java_disk (java_call state action) node
      in if java_pending state node = Some action
            \<and> \<not> java_failed state node
-           \<and> path \<in> java_active state node
-        then java_with_copies
-                 state
-                 node
-                 ((java_copies state node)(path := Some (java_disk (java_call state action) node)))
+           \<and> path \<in> java_remaining state node
+        then (if java_remaining state node = {path}
+              then java_with_copies
+                       (java_with_write (java_call state action) node None {} False)
+                       node
+                       ((java_copies (java_call state action) node)(path := Some target))
+              else java_with_write
+                       (java_with_copies state node ((java_copies state node)(path := Some target)))
+                       node
+                       (Some action)
+                       (java_remaining state node - {path})
+                       False)
         else state)"
 | "java_call state (Java_Fail_Write action) =
     (let node = action_node action
      in if java_pending state node = Some action \<and> \<not> java_failed state node
-        then java_with_write state node (Some action) True
-        else state)"
-| "java_call state (Java_Finish_Write action) =
-    (let node = action_node action
-     in if java_pending state node = Some action
-           \<and> \<not> java_failed state node
-           \<and> (\<forall>path\<in>java_active state node.
-                 java_copies state node path = Some (java_disk (java_call state action) node))
-        then java_with_write (java_call state action) node None False
+        then java_with_write state node (Some action) (java_remaining state node) True
         else state)"
 | "java_call state (Java_Decommission node) = state\<lparr>java_node := (java_node state)(node := Decommissioned)\<rparr>"
 (* The worker of an AsyncPersistedState runs one task (doRun) at a time, on a single thread. The task
@@ -1310,6 +1342,15 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
               disk_accepted_configuration  := stale_config,
               disk_committed_configuration := stale_config
             \<rparr>))"
+
+text \<open>
+  The call that a node was writing returns (\<open>Writer.commit\<close> has completed the commit on every path): it does what the
+  call does, and the node is no longer writing.
+\<close>
+
+definition java_return :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state" where
+  "java_return state action
+   = java_with_write (java_call state action) (action_node action) None {} False"
 
 section \<open>Caller contract\<close>
 
@@ -1414,7 +1455,6 @@ fun action_contract ::
 | "action_contract initial_configuration state (Java_Prepare_Write action) = True"
 | "action_contract initial_configuration state (Java_Write_Path action path) = True"
 | "action_contract initial_configuration state (Java_Fail_Write action) = True"
-| "action_contract initial_configuration state (Java_Finish_Write action) = True"
 | "action_contract initial_configuration state (Java_Decommission node) = True"
 | "action_contract initial_configuration state (Java_Claim_Persist node) = True"
 | "action_contract initial_configuration state (Java_Persist_Term node) = True"
@@ -1445,12 +1485,6 @@ fun caller_contract ::
     (java_pending state (action_node action) = Some action
      \<and> \<not> java_failed state (action_node action)
      \<and> write_action action)"
-| "caller_contract initial_configuration state (Java_Finish_Write action) =
-    (java_pending state (action_node action) = Some action
-     \<and> \<not> java_failed state (action_node action)
-     \<and> write_action action
-     \<and> node_role (java_memory state (action_node action)) = Master_Eligible
-     \<and> action_contract initial_configuration state action)"
 | "caller_contract initial_configuration state (Java_Restart node new_role paths)
    = action_contract initial_configuration state (Java_Restart node new_role paths)"
 | "caller_contract initial_configuration state action =

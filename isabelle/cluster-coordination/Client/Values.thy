@@ -296,7 +296,7 @@ lemma values_published_with_copies[simp]:
   unfolding values_published_def by simp
 
 lemma values_published_with_write[simp]:
-  "values_published (java_with_write other_state node pending failed) = values_published other_state"
+  "values_published (java_with_write other_state node pending remaining failed) = values_published other_state"
   unfolding values_published_def by simp
 
 text \<open>
@@ -534,9 +534,6 @@ next
     case (Java_Fail_Write inner)
     then show ?thesis using plain by simp
   next
-    case (Java_Finish_Write inner)
-    then show ?thesis using plain by simp
-  next
     case (Java_Decommission node)
     show ?thesis unfolding Java_Decommission java_call.simps
       using ok by (auto simp: values_published_def java_started_def java_memory_def java_disk_def split: if_splits)
@@ -669,6 +666,24 @@ text \<open>
   the node starts from the disk of the call, or from the disk before it.
 \<close>
 
+lemma values_published_return:
+  assumes ok: "values_published state"
+  assumes inner_write: "write_action inner"
+  assumes inner_contract: "action_contract initial_configuration state inner"
+  assumes copies: "copies_ok initial_configuration state"
+  shows "values_published (java_with_write (java_call state inner) node None {} False)"
+proof -
+  have plain_inner: "\<not> write_step inner" using inner_write by (cases inner) simp_all
+  have contract_inner: "java_call state inner \<noteq> state \<longrightarrow> action_contract
+                                                            initial_configuration
+                                                            state
+                                                            inner"
+    using inner_contract by simp
+  have "values_published (java_call state inner)"
+    by (rule values_published_plain_call[OF ok contract_inner plain_inner copies])
+  then show ?thesis by simp
+qed
+
 lemma values_published_call:
   assumes ok: "values_published state"
   assumes contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
@@ -685,41 +700,81 @@ proof (cases "write_step action")
 next
   case step: True
   show ?thesis
-    using step
-  proof (cases rule: write_step_cases)
-    case (Java_Prepare_Write inner)
-    show ?thesis using ok unfolding Java_Prepare_Write java_call.simps Let_def by (simp split: if_splits)
+  proof (cases "java_call state action = state")
+    case True
+    with ok show ?thesis by simp
   next
-    case (Java_Write_Path inner path)
-    show ?thesis using ok unfolding Java_Write_Path java_call.simps Let_def by (simp split: if_splits)
-  next
-    case (Java_Fail_Write inner)
-    show ?thesis using ok unfolding Java_Fail_Write java_call.simps Let_def by (simp split: if_splits)
-  next
-    case (Java_Finish_Write inner)
+    case changed: False
+    with contract have cc: "caller_contract initial_configuration state action" by simp
     show ?thesis
-    proof (cases "java_call state action = state")
-      case True
-      with ok show ?thesis by simp
+      using step
+    proof (cases rule: write_step_cases)
+      case (Java_Prepare_Write inner)
+      from cc have inner_write: "write_action inner" and inner_contract: "action_contract
+                                                                              initial_configuration
+                                                                              state
+                                                                              inner"
+        using Java_Prepare_Write by simp_all
+      have "values_published (java_with_write
+                                  (java_call state inner)
+                                  (action_node inner)
+                                  None
+                                  {}
+                                  False)"
+        by (rule values_published_return[OF ok inner_write inner_contract copies])
+      moreover have "java_call state action = state
+                     \<or> java_call state action
+                       = java_with_write
+                             state
+                             (action_node inner)
+                             (Some inner)
+                             (java_active state (action_node inner))
+                             False
+                     \<or> java_call state action
+                       = java_with_write (java_call state inner) (action_node inner) None {} False"
+        using Java_Prepare_Write by (auto simp: Let_def split: if_splits)
+      ultimately show ?thesis using ok by auto
     next
-      case changed: False
-      with contract have "caller_contract initial_configuration state action" by simp
-      then have inner_write: "write_action inner"
-        and inner_contract: "action_contract initial_configuration state inner"
-        using Java_Finish_Write by simp_all
-      have plain_inner: "\<not> write_step inner" using inner_write by (cases inner) simp_all
-      have contract_inner: "java_call state inner \<noteq> state \<longrightarrow> action_contract
-                                                                initial_configuration
-                                                                state
-                                                                inner"
-        using inner_contract by simp
-      have ok_inner: "values_published (java_call state inner)"
-        by (rule values_published_plain_call[OF ok contract_inner plain_inner copies])
-      have "java_call state action
-            = java_with_write (java_call state inner) (action_node inner) None False
-            \<or> java_call state action = state"
-        using Java_Finish_Write by (auto simp: Let_def split: if_splits)
-      then show ?thesis using ok_inner ok by auto
+      case (Java_Write_Path inner path)
+      from cc have inner_write: "write_action inner" and inner_contract: "action_contract
+                                                                              initial_configuration
+                                                                              state
+                                                                              inner"
+        using Java_Write_Path by simp_all
+      have "values_published (java_with_write
+                                  (java_call state inner)
+                                  (action_node inner)
+                                  None
+                                  {}
+                                  False)"
+        by (rule values_published_return[OF ok inner_write inner_contract copies])
+      moreover have "java_call state action = state
+                     \<or> (\<exists>pending remaining.
+                          java_call state action
+                          = java_with_write
+                                (java_with_copies
+                                     state
+                                     (action_node inner)
+                                     ((java_copies state (action_node inner))(path \<mapsto> java_disk (java_call state inner) (action_node inner))))
+                                (action_node inner)
+                                (Some inner)
+                                remaining
+                                False)
+                     \<or> (\<exists>copies. java_call state action
+                          = java_with_copies
+                                (java_with_write
+                                     (java_call state inner)
+                                     (action_node inner)
+                                     None
+                                     {}
+                                     False)
+                                (action_node inner)
+                                copies)"
+        using Java_Write_Path by (auto simp: Let_def split: if_splits)
+      ultimately show ?thesis using ok by auto
+    next
+      case (Java_Fail_Write inner)
+      show ?thesis using ok unfolding Java_Fail_Write java_call.simps Let_def by (simp split: if_splits)
     qed
   qed
 qed
@@ -773,16 +828,7 @@ next
       using step
     proof (cases rule: write_step_cases)
       case (Java_Prepare_Write inner)
-      with sent show ?thesis unfolding Java_Prepare_Write java_call.simps Let_def by (simp split: if_splits)
-    next
-      case (Java_Write_Path inner path)
-      with sent show ?thesis unfolding Java_Write_Path java_call.simps Let_def by (simp split: if_splits)
-    next
-      case (Java_Fail_Write inner)
-      with sent show ?thesis unfolding Java_Fail_Write java_call.simps Let_def by (simp split: if_splits)
-    next
-      case (Java_Finish_Write inner)
-      from contract_step have inner_write: "write_action inner" using Java_Finish_Write by simp
+      from contract_step have inner_write: "write_action inner" using Java_Prepare_Write by simp
       have plain_inner: "\<not> write_step inner" using inner_write by (cases inner) simp_all
       have not_publish_inner: "\<And>leader new_term version new_value new_config previous_config.
           inner
@@ -791,7 +837,7 @@ next
         using inner_write by (cases inner) simp_all
       have messages: "java_messages (java_call state action) = java_messages (java_call state inner)
                       \<or> java_messages (java_call state action) = java_messages state"
-        using Java_Finish_Write by (auto simp: Let_def split: if_splits)
+        using Java_Prepare_Write by (auto simp: Let_def split: if_splits)
       then show ?thesis
       proof
         assume "java_messages (java_call state action) = java_messages (java_call state inner)"
@@ -803,6 +849,32 @@ next
         assume "java_messages (java_call state action) = java_messages state"
         with sent show ?thesis by simp
       qed
+    next
+      case (Java_Write_Path inner path)
+      from contract_step have inner_write: "write_action inner" using Java_Write_Path by simp
+      have plain_inner: "\<not> write_step inner" using inner_write by (cases inner) simp_all
+      have not_publish_inner: "\<And>leader new_term version new_value new_config previous_config.
+          inner
+          = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<Longrightarrow>
+          java_call state inner = state"
+        using inner_write by (cases inner) simp_all
+      have messages: "java_messages (java_call state action) = java_messages (java_call state inner)
+                      \<or> java_messages (java_call state action) = java_messages state"
+        using Java_Write_Path by (auto simp: Let_def split: if_splits)
+      then show ?thesis
+      proof
+        assume "java_messages (java_call state action) = java_messages (java_call state inner)"
+        with sent have in_inner: "Publish_Msg sender destination request value \<in> java_messages (java_call state inner)"
+          by simp
+        show ?thesis
+          by (rule call_no_publish_messages_plain[where action = inner, OF not_publish_inner plain_inner in_inner])
+      next
+        assume "java_messages (java_call state action) = java_messages state"
+        with sent show ?thesis by simp
+      qed
+    next
+      case (Java_Fail_Write inner)
+      with sent show ?thesis unfolding Java_Fail_Write java_call.simps Let_def by (simp split: if_splits)
     qed
   qed
 qed

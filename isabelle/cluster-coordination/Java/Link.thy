@@ -1267,8 +1267,12 @@ lemma linked_with_copies[simp]:
   unfolding linked_def by simp
 
 lemma linked_with_write[simp]:
-  "linked initial_configuration (java_with_write other_state node pending failed) other_abstract
-   = linked initial_configuration other_state other_abstract"
+  "linked
+       initial_configuration
+       (java_with_write other_state node pending remaining failed)
+       other_abstract
+   =
+    linked initial_configuration other_state other_abstract"
   unfolding linked_def by simp
 
 text \<open>

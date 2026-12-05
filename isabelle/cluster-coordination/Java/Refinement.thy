@@ -181,9 +181,6 @@ next
   case (Java_Fail_Write inner)
   then show ?thesis using plain by simp
 next
-  case (Java_Finish_Write inner)
-  then show ?thesis using plain by simp
-next
   case (Java_Decommission node)
   show ?thesis
   proof (rule exI[of _ abstract_state])
@@ -224,10 +221,55 @@ next
 qed
 
 text \<open>
-  A step of a write other than the last one changes only what the paths of the node hold, and which call it is
-  writing, neither of which the link describes, so it is a stutter. The last step, which returns the call, is
-  simulated as the call is. A restart of the node, at any time, is simulated as a restart, whatever write the node
-  was making: the abstract node catches up with the disk that the restart reads (\<open>simulate_restart_node\<close>).
+  The call that a node was writing returns, after the last path has been written: it is simulated as the call is.
+\<close>
+
+lemma simulate_return:
+  assumes inner_write: "write_action inner"
+  assumes inner_contract: "action_contract initial_configuration state inner"
+  assumes copies: "copies_ok initial_configuration state"
+  shows "\<exists>next_abstract_state.
+           abstract_moves initial_configuration abstract_state next_abstract_state
+           \<and> linked
+                 initial_configuration
+                 (java_with_write (java_call state inner) node None {} False)
+                 next_abstract_state
+           \<and> publications_sent next_abstract_state = publications_sent abstract_state"
+proof -
+  have plain_inner: "\<not> write_step inner" using inner_write by (cases inner) simp_all
+  have not_publish: "\<forall>leader new_term version new_value new_config previous_config.
+                       inner = Java_Handle_Client_Value
+                                   leader
+                                   new_term
+                                   version
+                                   new_value
+                                   new_config
+                                   previous_config \<longrightarrow>
+                       java_call state inner = state"
+    using inner_write by (cases inner) simp_all
+  from simulate_plain_call[OF inner_contract plain_inner copies]
+  obtain abstract_after where after_all:
+    "abstract_moves initial_configuration abstract_state abstract_after
+     \<and> linked initial_configuration (java_call state inner) abstract_after
+     \<and> ((\<forall>leader new_term version new_value new_config previous_config.
+           inner
+           = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<longrightarrow>
+           java_call state inner = state) \<longrightarrow>
+         publications_sent abstract_after = publications_sent abstract_state)"
+    by (rule exE)
+  then have moves_after: "abstract_moves initial_configuration abstract_state abstract_after"
+    and linked_after: "linked initial_configuration (java_call state inner) abstract_after"
+    and sent_after: "publications_sent abstract_after = publications_sent abstract_state"
+    using not_publish by blast+
+  show ?thesis by (rule exI[of _ abstract_after]) (use moves_after linked_after sent_after in simp)
+qed
+
+text \<open>
+  A step of a write that does not return the call changes only what the paths of the node hold, which path the write
+  has still to reach, and whether it has failed, none of which the link describes, so it is a stutter. The step that
+  writes the last path, or the preparation of a write on a node with no active path, returns the call, and is
+  simulated as the call is. A restart of the node, at any time, is simulated as a restart, whatever write the node was
+  making: the abstract node catches up with the disk that the restart reads (\<open>simulate_restart_node\<close>).
 \<close>
 
 theorem simulate_call:
@@ -253,78 +295,145 @@ proof (cases "write_step action")
   show ?thesis by (rule simulate_plain_call[OF contract_action False copies])
 next
   case step: True
+  have stutter: "java_call state action = state
+                 \<or> (\<exists>node pending remaining failed.
+                      java_call state action = java_with_write state node pending remaining failed)
+                 \<Longrightarrow> ?thesis"
+  proof -
+    assume "java_call state action = state
+            \<or> (\<exists>node pending remaining failed.
+                 java_call state action = java_with_write state node pending remaining failed)"
+    then have "linked initial_configuration (java_call state action) abstract_state" using link by auto
+    then show ?thesis by (intro exI[of _ abstract_state]) (simp add: abstract_moves_def)
+  qed
   show ?thesis
     using step
   proof (cases rule: write_step_cases)
     case (Java_Prepare_Write inner)
-    have linked_now: "linked initial_configuration (java_call state action) abstract_state"
-      using link unfolding Java_Prepare_Write java_call.simps Let_def by (simp split: if_splits)
-    show ?thesis
-      by (rule exI[of _ abstract_state])
-         (use linked_now Java_Prepare_Write in \<open>simp add: abstract_moves_def\<close>)
-  next
-    case (Java_Write_Path inner path)
-    have linked_now: "linked initial_configuration (java_call state action) abstract_state"
-      using link unfolding Java_Write_Path java_call.simps Let_def by (simp split: if_splits)
-    show ?thesis
-      by (rule exI[of _ abstract_state])
-         (use linked_now Java_Write_Path in \<open>simp add: abstract_moves_def\<close>)
-  next
-    case (Java_Fail_Write inner)
-    have linked_now: "linked initial_configuration (java_call state action) abstract_state"
-      using link unfolding Java_Fail_Write java_call.simps Let_def by (simp split: if_splits)
-    show ?thesis
-      by (rule exI[of _ abstract_state])
-         (use linked_now Java_Fail_Write in \<open>simp add: abstract_moves_def\<close>)
-  next
-    case (Java_Finish_Write inner)
     from contract have inner_write: "write_action inner"
       and inner_contract: "action_contract initial_configuration state inner"
-      using Java_Finish_Write by simp_all
-    have plain_inner: "\<not> write_step inner" using inner_write by (cases inner) simp_all
-    have not_publish: "\<forall>leader new_term version new_value new_config previous_config.
-                         inner = Java_Handle_Client_Value
-                                     leader
-                                     new_term
-                                     version
-                                     new_value
-                                     new_config
-                                     previous_config \<longrightarrow>
-                         java_call state inner = state"
-      using inner_write by (cases inner) simp_all
-    from simulate_plain_call[OF inner_contract plain_inner copies]
-    obtain abstract_after where after_all:
-      "abstract_moves initial_configuration abstract_state abstract_after
-       \<and> linked initial_configuration (java_call state inner) abstract_after
-       \<and> ((\<forall>leader new_term version new_value new_config previous_config.
-             inner
-             = Java_Handle_Client_Value leader new_term version new_value new_config previous_config \<longrightarrow>
-             java_call state inner = state) \<longrightarrow>
-           publications_sent abstract_after = publications_sent abstract_state)"
-      by (rule exE)
-    then have moves_after: "abstract_moves initial_configuration abstract_state abstract_after"
-      and linked_after: "linked initial_configuration (java_call state inner) abstract_after"
-      and sent_after: "publications_sent abstract_after = publications_sent abstract_state"
-      using not_publish by blast+
-    show ?thesis
-    proof (cases "java_pending state (action_node inner) = Some inner
-                  \<and> \<not> java_failed state (action_node inner)
-                  \<and> (\<forall>path\<in>java_active state (action_node inner).
-                       java_copies state (action_node inner) path
-                       = Some (java_disk (java_call state inner) (action_node inner)))")
-      case True
-      then have "java_call state action
-                 = java_with_write (java_call state inner) (action_node inner) None False"
-        unfolding Java_Finish_Write java_call.simps Let_def by (rule if_P)
-      then show ?thesis
-        by (intro exI[of _ abstract_after])
-           (use moves_after linked_after sent_after Java_Finish_Write in simp)
+      using Java_Prepare_Write by simp_all
+    from simulate_return[OF inner_write inner_contract copies, of "action_node inner"]
+    obtain abstract_after where moves_after: "abstract_moves
+                                                  initial_configuration
+                                                  abstract_state
+                                                  abstract_after"
+      and linked_after: "linked
+                             initial_configuration
+                             (java_with_write
+                                  (java_call state inner)
+                                  (action_node inner)
+                                  None
+                                  {}
+                                  False)
+                             abstract_after"
+      and sent_after: "publications_sent abstract_after = publications_sent abstract_state" by blast
+    have result: "java_call state action = state
+                  \<or> java_call state action
+                    = java_with_write
+                          state
+                          (action_node inner)
+                          (Some inner)
+                          (java_active state (action_node inner))
+                          False
+                  \<or> java_call state action
+                    = java_with_write (java_call state inner) (action_node inner) None {} False"
+      using Java_Prepare_Write by (auto simp: Let_def split: if_splits)
+    from result show ?thesis
+    proof (elim disjE)
+      assume "java_call state action = state"
+      then show ?thesis by (intro stutter) simp
     next
-      case False
-      then have "java_call state action = state"
-        unfolding Java_Finish_Write java_call.simps Let_def by (rule if_not_P)
-      then show ?thesis using link by (intro exI[of _ abstract_state]) (simp add: abstract_moves_def)
+      assume "java_call state action
+              = java_with_write
+                    state
+                    (action_node inner)
+                    (Some inner)
+                    (java_active state (action_node inner))
+                    False"
+      then show ?thesis by (intro stutter) blast
+    next
+      assume "java_call state action
+              = java_with_write (java_call state inner) (action_node inner) None {} False"
+      then show ?thesis
+        by (intro exI[of _ abstract_after]) (use moves_after linked_after sent_after Java_Prepare_Write in simp)
     qed
+  next
+    case (Java_Write_Path inner path)
+    from contract have inner_write: "write_action inner"
+      and inner_contract: "action_contract initial_configuration state inner"
+      using Java_Write_Path by simp_all
+    from simulate_return[OF inner_write inner_contract copies, of "action_node inner"]
+    obtain abstract_after where moves_after: "abstract_moves
+                                                  initial_configuration
+                                                  abstract_state
+                                                  abstract_after"
+      and linked_after: "linked
+                             initial_configuration
+                             (java_with_write
+                                  (java_call state inner)
+                                  (action_node inner)
+                                  None
+                                  {}
+                                  False)
+                             abstract_after"
+      and sent_after: "publications_sent abstract_after = publications_sent abstract_state" by blast
+    have result: "java_call state action = state
+                  \<or> (\<exists>remaining. java_call state action
+                       = java_with_write
+                             (java_with_copies
+                                  state
+                                  (action_node inner)
+                                  ((java_copies state (action_node inner))
+                                   (path \<mapsto> java_disk (java_call state inner) (action_node inner))))
+                             (action_node inner)
+                             (Some inner)
+                             remaining
+                             False)
+                  \<or> (\<exists>written. java_call state action
+                       = java_with_copies
+                             (java_with_write
+                                  (java_call state inner)
+                                  (action_node inner)
+                                  None
+                                  {}
+                                  False)
+                             (action_node inner)
+                             written)"
+      using Java_Write_Path by (auto simp: Let_def split: if_splits)
+    from result show ?thesis
+    proof (elim disjE exE)
+      assume "java_call state action = state"
+      then show ?thesis by (intro stutter) simp
+    next
+      fix remaining
+      assume "java_call state action
+              = java_with_write
+                    (java_with_copies
+                         state
+                         (action_node inner)
+                         ((java_copies state (action_node inner))
+                          (path \<mapsto> java_disk (java_call state inner) (action_node inner))))
+                    (action_node inner)
+                    (Some inner)
+                    remaining
+                    False"
+      then have "linked initial_configuration (java_call state action) abstract_state" using link by simp
+      then show ?thesis by (intro exI[of _ abstract_state]) (simp add: abstract_moves_def)
+    next
+      fix written
+      assume "java_call state action
+              = java_with_copies
+                    (java_with_write (java_call state inner) (action_node inner) None {} False)
+                    (action_node inner)
+                    written"
+      then have "linked initial_configuration (java_call state action) abstract_after" using linked_after by simp
+      then show ?thesis
+        by (intro exI[of _ abstract_after]) (use moves_after sent_after Java_Write_Path in simp)
+    qed
+  next
+    case (Java_Fail_Write inner)
+    show ?thesis by (rule stutter) (use Java_Fail_Write in \<open>auto simp: Let_def split: if_splits\<close>)
   qed
 qed
 
