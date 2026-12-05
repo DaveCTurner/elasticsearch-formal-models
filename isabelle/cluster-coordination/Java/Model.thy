@@ -30,6 +30,29 @@ text \<open>
 \<close>
 
 text \<open>
+  \<^bold>\<open>Where the model differs from Java.\<close> Everything below transcribes the Java code that it links to, except for
+  the following, each of which is also described where it is defined.
+
+  \<^item> The caller contract (\<open>action_contract\<close> and \<open>caller_contract\<close>) holds the assertions that Java makes of its
+    callers (\<open>Coordinator\<close>), such as that only a master-eligible node handles joins. \<open>java_reachable\<close> is the set of
+    states that a caller that respects it can reach.
+  \<^item> \<open>node_lifecycle\<close>, \<open>Java_Decommission\<close> and \<open>Java_GatewayMetaState_start\<close> are the environment of the
+    model, which starts, restarts (with a different set of paths, or a different role) and removes nodes.
+  \<^item> \<open>copies_ok\<close>, \<open>ahead_ok\<close>, \<open>ahead_any\<close>, \<open>ahead_base\<close>, \<open>disk_step\<close>, \<open>stale_step\<close>, \<open>published_pair\<close> and
+    \<open>claim_pair\<close> describe what the paths of a node can hold. They are proved to hold in every reachable state
+    (\<open>Copies\<close>), so the only contract of a restart is \<open>restart_paths_ok\<close>.
+  \<^item> Three changes to Elasticsearch are assumed, each described where it is used: a writer whose
+    \<open>completeCommit\<close> failed stays failed until the node restarts (\<open>Java_Writer_completeCommit_fails\<close>); a restart keeps
+    the best copy and raises its current term to the greatest on any path, where \<open>loadBestOnDiskState\<close> throws a
+    \<open>CorruptStateException\<close> (\<open>load_best_on_disk_state\<close>); and the order of copies is that of \<open>on_disk_state_order\<close>
+    in \<open>Base\<close>, not \<open>ON_DISK_STATE_ORDER\<close>.
+  \<^item> Abstractions: cluster states are opaque (\<open>cluster_state\<close>); there is no cluster UUID, so the committed flag that
+    \<open>ON_DISK_STATE_ORDER\<close> uses and the one that \<open>CoordinatingOnlyPersistedState\<close> sets have no counterpart; a
+    failure to prepare a commit changes nothing on disk, so it is not a step; and a node with no data paths
+    (\<open>InMemoryPersistedState\<close>) is not modelled.
+\<close>
+
+text \<open>
   The lifecycle of a node. A node that has never started has no state: it has no disk and no
   in-memory state, and no call except \<open>Java_GatewayMetaState_start\<close> or \<open>Java_Decommission\<close> does anything to it.
   The first \<open>Java_GatewayMetaState_start\<close> starts it, from an empty disk. A started node has what it has written to disk, to every one of its
@@ -154,6 +177,14 @@ text \<open>
   already had, then the paths are written with it, as the writer of a node that is not master-eligible does, and as
   the steps of a write of a master-eligible node have already done. If it is, then the paths keep what they hold,
   so that what a failed write left behind survives the calls of the node that do not write.
+\<close>
+
+text \<open>
+  \<^bold>\<open>Java.\<close> The constructor of \<open>LucenePersistedState\<close> writes the state that it is given to every path
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/GatewayMetaState.java#L601\<close>),
+  and \<open>setCurrentTerm\<close> and \<open>setLastAcceptedState\<close> write the new state to every path before they return
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/GatewayMetaState.java#L646\<close>,
+  \<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/GatewayMetaState.java#L674\<close>).
 \<close>
 
 definition java_start ::
@@ -443,6 +474,36 @@ lemma java_started_memory[simp]:
   by (auto simp: java_started_def java_decommissioned_def)
 
 text \<open>
+  \<^bold>\<open>Java.\<close> The name of each action is that of the Java class and method that it calls, and each links to it
+  (see \<open>Base\<close> for the commit that the links are to).
+
+  \<^item> \<open>CoordinationState.setInitialState\<close>
+    \<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/cluster/coordination/CoordinationState.java#L136\<close>
+  \<^item> \<open>handleStartJoin\<close>
+    \<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/cluster/coordination/CoordinationState.java#L169\<close>
+  \<^item> \<open>handleJoin\<close>
+    \<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/cluster/coordination/CoordinationState.java#L220\<close>
+  \<^item> \<open>handleClientValue\<close>
+    \<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/cluster/coordination/CoordinationState.java#L310\<close>
+  \<^item> \<open>handlePublishRequest\<close>
+    \<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/cluster/coordination/CoordinationState.java#L377\<close>
+  \<^item> \<open>handlePublishResponse\<close>
+    \<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/cluster/coordination/CoordinationState.java#L420\<close>
+  \<^item> \<open>handleCommit\<close>
+    \<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/cluster/coordination/CoordinationState.java#L471\<close>
+  \<^item> \<open>GatewayMetaState.start\<close>, which creates the persisted state of a node from what
+    \<open>loadBestOnDiskState\<close> reads
+    \<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/GatewayMetaState.java#L95\<close>
+  \<^item> \<open>Writer.prepareCommit\<close> and \<open>Writer.completeCommit\<close>, which \<open>Writer.commit\<close> calls in turn; \<open>completeCommit\<close> fails
+    with an \<open>IOError\<close> (\<open>Java_Writer_completeCommit_fails\<close>)
+    \<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/PersistedClusterStateService.java#L1359\<close>
+  \<^item> \<open>AsyncPersistedState.doRun\<close> (the task that \<open>scheduleUpdate\<close> schedules): the claim of the queued term and
+    state under the mutex, and then the two writes
+    \<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/GatewayMetaState.java#L508\<close>
+  \<^item> \<open>Java_Decommission\<close> has no Java counterpart: it is the environment removing a node.
+\<close>
+
+text \<open>
   One action for each call of \<open>CoordinationState\<close> from its caller, one for a restart, and
   one for each write of the worker of an \<open>AsyncPersistedState\<close>. Each takes the node that makes
   the call, then the arguments of the call, then the further arguments that the caller derives
@@ -497,6 +558,17 @@ text \<open>
   satisfies, as for \<open>quorum\<close>. The election and publish quorums are those of the
   default \<open>ElectionStrategy\<close>, which adds no further constraints
   (\<open>satisfiesAdditionalQuorumConstraints\<close> holds).
+\<close>
+
+text \<open>
+  \<^bold>\<open>Java.\<close> \<open>VotingConfiguration.hasQuorum\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/cluster/coordination/CoordinationMetadata.java#L326\<close>),
+  \<open>ElectionStrategy.isElectionQuorum\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/cluster/coordination/ElectionStrategy.java#L52\<close>)
+  and \<open>isPublishQuorum\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/cluster/coordination/ElectionStrategy.java#L74\<close>),
+  which \<open>CoordinationState.isElectionQuorum\<close> and \<open>isPublishQuorum\<close> call with its own state
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/cluster/coordination/CoordinationState.java#L100\<close>).
 \<close>
 
 definition has_quorum :: "config \<Rightarrow> node set \<Rightarrow> bool" where
@@ -555,6 +627,15 @@ text \<open>
   The disk that a coordinating-only node leaves behind when it replaces its disk (see above): the term and
   the position of the disk that it started with, the initial value, and the stale marker as both
   configurations.
+\<close>
+
+text \<open>
+  \<^bold>\<open>Java.\<close> \<open>CoordinatingOnlyPersistedState.markLastAcceptedStateAsCommitted\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/GatewayMetaState.java#L424\<close>)
+  writes the \<open>stateForPersistence\<close> that its constructor built
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/GatewayMetaState.java#L391\<close>)
+  with \<open>writeFullStateAndLegacyNodeMetadata\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/PersistedClusterStateService.java#L284\<close>).
 \<close>
 
 definition replaced_disk :: "nat \<Rightarrow> position \<Rightarrow> on_disk_state" where
@@ -656,6 +737,13 @@ text \<open>
   restart writes that state to every path, as it does today. A greater current term on a path only records a term that
   the node joined, which a node may always join, so nothing is lost. What stays an error is a path that holds a state
   that the model does not follow (see \<open>restart_paths_ok\<close>).
+\<close>
+
+text \<open>
+  \<^bold>\<open>Java.\<close> \<open>PersistedClusterStateService.loadBestOnDiskState\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/PersistedClusterStateService.java#L459\<close>),
+  which ends by throwing the \<open>CorruptStateException\<close> ("inconsistent terms found") that this definition replaces
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/PersistedClusterStateService.java#L590\<close>).
 \<close>
 
 definition load_best_on_disk_state :: "path_store \<Rightarrow> data_path set \<Rightarrow> on_disk_state \<Rightarrow> bool" where
