@@ -12,6 +12,17 @@ text \<open>
   own in-memory state, but only a master-eligible node can lead.
 \<close>
 
+text \<open>
+  \<^bold>\<open>Java.\<close> Every link in this model is to the Elasticsearch source at commit \<open>be75010\<close>, under
+  \<open>server/src/main/java/org/elasticsearch\<close>. The role is chosen by \<open>GatewayMetaState.createPersistedState\<close>:
+  \<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/GatewayMetaState.java#L126\<close>.
+  A master-eligible node, or a node that can hold data, gets \<open>createOnDiskPersistedState\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/GatewayMetaState.java#L173\<close>):
+  a \<open>LucenePersistedState\<close> if it is master-eligible, and otherwise an \<open>AsyncPersistedState\<close> wrapped around one.
+  Any other node gets \<open>createCoordinatingOnlyPersistedState\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/GatewayMetaState.java#L233\<close>).
+\<close>
+
 datatype role = Master_Eligible | Data_Only | Coordinating_Only
 
 text \<open>
@@ -50,6 +61,19 @@ text \<open>
   separate message field and is never changed by message delivery. A position is a term and a version.
 \<close>
 
+text \<open>
+  \<^bold>\<open>Java.\<close> The ephemeral ID is \<open>DiscoveryNode.getEphemeralId\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/cluster/node/DiscoveryNode.java#L387\<close>).
+  The messages are the records and classes \<open>Join\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/cluster/coordination/Join.java#L35\<close>),
+  \<open>PublishRequest\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/cluster/coordination/PublishRequest.java#L19\<close>),
+  \<open>PublishResponse\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/cluster/coordination/PublishResponse.java#L21\<close>)
+  and \<open>ApplyCommitRequest\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/cluster/coordination/ApplyCommitRequest.java#L22\<close>).
+\<close>
+
 record address =
   address_node :: node
   address_ephemeral_id :: nat
@@ -64,6 +88,15 @@ text \<open>
   What a node has written to disk: its term and its last accepted state, as in the Lucene index
   (\<open>PersistedClusterStateService\<close>). A restart reads this state back. The disk is not
   affected by the transient fields of \<open>CoordinationState\<close>.
+\<close>
+
+text \<open>
+  \<^bold>\<open>Java.\<close> \<open>PersistedClusterStateService.OnDiskState\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/PersistedClusterStateService.java#L337\<close>):
+  \<open>currentTerm\<close> is \<open>disk_term\<close>, the last accepted term and version are \<open>disk_position\<close>, and the cluster state's
+  metadata supplies the value and the two voting configurations. \<open>OnDiskState.NO_ON_DISK_STATE\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/PersistedClusterStateService.java#L338\<close>)
+  is \<open>no_on_disk_state\<close> in \<open>Model\<close>.
 \<close>
 
 record on_disk_state =
@@ -98,6 +131,22 @@ text \<open>
   never reaches this one.
 \<close>
 
+text \<open>
+  \<^bold>\<open>Java.\<close> The fields of \<open>CoordinationState\<close>, persisted and transient
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/cluster/coordination/CoordinationState.java#L41-L50\<close>),
+  and the \<open>PersistedState\<close> that it reads
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/cluster/coordination/CoordinationState.java#L540\<close>).
+  The queued flags and the claims are the state of \<open>AsyncPersistedState\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/GatewayMetaState.java#L456\<close>),
+  whose \<open>doRun\<close> has the local variables that are claimed
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/GatewayMetaState.java#L523\<close>).
+  \<open>startup_persisted\<close> stands for \<open>startupTerm\<close> and \<open>stateForPersistence\<close> of
+  \<open>CoordinatingOnlyPersistedState\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/GatewayMetaState.java#L391\<close>).
+  \<open>node_role\<close> and \<open>ephemeral_id\<close> are not fields of \<open>CoordinationState\<close>: they come from the settings and
+  from the \<open>DiscoveryNode\<close>.
+\<close>
+
 record node_memory_state =
   current_term :: nat
   last_accepted_position :: position
@@ -130,6 +179,13 @@ text \<open>
   \<open>ConfigNode\<close>.
 \<close>
 
+text \<open>
+  \<^bold>\<open>Java.\<close> \<open>GatewayMetaState.STALE_STATE_CONFIGURATION\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/GatewayMetaState.java#L77-L80\<close>),
+  which \<open>AsyncPersistedState.resetVotingConfiguration\<close> writes as both configurations
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/GatewayMetaState.java#L553\<close>).
+\<close>
+
 definition stale_config :: config where
   "stale_config = {StaleConfigurationMarker}"
 
@@ -148,6 +204,13 @@ text \<open>
 
   The model calls the paths that a running node writes to its active paths. \<open>path_store\<close> is what each
   path holds, whether or not it is active.
+\<close>
+
+text \<open>
+  \<^bold>\<open>Java.\<close> A data path is an element of \<open>PersistedClusterStateService.dataPaths\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/PersistedClusterStateService.java#L198\<close>),
+  each of which holds a Lucene index of the persisted state. The set of paths is fixed for a start of the node and
+  can change at a restart.
 \<close>
 
 typedecl data_path
@@ -203,6 +266,14 @@ text \<open>
   of the cluster UUID key.
 \<close>
 
+text \<open>
+  \<^bold>\<open>Java.\<close> \<open>PersistedClusterStateService.ON_DISK_STATE_ORDER\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/PersistedClusterStateService.java#L191-L196\<close>),
+  used by \<open>loadBestOnDiskState\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/PersistedClusterStateService.java#L459\<close>),
+  with the differences that this comment describes.
+\<close>
+
 definition on_disk_state_order :: "on_disk_state \<Rightarrow> position \<times> bool \<times> bool \<times> bool" where
   "on_disk_state_order disk =
     (normalized (disk_position disk),
@@ -242,6 +313,22 @@ text \<open>
   failed, after which the node writes nothing until it restarts.
 \<close>
 
+text \<open>
+  \<^bold>\<open>Java.\<close> \<open>PersistedClusterStateService.Writer\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/PersistedClusterStateService.java#L934\<close>),
+  which has one \<open>MetadataIndexWriter\<close> for each path. \<open>Writer.commit\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/PersistedClusterStateService.java#L1359\<close>)
+  calls \<open>prepareCommit\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/PersistedClusterStateService.java#L1387\<close>)
+  and then \<open>completeCommit\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/PersistedClusterStateService.java#L1423\<close>),
+  which commits each path in turn. A \<open>LucenePersistedState\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/GatewayMetaState.java#L590\<close>)
+  makes a \<open>Writer\<close> when it is constructed and writes the whole state to every path (the start of a node,
+  \<open>java_start\<close> in \<open>Model\<close>). The fields below are what the model needs to follow a commit that is
+  in progress, which Java keeps in the \<open>Writer\<close> and on the stack of the caller.
+\<close>
+
 record node_paths =
   paths_acked :: on_disk_state
   paths_copies :: path_store
@@ -265,6 +352,13 @@ text \<open>
   state for its worker (\<open>AsyncPersistedState.setCurrentTerm\<close> and \<open>setLastAcceptedState\<close>). The
   accepted state is queued again when a commit changes it, which is an over-approximation: the
   state is only queued if the commit changes the metadata, and the model has no cluster UUID.
+\<close>
+
+text \<open>
+  \<^bold>\<open>Java.\<close> \<open>AsyncPersistedState.setCurrentTerm\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/GatewayMetaState.java#L477\<close>)
+  and \<open>setLastAcceptedState\<close>
+  (\<^url>\<open>https://github.com/elastic/elasticsearch/blob/be75010224a4bb68f3ef58f00851d4901fd6db0d/server/src/main/java/org/elasticsearch/gateway/GatewayMetaState.java#L493\<close>).
 \<close>
 
 definition queue_term :: "node_memory_state \<Rightarrow> node_memory_state" where
