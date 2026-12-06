@@ -65,12 +65,25 @@ final class Plugin extends EBPlugin {
     tool("check", "Report diagnostics and proof progress for a revision. Without offset, " +
       "mark the theory Required in jEdit and check the whole theory. Waits until the check is complete, " +
       "a step fails or a step has run for slow_ms, and then returns with the reason, " +
-      "or returns after wait_ms.",
+      "or returns after wait_ms. The reply counts errors and warnings. After a failure it waits for the " +
+      "failing top-level proof to finish, and lists every error in that proof (the first is primary: fix it " +
+      "first; the rest are secondary and may be cascades) with the proof each belongs to. Errors in later " +
+      "proofs are only counted in later_errors. Warnings are listed only if warnings is true.",
       List("path", "revision"), "path" -> path, "revision" -> string, "offset" -> offset,
       "slow_ms" -> obj("type" -> "integer", "minimum" -> 0,
         "description" -> "A running step this old ends the wait. Default 5000"),
       "wait_ms" -> obj("type" -> "integer", "minimum" -> 0,
-        "description" -> "Longest wait. Default 20000. Zero returns at once")),
+        "description" -> "Longest wait. Default 20000. Zero returns at once"),
+      "warnings" -> obj("type" -> "boolean",
+        "description" -> "List warnings in diagnostics. Default false. The reply always has the warnings count"),
+      "diagnostics" -> obj("type" -> "string", "enum" -> List("all", "errors_only", "none"),
+        "description" -> "Which diagnostics to list. Default all (errors, and warnings if warnings is true)"),
+      "max_diagnostics" -> obj("type" -> "integer", "minimum" -> 0,
+        "description" -> ("List at most this many diagnostics. The reply then has truncated and " +
+          "total_diagnostics")),
+      "summary" -> obj("type" -> "boolean",
+        "description" -> ("Reply with counts, the first error (first_error) and the other errors of its " +
+          "proof (proof_errors), and only the slow running steps. No warnings are listed. Default false"))),
     tool("clear_required_theories", "Clear the Required flag on every loaded theory in jEdit, " +
       "including theories without open buffers. Return the theory paths whose flags were cleared.", Nil),
     tool("proof_state", "Show proof state before or after the command at offset for this revision.",
@@ -491,20 +504,20 @@ final class Plugin extends EBPlugin {
     case _ => Nil
   }
 
-  /** The reason for ending the wait, if the reply of one look at the check gives one. */
-  private def checkReason(reply: Obj): Option[String] = {
+  /** The reason for ending the wait, if the reply of one look at the check gives one. A failure ends the
+    * wait once the failing proof has finished (`proof_unfinished` is 0), so that the reply lists all its
+    * errors. When `expired` is true, the wait is over and a failure is reported as it is. */
+  private def checkReason(reply: Obj, expired: Boolean = false): Option[String] = {
     val state = content(reply)
     val status = JSON.string(state, "status").getOrElse("")
-    val diagnosticErrors = listOf(state.get("diagnostics")).exists {
-      case item: Map[String @unchecked, Any @unchecked] => item.get("severity").contains("error")
-      case _ => false
-    }
+    val failed = status == "failed" || JSON.int(state, "errors").getOrElse(0) > 0
+    val unfinished = JSON.int(state, "proof_unfinished").getOrElse(0)
     val slow = listOf(state.get("running")).exists {
       case item: Map[String @unchecked, Any @unchecked] => item.get("slow").contains(true)
       case _ => false
     }
-    if (status == "failed" || diagnosticErrors) Some("failed")
-    else if (settledStatuses(status)) Some(status)
+    if (failed && (unfinished == 0 || expired)) Some("failed")
+    else if (!failed && settledStatuses(status)) Some(status)
     else if (slow) Some("slow")
     else None
   }
@@ -515,16 +528,69 @@ final class Plugin extends EBPlugin {
     val waitMillis = JSON.int(arguments, "wait_ms").getOrElse(20000)
     require(waitMillis >= 0, "wait_ms must be nonnegative")
     val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMillis)
+    def expired: Boolean = System.nanoTime() >= deadline
     def look(): Obj = GUI_Thread.now(withRevision(arguments)(check(_, _, arguments)))
     var reply = look()
-    var reason = checkReason(reply)
-    while (reason.isEmpty && System.nanoTime() < deadline) {
+    var reason = checkReason(reply, expired)
+    while (reason.isEmpty && !expired) {
       Thread.sleep(100)
       reply = look()
-      reason = checkReason(reply)
+      reason = checkReason(reply, expired)
     }
     result(content(reply) + ("reason" -> reason.getOrElse("timeout")),
       failed = reply.get("isError").contains(true))
+  }
+
+  /** What `check` lists. `warnings` has no effect when `mode` is not `all`. */
+  private case class DiagnosticOptions(warnings: Boolean, mode: String, max: Option[Int], summary: Boolean)
+
+  private def diagnosticOptions(arguments: Obj): DiagnosticOptions = {
+    val mode = JSON.string(arguments, "diagnostics").getOrElse("all")
+    require(Set("all", "errors_only", "none")(mode), "diagnostics must be all, errors_only or none")
+    val max = if (arguments.contains("max_diagnostics"))
+      Some(argument(JSON.int(arguments, "max_diagnostics"), "max_diagnostics")) else None
+    require(max.forall(_ >= 0), "max_diagnostics must be nonnegative")
+    DiagnosticOptions(JSON.bool(arguments, "warnings").getOrElse(false), mode, max,
+      JSON.bool(arguments, "summary").getOrElse(false))
+  }
+
+  /** The diagnostics of the selected steps, as fields of the `check` reply: the counts, the failing proof and
+    * the listed diagnostics. `all` holds every step of the snapshot, in order, to find each step's proof.
+    * Only errors from the proof with the first error are listed. */
+  private def diagnosticsReport(buffer: Buffer, snapshot: Document.Snapshot, all: List[Step],
+    selected: List[Step], options: DiagnosticOptions): Obj = {
+    val proofs = Proofs.enclosing(all.map(_.command.span.kind.keyword_kind))
+    val position = all.iterator.zipWithIndex.map((step, i) => step.command.id -> i).toMap
+    def group(step: Step): Int = proofs(position(step.command.id)).getOrElse(position(step.command.id))
+    val found = for {
+      step <- selected
+      elem <- snapshot.command_results(step.command).iterator.map(_._2).toList
+      if Protocol.is_error(elem) || Protocol.is_warning_or_legacy(elem)
+    } yield (step, elem)
+    val plan = Proofs.plan(found.map((step, elem) => Proofs.Item(group(step), Protocol.is_error(elem))),
+      options.mode, options.warnings, options.summary, options.max)
+    val listed = plan.listed.map { (index, role) =>
+      val (step, elem) = found(index)
+      val error = Protocol.is_error(elem)
+      commandInfo(buffer, step) ++
+        obj("severity" -> (if (error) "error" else "warning"),
+          "message" -> Protocol.message_text(elem, recode = Symbol.decode)) ++
+        proofs(position(step.command.id)).map(i => obj("proof" -> commandInfo(buffer, all(i))))
+          .getOrElse(obj.empty) ++
+        role.map(r => obj("role" -> r)).getOrElse(obj.empty)
+    }
+    val unfinished = plan.failing.fold(0) { failing =>
+      selected.count(step => group(step) == failing && !step.status.is_terminated && !step.status.is_failed)
+    }
+    val counts = obj("errors" -> found.count((_, elem) => Protocol.is_error(elem)),
+      "warnings" -> found.count((_, elem) => !Protocol.is_error(elem)),
+      "later_errors" -> plan.laterErrors, "proof_unfinished" -> unfinished)
+    val capped = if (options.max.isEmpty) obj.empty
+      else obj("truncated" -> plan.truncated, "total_diagnostics" -> plan.total)
+    if (options.summary)
+      counts ++ capped ++ listed.headOption.map(e => obj("first_error" -> e)).getOrElse(obj.empty) ++
+        obj("proof_errors" -> listed.drop(1))
+    else counts ++ capped ++ obj("diagnostics" -> listed)
   }
 
   private def check(buffer: Buffer, entry: TrackedBuffer, arguments: Obj): Obj = {
@@ -532,6 +598,7 @@ final class Plugin extends EBPlugin {
     val slowMillis = if (arguments.contains("slow_ms"))
       argument(JSON.int(arguments, "slow_ms"), "slow_ms") else 5000
     require(slowMillis >= 0, "slow_ms must be nonnegative")
+    val options = diagnosticOptions(arguments)
     val base = bufferInfo(buffer)
     if (session().isEmpty || !JEdit_Options.continuous_checking())
       return result(base + ("status" -> "checking_unavailable"))
@@ -554,23 +621,21 @@ final class Plugin extends EBPlugin {
           commandInfo(buffer, step) ++ obj("running_ms" -> elapsed, "slow" -> (elapsed >= slowMillis),
             "execution" -> step.executions.headOption.map(_.toString).orNull)
         }
-        val diagnostics = selected.flatMap { step =>
-          snapshot.command_results(step.command).iterator.map(_._2)
-            .filter(elem => Protocol.is_error(elem) || Protocol.is_warning_or_legacy(elem))
-            .map(elem => commandInfo(buffer, step) ++
-              obj("severity" -> (if (Protocol.is_error(elem)) "error" else "warning"),
-                "message" -> Protocol.message_text(elem, recode = Symbol.decode))).toList
-        }
+        val report = diagnosticsReport(buffer, snapshot, current, selected, options)
         val status =
-          if (diagnostics.exists(_.get("severity").contains("error"))) "failed"
+          if (JSON.int(report, "errors").getOrElse(0) > 0) "failed"
           else if (selected.exists(_.status.is_canceled)) "canceled"
           else if (selected.exists(_.status.is_failed)) "failed"
           else if (selected.isEmpty && offset.nonEmpty) "unavailable"
           else if (selected.nonEmpty && selected.forall(_.status.is_finished)) "checked"
           else if (running.nonEmpty) "running"
           else "pending"
-        result(base ++ obj("status" -> status, "diagnostics" -> diagnostics, "running" -> running,
-          "commands" -> selected.size, "finished" -> selected.count(_.status.is_finished)))
+        // A summary lists only the slow steps, which are the ones to inspect or cancel.
+        val steps = if (options.summary)
+          obj("running" -> running.filter(_.get("slow").contains(true)), "running_steps" -> running.size)
+        else obj("running" -> running)
+        result(base ++ obj("status" -> status) ++ report ++ steps ++
+          obj("commands" -> selected.size, "finished" -> selected.count(_.status.is_finished)))
     }
   }
 
@@ -658,5 +723,62 @@ final class Plugin extends EBPlugin {
     catch {
       case NonFatal(e) => query.deactivate(); throw e
     }
+  }
+}
+
+/** Pure helpers for grouping diagnostics by proof, with no dependence on the prover. */
+private[jedit_mcp] object Proofs {
+  /** For each command, given its keyword kind, in document order: the index of the top-level goal command
+    * (`lemma`, `theorem` and so on) whose proof it belongs to, if any. A proof runs from its goal command to
+    * the command that closes it, by counting goal and block openers against closers. A command that can only
+    * occur at the top level (`definition`, `end`) also ends a proof that was left open. */
+  def enclosing(kinds: Seq[Option[String]]): Vector[Option[Int]] = {
+    var open: Option[Int] = None
+    var depth = 0
+    kinds.zipWithIndex.map { (kind, index) =>
+      val name = kind.getOrElse("")
+      if (Keyword.theory_goal(name)) {
+        open = Some(index)
+        depth = 1
+        open
+      }
+      else if (Keyword.theory(name)) { open = None; depth = 0; None }
+      else if (open.isEmpty) None
+      else {
+        val current = open
+        if (Keyword.proof_open(name)) depth += 1
+        else if (Keyword.proof_close(name)) depth -= 1
+        else if (Keyword.qed_global(name)) depth = 0
+        if (depth <= 0) { open = None; depth = 0 }
+        current
+      }
+    }.toVector
+  }
+
+  /** A diagnostic of a command: the group is the index of the proof's goal command, or of the command itself
+    * when it is not inside a proof. */
+  case class Item(group: Int, error: Boolean)
+
+  /** `listed` pairs the index of an item with its role (`primary` or `secondary`, for errors only). */
+  case class Plan(failing: Option[Int], listed: List[(Int, Option[String])], total: Int, truncated: Boolean,
+    laterErrors: Int)
+
+  /** Choose what to list from the diagnostics of the selected commands, in document order. The failing group
+    * is the group of the first error. Its errors are listed, the first as primary and the others as secondary,
+    * and so are its warnings when `warnings` and `mode` is `all`. With no error, the warnings are listed under
+    * the same condition. `summary` lists no warnings and allows one more diagnostic than `max`, the first
+    * error. `total` counts what would be listed without `max`. */
+  def plan(items: Seq[Item], mode: String, warnings: Boolean, summary: Boolean, max: Option[Int]): Plan = {
+    val failing = items.find(_.error).map(_.group)
+    val withWarnings = warnings && mode == "all" && !summary
+    val candidates = if (mode == "none") Nil else items.zipWithIndex.filter { (item, _) =>
+      if (item.error) failing.contains(item.group) else withWarnings && (failing.isEmpty || failing.contains(item.group))
+    }.map(_._2).toList
+    val first = items.indexWhere(_.error)
+    val capped = max.map(limit => candidates.take(if (summary) limit + 1 else limit)).getOrElse(candidates)
+    Plan(failing,
+      capped.map(i => (i, if (!items(i).error) None else Some(if (i == first) "primary" else "secondary"))),
+      candidates.size, capped.size < candidates.size,
+      items.count(item => item.error && !failing.contains(item.group)))
   }
 }

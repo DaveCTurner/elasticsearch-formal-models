@@ -181,6 +181,49 @@ def test(endpoint, theory, test_clear_required):
         restored = replace(fixed, again)
         assert tool("read_theory")["text"] == fixed and restored["length"] == utf16(fixed), restored
 
+        # Diagnostics of check: the first failing proof is reported in full, later proofs are counted,
+        # warnings are counted but listed only on request, and the list can be filtered, capped and summarized.
+        multi = ("theory Mcp_Smoke\n  imports Main\nbegin\n\n"
+                 "ML \u2039warning \"smoke warning\"\u203a\n\n"
+                 "lemma one: \"True \u2227 True\"\nproof (rule conjI)\n"
+                 "  show \"True\" by (rule conjI)\nnext\n  show \"True\" by (rule conjI)\nqed\n\n"
+                 "lemma two: \"False\"\n  by simp\n\nend\n")
+        multi_revision = replace(multi, tool("read_theory"))["revision"]
+        report = tool("check", revision=multi_revision)
+        assert report["status"] == "failed" and report["reason"] == "failed", report
+        assert report["proof_unfinished"] == 0 and report["later_errors"] == 1, report
+        assert report["errors"] >= 3 and report["warnings"] == 1, report
+        listed = report["diagnostics"]
+        assert len(listed) == report["errors"] - 1 >= 2, report
+        assert all(item["severity"] == "error" and item["proof"]["command"] == "lemma"
+                   and item["proof"]["start"] == multi.index("lemma one") for item in listed), report
+        assert [item["role"] for item in listed] == ["primary"] + ["secondary"] * (len(listed) - 1), report
+        assert [item["start"] for item in listed] == sorted(item["start"] for item in listed), report
+        assert "truncated" not in report and "total_diagnostics" not in report, report
+        assert tool("check", revision=multi_revision, diagnostics="errors_only")["diagnostics"] == listed
+        silent = tool("check", revision=multi_revision, diagnostics="none")
+        assert silent["status"] == "failed" and silent["diagnostics"] == [], silent
+        assert silent["errors"] == report["errors"] and silent["warnings"] == 1, silent
+        capped = tool("check", revision=multi_revision, max_diagnostics=1)
+        assert capped["diagnostics"] == listed[:1] and capped["truncated"], capped
+        assert capped["total_diagnostics"] == len(listed), capped
+        brief = tool("check", revision=multi_revision, summary=True)
+        assert "diagnostics" not in brief and brief["first_error"] == listed[0], brief
+        assert brief["proof_errors"] == listed[1:] and brief["errors"] == report["errors"], brief
+        assert "running_steps" in brief and brief["later_errors"] == 1, brief
+        only_first = tool("check", revision=multi_revision, summary=True, max_diagnostics=0)
+        assert only_first["first_error"] == listed[0] and only_first["proof_errors"] == [], only_first
+        # Warnings are listed on request. This looks at the ML command alone, which has no error.
+        ml_offset = multi.index("ML")
+        quiet = tool("check", revision=multi_revision, offset=ml_offset)
+        assert quiet["status"] == "checked" and quiet["warnings"] == 1 and quiet["diagnostics"] == [], quiet
+        loud = tool("check", revision=multi_revision, offset=ml_offset, warnings=True)
+        assert len(loud["diagnostics"]) == 1 and loud["diagnostics"][0]["severity"] == "warning", loud
+        assert "smoke warning" in loud["diagnostics"][0]["message"], loud
+        assert "role" not in loud["diagnostics"][0] and "proof" not in loud["diagnostics"][0], loud
+        replace(fixed, tool("read_theory"))
+        print("Reported the first failing proof in full, with later errors counted and warnings on request.", flush=True)
+
         unsaved = replace(fixed.replace("by simp", "by auto"), tool("read_theory"))
         external = fixed + "\n"
         time.sleep(0.02)

@@ -39,7 +39,12 @@ and check that the running jEdit instance is configured for the model.
    buffer through MCP to preserve any edits already in jEdit. If the revision
    conflicts, reread the buffer and recompute the edits.
 3. Call `check` for the edited theory's new revision. It waits, and returns
-   at the first failing or slow step. Call it again to continue. Pass an `offset` to
+   at the first failing proof or slow step. After a failure it waits for that
+   proof to finish and lists every error in it: fix the `primary` error first,
+   since the `secondary` ones may be cascades. Errors in later proofs are only
+   counted (`later_errors`). Warnings are counted in `warnings` but listed only
+   with `warnings: true`; `summary: true`, `diagnostics` and `max_diagnostics`
+   shorten the reply. Call it again to continue. Pass an `offset` to
    inspect one proof step within jEdit's checking perspective. Omit it to mark
    the entire theory **Required**, including commands past the visible part of
    the buffer. This leaves the cursor where it is. Keep dependents unmarked

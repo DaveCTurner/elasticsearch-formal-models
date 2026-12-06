@@ -52,7 +52,7 @@ trust with editing and evaluating Isabelle theory text in your editor session.
 | `read_theory(path, offset?, limit?, find?, max_matches?)` | Read the current unsaved text, revision, dirty flag and `length`. `offset` and `limit` read part of the text. **Without `limit` the reply holds at most 4000 UTF-16 units from `offset`** (set the JVM property `jedit_mcp.read_limit` to change this); when there is more, it has `truncated: true` and a `hint`, and `length` is the total. Pass `limit` for more (an explicit `limit` is not capped). `find` returns the offsets and lines where a string occurs, without the text, and the cap does not apply to it. |
 | `reload_theory(path)` | Discard the buffer, including unsaved edits, without asking, and reload the file from disk. Use it after the file changed outside jEdit, for example after the formatter. |
 | `apply_edit(path, revision, edits? , whole_text?)` | Change the shared buffer. Each edit is `{start, end, text}`, or `{old_text, new_text}` for the one place where `old_text` occurs. `whole_text` replaces the whole buffer. |
-| `check(path, revision, offset?, slow_ms?, wait_ms?)` | Read diagnostics and running steps, and wait for the outcome (see below). An offset selects the command to check. Omitting it marks the theory **Required** in jEdit so the whole theory is processed. |
+| `check(path, revision, offset?, slow_ms?, wait_ms?, warnings?, diagnostics?, max_diagnostics?, summary?)` | Read diagnostics and running steps, and wait for the outcome (see below). An offset selects the command to check. Omitting it marks the theory **Required** in jEdit so the whole theory is processed. **The default for warnings changed: `diagnostics` no longer lists warnings unless `warnings: true`**; the reply always has the `warnings` count. See "Diagnostics in `check`" below. |
 | `clear_required_theories()` | Clear every loaded theory’s **Required** flag in the shared session. Returns the paths in `cleared`. |
 | `proof_state(path, revision, offset, at)` | Read the rendered proof state before or after the selected command. `at` is `before` or `after`. |
 | `cancel(path, revision, execution)` | Request cancellation of a running execution reported by `check`. |
@@ -77,6 +77,44 @@ or a running step has been running for `slow_ms` (default 5000), or when
 inspect it, then wait again or `cancel` it. `wait_ms: 0` looks once and
 returns. Other requests on the connection wait while `check` waits, so a slow
 step ends the wait early enough to send `cancel`.
+
+### Diagnostics in `check`
+
+Errors cascade, so `check` reports the first failing top-level proof (the
+`lemma`, `theorem` and so on with its steps) and counts the rest.
+
+- The reply always has `errors` and `warnings` (counts over the checked steps),
+  `later_errors` (errors outside the failing proof) and `proof_unfinished`
+  (steps of the failing proof that are still to finish).
+- `diagnostics` lists the errors of the failing proof, in document order. The
+  first has `role: "primary"`: fix it first. The others are `secondary` and may
+  be cascades of it. Each entry has `proof`, the command and range of the
+  enclosing top-level goal command (absent for a command outside a proof).
+  Errors from later proofs are not listed. An error outside any proof is its own
+  group.
+- Determinism: after the first error the wait goes on while any step of the
+  failing proof is still running or queued (`proof_unfinished` above 0), so the
+  list does not depend on timing. This is bounded by `wait_ms` and ended early
+  by a slow step, as before; the reason is then `slow`, or `failed` when
+  `wait_ms` is over, and `proof_unfinished` says that the list may be partial.
+  Warnings never end a wait.
+- `warnings` (default `false`, **changed**: warnings were always listed
+  before): also list the warnings, from the failing proof, or from the whole
+  selection when there is no error. They are listed in document order with the
+  errors, without a `role`.
+- `diagnostics`: `all` (default: errors, plus warnings if `warnings`),
+  `errors_only` (never warnings) or `none` (no list; counts and `status`
+  remain).
+- `max_diagnostics`: list at most this many. The reply then has `truncated` and
+  `total_diagnostics` (how many would be listed without the cap).
+- `summary: true`: no `diagnostics` list and no warnings. The reply has the
+  counts, `first_error` and `proof_errors` (the other errors of its proof,
+  capped by `max_diagnostics`), and `running` holds only the slow steps (the
+  ones to inspect or `cancel`) with `running_steps` giving the number of
+  running steps.
+
+With `offset`, only the selected command is looked at, so the failing proof is
+the part of it that the command covers.
 
 The plugin makes jEdit reload theory files that change on disk without asking.
 It turns on jEdit's automatic reload, turns off its reload dialog, and every
