@@ -60,7 +60,7 @@ S3.3a/b `f60fae5`, `82ff90d`; S3.4a (rename `disk` to `persisted_state`) `04d48b
 memory `9a95fa7`; S3.5d `java_start` stores the persisted state only for coordinating-only `76d50d6`; term-zero cleanup TZ1 `fc37478`,
 TZ2 `9abdb01`; E1 non-stale agreement `3400149`; E2 message bound `96c79c2`; E3 pair guarantee `acefe10`; E4a `guarantee_state`
 `7d3dca5`; E4b1 additive invariants `ddb445f`, `bdc276c`; E4b2 update rule and rise simulation `33d64b7`; E5a move
-definitions `59cd9bf`; E5b stored field equals `node_guarantee_state` `30a9e57`; E5c explicit write target `java_write_target` `HASH`.
+definitions `59cd9bf`; E5b stored field equals `node_guarantee_state` `30a9e57`; E5c explicit write target `java_write_target` `056651ea`.
 
 ## Remaining
 
