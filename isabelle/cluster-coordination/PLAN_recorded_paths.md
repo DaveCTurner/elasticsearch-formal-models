@@ -1,5 +1,9 @@
 # Plan: recorded paths, and no persisted state in the restart contract
 
+**This file is now the history.** The current state and the remaining steps are in `PLAN.md`, and the standing rules for
+agents are in `AGENT_RULES.md` (they supersede the section "Rules for every stage" below). Read a step's entry here only when you need
+its final statements. The section "Where the model is now" is the model as it was at the start (it is out of date).
+
 Working plan for the `Java/` model of `isabelle/cluster-coordination`. Read `isabelle/CLAUDE.md` first (jEdit MCP
 workflow, formatter, naming). Stages are done one at a time, each by one agent, because they share one jEdit instance
 and the same theory files. Every stage ends with the whole session green and committed.
