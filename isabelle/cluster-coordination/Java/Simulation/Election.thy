@@ -45,7 +45,7 @@ lemma simulate_handle_start_join:
                                                            new_term))
                                      next_abstract_state
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
-proof (cases "java_started state voter")
+proof (cases "java_running state voter")
   case False
   then show ?thesis by (intro exI[of _ abstract_state]) (simp add: Let_def java_put_def link)
 next
@@ -253,7 +253,8 @@ proof -
   from contract have role: "node_role ?candidate_state = Master_Eligible"
     and sent: "Join_Msg voter voter_role candidate join_term voter_position \<in> java_messages state"
     by simp_all
-  have candidate_started: "java_started state candidate" by (rule java_started_of_role) (simp add: role)
+  have running: "java_running state candidate" by (rule java_running_of_role) (simp add: role)
+  then have candidate_started: "java_started state candidate" by simp
   then have alive: "\<not> java_decommissioned state candidate" by simp
   have candidate_link: "node_link initial_configuration abstract_state candidate ?candidate_state"
     by (rule linkedD(1)[OF link alive role])
@@ -339,7 +340,7 @@ proof -
             else last_published_version ?candidate_state)
         \<rparr> = ?new_candidate_state"
           using won by simp
-        show ?thesis using guard role unchanged_flags by (simp add: Let_def java_put_def candidate_started)
+        show ?thesis using guard role unchanged_flags by (simp add: Let_def java_put_def running)
       qed
       have known: "election_won ?candidate_state \<Longrightarrow>
           known_tip initial_configuration abstract_state candidate ?new_candidate_state"
@@ -443,7 +444,7 @@ proof -
                                               voter_position)
                          =
           (java_set state candidate (disk_of ?new_candidate_state) (?new_candidate_state))\<lparr>java_messages := java_messages state\<rparr>"
-        using guard role not_yet_won won by (simp add: Let_def java_put_def candidate_started)
+        using guard role not_yet_won won by (simp add: Let_def java_put_def running)
       have none: "elections_won abstract_state (candidate, current_term_of abstract_state candidate) = None"
         using node_linkD(15)[OF candidate_link role started_flag] not_yet_won
         unfolding abstract_model.active_leader_def by auto

@@ -25,11 +25,23 @@ text \<open>
   data paths (except that a coordinating-only node writes nothing when it starts, and the start of any other node writes the paths one at a time) (\<open>node_paths\<close>), and its in-memory state, and a restart replaces its in-memory state with what
   it reads back from the data paths that it is given. A decommissioned node has no state any more, and is never started again: nothing
   restarts it, and nothing else does anything to it. Each start gives the node a new ephemeral ID.
+
+  A node that is starting up (\<open>Starting\<close>) is in between. Its previous incarnation has gone, with its in-memory
+  state, because the process has restarted, and its new one is not running yet: \<open>GatewayMetaState.start\<close> is writing the
+  state that it read to the data paths, one path at a time, and nothing else of the node runs (the transport does not
+  deliver to it, and the \<open>Coordinator\<close> has not started), so none of its calls does anything (\<open>java_running\<close>). If a
+  write fails then the start throws, and the node stays in this state until it is started again. What it keeps is
+  the data paths and what the previous incarnation acknowledged (\<open>node_paths\<close>), which the paths still have to be able to
+  give back, and the ephemeral ID that it had, which is dead: a message that is addressed to it is not delivered to anyone.
+  The node gets its next ephemeral ID, one more, when the start returns. A node that is starting up has no in-memory state:
+  \<open>java_memory\<close> is that of a coordinating-only node that has just read the disk that the previous incarnation acknowledged,
+  which is what the link to the abstract model needs of a node that is not running.
 \<close>
 
 datatype node_lifecycle =
     Never_Started
   | Started "node_paths" "node_memory_state"
+  | Starting "node_paths" nat
   | Decommissioned
 
 record java_state =
@@ -76,13 +88,50 @@ definition unstarted_memory :: "node_memory_state" where
       ephemeral_id                   = 0
     \<rparr>"
 
+text \<open>
+  The in-memory state that a node has just after it reads its disk, with the given role. Its ephemeral ID is a placeholder:
+  \<open>Java_GatewayMetaState_start\<close> gives the node its new one.
+\<close>
+
+definition memory_of_disk :: "role \<Rightarrow> on_disk_state \<Rightarrow> node_memory_state" where
+  "memory_of_disk new_role on_disk_state =
+    \<lparr>
+      current_term                   = disk_term on_disk_state,
+      last_accepted_position         = disk_position on_disk_state,
+      last_accepted_value            = disk_value on_disk_state,
+      last_accepted_configuration    = disk_accepted_configuration on_disk_state,
+      last_committed_configuration   = disk_committed_configuration on_disk_state,
+      join_votes                     = {},
+      started_join_since_last_reboot = False,
+      election_won                   = False,
+      last_published_version         = 0,
+      last_published_configuration   = disk_accepted_configuration on_disk_state,
+      publish_votes                  = {},
+      node_role                      = new_role,
+      new_current_term_queued        = False,
+      new_state_queued               = False,
+      claimed_term                   = None,
+      claimed_state                  = None,
+      startup_persisted              = (if new_role = Coordinating_Only
+                                        then Some (disk_term on_disk_state, disk_position on_disk_state)
+                                        else None),
+      ephemeral_id                   = 0
+    \<rparr>"
+
 definition java_memory :: "java_state \<Rightarrow> node \<Rightarrow> node_memory_state" where
   "java_memory state node =
-    (case java_node state node of Started _ memory \<Rightarrow> memory | _ \<Rightarrow> unstarted_memory)"
+    (case java_node state node of
+       Started _ memory \<Rightarrow> memory
+     | Starting paths ephemeral \<Rightarrow>
+         (memory_of_disk Coordinating_Only (paths_acked paths))\<lparr>ephemeral_id := ephemeral\<rparr>
+     | _ \<Rightarrow> unstarted_memory)"
 
 definition java_disk :: "java_state \<Rightarrow> node \<Rightarrow> on_disk_state" where
   "java_disk state node =
-    (case java_node state node of Started paths _ \<Rightarrow> paths_acked paths | _ \<Rightarrow> unstarted_disk)"
+    (case java_node state node of
+       Started paths _ \<Rightarrow> paths_acked paths
+     | Starting paths _ \<Rightarrow> paths_acked paths
+     | _ \<Rightarrow> unstarted_disk)"
 
 text \<open>
   What the data paths of a node hold, and which of them the node writes to. A node that has not started has
@@ -91,26 +140,55 @@ text \<open>
 
 definition java_copies :: "java_state \<Rightarrow> node \<Rightarrow> path_store" where
   "java_copies state node =
-    (case java_node state node of Started paths _ \<Rightarrow> paths_copies paths | _ \<Rightarrow> (\<lambda>_. None))"
+    (case java_node state node of
+       Started paths _ \<Rightarrow> paths_copies paths
+     | Starting paths _ \<Rightarrow> paths_copies paths
+     | _ \<Rightarrow> (\<lambda>_. None))"
 
 definition java_active :: "java_state \<Rightarrow> node \<Rightarrow> data_path set" where
   "java_active state node =
-    (case java_node state node of Started paths _ \<Rightarrow> paths_active paths | _ \<Rightarrow> {})"
+    (case java_node state node of
+       Started paths _ \<Rightarrow> paths_active paths
+     | Starting paths _ \<Rightarrow> paths_active paths
+     | _ \<Rightarrow> {})"
 
 definition java_pending :: "java_state \<Rightarrow> node \<Rightarrow> java_action option" where
   "java_pending state node =
-    (case java_node state node of Started paths _ \<Rightarrow> paths_pending paths | _ \<Rightarrow> None)"
+    (case java_node state node of
+       Started paths _ \<Rightarrow> paths_pending paths
+     | Starting paths _ \<Rightarrow> paths_pending paths
+     | _ \<Rightarrow> None)"
 
 definition java_remaining :: "java_state \<Rightarrow> node \<Rightarrow> data_path set" where
   "java_remaining state node =
-    (case java_node state node of Started paths _ \<Rightarrow> paths_remaining paths | _ \<Rightarrow> {})"
+    (case java_node state node of
+       Started paths _ \<Rightarrow> paths_remaining paths
+     | Starting paths _ \<Rightarrow> paths_remaining paths
+     | _ \<Rightarrow> {})"
 
 definition java_failed :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
   "java_failed state node =
-    (case java_node state node of Started paths _ \<Rightarrow> paths_failed paths | _ \<Rightarrow> False)"
+    (case java_node state node of
+       Started paths _ \<Rightarrow> paths_failed paths
+     | Starting paths _ \<Rightarrow> paths_failed paths
+     | _ \<Rightarrow> False)"
+
+text \<open>
+  \<open>java_started\<close>: the node has been started, and has paths and an acknowledged disk, whether it is running or is starting up
+  again. \<open>java_running\<close>: its calls do something, which is to say that it is not starting up.
+  \<open>java_starting\<close>: it is starting up.
+\<close>
 
 definition java_started :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
-  "java_started state node \<longleftrightarrow> (\<exists>disk memory. java_node state node = Started disk memory)"
+  "java_started state node \<longleftrightarrow>
+    (\<exists>paths memory. java_node state node = Started paths memory)
+    \<or> (\<exists>paths ephemeral. java_node state node = Starting paths ephemeral)"
+
+definition java_running :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
+  "java_running state node \<longleftrightarrow> (\<exists>paths memory. java_node state node = Started paths memory)"
+
+definition java_starting :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
+  "java_starting state node \<longleftrightarrow> (\<exists>paths ephemeral. java_node state node = Starting paths ephemeral)"
 
 definition java_decommissioned :: "java_state \<Rightarrow> node \<Rightarrow> bool" where
   "java_decommissioned state node \<longleftrightarrow> java_node state node = Decommissioned"
@@ -253,6 +331,7 @@ text \<open>
 fun lifecycle_with_copies :: "path_store \<Rightarrow> node_lifecycle \<Rightarrow> node_lifecycle" where
   "lifecycle_with_copies copies Never_Started = Never_Started"
 | "lifecycle_with_copies copies (Started paths memory) = Started (paths\<lparr>paths_copies := copies\<rparr>) memory"
+| "lifecycle_with_copies copies (Starting paths ephemeral) = Starting (paths\<lparr>paths_copies := copies\<rparr>) ephemeral"
 | "lifecycle_with_copies copies Decommissioned = Decommissioned"
 
 definition java_with_copies :: "java_state \<Rightarrow> node \<Rightarrow> path_store \<Rightarrow> java_state" where
@@ -331,6 +410,12 @@ fun lifecycle_with_write ::
       paths_remaining := remaining,
       paths_failed    := failed
     \<rparr>) memory"
+| "lifecycle_with_write pending remaining failed (Starting paths ephemeral) =
+    Starting (paths\<lparr>
+      paths_pending   := pending,
+      paths_remaining := remaining,
+      paths_failed    := failed
+    \<rparr>) ephemeral"
 | "lifecycle_with_write pending remaining failed Decommissioned = Decommissioned"
 
 definition java_with_write ::
@@ -404,11 +489,117 @@ lemma java_with_write_other[simp]:
   by (simp_all add: java_node_with_write java_pending_def java_remaining_def java_failed_def)
 
 text \<open>
+  \<open>java_to_starting state node action remaining\<close> is \<open>state\<close> in which \<open>node\<close>, if it has started, is starting up and
+  writing \<open>action\<close>, with the paths \<open>remaining\<close> still to reach: the process has restarted, so the in-memory state
+  of the node is gone, and what stays is its paths, the disk that it acknowledged and its (dead) ephemeral ID.
+\<close>
+
+fun lifecycle_to_starting :: "java_action \<Rightarrow> data_path set \<Rightarrow> node_lifecycle \<Rightarrow> node_lifecycle" where
+  "lifecycle_to_starting action remaining Never_Started = Never_Started"
+| "lifecycle_to_starting action remaining (Started paths memory) =
+    Starting (paths\<lparr>
+      paths_pending   := Some action,
+      paths_remaining := remaining,
+      paths_failed    := False
+    \<rparr>) (ephemeral_id memory)"
+| "lifecycle_to_starting action remaining (Starting paths ephemeral) =
+    Starting (paths\<lparr>
+      paths_pending   := Some action,
+      paths_remaining := remaining,
+      paths_failed    := False
+    \<rparr>) ephemeral"
+| "lifecycle_to_starting action remaining Decommissioned = Decommissioned"
+
+definition java_to_starting :: "java_state \<Rightarrow> node \<Rightarrow> java_action \<Rightarrow> data_path set \<Rightarrow> java_state" where
+  "java_to_starting state node action remaining =
+    state\<lparr>java_node := (java_node state)(node := lifecycle_to_starting
+                                                     action
+                                                     remaining
+                                                     (java_node state node))\<rparr>"
+
+lemma java_node_to_starting:
+  "java_node (java_to_starting state node action remaining) other
+    = (if other = node then lifecycle_to_starting action remaining (java_node state node) else java_node state other)"
+  by (simp add: java_to_starting_def)
+
+lemma java_to_starting_messages[simp]:
+  "java_messages (java_to_starting state node action remaining) = java_messages state"
+  by (simp add: java_to_starting_def)
+
+lemma java_to_starting_other[simp]:
+  assumes "other \<noteq> node"
+  shows "java_memory (java_to_starting state node action remaining) other = java_memory state other"
+    "java_disk (java_to_starting state node action remaining) other = java_disk state other"
+    "java_copies (java_to_starting state node action remaining) other = java_copies state other"
+    "java_active (java_to_starting state node action remaining) other = java_active state other"
+    "java_pending (java_to_starting state node action remaining) other = java_pending state other"
+    "java_remaining (java_to_starting state node action remaining) other = java_remaining state other"
+    "java_failed (java_to_starting state node action remaining) other = java_failed state other"
+    "java_started (java_to_starting state node action remaining) other = java_started state other"
+    "java_running (java_to_starting state node action remaining) other = java_running state other"
+    "java_starting (java_to_starting state node action remaining) other = java_starting state other"
+    "java_decommissioned (java_to_starting state node action remaining) other = java_decommissioned state other"
+  using assms
+  by (simp_all add: java_node_to_starting java_memory_def java_disk_def java_copies_def java_active_def
+        java_pending_def java_remaining_def java_failed_def java_started_def java_running_def java_starting_def
+        java_decommissioned_def)
+
+lemma java_to_starting_unstarted:
+  assumes "\<not> java_started state node"
+  shows "java_to_starting state node action remaining = state"
+proof -
+  have "lifecycle_to_starting action remaining (java_node state node) = java_node state node"
+    using assms by (cases "java_node state node") (simp_all add: java_started_def)
+  then show ?thesis by (simp add: java_to_starting_def)
+qed
+
+lemma java_to_starting_same:
+  assumes "java_started state node"
+  shows "java_memory (java_to_starting state node action remaining) node
+         = (memory_of_disk Coordinating_Only (java_disk state node))\<lparr>ephemeral_id := ephemeral_id (java_memory state node)\<rparr>
+         \<and> java_disk (java_to_starting state node action remaining) node = java_disk state node
+         \<and> java_copies (java_to_starting state node action remaining) node = java_copies state node
+         \<and> java_active (java_to_starting state node action remaining) node = java_active state node
+         \<and> java_pending (java_to_starting state node action remaining) node = Some action
+         \<and> java_remaining (java_to_starting state node action remaining) node = remaining
+         \<and> java_failed (java_to_starting state node action remaining) node = False
+         \<and> java_started (java_to_starting state node action remaining) node
+         \<and> \<not> java_running (java_to_starting state node action remaining) node
+         \<and> java_starting (java_to_starting state node action remaining) node
+         \<and> \<not> java_decommissioned (java_to_starting state node action remaining) node"
+proof (cases "java_node state node")
+  case Never_Started
+  then show ?thesis using assms by (simp add: java_started_def)
+next
+  case Started
+  then show ?thesis
+    by (simp_all add: java_node_to_starting java_memory_def java_disk_def java_copies_def java_active_def
+          java_pending_def java_remaining_def java_failed_def java_started_def java_running_def java_starting_def
+          java_decommissioned_def)
+next
+  case Starting
+  then show ?thesis
+    by (simp_all add: java_node_to_starting java_memory_def java_disk_def java_copies_def java_active_def
+          java_pending_def java_remaining_def java_failed_def java_started_def java_running_def java_starting_def
+          java_decommissioned_def)
+next
+  case Decommissioned
+  then show ?thesis using assms by (simp add: java_started_def)
+qed
+
+lemma java_to_starting_copies_disk[simp]:
+  "java_copies (java_to_starting state node action remaining) other = java_copies state other"
+  "java_disk (java_to_starting state node action remaining) other = java_disk state other"
+  by (cases "other = node"; cases "java_started state node";
+      use java_to_starting_same[of state node action remaining] in
+      \<open>simp_all add: java_to_starting_unstarted\<close>)
+
+text \<open>
   Acknowledging the disk and the memory that a node already has changes nothing.
 \<close>
 
 lemma java_set_same:
-  assumes "java_started state node"
+  assumes "java_running state node"
   shows "java_set state node (java_disk state node) (java_memory state node) = state"
 proof (cases "java_node state node")
   case (Started paths memory)
@@ -416,7 +607,7 @@ proof (cases "java_node state node")
     by (cases paths)
        (simp add: java_set_def java_memory_def java_disk_def java_copies_def java_active_def java_pending_def
                   java_remaining_def java_failed_def fun_upd_idem_iff)
-qed (use assms in \<open>simp_all add: java_started_def\<close>)
+qed (use assms in \<open>simp_all add: java_running_def\<close>)
 
 text \<open>
   A node that has not started, or that is decommissioned, has the role of a coordinating-only
@@ -426,6 +617,19 @@ text \<open>
 lemma java_started_of_role:
   "node_role (java_memory state node) \<noteq> Coordinating_Only \<Longrightarrow> java_started state node"
   by (cases "java_node state node") (simp_all add: java_memory_def java_started_def unstarted_memory_def)
+
+lemma java_running_started[simp]: "java_running state node \<Longrightarrow> java_started state node"
+  by (auto simp: java_running_def java_started_def)
+
+lemma java_running_of_role:
+  "node_role (java_memory state node) \<noteq> Coordinating_Only \<Longrightarrow> java_running state node"
+  by (cases "java_node state node")
+     (simp_all add: java_memory_def java_running_def unstarted_memory_def memory_of_disk_def)
+
+lemma java_running_of_won:
+  "election_won (java_memory state node) \<Longrightarrow> java_running state node"
+  by (cases "java_node state node")
+     (simp_all add: java_memory_def java_running_def unstarted_memory_def memory_of_disk_def)
 
 lemma java_started_of_won:
   "election_won (java_memory state node) \<Longrightarrow> java_started state node"

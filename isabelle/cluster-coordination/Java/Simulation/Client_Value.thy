@@ -81,7 +81,8 @@ next
   from contract have master: "node_role ?leader_state = Master_Eligible"
     and previous: "previous_config = last_committed_configuration ?leader_state"
     by (simp_all add: Let_def)
-  have leader_started: "java_started state leader" by (rule java_started_of_role) (simp add: master)
+  have running: "java_running state leader" by (rule java_running_of_role) (simp add: master)
+  then have leader_started: "java_started state leader" by simp
   then have alive: "\<not> java_decommissioned state leader" by simp
   have leader_link: "node_link initial_configuration abstract_state leader ?leader_state"
     by (rule linkedD(1)[OF link alive master])

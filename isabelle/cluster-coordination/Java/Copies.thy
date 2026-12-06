@@ -483,7 +483,7 @@ lemma copies_ok_put:
   assumes startup: "startup_persisted mem = None
                     \<or> startup_persisted mem = startup_persisted (java_memory state node)"
   shows "copies_ok initial_configuration new_state"
-proof (cases "java_started state node \<and> cond")
+proof (cases "java_running state node \<and> cond")
   case False
   have "java_put state node cond mem msgs = state" using False by (auto simp: java_put_def)
   with eq have "new_state = state" by simp
@@ -519,7 +519,7 @@ lemma copies_ok_persist:
   assumes startup: "startup_persisted mem = None
                     \<or> startup_persisted mem = startup_persisted (java_memory state node)"
   shows "copies_ok initial_configuration new_state"
-proof (cases "java_started state node \<and> cond")
+proof (cases "java_running state node \<and> cond")
   case False
   have "java_persist state node cond mem next_disk = state" using False by (auto simp: java_persist_def)
   with eq have "new_state = state" by simp
@@ -1883,6 +1883,71 @@ next
   then show ?thesis using copies_ok_restart assms(2) by simp
 qed (use assms(1) in simp_all)
 
+text \<open>
+  The first step of the start of a node makes it start up again: the process restarts, and the node has no in-memory state. Its
+  placeholder memory is that of a coordinating-only node that has read the disk that the node acknowledged, which the paths
+  do not contradict.
+\<close>
+
+lemma copies_ok_to_starting: "copies_ok initial_configuration (java_to_starting
+                                                                   state
+                                                                   node
+                                                                   action
+                                                                   remaining)"
+proof (cases "java_started state node")
+  case False
+  then show ?thesis using copies java_to_starting_unstarted by simp
+next
+  case started: True
+  have memory: "java_memory (java_to_starting state node action remaining) node
+                = (memory_of_disk Coordinating_Only (java_disk state node))\<lparr>ephemeral_id := ephemeral_id (java_memory state node)\<rparr>"
+    using java_to_starting_same[OF started, of action remaining] by simp
+  have published_acked: "published_position (java_messages state) (disk_position (java_disk state node))"
+    using published started unfolding values_published_def held_pair_def
+    by (auto dest: published_pair_position)
+  show ?thesis unfolding copies_ok_def
+  proof (rule conjI)
+    show "\<forall>other. java_started (java_to_starting state node action remaining) other \<longrightarrow>
+            disk_wf (java_disk (java_to_starting state node action remaining) other)
+            \<and> (\<forall>startup_term startup_position.
+                  startup_persisted (java_memory (java_to_starting state node action remaining) other)
+                  = Some (startup_term, startup_position) \<longrightarrow>
+                  published_position (java_messages (java_to_starting state node action remaining)) startup_position)"
+    proof (intro allI impI)
+      fix other
+      assume other_started: "java_started (java_to_starting state node action remaining) other"
+      show "disk_wf (java_disk (java_to_starting state node action remaining) other)
+            \<and> (\<forall>startup_term startup_position.
+                  startup_persisted (java_memory (java_to_starting state node action remaining) other)
+                  = Some (startup_term, startup_position) \<longrightarrow>
+                  published_position (java_messages (java_to_starting state node action remaining)) startup_position)"
+      proof (cases "other = node")
+        case True
+        then show ?thesis
+          using memory published_acked disk_wf_state by (simp add: memory_of_disk_def)
+      next
+        case False
+        with other_started have "java_started state other" by simp
+        then show ?thesis using copies False unfolding copies_ok_def by simp
+      qed
+    qed
+  next
+    show "\<forall>other path copy.
+            java_copies (java_to_starting state node action remaining) other path = Some copy \<longrightarrow>
+            on_disk_state_order copy < on_disk_state_order (java_disk (java_to_starting
+                                                                           state
+                                                                           node
+                                                                           action
+                                                                           remaining) other)
+            \<or> ahead_any
+                  initial_configuration
+                  (java_messages (java_to_starting state node action remaining))
+                  (java_disk (java_to_starting state node action remaining) other)
+                  copy"
+      using copies unfolding copies_ok_def by simp
+  qed
+qed
+
 lemma java_set_started_iff[simp]:
   "java_started (java_set state node disk memory) other = (other = node \<or> java_started state other)"
   by (cases "other = node") simp_all
@@ -2036,10 +2101,13 @@ next
                     (Some inner)
                     (writer_paths state inner)
                     False
+            \<or> (is_start inner
+               \<and> java_call state action
+                 = java_to_starting state (action_node inner) inner (writer_paths state inner))
             \<or> java_call state action
               = java_with_write (java_call state inner) (action_node inner) None {} False"
         using Java_Writer_prepareCommit by (auto simp: Let_def split: if_splits)
-      then show ?thesis using copies returned by auto
+      then show ?thesis using copies returned copies_ok_to_starting copies_finite_to_starting by auto
     next
       case (Java_Writer_completeCommit inner path)
       then have wa: "write_action inner" and ac: "action_contract initial_configuration state inner"

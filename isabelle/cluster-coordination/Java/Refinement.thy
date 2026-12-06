@@ -371,6 +371,9 @@ next
                           (Some inner)
                           (writer_paths state inner)
                           False
+                  \<or> (is_start inner
+                     \<and> java_call state action
+                       = java_to_starting state (action_node inner) inner (writer_paths state inner))
                   \<or> java_call state action
                     = java_with_write (java_call state inner) (action_node inner) None {} False"
       using Java_Writer_prepareCommit by (auto simp: Let_def split: if_splits)
@@ -387,6 +390,69 @@ next
                     (writer_paths state inner)
                     False"
       then show ?thesis by (intro stutter) blast
+    next
+      assume starting: "is_start inner
+                        \<and> java_call state action
+                          = java_to_starting
+                                state
+                                (action_node inner)
+                                inner
+                                (writer_paths state inner)"
+      then obtain node new_role paths disk where inner_def: "inner = Java_GatewayMetaState_start
+                                                                         node
+                                                                         new_role
+                                                                         paths
+                                                                         disk"
+        by (cases inner) simp_all
+      show ?thesis
+      proof (cases "java_started state node")
+        case False
+        have "java_call state action = java_to_starting state node inner (writer_paths state inner)"
+          using starting inner_def by simp
+        with java_to_starting_unstarted[OF False] have "java_call state action = state" by simp
+        then show ?thesis by (intro stutter) simp
+      next
+        case started: True
+        have target: "action_contract
+                          initial_configuration
+                          state
+                          (Java_GatewayMetaState_start
+                               node
+                               Coordinating_Only
+                               paths
+                               (java_disk state node))"
+          using started by (simp add: start_target_def ahead_ok_acked)
+        from simulate_restart_node[OF target]
+        obtain next_abstract where silent: "(silent_transition initial_configuration)\<^sup>*\<^sup>* abstract_state next_abstract"
+          and next_link: "linked
+                              initial_configuration
+                              (java_call state (Java_GatewayMetaState_start
+                                                    node
+                                                    Coordinating_Only
+                                                    paths
+                                                    (java_disk state node)))
+                              next_abstract"
+          and sent: "publications_sent next_abstract = publications_sent abstract_state" by blast
+        have alive: "\<not> java_decommissioned state node" using started by simp
+        have call: "java_call state (Java_GatewayMetaState_start
+                                         node
+                                         Coordinating_Only
+                                         paths
+                                         (java_disk state node))
+                    =
+                     java_start
+                         state
+                         node
+                         (java_disk state node)
+                         ((memory_of_disk Coordinating_Only (java_disk state node))
+                          \<lparr>ephemeral_id := Suc (ephemeral_id (java_memory state node))\<rparr>)
+                         paths"
+          using alive by simp
+        have "linked initial_configuration (java_call state action) next_abstract"
+          using starting inner_def linked_to_starting[OF started] next_link call by simp
+        then show ?thesis
+          by (intro exI[of _ next_abstract]) (use silent sent in \<open>auto simp: abstract_moves_def\<close>)
+      qed
     next
       assume "java_call state action
               = java_with_write (java_call state inner) (action_node inner) None {} False"

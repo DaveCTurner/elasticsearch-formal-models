@@ -44,7 +44,8 @@ proof -
   let ?leader_state = "java_memory state leader"
   from contract have master: "node_role ?leader_state = Master_Eligible"
     and sent: "Response_Msg voter voter_role (address_of state leader) position \<in> java_messages state" by simp_all
-  have leader_started: "java_started state leader" by (rule java_started_of_role) (simp add: master)
+  have running: "java_running state leader" by (rule java_running_of_role) (simp add: master)
+  then have leader_started: "java_started state leader" by simp
   then have alive: "\<not> java_decommissioned state leader" by simp
   have nl: "node_link initial_configuration abstract_state leader ?leader_state"
     by (rule linkedD(1)[OF link alive master])
@@ -94,7 +95,7 @@ proof -
                                    position)
               =
                ?new_state"
-      using True master' leader_started by (simp add: Let_def java_put_def)
+      using True master' running by (simp add: Let_def java_put_def)
     have active: "abstract_model.active_leader abstract_state leader"
       using won node_linkD(3)[OF nl master] by simp
     have term_match: "position_term position = current_term_of abstract_state leader" using position node_linkD(1)[OF nl] by simp
@@ -209,7 +210,7 @@ lemma simulate_handle_commit:
                                                            position))
                                      next_abstract_state
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
-proof (cases "java_started state node")
+proof (cases "java_running state node")
   case False
   then have "java_call state (Java_CoordinationState_handleCommit node leader position) = state"
     by (cases "startup_persisted (java_memory state node)")

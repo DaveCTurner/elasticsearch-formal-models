@@ -239,37 +239,8 @@ definition replaced_disk :: "nat \<Rightarrow> position \<Rightarrow> on_disk_st
     \<rparr>"
 
 text \<open>
-  The in-memory state that a node has just after it reads its disk. Its ephemeral ID is a placeholder:
-  \<open>Java_GatewayMetaState_start\<close> gives the node its new one.
-\<close>
-
-definition memory_of_disk :: "role \<Rightarrow> on_disk_state \<Rightarrow> node_memory_state" where
-  "memory_of_disk new_role on_disk_state =
-    \<lparr>
-      current_term                   = disk_term on_disk_state,
-      last_accepted_position         = disk_position on_disk_state,
-      last_accepted_value            = disk_value on_disk_state,
-      last_accepted_configuration    = disk_accepted_configuration on_disk_state,
-      last_committed_configuration   = disk_committed_configuration on_disk_state,
-      join_votes                     = {},
-      started_join_since_last_reboot = False,
-      election_won                   = False,
-      last_published_version         = 0,
-      last_published_configuration   = disk_accepted_configuration on_disk_state,
-      publish_votes                  = {},
-      node_role                      = new_role,
-      new_current_term_queued        = False,
-      new_state_queued               = False,
-      claimed_term                   = None,
-      claimed_state                  = None,
-      startup_persisted              = (if new_role = Coordinating_Only
-                                        then Some (disk_term on_disk_state, disk_position on_disk_state)
-                                        else None),
-      ephemeral_id                   = 0
-    \<rparr>"
-
-text \<open>
-  The only ways that a call changes the state. \<open>java_put\<close>: if the node has started and the condition holds the node's
+  The only ways that a call changes the state. \<open>java_put\<close>: if the node is running (it has started, and is not starting up)
+  and the condition holds the node's
   in-memory state is replaced and the messages are added to the messages set. Otherwise nothing
   changes: this is a call that \<open>CoordinationState\<close> rejects with a
   \<open>CoordinationStateRejectedException\<close>. A master-eligible node's persisted state writes through
@@ -284,7 +255,7 @@ text \<open>
 definition java_put ::
   "java_state \<Rightarrow> node \<Rightarrow> bool \<Rightarrow> node_memory_state \<Rightarrow> message set \<Rightarrow> java_state" where
   "java_put state node condition new_node_memory_state new_messages =
-    (if java_started state node \<and> condition
+    (if java_running state node \<and> condition
      then (java_set
                state
                node
@@ -296,21 +267,21 @@ definition java_put ::
      else state)"
 
 lemma java_put_changed:
-  "java_put state node condition new_node_memory_state new_messages \<noteq> state \<Longrightarrow> java_started state node
+  "java_put state node condition new_node_memory_state new_messages \<noteq> state \<Longrightarrow> java_running state node
                                                                               \<and> condition"
-  by (cases "java_started state node \<and> condition") (simp_all add: java_put_def)
+  by (cases "java_running state node \<and> condition") (simp_all add: java_put_def)
 
 definition java_persist ::
   "java_state \<Rightarrow> node \<Rightarrow> bool \<Rightarrow> node_memory_state \<Rightarrow> on_disk_state \<Rightarrow> java_state" where
   "java_persist state node condition new_node_memory_state new_on_disk_state =
-    (if java_started state node \<and> condition
+    (if java_running state node \<and> condition
      then java_set state node new_on_disk_state new_node_memory_state
      else state)"
 
 lemma java_persist_changed:
   "java_persist state node condition new_node_memory_state new_on_disk_state \<noteq> state \<Longrightarrow>
-    java_started state node \<and> condition"
-  by (cases "java_started state node \<and> condition") (simp_all add: java_persist_def)
+    java_running state node \<and> condition"
+  by (cases "java_running state node \<and> condition") (simp_all add: java_persist_def)
 
 text \<open>
   Initially no node has started.
@@ -503,14 +474,20 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    empty state and no state are read in the same way.)
 
    Any other node creates a LucenePersistedState, whose constructor writes the state that it read to every path, one path
-   at a time, and the node is not started until it has written them all. A node that has already started does this in the
+   at a time, and the node is not running until it has written them all. A node that has already started does this in the
    steps of a write (Java_Writer_prepareCommit, Java_Writer_completeCommit and Java_Writer_completeCommit_fails), with the paths
-   that it is started with as the paths that the writer has still to reach (writer_paths): each step writes one path, and java_call
-   below is what the node does when the last of them returns, when every one of those paths has been written. If a write fails,
-   then the start throws, the node does not start, and it does nothing until it is started again: the paths that were reached
-   hold the disk that was read, and the others hold what they held. A node that has never started reads an empty disk, and
-   its start writes nothing, for the same reason as the empty state of a coordinating-only node: a failure while writing an
-   empty state to some paths leaves them as good as empty. (The contract of a restart accounts for this, see restart_paths_ok.) *)
+   that it is started with as the paths that the writer has still to reach (writer_paths): each step writes one path.
+   The first step (Java_Writer_prepareCommit) is the restart of the process, so it makes the node Starting (java_to_starting): its
+   previous incarnation, with its in-memory state, is gone, and the node is not running, which is to say that none of its calls
+   does anything (java_put and java_persist), because the transport does not deliver to it and the Coordinator has not started.
+   What it keeps is what its paths hold, the disk that its previous incarnation acknowledged, and that incarnation's ephemeral ID,
+   which is dead, so a message that is addressed to it is delivered to no one. java_call below is what happens when
+   the last write returns, when every one of those paths has been written: the node is Started, with the in-memory state that it
+   read, and its new ephemeral ID, which nothing could have addressed before then. If a write fails, then the start throws, the
+   node stays Starting, and does nothing until it is started again: the paths that were reached hold the disk that was read, and the
+   others hold what they held. A node that has never started reads an empty disk, and its start writes nothing, for the same reason
+   as the empty state of a coordinating-only node: a failure while writing an empty state to some paths leaves them as good as
+   empty. (The contract of a restart accounts for this, see restart_paths_ok.) *)
 | "java_call state (Java_GatewayMetaState_start node new_role paths disk) =
     (if java_decommissioned state node
      then state
@@ -556,9 +533,8 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    drops the write, and reads the paths that it is given. A path that the write had reached holds the disk that the
    write was making, which is a disk that a restart may read (ahead_ok), and the abstract node catches up with it
    if it does, as it does with the disk of a node that is not master-eligible. The model does not replay the
-   call. A restart that is itself a write is dropped in the same way by the next restart, and the node does nothing
-   while it is writing, or after the write has failed, because it is not running: unlike a failed write of a node that is running,
-   it does not go on with its calls. *)
+   call. A restart that is itself a write is dropped in the same way by the next restart: a node that is Starting is
+   not running, so unlike a failed write of a node that is running, it does not go on with its calls. *)
 | "java_call state (Java_Writer_prepareCommit action) =
     (let node = action_node action
      in if write_action action
@@ -570,6 +546,8 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
                  \<and> java_call state action \<noteq> state))
         then (if writer_paths state action = {}
               then java_with_write (java_call state action) node None {} False
+              else if is_start action
+              then java_to_starting state node action (writer_paths state action)
               else java_with_write state node (Some action) (writer_paths state action) False)
         else state)"
 | "java_call state (Java_Writer_completeCommit action path) =

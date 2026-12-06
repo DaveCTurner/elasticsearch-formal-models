@@ -25,7 +25,7 @@ lemma publish_request_simulation:
                                                            new_value))
                                      next_abstract_state
                                \<and> publications_sent next_abstract_state = publications_sent abstract_state"
-proof (cases "java_started state node")
+proof (cases "java_running state node")
   case False
   then show ?thesis by (intro exI[of _ abstract_state]) (simp add: Let_def java_put_def link)
 next

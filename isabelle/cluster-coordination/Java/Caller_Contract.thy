@@ -158,8 +158,9 @@ text \<open>
   does nothing else while it is writing, apart from failing (\<open>Java_Writer_completeCommit_fails\<close>) and restarting
   (\<open>Java_GatewayMetaState_start\<close>), which may happen in any state and has the contract \<open>restart_contract\<close>, except that
   the node goes on with its other calls while its worker writes, which does not hold the mutex. The node's calls that do not
-  write go on after the writer has failed, except that a node whose start has failed is not running, and does nothing
-  until it is started again. The calls that write are only made through the steps, and the start of a node that cannot
+  write go on after the writer has failed. A node whose start is writing, or has failed, is starting up (\<open>Starting\<close>),
+  which is not running: none of its calls does anything (\<open>java_put\<close>, \<open>java_persist\<close>), so the contract has nothing to
+  say about them. The calls that write are only made through the steps, and the start of a node that cannot
   write, a coordinating-only node or one that has never started, is made in one step.
 
   The first step of a start, and a start in one step, must respect \<open>restart_contract\<close>, which is a condition on the paths
@@ -201,9 +202,8 @@ fun caller_contract ::
 | "caller_contract initial_configuration state action =
     (action_contract initial_configuration state action
      \<and> (java_pending state (action_node action) = None
-        \<or> (\<exists>pending. java_pending state (action_node action) = Some pending
-                     \<and> (worker_action pending
-                        \<or> (java_failed state (action_node action) \<and> \<not> is_start pending))))
+        \<or> java_failed state (action_node action)
+        \<or> (\<exists>pending. java_pending state (action_node action) = Some pending \<and> worker_action pending))
      \<and> \<not> (write_action action
           \<and> (node_role (java_memory (java_call state action) (action_node action)) = Master_Eligible
              \<or> java_disk (java_call state action) (action_node action) \<noteq> java_disk state (action_node action))))"

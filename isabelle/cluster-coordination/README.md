@@ -17,13 +17,20 @@ marks the writer as failed, and it then writes nothing until the node restarts. 
 change to Elasticsearch for this, which the comment at `java_call` in `Java/Model` describes: today
 the writer is replaced by a new one, which hides what the failed write left. A node whose write is
 pending (and whose writer holds the mutex) does nothing else, apart from failing and restarting, and a node whose write has failed goes
-on with the calls that do not write, except that a node whose start has failed is not running and does nothing until it is started again.
+on with the calls that do not write.
 A restart (`Java_GatewayMetaState_start node role paths disk`) is possible at any time,
 whatever the node was doing: it drops any write in progress and reads the paths that it is given. The action carries the
 `disk` that was read, which the contract says is the best copy (`load_best_on_disk_state`). A coordinating-only node writes nothing to
 its paths when it starts (until its first commit). Any other node that has started writes `disk` back to every path one at a time, in the steps of a write
 (`prepareCommit` with the paths that it starts with as those it has still to reach, `completeCommit`, and the call, which makes the node
 start, returns after the last), so a start can fail part way and leave some paths written, and a restart that follows reads them.
+The first step of such a start makes the node `Starting` (a `node_lifecycle` state, next to `Started`): the process has restarted, so its
+in-memory state is gone, and the lifecycle state keeps only the paths, the disk that the previous incarnation acknowledged and its (dead)
+ephemeral ID. A node that is starting up is not running (`java_running`): none of its calls does anything (`java_put` and `java_persist`
+reject them), because the transport does not deliver to it and the `Coordinator` has not started. It becomes `Started`, with the in-memory
+state that it read and its next ephemeral ID, when the last path has been written, and stays `Starting` if a write fails, until a restart.
+`java_memory` of a `Starting` node is that of a coordinating-only node that has read its acknowledged disk, which is what the link to the
+abstract model needs of it (`linked_to_starting`).
 The set of paths can change at a restart. It also catches the current term up to the greatest that any path holds, where
 Elasticsearch today throws a `CorruptStateException` (a change to `loadBestOnDiskState`, described at
 `restart_read`). A path can hold a copy that is ahead of the node's acknowledged disk, if a write of the node left it: a vote, the

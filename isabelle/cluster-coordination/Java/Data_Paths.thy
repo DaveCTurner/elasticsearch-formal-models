@@ -447,6 +447,10 @@ proof
   qed
 qed
 
+lemma copies_finite_to_starting[simp]:
+  "copies_finite (java_to_starting state node action remaining) = copies_finite state"
+  by (simp add: copies_finite_def)
+
 lemma copies_finite_with_write:
   "copies_finite state \<Longrightarrow> copies_finite (java_with_write state node pending remaining failed)"
   by (simp add: copies_finite_def)

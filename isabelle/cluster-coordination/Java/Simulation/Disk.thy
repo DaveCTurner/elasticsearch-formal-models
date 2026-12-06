@@ -901,7 +901,8 @@ next
     and off: "\<not> election_won ?node_state" and args: "initial_position = last_accepted_position ?node_state" "initial_accepted_config = initial_configuration"
     "initial_committed_config = initial_configuration" "new_value = initial_value"
     by (simp_all add: Let_def)
-  have started: "java_started state node" by (rule java_started_of_role) (simp add: master)
+  have running: "java_running state node" by (rule java_running_of_role) (simp add: master)
+  then have started: "java_started state node" by simp
   then have alive: "\<not> java_decommissioned state node" by simp
   have call_result: "java_call state (Java_CoordinationState_setInitialState
                                           node
@@ -911,7 +912,7 @@ next
                                           initial_committed_config)
                      =
       (java_set state node (disk_of ?new_node_state) ?new_node_state)\<lparr>java_messages := java_messages state\<rparr>"
-    using cfg master started by (simp add: java_put_def)
+    using running cfg master started by (simp add: java_put_def)
   have node_linked: "node_link initial_configuration abstract_state node ?node_state" by (rule linkedD(1)[OF link alive master])
   have empty: "publications_accepted abstract_state node = []" "last_committed_configuration ?node_state = {}"
     using node_linkD(5)[OF node_linked cfg] by simp_all
@@ -1552,11 +1553,12 @@ next
   from True have data: "node_role ?memory_state = Data_Only"
     and no_term: "claimed_term ?memory_state = None" and no_state: "claimed_state ?memory_state = None" by simp_all
   have not_master: "node_role ?memory_state \<noteq> Master_Eligible" using data by simp
-  have started: "java_started state node" by (rule java_started_of_role) (simp add: data)
+  have running: "java_running state node" by (rule java_running_of_role) (simp add: data)
+  then have started: "java_started state node" by simp
   then have alive: "\<not> java_decommissioned state node" by simp
   obtain new_state where new_state_def: "new_state = java_call state (Java_AsyncPersistedState_doRun_claim node)" by simp
   have new_state_eq: "new_state = java_set state node (java_disk state node) (?new_memory_state)"
-    using True started new_state_def by (simp add: java_put_def Let_def)
+    using running True started new_state_def by (simp add: java_put_def Let_def)
   have memory_link_old: "memory_link abstract_state node ?memory_state" by (rule linkedD(6)[OF link alive data])
   have disk_link_old: "disk_link initial_configuration abstract_state node ?memory_state (java_disk state node)"
     by (rule linkedD(8)[OF link alive not_master])
@@ -1667,11 +1669,12 @@ next
   let ?new_disk = "(java_disk state node)\<lparr>disk_term := claimed\<rparr>"
   from True have data: "node_role ?memory_state = Data_Only" by simp
   have not_master: "node_role ?memory_state \<noteq> Master_Eligible" using data by simp
-  have started: "java_started state node" by (rule java_started_of_role) (simp add: data)
+  have running: "java_running state node" by (rule java_running_of_role) (simp add: data)
+  then have started: "java_started state node" by simp
   then have alive: "\<not> java_decommissioned state node" by simp
   obtain new_state where new_state_def: "new_state = java_call state (Java_AsyncPersistedState_doRun_setCurrentTerm node)" by simp
   have new_state_eq: "new_state = java_set state node ?new_disk ?new_memory_state"
-    using True claimed started new_state_def by (simp add: java_persist_def Let_def)
+    using running True claimed started new_state_def by (simp add: java_persist_def Let_def)
   have memory_link_old: "memory_link abstract_state node ?memory_state" by (rule linkedD(6)[OF link alive data])
   have disk_link_old: "disk_link initial_configuration abstract_state node ?memory_state (java_disk state node)"
     by (rule linkedD(8)[OF link alive not_master])
@@ -1789,11 +1792,12 @@ next
   \<rparr>"
   from True have data: "node_role ?memory_state = Data_Only" and no_term: "claimed_term ?memory_state = None" by simp_all
   have not_master: "node_role ?memory_state \<noteq> Master_Eligible" using data by simp
-  have started: "java_started state node" by (rule java_started_of_role) (simp add: data)
+  have running: "java_running state node" by (rule java_running_of_role) (simp add: data)
+  then have started: "java_started state node" by simp
   then have alive: "\<not> java_decommissioned state node" by simp
   obtain new_state where new_state_def: "new_state = java_call state (Java_AsyncPersistedState_doRun_setLastAcceptedState node)" by simp
   have new_state_eq: "new_state = java_set state node ?new_disk ?new_memory_state"
-    using True claimed started new_state_def by (simp add: java_persist_def Let_def)
+    using running True claimed started new_state_def by (simp add: java_persist_def Let_def)
   have memory_link_old: "memory_link abstract_state node ?memory_state" by (rule linkedD(6)[OF link alive data])
   have disk_link_old: "disk_link initial_configuration abstract_state node ?memory_state (java_disk state node)"
     by (rule linkedD(8)[OF link alive not_master])

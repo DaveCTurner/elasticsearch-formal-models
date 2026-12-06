@@ -1330,6 +1330,83 @@ text \<open>
   without changing its disk, preserves it.
 \<close>
 
+text \<open>
+  The link does not depend on the ephemeral ID of a node, except through the address of the master-eligible nodes (see
+  \<open>ephemeral_id_fields\<close>). So two states that differ only in the ephemeral IDs of nodes that are not master-eligible are linked
+  to the same abstract states.
+\<close>
+
+lemma linked_same_except_ephemeral:
+  fixes eph :: "node \<Rightarrow> nat"
+  assumes "java_messages first = java_messages second"
+    "\<And>n. java_decommissioned first n = java_decommissioned second n"
+    "\<And>n. java_disk first n = java_disk second n"
+    "\<And>n. java_memory first n = (java_memory second n)\<lparr>ephemeral_id := eph n\<rparr>"
+    "\<And>n. node_role (java_memory second n) = Master_Eligible \<Longrightarrow> eph n = java_ephemeral_id second n"
+  shows "linked initial_configuration first abstract_state
+         = linked initial_configuration second abstract_state"
+  unfolding linked_def using assms by simp
+
+text \<open>
+  A node that starts up again, which has no in-memory state, is linked in the same way as the node that has just started as a
+  coordinating-only node from the disk that it acknowledged: the paths and the disk are those of the node, and its role is
+  not master-eligible.
+\<close>
+
+lemma linked_to_starting:
+  assumes started: "java_started state node"
+  assumes "linked
+               initial_configuration
+               (java_start
+                    state
+                    node
+                    (java_disk state node)
+                    ((memory_of_disk Coordinating_Only (java_disk state node))\<lparr>ephemeral_id := ephemeral\<rparr>)
+                    paths)
+               abstract_state"
+  shows "linked initial_configuration (java_to_starting state node action remaining) abstract_state"
+proof -
+  let ?started = "java_start
+                      state
+                      node
+                      (java_disk state node)
+                      ((memory_of_disk Coordinating_Only (java_disk state node))\<lparr>ephemeral_id := ephemeral\<rparr>)
+                      paths"
+  have same: "java_memory (java_to_starting state node action remaining) node
+              = (memory_of_disk Coordinating_Only (java_disk state node))\<lparr>ephemeral_id := ephemeral_id (java_memory state node)\<rparr>"
+    "java_disk (java_to_starting state node action remaining) node = java_disk state node"
+    "\<not> java_decommissioned (java_to_starting state node action remaining) node"
+    using java_to_starting_same[OF started, of action remaining] by simp_all
+  have "linked initial_configuration (java_to_starting state node action remaining) abstract_state
+        = linked initial_configuration ?started abstract_state"
+  proof (rule linked_same_except_ephemeral
+             [where eph = "\<lambda>other. if other = node then ephemeral_id (java_memory state node)
+                                      else ephemeral_id (java_memory state other)"])
+    show "java_messages (java_to_starting state node action remaining) = java_messages ?started" by simp
+  next
+    fix n
+    show "java_decommissioned (java_to_starting state node action remaining) n = java_decommissioned ?started n"
+      using same by (cases "n = node") simp_all
+  next
+    fix n
+    show "java_disk (java_to_starting state node action remaining) n = java_disk ?started n"
+      using same by (cases "n = node") simp_all
+  next
+    fix n
+    show "java_memory (java_to_starting state node action remaining) n
+          = (java_memory ?started n)\<lparr>ephemeral_id := if n = node then ephemeral_id (java_memory state node)
+                                                         else ephemeral_id (java_memory state n)\<rparr>"
+      using same by (cases "n = node") simp_all
+  next
+    fix n
+    assume "node_role (java_memory ?started n) = Master_Eligible"
+    then show "(if n = node then ephemeral_id (java_memory state node) else ephemeral_id (java_memory state n))
+               = java_ephemeral_id ?started n"
+      by (cases "n = node") (simp_all add: memory_of_disk_def)
+  qed
+  with assms(2) show ?thesis by simp
+qed
+
 lemma linked_with_copies[simp]:
   "linked initial_configuration (java_with_copies other_state node copies) other_abstract
    = linked initial_configuration other_state other_abstract"
@@ -1953,7 +2030,7 @@ text \<open>
   \<open>java_put\<close> unfolded for a condition that fails, and one that holds.
 \<close>
 
-lemma java_put_rejected: "\<not> (java_started state node \<and> condition) \<Longrightarrow> java_put
+lemma java_put_rejected: "\<not> (java_running state node \<and> condition) \<Longrightarrow> java_put
                                                                         state
                                                                         node
                                                                         condition
@@ -1964,7 +2041,7 @@ lemma java_put_rejected: "\<not> (java_started state node \<and> condition) \<Lo
   unfolding java_put_def by (rule if_not_P)
 
 lemma java_put_accepted:
-  "java_started state node \<Longrightarrow> condition \<Longrightarrow> java_put
+  "java_running state node \<Longrightarrow> condition \<Longrightarrow> java_put
                                              state
                                              node
                                              condition
