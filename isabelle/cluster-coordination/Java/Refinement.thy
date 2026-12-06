@@ -360,6 +360,7 @@ theorem simulate_call:
   assumes contract: "caller_contract initial_configuration state action"
   assumes copies: "copies_ok initial_configuration state"
   assumes recorded: "recorded_ok state"
+  assumes writer: "writer_target_ok state"
   assumes finite_copies: "copies_finite state"
   shows "\<exists>next_abstract_state.
            abstract_moves initial_configuration abstract_state next_abstract_state
@@ -420,13 +421,13 @@ next
                              abstract_after"
       and sent_after: "publications_sent abstract_after = publications_sent abstract_state" by blast
     have result: "java_call state action = state
-                  \<or> java_call state action
-                    = java_with_write
-                          state
-                          (action_node inner)
-                          (Some inner)
-                          (writer_paths state inner)
-                          False
+                  \<or> (\<exists>target. java_call state action
+                      = java_with_write
+                            state
+                            (action_node inner)
+                            (Some (inner, target))
+                            (writer_paths state inner)
+                            False)
                   \<or> (is_start inner
                      \<and> java_started state (action_node inner)
                      \<and> java_call state action
@@ -439,11 +440,11 @@ next
       assume "java_call state action = state"
       then show ?thesis by (intro stutter) simp
     next
-      assume "java_call state action
+      assume "\<exists>target. java_call state action
               = java_with_write
                     state
                     (action_node inner)
-                    (Some inner)
+                    (Some (inner, target))
                     (writer_paths state inner)
                     False"
       then show ?thesis by (intro stutter) blast
@@ -544,7 +545,7 @@ next
                                   ((java_copies state (action_node inner))
                                    (path \<mapsto> java_disk (java_complete state inner) (action_node inner))))
                              (action_node inner)
-                             (Some inner)
+                             (Some (inner, java_disk (java_complete state inner) (action_node inner)))
                              remaining
                              False)
                   \<or> (\<exists>written recorded. java_call state action
@@ -560,7 +561,25 @@ next
                                   written)
                              (action_node inner)
                              recorded)"
-      using Java_Writer_completeCommit by (auto simp: Let_def split: if_splits)
+    proof (cases "java_pending state (action_node inner) = Some inner
+                  \<and> \<not> java_failed state (action_node inner)
+                  \<and> path \<in> java_remaining state (action_node inner)")
+      case False
+      then have "java_call state (Java_Writer_completeCommit inner path) = state" by (auto simp: Let_def)
+      then show ?thesis using Java_Writer_completeCommit by simp
+    next
+      case True
+      show ?thesis
+      proof (cases "java_remaining state (action_node inner) = {path}")
+        case is_last: True
+        show ?thesis
+          using complete_commit_last[OF writer _ _ _ is_last] True Java_Writer_completeCommit by blast
+      next
+        case not_last: False
+        show ?thesis
+          using complete_commit_more[OF writer _ _ _ not_last] True Java_Writer_completeCommit by blast
+      qed
+    qed
     from result show ?thesis
     proof (elim disjE exE)
       assume "java_call state action = state"
@@ -575,7 +594,7 @@ next
                          ((java_copies state (action_node inner))
                           (path \<mapsto> java_disk (java_complete state inner) (action_node inner))))
                     (action_node inner)
-                    (Some inner)
+                    (Some (inner, java_disk (java_complete state inner) (action_node inner)))
                     remaining
                     False"
       then have "linked initial_configuration (java_call state action) abstract_state" using link by simp
@@ -632,6 +651,7 @@ theorem java_invariants:
   assumes reach: "java_reachable initial_configuration state"
   shows "copies_ok initial_configuration state
          \<and> recorded_ok state
+         \<and> writer_target_ok state
          \<and> values_published state
          \<and> (\<exists>abstract_state. abstract_model.abstract_reachable initial_configuration abstract_state
                              \<and> linked initial_configuration state abstract_state)
@@ -640,12 +660,14 @@ theorem java_invariants:
 proof (induction rule: java_reachable.induct)
   case init
   show ?case
-    by (intro conjI copies_ok_initial recorded_ok_java_initial values_published_initial copies_finite_java_initial
+    by (intro conjI copies_ok_initial recorded_ok_java_initial writer_target_ok_initial values_published_initial
+              copies_finite_java_initial
               exI[of _ "abstract_model.bootstrapped initial_configuration"])
        (rule abstract_model.abstract_reachable.boot[OF init.hyps(2)], rule linked_initial)
 next
   case (advance state action)
-  then obtain abstract_state where inv: "copies_ok initial_configuration state" "recorded_ok state" "values_published state"
+  then obtain abstract_state where inv: "copies_ok initial_configuration state" "recorded_ok state" "writer_target_ok state"
+    "values_published state"
     and abstract_state: "abstract_model.abstract_reachable initial_configuration abstract_state"
     "linked initial_configuration state abstract_state"
     and finite_inv: "copies_finite state" by blast
@@ -666,21 +688,23 @@ next
     by (rule copies_ok_call[OF contract])
   have recorded_next: "recorded_ok (java_call state action)"
     by (rule recorded_ok_call[OF contract])
+  have writer_next: "writer_target_ok (java_call state action)"
+    by (rule writer_target_ok_call[OF contract])
   have values_next: "values_published (java_call state action)"
-    by (rule values_published_call[OF inv(3) contract inv(1) inv(2) finite_inv])
+    by (rule values_published_call[OF inv(4) contract inv(1) inv(2) inv(3) finite_inv])
   show ?case
   proof (cases "java_call state action = state")
     case True
     then show ?thesis using inv abstract_state finite_inv by (intro conjI) (simp_all, blast)
   next
     case False
-    from simulate_call[OF contract[rule_format, OF False] inv(1) inv(2) finite_inv]
+    from simulate_call[OF contract[rule_format, OF False] inv(1) inv(2) inv(3) finite_inv]
     obtain next_abstract_state where
       step: "abstract_moves initial_configuration abstract_state next_abstract_state"
       and link: "linked initial_configuration (java_call state action) next_abstract_state" by blast
     have "abstract_model.abstract_reachable initial_configuration next_abstract_state"
       using abstract_state(1) step by (rule abstract_moves_reachable)
-    with link show ?thesis using copies_next recorded_next values_next finite_next by blast
+    with link show ?thesis using copies_next recorded_next writer_next values_next finite_next by blast
   qed
 qed
 
@@ -703,6 +727,11 @@ theorem java_recorded_ok:
 theorem java_copies_finite:
   assumes reach: "java_reachable initial_configuration state"
   shows "copies_finite state"
+  using java_invariants[OF reach] by blast
+
+theorem java_writer_target_ok:
+  assumes reach: "java_reachable initial_configuration state"
+  shows "writer_target_ok state"
   using java_invariants[OF reach] by blast
 
 theorem java_values_published:

@@ -843,6 +843,7 @@ lemma values_published_call:
                                                           action"
   assumes copies: "copies_ok initial_configuration state"
   assumes recorded: "recorded_ok state"
+  assumes writer: "writer_target_ok state"
   assumes finite_copies: "copies_finite state"
   shows "values_published (java_call state action)"
 proof (cases "write_step action")
@@ -882,13 +883,13 @@ next
                                   False)"
         by (rule values_published_return[OF ok inner_write inner_contract copies finite_copies])
       moreover have "java_call state action = state
-                     \<or> java_call state action
-                       = java_with_write
-                             state
-                             (action_node inner)
-                             (Some inner)
-                             (writer_paths state inner)
-                             False
+                     \<or> (\<exists>target. java_call state action
+                         = java_with_write
+                               state
+                               (action_node inner)
+                               (Some (inner, target))
+                               (writer_paths state inner)
+                               False)
                      \<or> (is_start inner
                         \<and> java_started state (action_node inner)
                         \<and> java_call state action
@@ -918,15 +919,14 @@ next
                                   False)"
         by (rule values_published_complete[OF ok inner_write inner_contract started copies finite_copies])
       moreover have "java_call state action = state
-                     \<or> (\<exists>pending remaining.
-                          java_call state action
+                     \<or> (\<exists>remaining. java_call state action
                           = java_with_write
                                 (java_with_copies
                                      state
                                      (action_node inner)
                                      ((java_copies state (action_node inner))(path \<mapsto> java_disk (java_complete state inner) (action_node inner))))
                                 (action_node inner)
-                                (Some inner)
+                                (Some (inner, java_disk (java_complete state inner) (action_node inner)))
                                 remaining
                                 False)
                      \<or> (\<exists>copies recorded. java_call state action
@@ -942,7 +942,25 @@ next
                                      copies)
                                 (action_node inner)
                                 recorded)"
-        using Java_Writer_completeCommit by (auto simp: Let_def split: if_splits)
+      proof (cases "java_pending state (action_node inner) = Some inner
+                    \<and> \<not> java_failed state (action_node inner)
+                    \<and> path \<in> java_remaining state (action_node inner)")
+        case False
+        then have "java_call state (Java_Writer_completeCommit inner path) = state" by (auto simp: Let_def)
+        then show ?thesis using Java_Writer_completeCommit by simp
+      next
+        case True
+        show ?thesis
+        proof (cases "java_remaining state (action_node inner) = {path}")
+          case last: True
+          show ?thesis
+            using complete_commit_last[OF writer _ _ _ last] True Java_Writer_completeCommit by blast
+        next
+          case more: False
+          show ?thesis
+            using complete_commit_more[OF writer _ _ _ more] True Java_Writer_completeCommit by blast
+        qed
+      qed
       ultimately show ?thesis using ok by auto
     next
       case (Java_Writer_completeCommit_fails inner)

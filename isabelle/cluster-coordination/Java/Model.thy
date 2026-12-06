@@ -531,14 +531,17 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
    does not follow it. Java_Writer_prepareCommit is the point after which the call is committing. The writer then
    completes the commit on the paths one at a time (Java_Writer_completeCommit), and the model lets it take them in any order.
    Like the writer, it keeps the paths that it has still to write (java_remaining): it starts with the active paths of
-   the node, and each write takes one out. When none is left the call returns, and does what the call
-   does, which includes the messages that it returns. Nothing checks what the paths hold: that every path has been
+   the node, and each write takes one out. It also keeps the disk that it is writing, the target, which is the disk that
+   the call persists (the disk of the call, computed by the first step, before anything has been written): every step
+   writes this stored disk to its path, and does not compute it again. When none is left the call returns, and does what the call
+   does, which includes the messages that it returns, and the disk that the node persists becomes the target. Nothing checks what the paths hold: that every path has been
    written is what an empty set of remaining paths says. The last step also sets the recorded paths of the node
    (paths_recorded): the path that it writes, and the active paths that hold the disk that the call has written, which
    is every active path, since every one of them has been written. The model computes the set from what the paths hold,
    rather than taking the active paths, so that it does not need an invariant about the progress of a write. While the call is writing it holds the mutex, and the node does nothing
    else. The node's disk, which is the one that it has persisted, and its in-memory state do not change until
-   the call returns. The call is only a call of the node that the paths belong to and that changes its state.
+   the call returns (so the target is the disk that the call computes when it returns: writer_target_ok in Caller_Contract
+   says this of every reachable state). The call is only a call of the node that the paths belong to and that changes its state.
 
    If completing a commit fails then the writer throws an IOError, having written some paths and not others
    (Java_Writer_completeCommit_fails). The call does not return, so it persists nothing and sends no message, and its in-memory
@@ -579,19 +582,29 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
               then java_with_write (java_call state action) node None {} False
               else if is_start action
               then java_to_starting state node action (writer_paths state action)
-              else java_with_write state node (Some action) (writer_paths state action) False)
+              else java_with_write
+                       state
+                       node
+                       (Some (action, java_disk (java_call state action) node))
+                       (writer_paths state action)
+                       False)
         else state)"
 | "java_call state (Java_Writer_completeCommit action path) =
     (let node = action_node action;
          completed = java_completed (java_call state action) state action;
-         target = java_disk completed node
+         target = the (java_target state node)
      in if java_pending state node = Some action
            \<and> \<not> java_failed state node
            \<and> path \<in> java_remaining state node
         then (if java_remaining state node = {path}
               then java_with_recorded
                        (java_with_copies
-                            (java_with_write completed node None {} False)
+                            (java_with_write
+                                 (java_with_disk completed node target)
+                                 node
+                                 None
+                                 {}
+                                 False)
                             node
                             ((java_copies completed node)(path := Some target)))
                        node
@@ -607,14 +620,14 @@ fun java_call :: "java_state \<Rightarrow> java_action \<Rightarrow> java_state"
               else java_with_write
                        (java_with_copies state node ((java_copies state node)(path := Some target)))
                        node
-                       (Some action)
+                       (Some (action, target))
                        (java_remaining state node - {path})
                        False)
         else state)"
 | "java_call state (Java_Writer_completeCommit_fails action) =
     (let node = action_node action
      in if java_pending state node = Some action \<and> \<not> java_failed state node
-        then java_with_write state node (Some action) (java_remaining state node) True
+        then java_with_write state node (java_writing state node) (java_remaining state node) True
         else state)"
 | "java_call state (Java_Decommission node) = state\<lparr>java_node := (java_node state)(node := Decommissioned)\<rparr>"
 (* The worker of an AsyncPersistedState runs one task (doRun) at a time, on a single thread. The task

@@ -307,7 +307,9 @@ text \<open>
   \<open>paths_recorded\<close>, the paths that held the disk of the node when its last write completed (the paths of the last
   successful start or write: every path that was active then holds a copy that is not below what the node
   persisted, so a restart that is given at least one of them does not lose it, \<open>restart_paths_ok\<close>); and
-  \<open>paths_pending\<close>, the call whose write to those paths is in progress, if there is one, with \<open>paths_remaining\<close>,
+  \<open>paths_pending\<close>, the call whose write to those paths is in progress, if there is one, together with the disk
+  that the write is making (the target, which the \<open>Writer\<close> holds while it writes: every path that the write reaches gets
+  it, and the node persists it when the call returns), with \<open>paths_remaining\<close>,
   the active paths that the write has not reached yet (the paths that \<open>Writer.commit\<close> has still to complete the commit
   on: each write removes one, and the call returns when none is left); and \<open>paths_failed\<close>, whether that write has
   failed, after which the node writes nothing until it restarts.
@@ -334,7 +336,7 @@ record node_paths =
   paths_copies :: path_store
   paths_active :: "data_path set"
   paths_recorded :: "data_path set"
-  paths_pending :: "java_action option"
+  paths_pending :: "(java_action \<times> on_disk_state) option"
   paths_remaining :: "data_path set"
   paths_failed :: bool
 
