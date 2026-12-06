@@ -85,7 +85,7 @@ not reached (all of them, with no write pending) holds exactly the persisted dis
 persisted disk is a greatest lower bound of the recorded copies (`persisted_derived`, `glb_of_paths`: below every one in rank and term,
 and equal to the copy of some recorded path). The greatest lower bound is unique up to a tie: `glb_tie` shows that two of them agree in
 rank, term, configurations and normalized position, and are equal unless the disk is stale, where only `disk_value` and the unnormalized
-position at term zero can differ (`derived_disk` picks one). For the other started nodes (starting up, or coordinating-only) the persisted
+position at term zero can differ (`derived_disk` picks one). `stale_tie` (`Java/Data_Paths`) names this relation; the invariant `stale_copies_ok` (every stale copy on any path claims a position and value and is well-formed; proved by `stale_copies_ok_call` in `Java/Copies`, a conjunct of `java_invariants`) makes any two greatest lower bounds a stale tie (`glb_stale_tie`), and `ahead_any`, `ahead_ok`, `disk_step`, `start_target` and `recorded_holds` do not distinguish the members of a tie (`ahead_base_stale_tie` and the lemmas after it); `java_derived_disk_tie` says that the derived disk and the persisted disk are a stale tie. For the other started nodes (starting up, or coordinating-only) the persisted
 disk is only a lower bound of the recorded copies (`derived_not_below`); the derived disk is the target of the pending write when the write
 has reached every recorded path (`java_derived_covered`).
 

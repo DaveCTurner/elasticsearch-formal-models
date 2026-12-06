@@ -963,6 +963,54 @@ next
 qed
 
 
+text \<open>
+  \<^bold>\<open>The stale copies are claims (\<open>stale_copies_ok\<close>).\<close> The copies of the paths change only in the steps of a write (a path takes the target of
+  the write). Every other call leaves them as they were (a decommissioned node has none), and sends more messages, which keep a claimed
+  pair claimed (\<open>stale_copy_ok_mono\<close>). A step of a write takes the target, which is ahead of the disk that the node persisted and well-formed
+  (\<open>write_target_complete\<close>); if it is stale it claims a pair, because the persisted disk does (\<open>values_published\<close>) and
+  \<open>ahead_any_stale_claim\<close>.
+\<close>
+
+lemma stale_copies_ok_sub:
+  assumes ok: "stale_copies_ok state"
+  assumes messages: "java_messages state \<subseteq> java_messages next_state"
+  assumes copies: "\<And>node path copy. java_copies next_state node path = Some copy \<Longrightarrow>
+                     java_copies state node path = Some copy
+                     \<or> stale_copy_ok (java_messages next_state) copy"
+  shows "stale_copies_ok next_state"
+  unfolding stale_copies_ok_def
+proof (intro allI impI)
+  fix node path copy
+  assume copy: "java_copies next_state node path = Some copy"
+  from copies[OF copy] show "stale_copy_ok (java_messages next_state) copy"
+  proof
+    assume "java_copies state node path = Some copy"
+    then show ?thesis using ok messages stale_copy_ok_mono unfolding stale_copies_ok_def by blast
+  qed blast
+qed
+
+lemma java_set_copies: "java_copies (java_set state node disk memory) other = java_copies state other"
+  by (cases "other = node"; cases "java_node state node")
+     (simp_all add: java_set_def java_copies_def)
+
+lemma java_start_copies: "java_copies (java_start state node disk memory paths recorded) other = java_copies state other"
+  by (cases "other = node"; cases "java_node state node")
+     (simp_all add: java_start_def java_copies_def)
+
+lemma copies_decommissioned:
+  "java_copies (state\<lparr>java_node := (java_node state)(node := Decommissioned)\<rparr>) other
+   = (if other = node then (\<lambda>_. None) else java_copies state other)"
+  by (simp add: java_copies_def)
+
+lemma copies_call_frame:
+  assumes "\<And>inner path. action \<noteq> Java_Writer_completeCommit inner path"
+  assumes "java_copies (java_call state action) node path = Some copy"
+  shows "java_copies state node path = Some copy"
+  using assms
+  by (cases action)
+     (auto simp: Let_def java_put_def java_persist_def java_set_copies java_start_copies copies_decommissioned
+           split: option.splits prod.splits if_splits)
+
 locale copies_state = simulation +
   assumes copies: "copies_ok initial_configuration state"
   assumes recorded: "recorded_ok state"
@@ -971,6 +1019,7 @@ locale copies_state = simulation +
   assumes finite_copies: "copies_finite state"
   assumes published: "values_published state"
   assumes derived: "derived_ok state"
+  assumes stale: "stale_copies_ok state"
   assumes nonstale: "initial_configuration \<noteq> stale_config"
 
 context copies_state
@@ -4249,6 +4298,135 @@ next
         using derived_ok_fails[OF derived] derived
         by (auto simp: Let_def java_pending_started split: if_splits)
     qed
+  qed
+qed
+
+
+lemma stale_copies_ok_write_path:
+  assumes wa: "write_action action" "action_contract initial_configuration state action"
+  shows "stale_copies_ok (java_call state (Java_Writer_completeCommit action path))"
+proof -
+  let ?node = "action_node action"
+  let ?target = "java_disk (java_complete state action) ?node"
+  show ?thesis
+  proof (cases "java_pending state ?node = Some action
+                \<and> \<not> java_failed state ?node
+                \<and> path \<in> java_remaining state ?node")
+    case False
+    then have "java_call state (Java_Writer_completeCommit action path) = state" by (auto simp: Let_def)
+    then show ?thesis using stale by simp
+  next
+    case True
+    then have pending: "java_pending state ?node = Some action" by simp
+    have nf: "\<not> java_failed state ?node" and pa: "path \<in> java_remaining state ?node" using True by simp_all
+    have started: "java_started state ?node" by (rule java_pending_started) (simp add: pending)
+    have target: "ahead_ok initial_configuration (java_messages state) (java_disk state ?node) ?target"
+      and target_wf: "disk_wf ?target"
+      using write_target_complete[OF wa(1,2) started] by blast+
+    have target_ok: "stale_copy_ok (java_messages state) ?target"
+      unfolding stale_copy_ok_def
+    proof (intro impI conjI)
+      assume stale_target: "disk_accepted_configuration ?target = stale_config"
+      show "claim_pair (java_messages state) (disk_position ?target) (disk_value ?target)"
+        by (rule ahead_any_stale_claim[OF nonstale ahead_ok_ahead_any[OF target] stale_target held[OF started]])
+      show "disk_wf ?target" by (rule target_wf)
+    qed
+    have messages_mono: "java_messages state \<subseteq> java_messages (java_call state (Java_Writer_completeCommit action path))"
+      by (rule call_messages_mono)
+    show ?thesis
+    proof (cases "java_remaining state ?node = {path}")
+      case more: False
+      have call: "java_call state (Java_Writer_completeCommit action path)
+                  = java_with_write
+                      (java_with_copies state ?node ((java_copies state ?node)(path := Some ?target)))
+                      ?node (Some (action, ?target)) (java_remaining state ?node - {path}) False"
+        using complete_commit_more[OF writer pending nf pa more] by simp
+      show ?thesis
+      proof (rule stale_copies_ok_sub[OF stale])
+        show "java_messages state \<subseteq> java_messages (java_call state (Java_Writer_completeCommit action path))"
+          by (rule messages_mono)
+      next
+        fix node other_path copy
+        assume "java_copies
+                    (java_call state (Java_Writer_completeCommit action path))
+                    node
+                    other_path
+                =
+                 Some copy"
+        then show "java_copies state node other_path = Some copy
+                   \<or> stale_copy_ok (java_messages (java_call state (Java_Writer_completeCommit action path))) copy"
+          using call started target_ok messages_mono stale_copy_ok_mono
+          by (cases "node = ?node"; cases "other_path = path") auto
+      qed
+    next
+      case last: True
+      let ?returned = "java_with_write (java_complete state action) ?node None {} False"
+      obtain recorded where call: "java_call state (Java_Writer_completeCommit action path)
+                  = java_with_recorded
+                        (java_with_copies ?returned ?node ((java_copies ?returned ?node)(path := Some (java_disk ?returned ?node))))
+                        ?node
+                        recorded"
+        using complete_commit_last[OF writer pending nf pa last] by simp
+      have completed_started: "java_started (java_complete state action) ?node"
+        by (rule java_complete_write_started[OF wa(1) started started])
+      have completed_copies: "java_copies (java_complete state action) ?node = java_copies state ?node"
+        using java_complete_node[OF wa(1,2) started] by simp
+      have others: "\<And>other. other \<noteq> ?node \<Longrightarrow> java_node (java_complete state action) other = java_node state other"
+        by (rule java_complete_other[OF wa(1)])
+      show ?thesis
+      proof (rule stale_copies_ok_sub[OF stale])
+        show "java_messages state \<subseteq> java_messages (java_call state (Java_Writer_completeCommit action path))"
+          by (rule messages_mono)
+      next
+        fix node other_path copy
+        assume copy: "java_copies
+                          (java_call state (Java_Writer_completeCommit action path))
+                          node
+                          other_path
+                      =
+                       Some copy"
+        show "java_copies state node other_path = Some copy
+              \<or> stale_copy_ok (java_messages (java_call state (Java_Writer_completeCommit action path))) copy"
+        proof (cases "node = ?node")
+          case True
+          then show ?thesis
+            using copy call completed_started completed_copies target_ok messages_mono stale_copy_ok_mono
+            by (cases "other_path = path") auto
+        next
+          case False
+          have "java_copies (java_complete state action) node = java_copies state node"
+            using java_node_fields(2)[OF others[OF False]] .
+          then show ?thesis using copy call False by (auto simp: java_node_with_recorded java_node_with_copies java_node_with_write java_copies_def)
+        qed
+      qed
+    qed
+  qed
+qed
+
+theorem stale_copies_ok_call:
+  assumes contract: "java_call state action \<noteq> state \<longrightarrow> caller_contract
+                                                          initial_configuration
+                                                          state
+                                                          action"
+  shows "stale_copies_ok (java_call state action)"
+proof (cases "java_call state action = state")
+  case True
+  then show ?thesis using stale by simp
+next
+  case changed: False
+  with contract have cc: "caller_contract initial_configuration state action" by simp
+  show ?thesis
+  proof (cases "\<exists>inner path. action = Java_Writer_completeCommit inner path")
+    case True
+    then obtain inner path where action: "action = Java_Writer_completeCommit inner path" by blast
+    then have wa: "write_action inner" and ac: "action_contract initial_configuration state inner"
+      using cc by simp_all
+    show ?thesis unfolding action by (rule stale_copies_ok_write_path[OF wa ac])
+  next
+    case False
+    then have notcc: "\<And>inner path. action \<noteq> Java_Writer_completeCommit inner path" by blast
+    show ?thesis
+      by (rule stale_copies_ok_sub[OF stale call_messages_mono]) (use copies_call_frame[OF notcc] in blast) 
   qed
 qed
 

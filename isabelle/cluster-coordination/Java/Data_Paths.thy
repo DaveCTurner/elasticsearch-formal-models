@@ -891,12 +891,21 @@ qed
 
 text \<open>
   \<^bold>\<open>The canonical choice for ties.\<close> \<open>derived_disk store paths\<close> is some greatest lower bound of the copies on \<open>paths\<close>, chosen by
-  Hilbert's choice, and the empty disk if there is none. A later definition of \<open>java_disk\<close> from the copies can use it
-  (with \<open>paths_recorded\<close> for \<open>paths\<close>). By \<open>glb_tie\<close> the result agrees with the stored persisted disk in
-  rank, term, configurations and normalized position, and is equal to it unless the disk is stale, in which case \<open>disk_value\<close> and the
-  unnormalized position at term zero can differ. Nothing reads these of a stale disk. (Taking the choice by a fixed
-  order of the paths would make the result a function of the copies and the order of the paths; Hilbert's choice makes it a
-  function of the copies and the set of paths, which is all that the invariants of a node mention.)
+  Hilbert's choice (\<open>SOME\<close>), and the empty disk if there is none. A later definition of \<open>java_disk\<close> from the copies can use it
+  (with \<open>paths_recorded\<close> for \<open>paths\<close>).
+
+  \<^bold>\<open>How it is canonicalised, and why no use depends on the choice.\<close> The choice is not canonical: it is a function of the copies and the \<^emph>\<open>set\<close>
+  of paths (not of an order of the paths, which a fixed choice would add), and among the greatest lower bounds it picks an arbitrary one. What
+  is canonical is the \<^emph>\<open>class\<close> of the result. Any two greatest lower bounds are a \<open>stale_tie\<close> (\<open>glb_stale_tie\<close>, \<open>derived_disk_stale_tie\<close>, given
+  \<open>stale_copies_ok\<close> of the copies): they have the same rank, term, configurations and normalized position, and they are equal unless the
+  disk is stale, in which case \<open>disk_value\<close> and the unnormalized position at term zero can differ, and both claim their pair and are
+  well-formed. Every use of the persisted disk that the model makes is insensitive to a stale tie: the order of copies, the term,
+  \<open>recorded_holds\<close> (\<open>recorded_holds_stale_tie\<close>), the legitimacy of a copy (\<open>copy_legit_stale_tie\<close>, \<open>ahead_any_stale_tie\<close>), the targets of a
+  write and of a start (\<open>ahead_ok_stale_tie\<close>, \<open>start_target_stale_tie\<close>), and the steps of a node (\<open>disk_step_stale_tie\<close>); the link reads
+  only terms and normalized positions and, for a stale disk, nothing else (the claim and the well-formedness are what the link needs of a stale
+  disk, and a tie has them: \<open>stale_tie\<close>). In particular the comparison of the publish case of \<open>ahead_base\<close> is not changed by a tie
+  (\<open>position_less_tie\<close>). No statement of the model distinguishes the members of a class, so a proof that depends on the class holds
+  for the result of the choice.
 \<close>
 
 definition derived_disk :: "path_store \<Rightarrow> data_path set \<Rightarrow> on_disk_state" where
@@ -909,6 +918,305 @@ lemma derived_disk_glb:
 proof -
   have "\<exists>disk. glb_of_paths store paths disk" using assms by blast
   then show ?thesis unfolding derived_disk_def by (simp add: someI_ex)
+qed
+
+section \<open>Stale ties: disks that the model cannot tell apart\<close>
+
+text \<open>
+  \<^bold>\<open>What a tie is.\<close> Two greatest lower bounds of the copies of a set of paths (\<open>glb_of_paths\<close>) have the same rank and the same term. By
+  \<open>glb_tie\<close> they then agree in the configurations and in the normalized position, and they are equal unless the disk is stale. Two stale
+  disks can differ in \<open>disk_value\<close> and in the unnormalized position at term zero (a stale write takes the position and the value of a
+  claimed state, whose normalized position is all that the order of copies reads). \<open>stale_tie messages first second\<close> says that
+  \<open>first\<close> and \<open>second\<close> are such disks: the same rank, term, configurations and normalized position; if they are stale, both are
+  well-formed (\<open>disk_wf\<close>) and both hold a position and a value that a worker could claim (\<open>claim_pair\<close>); and if they are not stale,
+  they are equal. It is symmetric and reflexive on a disk that is \<open>stale_copy_ok\<close>.
+
+  \<^bold>\<open>The invariant for the copies.\<close> \<open>stale_copy_ok messages copy\<close> says that a copy with the stale marker as its accepted configuration is
+  well-formed and claims a pair of position and value. \<open>stale_copies_ok\<close> says it of every copy that any path of any node holds. It is
+  proved of every reachable state in \<open>Copies\<close> (\<open>stale_copies_ok_call\<close>), and it is a conjunct of \<open>java_invariants\<close>. It is a separate invariant from
+  \<open>copies_ok\<close>, as \<open>recorded_ok\<close> is, because a copy can be below the persisted disk and then \<open>copies_ok\<close> says nothing of it, but a later
+  derived disk can be that copy.
+\<close>
+
+definition stale_copy_ok :: "message set \<Rightarrow> on_disk_state \<Rightarrow> bool" where
+  "stale_copy_ok messages copy \<longleftrightarrow>
+    (disk_accepted_configuration copy = stale_config \<longrightarrow>
+       claim_pair messages (disk_position copy) (disk_value copy) \<and> disk_wf copy)"
+
+definition stale_copies_ok :: "java_state \<Rightarrow> bool" where
+  "stale_copies_ok state \<longleftrightarrow>
+    (\<forall>node path copy. java_copies state node path = Some copy \<longrightarrow> stale_copy_ok (java_messages state) copy)"
+
+definition stale_tie :: "message set \<Rightarrow> on_disk_state \<Rightarrow> on_disk_state \<Rightarrow> bool" where
+  "stale_tie messages first second \<longleftrightarrow>
+    on_disk_state_order first = on_disk_state_order second
+    \<and> disk_term first = disk_term second
+    \<and> disk_accepted_configuration first = disk_accepted_configuration second
+    \<and> disk_committed_configuration first = disk_committed_configuration second
+    \<and> normalized (disk_position first) = normalized (disk_position second)
+    \<and> (disk_accepted_configuration first = stale_config \<longrightarrow>
+         claim_pair messages (disk_position first) (disk_value first)
+         \<and> claim_pair messages (disk_position second) (disk_value second)
+         \<and> disk_wf first
+         \<and> disk_wf second)
+    \<and> (disk_accepted_configuration first \<noteq> stale_config \<longrightarrow> first = second)"
+
+lemma stale_tie_refl: "stale_copy_ok messages disk \<Longrightarrow> stale_tie messages disk disk"
+  unfolding stale_tie_def stale_copy_ok_def by blast
+
+lemma stale_tie_sym:
+  assumes "stale_tie messages first second"
+  shows "stale_tie messages second first"
+  using assms unfolding stale_tie_def by metis
+
+lemma stale_copy_ok_mono:
+  assumes "stale_copy_ok messages copy" "messages \<subseteq> more_messages"
+  shows "stale_copy_ok more_messages copy"
+  using assms unfolding stale_copy_ok_def claim_pair_def published_pair_def published_position_def by blast
+
+text \<open>
+  \<^bold>\<open>The position comparison of a publication.\<close> The publish case of \<open>ahead_base\<close> compares the \<^emph>\<open>unnormalized\<close> position of the
+  persisted disk with the position of a publish request: \<open>disk_position persisted < publication_position request\<close>. A tie does not
+  change the result. The request has a term above zero (\<open>ahead_base\<close> requires it). A position at term zero is below every such
+  position, whatever its version, and normalized positions that are equal are equal positions unless the term is zero.
+\<close>
+
+lemma position_less_tie:
+  fixes first second :: position
+  assumes "normalized first = normalized second" "first < request_position" "0 < position_term request_position"
+  shows "second < request_position"
+  using assms by (cases first; cases second; cases request_position) (auto simp: normalized_def position_less_iff split: if_splits)
+
+text \<open>
+  \<^bold>\<open>Ahead of a stale tie.\<close> A disk that is ahead of \<open>first\<close> is ahead of \<open>second\<close> in the same way, when \<open>first\<close> and \<open>second\<close> are a stale tie,
+  and it is the same disk. The \<open>same\<close> case is the one where the disk differs from \<open>second\<close>: it is then the stale write of the position and
+  the value of \<open>first\<close>, which \<open>second\<close> may do because \<open>first\<close> claims them. The publish case reads the persisted disk only through its
+  term and the comparison of positions (\<open>position_less_tie\<close>). The commit and the bootstrap case need a disk that is not stale, so for a stale tie
+  they do not occur.
+\<close>
+
+lemma ahead_base_stale_tie:
+  assumes tie: "stale_tie messages first second"
+  assumes base: "ahead_base initial_configuration messages first base"
+  shows "ahead_base initial_configuration messages second base"
+proof (cases "disk_accepted_configuration first = stale_config")
+  case False
+  then have "first = second" using tie unfolding stale_tie_def by blast
+  then show ?thesis using base by simp
+next
+  case stale: True
+  from tie stale have facts:
+    "disk_term first = disk_term second"
+    "normalized (disk_position first) = normalized (disk_position second)"
+    "disk_accepted_configuration second = stale_config"
+    "disk_committed_configuration first = disk_committed_configuration second"
+    "claim_pair messages (disk_position first) (disk_value first)"
+    "disk_wf first"
+    unfolding stale_tie_def by auto
+  have comm_first: "disk_committed_configuration first = stale_config" using facts(6) stale unfolding disk_wf_def by simp
+  from base show ?thesis
+  proof (cases rule: ahead_base_cases)
+    case same
+    have "base = second\<lparr>
+      disk_position                := disk_position first,
+      disk_value                   := disk_value first,
+      disk_accepted_configuration  := stale_config,
+      disk_committed_configuration := stale_config
+    \<rparr>"
+      using same facts comm_first stale by (cases first; cases second) simp
+    moreover have "position_term (disk_position first) \<le> disk_term second"
+      using facts(6) facts(1) unfolding disk_wf_def by simp
+    ultimately show ?thesis
+      unfolding ahead_base_def using facts(2,5) by (auto intro!: exI[where x = "disk_position first"] exI[where x = "disk_value first"])
+  next
+    case (publish sender destination request payload)
+    have less: "disk_position second < publication_position request"
+      using position_less_tie[OF facts(2) publish(3) publish(5)] .
+    show ?thesis
+      unfolding ahead_base_def
+      by (intro disjI2 disjI1 exI[of _ sender] exI[of _ destination] exI[of _ request] exI[of _ payload] conjI)
+         (use publish less facts(1) in simp_all)
+  next
+    case (commit leader destination commit_position)
+    then show ?thesis using stale by simp
+  next
+    case bootstrap
+    then show ?thesis using stale by simp
+  next
+    case (stale_write other_position other_value)
+    have base_eq: "base = second\<lparr>
+      disk_position                := other_position,
+      disk_value                   := other_value,
+      disk_accepted_configuration  := stale_config,
+      disk_committed_configuration := stale_config
+    \<rparr>"
+      using stale_write(4) facts comm_first stale by (cases first; cases second) simp
+    show ?thesis
+      unfolding ahead_base_def
+      by (intro disjI2 exI[of _ other_position] exI[of _ other_value] conjI)
+         (use stale_write base_eq facts(1,2) in simp_all)
+  qed
+qed
+
+lemma ahead_any_stale_tie:
+  assumes "stale_tie messages first second" "ahead_any initial_configuration messages first copy"
+  shows "ahead_any initial_configuration messages second copy"
+  using assms ahead_base_stale_tie unfolding ahead_any_def by blast
+
+lemma ahead_ok_stale_tie:
+  assumes "stale_tie messages first second" "ahead_ok initial_configuration messages first copy"
+  shows "ahead_ok initial_configuration messages second copy"
+proof -
+  from assms(2) obtain base later where "ahead_base initial_configuration messages first base"
+    "disk_term first \<le> later" "copy = base\<lparr>disk_term := later\<rparr>" unfolding ahead_ok_def by blast
+  moreover have "disk_term second = disk_term first" using assms(1) unfolding stale_tie_def by simp
+  ultimately show ?thesis using ahead_base_stale_tie[OF assms(1)] unfolding ahead_ok_def by auto
+qed
+
+text \<open>
+  The other statements that use the persisted disk read it through its rank, its term and its normalized position, so a tie does not
+  change them: a copy that ranks below the persisted disk, a step of the persisted disk (\<open>disk_step\<close>, \<open>stale_step\<close>), the legitimacy of a copy
+  (the disjunction of \<open>copies_ok\<close>), and the target of a start.
+\<close>
+
+lemma stale_step_stale_tie:
+  assumes "stale_tie messages first second" "stale_step first next_disk"
+  shows "stale_step second next_disk"
+  using assms unfolding stale_step_def stale_tie_def by simp
+
+lemma disk_step_stale_tie:
+  assumes "stale_tie messages first second" "disk_step
+                                                 initial_configuration
+                                                 messages
+                                                 first
+                                                 next_disk"
+  shows "disk_step initial_configuration messages second next_disk"
+  using assms ahead_ok_stale_tie stale_step_stale_tie unfolding disk_step_def by blast
+
+lemma copy_legit_stale_tie:
+  assumes "stale_tie messages first second"
+  assumes "on_disk_state_order copy < on_disk_state_order first
+           \<or> ahead_any initial_configuration messages first copy"
+  shows "on_disk_state_order copy < on_disk_state_order second
+         \<or> ahead_any initial_configuration messages second copy"
+proof -
+  have rank: "on_disk_state_order second = on_disk_state_order first"
+    using assms(1) unfolding stale_tie_def by simp
+  show ?thesis using assms(2) ahead_any_stale_tie[OF assms(1)] rank by auto
+qed
+
+lemma start_target_stale_tie:
+  assumes "start_target initial_configuration state node disk" "java_started state node"
+  assumes "stale_tie (java_messages state) (java_disk state node) other"
+  shows "ahead_ok initial_configuration (java_messages state) other disk"
+  using assms ahead_ok_stale_tie unfolding start_target_def by blast
+
+lemma recorded_holds_stale_tie:
+  assumes "stale_tie messages first second" "recorded_holds store recorded first"
+  shows "recorded_holds store recorded second"
+proof -
+  have order: "on_disk_state_order first = on_disk_state_order second" "disk_term first = disk_term second"
+    using assms(1) unfolding stale_tie_def by simp_all
+  have empty: "first = no_on_disk_state \<Longrightarrow> second = no_on_disk_state"
+    using assms(1) unfolding stale_tie_def by (simp add: no_on_disk_state_def)
+  have empty_back: "second = no_on_disk_state \<Longrightarrow> first = no_on_disk_state"
+    using assms(1) unfolding stale_tie_def by (simp add: no_on_disk_state_def)
+  show ?thesis using assms(2) unfolding recorded_holds_def by (auto simp: order dest: empty_back empty)
+qed
+
+text \<open>
+  \<^bold>\<open>The greatest lower bounds are stale ties.\<close> If every copy that a path holds is \<open>stale_copy_ok\<close>, then every greatest lower bound of the copies is
+  \<open>stale_copy_ok\<close> (it is the copy of a path, or the empty disk, which is not stale), and two greatest lower bounds are a stale tie. This is
+  what makes \<open>derived_disk\<close> a function of the copies up to a tie.
+\<close>
+
+lemma glb_stale_copy_ok:
+  assumes glb: "glb_of_paths store paths disk"
+  assumes stale: "\<And>path copy. store path = Some copy \<Longrightarrow> stale_copy_ok messages copy"
+  shows "stale_copy_ok messages disk"
+proof -
+  from glb obtain path where path: "path_disk store path = disk" unfolding glb_of_paths_def by blast
+  show ?thesis
+  proof (cases "store path")
+    case None
+    then have "disk = no_on_disk_state" using path by (simp add: path_disk_def)
+    then show ?thesis by (simp add: no_on_disk_state_def stale_copy_ok_def)
+  next
+    case (Some copy)
+    then show ?thesis using path stale by (simp add: path_disk_def)
+  qed
+qed
+
+lemma glb_stale_tie:
+  assumes boot: "initial_configuration \<noteq> {}"
+  assumes legit: "\<And>path copy. store path = Some copy \<Longrightarrow>
+                    on_disk_state_order copy < on_disk_state_order persisted
+                    \<or> ahead_any initial_configuration messages persisted copy"
+  assumes holds: "recorded_holds store recorded persisted"
+  assumes stale: "\<And>path copy. store path = Some copy \<Longrightarrow> stale_copy_ok messages copy"
+  assumes glb_persisted: "glb_of_paths store recorded persisted"
+  assumes glb_other: "glb_of_paths store recorded other"
+  shows "stale_tie messages persisted other"
+proof -
+  have ties: "on_disk_state_order other = on_disk_state_order persisted
+              \<and> disk_term other = disk_term persisted
+              \<and> disk_accepted_configuration other = disk_accepted_configuration persisted
+              \<and> disk_committed_configuration other = disk_committed_configuration persisted
+              \<and> normalized (disk_position other) = normalized (disk_position persisted)
+              \<and> (disk_accepted_configuration persisted \<noteq> stale_config \<longrightarrow> other = persisted)"
+    by (rule glb_tie[OF boot legit holds glb_persisted glb_other])
+  have ok_persisted: "stale_copy_ok messages persisted" by (rule glb_stale_copy_ok[OF glb_persisted stale])
+  have ok_other: "stale_copy_ok messages other" by (rule glb_stale_copy_ok[OF glb_other stale])
+  show ?thesis
+    using ties ok_persisted ok_other unfolding stale_tie_def stale_copy_ok_def by auto
+qed
+
+lemma derived_disk_stale_tie:
+  assumes boot: "initial_configuration \<noteq> {}"
+  assumes legit: "\<And>path copy. store path = Some copy \<Longrightarrow>
+                    on_disk_state_order copy < on_disk_state_order persisted
+                    \<or> ahead_any initial_configuration messages persisted copy"
+  assumes holds: "recorded_holds store recorded persisted"
+  assumes stale: "\<And>path copy. store path = Some copy \<Longrightarrow> stale_copy_ok messages copy"
+  assumes glb_persisted: "glb_of_paths store recorded persisted"
+  shows "stale_tie messages persisted (derived_disk store recorded)"
+  by (rule glb_stale_tie[OF boot legit holds stale glb_persisted derived_disk_glb[OF glb_persisted]])
+
+text \<open>
+  \<^bold>\<open>A stale copy that a write leaves is a claim.\<close> A disk that is ahead of \<open>persisted\<close> and stale is either \<open>persisted\<close> itself (with another term) or a
+  stale write, whose position and value are claimed by construction; the other ways of being ahead need a disk that is not stale, or give one.
+  So it claims a pair of position and value if \<open>persisted\<close> does, when it is stale. This is what keeps \<open>stale_copies_ok\<close> when a node writes
+  the disk that it persists to a path.
+\<close>
+
+lemma ahead_any_stale_claim:
+  assumes boot: "initial_configuration \<noteq> stale_config"
+  assumes ahead: "ahead_any initial_configuration messages persisted copy"
+  assumes stale: "disk_accepted_configuration copy = stale_config"
+  assumes persisted: "disk_accepted_configuration persisted = stale_config \<Longrightarrow>
+                        claim_pair messages (disk_position persisted) (disk_value persisted)"
+  shows "claim_pair messages (disk_position copy) (disk_value copy)"
+proof -
+  from ahead obtain base later where hb: "ahead_base initial_configuration messages persisted base"
+    and copy_eq: "copy = base\<lparr>disk_term := later\<rparr>" unfolding ahead_any_def by blast
+  from hb show ?thesis
+  proof (cases rule: ahead_base_cases)
+    case same
+    then have "disk_accepted_configuration persisted = stale_config" using stale copy_eq by simp
+    then show ?thesis using persisted same copy_eq by simp
+  next
+    case (publish sender destination request payload)
+    then show ?thesis using stale copy_eq by simp
+  next
+    case (commit leader destination commit_position)
+    then show ?thesis using stale copy_eq by simp
+  next
+    case bootstrap
+    then show ?thesis using stale copy_eq boot by simp
+  next
+    case (stale_write other_position other_value)
+    then show ?thesis using copy_eq by simp
+  qed
 qed
 
 end

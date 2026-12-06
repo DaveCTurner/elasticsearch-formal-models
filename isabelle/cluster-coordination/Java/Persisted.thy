@@ -169,6 +169,39 @@ proof -
 qed
 
 text \<open>
+  \<^bold>\<open>The derived disk is the persisted disk up to a stale tie.\<close> For a node that is running with a role other than coordinating-only,
+  \<open>derived_disk\<close> of the copies on its recorded paths and the persisted disk are a \<open>stale_tie\<close>: the same except possibly in \<open>disk_value\<close> and the
+  unnormalized position at term zero of a stale disk (\<open>derived_disk_stale_tie\<close>, with \<open>stale_copies_ok\<close>).
+\<close>
+
+theorem java_derived_disk_tie:
+  assumes reach: "java_reachable initial_configuration state"
+  assumes running: "java_running state node" and role: "node_role (java_memory state node) \<noteq> Coordinating_Only"
+  shows "stale_tie
+             (java_messages state)
+             (java_disk state node)
+             (derived_disk (java_copies state node) (java_recorded state node))"
+proof -
+  from java_invariants[OF reach] obtain abstract_state where
+    inv: "copies_ok initial_configuration state" "recorded_ok state" "stale_copies_ok state"
+    and abstract_state: "abstract_model.abstract_reachable initial_configuration abstract_state" by blast
+  then have boot: "initial_configuration \<noteq> {}" using abstract_model.abstract_reachable_nonempty by blast
+  have started: "java_started state node" using running by simp
+  have derived: "derived_at state node" using java_derived_ok[OF reach] unfolding derived_ok_def by blast
+  note glb = derived_at_glb[OF derived inv(2) running role]
+  have gp: "glb_of_paths (java_copies state node) (java_recorded state node) (java_disk state node)"
+    using glb unfolding persisted_derived_def by blast
+  have holds: "recorded_holds
+                   (java_copies state node)
+                   (java_recorded state node)
+                   (java_disk state node)"
+    using inv(2) started unfolding recorded_ok_def by blast
+  show ?thesis
+    by (rule derived_disk_stale_tie[OF boot _ holds _ gp])
+       (use inv(1,3) in \<open>auto simp: copies_ok_def stale_copies_ok_def\<close>)
+qed
+
+text \<open>
   \<^bold>\<open>The other started nodes.\<close> A node that is starting up, or that is running with the role of a coordinating-only node, has
   a persisted disk that is a lower bound of every recorded copy (\<open>recorded_ok\<close>), so every greatest lower bound of the recorded
   copies is not below it: the derived disk is at least the persisted one. The persisted disk need not be a copy of a recorded path:
